@@ -20,6 +20,7 @@ import (
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/log"
+	anytlsSession "github.com/metacubex/mihomo/transport/anytls/session"
 	"golang.org/x/sync/semaphore"
 	"net"
 	"strings"
@@ -334,6 +335,13 @@ func forceGC() {
 }
 
 //export updateDns
-func updateDns(s *C.char) {
-	handleUpdateDns(takeCString(s))
+func updateDns(s *C.char, networkChanged bool) {
+	if networkChanged {
+		anytlsSession.InvalidateOutboundSessions()
+	}
+	if s != nil {
+		handleUpdateDns(takeCString(s))
+	} else if networkChanged {
+		handleResetConnections()
+	}
 }

@@ -19,7 +19,8 @@ class MihomoPatcher {
     }
     for (final name in [
       'proxy-only-traffic.patch',
-      'vpn-runtime-hooks.patch'
+      'vpn-runtime-hooks.patch',
+      'anytls-network-handover.patch',
     ]) {
       _applyPatch(name);
     }

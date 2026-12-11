@@ -7,10 +7,50 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NetworkConnectionRecoveryTest {
+    private val wifi = OutboundNetworkPath(1, "wifi", setOf("10.0.0.2"), NetworkValidationState())
+    private val cellular = OutboundNetworkPath(
+        2, "cellular", setOf("2001:db8::2"), NetworkValidationState(validated = true),
+    )
+
+    @Test
+    fun validatedCellularCanReplaceWifiWithoutAffectingSmartPauseNetwork() {
+        val both = sequenceOf(wifi, cellular)
+        assertEquals(cellular, selectOutboundNetwork(both, defaultNetworkId = 999))
+        assertEquals(wifi, selectOutboundNetwork(both, defaultNetworkId = wifi.networkId))
+        val validatedWifi = wifi.copy(validation = NetworkValidationState(validated = true))
+        assertEquals(validatedWifi, selectOutboundNetwork(sequenceOf(cellular, validatedWifi), null))
+        val policy = NetworkConnectionRecoveryPolicy()
+        val localWifi = network(id = wifi.networkId, outboundNetworkId = wifi.networkId)
+        assertNull(policy.observe(localWifi))
+        val usingCellular = localWifi.copy(outboundNetworkId = cellular.networkId)
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(usingCellular))
+        assertNull(policy.observe(usingCellular))
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(localWifi))
+    }
+
+    @Test
+    fun outboundPoolTracksPathAndRecoveryRatherThanRepeatedCallbacks() {
+        val tracker = OutboundNetworkPathTracker()
+        assertFalse(tracker.update(null))
+        assertTrue(tracker.update(wifi))
+        assertFalse(tracker.update(wifi.copy(validation = NetworkValidationState(validated = true))))
+        assertTrue(tracker.update(cellular))
+        assertFalse(tracker.update(cellular))
+        val newAddress = cellular.copy(addresses = setOf("2001:db8::3"))
+        assertTrue(tracker.update(newAddress))
+        assertTrue(tracker.update(newAddress.copy(validation = NetworkValidationState(
+            validated = true, recoveryRevision = 1,
+        ))))
+        assertTrue(tracker.update(null))
+        assertFalse(tracker.update(null))
+        assertTrue(tracker.update(cellular))
+    }
+
     private fun network(
         id: Long = 1,
         addresses: List<String> = listOf("172.16.150.127"),
         validation: NetworkValidationState = NetworkValidationState(),
+        outboundNetworkId: Long? = null,
     ) = PhysicalNetworkSnapshot(
         generation = 1,
         networkId = id,
@@ -18,6 +58,7 @@ class NetworkConnectionRecoveryTest {
         ipv4Addresses = addresses,
         dnsServers = listOf("218.2.135.1:53"),
         validation = validation,
+        outboundNetworkId = outboundNetworkId,
     )
 
     private fun NetworkConnectionRecoveryPolicy.observe(

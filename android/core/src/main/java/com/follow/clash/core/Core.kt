@@ -15,7 +15,8 @@ data object Core {
     )
 
     external fun updateDNS(
-        dns: String,
+        dns: String?,
+        networkChanged: Boolean = false,
     )
 
     private fun parseInetSocketAddress(address: String): InetSocketAddress {

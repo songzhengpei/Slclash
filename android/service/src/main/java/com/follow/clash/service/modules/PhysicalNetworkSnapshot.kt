@@ -25,6 +25,7 @@ data class PhysicalNetworkSnapshot(
     val reason: PhysicalNetworkUpdateReason = PhysicalNetworkUpdateReason.EXPLICIT_REFRESH,
     val timestamp: Long = System.currentTimeMillis(),
     val validation: NetworkValidationState = NetworkValidationState(),
+    val outboundNetworkId: Long? = null,
 ) {
     val isKnown: Boolean get() = networkId != null && ipv4Addresses.isNotEmpty()
 }

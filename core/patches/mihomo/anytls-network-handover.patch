@@ -1,0 +1,307 @@
+diff --git a/transport/anytls/session/client.go b/transport/anytls/session/client.go
+index e3626bf9..bd08e2c9 100644
+--- a/transport/anytls/session/client.go
++++ b/transport/anytls/session/client.go
+@@ -2,6 +2,7 @@ package session
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"math"
+@@ -15,6 +16,16 @@ import (
+ 	"github.com/metacubex/mihomo/transport/anytls/util"
+ )
+ 
++var (
++	networkEpoch      atomic.Uint64
++	errNetworkChanged = errors.New("AnyTLS outbound network changed")
++)
++
++// InvalidateOutboundSessions prevents reuse of sessions dialed before a handover.
++func InvalidateOutboundSessions() {
++	networkEpoch.Add(1)
++}
++
+ type Client struct {
+ 	die       context.Context
+ 	dieCancel context.CancelFunc
+@@ -68,68 +79,83 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
+ 	default:
+ 	}
+ 
++	epoch := networkEpoch.Load()
+ 	var session *Session
+-	var stream *Stream
+-	var err error
+-
+ 	if !c.disableReuse {
+-		session = c.getIdleSession()
++		session = c.getIdleSession(epoch)
+ 	}
+ 	if session == nil {
+-		session, err = c.createSession(ctx)
++		var err error
++		session, err = c.createSession(ctx, epoch)
++		if err != nil {
++			return nil, fmt.Errorf("failed to create session: %w", err)
++		}
+ 	}
+-	if session == nil {
+-		return nil, fmt.Errorf("failed to create session: %w", err)
++	if epoch != networkEpoch.Load() {
++		session.Close()
++		return nil, errNetworkChanged
+ 	}
+-	stream, err = session.OpenStream()
++	stream, err := session.openStream(func() { c.recycleSession(session) })
+ 	if err != nil {
+ 		session.Close()
+ 		return nil, fmt.Errorf("failed to create stream: %w", err)
+ 	}
+-
+-	stream.dieHook = func() {
+-		// If Session is not closed, put this Stream to pool
+-		if !session.IsClosed() {
+-			if c.disableReuse {
+-				session.Close()
+-				return
+-			}
+-
+-			select {
+-			case <-c.die.Done():
+-				// Now client has been closed
+-				session.Close()
+-			default:
+-				c.idleSessionLock.Lock()
+-				session.idleSince = time.Now()
+-				c.idleSession.Insert(math.MaxUint64-session.seq, session)
+-				c.idleSessionLock.Unlock()
+-			}
+-		}
++	if epoch != networkEpoch.Load() {
++		session.Close()
++		return nil, errNetworkChanged
+ 	}
+-
+ 	return stream, nil
+ }
+ 
+-func (c *Client) getIdleSession() (idle *Session) {
++func (c *Client) recycleSession(session *Session) {
+ 	c.idleSessionLock.Lock()
+-	if !c.idleSession.IsEmpty() {
++	if session.IsClosed() {
++		c.idleSessionLock.Unlock()
++		return
++	}
++	if c.disableReuse || c.die.Err() != nil || session.networkEpoch != networkEpoch.Load() {
++		c.idleSessionLock.Unlock()
++		session.Close()
++		return
++	}
++	session.idleSince = time.Now()
++	c.idleSession.Insert(math.MaxUint64-session.seq, session)
++	c.idleSessionLock.Unlock()
++}
++
++func (c *Client) getIdleSession(epoch uint64) *Session {
++	for {
++		c.idleSessionLock.Lock()
++		if epoch != networkEpoch.Load() || c.idleSession.IsEmpty() {
++			c.idleSessionLock.Unlock()
++			return nil
++		}
+ 		it := c.idleSession.Iterate()
+-		idle = it.Value()
++		idle := it.Value()
+ 		c.idleSession.Remove(it.Key())
++		c.idleSessionLock.Unlock()
++		if idle.networkEpoch == epoch && !idle.IsClosed() {
++			return idle
++		}
++		idle.Close()
+ 	}
+-	c.idleSessionLock.Unlock()
+-	return
+ }
+ 
+-func (c *Client) createSession(ctx context.Context) (*Session, error) {
++func (c *Client) createSession(ctx context.Context, epoch uint64) (*Session, error) {
++	if epoch != networkEpoch.Load() {
++		return nil, errNetworkChanged
++	}
+ 	underlying, err := c.dialOut(ctx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
++	if epoch != networkEpoch.Load() {
++		underlying.Close()
++		return nil, errNetworkChanged
++	}
+ 	session := NewClientSession(underlying, c.padding, c.clientMetadata)
+ 	session.seq = c.sessionCounter.Add(1)
++	session.networkEpoch = epoch
+ 	session.dieHook = func() {
+ 		if !c.disableReuse {
+ 			c.idleSessionLock.Lock()
+@@ -143,6 +169,11 @@ func (c *Client) createSession(ctx context.Context) (*Session, error) {
+ 	}
+ 
+ 	c.sessionsLock.Lock()
++	if c.die.Err() != nil {
++		c.sessionsLock.Unlock()
++		underlying.Close()
++		return nil, io.ErrClosedPipe
++	}
+ 	c.sessions[session.seq] = session
+ 	c.sessionsLock.Unlock()
+ 
+@@ -176,6 +207,7 @@ func (c *Client) idleCleanupExpTime(expTime time.Time) {
+ 	activeCount := 0
+ 
+ 	c.idleSessionLock.Lock()
++	epoch := networkEpoch.Load()
+ 	sessionToClose := make([]*Session, 0, c.idleSession.Len())
+ 
+ 	it := c.idleSession.Iterate()
+@@ -183,6 +215,11 @@ func (c *Client) idleCleanupExpTime(expTime time.Time) {
+ 		session := it.Value()
+ 		key := it.Key()
+ 		it.MoveToNext()
++		if session.networkEpoch != epoch {
++			sessionToClose = append(sessionToClose, session)
++			c.idleSession.Remove(key)
++			continue
++		}
+ 
+ 		if !session.idleSince.Before(expTime) {
+ 			activeCount++
+diff --git a/transport/anytls/session/session.go b/transport/anytls/session/session.go
+index f2b3b199..86c64f9d 100644
+--- a/transport/anytls/session/session.go
++++ b/transport/anytls/session/session.go
+@@ -35,9 +35,10 @@ type Session struct {
+ 	synDoneLock sync.Mutex
+ 
+ 	// pool
+-	seq       uint64
+-	idleSince time.Time
+-	padding   *atomic.Pointer[padding.PaddingFactory]
++	seq          uint64
++	networkEpoch uint64
++	idleSince    time.Time
++	padding      *atomic.Pointer[padding.PaddingFactory]
+ 
+ 	peerVersion byte
+ 
+@@ -131,14 +132,14 @@ func (s *Session) Close() error {
+ 	}
+ }
+ 
+-// OpenStream is used to create a new stream for CLIENT
+-func (s *Session) OpenStream() (*Stream, error) {
++func (s *Session) openStream(onClose func()) (*Stream, error) {
+ 	if s.IsClosed() {
+ 		return nil, io.ErrClosedPipe
+ 	}
+ 
+ 	sid := s.streamId.Add(1)
+ 	stream := newStream(sid, s)
++	stream.dieHook = onClose
+ 
+ 	if sid >= 2 && s.peerVersion >= 2 {
+ 		s.synDoneLock.Lock()
+diff --git a/transport/anytls/session/network_epoch_test.go b/transport/anytls/session/network_epoch_test.go
+new file mode 100644
+index 00000000..bbd100f2
+--- /dev/null
++++ b/transport/anytls/session/network_epoch_test.go
+@@ -0,0 +1,85 @@
++package session
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/transport/anytls/padding"
++	"github.com/metacubex/mihomo/transport/anytls/util"
++)
++
++func newHandoverTestClient(t *testing.T, dialOut util.DialOutFunc) *Client {
++	t.Helper()
++	var factory atomic.Pointer[padding.PaddingFactory]
++	padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &factory)
++	client := NewClient(context.Background(), dialOut, &factory, "", time.Hour, time.Hour, 1, false)
++	t.Cleanup(func() { client.Close() })
++	return client
++}
++
++func TestNetworkHandoverRetiresIdleAndReturnedSessions(t *testing.T) {
++	dials := 0
++	client := newHandoverTestClient(t, func(context.Context) (net.Conn, error) {
++		dials++
++		conn, peer := net.Pipe()
++		t.Cleanup(func() { peer.Close() })
++		go io.Copy(io.Discard, peer)
++		return conn, nil
++	})
++	open := func() *Stream {
++		t.Helper()
++		stream, err := client.CreateStream(context.Background())
++		if err != nil {
++			t.Fatal(err)
++		}
++		return stream.(*Stream)
++	}
++	busy := open()
++	idle := open()
++	if err := idle.Close(); err != nil {
++		t.Fatal(err)
++	}
++
++	InvalidateOutboundSessions()
++	fresh := open()
++	if fresh.sess == idle.sess || dials != 3 || !idle.sess.IsClosed() {
++		t.Fatalf("handover reused an idle session, dials=%d closed=%v", dials, idle.sess.IsClosed())
++	}
++	if busy.sess.IsClosed() {
++		t.Fatal("handover interrupted an active stream")
++	}
++	_ = busy.Close()
++	if !busy.sess.IsClosed() {
++		t.Fatal("old session survived returning from use")
++	}
++	_ = fresh.Close()
++	if again := open(); again.sess != fresh.sess || dials != 3 {
++		t.Fatalf("current network stopped reusing its sessions, dials=%d", dials)
++	}
++}
++
++func TestNetworkHandoverRejectsDialThatFinishedLate(t *testing.T) {
++	var peer net.Conn
++	client := newHandoverTestClient(t, func(context.Context) (net.Conn, error) {
++		var conn net.Conn
++		conn, peer = net.Pipe()
++		if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++			t.Fatal(err)
++		}
++		InvalidateOutboundSessions()
++		return conn, nil
++	})
++	conn, err := client.CreateStream(context.Background())
++	if conn != nil || !errors.Is(err, errNetworkChanged) {
++		t.Fatalf("late dial returned %v, %v", conn, err)
++	}
++	defer peer.Close()
++	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
++		t.Fatalf("old transport left open, read returned %v", err)
++	}
++}

@@ -8,6 +8,42 @@ enum class NetworkConnectionRecoveryReason {
     VALIDATION_RESTORED,
 }
 
+internal data class OutboundNetworkPath(
+    val networkId: Long,
+    val transport: String,
+    val addresses: Set<String>,
+    val validation: NetworkValidationState,
+)
+
+// The active Android network can be the app's VPN. Among physical Internet
+// candidates, prefer the system default when it is visible, then a validated link.
+internal fun selectOutboundNetwork(
+    candidates: Sequence<OutboundNetworkPath>,
+    defaultNetworkId: Long?,
+): OutboundNetworkPath? = candidates.minWithOrNull(
+    compareBy<OutboundNetworkPath> { it.networkId != defaultNetworkId }
+        .thenBy { !it.validation.validated || it.validation.captivePortal }
+        .thenBy { physicalNetworkRank(it.transport, available = true) }
+        .thenBy { it.networkId },
+)
+
+internal class OutboundNetworkPathTracker {
+    private data class ReuseKey(
+        val networkId: Long,
+        val addresses: Set<String>,
+        val validationRevision: Long,
+    )
+
+    private var previous: ReuseKey? = null
+
+    fun update(path: OutboundNetworkPath?): Boolean {
+        val next = path?.let { ReuseKey(it.networkId, it.addresses, it.validation.recoveryRevision) }
+        val changed = previous != next
+        previous = next
+        return changed
+    }
+}
+
 data class NetworkValidationState(
     val validated: Boolean = false,
     val captivePortal: Boolean = false,
@@ -44,6 +80,7 @@ internal class NetworkConnectionRecoveryPolicy {
         val networkId: Long?,
         val addresses: Set<String>,
         val validationRevision: Long,
+        val outboundNetworkId: Long?,
     )
 
     private var previous: Path? = null
@@ -62,11 +99,15 @@ internal class NetworkConnectionRecoveryPolicy {
             network.networkId,
             network.ipv4Addresses.toSet(),
             network.validation.recoveryRevision,
+            network.outboundNetworkId,
         )
         val old = previous
         val reason = when {
             old == null -> null
             old.networkId != current.networkId -> NetworkConnectionRecoveryReason.NETWORK_CHANGED
+            old.outboundNetworkId != null && current.outboundNetworkId != null &&
+                old.outboundNetworkId != current.outboundNetworkId ->
+                NetworkConnectionRecoveryReason.NETWORK_CHANGED
             old.addresses != current.addresses -> NetworkConnectionRecoveryReason.ADDRESS_CHANGED
             current.validationRevision > old.validationRevision &&
                 network.validation.validated && !network.validation.captivePortal ->
