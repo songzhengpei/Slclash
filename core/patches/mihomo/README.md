@@ -10,6 +10,8 @@
 
 [`dial-budget.patch`](dial-budget.patch) propagates DNS request cancellation through routing and bounds dial retries and lazy TCP handshakes by the existing dial timeout.
 
+[`dns-network-handover.patch`](dns-network-handover.patch) isolates DNS caches, in-flight lookups, and DoH, DoT, and DoQ transports across outbound network changes.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

@@ -23,6 +23,7 @@ class MihomoPatcher {
       'anytls-network-handover.patch',
       'protocol-network-handover.patch',
       'dial-budget.patch',
+      'dns-network-handover.patch',
     ]) {
       _applyPatch(name);
     }

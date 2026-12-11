@@ -212,7 +212,7 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	return true
 }
 
-func handleUpdateDns(value string) {
+func handleUpdateDns(value string, networkChanged bool) {
 	dnsUpdateLock.Lock()
 	defer dnsUpdateLock.Unlock()
 	log.Infoln("[DNS] updateDns %s", value)
@@ -221,7 +221,16 @@ func handleUpdateDns(value string) {
 		servers = strings.Split(value, ",")
 	}
 	dns.UpdateSystemDNS(servers)
-	dns.FlushCacheWithDefaultResolver()
+	if networkChanged {
+		advanceOutboundNetwork()
+	} else {
+		dns.FlushCacheWithDefaultResolver()
+	}
+}
+
+func advanceOutboundNetwork() {
+	dialer.AdvanceNetworkGeneration()
+	anytlsSession.InvalidateOutboundSessions()
 }
 
 func (result ActionResult) send() {
@@ -239,7 +248,7 @@ func nextHandle(action *Action, result ActionResult) bool {
 	switch action.Method {
 	case updateDnsMethod:
 		data := action.Data.(string)
-		handleUpdateDns(data)
+		handleUpdateDns(data, false)
 		result.success(true)
 		return true
 	}
@@ -336,13 +345,11 @@ func forceGC() {
 
 //export updateDns
 func updateDns(s *C.char, networkChanged bool) {
-	if networkChanged {
-		dialer.AdvanceNetworkGeneration()
-		anytlsSession.InvalidateOutboundSessions()
-	}
 	if s != nil {
-		handleUpdateDns(takeCString(s))
+		handleUpdateDns(takeCString(s), networkChanged)
 	} else if networkChanged {
-		handleResetConnections()
+		dnsUpdateLock.Lock()
+		defer dnsUpdateLock.Unlock()
+		advanceOutboundNetwork()
 	}
 }

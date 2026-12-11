@@ -1,0 +1,527 @@
+diff --git a/dns/patch_android.go b/dns/patch_android.go
+index cad718b6..5e7b7cb1 100644
+--- a/dns/patch_android.go
++++ b/dns/patch_android.go
+@@ -3,35 +3,47 @@
+ package dns
+ 
+ import (
++	"sync/atomic"
++
+ 	"github.com/metacubex/mihomo/component/resolver"
+ )
+ 
+-var systemResolver []dnsClient
++var systemResolver atomic.Pointer[[]dnsClient]
+ 
+ func FlushCacheWithDefaultResolver() {
+-	resolver.ClearCache()
++	for _, r := range []resolver.Resolver{
++		resolver.DefaultResolver,
++		resolver.ProxyServerHostResolver,
++		resolver.DirectHostResolver,
++		resolver.SystemResolver,
++	} {
++		if r != nil {
++			r.ClearCache()
++		}
++	}
+ 	resolver.ResetConnection()
+ }
+ 
+ func UpdateSystemDNS(addr []string) {
+-	if len(addr) == 0 {
+-		systemResolver = nil
+-	}
+-
+ 	ns := make([]NameServer, 0, len(addr))
+ 	for _, d := range addr {
+ 		ns = append(ns, NameServer{Addr: d})
+ 	}
+ 
+-	systemResolver = transform(ns, nil)
++	clients := transform(ns, nil)
++	systemResolver.Store(&clients)
+ }
+ 
+ func (c *systemClient) getDnsClients() ([]dnsClient, error) {
+-	return systemResolver, nil
++	if clients := systemResolver.Load(); clients != nil {
++		return *clients, nil
++	}
++	return nil, nil
+ }
+ 
+ func (c *systemClient) ResetConnection() {
+-	for _, r := range systemResolver {
++	clients, _ := c.getDnsClients()
++	for _, r := range clients {
+ 		r.ResetConnection()
+ 	}
+ }
+diff --git a/dns/resolver.go b/dns/resolver.go
+index b8742f24..769236f6 100644
+--- a/dns/resolver.go
++++ b/dns/resolver.go
+@@ -4,11 +4,13 @@ import (
+ 	"context"
+ 	"errors"
+ 	"net/netip"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/arc"
+ 	"github.com/metacubex/mihomo/common/lru"
+ 	"github.com/metacubex/mihomo/common/singleflight"
++	"github.com/metacubex/mihomo/component/dialer"
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	"github.com/metacubex/mihomo/component/trie"
+ 	C "github.com/metacubex/mihomo/constant"
+@@ -36,6 +38,11 @@ type result struct {
+ 	Error error
+ }
+ 
++type dnsQueries struct {
++	generation uint64
++	group      singleflight.Group[*D.Msg]
++}
++
+ type Resolver struct {
+ 	ipv6                  bool
+ 	ipv6Timeout           time.Duration
+@@ -44,7 +51,8 @@ type Resolver struct {
+ 	fallbackDomainFilters []C.DomainMatcher
+ 	fallbackIPFilters     []C.IpMatcher
+ 	fallbackLazyQuery     bool
+-	group                 singleflight.Group[*D.Msg]
++	cacheMu               sync.Mutex
++	queries               *dnsQueries
+ 	cache                 dnsCache
+ 	policy                []dnsPolicy
+ 	defaultResolver       *Resolver
+@@ -153,20 +161,34 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+ 	if len(m.Question) == 0 {
+ 		return nil, errors.New("should have one question at least")
+ 	}
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	q := m.Question[0]
++	r.cacheMu.Lock()
++	generation := dialer.NetworkGeneration()
++	if r.queries == nil || r.queries.generation != generation {
++		if r.queries != nil {
++			r.cache.Clear()
++		}
++		r.queries = &dnsQueries{generation: generation}
++	}
++	queries := r.queries
++	msg, expireTime, hit := getMsgFromCache(r.cache, q)
++	r.cacheMu.Unlock()
++
+ 	continueFetch := false
+ 	defer func() {
+ 		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+ 			go func() {
+ 				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
+ 				defer cancel()
+-				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
++				_, _ = r.exchangeWithoutCache(ctx, m, queries) // refresh only the original query generation
+ 			}()
+ 		}
+ 	}()
+ 
+-	q := m.Question[0]
+ 	domain := msgToDomain(m)
+-	msg, expireTime, hit := getMsgFromCache(r.cache, q)
+ 	if hit {
+ 		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", domain, msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
+ 		now := time.Now()
+@@ -179,16 +201,23 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+ 		}
+ 		return
+ 	}
+-	return r.exchangeWithoutCache(ctx, m)
++	return r.exchangeWithoutCache(ctx, m, queries)
+ }
+ 
+ // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
+-func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
++func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, queries *dnsQueries) (msg *D.Msg, err error) {
+ 	q := m.Question[0]
++	key := q.String()
+ 
+ 	retryNum := 0
+-	retryMax := 3
++	const retryMax = 3
+ 	fn := func() (result *D.Msg, err error) {
++		r.cacheMu.Lock()
++		current := r.queries == queries && queries.generation == dialer.NetworkGeneration()
++		r.cacheMu.Unlock()
++		if !current {
++			return &D.Msg{MsgHdr: D.MsgHdr{Opcode: retryMax}}, context.Canceled
++		}
+ 		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+ 		defer cancel()
+ 		cache := false
+@@ -202,7 +231,11 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 			}
+ 
+ 			if cache {
+-				putMsgToCache(r.cache, q, result)
++				r.cacheMu.Lock()
++				if r.queries == queries && queries.generation == dialer.NetworkGeneration() {
++					putMsgToCache(r.cache, q, result)
++				}
++				r.cacheMu.Unlock()
+ 			}
+ 		}()
+ 
+@@ -220,7 +253,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 		return
+ 	}
+ 
+-	ch := r.group.DoChan(q.String(), fn)
++	ch := queries.group.DoChan(key, fn)
+ 
+ 	var result singleflight.Result[*D.Msg]
+ 
+@@ -236,7 +269,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 				result := <-ch
+ 				ret, err, shared := result.Val, result.Err, result.Shared
+ 				if err != nil && !shared && ret.Opcode < retryMax { // retry
+-					r.group.DoChan(q.String(), fn)
++					queries.group.DoChan(key, fn)
+ 				}
+ 			}()
+ 			return nil, ctx.Err()
+@@ -245,7 +278,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 
+ 	ret, err, shared := result.Val, result.Err, result.Shared
+ 	if err != nil && !shared && ret.Opcode < retryMax { // retry
+-		r.group.DoChan(q.String(), fn)
++		queries.group.DoChan(key, fn)
+ 	}
+ 
+ 	if err == nil {
+@@ -392,7 +425,13 @@ func (r *Resolver) Invalid() bool {
+ 
+ func (r *Resolver) ClearCache() {
+ 	if r != nil && r.cache != nil {
++		r.cacheMu.Lock()
++		r.queries = nil
+ 		r.cache.Clear()
++		r.cacheMu.Unlock()
++		if r.defaultResolver != nil {
++			r.defaultResolver.ClearCache()
++		}
+ 	}
+ }
+ 
+diff --git a/dns/util.go b/dns/util.go
+index 0a0c6e48..84a50f6c 100644
+--- a/dns/util.go
++++ b/dns/util.go
+@@ -115,13 +115,18 @@ func isIPRequest(q D.Question) bool {
+ 
+ func transform(servers []NameServer, resolver resolver.Resolver) []dnsClient {
+ 	ret := make([]dnsClient, 0, len(servers))
+-	for _, s := range servers {
++	for _, ns := range servers {
++		s := ns
+ 		var c dnsClient
+ 		switch s.Net {
+ 		case "tls":
+-			c = newDoTClient(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++			c = newNetworkDNSClient(func() dnsClient {
++				return newDoTClient(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++			})
+ 		case "https":
+-			c = newDoHClient(s.Addr, resolver, s.PreferH3, s.Params, s.ProxyAdapter, s.ProxyName)
++			c = newNetworkDNSClient(func() dnsClient {
++				return newDoHClient(s.Addr, resolver, s.PreferH3, s.Params, s.ProxyAdapter, s.ProxyName)
++			})
+ 		case "dhcp":
+ 			c = newDHCPClient(s.Addr)
+ 		case "system":
+@@ -133,7 +138,9 @@ func transform(servers []NameServer, resolver resolver.Resolver) []dnsClient {
+ 		case "rcode":
+ 			c = newRCodeClient(s.Addr)
+ 		case "quic":
+-			c = newDoQ(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++			c = newNetworkDNSClient(func() dnsClient {
++				return newDoQ(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++			})
+ 		default:
+ 			c = newClient(s.Addr, resolver, s.Net, s.Params, s.ProxyAdapter, s.ProxyName)
+ 		}
+diff --git a/dns/network_client.go b/dns/network_client.go
+new file mode 100644
+index 00000000..5b6cdb23
+--- /dev/null
++++ b/dns/network_client.go
+@@ -0,0 +1,89 @@
++package dns
++
++import (
++	"context"
++	"sync"
++
++	"github.com/metacubex/mihomo/component/dialer"
++	D "github.com/miekg/dns"
++)
++
++type networkDNSClient struct {
++	mu      sync.Mutex
++	create  func() dnsClient
++	current *dnsTransport
++	address string
++}
++
++type dnsTransport struct {
++	client     dnsClient
++	generation uint64
++	active     int
++}
++
++func newNetworkDNSClient(create func() dnsClient) *networkDNSClient {
++	generation := dialer.NetworkGeneration()
++	client := create()
++	return &networkDNSClient{
++		create:  create,
++		current: &dnsTransport{client: client, generation: generation},
++		address: client.Address(),
++	}
++}
++
++func (c *networkDNSClient) Address() string { return c.address }
++
++func (c *networkDNSClient) ExchangeContext(ctx context.Context, msg *D.Msg) (*D.Msg, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	c.mu.Lock()
++	generation := dialer.NetworkGeneration()
++	var idle *dnsTransport
++	if c.current != nil && c.current.generation != generation {
++		idle = c.detach()
++	}
++	if c.current == nil {
++		c.current = &dnsTransport{client: c.create(), generation: generation}
++	}
++	transport := c.current
++	transport.active++
++	c.mu.Unlock()
++	defer func() {
++		c.mu.Lock()
++		transport.active--
++		if c.current == transport && transport.generation != dialer.NetworkGeneration() {
++			c.current = nil
++		}
++		retired := c.current != transport && transport.active == 0
++		c.mu.Unlock()
++		if retired {
++			transport.client.ResetConnection()
++		}
++	}()
++
++	if idle != nil {
++		idle.client.ResetConnection()
++	}
++	return transport.client.ExchangeContext(ctx, msg)
++}
++
++func (c *networkDNSClient) ResetConnection() {
++	c.mu.Lock()
++	idle := c.detach()
++	c.mu.Unlock()
++	if idle != nil {
++		idle.client.ResetConnection()
++	}
++}
++
++// detach hands an idle transport to the caller for cleanup. Active queries
++// keep their transport until the last one returns.
++func (c *networkDNSClient) detach() *dnsTransport {
++	old := c.current
++	c.current = nil
++	if old != nil && old.active == 0 {
++		return old
++	}
++	return nil
++}
+diff --git a/dns/resolver_generation_test.go b/dns/resolver_generation_test.go
+new file mode 100644
+index 00000000..34d1551c
+--- /dev/null
++++ b/dns/resolver_generation_test.go
+@@ -0,0 +1,169 @@
++package dns
++
++import (
++	"context"
++	"net"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/component/dialer"
++	D "github.com/miekg/dns"
++)
++
++type delayedDNSClient struct {
++	calls   atomic.Int32
++	resets  atomic.Int32
++	started chan struct{}
++	release chan struct{}
++	ip      net.IP
++}
++
++func (*delayedDNSClient) Address() string    { return "test" }
++func (c *delayedDNSClient) ResetConnection() { c.resets.Add(1) }
++
++func (c *delayedDNSClient) ExchangeContext(ctx context.Context, query *D.Msg) (*D.Msg, error) {
++	first := c.calls.Add(1) == 1
++	ip := c.ip
++	if ip == nil {
++		ip = net.IPv4(192, 0, 2, 2)
++		if first {
++			ip = net.IPv4(192, 0, 2, 1)
++		}
++	}
++	if first && c.started != nil {
++		close(c.started)
++		select {
++		case <-c.release:
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		}
++	}
++	answer := new(D.Msg).SetReply(query)
++	answer.Answer = []D.RR{&D.A{
++		Hdr: D.RR_Header{Name: query.Question[0].Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 300},
++		A:   ip,
++	}}
++	return answer, nil
++}
++
++func TestDNSInvalidationSeparatesInflightQueries(t *testing.T) {
++	for _, test := range []struct {
++		name       string
++		invalidate func(*Resolver)
++	}{
++		{"network change", func(*Resolver) { dialer.AdvanceNetworkGeneration() }},
++		{"explicit flush", (*Resolver).ClearCache},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			client := &delayedDNSClient{started: make(chan struct{}), release: make(chan struct{})}
++			r := NewResolverFromClient(client)
++			var releaseOnce sync.Once
++			release := func() { releaseOnce.Do(func() { close(client.release) }) }
++			defer release()
++			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++			defer cancel()
++			query := new(D.Msg).SetQuestion("handover.example.", D.TypeA)
++			first := make(chan result, 1)
++			go func() {
++				msg, err := r.ExchangeContext(ctx, query.Copy())
++				first <- result{Msg: msg, Error: err}
++			}()
++			select {
++			case <-client.started:
++			case <-ctx.Done():
++				t.Fatal("old query did not start")
++			}
++
++			test.invalidate(r)
++			msg, err := r.ExchangeContext(ctx, query.Copy())
++			assertDNSAnswer(t, msg, err, "192.0.2.2")
++			release()
++			select {
++			case old := <-first:
++				assertDNSAnswer(t, old.Msg, old.Error, "192.0.2.1")
++			case <-ctx.Done():
++				t.Fatal("old query did not finish")
++			}
++			msg, err = r.ExchangeContext(ctx, query.Copy())
++			assertDNSAnswer(t, msg, err, "192.0.2.2")
++			if calls := client.calls.Load(); calls != 2 {
++				t.Fatalf("upstream calls = %d, want 2", calls)
++			}
++
++			test.invalidate(r)
++			msg, err = r.ExchangeContext(ctx, query.Copy())
++			assertDNSAnswer(t, msg, err, "192.0.2.2")
++			if calls := client.calls.Load(); calls != 3 {
++				t.Fatalf("upstream calls after invalidating a cached answer = %d, want 3", calls)
++			}
++		})
++	}
++}
++
++func TestDNSNetworkClientRetiresTransportAfterActiveQuery(t *testing.T) {
++	old := &delayedDNSClient{
++		started: make(chan struct{}),
++		release: make(chan struct{}),
++		ip:      net.IPv4(192, 0, 2, 1),
++	}
++	current := &delayedDNSClient{ip: net.IPv4(192, 0, 2, 2)}
++	var created int
++	client := newNetworkDNSClient(func() dnsClient {
++		created++
++		if created == 1 {
++			return old
++		}
++		return current
++	})
++	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
++	defer cancel()
++	query := new(D.Msg).SetQuestion("handover.example.", D.TypeA)
++	first := make(chan result, 1)
++	go func() {
++		msg, err := client.ExchangeContext(ctx, query.Copy())
++		first <- result{Msg: msg, Error: err}
++	}()
++	select {
++	case <-old.started:
++	case <-ctx.Done():
++		t.Fatal("old query did not start")
++	}
++
++	dialer.AdvanceNetworkGeneration()
++	msg, err := client.ExchangeContext(ctx, query.Copy())
++	assertDNSAnswer(t, msg, err, "192.0.2.2")
++	if resets := old.resets.Load(); resets != 0 {
++		t.Fatalf("old transport reset %d times while its query was active", resets)
++	}
++	close(old.release)
++	select {
++	case response := <-first:
++		assertDNSAnswer(t, response.Msg, response.Error, "192.0.2.1")
++	case <-ctx.Done():
++		t.Fatal("old query did not finish")
++	}
++	if resets := old.resets.Load(); resets != 1 {
++		t.Fatalf("old transport reset %d times, want 1", resets)
++	}
++	msg, err = client.ExchangeContext(ctx, query.Copy())
++	assertDNSAnswer(t, msg, err, "192.0.2.2")
++	if created != 2 {
++		t.Fatalf("created %d transports, want 2", created)
++	}
++}
++
++func assertDNSAnswer(t *testing.T, msg *D.Msg, err error, want string) {
++	t.Helper()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if msg == nil || len(msg.Answer) != 1 {
++		t.Fatalf("answer = %v, want %s", msg, want)
++	}
++	answer, ok := msg.Answer[0].(*D.A)
++	if !ok || answer.A.String() != want {
++		t.Fatalf("answer = %v, want %s", msg.Answer[0], want)
++	}
++}
