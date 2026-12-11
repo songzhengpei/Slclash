@@ -8,6 +8,8 @@
 
 [`protocol-network-handover.patch`](protocol-network-handover.patch) extends reuse isolation to Hysteria, Hysteria2, TUIC, gRPC, XHTTP XMUX, generic SMUX, SSH, Mekya, reusable Snell sessions, Shadowsocks kcptun, ShadowQUIC, TrustTunnel, Mieru, and Sudoku reuse modes. New flows can open on the new network while old flows finish.
 
+[`dial-budget.patch`](dial-budget.patch) propagates DNS request cancellation through routing and bounds dial retries and lazy TCP handshakes by the existing dial timeout.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

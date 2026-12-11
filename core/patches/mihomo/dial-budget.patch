@@ -1,0 +1,310 @@
+diff --git a/tunnel/dns_dialer.go b/tunnel/dns_dialer.go
+index c409a298..e6df6d3f 100644
+--- a/tunnel/dns_dialer.go
++++ b/tunnel/dns_dialer.go
+@@ -63,7 +63,7 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
+ 				}
+ 				metadata.DstIP = dstIP
+ 			}
+-			proxyAdapter, rule, err = resolveMetadata(metadata)
++			proxyAdapter, rule, err = resolveMetadata(ctx, metadata)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+@@ -153,7 +153,7 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
+ 	var rule C.Rule
+ 	if proxyAdapter == nil {
+ 		if proxyName == DnsRespectRules {
+-			proxyAdapter, rule, err = resolveMetadata(metadata)
++			proxyAdapter, rule, err = resolveMetadata(ctx, metadata)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+diff --git a/tunnel/tunnel.go b/tunnel/tunnel.go
+index 86dbc14a..9a713a0a 100644
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	"io"
+ 	"net"
+ 	"net/netip"
+ 	"path/filepath"
+@@ -314,7 +315,10 @@ func preHandleMetadata(metadata *C.Metadata) error {
+ 	return nil
+ }
+ 
+-func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
++func resolveMetadata(ctx context.Context, metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err error) {
++	if err = ctx.Err(); err != nil {
++		return
++	}
+ 	if metadata.SpecialProxy != "" {
+ 		var exist bool
+ 		proxy, exist = proxies[metadata.SpecialProxy]
+@@ -336,7 +340,7 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
+ 	helper := C.RuleMatchHelper{
+ 		ResolveIP: func() {
+ 			if !resolved && metadata.Host != "" && !metadata.Resolved() {
+-				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
++				ctx, cancel := context.WithTimeout(ctx, resolver.DefaultDNSTimeout)
+ 				defer cancel()
+ 				ip, err := resolver.ResolveIP(ctx, metadata.Host)
+ 				if err != nil {
+@@ -405,7 +409,10 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
+ 		proxy = proxies["GLOBAL"]
+ 	// Rule
+ 	default:
+-		proxy, rule, err = match(metadata, helper)
++		proxy, rule, err = match(ctx, metadata, helper)
++	}
++	if err == nil {
++		err = ctx.Err()
+ 	}
+ 	return
+ }
+@@ -457,7 +464,7 @@ func handleUDPConn(packet C.PacketAdapter) {
+ 
+ 			_ = preHandleMetadata(metadata) // error was pre-checked
+ 
+-			proxy, rule, err := resolveMetadata(metadata)
++			proxy, rule, err := resolveMetadata(context.Background(), metadata)
+ 			if err != nil {
+ 				log.Warnln("[UDP] Parse metadata failed: %s", err.Error())
+ 				return nil, nil, err
+@@ -551,7 +558,7 @@ func handleTCPConn(connCtx C.ConnContext) {
+ 		}()
+ 	}
+ 
+-	proxy, rule, err := resolveMetadata(metadata)
++	proxy, rule, err := resolveMetadata(context.Background(), metadata)
+ 	if err != nil {
+ 		log.Warnln("[Metadata] parse failed: %s", err.Error())
+ 		return
+@@ -595,7 +602,7 @@ func handleTCPConn(connCtx C.ConnContext) {
+ 			peekMutex.Lock()
+ 			defer peekMutex.Unlock()
+ 			peekBytes, _ = conn.Peek(conn.Buffered())
+-			_, err = remoteConn.Write(peekBytes)
++			err = writeEarlyHandshake(ctx, remoteConn, peekBytes)
+ 			if err != nil {
+ 				return
+ 			}
+@@ -651,12 +658,15 @@ func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection) {
+ 	}
+ }
+ 
+-func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
++func match(ctx context.Context, metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
+ 	configMux.RLock()
+ 	defer configMux.RUnlock()
+ 
+ 	var rematchChain []string
+ 	for {
++		if err := ctx.Err(); err != nil {
++			return nil, nil, err
++		}
+ 		var rematchProxy C.Proxy
+ 		var rematchRule C.Rule
+ 	GetRules:
+@@ -695,7 +705,7 @@ func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, err
+ 				return rematchProxy, rematchRule, nil
+ 			}
+ 			rematchChain = append(rematchChain, rematchProxy.Name())
+-			conn, err := rematchProxy.DialContext(context.Background(), metadata) // not a real connection, just for metadata update
++			conn, err := rematchProxy.DialContext(ctx, metadata) // not a real connection, just for metadata update
+ 			if conn != nil {
+ 				_ = conn.Close()
+ 			}
+@@ -736,25 +746,43 @@ func shouldStopRetry(err error) bool {
+ 	return false
+ }
+ 
+-func retry[T any](ctx context.Context, ft func(context.Context) (T, error), fe func(err error)) (t T, err error) {
++func retry[T io.Closer](ctx context.Context, attempt func(context.Context) (T, error), report func(error)) (T, error) {
++	const maxAttempts = 10
++	var zero T
+ 	s := slowdown.New()
+-	for i := 0; i < 10; i++ {
+-		t, err = ft(ctx)
+-		if err != nil {
+-			if fe != nil {
+-				fe(err)
+-			}
+-			if shouldStopRetry(err) {
+-				return
+-			}
+-			if s.Wait(ctx) == nil {
+-				continue
+-			} else {
+-				return
++	for i := 1; ; i++ {
++		if err := ctx.Err(); err != nil {
++			return zero, err
++		}
++		conn, err := attempt(ctx)
++		if err == nil {
++			if canceled := ctx.Err(); canceled != nil {
++				_ = conn.Close()
++				return zero, canceled
+ 			}
+-		} else {
+-			break
++			return conn, nil
++		}
++		if report != nil {
++			report(err)
++		}
++		if canceled := ctx.Err(); canceled != nil {
++			return zero, canceled
++		}
++		if i == maxAttempts || shouldStopRetry(err) {
++			return zero, err
++		}
++		if err := s.Wait(ctx); err != nil {
++			return zero, err
+ 		}
+ 	}
+-	return
++}
++
++func writeEarlyHandshake(ctx context.Context, conn net.Conn, payload []byte) (err error) {
++	if err = ctx.Err(); err != nil {
++		return err
++	}
++	done := N.SetupContextForConn(ctx, conn)
++	defer done(&err)
++	_, err = conn.Write(payload)
++	return err
+ }
+diff --git a/tunnel/dial_budget_test.go b/tunnel/dial_budget_test.go
+new file mode 100644
+index 00000000..97bd72f8
+--- /dev/null
++++ b/tunnel/dial_budget_test.go
+@@ -0,0 +1,123 @@
++package tunnel
++
++import (
++	"context"
++	"errors"
++	"io"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/component/resolver"
++)
++
++func TestRetrySkipsCanceledDial(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	_, err := retry(ctx, func(context.Context) (net.Conn, error) {
++		t.Fatal("dial started after cancellation")
++		return nil, nil
++	}, nil)
++	if !errors.Is(err, context.Canceled) {
++		t.Fatalf("retry error = %v, want context.Canceled", err)
++	}
++}
++
++func TestRetryClosesConnectionReturnedAfterCancellation(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	client, peer := net.Pipe()
++	defer client.Close()
++	defer peer.Close()
++	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	conn, err := retry(ctx, func(context.Context) (net.Conn, error) {
++		cancel()
++		return client, nil
++	}, nil)
++	if conn != nil || !errors.Is(err, context.Canceled) {
++		t.Fatalf("retry returned (%v, %v), want (nil, context.Canceled)", conn, err)
++	}
++	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
++		t.Fatalf("peer read error = %v, want EOF", err)
++	}
++}
++
++func TestRetryAfterTransientDialFailure(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
++	defer cancel()
++	client, peer := net.Pipe()
++	defer client.Close()
++	defer peer.Close()
++	attempts := 0
++	conn, err := retry(ctx, func(context.Context) (net.Conn, error) {
++		attempts++
++		if attempts == 1 {
++			return nil, io.ErrUnexpectedEOF
++		}
++		return client, nil
++	}, nil)
++	if conn != client || err != nil || attempts != 2 {
++		t.Fatalf("retry returned (%v, %v) after %d attempts, want success on second attempt", conn, err, attempts)
++	}
++}
++
++func TestRetryStopsOnPermanentDialFailure(t *testing.T) {
++	attempts := 0
++	_, err := retry(context.Background(), func(context.Context) (net.Conn, error) {
++		attempts++
++		return nil, resolver.ErrIPNotFound
++	}, nil)
++	if !errors.Is(err, resolver.ErrIPNotFound) || attempts != 1 {
++		t.Fatalf("retry returned %v after %d attempts, want ErrIPNotFound after one attempt", err, attempts)
++	}
++}
++
++func TestEarlyHandshakeWriteStopsAtDeadline(t *testing.T) {
++	client, peer := net.Pipe()
++	defer client.Close()
++	defer peer.Close()
++	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
++	defer cancel()
++	if err := writeEarlyHandshake(ctx, client, []byte("first payload")); !errors.Is(err, context.DeadlineExceeded) {
++		t.Fatalf("handshake error = %v, want context.DeadlineExceeded", err)
++	}
++	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
++		t.Fatalf("peer read error = %v, want EOF", err)
++	}
++}
++
++func TestSuccessfulEarlyHandshakeSurvivesCancellation(t *testing.T) {
++	client, peer := net.Pipe()
++	defer client.Close()
++	defer peer.Close()
++	deadline := time.Now().Add(time.Second)
++	if err := client.SetDeadline(deadline); err != nil {
++		t.Fatal(err)
++	}
++	if err := peer.SetDeadline(deadline); err != nil {
++		t.Fatal(err)
++	}
++	go func() {
++		if _, err := io.ReadFull(peer, make([]byte, 1)); err == nil {
++			_, _ = peer.Write([]byte("b"))
++		}
++	}()
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	if err := writeEarlyHandshake(ctx, client, []byte("a")); err != nil {
++		t.Fatal(err)
++	}
++	cancel()
++	var response [1]byte
++	if _, err := io.ReadFull(client, response[:]); err != nil || response[0] != 'b' {
++		t.Fatalf("read after handshake returned (%q, %v), want b", response, err)
++	}
++}

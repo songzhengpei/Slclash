@@ -22,6 +22,7 @@ class MihomoPatcher {
       'vpn-runtime-hooks.patch',
       'anytls-network-handover.patch',
       'protocol-network-handover.patch',
+      'dial-budget.patch',
     ]) {
       _applyPatch(name);
     }
