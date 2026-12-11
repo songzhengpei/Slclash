@@ -92,12 +92,12 @@ func sideUpdateExternalProvider(p cp.Provider, bytes []byte) error {
 	return providerbridge.SideUpdateExternalProvider(p, bytes)
 }
 
-func updateListeners() {
+func updateListeners() error {
 	if !isRunning {
-		return
+		return nil
 	}
 	if currentConfig == nil {
-		return
+		return nil
 	}
 	listeners := currentConfig.Listeners
 	general := currentConfig.General
@@ -115,23 +115,26 @@ func updateListeners() {
 	listener.ReCreateSocks(general.SocksPort, tunnel.Tunnel)
 	listener.ReCreateRedir(general.RedirPort, tunnel.Tunnel)
 	listener.ReCreateTProxy(general.TProxyPort, tunnel.Tunnel)
-	listener.ReCreateMixed(general.MixedPort, tunnel.Tunnel)
+	if err := listener.ReCreateMixed(general.MixedPort, tunnel.Tunnel); err != nil {
+		return fmt.Errorf("Mixed proxy port %d: %w", general.MixedPort, err)
+	}
 	listener.ReCreateShadowSocks(general.ShadowSocksConfig, tunnel.Tunnel)
 	listener.ReCreateVmess(general.VmessConfig, tunnel.Tunnel)
 	listener.ReCreateTuic(general.TuicServer, tunnel.Tunnel)
 	if runtime.GOOS != "android" {
 		listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 	}
+	return verifyConfiguredListeners()
 }
 
 func stopListeners() {
+	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.PatchInboundListeners(map[string]constant.InboundListener{}, tunnel.Tunnel, true)
 	listener.PatchTunnel(nil, tunnel.Tunnel)
 	listener.ReCreateHTTP(0, tunnel.Tunnel)
 	listener.ReCreateSocks(0, tunnel.Tunnel)
 	listener.ReCreateRedir(0, tunnel.Tunnel)
 	listener.ReCreateTProxy(0, tunnel.Tunnel)
-	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.ReCreateShadowSocks("", tunnel.Tunnel)
 	listener.ReCreateVmess("", tunnel.Tunnel)
 	listener.ReCreateTuic(LC.TuicServer{}, tunnel.Tunnel)
@@ -236,8 +239,7 @@ func updateConfig(params *UpdateParams) error {
 		general.Tun.Stack = *params.Tun.Stack
 	}
 
-	updateListeners()
-	return verifyConfiguredListeners()
+	return updateListeners()
 }
 
 // Mihomo's listener setters log bind failures instead of returning them.
@@ -329,8 +331,7 @@ func applyConfigLocked(params *SetupParams) error {
 	hub.ApplyConfig(currentConfig)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)
-	updateListeners()
-	return verifyConfiguredListeners()
+	return updateListeners()
 }
 
 func getRawProxyGroupNames(path string) []string {

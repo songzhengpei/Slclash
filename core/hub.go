@@ -71,17 +71,20 @@ func initClashLocked(paramsString string) bool {
 	return isInit
 }
 
-func handleStartListener() bool {
+func handleStartListener() error {
 	runLock.Lock()
 	defer runLock.Unlock()
-	startListenerLocked()
-	return true
+	return startListenerLocked()
 }
 
-func startListenerLocked() {
+func startListenerLocked() error {
 	isRunning = true
-	updateListeners()
+	if err := updateListeners(); err != nil {
+		stopListenerLocked()
+		return err
+	}
 	resolver.ResetConnection()
+	return nil
 }
 
 func handleStopListener() bool {

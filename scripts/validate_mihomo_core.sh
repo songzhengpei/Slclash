@@ -29,7 +29,7 @@ cd ..
 # The wrapper is Android-specific and cannot be tested as a Linux
 # executable. Test the patched Mihomo package here; the arm64 build
 # below validates the complete wrapper and native library.
-(cd core/Clash.Meta && go test ./dns ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
+(cd core/Clash.Meta && go test ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)
 (cd core && go test ./providerbridge ./configfixture)

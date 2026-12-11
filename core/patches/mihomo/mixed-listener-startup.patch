@@ -1,0 +1,153 @@
+diff --git a/listener/listener.go b/listener/listener.go
+index 3a0a8aad..8d07a3f2 100644
+--- a/listener/listener.go
++++ b/listener/listener.go
+@@ -440,11 +440,10 @@ func ReCreateTProxy(port int, tunnel C.Tunnel) {
+ 	log.Infoln("TProxy server listening at: %s", tproxyListener.Address())
+ }
+ 
+-func ReCreateMixed(port int, tunnel C.Tunnel) {
++func ReCreateMixed(port int, tunnel C.Tunnel) (err error) {
+ 	mixedMux.Lock()
+ 	defer mixedMux.Unlock()
+ 
+-	var err error
+ 	defer func() {
+ 		if err != nil {
+ 			log.Errorln("Start Mixed(http+socks) server error: %s", err.Error())
+@@ -453,46 +452,38 @@ func ReCreateMixed(port int, tunnel C.Tunnel) {
+ 
+ 	addr := genAddr(bindAddress, port, allowLan)
+ 
+-	shouldTCPIgnore := false
+-	shouldUDPIgnore := false
++	if mixedListener != nil && mixedUDPLister != nil &&
++		mixedListener.RawAddress() == addr && mixedUDPLister.RawAddress() == addr {
++		return nil
++	}
+ 
+ 	if mixedListener != nil {
+-		if mixedListener.RawAddress() != addr {
+-			mixedListener.Close()
+-			mixedListener = nil
+-		} else {
+-			shouldTCPIgnore = true
+-		}
++		mixedListener.Close()
++		mixedListener = nil
+ 	}
+ 	if mixedUDPLister != nil {
+-		if mixedUDPLister.RawAddress() != addr {
+-			mixedUDPLister.Close()
+-			mixedUDPLister = nil
+-		} else {
+-			shouldUDPIgnore = true
+-		}
++		mixedUDPLister.Close()
++		mixedUDPLister = nil
+ 	}
+-
+-	if shouldTCPIgnore && shouldUDPIgnore {
+-		return
+-	}
+-
+ 	if portIsZero(addr) {
+-		return
++		return nil
+ 	}
+ 
+-	mixedListener, err = mixed.New(addr, tunnel)
++	tcp, err := mixed.New(addr, tunnel)
+ 	if err != nil {
+-		return
++		return err
+ 	}
+ 
+-	mixedUDPLister, err = socks.NewUDP(addr, tunnel)
++	udp, err := socks.NewUDP(addr, tunnel)
+ 	if err != nil {
+-		mixedListener.Close()
+-		return
++		tcp.Close()
++		return err
+ 	}
+ 
++	mixedListener = tcp
++	mixedUDPLister = udp
+ 	log.Infoln("Mixed(http+socks) proxy listening at: %s", mixedListener.Address())
++	return nil
+ }
+ 
+ func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
+@@ -681,11 +672,13 @@ func GetPorts() *Ports {
+ 		ports.TProxyPort = port
+ 	}
+ 
+-	if mixedListener != nil {
++	mixedMux.Lock()
++	if mixedListener != nil && mixedUDPLister != nil {
+ 		_, portStr, _ := net.SplitHostPort(mixedListener.Address())
+ 		port, _ := strconv.Atoi(portStr)
+ 		ports.MixedPort = port
+ 	}
++	mixedMux.Unlock()
+ 
+ 	if shadowSocksListener != nil {
+ 		ports.ShadowSocksConfig = shadowSocksListener.Config()
+diff --git a/listener/mixed_startup_test.go b/listener/mixed_startup_test.go
+new file mode 100644
+index 00000000..8093af02
+--- /dev/null
++++ b/listener/mixed_startup_test.go
+@@ -0,0 +1,51 @@
++package listener
++
++import (
++	"net"
++	"net/netip"
++	"testing"
++)
++
++func TestMixedListenerRejectsOccupiedPortAndCanRetry(t *testing.T) {
++	for _, network := range []string{"tcp", "udp"} {
++		t.Run(network, func(t *testing.T) {
++			var address net.Addr
++			var release func() error
++			if network == "tcp" {
++				socket, err := net.Listen("tcp4", "127.0.0.1:0")
++				if err != nil {
++					t.Fatal(err)
++				}
++				address, release = socket.Addr(), socket.Close
++			} else {
++				socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
++				if err != nil {
++					t.Fatal(err)
++				}
++				address, release = socket.LocalAddr(), socket.Close
++			}
++			defer release()
++			defer ReCreateMixed(0, nil)
++			endpoint, err := netip.ParseAddrPort(address.String())
++			if err != nil {
++				t.Fatal(err)
++			}
++			portNumber := int(endpoint.Port())
++			if err := ReCreateMixed(portNumber, nil); err == nil {
++				t.Fatalf("bound mixed listener to occupied %s port %d", network, portNumber)
++			}
++			if actual := GetPorts().MixedPort; actual != 0 {
++				t.Fatalf("failed startup reported mixed port %d", actual)
++			}
++			if err := release(); err != nil {
++				t.Fatal(err)
++			}
++			if err := ReCreateMixed(portNumber, nil); err != nil {
++				t.Fatalf("retry after releasing %s port %d: %v", network, portNumber, err)
++			}
++			if actual := GetPorts().MixedPort; actual != portNumber {
++				t.Fatalf("reported mixed port %d, want %d", actual, portNumber)
++			}
++		})
++	}
++}

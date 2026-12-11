@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -44,5 +45,29 @@ class CoreListenersTest {
         assertFalse(result("""{"code":-1,"data":true}"""))
         assertFalse(result(null))
         assertFalse(result("invalid"))
+    }
+
+    @Test
+    fun bindFailureCarriesPortAndDoesNotAcknowledgeStartup() = runBlocking {
+        val failure = invokeCoreLifecycleAction("startListener") { _, complete ->
+            complete("""{"code":-1,"data":false,"message":"Mixed proxy port 7890: address already in use","portInUse":true}""")
+        }
+        assertFalse(failure.success)
+        assertTrue(failure.portInUse)
+        val result = startCoreListeners { failure }
+        assertFalse(result.success)
+        assertEquals("PROXY_LISTENER_START_FAILED", result.errorCode)
+        assertEquals("Mixed proxy port 7890: address already in use", result.message)
+    }
+
+    @Test
+    fun startupRetriesWhenRevokedVpnReleasesPort() = runBlocking {
+        var attempts = 0
+        val result = startCoreListeners {
+            attempts++
+            if (attempts == 1) CoreLifecycleAck(false, portInUse = true) else CoreLifecycleAck(true)
+        }
+        assertTrue(result.success)
+        assertEquals(2, attempts)
     }
 }

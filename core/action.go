@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
+	"syscall"
 	"unsafe"
 )
 
@@ -14,11 +16,13 @@ type Action struct {
 }
 
 type ActionResult struct {
-	Id       string      `json:"id"`
-	Method   Method      `json:"method"`
-	Data     interface{} `json:"data"`
-	Code     int         `json:"code"`
-	callback unsafe.Pointer
+	Id        string      `json:"id"`
+	Method    Method      `json:"method"`
+	Data      interface{} `json:"data"`
+	Code      int         `json:"code"`
+	Message   string      `json:"message,omitempty"`
+	PortInUse bool        `json:"portInUse,omitempty"`
+	callback  unsafe.Pointer
 }
 
 func (result ActionResult) Json() ([]byte, error) {
@@ -204,7 +208,13 @@ func handleAction(action *Action, result ActionResult) {
 		result.success(true)
 		return
 	case startListenerMethod:
-		result.success(handleStartListener())
+		if err := handleStartListener(); err != nil {
+			result.Message = err.Error()
+			result.PortInUse = errors.Is(err, syscall.EADDRINUSE)
+			result.error(false)
+			return
+		}
+		result.success(true)
 		return
 	case stopListenerMethod:
 		result.success(handleStopListener())

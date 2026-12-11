@@ -6,9 +6,7 @@ import android.net.ProxyInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
-import android.os.Parcel
 import android.os.Process
-import android.os.RemoteException
 import android.os.UserManager
 import android.util.Log
 import androidx.core.content.getSystemService
@@ -164,22 +162,21 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         // synchronously so a later explicit Start cannot reuse a stale
         // RUNNING session while shutdown is still being dispatched.
         tunEstablished = false
+        Phase4Mark.emit("vpn_revoked")
         val revokedSessionId = State.snapshot.sessionId
         VpnRecoveryStore(this).clear()
         GlobalState.launch {
-            var stoppedRevokedSession = false
             State.runLock.withLock {
                 if (shouldStopRevokedSession(revokedSessionId, State.snapshot)) {
                     shutdown("vpn_revoked")
-                    State.snapshot = SessionSnapshot.stopped(
+                    val stopped = SessionSnapshot.stopped(
                         ServiceErrorCode.VPN_REVOKED,
                         "VPN ownership was revoked by Android",
                     )
-                    stoppedRevokedSession = true
+                    val finishRevocation = State.onVpnRevoked
+                    if (finishRevocation != null) finishRevocation(stopped)
+                    else State.snapshot = stopped
                 }
-            }
-            if (stoppedRevokedSession) {
-                stopService(Intent(this@VpnService, RemoteService::class.java))
             }
         }
         super.onRevoke()
@@ -269,25 +266,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
 
     inner class LocalBinder : Binder() {
         fun getService(): VpnService = this@VpnService
-
-        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            try {
-                val isSuccess = super.onTransact(code, data, reply, flags)
-                if (!isSuccess) {
-                    GlobalState.log("VpnService disconnected")
-                    handleDestroy()
-                }
-                return isSuccess
-            } catch (e: RemoteException) {
-                GlobalState.log("VpnService onTransact $e")
-                return false
-            }
-        }
     }
 
-    override fun onBind(intent: Intent): IBinder {
-        return binder
-    }
+    override fun onBind(intent: Intent): IBinder? =
+        if (intent.action == SystemVpnService.SERVICE_INTERFACE) super.onBind(intent) else binder
 
     private fun handleStart(options: VpnOptions) {
         Phase4Mark.emit(
@@ -414,7 +396,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             loader.load()
             val options = State.options
                 ?: throw IllegalStateException("VPN options is null")
-            check(setCoreListeners(true)) { "Core listeners did not start" }
+            val listeners = startCoreListeners()
+            if (!listeners.success) {
+                throw ServiceStartException(ServiceErrorCode.PROXY_LISTENER_START_FAILED, listeners.message)
+            }
             handleStart(options)
             ServiceOperationResult.success()
         } catch (e: ServiceStartException) {
@@ -504,7 +489,8 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                 // A checkpoint can restore PAUSED without ever calling start().
                 // Load the runtime modules before recreating TUN in that path.
                 loader.load()
-                check(setCoreListeners(true)) { "Core listeners did not resume" }
+                val listeners = startCoreListeners()
+                check(listeners.success) { listeners.message ?: "Core listeners did not resume" }
                 handleStart(it)
                 Phase4Mark.emit(
                     "vpn_tun_observed",
@@ -570,5 +556,5 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
 
 private class ServiceStartException(
     val errorCode: String,
-    message: String,
+    message: String?,
 ) : Exception(message)

@@ -103,6 +103,10 @@ class RemoteService : Service(), CoroutineScope {
     override val coroutineContext = serviceJob + Dispatchers.Default
     private val sessionCounter = AtomicLong(System.currentTimeMillis())
     private var delegateGeneration = 0L
+    private val finishVpnRevocation: (SessionSnapshot) -> Unit = { stopped ->
+        clearDelegate()
+        applySession(stopped)
+    }
     private val smartPausePolicy = SmartPausePolicy()
     @Volatile private var smartPauseConfig = SmartPauseConfig()
     @Volatile private var latestPhysicalNetwork: PhysicalNetworkSnapshot? = null
@@ -136,6 +140,7 @@ class RemoteService : Service(), CoroutineScope {
 
     override fun onCreate() {
         super.onCreate()
+        State.onVpnRevoked = finishVpnRevocation
         recoveryStore.readValid()?.let { checkpoint ->
             if (TaskRemovalExitGuard.applyIfNeeded(this, checkpoint)) {
                 forceNonSticky = true
@@ -1615,6 +1620,7 @@ class RemoteService : Service(), CoroutineScope {
     }
 
     override fun onDestroy() {
+        if (State.onVpnRevoked === finishVpnRevocation) State.onVpnRevoked = null
         foregroundAppObserver.close()
         PhysicalNetworkControlPlane.detach()
         resetAllPolicyRetries()

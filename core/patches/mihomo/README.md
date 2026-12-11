@@ -12,6 +12,8 @@
 
 [`dns-network-handover.patch`](dns-network-handover.patch) isolates DNS caches, in-flight lookups, and DoH, DoT, and DoQ transports across outbound network changes.
 
+[`mixed-listener-startup.patch`](mixed-listener-startup.patch) reports bind errors and publishes the mixed port only after both TCP and UDP listeners start.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

@@ -2,9 +2,12 @@ package com.follow.clash.service
 
 import com.follow.clash.core.Core
 import com.follow.clash.common.Phase4Mark
+import com.follow.clash.service.models.ServiceErrorCode
+import com.follow.clash.service.models.ServiceOperationResult
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -14,12 +17,44 @@ import kotlin.coroutines.suspendCoroutine
 internal suspend fun setCoreListeners(running: Boolean): Boolean =
     coreLifecycleAction(if (running) "startListener" else "stopListener")
 
+internal suspend fun startCoreListeners(
+    start: suspend () -> CoreLifecycleAck = { invokeCoreLifecycleAction("startListener") },
+): ServiceOperationResult {
+    // The outgoing VPN may still be releasing its ports after Android revokes it.
+    var retries = 7
+    while (true) {
+        val result = start()
+        if (result.success) return ServiceOperationResult.success()
+        if (!result.portInUse || retries == 0) {
+            return ServiceOperationResult.failure(
+                ServiceErrorCode.PROXY_LISTENER_START_FAILED,
+                result.message ?: "Core listeners did not start",
+            )
+        }
+        retries--
+        delay(100L)
+    }
+}
+
+internal data class CoreLifecycleAck(
+    val success: Boolean,
+    val message: String? = null,
+    val portInUse: Boolean = false,
+)
+
 internal suspend fun coreLifecycleAction(
     method: String,
     invoke: (String, (String?) -> Unit) -> Unit = { data, callback ->
         Core.invokeAction(data, callback)
     },
-): Boolean = withContext(NonCancellable) {
+): Boolean = invokeCoreLifecycleAction(method, invoke).success
+
+internal suspend fun invokeCoreLifecycleAction(
+    method: String,
+    invoke: (String, (String?) -> Unit) -> Unit = { data, callback ->
+        Core.invokeAction(data, callback)
+    },
+): CoreLifecycleAck = withContext(NonCancellable) {
     val confirmed = suspendCoroutine { continuation ->
         val action = JsonObject().apply {
             addProperty("id", "native-$method")
@@ -31,20 +66,24 @@ internal suspend fun coreLifecycleAction(
             mapOf("method" to method, "phase" to "dispatch"),
         )
         invoke(action) { result ->
-            val success = runCatching {
+            val ack = runCatching {
                 val value = JsonParser.parseString(result).asJsonObject
-                value.get("code").asInt == 0 && value.get("data").asBoolean
-            }.getOrDefault(false)
+                CoreLifecycleAck(
+                    success = value.get("code").asInt == 0 && value.get("data").asBoolean,
+                    message = value.get("message")?.asString,
+                    portInUse = value.get("portInUse")?.asBoolean == true,
+                )
+            }.getOrDefault(CoreLifecycleAck(false))
             Phase4Mark.emit(
                 "core_listener_action",
-                mapOf("method" to method, "phase" to "callback", "result" to success),
+                mapOf("method" to method, "phase" to "callback", "result" to ack.success, "port_in_use" to ack.portInUse),
             )
-            continuation.resume(success)
+            continuation.resume(ack)
         }
     }
     Phase4Mark.emit(
         "core_listener_action",
-        mapOf("method" to method, "phase" to "complete", "result" to confirmed),
+        mapOf("method" to method, "phase" to "complete", "result" to confirmed.success),
     )
     confirmed
 }

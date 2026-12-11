@@ -20,6 +20,8 @@ object State {
 
     val runLock = Mutex()
     @Volatile
+    var onVpnRevoked: ((SessionSnapshot) -> Unit)? = null
+    @Volatile
     var snapshot: SessionSnapshot = SessionSnapshot.stopped()
         set(value) {
             val previous = field

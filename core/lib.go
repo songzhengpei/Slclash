@@ -155,12 +155,12 @@ func handleStopTun() {
 	tunLock.Lock()
 	tunCloseTrace("tun_lock", "complete")
 	defer tunLock.Unlock()
-	closeTunLocked()
 	runLock.Lock()
 	defer runLock.Unlock()
 	if isRunning {
 		stopListenerLocked()
 	}
+	closeTunLocked()
 	clearTunHooks()
 }
 
@@ -203,11 +203,18 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	}
 	tunHandler = handler
 	runLock.Lock()
-	defer runLock.Unlock()
+	var listenerErr error
 	if !isRunning {
-		startListenerLocked()
+		listenerErr = startListenerLocked()
 	} else {
 		resolver.ResetConnection()
+	}
+	runLock.Unlock()
+	if listenerErr != nil {
+		log.Errorln("Start listeners for TUN failed: %v", listenerErr)
+		closeTunLocked()
+		clearTunHooks()
+		return false
 	}
 	return true
 }

@@ -86,7 +86,11 @@ class CommonService : Service(), IBaseService, CoroutineScope {
         shutdownComplete = false
         return try {
             loader.load()
-            check(setCoreListeners(true)) { "Core listeners did not start" }
+            val listeners = startCoreListeners()
+            if (!listeners.success) {
+                cleanupLocked(stopService = true)
+                return@withLock listeners
+            }
             operational = true
             ServiceOperationResult.success()
         } catch (e: Exception) {

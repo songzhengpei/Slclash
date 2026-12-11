@@ -44,8 +44,8 @@ func TestQuickSetupPreparesConfigWithoutStartingListeners(t *testing.T) {
 	if !handleGetIsInit() {
 		t.Fatal("config preparation did not initialize core")
 	}
-	if !handleStartListener() {
-		t.Fatal("native start failed")
+	if err := handleStartListener(); err != nil {
+		t.Fatalf("native start failed: %v", err)
 	}
 	if !handleStopListener() {
 		t.Fatal("native stop failed")

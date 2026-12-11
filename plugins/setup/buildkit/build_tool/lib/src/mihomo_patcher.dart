@@ -24,6 +24,7 @@ class MihomoPatcher {
       'protocol-network-handover.patch',
       'dial-budget.patch',
       'dns-network-handover.patch',
+      'mixed-listener-startup.patch',
     ]) {
       _applyPatch(name);
     }
