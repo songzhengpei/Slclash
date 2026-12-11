@@ -337,6 +337,7 @@ func forceGC() {
 //export updateDns
 func updateDns(s *C.char, networkChanged bool) {
 	if networkChanged {
+		dialer.AdvanceNetworkGeneration()
 		anytlsSession.InvalidateOutboundSessions()
 	}
 	if s != nil {

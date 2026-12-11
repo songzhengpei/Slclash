@@ -22,7 +22,7 @@
 
 - 智能暂停可由可信 IP/CIDR 或选中的前台应用触发。应用条件需要使用情况访问权限。离开选中应用后保留 30 秒，再和可信网络条件一起判断是否恢复。手动停止结束会话，手动恢复临时压制自动暂停，直到触发条件解除。
 - 启用切换清理时，物理网络切换、公共 Wi-Fi 完成认证、网络重新可用或部分同网络地址变化可触发恢复。恢复先重置 DNS 传输，再关闭已跟踪的业务连接。
-- 观察到出站网络变化后，Android 通知内核重置 DNS 传输并推进 AnyTLS 网络版本。新请求只复用当前版本的会话，旧流归还的会话会关闭。主动关闭已跟踪业务连接仍由切换清理开关控制。
+- 观察到出站网络变化后，Android 通知内核重置 DNS 传输并推进网络版本。支持的代理协议和复用传输按版本隔离底层连接，具体范围见 [Mihomo 补丁](../core/patches/mihomo/README.md)。主动关闭已跟踪业务连接仍由切换清理开关控制。
 
 入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
 

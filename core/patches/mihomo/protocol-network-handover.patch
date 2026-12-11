@@ -1,0 +1,2337 @@
+diff --git a/adapter/outbound/hysteria.go b/adapter/outbound/hysteria.go
+index 26032953..65061fb4 100644
+--- a/adapter/outbound/hysteria.go
++++ b/adapter/outbound/hysteria.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/dialer"
+ 	"github.com/metacubex/mihomo/component/ech"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/log"
+ 	hyCongestion "github.com/metacubex/mihomo/transport/hysteria/congestion"
+@@ -43,34 +44,42 @@ const (
+ type Hysteria struct {
+ 	*Base
+ 
+-	option *HysteriaOption
+-	client *core.Client
++	option  *HysteriaOption
++	clients *networkpath.Pool[*hysteriaNetworkClient]
+ 
+-	tlsConfig *tls.Config
+ 	echConfig *ech.Config
+ }
+ 
++type hysteriaNetworkClient struct {
++	*core.Client
++	tlsConfig *tls.Config
++}
++
+ func (h *Hysteria) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+-	tcpConn, err := h.client.DialTCP(metadata.String(), metadata.DstPort, h.genHdc(ctx))
++	tcpConn, release, err := networkpath.Open(h.clients, func(client *hysteriaNetworkClient) (net.Conn, error) {
++		return client.DialTCP(metadata.String(), metadata.DstPort, h.genHdc(ctx, client.tlsConfig))
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	return NewConn(tcpConn, h), nil
++	return NewConn(leaseConn(tcpConn, release), h), nil
+ }
+ 
+ func (h *Hysteria) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
+ 	if err := h.ResolveUDP(ctx, metadata); err != nil {
+ 		return nil, err
+ 	}
+-	udpConn, err := h.client.DialUDP(h.genHdc(ctx))
++	udpConn, release, err := networkpath.Open(h.clients, func(client *hysteriaNetworkClient) (core.UDPConn, error) {
++		return client.DialUDP(h.genHdc(ctx, client.tlsConfig))
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewPacketConn(&hyPacketConn{udpConn}, h), nil
++	return NewPacketConn(leasePacketConn(&hyPacketConn{udpConn}, release), h), nil
+ }
+ 
+-func (h *Hysteria) genHdc(ctx context.Context) hyUtils.PacketDialer {
++func (h *Hysteria) genHdc(ctx context.Context, tlsConfig *tls.Config) hyUtils.PacketDialer {
+ 	return &hyDialerWithContext{
+ 		ctx: context.Background(),
+ 		hyDialer: func(network string, rAddr net.Addr) (net.PacketConn, error) {
+@@ -82,7 +91,7 @@ func (h *Hysteria) genHdc(ctx context.Context) hyUtils.PacketDialer {
+ 			if err != nil {
+ 				return nil, err
+ 			}
+-			err = h.echConfig.ClientHandle(ctx, h.tlsConfig)
++			err = h.echConfig.ClientHandle(ctx, tlsConfig)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+@@ -233,11 +242,18 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
+ 	if option.DownSpeed != 0 {
+ 		down = uint64(option.DownSpeed * mbpsToBps)
+ 	}
+-	client, err := core.NewClient(
+-		addr, ports, option.Protocol, auth, tlsClientConfig, quicConfig, clientTransport, up, down, func(refBPS uint64) congestion.CongestionControl {
+-			return hyCongestion.NewBrutalSender(congestion.ByteCount(refBPS))
+-		}, obfuscator, hopInterval, option.FastOpen,
+-	)
++	clients, err := networkpath.NewPool(func() (*hysteriaNetworkClient, error) {
++		tlsConfig := tlsClientConfig.Clone()
++		client, err := core.NewClient(
++			addr, ports, option.Protocol, auth, tlsConfig, quicConfig.Clone(), clientTransport, up, down, func(refBPS uint64) congestion.CongestionControl {
++				return hyCongestion.NewBrutalSender(congestion.ByteCount(refBPS))
++			}, obfuscator, hopInterval, option.FastOpen,
++		)
++		if err != nil {
++			return nil, err
++		}
++		return &hysteriaNetworkClient{Client: client, tlsConfig: tlsConfig}, nil
++	}, (*hysteriaNetworkClient).Close)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("hysteria %s create error: %w", addr, err)
+ 	}
+@@ -254,8 +270,7 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
+ 			Prefer:       option.IPVersion,
+ 		}),
+ 		option:    &option,
+-		client:    client,
+-		tlsConfig: tlsClientConfig,
++		clients:   clients,
+ 		echConfig: echConfig,
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+@@ -265,10 +280,7 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
+ 
+ // Close implements C.ProxyAdapter
+ func (h *Hysteria) Close() error {
+-	if h.client != nil {
+-		return h.client.Close()
+-	}
+-	return nil
++	return h.clients.Close()
+ }
+ 
+ type hyPacketConn struct {
+diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
+index 4731611f..e3d0df0b 100644
+--- a/adapter/outbound/hysteria2.go
++++ b/adapter/outbound/hysteria2.go
+@@ -12,6 +12,7 @@ import (
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/ca"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/log"
+@@ -32,8 +33,13 @@ const defaultHopInterval = 30
+ type Hysteria2 struct {
+ 	*Base
+ 
+-	option *Hysteria2Option
+-	client *hysteria2.Client
++	option  *Hysteria2Option
++	clients *networkpath.Pool[*hysteria2NetworkClient]
++}
++
++type hysteria2NetworkClient struct {
++	*hysteria2.Client
++	realmTransport *http.Transport
+ }
+ 
+ type Hysteria2Option struct {
+@@ -90,33 +96,35 @@ type Hysteria2RealmOption struct {
+ }
+ 
+ func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+-	c, err := h.client.DialConn(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
++	c, release, err := networkpath.Open(h.clients, func(client *hysteria2NetworkClient) (net.Conn, error) {
++		return client.DialConn(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewConn(c, h), nil
++	return NewConn(leaseConn(c, release), h), nil
+ }
+ 
+ func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
+ 	if err = h.ResolveUDP(ctx, metadata); err != nil {
+ 		return nil, err
+ 	}
+-	pc, err := h.client.ListenPacket(ctx)
++	pc, release, err := networkpath.Open(h.clients, func(client *hysteria2NetworkClient) (net.PacketConn, error) {
++		pc, err := client.ListenPacket(ctx)
++		if err == nil && pc == nil {
++			err = errors.New("packetConn is nil")
++		}
++		return pc, err
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if pc == nil {
+-		return nil, errors.New("packetConn is nil")
+-	}
+-	return NewPacketConn(N.NewThreadSafePacketConn(pc), h), nil
++	return NewPacketConn(leasePacketConn(N.NewThreadSafePacketConn(pc), release), h), nil
+ }
+ 
+ // Close implements C.ProxyAdapter
+ func (h *Hysteria2) Close() error {
+-	if h.client != nil {
+-		return h.client.CloseWithError(errors.New("proxy removed"))
+-	}
+-	return nil
++	return h.clients.Close()
+ }
+ 
+ // ProxyInfo implements C.ProxyAdapter
+@@ -311,11 +319,33 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 		}
+ 	}
+ 
+-	client, err := hysteria2.NewClient(clientOptions)
++	outbound.clients, err = networkpath.NewPool(func() (*hysteria2NetworkClient, error) {
++		options := clientOptions
++		options.TLSConfig = clientOptions.TLSConfig.Clone()
++		options.QUICConfig = clientOptions.QUICConfig.Clone()
++		var realmTransport *http.Transport
++		if options.RealmOptions != nil {
++			realmOptions := *options.RealmOptions
++			controlClient := *realmOptions.HTTPClient
++			realmTransport = controlClient.Transport.(*http.Transport).Clone()
++			controlClient.Transport = realmTransport
++			realmOptions.HTTPClient = &controlClient
++			options.RealmOptions = &realmOptions
++		}
++		client, err := hysteria2.NewClient(options)
++		if err != nil {
++			return nil, err
++		}
++		return &hysteria2NetworkClient{Client: client, realmTransport: realmTransport}, nil
++	}, func(client *hysteria2NetworkClient) error {
++		if client.realmTransport != nil {
++			client.realmTransport.CloseIdleConnections()
++		}
++		return client.CloseWithError(net.ErrClosed)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	outbound.client = client
+ 
+ 	return outbound, nil
+ }
+diff --git a/adapter/outbound/mieru.go b/adapter/outbound/mieru.go
+index 9f4e82d6..706e4cf5 100644
+--- a/adapter/outbound/mieru.go
++++ b/adapter/outbound/mieru.go
+@@ -9,6 +9,7 @@ import (
+ 	"sync"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	C "github.com/metacubex/mihomo/constant"
+ 
+@@ -22,9 +23,14 @@ import (
+ 
+ type Mieru struct {
+ 	*Base
+-	option *MieruOption
+-	client mieruclient.Client
++	option  *MieruOption
++	clients *networkpath.Pool[*mieruNetworkClient]
++}
++
++type mieruNetworkClient struct {
++	mieruclient.Client
+ 	mu     sync.Mutex
++	closed bool
+ }
+ 
+ type MieruOption struct {
+@@ -73,15 +79,12 @@ func (dr mieruDNSResolver) LookupIP(ctx context.Context, network, host string) (
+ 
+ // DialContext implements C.ProxyAdapter
+ func (m *Mieru) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+-	if err := m.ensureClientIsRunning(); err != nil {
+-		return nil, err
+-	}
+ 	addr := metadataToMieruNetAddrSpec(metadata)
+-	c, err := m.client.DialContext(ctx, addr)
++	c, release, err := m.dial(ctx, addr)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("dial to %s failed: %w", addr, err)
+ 	}
+-	return NewConn(c, m), nil
++	return NewConn(leaseConn(c, release), m), nil
+ }
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+@@ -89,14 +92,12 @@ func (m *Mieru) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
+ 	if err = m.ResolveUDP(ctx, metadata); err != nil {
+ 		return nil, err
+ 	}
+-	if err := m.ensureClientIsRunning(); err != nil {
+-		return nil, err
+-	}
+-	c, err := m.client.DialContext(ctx, metadata.UDPAddr())
++	c, release, err := m.dial(ctx, metadata.UDPAddr())
+ 	if err != nil {
+ 		return nil, fmt.Errorf("dial to %s failed: %w", metadata.UDPAddr(), err)
+ 	}
+-	return NewPacketConn(N.NewThreadSafePacketConn(mierucommon.NewUDPAssociateWrapper(mierucommon.NewPacketOverStreamTunnel(c))), m), nil
++	pc := N.NewThreadSafePacketConn(mierucommon.NewUDPAssociateWrapper(mierucommon.NewPacketOverStreamTunnel(c)))
++	return NewPacketConn(leasePacketConn(pc, release), m), nil
+ }
+ 
+ // SupportUOT implements C.ProxyAdapter
+@@ -111,27 +112,25 @@ func (m *Mieru) ProxyInfo() C.ProxyInfo {
+ 	return info
+ }
+ 
+-func (m *Mieru) ensureClientIsRunning() error {
+-	m.mu.Lock()
+-	defer m.mu.Unlock()
+-
+-	if m.client.IsRunning() {
+-		return nil
+-	}
++func (m *Mieru) dial(ctx context.Context, addr net.Addr) (net.Conn, func(), error) {
++	return networkpath.Open(m.clients, func(client *mieruNetworkClient) (net.Conn, error) {
++		if err := client.ensureRunning(); err != nil {
++			return nil, err
++		}
++		return client.DialContext(ctx, addr)
++	})
++}
+ 
+-	// Create a dialer and add it to the client config, before starting the client.
+-	config, err := m.client.Load()
+-	if err != nil {
+-		return err
++func (c *mieruNetworkClient) ensureRunning() error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.closed {
++		return net.ErrClosed
+ 	}
+-	config.Dialer = m.dialer
+-	config.PacketDialer = mieruPacketDialer{Dialer: m.dialer}
+-	config.Resolver = mieruDNSResolver{prefer: m.prefer}
+-	if err := m.client.Store(config); err != nil {
+-		return err
++	if c.IsRunning() {
++		return nil
+ 	}
+-
+-	if err := m.client.Start(); err != nil {
++	if err := c.Start(); err != nil {
+ 		return fmt.Errorf("failed to start mieru client: %w", err)
+ 	}
+ 	return nil
+@@ -142,12 +141,6 @@ func NewMieru(option MieruOption) (*Mieru, error) {
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to build mieru client config: %w", err)
+ 	}
+-	c := mieruclient.NewClient()
+-	if err := c.Store(config); err != nil {
+-		return nil, fmt.Errorf("failed to store mieru client config: %w", err)
+-	}
+-	// Client is started lazily on the first use.
+-
+ 	var addr string
+ 	if option.Port != 0 {
+ 		addr = net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
+@@ -169,18 +162,37 @@ func NewMieru(option MieruOption) (*Mieru, error) {
+ 			Prefer:       option.IPVersion,
+ 		}),
+ 		option: &option,
+-		client: c,
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
++	outbound.clients, err = networkpath.NewPool(func() (*mieruNetworkClient, error) {
++		settings := *config
++		settings.Profile = proto.Clone(config.Profile).(*mierupb.ClientProfile)
++		settings.Dialer = outbound.dialer
++		settings.PacketDialer = mieruPacketDialer{Dialer: outbound.dialer}
++		settings.Resolver = mieruDNSResolver{prefer: outbound.prefer}
++		client := mieruclient.NewClient()
++		if err := client.Store(&settings); err != nil {
++			return nil, fmt.Errorf("failed to store mieru client config: %w", err)
++		}
++		return &mieruNetworkClient{Client: client}, nil
++	}, (*mieruNetworkClient).Close)
++	if err != nil {
++		return nil, err
++	}
+ 	return outbound, nil
+ }
+ 
+ // Close implements C.ProxyAdapter
+ func (m *Mieru) Close() error {
+-	m.mu.Lock()
+-	defer m.mu.Unlock()
+-	if m.client != nil && m.client.IsRunning() {
+-		return m.client.Stop()
++	return m.clients.Close()
++}
++
++func (c *mieruNetworkClient) Close() error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.closed = true
++	if c.IsRunning() {
++		return c.Stop()
+ 	}
+ 	return nil
+ }
+diff --git a/adapter/outbound/shadowquic.go b/adapter/outbound/shadowquic.go
+index 8fefe367..0322efaa 100644
+--- a/adapter/outbound/shadowquic.go
++++ b/adapter/outbound/shadowquic.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/ca"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/ntp"
+ 	"github.com/metacubex/mihomo/transport/shadowquic"
+@@ -19,8 +20,8 @@ import (
+ 
+ type ShadowQuic struct {
+ 	*Base
+-	option *ShadowQuicOption
+-	client *shadowquic.Client
++	option  *ShadowQuicOption
++	clients *networkpath.Pool[*shadowquic.Client]
+ 
+ 	quicConfig *quic.Config
+ 	tlsConfig  *tls.Config
+@@ -52,29 +53,30 @@ type ShadowQuicOption struct {
+ }
+ 
+ func (s *ShadowQuic) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+-	conn, err := s.client.DialContext(ctx, metadata)
++	conn, release, err := networkpath.Open(s.clients, func(client *shadowquic.Client) (net.Conn, error) {
++		return client.DialContext(ctx, metadata)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewConn(conn, s), nil
++	return NewConn(leaseConn(conn, release), s), nil
+ }
+ 
+ func (s *ShadowQuic) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
+ 	if err := s.ResolveUDP(ctx, metadata); err != nil {
+ 		return nil, err
+ 	}
+-	pc, err := s.client.ListenPacket(ctx, metadata)
++	pc, release, err := networkpath.Open(s.clients, func(client *shadowquic.Client) (net.PacketConn, error) {
++		return client.ListenPacket(ctx, metadata)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewPacketConn(pc, s), nil
++	return NewPacketConn(leasePacketConn(pc, release), s), nil
+ }
+ 
+ func (s *ShadowQuic) Close() error {
+-	if s.client != nil {
+-		return s.client.Close()
+-	}
+-	return nil
++	return s.clients.Close()
+ }
+ 
+ func (s *ShadowQuic) ProxyInfo() C.ProxyInfo {
+@@ -173,7 +175,7 @@ func NewShadowQuic(option ShadowQuicOption) (*ShadowQuic, error) {
+ 		tlsConfig:  tlsConfig,
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+-	outbound.client = shadowquic.NewClient(&shadowquic.ClientOption{
++	config := shadowquic.ClientOption{
+ 		UDPOverStream:        option.UDPOverStream,
+ 		CongestionController: option.CongestionController,
+ 		SendBPS:              utils.StringToBps(option.Up),
+@@ -181,13 +183,20 @@ func NewShadowQuic(option ShadowQuicOption) (*ShadowQuic, error) {
+ 		CWND:                 option.CWND,
+ 		BBRProfile:           option.BBRProfile,
+ 		Dial: func(ctx context.Context) (*quic.Conn, error) {
+-			_, quicConn, err := shadowquic.DialQuic(ctx, outbound.addr, outbound.DialOptions(), outbound.dialer, outbound.tlsConfig, outbound.quicConfig, shadowquic.DialQuicOption{Early: option.ZeroRTT})
++			_, quicConn, err := shadowquic.DialQuic(ctx, outbound.addr, outbound.DialOptions(), outbound.dialer, outbound.tlsConfig.Clone(), outbound.quicConfig.Clone(), shadowquic.DialQuicOption{Early: option.ZeroRTT})
+ 			if err != nil {
+ 				return nil, err
+ 			}
+ 			return quicConn, nil
+ 		},
+-	})
++	}
++	clients, err := networkpath.NewPool(func() (*shadowquic.Client, error) {
++		return shadowquic.NewClient(&config), nil
++	}, (*shadowquic.Client).Close)
++	if err != nil {
++		return nil, err
++	}
++	outbound.clients = clients
+ 
+ 	return outbound, nil
+ }
+diff --git a/adapter/outbound/shadowsocks.go b/adapter/outbound/shadowsocks.go
+index 8c562a8d..0e338444 100644
+--- a/adapter/outbound/shadowsocks.go
++++ b/adapter/outbound/shadowsocks.go
+@@ -8,6 +8,7 @@ import (
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/common/structure"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/ntp"
+ 	gost "github.com/metacubex/mihomo/transport/gost"
+@@ -37,7 +38,7 @@ type ShadowSocks struct {
+ 	shadowTLSOption *shadowtls.ShadowTLSOption
+ 	restlsConfig    *restls.Config
+ 	jlsConfig       *jls.ClientConfig
+-	kcptunClient    *kcptun.Client
++	kcptunClient    *networkpath.Pool[*kcptun.Client]
+ }
+ 
+ type ShadowSocksOption struct {
+@@ -213,7 +214,17 @@ func (ss *ShadowSocks) StreamConnContext(ctx context.Context, c net.Conn, metada
+ 
+ func (ss *ShadowSocks) dialContext(ctx context.Context) (c net.Conn, err error) {
+ 	if ss.kcptunClient != nil {
+-		return ss.kcptunClient.OpenStream(ctx, ss.listenPacketContext)
++		stream, release, err := networkpath.Open(ss.kcptunClient, func(client *kcptun.Client) (net.Conn, error) {
++			conn, err := client.OpenStream(ctx, ss.listenPacketContext)
++			if err != nil {
++				return nil, err
++			}
++			return conn, nil
++		})
++		if err != nil {
++			return nil, err
++		}
++		return leaseConn(stream, release), nil
+ 	}
+ 	return ss.dialer.DialContext(ctx, "tcp", ss.addr)
+ }
+@@ -314,7 +325,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 	var shadowTLSOpt *shadowtls.ShadowTLSOption
+ 	var restlsConfig *restls.Config
+ 	var jlsConfig *jls.ClientConfig
+-	var kcptunClient *kcptun.Client
++	var kcptunClient *networkpath.Pool[*kcptun.Client]
+ 	obfsMode := ""
+ 
+ 	decoder := structure.NewDecoder(structure.Option{TagName: "obfs", WeaklyTypedInput: true})
+@@ -458,7 +469,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 			return nil, fmt.Errorf("ss %s initialize kcptun-plugin error: %w", addr, err)
+ 		}
+ 
+-		kcptunClient = kcptun.NewClient(kcptun.Config{
++		config := kcptun.Config{
+ 			Key:          kcptunOpt.Key,
+ 			Crypt:        kcptunOpt.Crypt,
+ 			Mode:         kcptunOpt.Mode,
+@@ -484,7 +495,13 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 			FrameSize:    kcptunOpt.FrameSize,
+ 			StreamBuf:    kcptunOpt.StreamBuf,
+ 			KeepAlive:    kcptunOpt.KeepAlive,
+-		})
++		}
++		kcptunClient, err = networkpath.NewPool(func() (*kcptun.Client, error) {
++			return kcptun.NewClient(config), nil
++		}, (*kcptun.Client).Close)
++		if err != nil {
++			return nil, err
++		}
+ 		option.UDPOverTCP = true // must open uot
+ 	}
+ 	switch option.UDPOverTCPVersion {
+diff --git a/adapter/outbound/singmux.go b/adapter/outbound/singmux.go
+index 57a64c2e..3a3639bd 100644
+--- a/adapter/outbound/singmux.go
++++ b/adapter/outbound/singmux.go
+@@ -2,9 +2,11 @@ package outbound
+ 
+ import (
+ 	"context"
++	"net"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"github.com/metacubex/mihomo/component/proxydialer"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/log"
+@@ -16,7 +18,7 @@ import (
+ 
+ type SingMux struct {
+ 	ProxyAdapter
+-	client  *mux.Client
++	clients *networkpath.Pool[*mux.Client]
+ 	onlyTcp bool
+ }
+ 
+@@ -39,11 +41,13 @@ type BrutalOption struct {
+ }
+ 
+ func (s *SingMux) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+-	c, err := s.client.DialContext(ctx, "tcp", M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
++	c, release, err := networkpath.Open(s.clients, func(client *mux.Client) (net.Conn, error) {
++		return client.DialContext(ctx, "tcp", M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewConn(c, s), err
++	return NewConn(leaseConn(c, release), s), nil
+ }
+ 
+ func (s *SingMux) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
+@@ -53,14 +57,17 @@ func (s *SingMux) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
+ 	if err = s.ProxyAdapter.ResolveUDP(ctx, metadata); err != nil {
+ 		return nil, err
+ 	}
+-	pc, err := s.client.ListenPacket(ctx, M.SocksaddrFromNet(metadata.UDPAddr()))
++	pc, release, err := networkpath.Open(s.clients, func(client *mux.Client) (net.PacketConn, error) {
++		pc, err := client.ListenPacket(ctx, M.SocksaddrFromNet(metadata.UDPAddr()))
++		if err == nil && pc == nil {
++			err = E.New("packetConn is nil")
++		}
++		return pc, err
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if pc == nil {
+-		return nil, E.New("packetConn is nil")
+-	}
+-	return NewPacketConn(N.NewThreadSafePacketConn(pc), s), nil
++	return NewPacketConn(leasePacketConn(N.NewThreadSafePacketConn(pc), release), s), nil
+ }
+ 
+ func (s *SingMux) SupportUDP() bool {
+@@ -85,9 +92,7 @@ func (s *SingMux) ProxyInfo() C.ProxyInfo {
+ 
+ // Close implements C.ProxyAdapter
+ func (s *SingMux) Close() error {
+-	if s.client != nil {
+-		_ = s.client.Close()
+-	}
++	_ = s.clients.Close()
+ 	return s.ProxyAdapter.Close()
+ }
+ 
+@@ -96,7 +101,7 @@ func NewSingMux(option SingMuxOption, proxy ProxyAdapter) (ProxyAdapter, error)
+ 	// "TCP Brutal is only supported on Linux-based systems"
+ 
+ 	singDialer := proxydialer.NewSingDialer(proxydialer.New(proxy, option.Statistic))
+-	client, err := mux.NewClient(mux.Options{
++	options := mux.Options{
+ 		Dialer:         singDialer,
+ 		Logger:         log.SingLogger,
+ 		Protocol:       option.Protocol,
+@@ -110,13 +115,16 @@ func NewSingMux(option SingMuxOption, proxy ProxyAdapter) (ProxyAdapter, error)
+ 			SendBPS:    utils.StringToBps(option.BrutalOpts.Up),
+ 			ReceiveBPS: utils.StringToBps(option.BrutalOpts.Down),
+ 		},
+-	})
++	}
++	clients, err := networkpath.NewPool(func() (*mux.Client, error) {
++		return mux.NewClient(options)
++	}, (*mux.Client).Close)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	outbound := &SingMux{
+ 		ProxyAdapter: proxy,
+-		client:       client,
++		clients:      clients,
+ 		onlyTcp:      option.OnlyTcp,
+ 	}
+ 	return outbound, nil
+diff --git a/adapter/outbound/ssh.go b/adapter/outbound/ssh.go
+index 325e7239..408b95c5 100644
+--- a/adapter/outbound/ssh.go
++++ b/adapter/outbound/ssh.go
+@@ -12,6 +12,7 @@ import (
+ 	"sync"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 
+ 	"github.com/metacubex/randv2"
+@@ -23,7 +24,11 @@ type Ssh struct {
+ 
+ 	option *SshOption
+ 
+-	config *ssh.ClientConfig
++	config  *ssh.ClientConfig
++	clients *networkpath.Pool[*sshNetworkClient]
++}
++
++type sshNetworkClient struct {
+ 	client *ssh.Client
+ 	cMutex sync.Mutex
+ }
+@@ -42,23 +47,25 @@ type SshOption struct {
+ }
+ 
+ func (s *Ssh) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+-	client, err := s.connect(ctx, s.addr)
+-	if err != nil {
+-		return nil, err
+-	}
+-	c, err := client.DialContext(ctx, "tcp", metadata.RemoteAddress())
++	c, release, err := networkpath.Open(s.clients, func(state *sshNetworkClient) (net.Conn, error) {
++		client, err := s.connect(ctx, state, s.addr)
++		if err != nil {
++			return nil, err
++		}
++		return client.DialContext(ctx, "tcp", metadata.RemoteAddress())
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	return NewConn(c, s), nil
++	return NewConn(leaseConn(c, release), s), nil
+ }
+ 
+-func (s *Ssh) connect(ctx context.Context, addr string) (client *ssh.Client, err error) {
+-	s.cMutex.Lock()
+-	defer s.cMutex.Unlock()
+-	if s.client != nil {
+-		return s.client, nil
++func (s *Ssh) connect(ctx context.Context, state *sshNetworkClient, addr string) (client *ssh.Client, err error) {
++	state.cMutex.Lock()
++	defer state.cMutex.Unlock()
++	if state.client != nil {
++		return state.client, nil
+ 	}
+ 	c, err := s.dialer.DialContext(ctx, "tcp", addr)
+ 	if err != nil {
+@@ -87,15 +94,15 @@ func (s *Ssh) connect(ctx context.Context, addr string) (client *ssh.Client, err
+ 	}
+ 	client = ssh.NewClient(clientConn, chans, reqs)
+ 
+-	s.client = client
++	state.client = client
+ 
+ 	go func() {
+ 		_ = client.Wait() // wait shutdown
+ 		_ = client.Close()
+-		s.cMutex.Lock()
+-		defer s.cMutex.Unlock()
+-		if s.client == client {
+-			s.client = nil
++		state.cMutex.Lock()
++		defer state.cMutex.Unlock()
++		if state.client == client {
++			state.client = nil
+ 		}
+ 	}()
+ 
+@@ -123,10 +130,14 @@ func (s *Ssh) ProxyInfo() C.ProxyInfo {
+ 
+ // Close implements C.ProxyAdapter
+ func (s *Ssh) Close() error {
+-	s.cMutex.Lock()
+-	defer s.cMutex.Unlock()
+-	if s.client != nil {
+-		return s.client.Close()
++	return s.clients.Close()
++}
++
++func (state *sshNetworkClient) Close() error {
++	state.cMutex.Lock()
++	defer state.cMutex.Unlock()
++	if state.client != nil {
++		return state.client.Close()
+ 	}
+ 	return nil
+ }
+@@ -217,5 +228,12 @@ func NewSsh(option SshOption) (*Ssh, error) {
+ 		config: &config,
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
++	clients, err := networkpath.NewPool(func() (*sshNetworkClient, error) {
++		return &sshNetworkClient{}, nil
++	}, (*sshNetworkClient).Close)
++	if err != nil {
++		return nil, err
++	}
++	outbound.clients = clients
+ 	return outbound, nil
+ }
+diff --git a/adapter/outbound/sudoku.go b/adapter/outbound/sudoku.go
+index 2b8a92be..8c371d3b 100644
+--- a/adapter/outbound/sudoku.go
++++ b/adapter/outbound/sudoku.go
+@@ -2,6 +2,7 @@ package outbound
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"strconv"
+@@ -9,6 +10,7 @@ import (
+ 	"sync"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/transport/sudoku"
+ 	"github.com/metacubex/mihomo/transport/sudoku/obfs/httpmask"
+@@ -19,11 +21,12 @@ type Sudoku struct {
+ 	option   *SudokuOption
+ 	baseConf sudoku.ProtocolConfig
+ 
+-	muxDialer *sudoku.MultiplexDialer
++	muxDialers *networkpath.Pool[*sudoku.MultiplexDialer]
+ 
+ 	httpMaskMu     sync.Mutex
+ 	httpMaskClient *httpmask.TunnelClient
+ 	httpMaskKey    string
++	httpMaskEpoch  uint64
+ }
+ 
+ type SudokuOption struct {
+@@ -245,10 +248,13 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
+ 	}
+ 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+ 	if baseConf.SessionMuxEnabled() {
+-		outbound.muxDialer, err = sudoku.NewMultiplexDialer(func(ctx context.Context) (net.Conn, error) {
++		dialBase := func(ctx context.Context) (net.Conn, error) {
+ 			cfg := outbound.baseConf
+ 			return outbound.dialAndHandshake(ctx, &cfg)
+-		})
++		}
++		outbound.muxDialers, err = networkpath.NewPool(func() (*sudoku.MultiplexDialer, error) {
++			return sudoku.NewMultiplexDialer(dialBase)
++		}, (*sudoku.MultiplexDialer).Close)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -257,10 +263,10 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
+ }
+ 
+ func (s *Sudoku) Close() error {
+-	if s.muxDialer != nil {
+-		_ = s.muxDialer.Close()
++	if s.muxDialers != nil {
++		_ = s.muxDialers.Close()
+ 	}
+-	s.resetHTTPMaskClient()
++	s.resetHTTPMaskClient(nil)
+ 	return s.Base.Close()
+ }
+ 
+@@ -294,7 +300,11 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+ 	if !cfg.DisableHTTPMask && httpTunnelModeEnabled(cfg.HTTPMaskMode) {
+ 		muxMode := cfg.MultiplexMode()
+ 		if muxMode == "auto" && strings.ToLower(strings.TrimSpace(cfg.HTTPMaskMode)) != "ws" {
+-			if client, cerr := s.getOrCreateHTTPMaskClient(cfg); cerr == nil && client != nil {
++			client, cerr := s.getOrCreateHTTPMaskClient(cfg)
++			if errors.Is(cerr, networkpath.ErrChanged) {
++				return nil, cerr
++			}
++			if cerr == nil && client != nil {
+ 				c, err = client.DialTunnel(ctx, httpmask.TunnelDialOptions{
+ 					Mode:         cfg.HTTPMaskMode,
+ 					TLSEnabled:   cfg.HTTPMaskTLSEnabled,
+@@ -305,7 +315,7 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+ 					DialContext:  s.dialer.DialContext,
+ 				})
+ 				if err != nil {
+-					s.resetHTTPMaskClient()
++					s.resetHTTPMaskClient(client)
+ 				}
+ 			}
+ 		}
+@@ -343,16 +353,22 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+ }
+ 
+ func (s *Sudoku) dialMultiplex(ctx context.Context, targetAddress string) (net.Conn, error) {
+-	if s == nil || s.muxDialer == nil {
++	if s == nil || s.muxDialers == nil {
+ 		return nil, fmt.Errorf("multiplex dialer is unavailable")
+ 	}
+-	return s.muxDialer.Dial(ctx, targetAddress)
++	conn, release, err := networkpath.Open(s.muxDialers, func(dialer *sudoku.MultiplexDialer) (net.Conn, error) {
++		return dialer.Dial(ctx, targetAddress)
++	})
++	if err != nil {
++		return nil, err
++	}
++	return leaseConn(conn, release), nil
+ }
+ 
+-func (s *Sudoku) resetHTTPMaskClient() {
++func (s *Sudoku) resetHTTPMaskClient(expected *httpmask.TunnelClient) {
+ 	s.httpMaskMu.Lock()
+ 	defer s.httpMaskMu.Unlock()
+-	if s.httpMaskClient != nil {
++	if s.httpMaskClient != nil && (expected == nil || expected == s.httpMaskClient) {
+ 		// A failed session must not tear down the shared transport used by
+ 		// concurrent sessions. Close only idle connections here; the adapter's
+ 		// final Close owns the permanent client shutdown.
+@@ -370,7 +386,8 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+ 	key := cfg.ServerAddress + "|" + strconv.FormatBool(cfg.HTTPMaskTLSEnabled) + "|" + strings.TrimSpace(cfg.HTTPMaskHost)
+ 
+ 	s.httpMaskMu.Lock()
+-	if s.httpMaskClient != nil && s.httpMaskKey == key {
++	epoch := networkpath.Current()
++	if s.httpMaskClient != nil && s.httpMaskKey == key && s.httpMaskEpoch == epoch {
+ 		client := s.httpMaskClient
+ 		s.httpMaskMu.Unlock()
+ 		return client, nil
+@@ -389,7 +406,11 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+ 
+ 	s.httpMaskMu.Lock()
+ 	defer s.httpMaskMu.Unlock()
+-	if s.httpMaskClient != nil && s.httpMaskKey == key {
++	if epoch != networkpath.Current() {
++		client.CloseIdleConnections()
++		return nil, networkpath.ErrChanged
++	}
++	if s.httpMaskClient != nil && s.httpMaskKey == key && s.httpMaskEpoch == epoch {
+ 		client.CloseIdleConnections()
+ 		return s.httpMaskClient, nil
+ 	}
+@@ -398,5 +419,6 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+ 	}
+ 	s.httpMaskClient = client
+ 	s.httpMaskKey = key
++	s.httpMaskEpoch = epoch
+ 	return client, nil
+ }
+diff --git a/adapter/outbound/trusttunnel.go b/adapter/outbound/trusttunnel.go
+index 81f784da..3a0a6d02 100644
+--- a/adapter/outbound/trusttunnel.go
++++ b/adapter/outbound/trusttunnel.go
+@@ -6,6 +6,7 @@ import (
+ 	"strconv"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/transport/trusttunnel"
+ 	"github.com/metacubex/mihomo/transport/vmess"
+@@ -13,8 +14,18 @@ import (
+ 
+ type TrustTunnel struct {
+ 	*Base
+-	client *trusttunnel.PoolClient
+-	option *TrustTunnelOption
++	clients *networkpath.Pool[*trustTunnelNetworkClient]
++	option  *TrustTunnelOption
++}
++
++type trustTunnelNetworkClient struct {
++	*trusttunnel.PoolClient
++	cancel context.CancelFunc
++}
++
++func (c *trustTunnelNetworkClient) Close() error {
++	c.cancel()
++	return c.PoolClient.Close()
+ }
+ 
+ type TrustTunnelOption struct {
+@@ -47,11 +58,13 @@ type TrustTunnelOption struct {
+ }
+ 
+ func (t *TrustTunnel) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+-	c, err := t.client.Dial(ctx, metadata.RemoteAddress())
++	c, release, err := networkpath.Open(t.clients, func(client *trustTunnelNetworkClient) (net.Conn, error) {
++		return client.Dial(ctx, metadata.RemoteAddress())
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewConn(c, t), nil
++	return NewConn(leaseConn(c, release), t), nil
+ }
+ 
+ func (t *TrustTunnel) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
+@@ -59,12 +72,14 @@ func (t *TrustTunnel) ListenPacketContext(ctx context.Context, metadata *C.Metad
+ 		return nil, err
+ 	}
+ 
+-	pc, err := t.client.ListenPacket(ctx)
++	pc, release, err := networkpath.Open(t.clients, func(client *trustTunnelNetworkClient) (net.PacketConn, error) {
++		return client.ListenPacket(ctx)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	return NewPacketConn(N.NewThreadSafePacketConn(pc), t), nil
++	return NewPacketConn(leasePacketConn(N.NewThreadSafePacketConn(pc), release), t), nil
+ }
+ 
+ // SupportUOT implements C.ProxyAdapter
+@@ -81,7 +96,7 @@ func (t *TrustTunnel) ProxyInfo() C.ProxyInfo {
+ 
+ // Close implements C.ProxyAdapter
+ func (t *TrustTunnel) Close() error {
+-	return t.client.Close()
++	return t.clients.Close()
+ }
+ 
+ func NewTrustTunnel(option TrustTunnelOption) (*TrustTunnel, error) {
+@@ -138,11 +153,21 @@ func NewTrustTunnel(option TrustTunnelOption) (*TrustTunnel, error) {
+ 	}
+ 	tOption.TLSConfig = tlsConfig
+ 
+-	client, err := trusttunnel.NewPoolClient(context.TODO(), tOption)
++	outbound.clients, err = networkpath.NewPool(func() (*trustTunnelNetworkClient, error) {
++		options := tOption
++		config := *tOption.TLSConfig
++		options.TLSConfig = &config
++		ctx, cancel := context.WithCancel(context.Background())
++		client, err := trusttunnel.NewPoolClient(ctx, options)
++		if err != nil {
++			cancel()
++			return nil, err
++		}
++		return &trustTunnelNetworkClient{PoolClient: client, cancel: cancel}, nil
++	}, (*trustTunnelNetworkClient).Close)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	outbound.client = client
+ 
+ 	return outbound, nil
+ }
+diff --git a/adapter/outbound/tuic.go b/adapter/outbound/tuic.go
+index ed54d99f..9b614182 100644
+--- a/adapter/outbound/tuic.go
++++ b/adapter/outbound/tuic.go
+@@ -10,6 +10,7 @@ import (
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/ech"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/transport/tuic"
+ 	"github.com/metacubex/mihomo/transport/tuic/common"
+@@ -23,8 +24,8 @@ import (
+ 
+ type Tuic struct {
+ 	*Base
+-	option *TuicOption
+-	client *tuic.PoolClient
++	option  *TuicOption
++	clients *networkpath.Pool[*tuic.PoolClient]
+ 
+ 	quicConfig *quic.Config
+ 	tlsConfig  *tls.Config
+@@ -71,11 +72,13 @@ type TuicOption struct {
+ 
+ // DialContext implements C.ProxyAdapter
+ func (t *Tuic) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+-	conn, err := t.client.DialContext(ctx, metadata)
++	conn, release, err := networkpath.Open(t.clients, func(client *tuic.PoolClient) (net.Conn, error) {
++		return client.DialContext(ctx, metadata)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewConn(conn, t), err
++	return NewConn(leaseConn(conn, release), t), nil
+ }
+ 
+ // ListenPacketContext implements C.ProxyAdapter
+@@ -103,11 +106,17 @@ func (t *Tuic) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_
+ 			return NewPacketConn(uot.NewLazyConn(c, uot.Request{Destination: destination}), t), nil
+ 		}
+ 	}
+-	pc, err := t.client.ListenPacket(ctx, metadata)
++	pc, release, err := networkpath.Open(t.clients, func(client *tuic.PoolClient) (net.PacketConn, error) {
++		return client.ListenPacket(ctx, metadata)
++	})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return NewPacketConn(pc, t), nil
++	return NewPacketConn(leasePacketConn(pc, release), t), nil
++}
++
++func (t *Tuic) Close() error {
++	return t.clients.Close()
+ }
+ 
+ func (t *Tuic) dial(ctx context.Context) (quicConn *quic.Conn, err error) {
+@@ -268,6 +277,7 @@ func NewTuic(option TuicOption) (*Tuic, error) {
+ 		clientMaxOpenStreams = 1
+ 	}
+ 
++	var makeClient func() (*tuic.PoolClient, error)
+ 	if len(option.Token) > 0 {
+ 		tkn := tuic.GenTKN(option.Token)
+ 		clientOption := &tuic.ClientOptionV4{
+@@ -279,7 +289,7 @@ func NewTuic(option TuicOption) (*Tuic, error) {
+ 			MaxOpenStreams:        clientMaxOpenStreams,
+ 		}
+ 
+-		t.client = tuic.NewPoolClientV4(clientOption, t.dial)
++		makeClient = func() (*tuic.PoolClient, error) { return tuic.NewPoolClientV4(clientOption, t.dial), nil }
+ 	} else {
+ 		maxUdpRelayPacketSize := option.MaxUdpRelayPacketSize
+ 		if maxUdpRelayPacketSize > tuic.MaxFragSizeV5 {
+@@ -293,7 +303,11 @@ func NewTuic(option TuicOption) (*Tuic, error) {
+ 			MaxOpenStreams:        clientMaxOpenStreams,
+ 		}
+ 
+-		t.client = tuic.NewPoolClientV5(clientOption, t.dial)
++		makeClient = func() (*tuic.PoolClient, error) { return tuic.NewPoolClientV5(clientOption, t.dial), nil }
++	}
++	t.clients, err = networkpath.NewPool(makeClient, (*tuic.PoolClient).Close)
++	if err != nil {
++		return nil, err
+ 	}
+ 
+ 	return t, nil
+diff --git a/adapter/outbound/vmess.go b/adapter/outbound/vmess.go
+index 04a53af1..bb8b267f 100644
+--- a/adapter/outbound/vmess.go
++++ b/adapter/outbound/vmess.go
+@@ -13,6 +13,7 @@ import (
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/ech"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"github.com/metacubex/mihomo/component/proxydialer"
+ 	tlsC "github.com/metacubex/mihomo/component/tls"
+ 	C "github.com/metacubex/mihomo/constant"
+@@ -41,7 +42,7 @@ type Vmess struct {
+ 
+ 	// for gun mux
+ 	gunClient   *gun.Client
+-	mekyaClient *mekya.Client
++	mekyaClient *networkpath.Pool[*mekya.Client]
+ 
+ 	echConfig       *ech.Config
+ 	shadowTLSConfig *shadowtls.Config
+@@ -384,7 +385,13 @@ func (v *Vmess) dialContext(ctx context.Context) (c net.Conn, err error) {
+ 	case "grpc": // gun transport
+ 		return v.gunClient.Dial()
+ 	case "mekya":
+-		return v.mekyaClient.Dial(ctx)
++		conn, release, err := networkpath.Open(v.mekyaClient, func(client *mekya.Client) (net.Conn, error) {
++			return client.Dial(ctx)
++		})
++		if err != nil {
++			return nil, err
++		}
++		return leaseConn(conn, release), nil
+ 	case "mkcp", "kcp":
+ 		var raw net.Conn
+ 		raw, err = v.dialer.DialContext(ctx, "udp", v.addr)
+@@ -582,7 +589,7 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 		if cfg.URL == "" {
+ 			cfg.URL = "https://" + v.addr
+ 		}
+-		v.mekyaClient, err = mekya.NewClient(context.Background(), func(ctx context.Context) (net.Conn, error) {
++		dial := func(ctx context.Context) (net.Conn, error) {
+ 			rawConn, err := v.dialer.DialContext(ctx, "tcp", v.addr)
+ 			if err != nil {
+ 				return nil, err
+@@ -593,7 +600,10 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 				return nil, err
+ 			}
+ 			return conn, nil
+-		}, cfg)
++		}
++		v.mekyaClient, err = networkpath.NewPool(func() (*mekya.Client, error) {
++			return mekya.NewClient(context.Background(), dial, cfg)
++		}, (*mekya.Client).Close)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+diff --git a/transport/gun/gun.go b/transport/gun/gun.go
+index 39bf21f1..aabe4c98 100644
+--- a/transport/gun/gun.go
++++ b/transport/gun/gun.go
+@@ -19,6 +19,7 @@ import (
+ 	"github.com/metacubex/mihomo/common/buf"
+ 	"github.com/metacubex/mihomo/common/httputils"
+ 	"github.com/metacubex/mihomo/common/pool"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	tlsC "github.com/metacubex/mihomo/component/tls"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/transport/vmess"
+@@ -250,6 +251,7 @@ type Transport struct {
+ 	cancel    context.CancelFunc
+ 	closeOnce sync.Once
+ 	count     atomic.Int64
++	epoch     uint64
+ }
+ 
+ func (t *Transport) Close() error {
+@@ -318,6 +320,7 @@ func NewTransport(dialFn DialFn, tlsConfig *vmess.TLSConfig, gunCfg *Config) *Tr
+ 		cfg:       gunCfg,
+ 		ctx:       ctx,
+ 		cancel:    cancel,
++		epoch:     networkpath.Current(),
+ 	}
+ 	return wrap
+ }
+@@ -375,7 +378,11 @@ func (t *Transport) Dial() (net.Conn, error) {
+ 	}
+ 
+ 	t.count.Add(1)
+-	conn.onClose = func() { t.count.Add(-1) }
++	conn.onClose = func() {
++		if t.count.Add(-1) == 0 && t.epoch != networkpath.Current() {
++			_ = t.Close()
++		}
++	}
+ 
+ 	go conn.Init()
+ 
+@@ -408,7 +415,19 @@ func NewClient(maker func() *Transport, maxConnections, minStreams, maxStreams i
+ }
+ 
+ func (c *Client) Dial() (net.Conn, error) {
+-	return c.getTransport().Dial()
++	transport := c.getTransport()
++	if transport.epoch != networkpath.Current() {
++		return nil, networkpath.ErrChanged
++	}
++	conn, err := transport.Dial()
++	if err != nil {
++		return nil, err
++	}
++	if transport.epoch != networkpath.Current() {
++		_ = conn.Close()
++		return nil, networkpath.ErrChanged
++	}
++	return conn, nil
+ }
+ 
+ func (c *Client) Close() error {
+@@ -428,20 +447,37 @@ func (c *Client) getTransport() *Transport {
+ 	c.mutex.Lock()
+ 	defer c.mutex.Unlock()
+ 	var transport *Transport
++	epoch := networkpath.Current()
++	currentCount := 0
++	kept := c.transports[:0]
+ 	for _, t := range c.transports {
++		if t.epoch != epoch {
++			if t.count.Load() == 0 {
++				_ = t.Close()
++			} else {
++				kept = append(kept, t)
++			}
++			continue
++		}
++		kept = append(kept, t)
++		currentCount++
+ 		if transport == nil || t.count.Load() < transport.count.Load() {
+ 			transport = t
+ 		}
+ 	}
++	for i := len(kept); i < len(c.transports); i++ {
++		c.transports[i] = nil
++	}
++	c.transports = kept
+ 	if transport == nil {
+-		return c.newTransportLocked()
++		return c.newTransportLocked(epoch)
+ 	}
+ 	numStreams := int(transport.count.Load())
+ 	if numStreams == 0 {
+ 		return transport
+ 	}
+ 	if c.maxConnections > 0 {
+-		if len(c.transports) >= c.maxConnections || numStreams < c.minStreams {
++		if currentCount >= c.maxConnections || numStreams < c.minStreams {
+ 			return transport
+ 		}
+ 	} else {
+@@ -449,11 +485,12 @@ func (c *Client) getTransport() *Transport {
+ 			return transport
+ 		}
+ 	}
+-	return c.newTransportLocked()
++	return c.newTransportLocked(epoch)
+ }
+ 
+-func (c *Client) newTransportLocked() *Transport {
++func (c *Client) newTransportLocked(epoch uint64) *Transport {
+ 	transport := c.maker()
++	transport.epoch = epoch
+ 	c.transports = append(c.transports, transport)
+ 	return transport
+ }
+diff --git a/transport/kcptun/client.go b/transport/kcptun/client.go
+index 578b77b0..776eada2 100644
+--- a/transport/kcptun/client.go
++++ b/transport/kcptun/client.go
+@@ -30,7 +30,8 @@ type Client struct {
+ 	rr      uint16
+ 	connMu  sync.Mutex
+ 
+-	chScavenger chan timedSession
++	chScavenger   chan timedSession
++	scavengerDone chan struct{}
+ }
+ 
+ func NewClient(config Config) *Client {
+@@ -49,6 +50,18 @@ func NewClient(config Config) *Client {
+ 
+ func (c *Client) Close() error {
+ 	c.cancel()
++	c.connMu.Lock()
++	sessions, done := c.muxes, c.scavengerDone
++	c.muxes = nil
++	c.connMu.Unlock()
++	for _, entry := range sessions {
++		if entry.session != nil {
++			_ = entry.session.Close()
++		}
++	}
++	if done != nil {
++		<-done
++	}
+ 	return nil
+ }
+ 
+@@ -100,11 +113,20 @@ func (c *Client) createConn(ctx context.Context, dial DialFn) (*smux.Session, er
+ }
+ 
+ func (c *Client) OpenStream(ctx context.Context, dial DialFn) (*smux.Stream, error) {
++	c.connMu.Lock()
++	if c.ctx.Err() != nil {
++		c.connMu.Unlock()
++		return nil, net.ErrClosed
++	}
+ 	c.once.Do(func() {
+ 		// start scavenger if autoexpire is set
+ 		c.chScavenger = make(chan timedSession, 128)
+ 		if c.config.AutoExpire > 0 {
+-			go scavenger(c.ctx, c.chScavenger, &c.config)
++			c.scavengerDone = make(chan struct{})
++			go func() {
++				defer close(c.scavengerDone)
++				scavenger(c.ctx, c.chScavenger, &c.config)
++			}()
+ 		}
+ 
+ 		c.numconn = uint16(c.config.Conn)
+@@ -112,7 +134,6 @@ func (c *Client) OpenStream(ctx context.Context, dial DialFn) (*smux.Stream, err
+ 		c.rr = uint16(0)
+ 	})
+ 
+-	c.connMu.Lock()
+ 	idx := c.rr % c.numconn
+ 
+ 	// do auto expiration && reconnection
+@@ -126,7 +147,12 @@ func (c *Client) OpenStream(ctx context.Context, dial DialFn) (*smux.Stream, err
+ 		}
+ 		c.muxes[idx].expiryDate = time.Now().Add(time.Duration(c.config.AutoExpire) * time.Second)
+ 		if c.config.AutoExpire > 0 { // only when autoexpire set
+-			c.chScavenger <- c.muxes[idx]
++			select {
++			case c.chScavenger <- c.muxes[idx]:
++			case <-c.ctx.Done():
++				c.connMu.Unlock()
++				return nil, net.ErrClosed
++			}
+ 		}
+ 
+ 	}
+@@ -169,7 +195,17 @@ func scavenger(ctx context.Context, ch chan timedSession, config *Config) {
+ 			}
+ 			sessionList = newList
+ 		case <-ctx.Done():
+-			return
++			for _, entry := range sessionList {
++				_ = entry.session.Close()
++			}
++			for {
++				select {
++				case entry := <-ch:
++					_ = entry.session.Close()
++				default:
++					return
++				}
++			}
+ 		}
+ 	}
+ }
+diff --git a/transport/snell/pool.go b/transport/snell/pool.go
+index 811721e8..b4256fab 100644
+--- a/transport/snell/pool.go
++++ b/transport/snell/pool.go
+@@ -2,6 +2,7 @@ package snell
+ 
+ import (
+ 	"context"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"io"
+ 	"net"
+ 	"sync"
+@@ -27,12 +28,19 @@ func (p *Pool) Get() (net.Conn, error) {
+ }
+ 
+ func (p *Pool) GetContext(ctx context.Context) (net.Conn, error) {
+-	elm, err := p.pool.GetContext(ctx)
+-	if err != nil {
+-		return nil, err
++	for {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		elm, err := p.pool.GetContext(ctx)
++		if err != nil {
++			return nil, err
++		}
++		if elm.poolEpoch == networkpath.Current() {
++			return &PoolConn{Snell: elm, pool: p}, nil
++		}
++		_ = elm.Close()
+ 	}
+-
+-	return &PoolConn{Snell: elm, pool: p}, nil
+ }
+ 
+ func (p *Pool) Put(conn *Snell) {
+@@ -45,6 +53,10 @@ func (p *Pool) Put(conn *Snell) {
+ }
+ 
+ func (p *Pool) put(conn *Snell) {
++	if conn.poolEpoch != networkpath.Current() {
++		_ = conn.Close()
++		return
++	}
+ 	p.pool.Put(conn)
+ }
+ 
+@@ -123,7 +135,17 @@ func (pc *PoolConn) Close() error {
+ func NewPool(factory func(context.Context) (*Snell, error)) *Pool {
+ 	p := pool.New[*Snell](
+ 		func(ctx context.Context) (*Snell, error) {
+-			return factory(ctx)
++			epoch := networkpath.Current()
++			conn, err := factory(ctx)
++			if err != nil {
++				return nil, err
++			}
++			if epoch != networkpath.Current() {
++				_ = conn.Close()
++				return nil, networkpath.ErrChanged
++			}
++			conn.poolEpoch = epoch
++			return conn, nil
+ 		},
+ 		pool.WithAge[*Snell](15000),
+ 		pool.WithSize[*Snell](10),
+diff --git a/transport/snell/pool_test.go b/transport/snell/pool_test.go
+index 73f7ec36..8f3f6b38 100644
+--- a/transport/snell/pool_test.go
++++ b/transport/snell/pool_test.go
+@@ -3,11 +3,13 @@ package snell
+ import (
+ 	"context"
+ 	"errors"
++	"github.com/metacubex/mihomo/component/dialer"
+ 	"io"
+ 	"net"
+ 	"testing"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"github.com/metacubex/mihomo/transport/shadowsocks/shadowaead"
+ )
+ 
+@@ -16,7 +18,7 @@ func TestPoolConnCloseIsIdempotent(t *testing.T) {
+ 		readData: []byte{CommandTunnel},
+ 		readErr:  shadowaead.ErrZeroChunk,
+ 	}
+-	pooledConn := &Snell{Conn: rawConn}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current()}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return nil, errors.New("factory should not be called")
+ 	})
+@@ -54,7 +56,7 @@ func TestPoolConnCloseIsIdempotent(t *testing.T) {
+ 
+ func TestPoolConnCloseBeforeRequestClosesRawConnection(t *testing.T) {
+ 	rawConn := &recordingConn{}
+-	pooledConn := &Snell{Conn: rawConn}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current()}
+ 	factoryConn := &Snell{Conn: &recordingConn{}}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return factoryConn, nil
+@@ -86,7 +88,7 @@ func TestPoolConnCloseBeforeRequestClosesRawConnection(t *testing.T) {
+ 
+ func TestPoolConnCloseAfterRequestBeforeReusableClosesRawConnection(t *testing.T) {
+ 	rawConn := &recordingConn{}
+-	pooledConn := &Snell{Conn: rawConn}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current()}
+ 	factoryConn := &Snell{Conn: &recordingConn{}}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return factoryConn, nil
+@@ -118,7 +120,7 @@ func TestPoolConnCloseAfterRequestBeforeReusableClosesRawConnection(t *testing.T
+ 
+ func TestPoolConnCloseWriteBeforeRequestClosesRawConnection(t *testing.T) {
+ 	rawConn := &recordingConn{}
+-	pooledConn := &Snell{Conn: rawConn}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current()}
+ 	factoryConn := &Snell{Conn: &recordingConn{}}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return factoryConn, nil
+@@ -153,7 +155,7 @@ func TestPoolConnCloseWriteDoesNotReturnConnectionToPool(t *testing.T) {
+ 	rawConn := &recordingConn{
+ 		readErr: shadowaead.ErrZeroChunk,
+ 	}
+-	pooledConn := &Snell{Conn: rawConn, reply: true}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current(), reply: true}
+ 	factoryConn := &Snell{Conn: &recordingConn{}}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return factoryConn, nil
+@@ -208,7 +210,7 @@ func TestPoolConnCloseWriteDoesNotReturnConnectionToPool(t *testing.T) {
+ 
+ func TestPoolConnCloseWithoutPeerHalfCloseClosesRawConnection(t *testing.T) {
+ 	rawConn := &recordingConn{}
+-	pooledConn := &Snell{Conn: rawConn}
++	pooledConn := &Snell{Conn: rawConn, poolEpoch: networkpath.Current()}
+ 	factoryConn := &Snell{Conn: &recordingConn{}}
+ 	pool := NewPool(func(context.Context) (*Snell, error) {
+ 		return factoryConn, nil
+@@ -341,3 +343,38 @@ func (zeroChunkConn) SetReadDeadline(time.Time) error {
+ func (zeroChunkConn) SetWriteDeadline(time.Time) error {
+ 	return nil
+ }
++
++func TestPoolNeverReusesPreviousNetwork(t *testing.T) {
++	var dials int
++	p := NewPool(func(context.Context) (*Snell, error) {
++		dials++
++		return &Snell{Conn: &recordingConn{}}, nil
++	})
++	first, err := p.Get()
++	if err != nil {
++		t.Fatal(err)
++	}
++	old := first.(*PoolConn).Snell
++	p.put(old)
++
++	dialer.AdvanceNetworkGeneration()
++	fresh, err := p.Get()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer fresh.Close()
++	if fresh.(*PoolConn).Snell == old || dials != 2 {
++		t.Fatalf("old socket was reused, dials=%d", dials)
++	}
++
++	returning := &Snell{Conn: &recordingConn{}, poolEpoch: old.poolEpoch}
++	p.put(returning)
++	next, err := p.Get()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer next.Close()
++	if next.(*PoolConn).Snell == returning || dials != 3 {
++		t.Fatalf("old returning socket re-entered pool, dials=%d", dials)
++	}
++}
+diff --git a/transport/snell/snell.go b/transport/snell/snell.go
+index a05a3d9f..3e6fc04a 100644
+--- a/transport/snell/snell.go
++++ b/transport/snell/snell.go
+@@ -49,8 +49,9 @@ type packetFrameWriter interface {
+ 
+ type Snell struct {
+ 	net.Conn
+-	buffer [1]byte
+-	reply  bool
++	buffer    [1]byte
++	reply     bool
++	poolEpoch uint64
+ }
+ 
+ func (s *Snell) Read(b []byte) (int, error) {
+diff --git a/transport/tuic/pool_client.go b/transport/tuic/pool_client.go
+index 82efbfe1..ed68dd61 100644
+--- a/transport/tuic/pool_client.go
++++ b/transport/tuic/pool_client.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"net"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -22,12 +23,21 @@ type PoolClient struct {
+ 	tcpClientsMutex sync.Mutex
+ 	udpClients      list.List[Client]
+ 	udpClientsMutex sync.Mutex
++	closed          atomic.Bool
+ }
+ 
+ func (t *PoolClient) DialContext(ctx context.Context, metadata *C.Metadata) (net.Conn, error) {
+-	conn, err := t.getClient(false).DialContext(ctx, metadata)
++	client := t.getClient(false)
++	if client == nil {
++		return nil, net.ErrClosed
++	}
++	conn, err := client.DialContext(ctx, metadata)
+ 	if errors.Is(err, TooManyOpenStreams) {
+-		conn, err = t.newClient(false).DialContext(ctx, metadata)
++		client = t.newClient(false)
++		if client == nil {
++			return nil, net.ErrClosed
++		}
++		conn, err = client.DialContext(ctx, metadata)
+ 	}
+ 	if err != nil {
+ 		return nil, err
+@@ -36,9 +46,17 @@ func (t *PoolClient) DialContext(ctx context.Context, metadata *C.Metadata) (net
+ }
+ 
+ func (t *PoolClient) ListenPacket(ctx context.Context, metadata *C.Metadata) (net.PacketConn, error) {
+-	pc, err := t.getClient(true).ListenPacket(ctx, metadata)
++	client := t.getClient(true)
++	if client == nil {
++		return nil, net.ErrClosed
++	}
++	pc, err := client.ListenPacket(ctx, metadata)
+ 	if errors.Is(err, TooManyOpenStreams) {
+-		pc, err = t.newClient(true).ListenPacket(ctx, metadata)
++		client = t.newClient(true)
++		if client == nil {
++			return nil, net.ErrClosed
++		}
++		pc, err = client.ListenPacket(ctx, metadata)
+ 	}
+ 	if err != nil {
+ 		return nil, err
+@@ -56,6 +74,9 @@ func (t *PoolClient) newClient(udp bool) (client Client) {
+ 
+ 	clientsMutex.Lock()
+ 	defer clientsMutex.Unlock()
++	if t.closed.Load() {
++		return nil
++	}
+ 
+ 	if t.newClientOptionV4 != nil {
+ 		client = NewClientV4(t.newClientOptionV4, udp, t.dialFn)
+@@ -81,6 +102,9 @@ func (t *PoolClient) getClient(udp bool) Client {
+ 	func() {
+ 		clientsMutex.Lock()
+ 		defer clientsMutex.Unlock()
++		if t.closed.Load() {
++			return
++		}
+ 		for it := clients.Front(); it != nil; {
+ 			client := it.Value
+ 			if client == nil {
+@@ -119,6 +143,26 @@ func (t *PoolClient) getClient(udp bool) Client {
+ 	}
+ }
+ 
++func (t *PoolClient) Close() error {
++	if !t.closed.CompareAndSwap(false, true) {
++		return nil
++	}
++	closeClients := func(clients *list.List[Client], mu *sync.Mutex) {
++		mu.Lock()
++		for it := clients.Front(); it != nil; it = clients.Front() {
++			client := it.Value
++			clients.Remove(it)
++			if client != nil {
++				client.Close()
++			}
++		}
++		mu.Unlock()
++	}
++	closeClients(&t.tcpClients, &t.tcpClientsMutex)
++	closeClients(&t.udpClients, &t.udpClientsMutex)
++	return nil
++}
++
+ func NewPoolClientV4(clientOption *ClientOptionV4, dialFn DialFunc) *PoolClient {
+ 	p := &PoolClient{
+ 		dialFn: dialFn,
+diff --git a/transport/xhttp/client.go b/transport/xhttp/client.go
+index d34f64ce..476ea0a8 100644
+--- a/transport/xhttp/client.go
++++ b/transport/xhttp/client.go
+@@ -14,6 +14,7 @@ import (
+ 
+ 	"github.com/metacubex/mihomo/common/contextutils"
+ 	"github.com/metacubex/mihomo/common/httputils"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 
+ 	"github.com/metacubex/http"
+ 	"github.com/metacubex/http/httptrace"
+@@ -331,11 +332,17 @@ type onlyRoundTripper struct {
+ }
+ 
+ func (c *Client) getTransport() (uploadTransport http.RoundTripper, downloadTransport http.RoundTripper, err error) {
++	epoch := networkpath.Current()
+ 	uploadTransport = c.makeTransport()
+ 	downloadTransport = onlyRoundTripper{uploadTransport}
+ 	if c.makeDownloadTransport != nil {
+ 		downloadTransport = c.makeDownloadTransport()
+ 	}
++	if epoch != networkpath.Current() {
++		httputils.CloseTransport(uploadTransport)
++		httputils.CloseTransport(downloadTransport)
++		return nil, nil, networkpath.ErrChanged
++	}
+ 	return
+ }
+ 
+diff --git a/transport/xhttp/reuse.go b/transport/xhttp/reuse.go
+index 624ea727..5151ee35 100644
+--- a/transport/xhttp/reuse.go
++++ b/transport/xhttp/reuse.go
+@@ -6,12 +6,14 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/httputils"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 
+ 	"github.com/metacubex/http"
+ )
+ 
+ type reuseEntry struct {
+ 	transport http.RoundTripper
++	epoch     uint64
+ 
+ 	openUsage     atomic.Int32
+ 	leftRequests  atomic.Int32
+@@ -100,13 +102,13 @@ func (m *ReuseManager) Close() error {
+ 	return nil
+ }
+ 
+-func (m *ReuseManager) cleanupLocked(now time.Time) {
++func (m *ReuseManager) cleanupLocked(now time.Time, epoch uint64) (currentCount int) {
+ 	kept := m.entries[:0]
+ 	for _, entry := range m.entries {
+ 		if entry.isClosed() {
+ 			continue
+ 		}
+-		if entry.leftRequests.Load() <= 0 && entry.openUsage.Load() == 0 {
++		if entry.openUsage.Load() == 0 && (entry.epoch != epoch || entry.leftRequests.Load() <= 0) {
+ 			entry.close()
+ 			continue
+ 		}
+@@ -115,8 +117,15 @@ func (m *ReuseManager) cleanupLocked(now time.Time) {
+ 			continue
+ 		}
+ 		kept = append(kept, entry)
++		if entry.epoch == epoch {
++			currentCount++
++		}
++	}
++	for i := len(kept); i < len(m.entries); i++ {
++		m.entries[i] = nil
+ 	}
+ 	m.entries = kept
++	return currentCount
+ }
+ 
+ func (entry *reuseEntry) release() {
+@@ -131,7 +140,7 @@ func (entry *reuseEntry) release() {
+ 
+ 	if remaining == 0 {
+ 		now := time.Now()
+-		if entry.leftRequests.Load() <= 0 ||
++		if entry.epoch != networkpath.Current() || entry.leftRequests.Load() <= 0 ||
+ 			(entry.maxReuseTimes > 0 && entry.reuseCount.Load() >= entry.maxReuseTimes) ||
+ 			(!entry.unreusableAt.IsZero() && now.After(entry.unreusableAt)) {
+ 			entry.close()
+@@ -139,10 +148,10 @@ func (entry *reuseEntry) release() {
+ 	}
+ }
+ 
+-func (m *ReuseManager) pickLocked() *reuseEntry {
++func (m *ReuseManager) pickLocked(epoch uint64) *reuseEntry {
+ 	var best *reuseEntry
+ 	for _, entry := range m.entries {
+-		if entry.isClosed() {
++		if entry.epoch != epoch || entry.isClosed() {
+ 			continue
+ 		}
+ 		if entry.leftRequests.Load() <= 0 {
+@@ -161,18 +170,18 @@ func (m *ReuseManager) pickLocked() *reuseEntry {
+ 	return best
+ }
+ 
+-func (m *ReuseManager) shouldCreateLocked() bool {
+-	if len(m.entries) == 0 {
++func (m *ReuseManager) shouldCreateLocked(currentCount int) bool {
++	if currentCount == 0 {
+ 		return true
+ 	}
+ 	if m.maxConnections > 0 {
+-		return len(m.entries) < m.maxConnections
++		return currentCount < m.maxConnections
+ 	}
+ 	return false
+ }
+ 
+-func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time) *reuseEntry {
+-	entry := &reuseEntry{transport: transport}
++func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time, epoch uint64) *reuseEntry {
++	entry := &reuseEntry{transport: transport, epoch: epoch}
+ 
+ 	if m.hMaxRequestTimes.Max > 0 {
+ 		entry.leftRequests.Store(int32(m.hMaxRequestTimes.Rand()))
+@@ -196,17 +205,18 @@ func (m *ReuseManager) GetTransport() http.RoundTripper {
+ 	m.mu.Lock()
+ 	defer m.mu.Unlock()
+ 
+-	m.cleanupLocked(now)
++	epoch := networkpath.Current()
++	currentCount := m.cleanupLocked(now, epoch)
+ 
+ 	var entry *reuseEntry
+-	if !m.shouldCreateLocked() {
+-		entry = m.pickLocked()
++	if !m.shouldCreateLocked(currentCount) {
++		entry = m.pickLocked(epoch)
+ 	}
+ 	reused := entry != nil
+ 
+ 	if entry == nil {
+ 		transport := m.maker()
+-		entry = m.newEntryLocked(transport, now)
++		entry = m.newEntryLocked(transport, now, epoch)
+ 	}
+ 
+ 	if reused {
+diff --git a/transport/xhttp/reuse_test.go b/transport/xhttp/reuse_test.go
+index eca033c6..106b1012 100644
+--- a/transport/xhttp/reuse_test.go
++++ b/transport/xhttp/reuse_test.go
+@@ -1,6 +1,9 @@
+ package xhttp
+ 
+ import (
++	"errors"
++	"github.com/metacubex/mihomo/component/dialer"
++	"github.com/metacubex/mihomo/component/networkpath"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+@@ -27,6 +30,56 @@ func transportID(rt *ReuseTransport) int64 {
+ 	return rt.entry.transport.(*testRoundTripper).id
+ }
+ 
++func TestManagerHandoverReplacesTransportWithoutInterruptingActiveFlow(t *testing.T) {
++	var created atomic.Int64
++	manager, err := NewReuseManager(&ReuseConfig{MaxConnections: "1"}, makeTestTransportFactory(&created))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = manager.Close() })
++	old := manager.GetTransport().(*ReuseTransport)
++	dialer.AdvanceNetworkGeneration()
++	fresh := manager.GetTransport().(*ReuseTransport)
++	if transportID(old) == transportID(fresh) || old.entry.isClosed() {
++		t.Fatal("handover reused or interrupted the previous transport")
++	}
++	_ = old.Close()
++	if !old.entry.isClosed() {
++		t.Fatal("retired transport survived its last lease")
++	}
++	_ = fresh.Close()
++	next := manager.GetTransport().(*ReuseTransport)
++	if transportID(fresh) != transportID(next) {
++		t.Fatal("the current transport was not reused")
++	}
++	_ = next.Close()
++}
++
++func TestPairedTransportsRejectHandoverBetweenAcquisitions(t *testing.T) {
++	var created atomic.Int64
++	manager, err := NewReuseManager(&ReuseConfig{MaxConnections: "1"}, makeTestTransportFactory(&created))
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = manager.Close() })
++	client := Client{
++		makeTransport: manager.GetTransport,
++		makeDownloadTransport: func() http.RoundTripper {
++			dialer.AdvanceNetworkGeneration()
++			return manager.GetTransport()
++		},
++	}
++	up, down, err := client.getTransport()
++	if up != nil || down != nil || !errors.Is(err, networkpath.ErrChanged) {
++		t.Fatalf("mixed-generation transports returned %v, %v, %v", up, down, err)
++	}
++	for _, entry := range manager.entries {
++		if entry.openUsage.Load() != 0 {
++			t.Fatal("failed acquisition did not release its transport")
++		}
++	}
++}
++
+ func TestManagerReuseSameEntry(t *testing.T) {
+ 	var created atomic.Int64
+ 
+diff --git a/adapter/outbound/networkpath.go b/adapter/outbound/networkpath.go
+new file mode 100644
+index 00000000..65b44f33
+--- /dev/null
++++ b/adapter/outbound/networkpath.go
+@@ -0,0 +1,35 @@
++package outbound
++
++import (
++	"net"
++
++	N "github.com/metacubex/mihomo/common/net"
++)
++
++type leasedConn struct {
++	N.ExtendedConn
++	release func()
++}
++
++func (c *leasedConn) Close() error {
++	defer c.release()
++	return c.ExtendedConn.Close()
++}
++
++func leaseConn(c net.Conn, release func()) *leasedConn {
++	return &leasedConn{N.NewExtendedConn(c), release}
++}
++
++type leasedPacketConn struct {
++	N.EnhancePacketConn
++	release func()
++}
++
++func (c *leasedPacketConn) Close() error {
++	defer c.release()
++	return c.EnhancePacketConn.Close()
++}
++
++func leasePacketConn(c net.PacketConn, release func()) *leasedPacketConn {
++	return &leasedPacketConn{N.NewEnhancePacketConn(c), release}
++}
+diff --git a/component/dialer/network_generation.go b/component/dialer/network_generation.go
+new file mode 100644
+index 00000000..95e39f5c
+--- /dev/null
++++ b/component/dialer/network_generation.go
+@@ -0,0 +1,10 @@
++package dialer
++
++import "sync/atomic"
++
++var networkGeneration atomic.Uint64
++
++func NetworkGeneration() uint64 { return networkGeneration.Load() }
++
++// AdvanceNetworkGeneration retires the previous network for new outbound flows.
++func AdvanceNetworkGeneration() { networkGeneration.Add(1) }
+diff --git a/component/networkpath/epoch.go b/component/networkpath/epoch.go
+new file mode 100644
+index 00000000..f62d56a7
+--- /dev/null
++++ b/component/networkpath/epoch.go
+@@ -0,0 +1,11 @@
++package networkpath
++
++import (
++	"errors"
++
++	"github.com/metacubex/mihomo/component/dialer"
++)
++
++var ErrChanged = errors.New("outbound network changed")
++
++func Current() uint64 { return dialer.NetworkGeneration() }
+diff --git a/component/networkpath/pool.go b/component/networkpath/pool.go
+new file mode 100644
+index 00000000..b80652a2
+--- /dev/null
++++ b/component/networkpath/pool.go
+@@ -0,0 +1,144 @@
++package networkpath
++
++import (
++	"errors"
++	"io"
++	"net"
++	"sync"
++)
++
++type client[T any] struct {
++	value T
++	epoch uint64
++	refs  int
++}
++
++// Pool leases a protocol client for the current outbound network generation.
++// Retired clients remain alive until their streams close.
++type Pool[T any] struct {
++	mu      sync.Mutex
++	closed  bool
++	current *client[T]
++	clients map[*client[T]]struct{}
++	create  func() (T, error)
++	close   func(T) error
++}
++
++// NewPool constructs the first client so configuration validation still happens
++// when the proxy is created.
++func NewPool[T any](create func() (T, error), close func(T) error) (*Pool[T], error) {
++	epoch := Current()
++	value, err := create()
++	if err != nil {
++		return nil, err
++	}
++	current := &client[T]{value: value, epoch: epoch}
++	return &Pool[T]{
++		current: current,
++		clients: map[*client[T]]struct{}{current: {}},
++		create:  create,
++		close:   close,
++	}, nil
++}
++
++func (p *Pool[T]) acquire() (*client[T], error) {
++	var retired *client[T]
++	p.mu.Lock()
++	defer func() {
++		p.mu.Unlock()
++		if retired != nil {
++			_ = p.close(retired.value)
++		}
++	}()
++	if p.closed {
++		return nil, net.ErrClosed
++	}
++	epoch := Current()
++	if p.current != nil && p.current.epoch != epoch {
++		old := p.current
++		p.current = nil
++		if old.refs == 0 {
++			delete(p.clients, old)
++			retired = old
++		}
++	}
++	if p.current == nil {
++		value, err := p.create()
++		if err != nil {
++			return nil, err
++		}
++		p.current = &client[T]{value: value, epoch: epoch}
++		p.clients[p.current] = struct{}{}
++	}
++	p.current.refs++
++	return p.current, nil
++}
++
++func (p *Pool[T]) release(c *client[T]) {
++	p.mu.Lock()
++	c.refs--
++	if _, live := p.clients[c]; live && c.refs == 0 && c.epoch != Current() {
++		delete(p.clients, c)
++		if p.current == c {
++			p.current = nil
++		}
++		p.mu.Unlock()
++		_ = p.close(c.value)
++		return
++	}
++	p.mu.Unlock()
++}
++
++// Open ties a flow to its client until the caller closes the flow and releases
++// it. A connection opened during a handover is discarded.
++func Open[T any, C io.Closer](p *Pool[T], open func(T) (C, error)) (C, func(), error) {
++	var zero C
++	c, err := p.acquire()
++	if err != nil {
++		return zero, nil, err
++	}
++	if c.epoch != Current() {
++		p.release(c)
++		return zero, nil, ErrChanged
++	}
++	conn, err := open(c.value)
++	p.mu.Lock()
++	closed := p.closed
++	p.mu.Unlock()
++	if closed {
++		if err == nil {
++			_ = conn.Close()
++		}
++		// Some clients can reopen after Close. Dispose of a dial that raced
++		// adapter removal even if the underlying client allowed it.
++		_ = p.close(c.value)
++		p.release(c)
++		return zero, nil, net.ErrClosed
++	}
++	if err != nil {
++		p.release(c)
++		return zero, nil, err
++	}
++	if c.epoch != Current() {
++		_ = conn.Close()
++		p.release(c)
++		return zero, nil, ErrChanged
++	}
++	var once sync.Once
++	return conn, func() { once.Do(func() { p.release(c) }) }, nil
++}
++
++func (p *Pool[T]) Close() error {
++	p.mu.Lock()
++	p.closed = true
++	clients := p.clients
++	p.clients = nil
++	p.current = nil
++	p.mu.Unlock()
++
++	var errs []error
++	for c := range clients {
++		errs = append(errs, p.close(c.value))
++	}
++	return errors.Join(errs...)
++}
+diff --git a/component/networkpath/pool_test.go b/component/networkpath/pool_test.go
+new file mode 100644
+index 00000000..edd11fbc
+--- /dev/null
++++ b/component/networkpath/pool_test.go
+@@ -0,0 +1,88 @@
++package networkpath
++
++import (
++	"errors"
++	"github.com/metacubex/mihomo/component/dialer"
++	"net"
++	"testing"
++)
++
++type testClient struct {
++	closed int
++}
++
++type testFlow struct {
++	client *testClient
++	closed bool
++}
++
++func (f *testFlow) Close() error {
++	f.closed = true
++	return nil
++}
++
++func newTestClientPool(t *testing.T) *Pool[*testClient] {
++	t.Helper()
++	p, err := NewPool(func() (*testClient, error) { return &testClient{}, nil }, func(c *testClient) error {
++		c.closed++
++		return nil
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = p.Close() })
++	return p
++}
++
++func TestHandoverDrainsOldClientWhileOpeningOnNewClient(t *testing.T) {
++	p := newTestClientPool(t)
++	open := func(c *testClient) (*testFlow, error) { return &testFlow{client: c}, nil }
++	old, releaseOld, err := Open(p, open)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dialer.AdvanceNetworkGeneration()
++	fresh, releaseFresh, err := Open(p, open)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if fresh.client == old.client || old.client.closed != 0 {
++		t.Fatal("handover reused or prematurely closed the old client")
++	}
++	_ = old.Close()
++	releaseOld()
++	releaseOld()
++	if old.client.closed != 1 {
++		t.Fatalf("retired client closed %d times", old.client.closed)
++	}
++	_ = fresh.Close()
++	releaseFresh()
++	next, releaseNext, err := Open(p, open)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if next.client != fresh.client {
++		t.Fatal("healthy client was not reused")
++	}
++	_ = p.Close()
++	releaseNext()
++	if fresh.client.closed != 1 {
++		t.Fatalf("current client closed %d times", fresh.client.closed)
++	}
++	if _, _, err := Open(p, open); !errors.Is(err, net.ErrClosed) {
++		t.Fatalf("closed pool returned %v", err)
++	}
++}
++
++func TestHandoverDiscardsLateFlow(t *testing.T) {
++	p := newTestClientPool(t)
++	var late *testFlow
++	flow, _, err := Open(p, func(c *testClient) (*testFlow, error) {
++		late = &testFlow{client: c}
++		dialer.AdvanceNetworkGeneration()
++		return late, nil
++	})
++	if flow != nil || !errors.Is(err, ErrChanged) || late == nil || !late.closed || late.client.closed != 1 {
++		t.Fatalf("late flow %v, err %v, underlying %+v", flow, err, late)
++	}
++}
+diff --git a/transport/gun/handover_test.go b/transport/gun/handover_test.go
+new file mode 100644
+index 00000000..0cd443e5
+--- /dev/null
++++ b/transport/gun/handover_test.go
+@@ -0,0 +1,30 @@
++package gun
++
++import (
++	"context"
++	"github.com/metacubex/mihomo/component/dialer"
++	"net"
++	"testing"
++)
++
++func TestClientSelectsNewHTTP2TransportAfterHandover(t *testing.T) {
++	client := NewClient(func() *Transport {
++		return NewTransport(func(context.Context, string, string) (net.Conn, error) {
++			t.Fatal("transport selection should not dial")
++			return nil, nil
++		}, nil, &Config{})
++	}, 1, 0, 0)
++	t.Cleanup(func() { _ = client.Close() })
++	old := client.getTransport()
++	old.count.Add(1)
++
++	dialer.AdvanceNetworkGeneration()
++	fresh := client.getTransport()
++	if fresh == old || old.ctx.Err() != nil {
++		t.Fatal("handover reused or interrupted a transport with an active stream")
++	}
++	old.count.Add(-1)
++	if client.getTransport() != fresh || old.ctx.Err() == nil {
++		t.Fatal("idle retired transport stayed open or healthy transport was replaced")
++	}
++}
+diff --git a/transport/kcptun/client_close_test.go b/transport/kcptun/client_close_test.go
+new file mode 100644
+index 00000000..00d074bb
+--- /dev/null
++++ b/transport/kcptun/client_close_test.go
+@@ -0,0 +1,44 @@
++package kcptun
++
++import (
++	"context"
++	"errors"
++	"net"
++	"testing"
++	"time"
++
++	"github.com/metacubex/smux"
++)
++
++func TestCloseRetiresCurrentAndScavengedSessions(t *testing.T) {
++	client := NewClient(Config{})
++	newSession := func() *smux.Session {
++		t.Helper()
++		conn, peer := net.Pipe()
++		t.Cleanup(func() { _ = peer.Close() })
++		session, err := smux.Client(conn, smux.DefaultConfig())
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(func() { _ = session.Close() })
++		return session
++	}
++	active, retired := newSession(), newSession()
++	client.muxes = []timedSession{{session: active}}
++	client.chScavenger = make(chan timedSession, 1)
++	client.chScavenger <- timedSession{session: retired, expiryDate: time.Now().Add(time.Hour)}
++	client.scavengerDone = make(chan struct{})
++	go func() {
++		defer close(client.scavengerDone)
++		scavenger(client.ctx, client.chScavenger, &client.config)
++	}()
++	if err := client.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if !active.IsClosed() || !retired.IsClosed() {
++		t.Fatal("a KCP session survived client shutdown")
++	}
++	if _, err := client.OpenStream(context.Background(), nil); !errors.Is(err, net.ErrClosed) {
++		t.Fatalf("closed client returned %v", err)
++	}
++}
+diff --git a/adapter/outbound/sudoku_handover_test.go b/adapter/outbound/sudoku_handover_test.go
+new file mode 100644
+index 00000000..5504fc41
+--- /dev/null
++++ b/adapter/outbound/sudoku_handover_test.go
+@@ -0,0 +1,29 @@
++package outbound
++
++import (
++	"testing"
++
++	"github.com/metacubex/mihomo/component/dialer"
++	"github.com/metacubex/mihomo/transport/sudoku"
++)
++
++func TestSudokuHTTPMaskHandoverKeepsNewClient(t *testing.T) {
++	s := &Sudoku{Base: NewBase(BaseOption{})}
++	s.dialer = dialer.NewDialer()
++	t.Cleanup(func() { _ = s.Close() })
++	config := &sudoku.ProtocolConfig{ServerAddress: "127.0.0.1:443"}
++	old, err := s.getOrCreateHTTPMaskClient(config)
++	if err != nil {
++		t.Fatal(err)
++	}
++	dialer.AdvanceNetworkGeneration()
++	fresh, err := s.getOrCreateHTTPMaskClient(config)
++	if err != nil || fresh == old {
++		t.Fatalf("handover returned the old HTTPMask client or failed: %v", err)
++	}
++	s.resetHTTPMaskClient(old)
++	again, err := s.getOrCreateHTTPMaskClient(config)
++	if err != nil || again != fresh {
++		t.Fatalf("late failure discarded the current HTTPMask client: %v", err)
++	}
++}

@@ -6,6 +6,8 @@
 
 [`anytls-network-handover.patch`](anytls-network-handover.patch) retires AnyTLS transports from the previous Android network. An active stream may finish on its existing transport. A later stream will only reuse a session from the current network generation.
 
-The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. After updating the submodule, check that they apply to the new commit and run `go -C core/Clash.Meta test ./tunnel/statistic ./component/dialer ./transport/anytls/session` from the repository root.
+[`protocol-network-handover.patch`](protocol-network-handover.patch) extends reuse isolation to Hysteria, Hysteria2, TUIC, gRPC, XHTTP XMUX, generic SMUX, SSH, Mekya, reusable Snell sessions, Shadowsocks kcptun, ShadowQUIC, TrustTunnel, Mieru, and Sudoku reuse modes. New flows can open on the new network while old flows finish.
+
+The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).
