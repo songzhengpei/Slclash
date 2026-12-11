@@ -1,18 +1,11 @@
-# Synthetic Selector fixtures (Phase 4C.1B)
+# Synthetic proxy-group fixtures
 
-Profile/perf-only YAML. Do **not** import these into the daily `com.slclash.app` user profile.
+The generated YAML files contain Selector groups with 20, 100, 300, and 500 nodes. Use them in a separate Android test package for proxy-list rendering and node delay scenarios.
 
-| File | Nodes |
-|---|---|
-| `selector_20.yaml` | 20 |
-| `selector_100.yaml` | 100 |
-| `selector_300.yaml` | 300 |
-| `selector_500.yaml` | 500 |
-
-Generate:
+Regenerate from the repository root:
 
 ```powershell
 python tools/perf/fixtures/generate_selector.py
 ```
 
-The list path under test is still `Group → proxiesListState → ProxiesListView._buildItems → ListView.builder`.
+See the [Android diagnostics harness](../README.md) for device and package selection.

@@ -1,0 +1,67 @@
+# 开发与发布
+
+## 环境
+
+从仓库根目录操作。首次使用时初始化 Mihomo 子模块。
+
+```powershell
+git submodule update --init --recursive
+```
+
+工具链以 [Android 版本目录](../android/gradle/libs.versions.toml) 和 [Beta 工作流](../.github/workflows/slclash-android-beta.yml) 为准。Windows 本机可在 Command Prompt 运行 [dev-env.bat](../dev-env.bat)，然后在同一窗口执行构建。PowerShell 使用以下环境变量。其他机器按实际安装目录调整 SDK 路径。
+
+```powershell
+$slclashCache = Join-Path (Get-Location).Path '.dev-tools'
+$env:Path = "D:\Code\Tools\Go\go\bin;D:\Code\Tools\flutter\bin;D:\Code\Tools\Android\Sdk\platform-tools;$env:Path"
+$env:GRADLE_USER_HOME = Join-Path $slclashCache 'gradle'
+$env:GOPATH = Join-Path $slclashCache 'go-pkg'
+$env:GOMODCACHE = Join-Path $env:GOPATH 'mod'
+$env:GOCACHE = Join-Path $slclashCache 'go-cache'
+$env:PUB_CACHE = Join-Path $slclashCache 'pub-cache'
+$env:ANDROID_HOME = 'D:\Code\Tools\Android\Sdk'
+$env:ANDROID_NDK = Join-Path $env:ANDROID_HOME 'ndk\28.2.13676358'
+```
+
+## 构建与安装
+
+```powershell
+flutter pub get
+flutter build apk --debug --target-platform android-arm64
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
+Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 流量统计补丁](../core/patches/mihomo/README.md)。
+
+默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
+
+## 检查
+
+```powershell
+flutter analyze --no-fatal-infos lib test
+flutter test test/views/profiles/media_check_test.dart
+```
+
+- 改动生成模型、Provider 或数据库 schema 时，先执行 `flutter pub get`，再执行 `dart run build_runner build --delete-conflicting-outputs`。
+- Android 服务可在 `android/` 运行 `.\gradlew.bat :service:testDebugUnitTest`。
+- 改动 Go 依赖时，在 `core/` 运行 `go mod tidy`。配置回归需要先由 Flutter 生成运行 YAML，然后执行 Go 检查。
+
+```powershell
+flutter test test/mihomo/runtime_config_regression_test.dart test/mihomo/runtime_config_ownership_test.dart test/mihomo/e2e_compatibility_test.dart
+go -C core test ./configfixture ./providerbridge
+go -C core/Clash.Meta test ./tunnel/statistic
+```
+
+内核升级 CI 的完整检查顺序见 [validate_mihomo_core.sh](../scripts/validate_mihomo_core.sh)。
+
+## 发布
+
+- Beta 从 `beta` 手动触发，标签为 `YYYY.MM.DD-beta`，产出 GitHub prerelease。工作流按 Go 源码、子模块提交和工具链缓存原生构建产物。
+- 正式版先将 `beta` 合入 `main` 并推送，再推送 `vX.Y.Z` 或 `X.Y.Z` 标签。也可以从 `main` 手动触发正式版工作流。正式版重新编译 Go 内核。
+- [Mihomo 更新工作流](../.github/workflows/mihomo-core-update.yml) 检查官方稳定版并维护面向 `beta` 的草稿 PR。合入前检查该提交的兼容性、Android 构建结果和产品影响。
+
+```powershell
+gh workflow run slclash-android-beta.yml --ref beta -f tag="YYYY.MM.DD-beta"
+gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
+```
+
+来源：[Beta 工作流](../.github/workflows/slclash-android-beta.yml) · [正式版工作流](../.github/workflows/slclash-android-release.yml)

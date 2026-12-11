@@ -1,0 +1,34 @@
+# SlClash 运行架构
+
+## 代理与控制
+
+- Android `VpnService` 配置地址、路由、应用范围和 MTU，将 TUN 文件描述符交给 Go。Go 包装层接入 Mihomo TUN 栈，并通过原生回调保护出站 socket，避免这些连接再次进入 VPN。
+- Mihomo 处理 DNS、规则和策略组，建立出站连接并转发 TCP/UDP。Flutter 通过 Android 服务管理配置、会话和运行状态。
+- Android 原生服务确认 VPN 会话。Flutter UI 重建时从原生会话同步状态。诊断运行中的 VPN 时分别确认服务、TUN 和业务请求的连通性。
+- 策略组、代理选择和检测从内核运行时读取数据。使用 `getRuntimeLeafProxies()` 获取包含 Provider 节点的叶子列表。
+
+入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [RemoteService](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
+
+## 运行配置
+
+- 原文与 Mihomo 归一化结果来自同一份订阅快照。同一字段以归一化结果为准，并保留原文独有字段。`proxies`、`proxy-groups`、`listeners` 的对象按 `name` 合并。
+- 配置脚本的结构化修改合并到保全后的配置。应用补丁按字段所有权修改 DNS、TUN 等配置，再提交运行配置。保存的偏好和已应用的运行配置分别确认。
+- DNS 支持订阅配置、应用覆写和自动补全。IPv6 的三个设置分别控制 VPN 地址族接管、内核 IPv6 能力和当前 DNS 来源的普通 AAAA 应答。内核 IPv6 关闭时限制 DNS 的 IPv6 能力，VPN 接管开关独立生效。
+- 保留有效订阅和当前会话，按现有事务提交及回退流程处理配置变更。涵盖保存、校验、内核应用和需要时的 VPN 重建。
+
+入口：[订阅原文保全](../lib/services/mihomo_config/source_config.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart) · [设置应用队列](../lib/services/settings/settings_apply_queue.dart)
+
+## 智能暂停与网络恢复
+
+- 智能暂停可由可信 IP/CIDR 或选中的前台应用触发。应用条件需要使用情况访问权限。离开选中应用后保留 30 秒，再和可信网络条件一起判断是否恢复。手动停止结束会话，手动恢复临时压制自动暂停，直到触发条件解除。
+- 启用切换清理时，物理网络切换、公共 Wi-Fi 完成认证、网络重新可用或部分同网络地址变化可触发恢复。恢复先重置 DNS 传输，再关闭已跟踪的业务连接。
+- 恢复动作覆盖解析器传输与跟踪连接。复用协议的底层会话有独立生命周期，例如 AnyTLS，应按具体协议确认。
+
+入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
+
+## 媒体检测与界面
+
+- GPT、YouTube 和健康检测各自独立运行。进入媒体检测页不会发起 GPT 或 YouTube 检测。健康检测限制并发，复用有效缓存，并跳过冷却中的节点。
+- UI 使用 Material `TextTheme` 和 `SurgeTypography` 语义角色。修改全局字阶从主题定义入手，组件沿用现有角色。
+
+入口：[媒体检测回归](../test/views/profiles/media_check_test.dart) · [字体主题](../lib/theme/typography/) · [字体检查](../test/theme/typography/)
