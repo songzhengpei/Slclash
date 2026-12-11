@@ -41,7 +41,7 @@ data object Core {
 
     fun startTun(
         fd: Int,
-        protect: (Int) -> Boolean,
+        protectSocket: (Int) -> Boolean,
         resolverProcess: (protocol: Int, source: InetSocketAddress, target: InetSocketAddress, uid: Int) -> String,
         stack: String,
         address: String,
@@ -50,9 +50,7 @@ data object Core {
         return startTun(
             fd,
             object : TunInterface {
-                override fun protect(fd: Int) {
-                    protect(fd)
-                }
+                override fun protect(fd: Int): Boolean = protectSocket(fd)
 
                 override fun resolverProcess(
                     protocol: Int,

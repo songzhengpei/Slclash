@@ -383,7 +383,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         GlobalState.log("TUN dns hijack ${options.dns}")
         val started = Core.startTun(
             fd,
-            protect = this::protect,
+            protectSocket = this::protect,
             resolverProcess = this::resolverProcess,
             options.stack,
             options.address,

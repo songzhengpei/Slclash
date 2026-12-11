@@ -129,13 +129,13 @@ static void free_string_impl(char *str) {
     free(str);
 }
 
-static void call_tun_interface_protect_impl(void *tun_interface, const int fd) {
-    if (tun_interface == nullptr || m_tun_interface_protect == nullptr) return;
+static int call_tun_interface_protect_impl(void *tun_interface, const int fd) {
+    if (tun_interface == nullptr || m_tun_interface_protect == nullptr) return 0;
     ATTACH_JNI();
-    env->CallVoidMethod(static_cast<jobject>(tun_interface),
-                        m_tun_interface_protect,
-                        fd);
-    jni_catch_exception(env);
+    const auto protected_socket = env->CallBooleanMethod(static_cast<jobject>(tun_interface),
+                                                         m_tun_interface_protect,
+                                                         fd);
+    return !jni_catch_exception(env) && protected_socket == JNI_TRUE;
 }
 
 static char *
@@ -208,7 +208,7 @@ JNI_OnLoad(JavaVM *vm, void *) {
     const auto c_invoke_interface = find_class("com/follow/clash/core/InvokeInterface");
     if (c_invoke_interface == nullptr || jni_catch_exception(env)) return JNI_ERR;
 
-    m_tun_interface_protect = find_method(c_tun_interface, "protect", "(I)V");
+    m_tun_interface_protect = find_method(c_tun_interface, "protect", "(I)Z");
     m_tun_interface_resolve_process = find_method(c_tun_interface, "resolverProcess",
                                                   "(ILjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;");
     m_invoke_interface_result = find_method(c_invoke_interface, "onResult",

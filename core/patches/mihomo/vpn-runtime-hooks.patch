@@ -1,0 +1,188 @@
+diff --git a/component/dialer/dialer.go b/component/dialer/dialer.go
+index 6a05c8bc..70381b52 100644
+--- a/component/dialer/dialer.go
++++ b/component/dialer/dialer.go
+@@ -100,8 +100,8 @@ func listenConfig(network, address string, rAddrPort netip.AddrPort, opt option)
+ 	if opt.addrReuse {
+ 		addrReuseToListenConfig(lc)
+ 	}
+-	if DefaultSocketHook != nil { // ignore interfaceName, routingMark when DefaultSocketHook not null (in CMFA)
+-		socketHookToListenConfig(lc)
++	if hook := defaultSocketHook(); hook != nil { // ignore interfaceName and routingMark when the app owns sockets
++		socketHookToListenConfig(lc, hook)
+ 	} else {
+ 		if opt.interfaceName == "" {
+ 			opt.interfaceName = DefaultInterface.Load()
+@@ -157,8 +157,8 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
+ 	keepalive.SetNetDialer(dialer)
+ 	mptcp.SetNetDialer(dialer, opt.mpTcp)
+ 
+-	if DefaultSocketHook != nil { // ignore interfaceName, routingMark and tfo when DefaultSocketHook not null (in CMFA)
+-		socketHookToToDialer(dialer)
++	if hook := defaultSocketHook(); hook != nil { // ignore interfaceName, routingMark and tfo while the app owns sockets
++		socketHookToToDialer(dialer, hook)
+ 	} else {
+ 		if opt.interfaceName == "" {
+ 			opt.interfaceName = DefaultInterface.Load()
+@@ -193,8 +193,8 @@ func dialContext(ctx context.Context, network string, destination netip.Addr, po
+ 
+ func ICMPControl(destination netip.Addr) func(network, address string, conn syscall.RawConn) error {
+ 	return func(network, address string, conn syscall.RawConn) error {
+-		if DefaultSocketHook != nil {
+-			return DefaultSocketHook(network, address, conn)
++		if hook := defaultSocketHook(); hook != nil {
++			return hook(network, address, conn)
+ 		}
+ 		dialer := &net.Dialer{}
+ 		interfaceName := DefaultInterface.Load()
+diff --git a/component/dialer/socket_hook.go b/component/dialer/socket_hook.go
+index f8605525..3b493155 100644
+--- a/component/dialer/socket_hook.go
++++ b/component/dialer/socket_hook.go
+@@ -3,6 +3,7 @@ package dialer
+ import (
+ 	"context"
+ 	"net"
++	"sync/atomic"
+ 	"syscall"
+ )
+ 
+@@ -14,14 +15,32 @@ type SocketControl func(network, address string, conn syscall.RawConn) error
+ // never change type traits because it's used in CMFA
+ var DefaultSocketHook SocketControl
+ 
+-func socketHookToToDialer(dialer *net.Dialer) {
++var runtimeSocketHook atomic.Pointer[SocketControl]
++
++// SetRuntimeSocketHook publishes the hook used by the active app VPN.
++func SetRuntimeSocketHook(hook SocketControl) {
++	if hook == nil {
++		runtimeSocketHook.Store(nil)
++		return
++	}
++	runtimeSocketHook.Store(&hook)
++}
++
++func defaultSocketHook() SocketControl {
++	if hook := runtimeSocketHook.Load(); hook != nil {
++		return *hook
++	}
++	return DefaultSocketHook
++}
++
++func socketHookToToDialer(dialer *net.Dialer, hook SocketControl) {
+ 	addControlToDialer(dialer, func(ctx context.Context, network, address string, c syscall.RawConn) error {
+-		return DefaultSocketHook(network, address, c)
++		return hook(network, address, c)
+ 	})
+ }
+ 
+-func socketHookToListenConfig(lc *net.ListenConfig) {
++func socketHookToListenConfig(lc *net.ListenConfig, hook SocketControl) {
+ 	addControlToListenConfig(lc, func(ctx context.Context, network, address string, c syscall.RawConn) error {
+-		return DefaultSocketHook(network, address, c)
++		return hook(network, address, c)
+ 	})
+ }
+diff --git a/component/process/process.go b/component/process/process.go
+index 464f5a79..52035dbb 100644
+--- a/component/process/process.go
++++ b/component/process/process.go
+@@ -3,6 +3,7 @@ package process
+ import (
+ 	"errors"
+ 	"net/netip"
++	"sync/atomic"
+ 
+ 	C "github.com/metacubex/mihomo/constant"
+ )
+@@ -30,7 +31,21 @@ type PackageNameResolver func(metadata *C.Metadata) (string, error)
+ // never change type traits because it's used in CMFA
+ var DefaultPackageNameResolver PackageNameResolver
+ 
++var runtimePackageNameResolver atomic.Pointer[PackageNameResolver]
++
++// SetRuntimePackageNameResolver publishes the resolver used by the active app VPN.
++func SetRuntimePackageNameResolver(resolver PackageNameResolver) {
++	if resolver == nil {
++		runtimePackageNameResolver.Store(nil)
++		return
++	}
++	runtimePackageNameResolver.Store(&resolver)
++}
++
+ func FindPackageName(metadata *C.Metadata) (string, error) {
++	if resolver := runtimePackageNameResolver.Load(); resolver != nil {
++		return (*resolver)(metadata)
++	}
+ 	if resolver := DefaultPackageNameResolver; resolver != nil {
+ 		return resolver(metadata)
+ 	}
+diff --git a/component/dialer/socket_hook_test.go b/component/dialer/socket_hook_test.go
+new file mode 100644
+index 00000000..311dab56
+--- /dev/null
++++ b/component/dialer/socket_hook_test.go
+@@ -0,0 +1,62 @@
++package dialer
++
++import (
++	"context"
++	"errors"
++	"net"
++	"net/netip"
++	"syscall"
++	"testing"
++)
++
++func TestSocketHookErrorAbortsTCPDialAndUDPListen(t *testing.T) {
++	errProtect := errors.New("socket protection failed")
++	SetRuntimeSocketHook(func(string, string, syscall.RawConn) error { return errProtect })
++	t.Cleanup(func() { SetRuntimeSocketHook(nil) })
++
++	conn, err := DialContext(context.Background(), "tcp4", "127.0.0.1:1")
++	if conn != nil {
++		_ = conn.Close()
++	}
++	if !errors.Is(err, errProtect) {
++		t.Fatalf("TCP dial returned %v, want %v", err, errProtect)
++	}
++
++	packet, err := ListenPacket(context.Background(), "udp4", "127.0.0.1:0", netip.AddrPort{})
++	if packet != nil {
++		_ = packet.Close()
++	}
++	if !errors.Is(err, errProtect) {
++		t.Fatalf("UDP listen returned %v, want %v", err, errProtect)
++	}
++}
++
++func TestSocketControlUsesCapturedHook(t *testing.T) {
++	errOldSession := errors.New("old VPN session closed")
++	SetRuntimeSocketHook(func(string, string, syscall.RawConn) error { return errOldSession })
++	t.Cleanup(func() { SetRuntimeSocketHook(nil) })
++
++	var d net.Dialer
++	var lc net.ListenConfig
++	socketHookToToDialer(&d, defaultSocketHook())
++	socketHookToListenConfig(&lc, defaultSocketHook())
++
++	assertCapturedHook := func() {
++		t.Helper()
++		if err := d.ControlContext(context.Background(), "tcp4", "127.0.0.1:1", nil); !errors.Is(err, errOldSession) {
++			t.Fatalf("dial control returned %v, want %v", err, errOldSession)
++		}
++		if err := lc.Control("udp4", "127.0.0.1:1", nil); !errors.Is(err, errOldSession) {
++			t.Fatalf("packet socket control returned %v, want %v", err, errOldSession)
++		}
++	}
++
++	SetRuntimeSocketHook(nil)
++	if defaultSocketHook() != nil {
++		t.Fatal("uninstall left a hook for newly prepared sockets")
++	}
++	assertCapturedHook()
++
++	SetRuntimeSocketHook(func(string, string, syscall.RawConn) error { return nil })
++	assertCapturedHook()
++}

@@ -13,32 +13,38 @@ class MihomoPatcher {
   MihomoPatcher({required this.rootDir});
 
   String get _mihomoPath => p.join(rootDir, 'core', 'Clash.Meta');
-  String get _patchPath =>
-      p.join(rootDir, 'core', 'patches', 'mihomo', 'proxy-only-traffic.patch');
-
   void apply() {
     if (!Directory(_mihomoPath).existsSync()) {
       throw BuildException('Mihomo submodule not found: $_mihomoPath');
     }
-    if (!File(_patchPath).existsSync()) {
-      throw BuildException('Required Mihomo patch not found: $_patchPath');
+    for (final name in [
+      'proxy-only-traffic.patch',
+      'vpn-runtime-hooks.patch'
+    ]) {
+      _applyPatch(name);
     }
+  }
 
-    if (_gitApplyCheck(reverse: true)) {
-      _log.info('Mihomo proxy-only traffic patch is already applied.');
+  void _applyPatch(String name) {
+    final path = p.join(rootDir, 'core', 'patches', 'mihomo', name);
+    if (!File(path).existsSync()) {
+      throw BuildException('Required Mihomo patch not found: $path');
+    }
+    if (_gitApplyCheck(path, reverse: true)) {
+      _log.info('Mihomo patch $name is already applied.');
       return;
     }
-    if (!_gitApplyCheck()) {
+    if (!_gitApplyCheck(path)) {
       throw BuildException(
-        'The Mihomo proxy-only traffic patch is incompatible with this core '
-        'revision. Rebase core/patches/mihomo/proxy-only-traffic.patch before '
+        'Mihomo patch $name is incompatible with this core revision. '
+        'Rebase core/patches/mihomo/$name before '
         'building or releasing.',
       );
     }
 
     final result = Process.runSync(
       'git',
-      ['apply', '--whitespace=nowarn', _patchPath],
+      ['apply', '--whitespace=nowarn', path],
       workingDirectory: _mihomoPath,
       stdoutEncoding: systemEncoding,
       stderrEncoding: systemEncoding,
@@ -46,21 +52,21 @@ class MihomoPatcher {
     if (result.exitCode != 0) {
       throw CommandFailedException(
         executable: 'git',
-        arguments: ['apply', '--whitespace=nowarn', _patchPath],
+        arguments: ['apply', '--whitespace=nowarn', path],
         exitCode: result.exitCode,
         stdout: (result.stdout as String).trim(),
         stderr: (result.stderr as String).trim(),
       );
     }
-    _log.info('Applied Mihomo proxy-only traffic patch.');
+    _log.info('Applied Mihomo patch $name.');
   }
 
-  bool _gitApplyCheck({bool reverse = false}) {
+  bool _gitApplyCheck(String path, {bool reverse = false}) {
     final arguments = [
       'apply',
       if (reverse) '--reverse',
       '--check',
-      _patchPath,
+      path,
     ];
     final result = Process.runSync(
       'git',
@@ -70,7 +76,8 @@ class MihomoPatcher {
       stderrEncoding: systemEncoding,
     );
     if (result.exitCode != 0 && !reverse) {
-      _log.severe('git apply --check failed: ${(result.stderr as String).trim()}');
+      _log.severe(
+          'git apply --check failed: ${(result.stderr as String).trim()}');
     }
     return result.exitCode == 0;
   }

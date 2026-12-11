@@ -15,6 +15,7 @@ import (
 	"errors"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/process"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener/sing_tun"
@@ -43,8 +44,6 @@ type TunHandler struct {
 func (th *TunHandler) start(fd int, stack, address, dns string) bool {
 	runLock.Lock()
 	defer runLock.Unlock()
-	_ = th.limit.Acquire(context.TODO(), 4)
-	defer th.limit.Release(4)
 	th.initHook()
 	tunListener, err := t.Start(fd, stack, address, dns)
 	if err == nil && tunListener != nil {
@@ -53,52 +52,56 @@ func (th *TunHandler) start(fd int, stack, address, dns string) bool {
 		return true
 	}
 	log.Errorln("Start TUN failed: %v", err)
-	th.clear()
+	th.close()
 	return false
 }
 
 func (th *TunHandler) close() {
 	tunCloseTrace("callback_drain", "begin")
-	_ = th.limit.Acquire(context.TODO(), 4)
+	_ = th.limit.Acquire(context.Background(), tunCallbackLimit)
+	callback := th.callback
+	th.callback = nil
+	th.limit.Release(tunCallbackLimit)
 	tunCloseTrace("callback_drain", "complete")
-	defer th.limit.Release(4)
-	th.clear()
-}
-
-func (th *TunHandler) clear() {
-	tunCloseTrace("remove_hooks", "begin")
-	th.removeHook()
-	tunCloseTrace("remove_hooks", "complete")
+	// The published hook now rejects sockets while the stack finishes closing.
 	if th.listener != nil {
 		tunCloseTrace("listener_close", "begin")
 		_ = th.listener.Close()
 		tunCloseTrace("listener_close", "complete")
 	}
-	if th.callback != nil {
+	if callback != nil {
 		tunCloseTrace("jni_release", "begin")
-		releaseObject(th.callback)
+		releaseObject(callback)
 		tunCloseTrace("jni_release", "complete")
 	}
-	th.callback = nil
 	th.listener = nil
 }
 
-func (th *TunHandler) handleProtect(fd int) {
+func (th *TunHandler) handleProtect(conn syscall.RawConn, protectFD func(unsafe.Pointer, int) bool) error {
 	_ = th.limit.Acquire(context.Background(), 1)
 	defer th.limit.Release(1)
 
-	if th.listener == nil || th.callback == nil {
-		return
+	if th.callback == nil {
+		return errTunClosed
 	}
 
-	protect(th.callback, fd)
+	var protected bool
+	if err := conn.Control(func(fd uintptr) {
+		protected = protectFD(th.callback, int(fd))
+	}); err != nil {
+		return err
+	}
+	if !protected {
+		return errProtectFailed
+	}
+	return nil
 }
 
 func (th *TunHandler) handleResolveProcess(source, target net.Addr) string {
 	_ = th.limit.Acquire(context.Background(), 1)
 	defer th.limit.Release(1)
 
-	if th.listener == nil || th.callback == nil {
+	if th.callback == nil {
 		return ""
 	}
 	var protocol int
@@ -121,32 +124,29 @@ func (th *TunHandler) initHook() {
 	// removing it. Capture this handler instead of consulting the mutable global
 	// tunHandler so an old callback can only observe its own, safely drained
 	// listener and JNI reference.
-	dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
+	dialer.SetRuntimeSocketHook(func(network, address string, conn syscall.RawConn) error {
 		if platform.ShouldBlockConnection() {
 			return errBlocked
 		}
-		return conn.Control(func(fd uintptr) {
-			th.handleProtect(int(fd))
-		})
-	}
-	process.DefaultPackageNameResolver = func(metadata *constant.Metadata) (string, error) {
+		return th.handleProtect(conn, protect)
+	})
+	process.SetRuntimePackageNameResolver(func(metadata *constant.Metadata) (string, error) {
 		src, dst := metadata.RawSrcAddr, metadata.RawDstAddr
 		if src == nil || dst == nil {
 			return "", process.ErrInvalidNetwork
 		}
 		return th.handleResolveProcess(src, dst), nil
-	}
+	})
 }
 
-func (th *TunHandler) removeHook() {
-	dialer.DefaultSocketHook = nil
-	process.DefaultPackageNameResolver = nil
-}
+const tunCallbackLimit = 4
 
 var (
-	tunLock    sync.Mutex
-	errBlocked = errors.New("blocked")
-	tunHandler *TunHandler
+	tunLock          sync.Mutex
+	tunHandler       *TunHandler
+	errBlocked       = errors.New("blocked")
+	errTunClosed     = errors.New("VPN socket protection: TUN session closed")
+	errProtectFailed = errors.New("VPN socket protection failed")
 )
 
 func handleStopTun() {
@@ -154,6 +154,23 @@ func handleStopTun() {
 	tunLock.Lock()
 	tunCloseTrace("tun_lock", "complete")
 	defer tunLock.Unlock()
+	closeTunLocked()
+	runLock.Lock()
+	defer runLock.Unlock()
+	if isRunning {
+		stopListenerLocked()
+	}
+	clearTunHooks()
+}
+
+func clearTunHooks() {
+	tunCloseTrace("remove_hooks", "begin")
+	dialer.SetRuntimeSocketHook(nil)
+	process.SetRuntimePackageNameResolver(nil)
+	tunCloseTrace("remove_hooks", "complete")
+}
+
+func closeTunLocked() {
 	handler := tunHandler
 	tunHandler = nil
 	if handler != nil {
@@ -162,26 +179,35 @@ func handleStopTun() {
 }
 
 func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string) bool {
-	handleStopTun()
 	tunLock.Lock()
 	defer tunLock.Unlock()
-	if fd == 0 || callback == nil {
+	closeTunLocked()
+	if fd <= 0 || callback == nil {
+		clearTunHooks()
 		if callback != nil {
 			releaseObject(callback)
 		}
-		if fd != 0 {
+		if fd >= 0 {
 			_ = syscall.Close(fd)
 		}
 		return false
 	}
 	handler := &TunHandler{
 		callback: callback,
-		limit:    semaphore.NewWeighted(4),
+		limit:    semaphore.NewWeighted(tunCallbackLimit),
 	}
 	if !handler.start(fd, stack, address, dns) {
+		clearTunHooks()
 		return false
 	}
 	tunHandler = handler
+	runLock.Lock()
+	defer runLock.Unlock()
+	if !isRunning {
+		startListenerLocked()
+	} else {
+		resolver.ResetConnection()
+	}
 	return true
 }
 
@@ -239,15 +265,7 @@ func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
 
 //export startTUN
 func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar *C.char) bool {
-	if !handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar)) {
-		return false
-	}
-	if !isRunning {
-		handleStartListener()
-	} else {
-		handleResetConnections()
-	}
-	return true
+	return handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar))
 }
 
 //export quickSetup
@@ -303,9 +321,6 @@ func sendMessage(message Message) {
 //export stopTun
 func stopTun() {
 	handleStopTun()
-	if isRunning {
-		handleStopListener()
-	}
 }
 
 //export suspend

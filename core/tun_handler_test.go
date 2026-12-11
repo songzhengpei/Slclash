@@ -3,33 +3,77 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"testing"
+	"unsafe"
 
-	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/constant"
 	"golang.org/x/sync/semaphore"
 )
 
-func TestTunHooksRemainBoundToInstallingHandler(t *testing.T) {
-	previousHandler := tunHandler
-	previousSocketHook := dialer.DefaultSocketHook
-	previousResolver := process.DefaultPackageNameResolver
-	defer func() {
-		tunHandler = previousHandler
-		dialer.DefaultSocketHook = previousSocketHook
-		process.DefaultPackageNameResolver = previousResolver
-	}()
+type protectTestConn struct {
+	controlErr error
+}
 
-	handler := &TunHandler{limit: semaphore.NewWeighted(4)}
-	tunHandler = handler
+func (c protectTestConn) Control(fn func(uintptr)) error {
+	if c.controlErr != nil {
+		return c.controlErr
+	}
+	fn(23)
+	return nil
+}
+
+func (protectTestConn) Read(func(uintptr) bool) error  { panic("unexpected Read") }
+func (protectTestConn) Write(func(uintptr) bool) error { panic("unexpected Write") }
+
+func TestTunProtectReportsSocketAndAndroidFailures(t *testing.T) {
+	callback := unsafe.Pointer(new(int))
+	handler := &TunHandler{callback: callback, limit: semaphore.NewWeighted(tunCallbackLimit)}
+	controlErr := errors.New("socket control failed")
+	for _, test := range []struct {
+		name       string
+		controlErr error
+		protected  bool
+		want       error
+	}{
+		{name: "success", protected: true},
+		{name: "Android rejected", want: errProtectFailed},
+		{name: "socket control failed", controlErr: controlErr, want: controlErr},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			called := false
+			got := handler.handleProtect(protectTestConn{controlErr: test.controlErr}, func(ref unsafe.Pointer, fd int) bool {
+				called = true
+				if ref != callback || fd != 23 {
+					t.Fatalf("protect called with callback %p and fd %d", ref, fd)
+				}
+				return test.protected
+			})
+			if !errors.Is(got, test.want) || called != (test.controlErr == nil) {
+				t.Fatalf("protect returned %v (called=%v), want %v", got, called, test.want)
+			}
+		})
+	}
+}
+
+func TestClosedTunRejectsSocketProtection(t *testing.T) {
+	handler := &TunHandler{limit: semaphore.NewWeighted(tunCallbackLimit)}
+	err := handler.handleProtect(protectTestConn{}, func(unsafe.Pointer, int) bool {
+		t.Fatal("closed handler called Android")
+		return true
+	})
+	if !errors.Is(err, errTunClosed) {
+		t.Fatalf("protect returned %v, want %v", err, errTunClosed)
+	}
+}
+
+func TestClosedTunResolverReturnsEmpty(t *testing.T) {
+	handler := &TunHandler{limit: semaphore.NewWeighted(tunCallbackLimit)}
 	handler.initHook()
-
-	// Simulate stop clearing the global while an outbound connection still owns
-	// the resolver function copied from the previous TUN generation.
-	tunHandler = nil
-	got, err := process.DefaultPackageNameResolver(&constant.Metadata{
+	t.Cleanup(clearTunHooks)
+	got, err := process.FindPackageName(&constant.Metadata{
 		RawSrcAddr: &net.TCPAddr{},
 		RawDstAddr: &net.TCPAddr{},
 	})

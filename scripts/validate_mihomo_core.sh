@@ -29,7 +29,7 @@ cd ..
 # The wrapper is Android-specific and cannot be tested as a Linux
 # executable. Test the patched Mihomo package here; the arm64 build
 # below validates the complete wrapper and native library.
-(cd core/Clash.Meta && go test ./tunnel/statistic)
+(cd core/Clash.Meta && go test ./tunnel/statistic ./component/dialer)
 (cd core && go test ./providerbridge ./configfixture)
 
 flutter build apk --debug --target-platform android-arm64 \
