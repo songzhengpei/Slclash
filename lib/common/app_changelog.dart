@@ -12,6 +12,15 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.2.7',
+    date: '2026-12-11',
+    changes: [
+      "更新 Mihomo 内核至 v1.19.34。",
+      "改善 Wi-Fi 与移动数据切换后的恢复，隔离旧网络的代理连接和 DNS 查询。",
+      "修复建连取消与首包握手超时，修复 VPN 接管后端口残留及连接状态误报。",
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.2.6',
     date: '2026-10-28',
     changes: [
