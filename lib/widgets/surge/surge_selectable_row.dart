@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:flutter/material.dart';
 
 import 'surge_pressable.dart';
@@ -105,6 +106,14 @@ class SurgeSelectableRow extends StatelessWidget {
               )
         : unselectedSurfaceColor ?? surge.card;
     final isGrouped = position != SurgeSelectableRowPosition.single;
+    final glass = presentation == SurgeSelectionPresentation.menu && !isGrouped
+        ? sheetGlassDecoration(
+            context,
+            radius: rowRadius,
+            borderWidth: borderWidth,
+            accent: selected ? surge.primary : null,
+          )
+        : null;
 
     return Semantics(
       selected: selected,
@@ -122,20 +131,22 @@ class SurgeSelectableRow extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           borderRadius: rowRadius,
           child: Ink(
-            decoration: BoxDecoration(
-              color: surface,
-              borderRadius: rowRadius,
-              border: border,
-              boxShadow: showShadow && _isFirst
-                  ? [
-                      BoxShadow(
-                        color: surge.shadow.withValues(alpha: 0.10),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : null,
-            ),
+            decoration:
+                glass ??
+                BoxDecoration(
+                  color: surface,
+                  borderRadius: rowRadius,
+                  border: border,
+                  boxShadow: showShadow && _isFirst
+                      ? [
+                          BoxShadow(
+                            color: surge.shadow.withValues(alpha: 0.10),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
             child: Stack(
               children: [
                 child,

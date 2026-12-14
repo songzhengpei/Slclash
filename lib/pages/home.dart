@@ -6,15 +6,17 @@ import 'package:fl_clash/plugins/phase4_perf.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_timing.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 typedef OnSelected = void Function(int index);
-
-final _homePageViewKey = GlobalKey<_HomePageViewState>();
 
 bool _keepFor(NavigationItem item) {
   if (item.label == PageLabel.dashboard &&
@@ -25,8 +27,22 @@ bool _keepFor(NavigationItem item) {
   return item.keep;
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _homePageViewKey = GlobalKey<_HomePageViewState>();
+  final _pageProgress = ValueNotifier<double?>(null);
+
+  @override
+  void dispose() {
+    _pageProgress.dispose();
+    super.dispose();
+  }
 
   void _handleToPage(PageLabel pageLabel) {
     globalState.container
@@ -49,19 +65,17 @@ class HomePage extends StatelessWidget {
               final currentIndex = state.currentIndex;
               final bottomNavigationBar = SurgeBottomNav(
                 currentIndex: currentIndex,
-                items: navigationItems
-                    .map(
-                      (item) {
-                        final (icon, iconOutlined) =
-                            SurgeIcons.bottomNavigationPair(item.label);
-                        return SurgeBottomNavItem(
-                          icon: icon,
-                          iconOutlined: iconOutlined,
-                          label: Intl.message(item.label.name),
-                        );
-                      },
-                    )
-                    .toList(),
+                pageProgress: _pageProgress,
+                items: navigationItems.map((item) {
+                  final (icon, iconOutlined) = SurgeIcons.bottomNavigationPair(
+                    item.label,
+                  );
+                  return SurgeBottomNavItem(
+                    icon: icon,
+                    iconOutlined: iconOutlined,
+                    label: Intl.message(item.label.name),
+                  );
+                }).toList(),
                 onTap: (index) {
                   final pageLabel = navigationItems[index].label;
                   if (index == currentIndex) {
@@ -72,7 +86,7 @@ class HomePage extends StatelessWidget {
                 },
               );
               if (isMobile) {
-                return AnnotatedRegion<SystemUiOverlayStyle>(
+                final mobile = AnnotatedRegion<SystemUiOverlayStyle>(
                   value: SystemUiOverlayStyle(
                     statusBarColor: surge.background,
                     statusBarIconBrightness: Brightness.dark,
@@ -109,6 +123,9 @@ class HomePage extends StatelessWidget {
                     ],
                   ),
                 );
+                return navShapeEnabled
+                    ? NavShapeScope(notifier: navShape, child: mobile)
+                    : mobile;
               } else {
                 return child!;
               }
@@ -121,6 +138,7 @@ class HomePage extends StatelessWidget {
                 final isMobile = ref.watch(isMobileViewProvider);
                 return _HomePageView(
                   key: _homePageViewKey,
+                  pageProgress: _pageProgress,
                   navigationItems: navigationItems,
                   pageBuilder: (_, index) {
                     final navigationItem = navigationItems[index];
@@ -154,11 +172,13 @@ class HomePage extends StatelessWidget {
 }
 
 class _HomePageView extends ConsumerStatefulWidget {
+  final ValueNotifier<double?> pageProgress;
   final IndexedWidgetBuilder pageBuilder;
   final List<NavigationItem> navigationItems;
 
   const _HomePageView({
     super.key,
+    required this.pageProgress,
     required this.pageBuilder,
     required this.navigationItems,
   });
@@ -169,11 +189,19 @@ class _HomePageView extends ConsumerStatefulWidget {
 
 class _HomePageViewState extends ConsumerState<_HomePageView> {
   late PageController _pageController;
+  int _pageRequest = 0;
+  final _pendingResets = <PageLabel>{};
+  bool _base = false;
+  bool _reduceMotion = false;
+  double? _lastPage;
+  Duration _lastFrame = Duration.zero;
+  double _velocity = 0;
 
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(initialPage: _pageIndex);
+    _pageController = PageController(initialPage: _pageIndex)
+      ..addListener(_trackPage);
     Phase4PerfCommands.onReselect = () {
       scrollPageToTop(ref.read(currentPageLabelProvider));
     };
@@ -190,12 +218,58 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
           target: next.name,
           kind: 'tab',
         );
-        if (prev != null) {
-          scrollPageToTop(prev, animate: false);
-        }
-        _toPage(next);
+        _toPage(next, previous: prev);
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _base = NavShapeScope.of(context) == NavShape.base;
+    _reduceMotion = _base && MediaQuery.disableAnimationsOf(context);
+    if (!_base || _reduceMotion) _stopTracking();
+  }
+
+  void _stopTracking() {
+    if (_lastPage == null) return;
+    _publishPage(null);
+    final request = _pageRequest;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != _pageRequest || !_pageController.hasClients) {
+        return;
+      }
+      final index = _pageIndex;
+      if (index >= 0) _pageController.jumpToPage(index);
+    });
+  }
+
+  void _trackPage() {
+    if (_lastPage != null) _publishPage(_pageController.page);
+  }
+
+  void _publishPage(double? page) {
+    if (page == null && _lastPage == null) return;
+    final frame = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    final elapsed = (frame - _lastFrame).inMicroseconds;
+    if (page == null || _lastPage == null) {
+      _velocity = 0;
+    } else if (elapsed > 0 && page != _lastPage) {
+      _velocity =
+          (page - _lastPage!) * Duration.microsecondsPerSecond / elapsed;
+    }
+    _lastFrame = frame;
+    _lastPage = page;
+    if (widget.pageProgress.value == page) return;
+    // A change of shape or item count can interrupt a scroll during layout.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.pageProgress.value = _lastPage;
+      });
+    } else {
+      widget.pageProgress.value = page;
+    }
   }
 
   @override
@@ -212,9 +286,10 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   }
 
   Future<void> _toPage(
-    PageLabel pageLabel, [
+    PageLabel pageLabel, {
+    PageLabel? previous,
     bool ignoreAnimateTo = false,
-  ]) async {
+  }) async {
     if (!mounted) {
       return;
     }
@@ -224,23 +299,51 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
     if (index == -1) {
       return;
     }
+    final request = ++_pageRequest;
     final isAnimateToPage = ref.read(appSettingProvider).isAnimateToPage;
     final isMobile = ref.read(isMobileViewProvider);
-    final shouldAnimate = isAnimateToPage && isMobile && !ignoreAnimateTo;
+    final base = _base && isMobile;
+    final shouldAnimate =
+        isAnimateToPage && isMobile && !ignoreAnimateTo && !_reduceMotion;
+    final page = base && shouldAnimate && _pageController.hasClients
+        ? _pageController.page
+        : null;
+    final timing = page == null
+        ? (duration: SurgeMotion.pageEnter, curve: SurgeMotion.stateCurve)
+        : SurgeNavTiming.transition(
+            index - page,
+            velocity: _lastPage == null ? null : _velocity,
+          );
+    _publishPage(page);
+    if (previous != null) {
+      if (base && shouldAnimate) {
+        // Keep the outgoing list still until the last tap settles.
+        _pendingResets.add(previous);
+      } else {
+        scrollPageToTop(previous, animate: false);
+      }
+    }
     NavigationTrace.markAnimateStart(
       mode: shouldAnimate ? 'animate' : 'jump',
-      durationMs: shouldAnimate ? SurgeMotion.pageEnter.inMilliseconds : 0,
+      durationMs: shouldAnimate ? timing.duration.inMilliseconds : 0,
     );
     if (shouldAnimate) {
       await _pageController.animateToPage(
         index,
-        duration: SurgeMotion.pageEnter,
-        curve: SurgeMotion.stateCurve,
+        duration: timing.duration,
+        curve: timing.curve,
       );
     } else {
       _pageController.jumpToPage(index);
     }
+    // Cancelling a driven scroll completes its Future too.
+    if (!mounted || request != _pageRequest) return;
+    _publishPage(null);
     NavigationTrace.markAnimationComplete();
+    for (final page in _pendingResets) {
+      if (page != pageLabel) scrollPageToTop(page, animate: false);
+    }
+    _pendingResets.clear();
     scrollPageToTop(pageLabel);
     NavigationTrace.scheduleComplete();
   }
@@ -266,9 +369,9 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   }
 
   void scrollPageToTop(PageLabel pageLabel, {bool animate = true}) {
-    final isReselect = NavigationTrace.enabled &&
-        NavigationTrace.activeSeq == null &&
-        animate;
+    final request = _pageRequest;
+    final isReselect =
+        NavigationTrace.enabled && NavigationTrace.activeSeq == null && animate;
     if (isReselect) {
       NavigationTrace.begin(
         source: pageLabel.name,
@@ -278,8 +381,9 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
     }
     final kind = NavigationTrace.activeKind;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || (animate && request != _pageRequest)) return;
       final pageContext = GlobalObjectKey(pageLabel).currentContext;
-      if (!mounted || pageContext is! Element) {
+      if (pageContext is! Element) {
         if (NavigationTrace.enabled &&
             NavigationTrace.activeSeq != null &&
             animate) {
@@ -300,7 +404,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
         if ((position.pixels - target).abs() < 0.5) {
           continue;
         }
-        if (animate) {
+        if (animate && !_reduceMotion) {
           animations.add(
             position.animateTo(
               target,
@@ -323,6 +427,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
         return;
       }
       Future.wait(animations).then((_) {
+        if (!mounted || request != _pageRequest) return;
         NavigationTrace.markScrollAnimationComplete();
         if (kind == 'reselect') {
           NavigationTrace.scheduleComplete(reason: 'scroll_settled');
@@ -336,7 +441,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
 
   void _updatePageController() {
     final pageLabel = ref.read(currentPageLabelProvider);
-    _toPage(pageLabel, true);
+    _toPage(pageLabel, ignoreAnimateTo: true);
   }
 
   @override
@@ -350,6 +455,14 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_base) {
+      ref.listen(appSettingProvider.select((state) => state.isAnimateToPage), (
+        _,
+        enabled,
+      ) {
+        if (!enabled) _stopTracking();
+      });
+    }
     final itemCount = ref.watch(
       currentNavigationItemsStateProvider.select((state) => state.value.length),
     );

@@ -7,6 +7,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
+import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -220,13 +221,10 @@ class SurgeNetworkOverviewCard extends StatelessWidget {
         layout.cardHorizontalPadding,
         0,
       ),
-      decoration: BoxDecoration(
-        color: surge.card,
+      decoration: DashboardSurface.cardDecoration(
+        surge: surge,
+        brightness: Theme.of(context).brightness,
         borderRadius: BorderRadius.circular(layout.cardRadius),
-        border: Border.all(
-          color: surge.separator,
-          width: surge.spacing.hairline,
-        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

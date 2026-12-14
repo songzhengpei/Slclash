@@ -12,7 +12,9 @@ import 'app_bar/sl_app_bar.dart';
 import 'app_bar/sl_app_bar_action.dart';
 import 'app_bar/sl_app_bar_buttons.dart';
 import 'scaffold.dart';
+import 'sheet_surface.dart';
 import 'side_sheet.dart';
+import 'surge/surge_sheet_lab.dart';
 
 @immutable
 class SheetProps {
@@ -22,6 +24,8 @@ class SheetProps {
   final bool useSafeArea;
   final Color? backgroundColor;
   final bool blur;
+  final bool materialPreview;
+  final bool nestedPreview;
 
   const SheetProps({
     this.maxWidth,
@@ -30,6 +34,8 @@ class SheetProps {
     this.useSafeArea = true,
     this.isScrollControlled = false,
     this.blur = true,
+    this.materialPreview = false,
+    this.nestedPreview = false,
   });
 }
 
@@ -50,6 +56,9 @@ class ExtendProps {
 
 enum SheetType { page, bottomSheet, sideSheet }
 
+Color? previewSheetBarrier(BuildContext context, {bool nested = false}) =>
+    sheetBarrierColor(currentSheetFinish, Theme.of(context).brightness, nested);
+
 Future<T?> showSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -57,6 +66,13 @@ Future<T?> showSheet<T>({
 }) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final isMobile = globalState.container.read(isMobileViewProvider);
+  final preview =
+      isMobile &&
+      props.materialPreview &&
+      currentSheetFinish != SheetFinish.original;
+  final barrier = preview
+      ? previewSheetBarrier(context, nested: props.nestedPreview)
+      : null;
   final Future<T?> route = switch (isMobile) {
     true => showModalBottomSheet<T>(
       context: context,
@@ -67,10 +83,11 @@ Future<T?> showSheet<T>({
           child: builder(context),
         );
       },
-      backgroundColor: props.backgroundColor,
-      barrierColor: Colors.black.withValues(
-        alpha: SurgeMotion.modalBarrierOpacity,
-      ),
+      backgroundColor: preview ? Colors.transparent : props.backgroundColor,
+      elevation: preview ? 0 : null,
+      barrierColor:
+          barrier ??
+          Colors.black.withValues(alpha: SurgeMotion.modalBarrierOpacity),
       sheetAnimationStyle: const AnimationStyle(
         duration: SurgeMotion.sheetEnter,
         reverseDuration: SurgeMotion.sheetExit,
@@ -128,6 +145,7 @@ class AdaptiveSheetScaffold extends StatefulWidget {
   final Widget body;
   final String title;
   final bool sheetTransparentToolBar;
+  final bool materialPreview;
   final List<SlAppBarAction> appBarActions;
   final VoidCallback? backAction;
   final Color? surfaceColor;
@@ -137,6 +155,7 @@ class AdaptiveSheetScaffold extends StatefulWidget {
     required this.body,
     required this.title,
     this.sheetTransparentToolBar = false,
+    this.materialPreview = false,
     this.appBarActions = const [],
     this.backAction,
     this.surfaceColor,
@@ -210,6 +229,10 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
     );
 
     if (type == SheetType.bottomSheet) {
+      final finish = widget.materialPreview && !widget.sheetTransparentToolBar
+          ? currentSheetFinish
+          : SheetFinish.original;
+      final handle = context.colorScheme.onSurfaceVariant;
       const handleSize = Size(28, 4);
       final sheetAppBar = Column(
         mainAxisSize: MainAxisSize.min,
@@ -221,7 +244,9 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
               height: handleSize.height,
               width: handleSize.width,
               decoration: ShapeDecoration(
-                color: context.colorScheme.onSurfaceVariant,
+                color: finish == SheetFinish.original
+                    ? handle
+                    : handle.withValues(alpha: 0.72),
                 shape: RoundedSuperellipseBorder(
                   borderRadius: BorderRadius.circular(handleSize.height / 2),
                 ),
@@ -235,6 +260,14 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
           const SizedBox(height: 6),
         ],
       );
+      if (finish != SheetFinish.original) {
+        return SheetSurface(
+          finish: finish,
+          color: backgroundColor,
+          header: sheetAppBar,
+          body: widget.body,
+        );
+      }
       return ClipRRect(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         child: ColoredBox(

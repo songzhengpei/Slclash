@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:flutter/material.dart';
 
 import 'surge_pressable.dart';
@@ -35,20 +36,22 @@ class SurgeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final radius = BorderRadius.circular(borderRadius ?? surge.radii.card);
-    final decoration = BoxDecoration(
-      color: backgroundColor ?? surge.card,
-      border: border ?? Border.all(color: surge.separator, width: 0.5),
-      borderRadius: radius,
-      boxShadow: shadow
-          ? [
-              BoxShadow(
-                color: surge.shadow.withValues(alpha: 0.55),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ]
-          : null,
-    );
+    final decoration =
+        sheetGlassDecoration(context, radius: radius, borderWidth: 0.5) ??
+        BoxDecoration(
+          color: backgroundColor ?? surge.card,
+          border: border ?? Border.all(color: surge.separator, width: 0.5),
+          borderRadius: radius,
+          boxShadow: shadow
+              ? [
+                  BoxShadow(
+                    color: surge.shadow.withValues(alpha: 0.55),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        );
 
     return Padding(
       padding: margin ?? EdgeInsets.zero,

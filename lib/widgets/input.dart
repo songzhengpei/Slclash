@@ -9,6 +9,7 @@ import 'package:fl_clash/widgets/inherited.dart';
 import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/pop_scope.dart';
 import 'package:fl_clash/widgets/scaffold.dart';
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,7 +63,7 @@ InputDecoration surgeInputDecoration(
     color: surge.textSecondary.withValues(alpha: 0.68),
   );
 
-  return InputDecoration(
+  final input = InputDecoration(
     filled: true,
     fillColor: fillColor,
     border: border,
@@ -93,6 +94,7 @@ InputDecoration surgeInputDecoration(
     suffixIconColor: surge.textSecondary,
     suffixText: suffixText,
   );
+  return sheetGlassInput(context, input);
 }
 
 class SurgeDialogActionButton extends StatelessWidget {
@@ -259,11 +261,13 @@ class SurgeToggleFieldRow extends StatelessWidget {
           duration: SurgeMotion.state,
           curve: SurgeMotion.stateCurve,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          decoration: BoxDecoration(
-            color: fillColor,
-            borderRadius: radius,
-            border: border,
-          ),
+          decoration:
+              sheetGlassDecoration(context, radius: radius, borderWidth: 0.7) ??
+              BoxDecoration(
+                color: fillColor,
+                borderRadius: radius,
+                border: border,
+              ),
           child: Row(
             children: [
               Expanded(

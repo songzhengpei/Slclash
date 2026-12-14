@@ -5,8 +5,14 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
+import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
+import 'package:fl_clash/views/dashboard/hero_contrast.dart';
+import 'package:fl_clash/views/dashboard/hero_identity.dart';
+import 'package:fl_clash/views/dashboard/hero_identity_lab.dart';
 import 'package:fl_clash/views/proxies/common.dart' as proxy_common;
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_clash/state.dart';
@@ -330,13 +336,10 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
         layout.cardHorizontalPadding,
         layout.legacy(18),
       ),
-      decoration: BoxDecoration(
-        color: surge.card,
+      decoration: DashboardSurface.cardDecoration(
+        surge: surge,
+        brightness: Theme.of(context).brightness,
         borderRadius: BorderRadius.circular(layout.cardRadius),
-        border: Border.all(
-          color: surge.separator,
-          width: surge.spacing.hairline,
-        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,6 +373,7 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
                 isSmartPaused: isSmartPaused,
                 dynamicColor: dynamicColor,
                 connecting: connecting,
+                transitioning: buttonLoading,
                 failed: _showFailure,
                 statusLabel: statusLabel,
                 height: contentLayout.modeCardHeight,
@@ -400,6 +404,7 @@ class _HeroModeCard extends StatelessWidget {
     required this.isSmartPaused,
     required this.dynamicColor,
     required this.connecting,
+    required this.transitioning,
     required this.failed,
     required this.statusLabel,
     required this.height,
@@ -413,6 +418,7 @@ class _HeroModeCard extends StatelessWidget {
   final bool isSmartPaused;
   final bool dynamicColor;
   final bool connecting;
+  final bool transitioning;
   final bool failed;
   final String statusLabel;
   final double height;
@@ -422,18 +428,22 @@ class _HeroModeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(layout.geometry(24)),
-      child: _HeroModeCardSurface(
-        title: title,
-        modeLabel: modeLabel,
-        active: active,
-        isSmartPaused: isSmartPaused,
-        dynamicColor: dynamicColor,
-        connecting: connecting,
-        failed: failed,
-        statusLabel: statusLabel,
-        fillProgress: fillProgress.clamp(0.0, 1.0),
-        height: height,
-        layout: layout,
+      child: HeroIdentityLab(
+        builder: (context, identity) => _HeroModeCardSurface(
+          identity: identity,
+          transitioning: transitioning,
+          title: title,
+          modeLabel: modeLabel,
+          active: active,
+          isSmartPaused: isSmartPaused,
+          dynamicColor: dynamicColor,
+          connecting: connecting,
+          failed: failed,
+          statusLabel: statusLabel,
+          fillProgress: fillProgress.clamp(0.0, 1.0),
+          height: height,
+          layout: layout,
+        ),
       ),
     );
   }
@@ -441,6 +451,8 @@ class _HeroModeCard extends StatelessWidget {
 
 class _HeroModeCardSurface extends StatelessWidget {
   const _HeroModeCardSurface({
+    required this.identity,
+    required this.transitioning,
     required this.title,
     required this.modeLabel,
     required this.active,
@@ -454,6 +466,8 @@ class _HeroModeCardSurface extends StatelessWidget {
     required this.layout,
   });
 
+  final HeroIdentity identity;
+  final bool transitioning;
   final String title;
   final String modeLabel;
   final bool active;
@@ -478,30 +492,35 @@ class _HeroModeCardSurface extends StatelessWidget {
         ? surge.semantic.paused
         : surge.semantic.dashboardDynamicActive;
     const foregroundColor = Colors.white;
+    final original = identity == HeroIdentity.original;
     final secondaryAlpha = lerpDouble(
       0.82,
       useDynamicSurface ? 0.92 : 0.82,
       progress,
     );
-    final secondaryColor = foregroundColor.withValues(alpha: secondaryAlpha);
+    final secondaryColor = original
+        ? foregroundColor.withValues(alpha: secondaryAlpha)
+        : heroIdentitySecondary;
     final onBlue = progress > 0.5;
 
     return HeroActiveFill(
       activeFill: activeFill,
       builder: (context, animatedActiveFill, child) {
-        final fillColor = Color.lerp(
+        final surface = Color.lerp(
           surge.semantic.dashboardInactive,
           animatedActiveFill,
           progress,
         )!;
+        final fillColor = original ? surface : heroIdentityFill(surface);
+        final padding = EdgeInsets.symmetric(
+          horizontal: layout.geometry(18),
+          vertical: layout.legacy(10),
+        );
         return Container(
           width: double.infinity,
           constraints: BoxConstraints(minHeight: height),
           height: layout.requiresReflow ? null : height,
-          padding: EdgeInsets.symmetric(
-            horizontal: layout.geometry(18),
-            vertical: layout.legacy(10),
-          ),
+          padding: original ? padding : null,
           decoration: BoxDecoration(
             color: fillColor,
             gradient: !useDynamicSurface && progress > 0.001
@@ -515,24 +534,40 @@ class _HeroModeCardSurface extends StatelessWidget {
                   )
                 : null,
           ),
-          child: child,
+          child: original
+              ? child
+              : CustomPaint(
+                  painter: HeroIdentityPattern(identity, padding),
+                  child: Padding(padding: padding, child: child),
+                ),
         );
       },
       child: Builder(
         builder: (context) {
-          final routeIcon = Container(
-            width: layout.geometry(38),
-            height: layout.geometry(38),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(layout.geometry(16)),
-            ),
-            child: Icon(
-              SurgeIcons.outboundMode,
-              color: Colors.white,
-              size: layout.geometry(21),
-            ),
-          );
+          final routeIcon = original
+              ? Container(
+                  width: layout.geometry(38),
+                  height: layout.geometry(38),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(layout.geometry(16)),
+                  ),
+                  child: Icon(
+                    SurgeIcons.outboundMode,
+                    color: Colors.white,
+                    size: layout.geometry(21),
+                  ),
+                )
+              : HeroIdentityMark(
+                  identity: identity,
+                  size: layout.geometry(38),
+                  state: heroIdentityState(
+                    active: active,
+                    paused: isSmartPaused,
+                    failed: failed,
+                    transitioning: transitioning,
+                  ),
+                );
           final labels = Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -734,11 +769,7 @@ class _HeroActionButton extends StatelessWidget {
     }
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [baseColor, Color.lerp(baseColor, Colors.black, 0.16)!],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        gradient: heroContrast.action(baseColor),
         borderRadius: BorderRadius.circular(layout.geometry(18)),
         boxShadow: [
           BoxShadow(
@@ -818,15 +849,7 @@ class _ActionButtonSheen extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Container(
                 width: 52,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Colors.white.withValues(alpha: 0),
-                      Colors.white.withValues(alpha: 0.18),
-                      Colors.white.withValues(alpha: 0),
-                    ],
-                  ),
-                ),
+                decoration: BoxDecoration(gradient: heroContrast.sheen),
               ),
             ),
           );
@@ -964,10 +987,11 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
   ) {
     showSheet(
       context: context,
-      props: const SheetProps(isScrollControlled: false),
+      props: const SheetProps(isScrollControlled: false, materialPreview: true),
       builder: (sheetContext) {
         final surge = SurgeTheme.of(sheetContext);
         return AdaptiveSheetScaffold(
+          materialPreview: true,
           title: context.appLocalizations.selectProfile,
           appBarActions: const [],
           body: ListView.builder(
@@ -1077,11 +1101,7 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillAlpha = onBlue && dynamicColor ? 0.24 : 0.18;
-    final background = Colors.white.withValues(alpha: pillAlpha);
-    final borderColor = onBlue
-        ? Colors.white.withValues(alpha: dynamicColor ? 0.28 : 0.16)
-        : Colors.white.withValues(alpha: 0.18);
+    final pill = heroContrast.pill(onBlue: onBlue, dynamicColor: dynamicColor);
     const textColor = Colors.white;
     return Container(
       padding: EdgeInsets.symmetric(
@@ -1089,9 +1109,9 @@ class _StatusPill extends StatelessWidget {
         vertical: layout.legacy(9),
       ),
       decoration: BoxDecoration(
-        color: background,
+        color: pill.background,
         borderRadius: BorderRadius.circular(layout.geometry(20)),
-        border: Border.all(color: borderColor),
+        border: Border.all(color: pill.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1332,12 +1352,13 @@ class _HeroProxySelectorBar extends ConsumerWidget {
   ) {
     showSheet(
       context: context,
-      props: const SheetProps(isScrollControlled: true),
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (sheetContext) {
         final surge = SurgeTheme.of(sheetContext);
         return SizedBox(
           height: MediaQuery.of(context).size.height * 0.65,
           child: AdaptiveSheetScaffold(
+            materialPreview: true,
             title: sheetContext.appLocalizations.proxyGroup,
             appBarActions: const [],
             body: ListView.builder(
@@ -1434,6 +1455,8 @@ class _HeroProxySelectorBar extends ConsumerWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: previewSheetBarrier(context),
+      elevation: currentSheetFinish == SheetFinish.original ? null : 0,
       builder: (_) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.65,
         child: SheetProvider(
@@ -1510,78 +1533,84 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
         .toList();
 
     return AdaptiveSheetScaffold(
+      materialPreview: true,
       title: context.appLocalizations.nodes,
       body: Column(
         children: [
           // Search field with embedded action buttons
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (value) => setState(() => _searchQuery = value),
-              style: context.typography.body,
-              decoration: InputDecoration(
-                hintText: context.appLocalizations.search,
-                hintStyle: context.typography.body.copyWith(
-                  color: surge.textSecondary,
-                ),
-                prefixIcon: Icon(
-                  SurgeIcons.search,
-                  color: surge.textSecondary,
-                  size: 20,
-                ),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(4),
-                      onPressed: _scrollToSelected,
-                      iconSize: 20,
-                      icon: Icon(
-                        SurgeIcons.selector,
-                        color: surge.textSecondary,
-                      ),
+            child: Builder(
+              builder: (context) => TextField(
+                controller: _searchController,
+                onChanged: (value) => setState(() => _searchQuery = value),
+                style: context.typography.body,
+                decoration: sheetGlassInput(
+                  context,
+                  InputDecoration(
+                    hintText: context.appLocalizations.search,
+                    hintStyle: context.typography.body.copyWith(
+                      color: surge.textSecondary,
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.all(4),
-                      onPressed: _isDelayTesting ? null : _delayTest,
-                      iconSize: 20,
-                      icon: _isDelayTesting
-                          ? SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: surge.textSecondary,
-                              ),
-                            )
-                          : Icon(
-                              SurgeIcons.networkPing,
-                              color: surge.textSecondary,
-                            ),
+                    prefixIcon: Icon(
+                      SurgeIcons.search,
+                      color: surge.textSecondary,
+                      size: 20,
                     ),
-                  ],
-                ),
-                isDense: true,
-                filled: true,
-                fillColor: surge.fill,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(surge.radii.input),
-                  borderSide: BorderSide(color: surge.separator),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(surge.radii.input),
-                  borderSide: BorderSide(color: surge.separator),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(surge.radii.input),
-                  borderSide: BorderSide(color: surge.primary, width: 1.5),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.all(4),
+                          onPressed: _scrollToSelected,
+                          iconSize: 20,
+                          icon: Icon(
+                            SurgeIcons.selector,
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.all(4),
+                          onPressed: _isDelayTesting ? null : _delayTest,
+                          iconSize: 20,
+                          icon: _isDelayTesting
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: surge.textSecondary,
+                                  ),
+                                )
+                              : Icon(
+                                  SurgeIcons.networkPing,
+                                  color: surge.textSecondary,
+                                ),
+                        ),
+                      ],
+                    ),
+                    isDense: true,
+                    filled: true,
+                    fillColor: surge.fill,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(surge.radii.input),
+                      borderSide: BorderSide(color: surge.separator),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(surge.radii.input),
+                      borderSide: BorderSide(color: surge.separator),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(surge.radii.input),
+                      borderSide: BorderSide(color: surge.primary, width: 1.5),
+                    ),
+                  ),
                 ),
               ),
             ),

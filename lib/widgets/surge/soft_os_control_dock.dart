@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/popup.dart';
 import 'package:flutter/material.dart';
@@ -215,29 +216,42 @@ class SoftOsActionButton extends StatelessWidget {
           : surge.controls.actionVisualHeight,
     );
     final appBarTemplate = SoftOsAppBarActionTemplate.active(context);
-    final iconSize = metrics.value(
-      appBarTemplate ? 18 : surge.controls.actionIconSize,
-    );
     final tapSize = metrics.tap(surge.controls.actionTapExtent);
     final enabled = onPressed != null && !loading;
-    final foreground = _softOsActionForeground(context, enabled);
     final radius = BorderRadius.circular(visualHeight / 2);
 
+    final glass = SoftOsSheetActionTemplate.surfaceOf(context) == null
+        ? null
+        : sheetGlassActionDecoration(
+            context,
+            radius: radius,
+            borderWidth: surge.spacing.hairline,
+          );
+    final glassClose = glass != null && enabled && icon == SurgeIcons.close;
+    // The rounded close glyph occupies about 55% of its em square.
+    final iconSize = metrics.value(
+      glassClose ? 21 : (appBarTemplate ? 18 : surge.controls.actionIconSize),
+    );
+    final foreground = glassClose
+        ? surge.textPrimary.withValues(alpha: 1)
+        : _softOsActionForeground(context, enabled);
     Widget result = SizedBox.square(
       dimension: tapSize,
       child: Stack(
         alignment: Alignment.center,
         children: [
           DecoratedBox(
-            decoration: BoxDecoration(
-              color: _softOsActionSurface(context),
-              borderRadius: radius,
-              border: Border.all(
-                color: _softOsActionBorder(context),
-                width: surge.spacing.hairline,
-              ),
-              boxShadow: _softOsActionShadows(context),
-            ),
+            decoration:
+                glass ??
+                BoxDecoration(
+                  color: _softOsActionSurface(context),
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: _softOsActionBorder(context),
+                    width: surge.spacing.hairline,
+                  ),
+                  boxShadow: _softOsActionShadows(context),
+                ),
             child: SizedBox(width: visualWidth, height: visualHeight),
           ),
           Positioned.fill(

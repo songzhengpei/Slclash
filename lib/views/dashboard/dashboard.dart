@@ -1,7 +1,10 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
+import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 
@@ -16,7 +19,8 @@ class DashboardView extends StatelessWidget {
       NavigationTrace.noteHotspotBuild('dashboard_view');
     }
     final mediaQuery = MediaQuery.of(context);
-    final pageBackground = SurgeTheme.of(context).background;
+    final surge = SurgeTheme.of(context);
+    final pageBackground = surge.background;
     final bottomPadding = SurgeBottomNavLayout.mainPageBottomPadding(context);
 
     return MediaQuery(
@@ -26,8 +30,8 @@ class DashboardView extends StatelessWidget {
         backgroundColor: pageBackground,
         appBarActions: const [],
         titleVariant: SlAppBarTitleVariant.root,
-        body: ColoredBox(
-          color: pageBackground,
+        body: DashboardBodySurface(
+          surge: surge,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final viewportSize = MediaQuery.sizeOf(context);
@@ -36,10 +40,17 @@ class DashboardView extends StatelessWidget {
                 viewportHeight: viewportSize.height,
                 textScaler: MediaQuery.textScalerOf(context),
               );
+              final floating = NavShapeScope.of(context) == NavShape.floating;
+              final topPadding = floating
+                  ? layout.geometry(9)
+                  : layout.pageTopPadding;
+              // The height allocator still subtracts the full layout.cardGap.
+              final gapReduction = floating ? layout.geometry(2) : 0.0;
               final availableContentHeight =
                   (constraints.maxHeight -
-                          layout.pageTopPadding -
-                          bottomPadding)
+                          topPadding -
+                          bottomPadding +
+                          gapReduction)
                       .clamp(0.0, double.infinity)
                       .toDouble();
               final networkNaturalHeight =
@@ -54,7 +65,7 @@ class DashboardView extends StatelessWidget {
               return SingleChildScrollView(
                 padding: EdgeInsets.fromLTRB(
                   layout.pageHorizontalPadding,
-                  layout.pageTopPadding,
+                  topPadding,
                   layout.pageHorizontalPadding,
                   bottomPadding + DashboardResponsiveLayout.scrollEndBottomGap,
                 ),
@@ -73,7 +84,7 @@ class DashboardView extends StatelessWidget {
                               ? pageHeights.heroHeight
                               : null,
                         ),
-                        SizedBox(height: layout.cardGap),
+                        SizedBox(height: layout.cardGap - gapReduction),
                         SurgeNetworkOverviewCard(layout: layout),
                       ],
                     ),

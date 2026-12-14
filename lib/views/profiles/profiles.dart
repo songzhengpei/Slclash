@@ -97,9 +97,13 @@ class _ProfilesViewState extends State<ProfilesView> {
               onPressed: () {
                 showSheet(
                   context: context,
-                  props: const SheetProps(isScrollControlled: true),
+                  props: const SheetProps(
+                    isScrollControlled: true,
+                    materialPreview: true,
+                  ),
                   builder: (_) {
                     return AdaptiveSheetScaffold(
+                      materialPreview: true,
                       body: _ProfilesManageSheet(profiles: profiles),
                       title: context.appLocalizations.profileManagement,
                       appBarActions: const [],
@@ -392,7 +396,11 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
   Future<void> _toAddUrl() async {
     final result = await showSheet<_AddUrlProfileResult>(
       context: context,
-      props: const SheetProps(isScrollControlled: true),
+      props: const SheetProps(
+        isScrollControlled: true,
+        materialPreview: true,
+        nestedPreview: true,
+      ),
       builder: (_) {
         return const FractionallySizedBox(
           heightFactor: 0.75,
@@ -547,6 +555,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return AdaptiveSheetScaffold(
+      materialPreview: true,
       title: appLocalizations.importFromURL,
       appBarActions: [
         SlAppBarIconAction(
@@ -558,93 +567,95 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUnfocus,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            12,
-            20,
-            20 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            SurgeField(
-              label: appLocalizations.name,
-              child: TextFormField(
-                textInputAction: TextInputAction.next,
-                controller: _labelController,
-                decoration: surgeInputDecoration(
-                  context,
-                  hintText: appLocalizations.optional,
-                ),
-              ),
+        child: Builder(
+          builder: (context) => ListView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              20 + MediaQuery.paddingOf(context).bottom,
             ),
-            const SizedBox(height: 14),
-            SurgeField(
-              label: appLocalizations.url,
-              child: TextFormField(
-                textInputAction: TextInputAction.done,
-                keyboardType: TextInputType.url,
-                controller: _urlController,
-                decoration: surgeInputDecoration(
-                  context,
-                  hintText: appLocalizations.url,
-                ),
-                onFieldSubmitted: (_) {
-                  _handleSubmit();
-                },
-                validator: (value) {
-                  final url = value?.trim();
-                  if (url == null || url.isEmpty) {
-                    return appLocalizations.emptyTip('').trim();
-                  }
-                  if (!url.isUrl) {
-                    return appLocalizations.urlTip('').trim();
-                  }
-                  return null;
-                },
-              ),
-            ),
-            const SizedBox(height: 18),
-            SurgeToggleFieldRow(
-              label: appLocalizations.autoUpdate,
-              value: _autoUpdate,
-              onChanged: _setAutoUpdate,
-            ),
-            SurgeAnimatedReveal(
-              visible: _autoUpdate,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: SurgeField(
-                  label: appLocalizations.autoUpdateInterval,
-                  child: TextFormField(
-                    textInputAction: TextInputAction.done,
-                    keyboardType: TextInputType.number,
-                    controller: _autoUpdateDurationController,
-                    decoration: surgeInputDecoration(
-                      context,
-                      hintText: appLocalizations.autoUpdateInterval,
-                    ),
-                    onFieldSubmitted: (_) {
-                      _handleSubmit();
-                    },
-                    validator: (value) {
-                      if (!_autoUpdate) return null;
-                      if (value == null || value.isEmpty) {
-                        return appLocalizations
-                            .profileAutoUpdateIntervalNullValidationDesc;
-                      }
-                      try {
-                        int.parse(value);
-                      } catch (_) {
-                        return appLocalizations
-                            .profileAutoUpdateIntervalInvalidValidationDesc;
-                      }
-                      return null;
-                    },
+            children: [
+              SurgeField(
+                label: appLocalizations.name,
+                child: TextFormField(
+                  textInputAction: TextInputAction.next,
+                  controller: _labelController,
+                  decoration: surgeInputDecoration(
+                    context,
+                    hintText: appLocalizations.optional,
                   ),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 14),
+              SurgeField(
+                label: appLocalizations.url,
+                child: TextFormField(
+                  textInputAction: TextInputAction.done,
+                  keyboardType: TextInputType.url,
+                  controller: _urlController,
+                  decoration: surgeInputDecoration(
+                    context,
+                    hintText: appLocalizations.url,
+                  ),
+                  onFieldSubmitted: (_) {
+                    _handleSubmit();
+                  },
+                  validator: (value) {
+                    final url = value?.trim();
+                    if (url == null || url.isEmpty) {
+                      return appLocalizations.emptyTip('').trim();
+                    }
+                    if (!url.isUrl) {
+                      return appLocalizations.urlTip('').trim();
+                    }
+                    return null;
+                  },
+                ),
+              ),
+              const SizedBox(height: 18),
+              SurgeToggleFieldRow(
+                label: appLocalizations.autoUpdate,
+                value: _autoUpdate,
+                onChanged: _setAutoUpdate,
+              ),
+              SurgeAnimatedReveal(
+                visible: _autoUpdate,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: SurgeField(
+                    label: appLocalizations.autoUpdateInterval,
+                    child: TextFormField(
+                      textInputAction: TextInputAction.done,
+                      keyboardType: TextInputType.number,
+                      controller: _autoUpdateDurationController,
+                      decoration: surgeInputDecoration(
+                        context,
+                        hintText: appLocalizations.autoUpdateInterval,
+                      ),
+                      onFieldSubmitted: (_) {
+                        _handleSubmit();
+                      },
+                      validator: (value) {
+                        if (!_autoUpdate) return null;
+                        if (value == null || value.isEmpty) {
+                          return appLocalizations
+                              .profileAutoUpdateIntervalNullValidationDesc;
+                        }
+                        try {
+                          int.parse(value);
+                        } catch (_) {
+                          return appLocalizations
+                              .profileAutoUpdateIntervalInvalidValidationDesc;
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
