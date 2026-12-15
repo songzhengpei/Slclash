@@ -57,6 +57,11 @@ class HeroIdentityMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final mark = CustomPaint(
+      size: Size.square(size),
+      painter: _MarkPainter(identity, state),
+    );
+    if (identity == HeroIdentity.fork) return mark;
     final orbit = identity == HeroIdentity.orbit;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -69,10 +74,7 @@ class HeroIdentityMark extends StatelessWidget {
         ),
         border: Border.all(color: const Color(0x35FFFFFF), width: 0.8),
       ),
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _MarkPainter(identity, state),
-      ),
+      child: mark,
     );
   }
 }
@@ -81,6 +83,39 @@ class _MarkPainter extends CustomPainter {
   const _MarkPainter(this.identity, this.state);
   final HeroIdentity identity;
   final HeroLinkState state;
+
+  void _paintFork(Canvas canvas, Paint dot) {
+    final stroke = Paint()
+      ..color = const Color(0x9EFFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    Path stem() => Path()
+      ..moveTo(6.5, 19)
+      ..lineTo(11, 19);
+    final lower = stem()
+      ..cubicTo(19, 19, 17, 27, 24, 27)
+      ..lineTo(30, 27);
+    canvas.drawPath(lower, stroke);
+
+    final upper = stem();
+    if (state == HeroLinkState.active) {
+      upper.cubicTo(19, 19, 17, 11, 24, 11);
+    } else {
+      upper.cubicTo(14, 19, 15, 17.8, 16, 16.5);
+      if (state == HeroLinkState.idle) upper.moveTo(23.8, 11);
+    }
+    if (state == HeroLinkState.active || state == HeroLinkState.idle) {
+      upper
+        ..lineTo(30, 11)
+        ..moveTo(25, 6)
+        ..lineTo(30, 11)
+        ..lineTo(25, 16);
+    }
+    canvas.drawPath(upper, stroke..color = Colors.white);
+    canvas.drawCircle(const Offset(7, 19), 3.3, dot);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -101,7 +136,9 @@ class _MarkPainter extends CustomPainter {
             ..style = PaintingStyle.stroke);
     canvas.save();
     canvas.scale(size.width / 38, size.height / 38);
-    if (identity == HeroIdentity.route) {
+    if (identity == HeroIdentity.fork) {
+      _paintFork(canvas, dot);
+    } else if (identity == HeroIdentity.route) {
       final gap = active
           ? 0.0
           : idle
@@ -152,7 +189,8 @@ class _MarkPainter extends CustomPainter {
       }
     }
     pen.strokeWidth = 2.2;
-    canvas.translate(center.dx, center.dy);
+    final cue = identity == HeroIdentity.fork ? const Offset(27, 11) : center;
+    canvas.translate(cue.dx, cue.dy);
     switch (state) {
       case HeroLinkState.changing:
         for (final x in [-3.6, 0.0, 3.6]) {
@@ -176,76 +214,4 @@ class _MarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MarkPainter oldDelegate) =>
       identity != oldDelegate.identity || state != oldDelegate.state;
-}
-
-class HeroIdentityPattern extends CustomPainter {
-  const HeroIdentityPattern(this.identity, this.padding);
-
-  final HeroIdentity identity;
-  final EdgeInsets padding;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final pen = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15;
-    // Fade to zero before the labels and pill, even on a reflowed card.
-    if (size.isEmpty) return;
-    final y = math.min(padding.top / h, 0.45);
-    final path = Path();
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    if (identity == HeroIdentity.route) {
-      for (final shift in [0.0, 9.0, 18.0]) {
-        path
-          ..moveTo(w * 0.42 + shift, h + 3)
-          ..cubicTo(
-            w * 0.65,
-            h - 26 + shift,
-            w * 0.75,
-            h + shift,
-            w * 0.84 + shift,
-            h * 0.44,
-          )
-          ..cubicTo(
-            w * 0.91 + shift,
-            h * 0.03,
-            w * 0.95 + shift,
-            12,
-            w + 6,
-            -6 + shift,
-          );
-      }
-    } else {
-      final center = Offset(w * 0.89, h * 1.16);
-      for (final scale in [0.64, 0.86, 1.08, 1.3]) {
-        path.addOval(
-          Rect.fromCircle(
-            center: center,
-            radius: math.min(h, w * 0.32) * scale,
-          ),
-        );
-      }
-    }
-    const edge = Color(0x36FFFFFF);
-    const clear = Color(0x00FFFFFF);
-    pen.shader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: const [edge, clear, clear, edge],
-      stops: [0, y, 1 - y, 1],
-    ).createShader(Offset.zero & size);
-    canvas.drawPath(path, pen);
-    pen.shader = const LinearGradient(
-      colors: [clear, edge],
-    ).createShader(Rect.fromLTWH(w - padding.right, 0, padding.right, h));
-    canvas.drawPath(path, pen);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(HeroIdentityPattern oldDelegate) =>
-      identity != oldDelegate.identity || padding != oldDelegate.padding;
 }

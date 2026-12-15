@@ -8,6 +8,66 @@ import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+// Rasterize on clear pixels to isolate the selection from the blurred bar.
+Future<void> _checkClearMark(WidgetTester tester, Finder mark) async {
+  final box = tester.widget<DecoratedBox>(mark);
+  final decoration = box.decoration as BoxDecoration;
+  expect(decoration.gradient, isNull);
+  expect(decoration.boxShadow, isNull);
+  final border = decoration.border! as Border;
+  expect(border.isUniform, isTrue);
+  expect(border.top.width, inExclusiveRange(0, 1));
+  expect(border.top.strokeAlign, BorderSide.strokeAlignInside);
+  expect(
+    find.descendant(of: mark, matching: find.byType(CustomPaint)),
+    findsNothing,
+  );
+  final size = tester.getSize(mark);
+  final recorder = ui.PictureRecorder();
+  final painter = decoration.createBoxPainter();
+  painter.paint(
+    Canvas(recorder)..scale(2),
+    Offset.zero,
+    ImageConfiguration(size: size),
+  );
+  painter.dispose();
+  final picture = recorder.endRecording();
+  addTearDown(picture.dispose);
+  final width = (size.width * 2).round();
+  final pixels = await tester.runAsync(() async {
+    final image = await picture.toImage(width, (size.height * 2).round());
+    try {
+      return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    } finally {
+      image.dispose();
+    }
+  });
+  final height = (size.height * 2).round();
+  int rgba(int x, int y) => pixels!.getUint32((y * width + x) * 4);
+  final center = rgba(width ~/ 2, height ~/ 2);
+  expect(center & 255, inInclusiveRange(6, 21));
+  expect(rgba(width ~/ 2, 0) & 255, greaterThan(center & 255));
+  // All four corners should match the center just inside the hairline.
+  final shape = RRect.fromRectAndRadius(
+    Offset.zero & size,
+    const Radius.circular(22),
+  );
+  final interior = shape.deflate(1.5);
+  final exterior = shape.inflate(.5);
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final point = Offset((x + .5) / 2, (y + .5) / 2);
+      final pixel = rgba(x, y);
+      if (interior.contains(point) && pixel != center) {
+        fail('Uneven glass at $point');
+      }
+      if (!exterior.contains(point) && pixel != 0) {
+        fail('Selection spilled past the rounded corner at $point');
+      }
+    }
+  }
+}
+
 void main() {
   for (final shape in [NavShape.base, NavShape.beacon]) {
     for (final safe in [0.0, 4.0, 9.0, 24.0]) {
@@ -197,16 +257,19 @@ void main() {
               final decoration = widget.decoration;
               return decoration is BoxDecoration &&
                   decoration.color != null &&
-                  decoration.borderRadius == BorderRadius.circular(16);
+                  decoration.borderRadius == BorderRadius.circular(22);
             });
             expect(
               tester.getRect(mark),
               Rect.fromCenter(
                 center: Offset(60, centerY),
-                width: 70,
-                height: 46,
+                width: 80,
+                height: 50,
               ),
             );
+            if (safe == 0 || safe == 24) {
+              await _checkClearMark(tester, mark);
+            }
           }
           for (var i = 0; i < 4; i++) {
             expect(

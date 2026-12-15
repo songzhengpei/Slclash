@@ -411,6 +411,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "includeAllProxyProvidersTip": MessageLookupByLibrary.simpleMessage(
       "开启后将覆盖引入的代理集",
     ),
+    "includesDirectTraffic": MessageLookupByLibrary.simpleMessage("含直连流量"),
     "infiniteTime": MessageLookupByLibrary.simpleMessage("长期有效"),
     "init": MessageLookupByLibrary.simpleMessage("初始化"),
     "initFailed": MessageLookupByLibrary.simpleMessage("初始化失败"),

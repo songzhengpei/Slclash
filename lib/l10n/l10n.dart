@@ -134,6 +134,16 @@ class AppLocalizations {
     return Intl.message('Usage', name: 'trafficUsage', desc: '', args: []);
   }
 
+  /// `Includes direct`
+  String get includesDirectTraffic {
+    return Intl.message(
+      'Includes direct',
+      name: 'includesDirectTraffic',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Network speed`
   String get networkSpeed {
     return Intl.message(

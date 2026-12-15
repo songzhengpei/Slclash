@@ -1,13 +1,141 @@
 import 'dart:ui' show Tristate;
 
+import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/input.dart';
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  void checkSelection(String name, ColorScheme scheme) {
+    testWidgets('neutral menu selection in $name ${scheme.brightness}', (
+      tester,
+    ) async {
+      final dark = scheme.brightness == Brightness.dark;
+      final rows = Column(
+        children: [
+          for (final selected in [true, false])
+            SurgeSelectableRow(
+              presentation: SurgeSelectionPresentation.menu,
+              selected: selected,
+              selectedBorderWidth: 1,
+              child: const SizedBox(height: 44),
+            ),
+          const SurgeSelectableRow(
+            presentation: SurgeSelectionPresentation.menu,
+            position: SurgeSelectableRowPosition.first,
+            selected: true,
+            child: SizedBox(height: 44),
+          ),
+          const SurgeSelectableRow(selected: true, child: SizedBox(height: 44)),
+        ],
+      );
+      Widget host(bool glass) => MaterialApp(
+        theme: ThemeData(
+          colorScheme: scheme,
+          extensions: [SurgeTheme.fromColorScheme(scheme)],
+        ),
+        home: Scaffold(body: glass ? SheetGlassScope(child: rows) : rows),
+      );
+      List<BoxDecoration> surfaces() => tester
+          .widgetList<Ink>(find.byType(Ink))
+          .map((ink) => ink.decoration as BoxDecoration)
+          .toList();
+
+      await tester.pumpWidget(host(false));
+      final ordinary = surfaces();
+      Color typeColor(bool selected) => sheetMenuTypeColor(
+        tester.element(find.byType(SurgeSelectableRow).first),
+        selected: selected,
+      );
+      expect(typeColor(true), scheme.onSurfaceVariant);
+      expect(ordinary.map((surface) => surface.gradient), everyElement(isNull));
+      await tester.pumpWidget(host(true));
+      expect(typeColor(false), scheme.onSurfaceVariant);
+      final label = typeColor(true);
+      if (!dark || scheme.onSurfaceVariant.computeLuminance() >= .62) {
+        expect(label, scheme.onSurfaceVariant);
+      }
+      if (dark) {
+        final luminance = Color(label.toARGB32()).computeLuminance();
+        expect(luminance, greaterThanOrEqualTo(.62));
+        expect(luminance, lessThan(scheme.onSurface.computeLuminance()));
+        // Allow a brighter backdrop than the observed dark URL row.
+        const background = Color(0xFF555555);
+        expect(
+          (luminance + .05) / (background.computeLuminance() + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      final glass = surfaces();
+      expect(glass.skip(2), ordinary.skip(2));
+      expect(find.byType(BackdropFilter), findsNothing);
+      final selected = glass.first;
+      expect(selected.boxShadow, isNull);
+      final edge = selected.border!.top;
+      expect(edge.width, 1);
+      expect(edge.color.withValues(alpha: 1), scheme.primary);
+      expect(edge.color.a, inInclusiveRange(.25, .43));
+      if (name == 'monochrome') expect(edge.color.a, lessThan(.30));
+
+      // The neighboring unselected row must retain its existing glass.
+      final base = Colors.white.withValues(alpha: dark ? .07 : .34);
+      final normal = glass[1].gradient! as LinearGradient;
+      expect(normal.stops, [0, .06, .56, 1]);
+      expect(normal.colors, [
+        Color.alphaBlend(
+          Colors.white.withValues(alpha: dark ? .20 : .57),
+          base,
+        ),
+        Color.alphaBlend(
+          Colors.white.withValues(alpha: dark ? .05 : .18),
+          base,
+        ),
+        base,
+        Colors.white.withValues(alpha: base.a * .72),
+      ]);
+      final gradient = selected.gradient! as LinearGradient;
+      expect(gradient.stops![1], greaterThan(.1));
+      expect(
+        gradient.colors[2].a,
+        dark ? inInclusiveRange(.125, .145) : inInclusiveRange(.68, .76),
+      );
+      var previous = 1.0;
+      for (final color in gradient.colors) {
+        expect(color.withValues(alpha: 1), Colors.white);
+        expect(color.a, lessThan(previous));
+        previous = color.a;
+      }
+      final backdrop = dark ? const Color(0xFF303030) : const Color(0xFFE4E4E4);
+      double middle(LinearGradient gradient) =>
+          Color.alphaBlend(gradient.colors[2], backdrop).computeLuminance();
+      expect(middle(gradient), greaterThan(middle(normal)));
+    });
+  }
+
+  for (final theme in StaticThemeSpec.values) {
+    checkSelection(theme.preset.name, theme.colorScheme);
+  }
+  for (final brightness in Brightness.values) {
+    for (final variant in [
+      DynamicSchemeVariant.monochrome,
+      DynamicSchemeVariant.tonalSpot,
+      DynamicSchemeVariant.content,
+    ]) {
+      checkSelection(
+        variant.name,
+        ColorScheme.fromSeed(
+          seedColor: Colors.blue,
+          brightness: brightness,
+          dynamicSchemeVariant: variant,
+        ),
+      );
+    }
+  }
+
   for (final brightness in Brightness.values) {
     testWidgets('sheet glass changes only painted surfaces in $brightness', (
       tester,

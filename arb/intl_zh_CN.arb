@@ -13,6 +13,7 @@
   "resources": "资源",
   "resourcesDesc": "外部资源相关信息",
   "trafficUsage": "流量统计",
+  "includesDirectTraffic": "含直连流量",
   "networkSpeed": "网络速度",
   "outboundMode": "出站模式",
   "networkDetection": "网络检测",

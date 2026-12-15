@@ -6,6 +6,7 @@
 - 日常开发在 `beta`。正式发布以 `main` 上的提交为准。
 - Flutter 在 `lib/`，原生 VPN 在 `android/`，Go 包装层在 `core/`。构建依赖 `plugins/setup/`、`plugins/wifi_ssid/` 和 `core/Clash.Meta` 子模块。
 - 以当前代码、测试和工作流为准。文档只维护现行约束和操作方法。
+- 推进 Android 界面焕新时先读[界面交付与评审](docs/ui-renewal.md)。主审、施工和独立设计评审各自负责不同环节。以用户最近的实机取舍为准，保留已确认的参照区域。
 
 ## 验证
 

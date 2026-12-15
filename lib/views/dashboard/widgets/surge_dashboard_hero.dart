@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
@@ -9,16 +10,20 @@ import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
 import 'package:fl_clash/views/dashboard/hero_contrast.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/hero_identity_lab.dart';
+import 'package:fl_clash/views/dashboard/node_delay_badge.dart';
 import 'package:fl_clash/views/proxies/common.dart' as proxy_common;
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/material.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const _heroFillDuration = SurgeMotion.heroFill;
+const _heroControlsEnabled =
+    kProfileMode && bool.fromEnvironment('SL_HERO_CONTROLS');
 const _statusLightPulseDuration = SurgeMotion.statusLightPulse;
 
 bool heroOutboundFillActive({
@@ -55,6 +60,37 @@ bool heroConnectingPulseActive({
 }) {
   return !isSmartStopped &&
       (coreStatus == CoreStatus.connecting || showConnecting);
+}
+
+/// The native session can be confirmed before the visible start action ends.
+/// Keep the pill on the same transition as the action and route mark.
+({String label, bool pulse}) heroPillPresentation({
+  required AppLocalizations labels,
+  required bool active,
+  required bool paused,
+  required bool failed,
+  required bool connecting,
+  required bool loading,
+  required String buttonLabel,
+  bool preview = heroIdentityEnabled,
+}) {
+  final settled = paused
+      ? labels.smartStopped
+      : active
+      ? labels.connected
+      : labels.disconnected;
+  if (!preview) return (label: settled, pulse: connecting);
+  final state = heroIdentityState(
+    active: active,
+    paused: paused,
+    failed: failed,
+    transitioning: loading,
+  );
+  return switch (state) {
+    HeroLinkState.failed => (label: labels.disconnected, pulse: false),
+    HeroLinkState.changing => (label: buttonLabel, pulse: true),
+    _ => (label: settled, pulse: false),
+  };
 }
 
 class SurgeDashboardHero extends ConsumerStatefulWidget {
@@ -240,11 +276,15 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     final currentProfile = ref.watch(currentProfileProvider);
     final profileLabel =
         currentProfile?.realLabel.takeFirstValid(['SlClash']) ?? 'SlClash';
-    final statusLabel = isSmartPaused
-        ? appLocalizations.smartStopped
-        : isStart
-        ? appLocalizations.connected
-        : appLocalizations.disconnected;
+    final pill = heroPillPresentation(
+      labels: appLocalizations,
+      active: isStart,
+      paused: isSmartPaused,
+      failed: _showFailure,
+      connecting: connecting,
+      loading: buttonLoading,
+      buttonLabel: buttonLabel,
+    );
     ref.listen(isStartProvider, (previous, next) {
       final smartStopped = ref.read(isSmartStoppedProvider);
       _syncOutboundFill(isStart: next, isSmartStopped: smartStopped);
@@ -372,10 +412,10 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
                 active: isStart,
                 isSmartPaused: isSmartPaused,
                 dynamicColor: dynamicColor,
-                connecting: connecting,
+                connecting: pill.pulse,
                 transitioning: buttonLoading,
-                failed: _showFailure,
-                statusLabel: statusLabel,
+                failed: _showFailure && !(heroIdentityEnabled && isSmartPaused),
+                statusLabel: pill.label,
                 height: contentLayout.modeCardHeight,
                 layout: layout,
               );
@@ -512,15 +552,14 @@ class _HeroModeCardSurface extends StatelessWidget {
           progress,
         )!;
         final fillColor = original ? surface : heroIdentityFill(surface);
-        final padding = EdgeInsets.symmetric(
-          horizontal: layout.geometry(18),
-          vertical: layout.legacy(10),
-        );
         return Container(
           width: double.infinity,
           constraints: BoxConstraints(minHeight: height),
           height: layout.requiresReflow ? null : height,
-          padding: original ? padding : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: layout.geometry(18),
+            vertical: layout.legacy(10),
+          ),
           decoration: BoxDecoration(
             color: fillColor,
             gradient: !useDynamicSurface && progress > 0.001
@@ -534,12 +573,7 @@ class _HeroModeCardSurface extends StatelessWidget {
                   )
                 : null,
           ),
-          child: original
-              ? child
-              : CustomPaint(
-                  painter: HeroIdentityPattern(identity, padding),
-                  child: Padding(padding: padding, child: child),
-                ),
+          child: child,
         );
       },
       child: Builder(
@@ -1054,7 +1088,10 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
                               ? 'URL'
                               : context.appLocalizations.local,
                           style: context.typography.sheetLabel.copyWith(
-                            color: surge.textSecondary,
+                            color: sheetMenuTypeColor(
+                              context,
+                              selected: isSelected,
+                            ),
                           ),
                         ),
                         if (isSelected) ...[
@@ -1202,6 +1239,7 @@ class _PillStatusLightState extends State<_PillStatusLight>
   Color _color(SurgeTheme surge) {
     if (widget.failed) return surge.semantic.statusLightError;
     if (widget.isSmartPaused) return surge.semantic.statusLightPaused;
+    if (heroIdentityEnabled && widget.connecting) return Colors.white;
     if (widget.connecting || widget.active) {
       return surge.semantic.statusLightActive;
     }
@@ -1221,6 +1259,8 @@ class _PillStatusLightState extends State<_PillStatusLight>
     return FadeTransition(
       opacity: _opacity,
       child: AnimatedContainer(
+        // Never tween a prior green light into an already disconnected label.
+        key: heroIdentityEnabled ? ValueKey(color) : null,
         duration: SurgeMotion.reveal,
         width: widget.size,
         height: widget.size,
@@ -1263,6 +1303,7 @@ class _ModeSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return SurgeSlidingSegmentedControl<Mode>(
+      dashboardStyle: _heroControlsEnabled,
       value: value,
       onChanged: onChanged,
       items: [
@@ -1317,6 +1358,9 @@ class _HeroProxySelectorBar extends ConsumerWidget {
         : null;
 
     return SurgeDualSelectBar(
+      dashboardStyle: _heroControlsEnabled,
+      firstSemanticLabel: context.appLocalizations.proxyGroup,
+      secondSemanticLabel: context.appLocalizations.nodes,
       firstLabel: selectedGroupName.isEmpty ? '-' : selectedGroupName,
       secondLabel: selectedProxyName == null || selectedProxyName.isEmpty
           ? '-'
@@ -1415,7 +1459,10 @@ class _HeroProxySelectorBar extends ConsumerWidget {
                           Text(
                             group.type.name,
                             style: context.typography.sheetLabel.copyWith(
-                              color: surge.textSecondary,
+                              color: sheetMenuTypeColor(
+                                context,
+                                selected: isSelected,
+                              ),
                             ),
                           ),
                           if (isSelected) ...[
@@ -1688,6 +1735,13 @@ class _NodeCard extends ConsumerWidget {
         : delay > 0
         ? '${delay}ms'
         : 'Timeout';
+    final badge = delayLabel.isEmpty
+        ? null
+        : nodeDelayBadgeColors(
+            context,
+            accent: delayColor,
+            selected: isSelected,
+          );
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -1729,7 +1783,7 @@ class _NodeCard extends ConsumerWidget {
                     ),
                   ),
                 ),
-                if (delayLabel.isNotEmpty) ...[
+                if (badge != null) ...[
                   const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1737,13 +1791,13 @@ class _NodeCard extends ConsumerWidget {
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: delayColor.withValues(alpha: 0.1),
+                      color: badge.background,
                       borderRadius: BorderRadius.circular(surge.radii.metric),
                     ),
                     child: Text(
                       delayLabel,
                       style: context.typography.sheetLabel.copyWith(
-                        color: delayColor,
+                        color: badge.foreground,
                       ),
                     ),
                   ),

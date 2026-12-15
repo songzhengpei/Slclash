@@ -16,6 +16,8 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
+import 'package:fl_clash/services/overview_traffic_history.dart';
+import 'package:fl_clash/services/overview_traffic_timing.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
@@ -880,7 +882,9 @@ class SetupAction extends _$SetupAction {
 
   Timer? _updateTimer;
   DateTime? startTime;
-  bool _isUpdatingUiStats = false;
+  Object? _uiStatsRequest;
+  final _overviewTiming = OverviewTrafficTiming();
+  bool get animateOverviewTotal => _overviewTiming.animateTotal;
   DateTime? _lastChartUpdateAt;
   DateTime? _lastTotalTrafficUpdateAt;
   DateTime? _lastRuntimeUpdateAt;
@@ -912,6 +916,10 @@ class SetupAction extends _$SetupAction {
     ref.onDispose(() {
       _updateTimer?.cancel();
       _updateTimer = null;
+      if (overviewChartEnabled) {
+        _uiStatsRequest = null;
+        overviewTrafficHistory.syncSession(null, null);
+      }
     });
   }
 
@@ -971,10 +979,13 @@ class SetupAction extends _$SetupAction {
       }
       return;
     }
-    if (_isUpdatingUiStats) return;
-    _isUpdatingUiStats = true;
+    if (_uiStatsRequest != null) return;
+    final request = _uiStatsRequest = Object();
     final statsIntent = _lifecycle.generation;
     final statsStartTime = startTime;
+    final chartGeneration = overviewChartEnabled
+        ? overviewTrafficHistory.generation
+        : 0;
     try {
       final now = DateTime.now();
 
@@ -985,8 +996,13 @@ class SetupAction extends _$SetupAction {
       final snapshot = await coreController.getTrafficSnapshot(
         onlyStatisticsProxy,
       );
-      if (!_lifecycle.isCurrent(statsIntent) ||
-          startTime != statsStartTime || !_shouldUiStatsTimerRun) {
+      if (_uiStatsRequest != request ||
+          !_lifecycle.isCurrent(statsIntent) ||
+          startTime != statsStartTime ||
+          !_shouldUiStatsTimerRun ||
+          (overviewChartEnabled &&
+              (!_isDashboardActive ||
+                  chartGeneration != overviewTrafficHistory.generation))) {
         return;
       }
       StartupTrace.mark(
@@ -996,6 +1012,9 @@ class SetupAction extends _$SetupAction {
 
       // 1. Speed text: every tick (1s) — lightweight ValueNotifier, no Provider rebuild
       currentSpeedNotifier.value = snapshot.traffic;
+      if (overviewChartEnabled && _isDashboardActive) {
+        overviewTrafficHistory.append(chartGeneration, snapshot.traffic);
+      }
 
       // 2. Chart points: throttle to 2s
       if (_shouldRun(now, _lastChartUpdateAt, _chartUpdateInterval)) {
@@ -1003,18 +1022,25 @@ class SetupAction extends _$SetupAction {
         _lastChartUpdateAt = now;
       }
 
-      // 3. Total traffic: throttle to 5s + diff check
-      if (_shouldRun(
+      // 3. An early first reading does not shift the scheduled 5s cadence.
+      final scheduled = _shouldRun(
         now,
         _lastTotalTrafficUpdateAt,
         _totalTrafficUpdateInterval,
-      )) {
+      );
+      if (overviewChartEnabled || scheduled) {
         final currentTotal = ref.read(totalTrafficProvider);
-        if (snapshot.totalTraffic.up != currentTotal.up ||
-            snapshot.totalTraffic.down != currentTotal.down) {
+        final publish =
+            !overviewChartEnabled ||
+            _overviewTiming.shouldPublish(
+              scheduled: scheduled,
+              current: currentTotal,
+              next: snapshot.totalTraffic,
+            );
+        if (publish && snapshot.totalTraffic != currentTotal) {
           ref.read(totalTrafficProvider.notifier).value = snapshot.totalTraffic;
         }
-        _lastTotalTrafficUpdateAt = now;
+        if (publish && scheduled) _lastTotalTrafficUpdateAt = now;
       }
 
       // 4. Runtime: throttle to 5s
@@ -1025,7 +1051,7 @@ class SetupAction extends _$SetupAction {
     } catch (e) {
       commonPrint.log('update ui stats failed: $e', logLevel: LogLevel.warning);
     } finally {
-      _isUpdatingUiStats = false;
+      if (_uiStatsRequest == request) _uiStatsRequest = null;
     }
   }
 
@@ -1058,6 +1084,16 @@ class SetupAction extends _$SetupAction {
   /// Converges the UI-only stats timer from foreground and session truth.
   /// Repeated calls are no-ops once the timer already matches the desired state.
   void reconcileUiStatsTimerIfNeeded() {
+    if (overviewChartEnabled) {
+      final generation = overviewTrafficHistory.generation;
+      overviewTrafficHistory.syncSession(
+        ref.read(isSmartStoppedProvider) ? null : startTime,
+        _nativeSession['sessionId'],
+      );
+      if (generation != overviewTrafficHistory.generation) {
+        _resetOverviewTiming();
+      }
+    }
     switch (uiStatsTimerEffect(
       shouldRun: _shouldUiStatsTimerRun,
       isTimerActive: _updateTimer != null,
@@ -1073,6 +1109,16 @@ class SetupAction extends _$SetupAction {
     }
   }
 
+  void _resetOverviewTiming() {
+    // A late completion from before pause/background must neither publish
+    // nor block or unlock the immediate refresh on return.
+    _uiStatsRequest = null;
+    _lastTotalTrafficUpdateAt = null;
+    _overviewTiming.reset(
+      background: isStart && !ref.read(appForegroundProvider),
+    );
+  }
+
   /// Stops the UI-only timer without resetting session, traffic, or Core state.
   void _cancelUiStatsTimer() {
     if (_updateTimer != null) {
@@ -1080,6 +1126,7 @@ class SetupAction extends _$SetupAction {
     }
     _updateTimer?.cancel();
     _updateTimer = null;
+    if (overviewChartEnabled) _resetOverviewTiming();
     _lastChartUpdateAt = null;
     _lastTotalTrafficUpdateAt = null;
     _lastRuntimeUpdateAt = null;

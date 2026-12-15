@@ -1,6 +1,19 @@
 import 'package:flutter/material.dart';
 
 import 'sheet_glass_scope.dart';
+import 'surge/surge_theme_extension.dart';
+
+Color sheetMenuTypeColor(BuildContext context, {required bool selected}) {
+  final surge = SurgeTheme.of(context);
+  final secondary = surge.textSecondary;
+  if (!selected ||
+      !SheetGlassScope.of(context) ||
+      Theme.of(context).brightness != Brightness.dark ||
+      secondary.computeLuminance() >= .62) {
+    return secondary;
+  }
+  return Color.lerp(secondary, surge.textPrimary, .38)!;
+}
 
 // The sheet already blurs the backdrop. Only tint the control's painted
 // surface so scrolling never adds filters or fades text and icons.
@@ -12,17 +25,36 @@ BoxDecoration? sheetGlassDecoration(
 }) {
   if (!SheetGlassScope.of(context)) return null;
   final dark = Theme.of(context).brightness == Brightness.dark;
-  final tint = accent ?? Colors.white;
-  final base = tint.withValues(
-    alpha: accent != null ? (dark ? 0.24 : 0.17) : (dark ? 0.07 : 0.34),
-  );
+  if (accent != null) {
+    // Only the outline carries the selection hue. Ease it back for
+    // monochrome schemes whose primary is pure white or black.
+    final luminance = accent.computeLuminance();
+    final strength = dark ? luminance : 1 - luminance;
+    return BoxDecoration(
+      borderRadius: radius,
+      border: Border.all(
+        width: borderWidth,
+        color: accent.withValues(alpha: .42 - .16 * strength * strength),
+      ),
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: const [0, .18, .56, 1],
+        colors: [
+          Colors.white.withValues(alpha: dark ? .22 : .88),
+          Colors.white.withValues(alpha: dark ? .16 : .78),
+          Colors.white.withValues(alpha: dark ? .135 : .72),
+          Colors.white.withValues(alpha: dark ? .11 : .62),
+        ],
+      ),
+    );
+  }
+  final base = Colors.white.withValues(alpha: dark ? 0.07 : 0.34);
   return BoxDecoration(
     borderRadius: radius,
     border: Border.all(
       width: borderWidth,
-      color:
-          accent?.withValues(alpha: 0.52) ??
-          Colors.white.withValues(alpha: dark ? 0.17 : 0.68),
+      color: Colors.white.withValues(alpha: dark ? 0.17 : 0.68),
     ),
     gradient: LinearGradient(
       begin: Alignment.topCenter,
@@ -38,7 +70,7 @@ BoxDecoration? sheetGlassDecoration(
           base,
         ),
         base,
-        tint.withValues(alpha: base.a * 0.72),
+        Colors.white.withValues(alpha: base.a * 0.72),
       ],
     ),
   );

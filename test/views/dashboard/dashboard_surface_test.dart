@@ -6,6 +6,7 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
+import 'package:fl_clash/views/dashboard/hero_identity_lab.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/views/dashboard/widgets/surge_dashboard_hero.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -43,6 +44,7 @@ Iterable<_ThemeCase> _dashboardThemes() sync* {
 Widget _buildDashboardApp({
   required _ThemeCase theme,
   required DashboardSurfaceVariant variant,
+  Widget home = const DashboardView(),
 }) {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
@@ -70,7 +72,7 @@ Widget _buildDashboardApp({
         textTheme: textTheme,
         extensions: [theme.surge, typography],
       ),
-      home: const DashboardView(),
+      home: home,
     ),
   );
 }
@@ -111,6 +113,52 @@ void main() {
 
   tearDown(() {
     debugDashboardSurfaceVariantOverride = null;
+  });
+
+  testWidgets('outbound card has no background pattern for any icon', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    tester.view
+      ..physicalSize = const Size(1080, 2400)
+      ..devicePixelRatio = 450 / 160;
+
+    Future<void> render([Widget home = const DashboardView()]) async {
+      await tester.pumpWidget(
+        _buildDashboardApp(
+          theme: themeCases.first,
+          variant: DashboardSurfaceVariant.control,
+          home: home,
+        ),
+      );
+      await tester.pump();
+    }
+
+    await render();
+    final lab = tester.widget<HeroIdentityLab>(find.byType(HeroIdentityLab));
+    for (final identity in HeroIdentity.values) {
+      await render(
+        Scaffold(
+          body: Center(
+            child: Builder(
+              builder: (context) => lab.builder(context, identity),
+            ),
+          ),
+        ),
+      );
+      final fill = tester.widget<HeroActiveFill>(find.byType(HeroActiveFill));
+      // Only inspect the layers between the content and its fill.
+      tester.element(find.byWidget(fill.child)).visitAncestorElements((
+        element,
+      ) {
+        expect(
+          element.widget,
+          isNot(isA<CustomPaint>()),
+          reason: identity.name,
+        );
+        return element.widget != fill;
+      });
+    }
   });
 
   group('resolveDashboardSurfaceVariant', () {

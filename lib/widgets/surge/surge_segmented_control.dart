@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'dashboard_control_finish.dart';
+import 'dashboard_control_surface.dart';
+import 'dashboard_frosted_surface.dart';
 import 'surge_motion.dart';
 import 'surge_pressable.dart';
 import 'surge_theme_extension.dart';
@@ -86,6 +89,8 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
     this.selectedLabelStyle,
     this.indicatorDuration = SurgeMotion.container,
     this.textDuration = SurgeMotion.state,
+    this.dashboardStyle = false,
+    this.finish,
   });
 
   final T value;
@@ -103,11 +108,23 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
   final TextStyle? selectedLabelStyle;
   final Duration indicatorDuration;
   final Duration textDuration;
+  final bool dashboardStyle;
+  final DashboardControlFinish? finish;
 
   @override
   Widget build(BuildContext context) {
     final selectedIndex = items.indexWhere((item) => item.value == value);
     final resolvedIndex = selectedIndex < 0 ? 0 : selectedIndex;
+    if (dashboardStyle) {
+      return buildDashboardFinish(
+        finish,
+        (style) => _buildDashboard(
+          context,
+          resolvedIndex,
+          style == DashboardControlFinish.glass,
+        ),
+      );
+    }
     return Container(
       height: height,
       padding: padding,
@@ -171,6 +188,167 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildDashboard(BuildContext context, int index, bool glass) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final surface = dark
+        ? Color.lerp(
+            Color.lerp(backgroundColor, theme.colorScheme.primary, .085),
+            selectedColor,
+            .06,
+          )!
+        : selectedSurfaceColor;
+    final radius = BorderRadius.circular(selectedRadius);
+    final direction = Directionality.of(context);
+    final inset = padding.resolve(direction);
+    final start = direction == TextDirection.ltr ? inset.left : inset.right;
+
+    // The thumb travels on a shorter track than the full-width hit slots.
+    EdgeInsetsDirectional labelPadding(int slot) {
+      final shift = start - (slot + .5) * inset.horizontal / items.length;
+      return shift >= 0
+          ? EdgeInsetsDirectional.only(start: 2 * shift)
+          : EdgeInsetsDirectional.only(end: -2 * shift);
+    }
+
+    Widget track({required Widget child}) {
+      final corners = BorderRadius.circular(outerRadius);
+      if (glass) {
+        return SizedBox(
+          height: height,
+          child: DashboardFrostedSurface(
+            base: backgroundColor,
+            radius: corners,
+            track: true,
+            child: child,
+          ),
+        );
+      }
+      return Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: corners,
+        ),
+        child: child,
+      );
+    }
+
+    return track(
+      child: Stack(
+        children: [
+          // Only the moving surface is inset. Each button owns its full slot.
+          Positioned.fill(
+            child: Padding(
+              padding: padding,
+              child: AnimatedAlign(
+                alignment: AlignmentDirectional(
+                  items.length > 1 ? 2 * index / (items.length - 1) - 1 : 0,
+                  0,
+                ),
+                duration: reduceMotion ? Duration.zero : indicatorDuration,
+                curve: SurgeMotion.stateCurve,
+                child: FractionallySizedBox(
+                  widthFactor: 1 / items.length,
+                  heightFactor: 1,
+                  child: glass
+                      ? DashboardControlSurface(
+                          base: surface,
+                          radius: radius,
+                          thumb: true,
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: radius,
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color.lerp(
+                                  surface,
+                                  Colors.white,
+                                  dark ? .025 : .85,
+                                )!,
+                                Color.lerp(
+                                  surface,
+                                  Colors.black,
+                                  dark ? .045 : .008,
+                                )!,
+                              ],
+                            ),
+                            border: Border.all(
+                              color: selectedColor.withValues(
+                                alpha: dark ? .10 : .06,
+                              ),
+                              width: .5,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: dark ? .26 : .13,
+                                ),
+                                offset: const Offset(0, 1),
+                                blurRadius: 2,
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (final (slot, item) in items.indexed)
+                Expanded(
+                  child: Semantics(
+                    selected: item.value == value,
+                    child: SurgePressable(
+                      compact: true,
+                      scaleFeedback: false,
+                      overlayOpacity: .06,
+                      borderRadius: radius,
+                      onTap: () => onChanged(item.value),
+                      child: Padding(
+                        padding: labelPadding(slot),
+                        child: Center(
+                          child: AnimatedDefaultTextStyle(
+                            duration: reduceMotion
+                                ? Duration.zero
+                                : textDuration,
+                            curve: SurgeMotion.stateCurve,
+                            style: item.value == value
+                                ? (selectedLabelStyle ?? labelStyle).copyWith(
+                                    color: selectedColor,
+                                  )
+                                : labelStyle.copyWith(
+                                    color: dark
+                                        ? Color.lerp(
+                                            unselectedColor,
+                                            selectedColor,
+                                            .18,
+                                          )
+                                        : unselectedColor,
+                                  ),
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

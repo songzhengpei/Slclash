@@ -3,6 +3,7 @@ import 'dart:developer' show Timeline;
 import 'dart:ui' show FramePhase, FrameTiming;
 
 import 'package:fl_clash/common/icons.dart';
+import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -281,10 +282,9 @@ class _SurgeFinishDialogState extends State<SurgeFinishDialog> {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Text(
         title,
-        style: theme.textTheme.labelLarge?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-          fontWeight: FontWeight.bold,
-        ),
+        style: theme.textTheme.labelLarge
+            ?.merge(SlclashTypeScale.navigationEmphasis)
+            .copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
     ),
   );

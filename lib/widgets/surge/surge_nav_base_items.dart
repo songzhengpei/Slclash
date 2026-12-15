@@ -4,14 +4,38 @@ Color _contrastingInk(Color surface) =>
     surface.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 
 class _BasePalette {
-  _BasePalette(SurgeTheme surge, Color surface)
-    : fill = _against(surge.primary, surface, 4),
-      label = _against(surge.textPrimary, surface, 5),
-      secondary = _against(surge.textSecondary, surface, 4.5);
+  _BasePalette(SurgeTheme surge, Color surface, {required bool dark})
+    : secondary = _against(surge.textSecondary, surface, 4.5) {
+    final accent = Color.lerp(
+      surge.textPrimary,
+      surge.primary,
+      dark ? 0.5 : 0.65,
+    )!;
+    // Keep the film cool and independent of text ink. Only cool primaries
+    // contribute a little of their hue to the translucent surface.
+    final primary = surge.primary;
+    final cool = (primary.b - primary.r).clamp(0.0, 1.0);
+    final film = Color.lerp(
+      Color(dark ? 0xFFAABED1 : 0xFF849BB3),
+      primary,
+      cool * .4,
+    )!;
+    fill = film.withValues(alpha: .06);
+    final background = Color.alphaBlend(fill, surface);
+    onFill = Color(_against(accent, background, 5.5).toARGB32());
+    label = onFill;
+  }
 
-  final Color fill;
-  late final Color onFill = _contrastingInk(fill);
-  final Color label;
+  _BasePalette.beacon(SurgeTheme surge, Color surface)
+    : label = _against(surge.textPrimary, surface, 5),
+      secondary = _against(surge.textSecondary, surface, 4.5) {
+    fill = _against(surge.primary, surface, 4);
+    onFill = _contrastingInk(fill);
+  }
+
+  late final Color fill;
+  late final Color onFill;
+  late final Color label;
   final Color secondary;
 
   // Leave some headroom for the changing pixels under the translucent base.
@@ -31,7 +55,9 @@ class _BasePalette {
   }
 }
 
-const _baseSelection = Size(70, 46);
+const _baseContentSize = Size(70, 46);
+const _baseSelection = Size(80, 50);
+const _baseMarkRadius = BorderRadius.all(Radius.circular(22));
 
 Widget _baseContent(
   BuildContext context,
@@ -43,16 +69,18 @@ Widget _baseContent(
 }) {
   final beacon = shape == NavShape.beacon;
   final iconColor = selected || inverted ? palette.onFill : palette.secondary;
-  final style = selected
-      ? context.typography.selectedNavigationLabel
-      : context.typography.navigationLabel;
+  final style = !selected
+      ? context.typography.navigationLabel
+      : beacon
+      ? context.typography.selectedBeaconLabel
+      : context.typography.selectedNavigationLabel;
   final mark = BoxDecoration(
     color: palette.fill,
-    borderRadius: BorderRadius.circular(beacon ? 9 : 16),
+    borderRadius: beacon ? BorderRadius.circular(9) : _baseMarkRadius,
   );
   final content = SizedBox(
-    width: beacon ? 74 : _baseSelection.width,
-    height: _baseSelection.height,
+    width: beacon ? 74 : _baseContentSize.width,
+    height: _baseContentSize.height,
     child: Stack(
       alignment: Alignment.topCenter,
       children: [
@@ -84,9 +112,6 @@ Widget _baseContent(
               style: style.copyWith(
                 decoration: beacon ? style.decoration : TextDecoration.none,
                 color: selected && beacon ? palette.label : iconColor,
-                fontWeight: selected && beacon
-                    ? FontWeight.w700
-                    : style.fontWeight,
               ),
             ),
           ),

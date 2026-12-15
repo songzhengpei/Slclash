@@ -543,6 +543,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "includeAllProxyProvidersTip": MessageLookupByLibrary.simpleMessage(
       "Overrides imported proxy providers",
     ),
+    "includesDirectTraffic": MessageLookupByLibrary.simpleMessage(
+      "Includes direct",
+    ),
     "infiniteTime": MessageLookupByLibrary.simpleMessage("Long term effective"),
     "init": MessageLookupByLibrary.simpleMessage("Init"),
     "initFailed": MessageLookupByLibrary.simpleMessage("Initialization failed"),

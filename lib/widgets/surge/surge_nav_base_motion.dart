@@ -5,11 +5,65 @@ class _BaseClip extends CustomClipper<RRect> {
   final Rect bounds;
 
   @override
-  RRect getClip(Size size) =>
-      RRect.fromRectAndRadius(bounds, const Radius.circular(16));
+  RRect getClip(Size size) => _baseMarkRadius.toRRect(bounds);
 
   @override
   bool shouldReclip(_BaseClip oldClipper) => bounds != oldClipper.bounds;
+}
+
+// Clip only the paint of the original glyphs. A regular ClipPath would
+// also cut a hole in the tap targets as the glass passes over them.
+class _BaseTargets extends SingleChildRenderObjectWidget {
+  const _BaseTargets({required this.cutout, required super.child});
+
+  final RRect? cutout;
+
+  @override
+  _RenderBaseTargets createRenderObject(BuildContext context) =>
+      _RenderBaseTargets(cutout);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBaseTargets renderObject,
+  ) {
+    renderObject.cutout = cutout;
+  }
+}
+
+class _RenderBaseTargets extends RenderProxyBox {
+  _RenderBaseTargets(this._cutout);
+
+  RRect? _cutout;
+
+  set cutout(RRect? value) {
+    if (_cutout == value) return;
+    _cutout = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final hole = _cutout;
+    if (hole == null) {
+      layer = null;
+      super.paint(context, offset);
+      return;
+    }
+    final bounds = Offset.zero & size;
+    final outside = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(bounds)
+      ..addRRect(hole);
+    layer = context.pushClipPath(
+      needsCompositing,
+      offset,
+      bounds,
+      outside,
+      super.paint,
+      oldLayer: layer as ClipPathLayer?,
+    );
+  }
 }
 
 Widget _movingBase(
@@ -27,22 +81,10 @@ Widget _movingBase(
   final mark = DecoratedBox(
     decoration: BoxDecoration(
       color: palette.fill,
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0, 0.32, 0.93, 1],
-          colors: [
-            Color(dark ? 0x0AFFFFFF : 0x0FFFFFFF),
-            const Color(0x00FFFFFF),
-            const Color(0x00000000),
-            Color(dark ? 0x0A000000 : 0x00000000),
-          ],
-        ),
+      borderRadius: _baseMarkRadius,
+      border: Border.all(
+        width: .6,
+        color: Color(dark ? 0x22C5DCF1 : 0x22738BA4),
       ),
     ),
   );
@@ -84,15 +126,12 @@ Widget _movingBase(
           width: math.min(step, _baseSelection.width),
           height: _baseSelection.height,
         );
-        final indicator = Positioned.fromRect(rect: bounds, child: mark);
-        // Keep the real tap row mounted even while the opaque selection
-        // and its inverse glyphs are painted together above it.
         return Stack(
           fit: StackFit.expand,
           children: [
-            if (settled) indicator,
-            KeyedSubtree(
-              key: const ValueKey('targets'),
+            Positioned.fromRect(rect: bounds, child: mark),
+            _BaseTargets(
+              cutout: settled ? null : _baseMarkRadius.toRRect(bounds),
               child: settled ? resting : moving,
             ),
             if (!settled)
@@ -100,10 +139,7 @@ Widget _movingBase(
                 child: IgnorePointer(
                   child: ClipRRect(
                     clipper: _BaseClip(bounds),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [indicator, foreground],
-                    ),
+                    child: foreground,
                   ),
                 ),
               ),

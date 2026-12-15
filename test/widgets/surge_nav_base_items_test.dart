@@ -1,5 +1,7 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show ImageByteFormat, Tristate;
 
+import 'package:fl_clash/common/color.dart';
+import 'package:fl_clash/models/config.dart' show dynamicColorSchemeVariants;
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -7,6 +9,7 @@ import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 
 double _contrast(Color a, Color b) {
@@ -23,10 +26,35 @@ Finder _mark(double radius) => find.byWidgetPredicate((widget) {
 });
 
 void main() {
+  final themes = [
+    for (final spec in StaticThemeSpec.values)
+      (
+        spec.preset.name,
+        spec.brightness,
+        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+      ),
+    for (final variant in dynamicColorSchemeVariants)
+      for (final brightness in Brightness.values)
+        for (final pureBlack in [
+          false,
+          if (brightness == Brightness.dark) true,
+        ])
+          (
+            'dynamic ${variant.name}${pureBlack ? ' pure black' : ''}',
+            brightness,
+            SurgeTheme.fromColorScheme(
+              ColorScheme.fromSeed(
+                seedColor: Colors.teal,
+                dynamicSchemeVariant: variant,
+                brightness: brightness,
+              ).toPureBlack(pureBlack),
+            ),
+          ),
+  ];
   for (final shape in [NavShape.base, NavShape.beacon]) {
-    for (final spec in StaticThemeSpec.values) {
+    for (final (name, brightness, surge) in themes) {
       testWidgets(
-        '$shape ${spec.preset} ${spec.brightness} keeps selection and contrast together',
+        '$shape $name $brightness keeps selection and contrast together',
         (tester) async {
           final mode = ValueNotifier(shape);
           addTearDown(mode.dispose);
@@ -34,14 +62,13 @@ void main() {
           final taps = <int>[];
           var holds = 0;
           final textTheme = buildSlclashTextTheme();
-          final surge = SurgeTheme.fromColors(
-            spec.colors,
-            stateColors: spec.stateColors,
-          );
+          final progress = ValueNotifier<double?>(null);
+          addTearDown(progress.dispose);
           final surface = Color.alphaBlend(surge.navBar, surge.background);
           Widget host(int index) {
             final nav = SurgeBottomNav(
               currentIndex: index,
+              pageProgress: progress,
               items: [
                 for (final label in ['首页', '代理', '订阅', '配置'])
                   SurgeBottomNavItem(
@@ -54,7 +81,7 @@ void main() {
             );
             return MaterialApp(
               theme: ThemeData(
-                brightness: spec.brightness,
+                brightness: brightness,
                 textTheme: textTheme,
                 extensions: [surge, SurgeTypography.fromTextTheme(textTheme)],
               ),
@@ -80,23 +107,44 @@ void main() {
             );
           }
 
-          final mark = _mark(beacon ? 9 : 16);
+          final mark = _mark(beacon ? 9 : 22);
           final tabs = find.byType(InkWell);
+          Color markColor() =>
+              (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
+                  .color!;
           void verifySelection(int index) {
-            final fill =
-                (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
-                    .color!;
+            final fill = markColor();
             final icon = tester.widget<Icon>(find.byIcon(Icons.home));
             final label = tester.widget<Text>(
               find.descendant(of: tabs.at(index), matching: find.byType(Text)),
             );
-            expect(fill.a, 1);
-            expect(_contrast(fill, surface), greaterThanOrEqualTo(3));
-            expect(_contrast(icon.color!, fill), greaterThanOrEqualTo(4.5));
-            expect(
-              _contrast(label.style!.color!, beacon ? surface : fill),
-              greaterThanOrEqualTo(4.5),
-            );
+            if (beacon) {
+              expect(fill.a, 1);
+              expect(_contrast(fill, surface), greaterThanOrEqualTo(3));
+              expect(_contrast(icon.color!, fill), greaterThanOrEqualTo(4.5));
+              expect(
+                _contrast(label.style!.color!, surface),
+                greaterThanOrEqualTo(4.5),
+              );
+            } else {
+              final dark = brightness == Brightness.dark;
+              final glass = Color.alphaBlend(fill, surface);
+              expect(fill.a, inInclusiveRange(.025, .08));
+              expect(ThemeData.estimateBrightnessForColor(glass), brightness);
+              expect(
+                _contrast(glass, surface),
+                inInclusiveRange(1.005, dark ? 1.23 : 1.13),
+              );
+              for (final ink in [icon.color!, label.style!.color!]) {
+                final visible = Color.alphaBlend(ink, glass);
+                expect(_contrast(visible, glass), greaterThanOrEqualTo(5));
+                expect(visible.computeLuminance(), inExclusiveRange(0, 1));
+                expect(
+                  visible.computeLuminance() > glass.computeLuminance(),
+                  dark,
+                );
+              }
+            }
             expect(
               tester.getCenter(mark).dx,
               closeTo(tester.getCenter(tabs.at(index)).dx, 1e-6),
@@ -123,15 +171,25 @@ void main() {
           expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
           expect(
             tester.getSize(mark),
-            beacon ? const Size(32, 27) : const Size(70, 46),
+            beacon ? const Size(32, 27) : const Size(80, 50),
           );
           if (!beacon) {
-            final top = tester.getTopLeft(mark).dy;
-            expect(tester.getCenter(find.byIcon(Icons.home)).dy - top, 15.5);
+            final center = tester.getCenter(tabs.first);
+            expect(tester.getCenter(mark), center);
             expect(
-              tester.getCenter(find.text('首页')).dy - top,
-              closeTo(35, 0.01),
+              tester.getCenter(find.byIcon(Icons.home)),
+              center - const Offset(0, 7.5),
             );
+            expect(
+              tester.getCenter(find.text('首页')),
+              center + const Offset(0, 12),
+            );
+            // The larger glass must not widen the original label slot.
+            final slot = find.ancestor(
+              of: find.text('首页'),
+              matching: find.byType(FittedBox),
+            );
+            expect(tester.getSize(slot), const Size(64, 15));
           }
           if (beacon) {
             final line = _mark(1.5);
@@ -148,10 +206,53 @@ void main() {
           await tester.longPress(tabs.first);
           expect(holds, 1);
           expect(taps, [0, 1, 2, 3]);
+          final fill = markColor();
+          final iconColor = tester.widget<Icon>(find.byIcon(Icons.home)).color;
+          final labelColor = tester.widget<Text>(find.text('首页')).style!.color;
+          if (!beacon) progress.value = 0;
           await tester.pumpWidget(host(3));
-          if (beacon) verifySelection(3);
-          await tester.pump(const Duration(milliseconds: 80));
-          if (beacon) verifySelection(3);
+          if (beacon) {
+            verifySelection(3);
+            await tester.pump(const Duration(milliseconds: 80));
+            verifySelection(3);
+          } else {
+            // The moving clip must keep the same colors even over intermediate tabs.
+            final clip = find.byWidgetPredicate(
+              (w) => w is ClipRRect && w.clipper != null,
+            );
+            for (final position in [0.0, 1.5, 3.0]) {
+              progress.value = position;
+              await tester.pump();
+              expect(markColor(), fill);
+              final icons = find.descendant(
+                of: clip,
+                matching: find.byType(Icon),
+              );
+              final labels = find.descendant(
+                of: clip,
+                matching: find.byType(Text),
+              );
+              expect(
+                tester.widgetList<Icon>(icons).map((w) => w.color),
+                List.filled(4, iconColor),
+              );
+              expect(
+                tester.widgetList<Text>(labels).map((w) => w.style!.color),
+                List.filled(4, labelColor),
+              );
+            }
+            progress.value = null;
+            await tester.pump();
+            expect(markColor(), fill);
+            expect(
+              tester.widget<Icon>(find.byIcon(Icons.home)).color,
+              iconColor,
+            );
+            expect(
+              tester.widget<Text>(find.text('配置')).style!.color,
+              labelColor,
+            );
+          }
           await tester.pumpAndSettle();
           verifySelection(3);
         },
@@ -167,18 +268,26 @@ void main() {
       final progress = ValueNotifier<double?>(null);
       addTearDown(progress.dispose);
       final text = buildSlclashTextTheme();
-      Widget host(int index, {bool disabled = false, bool rtl = false}) =>
-          MaterialApp(
-            theme: ThemeData(
-              textTheme: text,
-              extensions: [
-                SurgeTheme.light(),
-                SurgeTypography.fromTextTheme(text),
-              ],
-            ),
-            home: Center(
+      final taps = <int>[];
+      var holds = 0;
+      const capture = ValueKey('base-capture');
+      Widget host(
+        int index, {
+        bool disabled = false,
+        bool rtl = false,
+        double width = 384,
+      }) => MaterialApp(
+        theme: ThemeData(
+          textTheme: text,
+          extensions: [SurgeTheme.light(), SurgeTypography.fromTextTheme(text)],
+        ),
+        home: Center(
+          child: RepaintBoundary(
+            key: capture,
+            child: GestureDetector(
+              onLongPress: () => holds++,
               child: SizedBox(
-                width: rtl ? 280 : 384,
+                width: width,
                 child: Directionality(
                   textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
                   child: MediaQuery(
@@ -196,18 +305,85 @@ void main() {
                               label: label,
                             ),
                         ],
-                        onTap: (_) {},
+                        onTap: taps.add,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          );
-      Rect mark() => tester.getRect(_mark(16));
+          ),
+        ),
+      );
+      final selection = _mark(22);
+      Rect mark() => tester.getRect(selection);
+      void verifyMark({required bool moving}) {
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is ClipRRect &&
+                w.borderRadius ==
+                    const BorderRadius.vertical(top: Radius.circular(22)),
+          ),
+          findsOneWidget,
+        );
+        final tab = tester.getRect(find.byType(InkWell).first);
+        expect(mark().size, Size(tab.width.clamp(0, 80), 50));
+        expect(mark().center.dy, tab.center.dy);
+        final clip = find.byWidgetPredicate(
+          (w) => w is ClipRRect && w.clipper != null,
+        );
+        if (!moving) {
+          expect(clip, findsNothing);
+          return;
+        }
+        final mask = tester
+            .widget<ClipRRect>(clip)
+            .clipper!
+            .getClip(tester.getSize(clip));
+        final bounds = mark().shift(-tester.getTopLeft(clip));
+        expect(mask.outerRect, rectMoreOrLessEquals(bounds));
+        expect([
+          mask.tlRadius,
+          mask.trRadius,
+          mask.blRadius,
+          mask.brRadius,
+        ], everyElement(const Radius.circular(22)));
+        expect(find.descendant(of: clip, matching: selection), findsNothing);
+      }
+
+      Future<List<int>> selectedPixels() async {
+        final region = mark()
+            .shift(-tester.getTopLeft(find.byKey(capture)))
+            .deflate(8);
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(capture),
+        );
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          try {
+            final bytes = await image.toByteData(
+              format: ImageByteFormat.rawRgba,
+            );
+            return [
+              for (int y = (region.top * 2).ceil(); y < region.bottom * 2; y++)
+                for (
+                  int x = (region.left * 2).ceil();
+                  x < region.right * 2;
+                  x++
+                )
+                  bytes!.getUint32((y * image.width + x) * 4),
+            ];
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
       final tabs = find.byType(InkWell);
       double center(int index) => tester.getCenter(tabs.at(index)).dx;
       await tester.pumpWidget(host(0));
+      verifyMark(moving: false);
       final initial = mark();
       Finder labels(String text) => find.byWidgetPredicate(
         (w) => w is RichText && w.text.toPlainText() == text,
@@ -241,21 +417,12 @@ void main() {
             .isSelected,
         Tristate.isTrue,
       );
-      final clip = tester.widget<ClipRRect>(
-        find.ancestor(
-          of: _mark(16),
-          matching: find.byWidgetPredicate(
-            (w) => w is ClipRRect && w.clipper != null,
-          ),
-        ),
-      );
-      expect(
-        clip.clipper!
-            .getClip(const Size(352, 56))
-            .outerRect
-            .shift(tester.getTopLeft(tabs.first)),
-        rectMoreOrLessEquals(partial),
-      );
+      verifyMark(moving: true);
+      await tester.tap(tabs.first);
+      await tester.longPress(tabs.first);
+      expect(taps, [0]);
+      expect(holds, 1);
+      expect(find.bySemanticsLabel('首页'), findsOneWidget);
       await tester.pumpWidget(host(0));
       expect(mark(), partial);
       progress.value = 0.2;
@@ -267,9 +434,10 @@ void main() {
       progress.value = 0;
       await tester.pumpWidget(host(3));
       final targets = tester.widgetList<InkWell>(tabs).toList();
-      for (final position in [0.5, 1.0, 1.5, 2.0, 2.75]) {
+      for (final position in [0.5, 1.0, 1.5, 2.0, 2.75, 0.25, 3.0]) {
         progress.value = position;
         await tester.pump();
+        verifyMark(moving: true);
         expect(mark(), initial.shift(Offset(position * 88, 0)));
         expect(tester.widgetList<InkWell>(tabs), targets);
         expect(find.byIcon(Icons.home), findsOneWidget);
@@ -298,22 +466,33 @@ void main() {
           Tristate.isTrue,
         );
       }
+      // The last moving frame has an outlined glyph under the selected
+      // foreground. It must not show through the translucent selection.
+      final movingPixels = await selectedPixels();
+      expect(movingPixels.toSet().length, greaterThan(2));
       progress.value = null;
       await tester.pump();
       expect(mark().center.dx, center(3));
+      expect(await selectedPixels(), orderedEquals(movingPixels));
+      verifyMark(moving: false);
       await tester.pumpWidget(host(0));
       expect(mark(), initial);
       progress.value = 0.5;
-      await tester.pumpWidget(host(1, disabled: true, rtl: true));
+      await tester.pumpWidget(host(1, disabled: true, rtl: true, width: 280));
       expect(mark().center.dx, center(1));
       expect(mark().width, 62);
-      progress.value = 1.5;
-      await tester.pumpWidget(host(2, rtl: true));
-      await tester.pump(const Duration(milliseconds: 90));
-      expect(mark().center.dx, inExclusiveRange(center(2), center(1)));
-      progress.value = null;
-      await tester.pump();
-      expect(mark().center.dx, center(2));
+      verifyMark(moving: false);
+      for (final width in [280.0, 336.0, 352.0, 360.0]) {
+        progress.value = 1.5;
+        await tester.pumpWidget(host(2, rtl: true, width: width));
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(mark().center.dx, (center(2) + center(1)) / 2);
+        verifyMark(moving: true);
+        progress.value = null;
+        await tester.pump();
+        expect(mark().center.dx, center(2));
+        verifyMark(moving: false);
+      }
     },
   );
 }

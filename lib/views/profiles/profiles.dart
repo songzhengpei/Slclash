@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'edit.dart';
 import 'media_check.dart';
 import 'preview.dart';
+import 'url_import_decoration.dart';
 
 class ProfilesView extends StatefulWidget {
   const ProfilesView({super.key});
@@ -581,7 +582,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
                 child: TextFormField(
                   textInputAction: TextInputAction.next,
                   controller: _labelController,
-                  decoration: surgeInputDecoration(
+                  decoration: urlImportDecoration(
                     context,
                     hintText: appLocalizations.optional,
                   ),
@@ -594,7 +595,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
                   textInputAction: TextInputAction.done,
                   keyboardType: TextInputType.url,
                   controller: _urlController,
-                  decoration: surgeInputDecoration(
+                  decoration: urlImportDecoration(
                     context,
                     hintText: appLocalizations.url,
                   ),
@@ -629,7 +630,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
                       textInputAction: TextInputAction.done,
                       keyboardType: TextInputType.number,
                       controller: _autoUpdateDurationController,
-                      decoration: surgeInputDecoration(
+                      decoration: urlImportDecoration(
                         context,
                         hintText: appLocalizations.autoUpdateInterval,
                       ),

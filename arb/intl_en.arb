@@ -13,6 +13,7 @@
   "resources": "Resources",
   "resourcesDesc": "Resource files",
   "trafficUsage": "Usage",
+  "includesDirectTraffic": "Includes direct",
   "networkSpeed": "Network speed",
   "outboundMode": "Outbound mode",
   "networkDetection": "IP check",

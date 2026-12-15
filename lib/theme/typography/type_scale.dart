@@ -315,6 +315,39 @@ abstract final class SlclashTypeScale {
     letterSpacing: _letterSpacing,
   );
 
+  // Variants inherit the remaining metrics from the active theme role.
+  static const navigationEmphasis = TextStyle(fontWeight: FontWeight.w700);
+  static const overviewDetectionLabel = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+  );
+  static const overviewAddress = TextStyle(
+    fontSize: 14,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const overviewTrafficNote = TextStyle(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w500,
+  );
+  static const overviewLatency = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const overviewTraffic = TextStyle(
+    fontSize: 15,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static final overviewRingTraffic = overviewTraffic.copyWith(fontSize: 13);
+  static const overviewTrafficUnit = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+  );
+  static final overviewRingUnit = overviewTrafficUnit.copyWith(fontSize: 10.5);
+  static final overviewLatencyUnit = overviewTrafficUnit.copyWith(fontSize: 11);
+
   // Material-only fallback slots. They are intentionally not exposed through
   // SurgeTypography, so product code cannot use them as semantic roles.
   static const materialDisplayLarge = TextStyle(

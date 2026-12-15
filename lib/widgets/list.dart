@@ -572,25 +572,37 @@ class _SurgeListItemRow extends StatelessWidget {
 }
 
 class SurgeSwitch extends StatelessWidget {
-  const SurgeSwitch({super.key, required this.value, this.onChanged});
+  const SurgeSwitch({
+    super.key,
+    required this.value,
+    this.onChanged,
+    this.glass = false,
+  });
 
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final enabled = onChanged != null;
-    final knobColor = !enabled
-        ? surge.textSecondary.withValues(alpha: 0.5)
-        : value
-        ? surge.semantic.state.onToggleActive
-        : surge.elevatedCard;
-    final trackColor = !enabled
-        ? surge.textSecondary.withValues(alpha: 0.1)
-        : value
-        ? surge.semantic.state.toggleActive
-        : surge.fill;
+    final glassOff = glass && enabled && !value;
+    final (knobColor, trackColor) = switch ((enabled, value, glass)) {
+      (false, _, _) => (
+        surge.textSecondary.withValues(alpha: 0.5),
+        surge.textSecondary.withValues(alpha: 0.1),
+      ),
+      (true, true, _) => (
+        surge.semantic.state.onToggleActive,
+        surge.semantic.state.toggleActive,
+      ),
+      (true, false, true) =>
+        Theme.of(context).brightness == Brightness.dark
+            ? const (Color(0xFFE1E1E1), Color(0xFF626262))
+            : const (Colors.white, Color(0xFF898989)),
+      (true, false, false) => (surge.elevatedCard, surge.fill),
+    };
     final knobAlign = value ? Alignment.centerRight : Alignment.centerLeft;
 
     return Semantics(
@@ -627,9 +639,11 @@ class SurgeSwitch extends StatelessWidget {
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: surge.shadow.withValues(alpha: 0.65),
-                    blurRadius: 5,
-                    offset: const Offset(0, 2),
+                    color: surge.shadow.withValues(
+                      alpha: glassOff ? 0.20 : 0.65,
+                    ),
+                    blurRadius: glassOff ? 3 : 5,
+                    offset: glassOff ? const Offset(0, 1) : const Offset(0, 2),
                   ),
                 ],
               ),

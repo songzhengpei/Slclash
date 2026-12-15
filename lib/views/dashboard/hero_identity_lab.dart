@@ -1,14 +1,17 @@
 import 'package:fl_clash/common/icons.dart';
+import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 const bool heroIdentityEnabled =
     kProfileMode && bool.fromEnvironment('SL_HERO_IDENTITY');
 
-enum HeroIdentity { original, route, orbit }
+enum HeroIdentity { original, route, orbit, fork }
 
 // Keep the selection across dashboard remounts, but only for this process.
-final _identity = ValueNotifier(HeroIdentity.orbit);
+final _identity = ValueNotifier(
+  heroIdentityEnabled ? HeroIdentity.fork : HeroIdentity.original,
+);
 
 class HeroIdentityLab extends StatelessWidget {
   const HeroIdentityLab({super.key, required this.builder});
@@ -18,14 +21,19 @@ class HeroIdentityLab extends StatelessWidget {
   Future<void> _choose(BuildContext context) async {
     final choice = await showDialog<HeroIdentity>(
       context: context,
-      builder: (_) => HeroIdentityDialog(selected: _identity.value),
+      builder: (_) => HeroIdentityDialog(
+        selected: _identity.value,
+        finish: dashboardFinishEnabled ? dashboardControlFinish : null,
+      ),
     );
     if (choice != null) _identity.value = choice;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!heroIdentityEnabled) return builder(context, HeroIdentity.original);
+    if (!heroIdentityEnabled && !dashboardFinishEnabled) {
+      return builder(context, HeroIdentity.original);
+    }
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _choose(context),
@@ -38,9 +46,10 @@ class HeroIdentityLab extends StatelessWidget {
 }
 
 class HeroIdentityDialog extends StatelessWidget {
-  const HeroIdentityDialog({super.key, required this.selected});
+  const HeroIdentityDialog({super.key, required this.selected, this.finish});
 
   final HeroIdentity selected;
+  final ValueNotifier<DashboardControlFinish>? finish;
 
   @override
   Widget build(BuildContext context) {
@@ -57,33 +66,69 @@ class HeroIdentityDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  '连接样式',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
+            _heading(theme, '连接样式'),
             for (final identity in HeroIdentity.values)
-              _option(context, identity),
+              _identityOption(context, identity),
+            if (finish case final notifier?) ...[
+              const Divider(indent: 14, endIndent: 14),
+              _heading(theme, '首页控件材质'),
+              for (final value in DashboardControlFinish.values)
+                _option(
+                  context,
+                  label: switch (value) {
+                    DashboardControlFinish.original => '01 原样',
+                    DashboardControlFinish.satin => '02 柔光',
+                    DashboardControlFinish.glass => '03 磨砂玻璃',
+                  },
+                  active: notifier.value == value,
+                  onTap: () {
+                    notifier.value = value;
+                    Navigator.pop(context);
+                  },
+                ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _option(BuildContext context, HeroIdentity identity) {
+  Widget _heading(ThemeData theme, String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+    child: Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    ),
+  );
+
+  Widget _identityOption(BuildContext context, HeroIdentity identity) {
     final (label, icon) = switch (identity) {
       HeroIdentity.original => ('原版', SurgeIcons.dashboardOutlined),
       HeroIdentity.route => ('折线路径', SurgeIcons.route),
       HeroIdentity.orbit => ('环形轨迹', SurgeIcons.selector),
+      HeroIdentity.fork => ('分流', SurgeIcons.outboundMode),
     };
-    final active = selected == identity;
+    return _option(
+      context,
+      label: label,
+      icon: icon,
+      active: selected == identity,
+      onTap: () => Navigator.pop(context, identity),
+    );
+  }
+
+  Widget _option(
+    BuildContext context, {
+    required String label,
+    IconData? icon,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
     final colors = Theme.of(context).colorScheme;
     final foreground = active ? colors.onPrimaryContainer : colors.onSurface;
     const corners = BorderRadius.all(Radius.circular(16));
@@ -97,13 +142,15 @@ class HeroIdentityDialog extends StatelessWidget {
         ),
         child: InkWell(
           borderRadius: corners,
-          onTap: () => Navigator.pop(context, identity),
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
             child: Row(
               children: [
-                Icon(icon, size: 20, color: foreground),
-                const SizedBox(width: 12),
+                if (icon != null) ...[
+                  Icon(icon, size: 20, color: foreground),
+                  const SizedBox(width: 12),
+                ],
                 Expanded(
                   child: Text(
                     label,

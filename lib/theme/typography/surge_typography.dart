@@ -163,6 +163,24 @@ class SurgeTypography extends ThemeExtension<SurgeTypography> {
   final TextStyle dashboardDetectionValue;
   final TextStyle techLabel;
 
+  TextStyle get selectedBeaconLabel =>
+      selectedNavigationLabel.merge(SlclashTypeScale.navigationEmphasis);
+  TextStyle get overviewDetectionLabel =>
+      supporting.merge(SlclashTypeScale.overviewDetectionLabel);
+  TextStyle get overviewDetectionStatus =>
+      compactMetric.merge(SlclashTypeScale.overviewDetectionLabel);
+  TextStyle get overviewAddress =>
+      dashboardIpValue.merge(SlclashTypeScale.overviewAddress);
+  TextStyle get overviewTrafficNote =>
+      controlLabel.merge(SlclashTypeScale.overviewTrafficNote);
+  TextStyle get overviewLatency =>
+      dashboardLatencyValue.merge(SlclashTypeScale.overviewLatency);
+  TextStyle overviewTraffic({required bool inRing}) => metric.merge(
+    inRing
+        ? SlclashTypeScale.overviewRingTraffic
+        : SlclashTypeScale.overviewTraffic,
+  );
+
   @override
   SurgeTypography copyWith({
     TextStyle? rootAppBarTitle,

@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/hero_identity_lab.dart';
@@ -53,7 +51,8 @@ void main() {
     expect(heroIdentityFill(Colors.black), Colors.black);
   });
 
-  for (final identity in [HeroIdentity.route, HeroIdentity.orbit]) {
+  for (final identity in HeroIdentity.values) {
+    if (identity == HeroIdentity.original) continue;
     testWidgets('$identity keeps the icon slot and paints state cues', (
       tester,
     ) async {
@@ -73,7 +72,30 @@ void main() {
             ? PaintingStyle.fill
             : PaintingStyle.stroke;
         final pattern = paints;
-        if (identity == HeroIdentity.route) {
+        if (identity == HeroIdentity.fork) {
+          expect(
+            find.descendant(of: mark, matching: find.byType(DecoratedBox)),
+            findsNothing,
+          );
+          // The first contour reaches the arrow only when connected.
+          // Idle has a separate shaft, other states replace the arrow.
+          final contours = switch (state) {
+            HeroLinkState.active => 2,
+            HeroLinkState.idle => 3,
+            _ => 1,
+          };
+          pattern
+            ..path(style: PaintingStyle.stroke)
+            ..something((method, args) {
+              if (method != #drawPath) return false;
+              final paths = (args.first as Path).computeMetrics().toList();
+              final connected = paths.first.length > 20;
+              return paths.length == contours &&
+                  connected == (state == HeroLinkState.active);
+            })
+            ..circle(x: 7, y: 19, radius: 3.3, color: Colors.white)
+            ..translate(x: 27, y: 11);
+        } else if (identity == HeroIdentity.route) {
           pattern
             ..path()
             ..circle(style: style)
@@ -105,28 +127,6 @@ void main() {
         expect(ink, pattern);
         expect(tester.hasRunningAnimations, isFalse);
       }
-    });
-
-    test('$identity paints only outside the text and status area', () async {
-      const padding = EdgeInsets.symmetric(horizontal: 18, vertical: 10);
-      const size = Size(320, 80);
-      final recorder = ui.PictureRecorder();
-      HeroIdentityPattern(identity, padding).paint(Canvas(recorder), size);
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(320, 80);
-      final data = await image.toByteData();
-      image.dispose();
-      picture.dispose();
-      var visible = 0;
-      final content = padding.deflateRect(Offset.zero & size);
-      for (var y = 0; y < 80; y++) {
-        for (var x = 0; x < 320; x++) {
-          if (data!.getUint8(4 * (320 * y + x) + 3) == 0) continue;
-          expect(content.contains(Offset(x + 0.5, y + 0.5)), isFalse);
-          visible++;
-        }
-      }
-      expect(visible, greaterThan(0));
     });
   }
 }

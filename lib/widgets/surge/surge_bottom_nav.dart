@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'surge_motion.dart';
 import 'surge_nav_lab.dart';
@@ -105,7 +106,11 @@ class SurgeBottomNav extends StatelessWidget {
       alpha: polished ? 0.14 : 0.10,
     );
 
-    final palette = shape.hasBase ? _BasePalette(surge, navSurface) : null;
+    final palette = switch (shape) {
+      NavShape.base => _BasePalette(surge, navSurface, dark: isDark),
+      NavShape.beacon => _BasePalette.beacon(surge, navSurface),
+      _ => null,
+    };
     Widget destinations({bool moving = false}) => Row(
       children: [
         for (var index = 0; index < items.length; index++)

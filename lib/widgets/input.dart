@@ -250,6 +250,11 @@ class SurgeToggleFieldRow extends StatelessWidget {
           : surge.separator.withValues(alpha: 0.82),
       width: 0.7,
     );
+    final glass = sheetGlassDecoration(
+      context,
+      radius: radius,
+      borderWidth: 0.7,
+    );
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -262,7 +267,7 @@ class SurgeToggleFieldRow extends StatelessWidget {
           curve: SurgeMotion.stateCurve,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           decoration:
-              sheetGlassDecoration(context, radius: radius, borderWidth: 0.7) ??
+              glass ??
               BoxDecoration(
                 color: fillColor,
                 borderRadius: radius,
@@ -296,7 +301,11 @@ class SurgeToggleFieldRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              SurgeSwitch(value: value, onChanged: onChanged),
+              SurgeSwitch(
+                value: value,
+                onChanged: onChanged,
+                glass: glass != null,
+              ),
             ],
           ),
         ),

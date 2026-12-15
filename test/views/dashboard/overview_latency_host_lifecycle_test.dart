@@ -55,36 +55,63 @@ void main() {
   setUp(OverviewLatencyHostLifecycle.reset);
 
   testWidgets(
-    'reflow breakpoint does not remount OverviewLatencyHost state',
+    'session changes reuse the host and cancel queued retests on dispose',
     (tester) async {
-      final wide = _layout(384);
-      final narrow = _layout(225);
-      expect(wide.requiresReflow, isFalse);
-      expect(narrow.requiresReflow, isTrue);
-
-      await tester.pumpWidget(_app(wide));
+      await tester.pumpWidget(_app(_layout(384)));
       await tester.pump();
-      expect(OverviewLatencyHostLifecycle.mounts, 1);
-      expect(OverviewLatencyHostLifecycle.disposes, 0);
-
-      await tester.pumpWidget(_app(narrow));
-      await tester.pump();
-      expect(
-        OverviewLatencyHostLifecycle.mounts,
-        1,
-        reason: 'false → true reflow must keep LatencyHost state',
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SurgeNetworkOverviewCard)),
+        listen: false,
       );
-      expect(OverviewLatencyHostLifecycle.disposes, 0);
-
-      await tester.pumpWidget(_app(wide));
-      await tester.pump();
-      expect(
-        OverviewLatencyHostLifecycle.mounts,
-        1,
-        reason: 'true → false reflow must keep LatencyHost state',
-      );
-      expect(OverviewLatencyHostLifecycle.disposes, 0);
+      for (final (runtime, paused) in <(int?, bool)>[
+        (100, false),
+        (null, true),
+        (200, false),
+        (null, false),
+      ]) {
+        container.read(runTimeProvider.notifier).value = runtime;
+        container.read(isSmartStoppedProvider.notifier).set(paused);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(OverviewLatencyHostLifecycle.mounts, 1);
+        expect(OverviewLatencyHostLifecycle.disposes, 0);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(OverviewLatencyHostLifecycle.disposes, 1);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('reflow breakpoint does not remount OverviewLatencyHost state', (
+    tester,
+  ) async {
+    final wide = _layout(384);
+    final narrow = _layout(225);
+    expect(wide.requiresReflow, isFalse);
+    expect(narrow.requiresReflow, isTrue);
+
+    await tester.pumpWidget(_app(wide));
+    await tester.pump();
+    expect(OverviewLatencyHostLifecycle.mounts, 1);
+    expect(OverviewLatencyHostLifecycle.disposes, 0);
+
+    await tester.pumpWidget(_app(narrow));
+    await tester.pump();
+    expect(
+      OverviewLatencyHostLifecycle.mounts,
+      1,
+      reason: 'false → true reflow must keep LatencyHost state',
+    );
+    expect(OverviewLatencyHostLifecycle.disposes, 0);
+
+    await tester.pumpWidget(_app(wide));
+    await tester.pump();
+    expect(
+      OverviewLatencyHostLifecycle.mounts,
+      1,
+      reason: 'true → false reflow must keep LatencyHost state',
+    );
+    expect(OverviewLatencyHostLifecycle.disposes, 0);
+    expect(tester.takeException(), isNull);
+  });
 }
