@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'sheet_glass_scope.dart';
+import 'surge/surge_glass.dart';
 import 'surge/surge_sheet_lab.dart';
 
 extension on SheetFinish {
@@ -29,12 +30,14 @@ class SheetSurface extends StatelessWidget {
     required this.color,
     required this.header,
     required this.body,
+    this.glass04 = SurgeGlass.enabled,
   });
 
   final SheetFinish finish;
   final Color color;
   final Widget header;
   final Widget body;
+  final bool glass04;
 
   @override
   Widget build(BuildContext context) {
@@ -76,9 +79,14 @@ class SheetSurface extends StatelessWidget {
       ],
     );
     if (finish.fullHeight) {
-      final tint = base.withValues(alpha: dark ? 0.69 : 0.76);
+      final lightGlass = glass04 && finish == SheetFinish.layered;
+      final tint = base.withValues(
+        alpha: lightGlass ? SurgeGlass.sheetTint(dark) : (dark ? 0.69 : 0.76),
+      );
       panel = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        filter: lightGlass
+            ? SurgeGlass.sheetFilter(dark)
+            : ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(

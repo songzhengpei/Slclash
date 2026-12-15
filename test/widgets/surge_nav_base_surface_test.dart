@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
@@ -70,9 +71,13 @@ Future<void> _checkClearMark(WidgetTester tester, Finder mark) async {
 
 void main() {
   for (final shape in [NavShape.base, NavShape.beacon]) {
-    for (final safe in [0.0, 4.0, 9.0, 24.0]) {
+    for (final (safe, glass04) in [
+      for (final inset in [0.0, 4.0, 9.0, 24.0]) (inset, SurgeGlass.enabled),
+      (0.0, true),
+      (24.0, true),
+    ]) {
       testWidgets(
-        '$shape covers the inset and masks both shoulders (safe $safe)',
+        '$shape covers the inset and masks both shoulders (safe $safe, 04=$glass04)',
         (tester) async {
           final notifier = ValueNotifier(shape);
           addTearDown(notifier.dispose);
@@ -126,8 +131,11 @@ void main() {
                           child: NavShapeScope(
                             notifier: notifier,
                             child: Builder(
-                              builder: (context) =>
-                                  nav.buildForFinish(context, NavFinish.glass),
+                              builder: (context) => nav.buildForFinish(
+                                context,
+                                NavFinish.glass,
+                                glass04: glass04,
+                              ),
                             ),
                           ),
                         ),
@@ -141,11 +149,15 @@ void main() {
           await tester.pumpAndSettle();
           final top = 600.0 - 56 - (safe < 9 ? 9 : safe);
           final filter = find.byType(BackdropFilter);
+          expect(filter, findsOneWidget);
           final base = shape == NavShape.base;
+          final lightGlass = glass04 && base;
           final sigma = base ? 12.0 : 9.0;
           expect(
             tester.widget<BackdropFilter>(filter).filter,
-            ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            lightGlass
+                ? same(SurgeGlass.filter)
+                : ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
           );
           final shoulder = find
               .ancestor(
@@ -209,10 +221,34 @@ void main() {
           final gradient = (tint.decoration as BoxDecoration).gradient!;
           expect(
             gradient.colors[1].a,
-            closeTo(base ? (dark ? 0.76 : 0.72) : 0.85, 0.001),
+            closeTo(
+              lightGlass
+                  ? (dark ? .36 : .32)
+                  : base
+                  ? (dark ? 0.76 : 0.72)
+                  : 0.85,
+              0.001,
+            ),
           );
+          expect(gradient.stops, [0, .55, 1]);
           expect(gradient.colors.first.a, greaterThan(gradient.colors[1].a));
           expect(gradient.colors.last.a, 1);
+          if (lightGlass) {
+            final surface = Color.alphaBlend(surge.navBar, surge.background);
+            final baseColor = Color.lerp(
+              surface,
+              surge.fill,
+              dark ? .28 : .35,
+            )!;
+            expect(
+              gradient.colors.first,
+              Color.alphaBlend(
+                Colors.white.withValues(alpha: dark ? .018 : .18),
+                baseColor.withValues(alpha: dark ? .52 : .44),
+              ),
+            );
+            expect(gradient.colors.last, Color.lerp(baseColor, surface, .35));
+          }
 
           final mask = find.byWidgetPredicate(
             (widget) => widget is IgnorePointer && widget.child is CustomPaint,
@@ -266,6 +302,14 @@ void main() {
                 width: 80,
                 height: 50,
               ),
+            );
+            final markDecoration =
+                tester.widget<DecoratedBox>(mark).decoration as BoxDecoration;
+            expect(markDecoration.color!.a, lightGlass ? .035 : .06);
+            expect(markDecoration.border!.top.width, .6);
+            expect(
+              markDecoration.border!.top.color,
+              Color(dark ? 0x22C5DCF1 : 0x22738BA4),
             );
             if (safe == 0 || safe == 24) {
               await _checkClearMark(tester, mark);

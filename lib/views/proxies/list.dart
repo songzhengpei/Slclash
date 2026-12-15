@@ -15,13 +15,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'card.dart';
 import 'common.dart';
 import 'empty.dart';
+import 'header_lab.dart';
+import 'header_material.dart';
 import 'list_layout.dart';
 import 'scrolling_label.dart';
 
 typedef GroupNameProxiesMap = Map<String, List<Proxy>>;
 
 class ProxiesListView extends StatefulWidget {
-  const ProxiesListView({super.key});
+  const ProxiesListView({super.key, this.labController});
+
+  final ValueNotifier<ScrollController?>? labController;
 
   @override
   State<ProxiesListView> createState() => _ProxiesListViewState();
@@ -29,6 +33,9 @@ class ProxiesListView extends StatefulWidget {
 
 class _ProxiesListViewState extends State<ProxiesListView> {
   final _controller = ScrollController();
+  final _labPosition = headerLabEnabled
+      ? ValueNotifier<HeaderPosition?>(null)
+      : null;
   final _labelPlaybackCoordinator = ProxyLabelPlaybackCoordinator();
   final _headerStateNotifier = ValueNotifier<ProxiesListHeaderSelectorState?>(
     null,
@@ -41,6 +48,8 @@ class _ProxiesListViewState extends State<ProxiesListView> {
     super.initState();
     _controller.addListener(_adjustHeader);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (headerLabEnabled) widget.labController?.value = _controller;
       _adjustHeader();
     });
   }
@@ -65,6 +74,16 @@ class _ProxiesListViewState extends State<ProxiesListView> {
   }
 
   void _adjustHeader() {
+    if (headerLabEnabled) {
+      _labPosition!.value = _controller.hasClients
+          ? pinnedHeaderPosition(
+              _headerOffset,
+              _controller.offset,
+              listHeaderHeight,
+            )
+          : null;
+      return;
+    }
     _headerStateNotifier.value = _getProxiesListHeaderSelectorState(
       !_controller.hasClients ? 0 : _controller.offset,
     );
@@ -73,6 +92,10 @@ class _ProxiesListViewState extends State<ProxiesListView> {
   @override
   void dispose() {
     _labelPlaybackCoordinator.dispose();
+    if (headerLabEnabled && widget.labController?.value == _controller) {
+      widget.labController?.value = null;
+    }
+    _labPosition?.dispose();
     _headerStateNotifier.dispose();
     _controller.removeListener(_adjustHeader);
     _controller.dispose();
@@ -179,6 +202,7 @@ class _ProxiesListViewState extends State<ProxiesListView> {
     required Set<String> currentUnfoldSet,
     required int playbackOrder,
     ProxyListRowPosition? rowPosition,
+    HeaderMaterial? material,
   }) {
     final groupName = group.name;
     final isExpand = currentUnfoldSet.contains(groupName);
@@ -188,6 +212,7 @@ class _ProxiesListViewState extends State<ProxiesListView> {
         labelPlaybackCoordinator: _labelPlaybackCoordinator,
         playbackOrder: playbackOrder,
         enterAnimated: false,
+        material: material,
         onScrollToSelected: _scrollToGroupSelected,
         key: Key(groupName),
         isExpand: isExpand,
@@ -202,6 +227,49 @@ class _ProxiesListViewState extends State<ProxiesListView> {
           _handleChange(currentUnfoldSet, groupName);
         },
       ),
+    );
+  }
+
+  Widget _labHeader(WidgetRef ref, List<Group> groups, Set<String> unfolded) {
+    final surge = SurgeTheme.of(context);
+    return ValueListenableBuilder(
+      valueListenable: _labPosition!,
+      builder: (_, position, _) {
+        if (position == null || position.index >= groups.length) {
+          return const SizedBox.shrink();
+        }
+        final group = groups[position.index];
+        if (!unfolded.contains(group.name)) return const SizedBox.shrink();
+        return Stack(
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: -position.push,
+              height: listHeaderHeight,
+              child: ValueListenableBuilder(
+                valueListenable: headerMaterialChoice,
+                builder: (_, material, _) => HeaderSurface(
+                  material: material,
+                  card: surge.card,
+                  background: surge.background,
+                  radius: BorderRadius.vertical(
+                    top: Radius.circular(surge.radii.card),
+                  ),
+                  reveal: position.reveal,
+                  child: _buildHeader(
+                    ref,
+                    group: group,
+                    currentUnfoldSet: unfolded,
+                    playbackOrder: position.index,
+                    material: material,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -432,6 +500,13 @@ class _ProxiesListViewState extends State<ProxiesListView> {
                 child: LayoutBuilder(
                   builder: (_, container) {
                     containerHeight = container.maxHeight;
+                    if (headerLabEnabled) {
+                      return _labHeader(
+                        ref,
+                        state.groups,
+                        state.currentUnfoldSet,
+                      );
+                    }
                     return ValueListenableBuilder(
                       valueListenable: _headerStateNotifier,
                       builder: (_, headerState, _) {
@@ -501,12 +576,14 @@ class ListHeader extends StatefulWidget {
   final bool showDivider;
 
   final bool enterAnimated;
+  final HeaderMaterial? material;
   final int playbackOrder;
   final ProxyLabelPlaybackCoordinator labelPlaybackCoordinator;
 
   const ListHeader({
     super.key,
     this.enterAnimated = true,
+    this.material,
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
     this.playbackOrder = 0,
@@ -635,6 +712,8 @@ class _ListHeaderState extends State<ListHeader> {
             )
           : BorderSide.none,
     );
+    final translucent =
+        widget.material != null && widget.material != HeaderMaterial.solid;
     final card = Material(
       key: widget.key,
       color: Colors.transparent,
@@ -642,12 +721,13 @@ class _ListHeaderState extends State<ListHeader> {
       borderRadius: radius,
       child: Ink(
         decoration: BoxDecoration(
-          color: surge.card,
+          color: translucent ? null : surge.card,
           borderRadius: radius,
           border: border,
           boxShadow:
-              widget.rowPosition == ProxyListRowPosition.first ||
-                  widget.rowPosition == ProxyListRowPosition.single
+              !translucent &&
+                  (widget.rowPosition == ProxyListRowPosition.first ||
+                      widget.rowPosition == ProxyListRowPosition.single)
               ? [
                   BoxShadow(
                     color: surge.shadow.withValues(alpha: 0.10),
@@ -797,7 +877,7 @@ class _ListHeaderState extends State<ListHeader> {
   }
 
   Widget _buildActions(BuildContext context) {
-    return SoftOsControlDock(
+    final dock = SoftOsControlDock(
       height: 34,
       children: [
         if (isExpand) ...[
@@ -829,6 +909,14 @@ class _ListHeaderState extends State<ListHeader> {
           },
         ),
       ],
+    );
+    final material = widget.material;
+    if (material == null) return dock;
+    return HeaderActionShield(
+      enabled: material.protectsActions,
+      height: SoftOsMetrics.of(context).value(34),
+      card: SurgeTheme.of(context).card,
+      child: dock,
     );
   }
 }

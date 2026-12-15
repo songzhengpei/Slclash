@@ -1996,51 +1996,46 @@ class OverviewLatencyPreview extends StatelessWidget {
               ),
       );
       if (horizontal) {
+        // The 100px brand assets have 8–9 transparent pixels on each side.
+        // Leave the inner gap by the flag, but omit the outer blank margin
+        // from the width used to center the visible group.
+        const iconScale = .9;
+        const outerMargin = (1 - .84 * iconScale) / 2;
         return Expanded(
           child: SurgePressable(
             compact: true,
             enabled: allowRetest,
             behavior: HitTestBehavior.opaque,
             onTap: onRetest,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                // Anchor the three icons and the start of each reading while
-                // reserving room for four digits. Center short groups on tablets.
-                final inset = math.min(
-                  box.maxWidth - layout.geometry(95),
-                  (box.maxWidth - layout.geometry(73)) / 2,
-                );
-                return Padding(
-                  padding: EdgeInsets.only(
-                    top: layout.legacy(7),
-                    left: math.max(0, inset),
-                  ),
-                  child: Row(
-                    children: [
-                      Transform.scale(
-                        scale: 0.9,
+            child: Padding(
+              padding: EdgeInsets.only(top: layout.legacy(7)),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Align(
+                      widthFactor: 1 - outerMargin,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Transform.scale(
+                        scale: iconScale,
                         child: _PlatformBrandIcon(
                           target: target,
                           layout: layout,
                         ),
                       ),
-                      _RouteFlagBadge(
-                        countryCode: result?.countryCode,
-                        layout: layout,
-                        preview: true,
-                      ),
-                      SizedBox(width: layout.geometry(2)),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: trailing,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                    ),
+                    _RouteFlagBadge(
+                      countryCode: result?.countryCode,
+                      layout: layout,
+                      preview: true,
+                    ),
+                    SizedBox(width: layout.geometry(2)),
+                    Flexible(
+                      child: FittedBox(fit: BoxFit.scaleDown, child: trailing),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         );

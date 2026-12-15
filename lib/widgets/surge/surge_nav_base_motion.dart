@@ -73,12 +73,13 @@ Widget _movingBase(
   required List<SurgeBottomNavItem> items,
   required _BasePalette palette,
   required bool dark,
+  required bool lens,
   required Widget resting,
   required Widget moving,
 }) {
   final rtl = Directionality.of(context) == TextDirection.rtl;
   final disabled = MediaQuery.disableAnimationsOf(context);
-  final mark = DecoratedBox(
+  final film = DecoratedBox(
     decoration: BoxDecoration(
       color: palette.fill,
       borderRadius: _baseMarkRadius,
@@ -88,6 +89,14 @@ Widget _movingBase(
       ),
     ),
   );
+  final mark = lens
+      ? SurgeSelectionLens(
+          radius: _baseMarkRadius.topLeft.x,
+          film: palette.fill,
+          dark: dark,
+          child: film,
+        )
+      : film;
   // The overlay is a sibling of the InkWells. Give it the same text
   // defaults as their Material, including when the bar sits above a route.
   final foreground = Material(

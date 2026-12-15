@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import 'dashboard_control_finish.dart';
 import 'dashboard_control_surface.dart';
+import 'dashboard_frosted_surface.dart';
+import 'surge_glass.dart';
 import 'surge_pressable.dart';
 import 'surge_theme_extension.dart';
 
@@ -28,6 +30,7 @@ class SurgeDualSelectBar extends StatelessWidget {
     required this.labelGap,
     this.itemVerticalInset = 0,
     this.dashboardStyle = false,
+    this.glass04 = SurgeGlass.enabled,
     this.finish,
     this.firstSemanticLabel,
     this.secondSemanticLabel,
@@ -48,6 +51,7 @@ class SurgeDualSelectBar extends StatelessWidget {
   final double labelGap;
   final double itemVerticalInset;
   final bool dashboardStyle;
+  final bool glass04;
   final DashboardControlFinish? finish;
 
   /// Dashboard field names. The selected values are announced separately.
@@ -197,11 +201,15 @@ class SurgeDualSelectBar extends StatelessWidget {
     }
     return SizedBox(
       height: height,
-      child: DashboardControlSurface(
-        base: base,
-        radius: corners,
-        child: fields,
-      ),
+      child: glass04 && style == DashboardControlFinish.glass
+          ? DashboardFrostedSurface(
+              base: surge.fill,
+              radius: corners,
+              track: false,
+              glass04: true,
+              child: fields,
+            )
+          : DashboardControlSurface(base: base, radius: corners, child: fields),
     );
   }
 }

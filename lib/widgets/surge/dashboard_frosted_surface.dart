@@ -2,6 +2,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'surge_glass.dart';
+import 'surge_theme_extension.dart';
+
 /// A quiet, translucent surface for controls over the dashboard card.
 class DashboardFrostedSurface extends StatelessWidget {
   const DashboardFrostedSurface({
@@ -10,17 +13,16 @@ class DashboardFrostedSurface extends StatelessWidget {
     required this.base,
     required this.track,
     required this.child,
+    this.glass04 = SurgeGlass.enabled,
   });
 
   final BorderRadius radius;
   final Color base;
   final bool track;
   final Widget child;
+  final bool glass04;
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
+  LinearGradient _legacyGradient(ColorScheme scheme, bool dark) {
     // A cool ambient reflection picks up just a little of the theme hue.
     // Keep the slider bed slightly quieter than the information row.
     final ambient = Color.lerp(scheme.primary, const Color(0xFF9FC7F2), .68)!;
@@ -29,6 +31,62 @@ class DashboardFrostedSurface extends StatelessWidget {
     Color tint(Color light, double amount) =>
         Color.lerp(mist, light, amount)!.withValues(alpha: opacity);
 
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0, .23, .61, .91, 1],
+      colors: [
+        tint(ambient, .025),
+        tint(Colors.white, dark ? .025 : .32),
+        tint(scheme.primary, .018),
+        tint(ambient, .035),
+        tint(Colors.white, dark ? .013 : .18),
+      ],
+    );
+  }
+
+  LinearGradient _neutralGradient(BuildContext context, bool dark) {
+    // Cancel the card's chroma after source-over blending, while retaining
+    // actual translucency and the card's gentle variation in luminance.
+    final card = SurgeTheme.of(context).card;
+    final neutral = SurgeGlass.neutral(card).r;
+    final alpha = SurgeGlass.controlTint(dark);
+    final ratio = (1 - alpha) / alpha;
+    final fill = Color.lerp(
+      SurgeGlass.neutral(base),
+      dark ? Colors.white : Colors.black,
+      .022,
+    )!;
+    Color stop(double light) {
+      final gray = Color.lerp(fill, Colors.white, light)!.r;
+      double adjust(double channel) =>
+          (gray + (neutral - channel) * ratio).clamp(0.0, 1.0);
+      return Color.from(
+        alpha: alpha,
+        red: adjust(card.r),
+        green: adjust(card.g),
+        blue: adjust(card.b),
+      );
+    }
+
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0, .23, .61, .91, 1],
+      colors: [
+        stop(0),
+        stop(dark ? .025 : .24),
+        stop(0),
+        stop(0),
+        stop(dark ? .013 : .14),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,
@@ -38,21 +96,12 @@ class DashboardFrostedSurface extends StatelessWidget {
             alpha: dark ? .072 : .062,
           ),
         ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          stops: const [0, .23, .61, .91, 1],
-          colors: [
-            tint(ambient, .025),
-            tint(Colors.white, dark ? .025 : .32),
-            tint(scheme.primary, .018),
-            tint(ambient, .035),
-            tint(Colors.white, dark ? .013 : .18),
-          ],
-        ),
+        gradient: glass04
+            ? _neutralGradient(context, dark)
+            : _legacyGradient(scheme, dark),
       ),
       child: CustomPaint(
-        painter: _FrostedFinish(radius, dark, track),
+        painter: _FrostedFinish(radius, dark, track && !glass04),
         child: child,
       ),
     );

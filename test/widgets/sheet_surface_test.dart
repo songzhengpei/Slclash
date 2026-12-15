@@ -1,14 +1,90 @@
+import 'dart:ui' as ui;
+
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/inherited.dart';
 import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('04 sheets spread silhouettes without changing the color matrix', () {
+    const red = .2126 * .12;
+    const green = .7152 * .12;
+    const blue = .0722 * .12;
+    for (final (filter, sigma) in [
+      (SurgeGlass.filter, 10.0),
+      (SurgeGlass.sheetFilter(false), 24.0),
+      (SurgeGlass.sheetFilter(true), 22.0),
+    ]) {
+      expect(
+        filter,
+        ui.ImageFilter.compose(
+          inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          outer: const ColorFilter.matrix([
+            1.12 - red, -green, -blue, 0, 0, //
+            -red, 1.12 - green, -blue, 0, 0, //
+            -red, -green, 1.12 - blue, 0, 0, //
+            0, 0, 0, 1, 0,
+          ]),
+        ),
+      );
+    }
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      '04 keeps one continuous sheet filter only on layered $brightness',
+      (tester) async {
+        final dark = brightness == Brightness.dark;
+        for (final (finish, enabled) in [
+          (SheetFinish.full, true),
+          (SheetFinish.layered, false),
+          (SheetFinish.layered, true),
+        ]) {
+          final preview = enabled && finish == SheetFinish.layered;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(brightness: brightness),
+              home: Center(
+                child: SheetSurface(
+                  finish: finish,
+                  glass04: enabled,
+                  color: dark ? Colors.black : Colors.white,
+                  header: const SizedBox(height: 54),
+                  body: const SizedBox(height: 300),
+                ),
+              ),
+            ),
+          );
+          final filter = tester.widget<BackdropFilter>(
+            find.byType(BackdropFilter),
+          );
+          expect(
+            filter.filter,
+            preview
+                ? same(SurgeGlass.sheetFilter(dark))
+                : ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          );
+          final decoration =
+              (filter.child! as DecoratedBox).decoration as BoxDecoration;
+          final colors = decoration.gradient!.colors;
+          expect(colors.first.a, greaterThan(colors.last.a));
+          expect(colors[1], colors.last);
+          expect(
+            colors.last.a,
+            preview ? (dark ? .52 : .54) : (dark ? .69 : .76),
+          );
+          expect(tester.getSize(find.byType(BackdropFilter)).height, 354);
+        }
+      },
+    );
+  }
+
   test('balanced and full-height finishes share the lighter barriers', () {
     for (final brightness in Brightness.values) {
       final dark = brightness == Brightness.dark;

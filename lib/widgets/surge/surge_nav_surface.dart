@@ -86,9 +86,14 @@ LinearGradient _baseGradient(
   bool samples,
   bool polished, {
   required bool baseGlass,
+  required bool lightGlass,
 }) {
   final tint = Color.lerp(color, surge.fill, dark ? 0.28 : 0.35)!;
-  final alpha = baseGlass ? (dark ? 0.76 : 0.72) : (samples ? 0.85 : 1.0);
+  final alpha = lightGlass
+      ? SurgeGlass.navigationTint(dark)
+      : baseGlass
+      ? (dark ? 0.76 : 0.72)
+      : (samples ? 0.85 : 1.0);
   final highlight = baseGlass
       ? (dark ? 0.018 : 0.18)
       : polished
@@ -100,7 +105,7 @@ LinearGradient _baseGradient(
     colors: [
       Color.alphaBlend(
         Colors.white.withValues(alpha: highlight),
-        tint.withValues(alpha: alpha),
+        tint.withValues(alpha: lightGlass ? SurgeGlass.tint(dark) : alpha),
       ),
       tint.withValues(alpha: alpha),
       Color.lerp(tint, color, 0.35)!,
@@ -169,6 +174,7 @@ class _NavShoulder extends CustomPainter {
 
 Widget _navSurface(
   BuildContext context, {
+  required bool glass04,
   required NavFinish finish,
   required NavShape shape,
   required int count,
@@ -193,6 +199,7 @@ Widget _navSurface(
   final integrated = shape == NavShape.integrated;
   final floating = shape == NavShape.floating;
   final baseGlass = shape == NavShape.base && finish == NavFinish.glass;
+  final lightGlass = glass04 && baseGlass;
   final surfaceHeight = shape.barHeight + (shape.flush ? bottom : 0);
   final samples =
       finish == NavFinish.gaussian ||
@@ -239,6 +246,7 @@ Widget _navSurface(
                 samples,
                 polished,
                 baseGlass: baseGlass,
+                lightGlass: lightGlass,
               )
             : integrated
             ? LinearGradient(
@@ -282,7 +290,9 @@ Widget _navSurface(
       content = finish == NavFinish.lens
           ? SurgeNavLens(sigma: sigma, child: content)
           : BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+              filter: lightGlass
+                  ? SurgeGlass.filter
+                  : ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
               child: content,
             );
     }

@@ -4,8 +4,12 @@ Color _contrastingInk(Color surface) =>
     surface.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 
 class _BasePalette {
-  _BasePalette(SurgeTheme surge, Color surface, {required bool dark})
-    : secondary = _against(surge.textSecondary, surface, 4.5) {
+  _BasePalette(
+    SurgeTheme surge,
+    Color surface, {
+    required bool dark,
+    required bool lightGlass,
+  }) : secondary = _against(surge.textSecondary, surface, 4.5) {
     final accent = Color.lerp(
       surge.textPrimary,
       surge.primary,
@@ -20,7 +24,7 @@ class _BasePalette {
       primary,
       cool * .4,
     )!;
-    fill = film.withValues(alpha: .06);
+    fill = film.withValues(alpha: lightGlass ? .035 : .06);
     final background = Color.alphaBlend(fill, surface);
     onFill = Color(_against(accent, background, 5.5).toARGB32());
     label = onFill;

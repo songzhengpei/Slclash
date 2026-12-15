@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'dashboard_control_finish.dart';
 import 'dashboard_control_surface.dart';
 import 'dashboard_frosted_surface.dart';
+import 'surge_glass.dart';
 import 'surge_motion.dart';
 import 'surge_pressable.dart';
+import 'surge_selection_lens.dart';
 import 'surge_theme_extension.dart';
 
 @immutable
@@ -90,6 +92,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
     this.indicatorDuration = SurgeMotion.container,
     this.textDuration = SurgeMotion.state,
     this.dashboardStyle = false,
+    this.glass04 = SurgeGlass.enabled,
     this.finish,
   });
 
@@ -109,6 +112,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
   final Duration indicatorDuration;
   final Duration textDuration;
   final bool dashboardStyle;
+  final bool glass04;
   final DashboardControlFinish? finish;
 
   @override
@@ -208,6 +212,26 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
     final inset = padding.resolve(direction);
     final start = direction == TextDirection.ltr ? inset.left : inset.right;
 
+    Widget glassThumb() {
+      final base = !glass04
+          ? surface
+          : dark
+          ? SurgeGlass.neutral(surface)
+          : Colors.white;
+      final thumb = DashboardControlSurface(
+        base: base,
+        radius: radius,
+        thumb: true,
+      );
+      if (!glass04) return thumb;
+      return SurgeSelectionLens(
+        radius: selectedRadius,
+        film: base.withValues(alpha: .76),
+        dark: dark,
+        child: thumb,
+      );
+    }
+
     // The thumb travels on a shorter track than the full-width hit slots.
     EdgeInsetsDirectional labelPadding(int slot) {
       final shift = start - (slot + .5) * inset.horizontal / items.length;
@@ -222,6 +246,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
         return SizedBox(
           height: height,
           child: DashboardFrostedSurface(
+            glass04: glass04,
             base: backgroundColor,
             radius: corners,
             track: true,
@@ -257,11 +282,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
                   widthFactor: 1 / items.length,
                   heightFactor: 1,
                   child: glass
-                      ? DashboardControlSurface(
-                          base: surface,
-                          radius: radius,
-                          thumb: true,
-                        )
+                      ? glassThumb()
                       : DecoratedBox(
                           decoration: BoxDecoration(
                             borderRadius: radius,

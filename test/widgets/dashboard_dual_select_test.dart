@@ -2,7 +2,9 @@ import 'dart:ui' show Tristate;
 
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
+import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ const _group = 'Final · 自动选择 · 长策略组名称';
 const _node = 'Edge 01 · Hong Kong · Premium';
 
 Widget _host({
+  bool glass04 = SurgeGlass.enabled,
   DashboardControlFinish? finish,
   StaticThemeSpec? theme,
   double width = 300,
@@ -35,6 +38,7 @@ Widget _host({
             width: width,
             child: SurgeDualSelectBar(
               dashboardStyle: true,
+              glass04: glass04,
               finish: finish,
               firstLabel: group,
               secondLabel: node,
@@ -214,12 +218,20 @@ void main() {
       'shared surface and contrast in ${theme.preset} ${theme.brightness}',
       (tester) async {
         BoxDecoration? satin;
-        for (final finish in [
-          DashboardControlFinish.satin,
-          DashboardControlFinish.glass,
+        for (final (finish, glass04) in [
+          (DashboardControlFinish.satin, false),
+          (DashboardControlFinish.glass, false),
+          (DashboardControlFinish.satin, true),
+          (DashboardControlFinish.glass, true),
         ]) {
           await tester.pumpWidget(
-            _host(finish: finish, theme: theme, onGroup: () {}, onNode: () {}),
+            _host(
+              finish: finish,
+              glass04: glass04,
+              theme: theme,
+              onGroup: () {},
+              onNode: () {},
+            ),
           );
           final surface = find.descendant(
             of: find.byType(SurgeDualSelectBar),
@@ -232,18 +244,34 @@ void main() {
           );
           final decoration =
               tester.widget<DecoratedBox>(surface).decoration as BoxDecoration;
-          if (finish == DashboardControlFinish.satin) {
-            satin = decoration;
+          satin ??= decoration;
+          if (glass04 && finish == DashboardControlFinish.glass) {
+            final plate = tester.widget<DashboardFrostedSurface>(
+              find.byType(DashboardFrostedSurface),
+            );
+            expect(plate.base, theme.colors.fill);
+            expect(plate.glass04, isTrue);
+            final tint = SurgeGlass.controlTint(
+              theme.brightness == Brightness.dark,
+            );
+            for (final stop in decoration.gradient!.colors) {
+              expect(stop.a, tint);
+              final color = Color.alphaBlend(stop, theme.colors.card);
+              expect(color.r, closeTo(color.g, 1 / 255));
+              expect(color.b, closeTo(color.g, 1 / 255));
+            }
+            expect(decoration.boxShadow, isNull);
+            expect(find.byType(BackdropFilter), findsNothing);
           } else {
             expect(decoration, satin);
+            expect(decoration.boxShadow, hasLength(1));
+            expect(
+              decoration.gradient!.colors.first.computeLuminance(),
+              greaterThan(decoration.gradient!.colors.last.computeLuminance()),
+            );
           }
           expect(decoration.border, isNotNull);
-          expect(decoration.boxShadow, hasLength(1));
           final colors = decoration.gradient!.colors;
-          expect(
-            colors.first.computeLuminance(),
-            greaterThan(colors.last.computeLuminance()),
-          );
           for (final color in colors) {
             expect(color.a, lessThan(1));
             final background = Color.alphaBlend(color, theme.colors.card);

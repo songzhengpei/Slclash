@@ -1,0 +1,12 @@
+{
+  "SL_DASHBOARD_SURFACE": "matte",
+  "SL_HERO_CONTRAST": "ink",
+  "SL_NAV_LAB": true,
+  "SL_SHEET_LAB": true,
+  "SL_HERO_IDENTITY": true,
+  "SL_NAV_SHAPE": true,
+  "SL_HERO_CONTROLS": true,
+  "SL_OVERVIEW_CHART": true,
+  "SLCLASH_M02": true,
+  "SLCLASH_GLASS_04": true
+}

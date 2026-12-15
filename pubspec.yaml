@@ -81,6 +81,7 @@ flutter:
   uses-material-design: true
   shaders:
     - shaders/surge_nav_lens.frag
+    - shaders/surge_selection_lens.frag
   assets:
     - assets/data/
     - assets/fonts/

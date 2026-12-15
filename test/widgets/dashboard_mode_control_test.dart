@@ -3,8 +3,11 @@ import 'dart:ui' show Tristate;
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
 import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:fl_clash/widgets/surge/surge_pressable.dart';
+import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
 import 'package:fl_clash/widgets/surge/surge_segmented_control.dart';
+import 'package:fl_clash/widgets/surge/surge_theme_extension.dart';
 import 'package:fl_clash/widgets/surge/surge_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +21,7 @@ Future<void> _pumpControl(
   SurgeColors? palette,
   TextDirection direction = TextDirection.ltr,
   bool reduceMotion = false,
+  bool glass04 = false,
   double width = 306,
   List<String> labels = _labels,
   ValueChanged<int>? onChanged,
@@ -28,6 +32,7 @@ Future<void> _pumpControl(
     MaterialApp(
       theme: ThemeData(
         colorScheme: scheme ?? StaticThemeSpec.grayBlackLight.colorScheme,
+        extensions: [SurgeTheme.fromColors(colors)],
       ),
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: reduceMotion),
@@ -40,6 +45,7 @@ Future<void> _pumpControl(
                 builder: (context, setState) =>
                     SurgeSlidingSegmentedControl<int>(
                       dashboardStyle: true,
+                      glass04: glass04,
                       finish: finish,
                       value: selected,
                       items: [
@@ -79,6 +85,49 @@ final _thumb = find
     .last;
 
 void main() {
+  testWidgets(
+    'only the glass thumb carries the lens across its original slots',
+    (tester) async {
+      final lens = find.byType(SurgeSelectionLens);
+      for (final finish in DashboardControlFinish.values) {
+        await _pumpControl(tester, finish: finish, glass04: false);
+        expect(lens, findsNothing);
+        if (finish != DashboardControlFinish.glass) {
+          await _pumpControl(tester, finish: finish, glass04: true);
+          expect(lens, findsNothing);
+        }
+      }
+      for (final rtl in [false, true]) {
+        final taps = <int>[];
+        await _pumpControl(
+          tester,
+          finish: DashboardControlFinish.glass,
+          glass04: true,
+          direction: rtl ? TextDirection.rtl : TextDirection.ltr,
+          onChanged: taps.add,
+        );
+        await tester.pumpAndSettle();
+        expect(lens, findsOneWidget);
+        expect(tester.getRect(lens), tester.getRect(_thumb));
+        expect(tester.widget<SurgeSelectionLens>(lens).film.a, .76);
+        expect(
+          find.descendant(of: lens, matching: find.byType(Text)),
+          findsNothing,
+        );
+        final start = tester.getRect(lens);
+        await tester.tap(find.text('Global'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 45));
+        final dx = tester.getRect(lens).left - start.left;
+        expect(rtl ? -dx : dx, inExclusiveRange(0, 200));
+        expect(tester.getRect(lens), tester.getRect(_thumb));
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(lens), tester.getCenter(find.text('Global')));
+        expect(taps, [2]);
+      }
+    },
+  );
+
   for (final finish in DashboardControlFinish.values) {
     group(finish.name, () {
       testWidgets('all three slots accept edge taps, including reselection', (
@@ -272,6 +321,108 @@ void main() {
   }
 
   for (final theme in StaticThemeSpec.values) {
+    testWidgets(
+      '04 composes neutral plates and thumb on ${theme.preset} ${theme.brightness}',
+      (tester) async {
+        final alpha = SurgeGlass.controlTint(
+          theme.brightness == Brightness.dark,
+        );
+        BoxDecoration? plate;
+        CustomPainter? light;
+        for (final track in [true, false]) {
+          BoxDecoration? original;
+          for (final enabled in [false, true]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: ThemeData(
+                  colorScheme: theme.colorScheme,
+                  extensions: [SurgeTheme.fromColors(theme.colors)],
+                ),
+                home: Center(
+                  child: DashboardFrostedSurface(
+                    base: theme.colors.fill,
+                    track: track,
+                    glass04: enabled,
+                    radius: BorderRadius.circular(17),
+                    child: const SizedBox(width: 311, height: 34),
+                  ),
+                ),
+              ),
+            );
+            final surface = find.byType(DashboardFrostedSurface);
+            final box = tester.widget<DecoratedBox>(
+              find.descendant(of: surface, matching: find.byType(DecoratedBox)),
+            );
+            final decoration = box.decoration as BoxDecoration;
+            expect(find.byType(BackdropFilter), findsNothing);
+            expect(tester.getSize(surface), const Size(311, 34));
+            original ??= decoration;
+            if (!enabled) continue;
+            expect(decoration.border, original.border);
+            expect(decoration.boxShadow, isNull);
+            plate ??= decoration;
+            expect(decoration, plate);
+            final painter = tester
+                .widget<CustomPaint>(
+                  find.descendant(
+                    of: surface,
+                    matching: find.byType(CustomPaint),
+                  ),
+                )
+                .painter!;
+            light ??= painter;
+            expect(painter.shouldRepaint(light), isFalse);
+            for (final stop in decoration.gradient!.colors) {
+              expect(stop.a, alpha);
+              final background = Color.alphaBlend(stop, theme.colors.card);
+              expect(background.r, closeTo(background.g, 1 / 255));
+              expect(background.b, closeTo(background.g, 1 / 255));
+              expect(
+                (background.g - theme.colors.card.g).abs(),
+                greaterThan(4 / 255),
+              );
+              final a = theme.colors.textSecondary.computeLuminance() + .05;
+              final b = background.computeLuminance() + .05;
+              expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+            }
+          }
+        }
+        await _pumpControl(
+          tester,
+          scheme: theme.colorScheme,
+          palette: theme.colors,
+          finish: DashboardControlFinish.glass,
+          glass04: true,
+        );
+        await tester.pumpAndSettle();
+        final thumb =
+            tester.widget<DecoratedBox>(_thumb).decoration as BoxDecoration;
+        expect(tester.getSize(_thumb), const Size(100, 28));
+        for (final stop in thumb.gradient!.colors) {
+          expect(stop.r, closeTo(stop.g, 1 / 255));
+          expect(stop.b, closeTo(stop.g, 1 / 255));
+        }
+        // Evaluate the middle of the thumb where the label sits, away
+        // from the dark contact edge and the highlight at the top.
+        final gradient = thumb.gradient!;
+        final center = Color.lerp(
+          gradient.colors[1],
+          gradient.colors.last,
+          (.5 - gradient.stops![1]) / (1 - gradient.stops![1]),
+        )!;
+        for (final track in plate!.gradient!.colors) {
+          final bed = Color.alphaBlend(track, theme.colors.card);
+          final selected = Color.alphaBlend(
+            center,
+            Color.alphaBlend(thumb.boxShadow!.single.color, bed),
+          );
+          expect(
+            selected.computeLuminance(),
+            greaterThan(bed.computeLuminance()),
+          );
+        }
+      },
+    );
     checkContrast(
       theme.preset.name,
       theme.colorScheme,

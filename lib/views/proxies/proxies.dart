@@ -11,6 +11,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'header_lab.dart';
 import 'setting.dart';
 
 final _profileHasExternalProvidersProvider = FutureProvider.autoDispose
@@ -27,6 +28,21 @@ class ProxiesView extends ConsumerStatefulWidget {
 }
 
 class _ProxiesViewState extends ConsumerState<ProxiesView> {
+  final _lab = headerLabEnabled ? HeaderLab() : null;
+
+  @override
+  void dispose() {
+    _lab?.dispose();
+    super.dispose();
+  }
+
+  Iterable<int> _counts() {
+    final state = ref.read(proxiesListStateProvider);
+    return state.groups.map(
+      (g) => state.currentUnfoldSet.contains(g.name) ? g.all.length : 0,
+    );
+  }
+
   bool _hasProviders() {
     final runtimeHasProviders = ref.watch(
       providersProvider.select((state) => state.isNotEmpty),
@@ -153,14 +169,49 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ProxyTrace.noteHotspotBuild('proxies_view');
     final surge = SurgeTheme.of(context);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
-    return CommonScaffold(
+    final actions = _buildActions(context);
+    final title = context.appLocalizations.proxies;
+    final lab = _lab;
+    if (lab != null) {
+      ref.listen(currentPageLabelProvider, (_, page) {
+        if (page != PageLabel.proxies) lab.cancel();
+      });
+    }
+    final page = CommonScaffold(
       isLoading: isLoading,
       resizeToAvoidBottomInset: false,
-      appBarActions: _buildActions(context),
-      title: context.appLocalizations.proxies,
+      appBarActions: actions,
+      appBar: lab == null
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              centerTitle: false,
+              title: Text(
+                title,
+                style: context.typography.rootAppBarTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                softWrap: false,
+              ),
+              actions: [
+                lab.target(
+                  counts: _counts,
+                  child: SlAppBarActionsRenderer(actions: actions),
+                ),
+              ],
+            ),
+      title: title,
       titleVariant: SlAppBarTitleVariant.root,
       backgroundColor: surge.background,
-      body: ColoredBox(color: surge.background, child: const ProxiesListView()),
+      body: ColoredBox(
+        color: surge.background,
+        child: lab == null
+            ? const ProxiesListView()
+            : ProxiesListView(labController: lab.controller),
+      ),
     );
+    return lab == null
+        ? page
+        : Listener(onPointerDown: (_) => lab.cancel(), child: page);
   }
 }

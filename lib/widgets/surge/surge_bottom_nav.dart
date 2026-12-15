@@ -6,11 +6,13 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import 'surge_glass.dart';
 import 'surge_motion.dart';
 import 'surge_nav_lab.dart';
 import 'surge_nav_lens.dart';
 import 'surge_nav_shape.dart';
 import 'surge_nav_shape_scope.dart';
+import 'surge_selection_lens.dart';
 import 'surge_theme_extension.dart';
 
 part 'surge_nav_base_items.dart';
@@ -83,10 +85,17 @@ class SurgeBottomNav extends StatelessWidget {
   }
 
   @visibleForTesting
-  Widget buildForFinish(BuildContext context, NavFinish finish) =>
-      _buildBar(context, finish);
+  Widget buildForFinish(
+    BuildContext context,
+    NavFinish finish, {
+    bool glass04 = SurgeGlass.enabled,
+  }) => _buildBar(context, finish, glass04: glass04);
 
-  Widget _buildBar(BuildContext context, NavFinish finish) {
+  Widget _buildBar(
+    BuildContext context,
+    NavFinish finish, {
+    bool glass04 = SurgeGlass.enabled,
+  }) {
     final surge = SurgeTheme.of(context);
     final shape = NavShapeScope.of(context);
     final navSurface = Color.alphaBlend(surge.navBar, surge.background);
@@ -107,7 +116,12 @@ class SurgeBottomNav extends StatelessWidget {
     );
 
     final palette = switch (shape) {
-      NavShape.base => _BasePalette(surge, navSurface, dark: isDark),
+      NavShape.base => _BasePalette(
+        surge,
+        navSurface,
+        dark: isDark,
+        lightGlass: glass04 && finish == NavFinish.glass,
+      ),
       NavShape.beacon => _BasePalette.beacon(surge, navSurface),
       _ => null,
     };
@@ -129,6 +143,7 @@ class SurgeBottomNav extends StatelessWidget {
 
     return _navSurface(
       context,
+      glass04: glass04,
       finish: finish,
       shape: shape,
       count: items.length,
@@ -148,6 +163,7 @@ class SurgeBottomNav extends StatelessWidget {
                   items: items,
                   palette: palette!,
                   dark: isDark,
+                  lens: glass04 && finish == NavFinish.glass,
                   resting: destinations(),
                   moving: destinations(moving: true),
                 )

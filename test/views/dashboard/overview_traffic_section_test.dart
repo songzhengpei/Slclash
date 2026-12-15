@@ -28,6 +28,8 @@ Widget _host({
   Traffic traffic = const Traffic(),
   bool timeout = false,
   bool pending = false,
+  bool unavailable = false,
+  bool refreshing = false,
   Locale locale = const Locale('zh', 'CN'),
   int latency = 1132,
   VoidCallback? onRetest,
@@ -83,12 +85,16 @@ Widget _host({
                       target: target,
                       latencyStatus: pending
                           ? _Status.refreshing
+                          : unavailable
+                          ? _Status.unavailable
                           : timeout
                           ? _Status.timeout
+                          : refreshing
+                          ? _Status.refreshing
                           : _Status.fresh,
-                      refreshing: pending,
+                      refreshing: pending || refreshing,
                       latencyMs: pending ? null : latency + target.id.index,
-                      countryCode: 'DE',
+                      countryCode: unavailable ? null : 'DE',
                     ),
                 },
                 onRetest: onRetest ?? () {},
@@ -267,70 +273,120 @@ void main() {
     }
   });
 
-  testWidgets('idle targets hold their anchors from dots through four digits', (
+  testWidgets(
+    'visible idle clusters stay centered through refresh and timeout',
+    (tester) async {
+      for (final (width, fontScale) in [
+        (360.0, 1.0),
+        (360.0, 1.15),
+        (384.0, 1.0),
+        (412.0, 1.0),
+        (640.0, 1.0),
+      ]) {
+        final scale = (width / 384).clamp(0.86, 1.07);
+        List<Offset>? fresh;
+        for (final (status, latency) in [
+          (_Status.unavailable, 0),
+          (_Status.refreshing, 0),
+          (_Status.timeout, 0),
+          (_Status.fresh, 1132),
+          (_Status.refreshing, 1132),
+          (_Status.fresh, 9),
+          (_Status.fresh, 123456),
+        ]) {
+          final unavailable = status == _Status.unavailable;
+          final pending = status == _Status.refreshing && latency == 0;
+          final refreshing = status == _Status.refreshing && !pending;
+          final timeout = status == _Status.timeout;
+          await tester.pumpWidget(
+            _host(
+              width: width,
+              scale: fontScale,
+              unavailable: unavailable,
+              pending: pending,
+              refreshing: refreshing,
+              timeout: timeout,
+              latency: latency,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(bars, findsNothing);
+          expect(tester.takeException(), isNull);
+          final anchors = <Offset>[];
+          for (var i = 0; i < 3; i++) {
+            final value = find.descendant(
+              of: buttons.at(i),
+              matching: pending || unavailable
+                  ? find.byWidgetPredicate(
+                      (w) =>
+                          w is Semantics &&
+                          w.properties.label == (pending ? '检测中' : '不可用'),
+                    )
+                  : timeout
+                  ? find.text('超时')
+                  : find.byWidgetPredicate(
+                      (w) =>
+                          w is Text && w.semanticsLabel == '${latency + i}ms',
+                    ),
+            );
+            final cell = tester.getRect(buttons.at(i));
+            final logo = find.byType(Image).at(i);
+            final route = unavailable
+                ? find.byIcon(SurgeIcons.network).at(i)
+                : find.text('🇩🇪').at(i);
+            // Measure the transformed PNG's opaque bounds and the fitted
+            // readout, not the enclosing Row or the tap partition.
+            final left = tester.getTopLeft(logo).dx;
+            final imageWidth = tester.getTopRight(logo).dx - left;
+            final start = left + imageWidth * (i == 0 ? .09 : .08);
+            final end = tester.getTopRight(value).dx;
+            final center = (start + end) / 2;
+            expect(center, closeTo(cell.center.dx, .15));
+            expect(
+              center,
+              closeTo(tester.getCenter(ring).dx + (i - 1) * cell.width, .15),
+            );
+            expect(start, greaterThanOrEqualTo(cell.left - .01));
+            expect(end, lessThanOrEqualTo(cell.right + .01));
+            expect(
+              tester.getCenter(route).dx,
+              inExclusiveRange(start, tester.getTopLeft(value).dx),
+            );
+            anchors.addAll([
+              tester.getCenter(logo),
+              tester.getCenter(route),
+              Offset(tester.getTopLeft(value).dx, 0),
+            ]);
+            expect(
+              tester.getRect(section).bottom -
+                  tester.getRect(buttons.at(i)).bottom,
+              closeTo(11 * scale, 0.01),
+            );
+            expect(
+              tester.getSize(buttons.at(i)).height,
+              closeTo(32 * scale, 0.01),
+            );
+          }
+          if (status == _Status.fresh) fresh = anchors;
+          if (refreshing) expect(anchors, fresh);
+        }
+      }
+    },
+  );
+
+  testWidgets('short idle content retains the entire retest partition', (
     tester,
   ) async {
-    for (final width in [360.0, 384.0, 412.0, 640.0]) {
-      final scale = (width / 384).clamp(0.86, 1.07);
-      List<Offset>? previous;
-      for (final (status, latency) in [
-        (_Status.refreshing, 0),
-        (_Status.timeout, 0),
-        (_Status.fresh, 1132),
-        (_Status.fresh, 9),
-      ]) {
-        final pending = status == _Status.refreshing;
-        final timeout = status == _Status.timeout;
-        await tester.pumpWidget(
-          _host(
-            width: width,
-            pending: pending,
-            timeout: timeout,
-            latency: latency,
-          ),
-        );
-        await tester.pumpAndSettle();
-        final anchors = <Offset>[];
-        for (var i = 0; i < 3; i++) {
-          final value = find.descendant(
-            of: buttons.at(i),
-            matching: pending
-                ? find.byWidgetPredicate(
-                    (w) => w is Semantics && w.properties.label == '检测中',
-                  )
-                : timeout
-                ? find.text('超时')
-                : find.byWidgetPredicate(
-                    (w) => w is Text && w.semanticsLabel == '${latency + i}ms',
-                  ),
-          );
-          anchors.addAll([
-            tester.getCenter(find.byType(Image).at(i)),
-            tester.getCenter(find.text('🇩🇪').at(i)),
-            Offset(tester.getTopLeft(value).dx, 0),
-          ]);
-          expect(
-            tester.getRect(section).bottom -
-                tester.getRect(buttons.at(i)).bottom,
-            closeTo(11 * scale, 0.01),
-          );
-          expect(
-            tester.getSize(buttons.at(i)).height,
-            closeTo(32 * scale, 0.01),
-          );
-          expect(
-            tester.getRect(value).right,
-            lessThanOrEqualTo(tester.getRect(buttons.at(i)).right + 0.01),
-          );
-        }
-        if (previous != null) {
-          for (var i = 0; i < anchors.length; i++) {
-            expect((anchors[i] - previous[i]).distance, lessThan(0.01));
-          }
-        }
-        previous = anchors;
-      }
+    var taps = 0;
+    await tester.pumpWidget(_host(unavailable: true, onRetest: () => taps++));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      final cell = tester.getRect(buttons.at(i));
+      await tester.tapAt(cell.topLeft + const Offset(1, 1));
+      await tester.tapAt(cell.bottomRight - const Offset(1, 1));
+      expect(taps, (i + 1) * 2);
     }
+    await tester.pumpAndSettle();
   });
 
   testWidgets(

@@ -8,6 +8,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
+import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
@@ -65,7 +66,7 @@ void main() {
           final progress = ValueNotifier<double?>(null);
           addTearDown(progress.dispose);
           final surface = Color.alphaBlend(surge.navBar, surge.background);
-          Widget host(int index) {
+          Widget host(int index, {bool glass04 = false}) {
             final nav = SurgeBottomNav(
               currentIndex: index,
               pageProgress: progress,
@@ -96,8 +97,11 @@ void main() {
                       child: GestureDetector(
                         onLongPress: () => holds++,
                         child: Builder(
-                          builder: (context) =>
-                              nav.buildForFinish(context, NavFinish.glass),
+                          builder: (context) => nav.buildForFinish(
+                            context,
+                            NavFinish.glass,
+                            glass04: glass04,
+                          ),
                         ),
                       ),
                     ),
@@ -165,9 +169,44 @@ void main() {
             );
           }
 
-          await tester.pumpWidget(host(0));
+          await tester.pumpWidget(host(0, glass04: true));
           await tester.pumpAndSettle();
           verifySelection(0);
+          final clearFill = markColor();
+          final lens = find.byType(SurgeSelectionLens);
+          if (beacon) {
+            expect(lens, findsNothing);
+          } else {
+            expect(lens, findsOneWidget);
+            final glass = tester.widget<SurgeSelectionLens>(lens);
+            expect(glass.radius, 22);
+            expect(glass.film, clearFill);
+            expect(
+              find.descendant(of: lens, matching: find.byType(Icon)),
+              findsNothing,
+            );
+            expect(
+              find.descendant(of: lens, matching: find.byType(Text)),
+              findsNothing,
+            );
+            final initial = tester.getRect(lens);
+            progress.value = .5;
+            await tester.pump();
+            expect(tester.getRect(lens), initial.shift(const Offset(44, 0)));
+            expect(tester.getRect(mark), tester.getRect(lens));
+            progress.value = null;
+            await tester.pump();
+          }
+          await tester.pumpWidget(host(0));
+          await tester.pumpAndSettle();
+          expect(lens, findsNothing);
+          verifySelection(0);
+          if (beacon) {
+            expect(markColor(), clearFill);
+          } else {
+            expect(markColor().a, .06);
+            expect(clearFill, markColor().withValues(alpha: .035));
+          }
           expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
           expect(
             tester.getSize(mark),
