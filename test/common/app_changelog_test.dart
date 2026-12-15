@@ -2,14 +2,21 @@ import 'package:fl_clash/common/app_changelog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('latest changelog matches the v2.2.6 release', () {
-    expect(appChangelogEntries.first.version, 'v2.2.6');
+  test('latest changelog matches the v2.2.7 release', () {
+    expect(appChangelogEntries.first.version, 'v2.2.7');
+    expect(appChangelogEntries.first.date, '2026-12-11');
     expect(appChangelogEntries.first.changes, [
+      '更新 Mihomo 内核至 v1.19.34。',
+      '改善 Wi-Fi 与移动数据切换后的恢复，隔离旧网络的代理连接和 DNS 查询。',
+      '修复建连取消与首包握手超时，修复 VPN 接管后端口残留及连接状态误报。',
+    ]);
+    expect(appChangelogEntries[1].version, 'v2.2.6');
+    expect(appChangelogEntries[1].changes, [
       '更新 Mihomo 内核至最新稳定版 v1.19.33。',
       '优化公共 Wi-Fi 认证完成及网络恢复后的连接清理，减少失效连接残留。',
       '统一节点与策略组面板样式，修复访问控制设置对齐问题。',
     ]);
-    expect(appChangelogEntries[1].version, 'v2.2.5');
+    expect(appChangelogEntries[2].version, 'v2.2.5');
     expect(
       appChangelogEntries.map((entry) => entry.version),
       isNot(contains('v2.1.6')),
