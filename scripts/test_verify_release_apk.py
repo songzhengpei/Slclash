@@ -40,6 +40,12 @@ class VerifyApkTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 check_cert(output, alias, pin)
 
+    def test_build_tools_v2_signer(self):
+        output = f"V2 Signer: certificate SHA-256 digest: {CERT}\n"
+        self.assertEqual(check_cert(output, CERT, CERT), CERT)
+        with self.assertRaises(SystemExit):
+            check_cert(output + OUTPUT, CERT, CERT)
+
     def test_signer_labels_and_unrelated_digests(self):
         sdk = "Signer (minSdkVersion=33, maxSdkVersion=2147483647)"
         other = (f"Signer #1 public key SHA-256 digest: {CERT}\n"

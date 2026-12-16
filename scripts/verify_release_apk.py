@@ -27,11 +27,11 @@ def digest(path):
 
 
 def check_cert(output, expected, pin):
-    # apksigner can label a signer by number or by its SDK range.
+    # apksigner labels signers by signature scheme, number or SDK range.
     # Count certificate records before validating the digest, so a malformed
     # second signer cannot silently disappear. Ignore public keys and stamps.
     signers = re.findall(
-        r"^[ \t]*Signer\b[^\r\n]*?\bcertificate(?:[ \t]+#\d+)?[ \t]+"
+        r"^[ \t]*(?:V[1234](?:\.1)?[ \t]+)?Signer\b[^\r\n]*?\bcertificate(?:[ \t]+#\d+)?[ \t]+"
         r"SHA-?256[ \t]+digest[ \t]*:[ \t]*([^\r\n]*)",
         output, re.MULTILINE | re.IGNORECASE,
     )
