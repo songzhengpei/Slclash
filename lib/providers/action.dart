@@ -27,6 +27,7 @@ import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
+import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/services/unified_backup_export/exporter.dart';
 import 'package:fl_clash/services/unified_backup_export/models.dart';
 import 'package:fl_clash/services/unified_backup_export/profile_materializer.dart';
@@ -3928,33 +3929,17 @@ class ProxiesAction extends _$ProxiesAction {
     required RuntimeProfileIdentity identity,
     required ExternalProvider provider,
     required List<int> bytes,
-  }) async {
-    if (!isRuntimeIdentityActive(identity)) return null;
-    final path = provider.path;
-    if (path == null) return 'Provider path is unavailable';
-
-    final fileWrite = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () => File(path).safeWriteAsBytes(bytes),
-    );
-    if (!fileWrite.current) return null;
-
-    final sideLoad = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () => coreController.sideLoadExternalProvider(
+  }) {
+    return importProviderText(
+      path: provider.path,
+      bytes: bytes,
+      isCurrent: () => isRuntimeIdentityActive(identity),
+      submit: (data) => coreController.sideLoadExternalProvider(
         providerName: provider.name,
-        data: utf8.decode(bytes),
+        data: data,
       ),
+      refresh: () => refreshExternalProviderProjection(identity, provider.name),
     );
-    if (!sideLoad.current) return null;
-    final message = sideLoad.value!;
-    if (message.isNotEmpty) return message;
-
-    await refreshExternalProviderProjection(identity, provider.name);
-    if (!isRuntimeIdentityActive(identity)) return null;
-    return '';
   }
 }
 

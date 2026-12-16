@@ -283,6 +283,29 @@ void main() {
       },
     );
 
+    test('side-load rejects invalid UTF-8 without replacing the file', () async {
+      final dir = await Directory.systemTemp.createTemp('provider-import-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/rules.yaml');
+      await file.writeAsString('old', flush: true);
+
+      final error = await _ActiveProxiesAction().sideLoadProvider(
+        identity: const RuntimeProfileIdentity(profileId: 1, epoch: 0),
+        provider: ExternalProvider(
+          name: 'rules',
+          type: 'Rule',
+          vehicleType: 'File',
+          count: 1,
+          updateAt: DateTime.utc(2026),
+          path: file.path,
+        ),
+        bytes: const [0xff, 0],
+      );
+
+      expect(error, isNotEmpty);
+      expect(await File(file.path).readAsString(), 'old');
+    });
+
     test(
       'side-load captured before picker cannot dispatch after switch',
       () async {
@@ -1266,6 +1289,11 @@ proxies:
       expect(profile?.url, edited.url);
     });
   });
+}
+
+class _ActiveProxiesAction extends ProxiesAction {
+  @override
+  bool isRuntimeIdentityActive(RuntimeProfileIdentity identity) => true;
 }
 
 class _TestProfiles extends Profiles {
