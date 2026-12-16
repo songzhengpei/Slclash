@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -7,6 +8,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
 
@@ -120,7 +122,7 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                       child: Container(
                         color: Colors.transparent,
                         padding: const EdgeInsets.all(8),
-                        child: const Icon(SurgeIcons.dragHandle),
+                        child: SlIcon(OverwriteGlass.active(context) ? SurgeIcons.reorderGrip : SurgeIcons.dragHandle),
                       ),
                     ),
                   ],
@@ -172,13 +174,19 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
     return SizedBox(
       height: height,
       child: AdaptiveSheetScaffold(
-        title: appLocalizations.editProxy,
-        sheetTransparentToolBar: true,
+        nestedGlassClose: OverwriteGlass.of(context)?.close,
+        materialPreview: OverwriteGlass.active(context),
+        title: OverwriteGlass.active(context)
+            ? (Localizations.localeOf(context).languageCode == 'zh'
+                  ? '编辑代理集'
+                  : 'Edit proxy providers')
+            : appLocalizations.editProxy,
+        sheetTransparentToolBar: !OverwriteGlass.active(context),
         appBarActions: const [],
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: context.sheetTopPadding + 8),
+              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -210,7 +218,7 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                                 cancelable: false,
                               );
                             },
-                            icon: Icon(
+                            icon: SlIcon(
                               size: 15,
                               SurgeIcons.info,
                               color: context.colorScheme.onSurfaceVariant,
@@ -288,7 +296,7 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
             else
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: NullStatus(label: appLocalizations.proxyProvidersEmpty),
+                child: NullStatus(emptyIcon: SurgeIcons.resources, label: appLocalizations.proxyProvidersEmpty),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
@@ -395,21 +403,26 @@ class _AddProxyProvidersViewState extends ConsumerState<_AddProxyProvidersView>
     return SizedBox(
       height: height,
       child: AdaptiveSheetScaffold(
-        sheetTransparentToolBar: true,
+        nestedGlassClose: OverwriteGlass.of(context)?.close,
+        materialPreview: OverwriteGlass.active(context),
+        sheetTransparentToolBar: !OverwriteGlass.active(context),
         title: appLocalizations.addProxyProviders,
         appBarActions: const [],
         body: providerNames.isEmpty
-            ? NullStatus(label: appLocalizations.noData)
+            ? NullStatus(emptyIcon: SurgeIcons.resources, label: appLocalizations.noData)
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(
-                    child: SizedBox(height: context.sheetTopPadding),
+                    child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
                   ),
                   if (providerNames.isNotEmpty) ...[
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       sliver: SliverToBoxAdapter(
                         child: InfoHeader(
+                          padding: OverwriteGlass.active(context)
+                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                              : null,
                           info: Info(label: appLocalizations.proxyProviders),
                         ),
                       ),

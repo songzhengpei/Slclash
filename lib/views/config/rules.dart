@@ -1,9 +1,12 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/config/advanced_renewal.dart';
+import 'package:fl_clash/views/tool_detail.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +52,8 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   Future<void> _handleDelete() async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? appLocalizations.delete : null,
       title: appLocalizations.tip,
       message: TextSpan(
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
@@ -88,7 +93,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
               tone: SlAppBarActionTone.destructive,
             ),
           SlAppBarIconAction(
-            icon: selectedRules.isNotEmpty ? SurgeIcons.selectAll : SurgeIcons.add,
+            icon: selectedRules.isNotEmpty
+                ? SurgeIcons.selectAll
+                : SurgeIcons.add,
             tooltip: selectedRules.isNotEmpty
                 ? appLocalizations.selectAll
                 : appLocalizations.add,
@@ -103,7 +110,12 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
         ],
         body: ColoredBox(
           color: SurgeTheme.of(context).background,
-          child: rules.isEmpty
+          child: useR46 && rules.isEmpty
+              ? AdvancedEmpty(
+                  symbol: ToolSymbol.strategy,
+                  label: appLocalizations.nullTip(appLocalizations.rule),
+                )
+              : rules.isEmpty
               ? NullStatus(
                   label: appLocalizations.nullTip(appLocalizations.rule),
                   illustration: const RuleEmptyIllustration(),
@@ -115,6 +127,18 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
                   ),
                   itemBuilder: (context, index) {
                     final rule = rules[index];
+                    if (useR46) {
+                      return AddedRuleRow(
+                        key: ValueKey(rule.id),
+                        index: index,
+                        count: rules.length,
+                        rule: rule,
+                        selected: selectedRules.contains(rule.id),
+                        editing: selectedRules.isNotEmpty,
+                        onSelect: () => _handleSelected(rule.id),
+                        onEdit: () => _handleAddOrUpdate(rule),
+                      );
+                    }
                     final position = ItemPosition.get(index, rules.length);
                     return ReorderableDelayedDragStartListener(
                       key: ObjectKey(rule),
@@ -136,11 +160,143 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
                       ),
                     );
                   },
-                  itemExtent: ruleItemHeight,
+                  proxyDecorator: useR46
+                      ? (child, _, _) => Material(
+                          type: MaterialType.transparency,
+                          child: child,
+                        )
+                      : null,
+                  itemExtent: useR46 ? null : ruleItemHeight,
                   itemCount: rules.length,
                   onReorder: ref.read(globalRulesProvider.notifier).order,
                 ),
         ),
+      ),
+    );
+  }
+}
+
+class AddedRuleRow extends StatelessWidget {
+  const AddedRuleRow({
+    super.key,
+    required this.rule,
+    required this.index,
+    required this.count,
+    required this.selected,
+    required this.editing,
+    required this.onSelect,
+    required this.onEdit,
+  });
+  final Rule rule;
+  final int index;
+  final int count;
+  final bool selected;
+  final bool editing;
+  final VoidCallback onSelect;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final strings = context.appLocalizations;
+    final target = rule.realTarget ?? '';
+    final invalid =
+        rule.ruleAction == RuleAction.SUB_RULE ||
+        !const {'DIRECT', 'REJECT', 'MATCH'}.contains(target.toUpperCase());
+    final content = rule.ruleAction == RuleAction.MATCH
+        ? strings.ruleActionMatchDesc
+        : rule.realContent ?? '';
+    final detail = [
+      rule.ruleAction.value,
+      if (rule.ruleAction.hasParams && rule.src) 'src',
+      if (rule.ruleAction.hasParams && rule.noResolve) 'no-resolve',
+    ].join('  ·  ');
+    final title = context.typography.rowTitle.copyWith(
+      color: surge.textPrimary,
+    );
+    return AdvancedListRow(
+      index: index,
+      count: count,
+      selected: selected,
+      child: Row(
+        children: [
+          Expanded(
+            child: SurgePressable(
+              scaleFeedback: false,
+              onTap: editing ? onSelect : onEdit,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OverflowBar(
+                      alignment: MainAxisAlignment.spaceBetween,
+                      spacing: 8,
+                      overflowSpacing: 3,
+                      children: [
+                        Text(content, style: title),
+                        Text(
+                          target,
+                          style: context.typography.itemLabel.copyWith(
+                            color: invalid ? surge.red : surge.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      detail,
+                      style: context.typography.techLabel.copyWith(
+                        color: surge.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (invalid)
+            IconButton(
+              tooltip: strings.tip,
+              onPressed: () => globalState.showMessage(
+                message: TextSpan(
+                  text: rule.targetErrorTip(
+                    strings.invalidSubRule(rule.subRule ?? ''),
+                    strings.invalidPolicy(target),
+                  ),
+                ),
+              ),
+              icon: SlIcon(SurgeIcons.info, size: 18, color: surge.red),
+            ),
+          Semantics(
+            checked: selected,
+            label: content,
+            child: IconButton(
+              onPressed: onSelect,
+              icon: SurgeSelectIndicator(
+                selected: selected,
+                size: 21,
+                iconSize: 14,
+              ),
+            ),
+          ),
+          ReorderableDragStartListener(
+            index: index,
+            child: Semantics(
+              label: strings.sort,
+              child: Container(
+                color: Colors.transparent,
+                width: 44,
+                height: 48,
+                child: SlIcon(
+                  SurgeIcons.reorderGrip,
+                  size: 21,
+                  color: surge.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

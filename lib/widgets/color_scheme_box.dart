@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -130,8 +131,9 @@ class ColorSchemeBox extends StatelessWidget {
                         shape: BoxShape.circle,
                         border: Border.all(color: surge.separator),
                       ),
-                      child: Icon(
+                      child: SlIcon(
                         SurgeIcons.colorize,
+                        duotone: false,
                         size: 15,
                         color: surge.textSecondary,
                       ),

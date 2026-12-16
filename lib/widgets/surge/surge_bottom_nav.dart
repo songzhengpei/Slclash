@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -308,7 +309,12 @@ class _SurgeBottomNavTile extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(iconData, color: color, size: SurgeIconSize.navigation),
+          SlIcon(
+            iconData,
+            color: color,
+            size: SurgeIconSize.navigation,
+            duotone: false,
+          ),
           SizedBox(height: compact ? 3 : 5),
           if (compact)
             SizedBox(

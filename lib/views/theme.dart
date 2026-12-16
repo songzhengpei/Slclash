@@ -3,6 +3,7 @@
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -10,9 +11,14 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+
+import 'tool_detail.dart';
+
+const _renewDialogs = kProfileMode && bool.fromEnvironment('SLCLASH_R52');
 
 class ThemeModeItem {
   final ThemeMode themeMode;
@@ -46,7 +52,8 @@ class FontFamilyItem {
 }
 
 class ThemeView extends StatelessWidget {
-  const ThemeView({super.key});
+  const ThemeView({super.key, this.renewal = useR44});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
@@ -54,25 +61,36 @@ class ThemeView extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
       title: appLocalizations.theme,
-      body: ColoredBox(
-        color: surge.background,
-        child: ListView(
-          padding: EdgeInsets.only(
-            top: 12,
-            bottom: 32 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: const [
-            SurgeSection(
-              showDividers: true,
+      backgroundColor: renewal ? surge.background : null,
+      body: renewal
+          ? const ToolDetailList(
               children: [
-                _ThemeModeItem(),
-                _DynamicColorItem(),
-                _TextScaleFactorItem(),
+                ToolDetailGroup(children: [_ThemeModeItem(renewal: true)]),
+                ToolDetailGroup(children: [_DynamicColorItem(renewal: true)]),
+                ToolDetailGroup(
+                  children: [_TextScaleFactorItem(renewal: true)],
+                ),
               ],
+            )
+          : ColoredBox(
+              color: surge.background,
+              child: ListView(
+                padding: EdgeInsets.only(
+                  top: 12,
+                  bottom: 32 + MediaQuery.paddingOf(context).bottom,
+                ),
+                children: const [
+                  SurgeSection(
+                    showDividers: true,
+                    children: [
+                      _ThemeModeItem(),
+                      _DynamicColorItem(),
+                      _TextScaleFactorItem(),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -129,7 +147,8 @@ class ItemCard extends StatelessWidget {
 }
 
 class _ThemeModeItem extends ConsumerWidget {
-  const _ThemeModeItem();
+  const _ThemeModeItem({this.renewal = false});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -166,6 +185,7 @@ class _ThemeModeItem extends ConsumerWidget {
           ),
           const SizedBox(height: 10),
           _SurgeThemeModeControl(
+            renewal: renewal,
             value: themeMode,
             items: themeModeItems,
             onChanged: (value) {
@@ -181,7 +201,9 @@ class _ThemeModeItem extends ConsumerWidget {
 }
 
 class _SurgeThemeModeControl extends StatelessWidget {
+  final bool renewal;
   const _SurgeThemeModeControl({
+    required this.renewal,
     required this.value,
     required this.items,
     required this.onChanged,
@@ -194,6 +216,7 @@ class _SurgeThemeModeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeSegmentedControl<ThemeMode>(
+      renewal: renewal,
       value: value,
       items: [
         for (final item in items)
@@ -209,7 +232,9 @@ class _SurgeThemeModeControl extends StatelessWidget {
 }
 
 class _SurgeSegmentedControl<T> extends StatelessWidget {
+  final bool renewal;
   const _SurgeSegmentedControl({
+    required this.renewal,
     required this.value,
     required this.items,
     required this.onChanged,
@@ -225,6 +250,13 @@ class _SurgeSegmentedControl<T> extends StatelessWidget {
     final selectedIndex = items
         .indexWhere((item) => item.value == value)
         .clamp(0, items.length - 1);
+    if (renewal) {
+      return _ThemeChoices<T>(
+        items: items,
+        selectedIndex: selectedIndex,
+        onChanged: onChanged,
+      );
+    }
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -300,7 +332,7 @@ class _SurgeSegmentedButton<T> extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
+              SlIcon(
                 item.iconData,
                 size: 17,
                 color: selected ? surge.primary : surge.textSecondary,
@@ -325,7 +357,8 @@ class _SurgeSegmentedButton<T> extends StatelessWidget {
 enum _StaticThemePreset { blueWhite, grayBlack }
 
 class _DynamicColorItem extends ConsumerWidget {
-  const _DynamicColorItem();
+  const _DynamicColorItem({this.renewal = false});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -338,51 +371,63 @@ class _DynamicColorItem extends ConsumerWidget {
         ? _StaticThemePreset.grayBlack
         : _StaticThemePreset.blueWhite;
     final schemeVariant = normalizeDynamicSchemeVariant(theme.schemeVariant);
+    final description = dynamicColor
+        ? context.appLocalizations.followMaterialYou(
+            _schemeVariantLabel(context, schemeVariant),
+          )
+        : isLegacyGray
+        ? context.appLocalizations.darkMonochromeStyle
+        : context.appLocalizations.blueWhiteMonochromeStyle;
+    final toggle = SwitchDelegate(
+      value: dynamicColor,
+      onChanged: (value) {
+        ref
+            .read(themeSettingProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                dynamicColor: value,
+                primaryColor: value && state.primaryColor == defaultPrimaryColor
+                    ? null
+                    : state.primaryColor,
+                schemeVariant: value
+                    ? normalizeDynamicSchemeVariant(state.schemeVariant)
+                    : state.schemeVariant,
+              ),
+            );
+      },
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ListItem.switchItem(
-          title: Text(
+        if (renewal)
+          ToolDetailRow(
+            ToolSymbol.color,
             context.appLocalizations.dynamicColor,
-            style: _themePageTitleStyle(context, surge),
-          ),
-          subtitle: Text(
-            dynamicColor
-                ? context.appLocalizations.followMaterialYou(
-                    _schemeVariantLabel(context, schemeVariant),
-                  )
-                : isLegacyGray
-                ? context.appLocalizations.darkMonochromeStyle
-                : context.appLocalizations.blueWhiteMonochromeStyle,
-            style: context.typography.supporting.copyWith(
-              color: surge.textSecondary,
+            subtitle: description,
+            toggle: toggle,
+          )
+        else
+          ListItem.switchItem(
+            title: Text(
+              context.appLocalizations.dynamicColor,
+              style: _themePageTitleStyle(context, surge),
             ),
+            subtitle: Text(
+              description,
+              style: context.typography.supporting.copyWith(
+                color: surge.textSecondary,
+              ),
+            ),
+            delegate: toggle,
           ),
-          delegate: SwitchDelegate(
-            value: dynamicColor,
-            onChanged: (value) {
-              ref
-                  .read(themeSettingProvider.notifier)
-                  .update(
-                    (state) => state.copyWith(
-                      dynamicColor: value,
-                      primaryColor:
-                          value && state.primaryColor == defaultPrimaryColor
-                          ? null
-                          : state.primaryColor,
-                      schemeVariant: value
-                          ? normalizeDynamicSchemeVariant(state.schemeVariant)
-                          : state.schemeVariant,
-                    ),
-                  );
-            },
-          ),
-        ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: renewal
+              ? const EdgeInsets.fromLTRB(16, 2, 16, 14)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: dynamicColor
               ? _SurgeSegmentedControl<DynamicSchemeVariant>(
+                  renewal: renewal,
                   value: schemeVariant,
                   items: [
                     _SegmentedItem(
@@ -413,6 +458,7 @@ class _DynamicColorItem extends ConsumerWidget {
                   },
                 )
               : _SurgeSegmentedControl<_StaticThemePreset>(
+                  renewal: renewal,
                   value: staticPreset,
                   items: [
                     _SegmentedItem(
@@ -477,7 +523,16 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
 
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
-      message: TextSpan(text: context.appLocalizations.resetTip),
+      danger: _renewDialogs,
+      title: _renewDialogs ? context.appLocalizations.colorSchemes : null,
+      confirmText: _renewDialogs ? context.appLocalizations.reset : null,
+      message: TextSpan(
+        text: _renewDialogs
+            ? (Localizations.localeOf(context).languageCode == 'zh'
+                  ? '恢复默认配色方案并移除自定义颜色？'
+                  : 'Restore the default color scheme and remove custom colors?')
+            : context.appLocalizations.resetTip,
+      ),
     );
     if (res != true) {
       return;
@@ -497,8 +552,15 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
       return;
     }
     final res = await globalState.showMessage(
+      danger: _renewDialogs,
+      title: _renewDialogs ? appLocalizations.colorSchemes : null,
+      confirmText: _renewDialogs ? appLocalizations.delete : null,
       message: TextSpan(
-        text: appLocalizations.deleteTip(appLocalizations.colorSchemes),
+        text: appLocalizations.deleteTip(
+          _renewDialogs
+              ? Color(_removablePrimaryColor!).hex
+              : appLocalizations.colorSchemes,
+        ),
       ),
     );
     if (res != true) {
@@ -635,7 +697,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
                 padding: const EdgeInsets.all(4),
                 visualDensity: VisualDensity.compact,
                 onPressed: _handleReset,
-                icon: const Icon(SurgeIcons.replay),
+                icon: const SlIcon(SurgeIcons.replay),
               ),
           ], space: 8),
           child: Container(
@@ -691,7 +753,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
                                   onPressed: _handleDel,
                                   padding: const EdgeInsets.all(12),
                                   iconSize: 30,
-                                  icon: Icon(
+                                  icon: SlIcon(
                                     color: context.colorScheme.primary,
                                     SurgeIcons.delete,
                                   ),
@@ -708,7 +770,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
                         child: IconButton.filledTonal(
                           onPressed: _handleAdd,
                           iconSize: 32,
-                          icon: Icon(
+                          icon: SlIcon(
                             color: context.colorScheme.primary,
                             SurgeIcons.add,
                           ),
@@ -726,7 +788,8 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
 }
 
 class _TextScaleFactorItem extends ConsumerWidget {
-  const _TextScaleFactorItem();
+  const _TextScaleFactorItem({this.renewal = false});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -736,6 +799,56 @@ class _TextScaleFactorItem extends ConsumerWidget {
       themeSettingProvider.select((state) => state.textScale),
     );
     final String process = '${(textScale.scale * 100).round()}%';
+    if (renewal) {
+      return Column(
+        children: [
+          ToolDetailRow(
+            ToolSymbol.text,
+            appLocalizations.textScale,
+            detail: process,
+            toggle: SwitchDelegate(
+              value: textScale.enable,
+              onChanged: (value) => ref
+                  .read(themeSettingProvider.notifier)
+                  .update((state) => state.copyWith.textScale(enable: value)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+            child: SizedBox(
+              height: 48,
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 4,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 9,
+                    elevation: 2,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 20,
+                  ),
+                  activeTrackColor: surge.primary,
+                  inactiveTrackColor: surge.separator,
+                ),
+                child: Slider(
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  min: minTextScale,
+                  max: maxTextScale,
+                  value: textScale.scale,
+                  onChanged: textScale.enable
+                      ? (value) => ref
+                            .read(themeSettingProvider.notifier)
+                            .update(
+                              (state) => state.copyWith.textScale(scale: value),
+                            )
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Column(
       children: [
         ListItem.switchItem(
@@ -832,20 +945,30 @@ class _PaletteDialogState extends State<_PaletteDialog> {
     final appLocalizations = context.appLocalizations;
     return CommonDialog(
       title: appLocalizations.palette,
-      actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.of(context).pop();
-          },
-          child: Text(appLocalizations.cancel),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.of(context).pop(_controller.value.toARGB32());
-          },
-          child: Text(appLocalizations.confirm),
-        ),
-      ],
+      actions: _renewDialogs
+          ? [
+              DialogActions(
+                cancel: appLocalizations.cancel,
+                onCancel: () => Navigator.pop(context),
+                confirm: appLocalizations.save,
+                onConfirm: () =>
+                    Navigator.pop(context, _controller.value.toARGB32()),
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+                child: Text(appLocalizations.cancel),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop(_controller.value.toARGB32());
+                },
+                child: Text(appLocalizations.confirm),
+              ),
+            ],
       child: Column(
         children: [
           const SizedBox(height: 8),
@@ -979,4 +1102,145 @@ class _SliderDefaultsM3 extends SliderThemeData {
 
   @override
   double? get trackGap => 6.0;
+}
+
+class _ThemeChoices<T> extends StatelessWidget {
+  const _ThemeChoices({
+    required this.items,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+  final List<_SegmentedItem<T>> items;
+  final int selectedIndex;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final radius = BorderRadius.circular(surge.radii.button);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: surge.fill, borderRadius: radius),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : SurgeMotion.container,
+              curve: SurgeMotion.stateCurve,
+              alignment: AlignmentDirectional(
+                -1 + 2 * selectedIndex / (items.length - 1),
+                0,
+              ),
+              child: FractionallySizedBox(
+                widthFactor: 1 / items.length,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: surge.elevatedCard,
+                    borderRadius: BorderRadius.circular(
+                      surge.radii.segmentedIndicator,
+                    ),
+                    border: Border.all(width: 0.5, color: surge.separator),
+                    boxShadow: [
+                      BoxShadow(
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                        color: surge.shadow,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, item) in items.indexed)
+                  Expanded(
+                    child: Semantics(
+                      selected: i == selectedIndex,
+                      inMutuallyExclusiveGroup: true,
+                      child: SurgePressable(
+                        scaleFeedback: false,
+                        borderRadius: radius,
+                        onTap: () => onChanged(item.value),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (item.value is _StaticThemePreset)
+                                Container(
+                                  width: 14,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: surge.separator,
+                                      width: 0.6,
+                                    ),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        item.value ==
+                                                _StaticThemePreset.blueWhite
+                                            ? const Color(0xff5089df)
+                                            : const Color(0xff353638),
+                                        const Color(0xfffafafa),
+                                      ],
+                                      stops: const [.49, .51],
+                                    ),
+                                  ),
+                                )
+                              else if (item.value is ThemeMode)
+                                SlIcon(
+                                  item.value == ThemeMode.system
+                                      ? SurgeIcons.contrast
+                                      : item.iconData,
+                                  size: 17,
+                                  color: i == selectedIndex
+                                      ? surge.textPrimary
+                                      : surge.textSecondary,
+                                ),
+                              Text(
+                                item.label,
+                                textAlign: TextAlign.center,
+                                style:
+                                    (i == selectedIndex
+                                            ? context
+                                                  .typography
+                                                  .selectedModeTabLabel
+                                            : context.typography.modeTabLabel)
+                                        .copyWith(
+                                          color: i == selectedIndex
+                                              ? surge.textPrimary
+                                              : surge.textSecondary,
+                                        ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -12,6 +12,7 @@ class ProxyDelayPill extends StatelessWidget {
     this.selectedSurface,
     this.compact = false,
     this.refined = proxyRefinementEnabled,
+    this.lineAreaHeight,
     required this.onTap,
   });
 
@@ -20,6 +21,8 @@ class ProxyDelayPill extends StatelessWidget {
   final Color? selectedSurface;
   final bool compact;
   final bool refined;
+  /// Center the readout in the first line while retaining the full tap target.
+  final double? lineAreaHeight;
   final VoidCallback onTap;
 
   @override
@@ -58,6 +61,14 @@ class ProxyDelayPill extends StatelessWidget {
       final muted = _readableInk(surge.textSecondary, row);
       final ink = neutral ? muted : _readableInk(accent, row);
       final unit = context.typography.navigationLabel.copyWith(color: muted);
+      Widget alignReadout(Widget child) {
+        if (lineAreaHeight == null) return child;
+        return SizedBox(
+          height: lineAreaHeight,
+          child: Center(widthFactor: 1, child: child),
+        );
+      }
+
       return Semantics(
         hint: l10n.testLatency,
         child: SurgePressable(
@@ -67,11 +78,13 @@ class ProxyDelayPill extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: metrics.value(40)),
             child: SizedBox(
-              height: metrics.value(30),
+              height: lineAreaHeight ?? metrics.value(30),
               child: Align(
-                alignment: Alignment.centerRight,
+                alignment: lineAreaHeight == null
+                    ? Alignment.centerRight
+                    : Alignment.topRight,
                 widthFactor: 1,
-                child: switch (state) {
+                child: alignReadout(switch (state) {
                   SurgeMetricState.loading => SizedBox.square(
                     dimension: 12,
                     child: CircularProgressIndicator(
@@ -99,7 +112,7 @@ class ProxyDelayPill extends StatelessWidget {
                       color: ink,
                     ),
                   ),
-                },
+                }),
               ),
             ),
           ),

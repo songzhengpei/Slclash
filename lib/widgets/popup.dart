@@ -1,8 +1,11 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:flutter/material.dart';
 
 import 'animated_cross_slide.dart';
+import 'dialog.dart';
+import 'surge/surge_glass.dart';
 import 'surge/surge_motion.dart';
 import 'surge/surge_theme_extension.dart';
 
@@ -162,6 +165,19 @@ class _CommonPopupBoxState extends State<CommonPopupBox> {
         bottomLeft.dx + _offset.dx,
         bottomLeft.dy + _offset.dy,
       );
+    } else if (_offset == Offset.zero &&
+        widget.popup is CommonPopupMenu &&
+        (widget.popup as CommonPopupMenu).renewal) {
+      // The popup route positions inside SafeArea and shifts by (48, -8).
+      // Keep the default toolbar menu 4 dp below the actual button.
+      final safe = MediaQuery.paddingOf(Navigator.of(context).overlay!.context);
+      final end = renderBox.localToGlobal(
+        renderBox.size.bottomRight(Offset.zero),
+      );
+      _targetOffsetValueNotifier.value = end.translate(
+        -safe.left - 48,
+        12 - safe.top,
+      );
     } else {
       _targetOffsetValueNotifier.value = renderBox
           .localToGlobal(
@@ -217,6 +233,7 @@ class OverflowAwareLayoutDelegate extends SingleChildLayoutDelegate {
 }
 
 class CommonPopupMenu extends StatelessWidget {
+  final bool renewal;
   final List<PopupMenuItemData> items;
   final double minWidth;
   final double minItemVerticalPadding;
@@ -226,11 +243,52 @@ class CommonPopupMenu extends StatelessWidget {
     required this.items,
     this.minWidth = 0,
     this.minItemVerticalPadding = 16,
+    this.renewal = useR50,
   });
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    if (renewal) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final radius = BorderRadius.circular(16);
+      final menu = Material(
+        color: surge.card.withValues(alpha: dark ? .72 : .67),
+        child: _ActionMenu(items: items, minWidth: minWidth),
+      );
+      return LayoutBuilder(
+        builder: (context, bounds) {
+          // Leave the margins that OverflowAwareLayoutDelegate reserves.
+          return Container(
+            constraints: BoxConstraints(
+              maxWidth: (bounds.maxWidth - 16).clamp(0.0, 340.0).toDouble(),
+              maxHeight: (bounds.maxHeight - 16)
+                  .clamp(0.0, double.infinity)
+                  .toDouble(),
+            ),
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? .2 : .09),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(
+                color: surge.textPrimary.withValues(alpha: dark ? .16 : .12),
+                width: surge.spacing.hairline,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: BackdropFilter(filter: SurgeGlass.filter, child: menu),
+          );
+        },
+      );
+    }
     final radius = surge.radii.menuRow;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -336,7 +394,12 @@ class _CommonPopupMenuItemsState extends State<_CommonPopupMenuItems> {
           mainAxisSize: MainAxisSize.max,
           children: [
             if (item.icon != null) ...[
-              Icon(item.icon, size: 18, color: foregroundColor),
+              SlIcon(
+                item.icon,
+                size: 18,
+                color: foregroundColor,
+                duotone: !disabled && !item.danger,
+              ),
               const SizedBox(width: 16),
             ],
             Flexible(
@@ -384,7 +447,7 @@ class _CommonPopupMenuItemsState extends State<_CommonPopupMenuItems> {
             spacing: 4,
             children: [
               IconButton(
-                icon: Icon(
+                icon: SlIcon(
                   SurgeIcons.back,
                   color: context.colorScheme.onSurfaceVariant.opacity80,
                 ),
@@ -429,6 +492,158 @@ class _CommonPopupMenuItemsState extends State<_CommonPopupMenuItems> {
           ? CrossSlideState.showSecond
           : CrossSlideState.showFirst,
       duration: const Duration(milliseconds: 250),
+    );
+  }
+}
+
+class _ActionMenu extends StatefulWidget {
+  const _ActionMenu({required this.items, required this.minWidth});
+  final List<PopupMenuItemData> items;
+  final double minWidth;
+  @override
+  State<_ActionMenu> createState() => _ActionMenuState();
+}
+
+class _ActionMenuState extends State<_ActionMenu> {
+  final _path = <PopupMenuItemData>[];
+
+  bool _danger(PopupMenuItemData item) =>
+      item.danger ||
+      item.icon == SurgeIcons.delete ||
+      item.icon == SurgeIcons.deleteAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final parent = _path.lastOrNull;
+    final entries = parent?.subItems ?? widget.items;
+    return SingleChildScrollView(
+      key: ObjectKey(entries),
+      primary: false,
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: IntrinsicWidth(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: widget.minWidth < 188 ? 188 : widget.minWidth,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (parent != null)
+                InkWell(
+                  onTap: () => setState(() {
+                    _path.removeLast();
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 12, 12),
+                    child: Row(
+                      children: [
+                        SlIcon(
+                          SurgeIcons.back,
+                          color: surge.textSecondary,
+                          size: 18,
+                          semanticLabel: MaterialLocalizations.of(
+                            context,
+                          ).backButtonTooltip,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Text(
+                            parent.label,
+                            style: context.typography.supporting.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final (i, item) in entries.indexed) ...[
+                if (i > 0 && _danger(item) != _danger(entries[i - 1]))
+                  Divider(
+                    height: 9,
+                    indent: 12,
+                    endIndent: 12,
+                    thickness: surge.spacing.hairline,
+                    color: surge.separator,
+                  ),
+                _row(context, item),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, PopupMenuItemData item) {
+    final surge = SurgeTheme.of(context);
+    final danger = _danger(item);
+    final enabled = item.subItems.isNotEmpty || item.onPressed != null;
+    final ink = danger ? surge.red : surge.textPrimary;
+    return Semantics(
+      enabled: enabled,
+      button: true,
+      child: InkWell(
+        onTap: !enabled
+            ? null
+            : () {
+                if (item.subItems.isNotEmpty) {
+                  setState(() => _path.add(item));
+                  return;
+                }
+                Navigator.of(context).pop();
+                item.onPressed!();
+              },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              if (item.icon != null) ...[
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: (danger ? surge.red : surge.textSecondary)
+                        .withValues(alpha: danger ? .075 : .055),
+                  ),
+                  child: Center(
+                    child: SlIcon(
+                      item.icon,
+                      size: 16,
+                      duotone: false,
+                      color: ink.withValues(
+                        alpha: enabled ? (danger ? .9 : .76) : .32,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  item.label,
+                  style: context.typography.controlLabel.copyWith(
+                    color: ink.withValues(alpha: enabled ? 1 : .38),
+                  ),
+                ),
+              ),
+              if (item.subItems.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                SlIcon(
+                  SurgeIcons.chevronRight,
+                  size: 17,
+                  color: surge.textSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

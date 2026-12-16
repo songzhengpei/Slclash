@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/material.dart';
 
@@ -151,7 +152,7 @@ class SurgeDualSelectBar extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 3),
-                  Icon(
+                  SlIcon(
                     SurgeIcons.expand,
                     size: iconSize,
                     color: enabled
@@ -257,7 +258,7 @@ class _SurgeDualSelectTarget extends StatelessWidget {
               ),
             ),
             SizedBox(width: labelGap),
-            Icon(SurgeIcons.expand, size: iconSize, color: surge.textSecondary),
+            SlIcon(SurgeIcons.expand, size: iconSize, color: surge.textSecondary),
           ],
         ),
       ),

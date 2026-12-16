@@ -1,5 +1,5 @@
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 
@@ -11,18 +11,21 @@ class ProxyToolbar extends StatelessWidget {
     required this.overflow,
     this.onSwitch,
     this.wrapMore,
-  }) : onProviders = null,
+  }) : showSliders = false,
+       onProviders = null,
        onSettings = null;
 
   const ProxyToolbar.sheets({
     super.key,
     required VoidCallback this.onSettings,
     this.onProviders,
+    this.showSliders = useR35,
     this.wrapMore,
   }) : columns = 1,
        overflow = null,
        onSwitch = null;
 
+  final bool showSliders;
   final int columns;
   final SlAppBarOverflowAction? overflow;
   final VoidCallback? onSwitch;
@@ -32,102 +35,36 @@ class ProxyToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final ink = surge.textPrimary.withValues(alpha: dark ? .86 : .76);
     final target = columns == 2 ? 1 : 2;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final label = zh
         ? (target == 1 ? '切换到单列' : '切换到双列')
         : '${context.appLocalizations.columns} · $target';
-    Widget button(String tooltip, Widget icon, VoidCallback onTap) => Tooltip(
-      message: tooltip,
-      excludeFromSemantics: true,
-      child: SurgePressable(
-        semanticLabel: tooltip,
-        onTap: onTap,
-        compact: true,
-        scaleFeedback: false,
-        borderRadius: BorderRadius.circular(18),
-        overlayInsets: const EdgeInsets.all(-6),
-        overlayOpacity: .065,
-        child: SizedBox.square(dimension: 48, child: Center(child: icon)),
-      ),
-    );
-    final moreIcon = Icon(SurgeIcons.moreVertical, size: 21, color: ink);
-    final more = onSettings != null
-        ? button(context.appLocalizations.settings, moreIcon, onSettings!)
-        : CommonPopupBox(
-            popup: overflow!.popup,
-            targetBuilder: (open) => button(overflow!.tooltip, moreIcon, () {
-              // CommonPopupRoute adds its SafeArea and shifts the anchor up 8.
-              // From the target top: 24 to centre + 19 radius + 4 clear space.
-              final overlay = Navigator.of(context).overlay!;
-              final safeTop = MediaQuery.paddingOf(overlay.context).top;
-              open(offset: Offset(0, 24 + 19 + 4 + 8 - safeTop));
-            }),
-          );
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(end: 10),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            left: 5,
-            right: 5,
-            height: 38,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(19),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    surge.textPrimary.withValues(alpha: dark ? .105 : .024),
-                    surge.textPrimary.withValues(alpha: dark ? .065 : .06),
-                  ],
-                ),
-                border: Border.all(
-                  color: surge.textPrimary.withValues(alpha: dark ? .14 : .085),
-                  width: surge.spacing.hairline,
-                ),
+    return SurgeManagementToolbar(
+      label: overflow?.tooltip ?? context.appLocalizations.settings,
+      onManage: onSettings,
+      menu: overflow?.popup,
+      showSliders: showSliders,
+      wrapAction: wrapMore,
+      leading: onProviders != null
+          ? (ink) => ManagementButton(
+              tooltip: context.appLocalizations.providers,
+              icon: CustomPaint(
+                size: const Size.square(20),
+                painter: _ProviderLayers(ink),
               ),
-            ),
-          ),
-          if (onSwitch != null || onProviders != null)
-            SizedBox(
-              width: surge.spacing.hairline,
-              height: 16,
-              child: ColoredBox(
-                color: surge.textPrimary.withValues(alpha: dark ? .22 : .16),
+              onTap: onProviders,
+            )
+          : onSwitch != null
+          ? (ink) => ManagementButton(
+              tooltip: label,
+              icon: CustomPaint(
+                size: const Size(18, 16),
+                painter: ProxyColumnGlyph(target, ink),
               ),
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (onProviders != null)
-                button(
-                  context.appLocalizations.providers,
-                  CustomPaint(
-                    size: const Size.square(20),
-                    painter: _ProviderLayers(ink),
-                  ),
-                  onProviders!,
-                )
-              else if (onSwitch != null)
-                button(
-                  label,
-                  CustomPaint(
-                    size: const Size(18, 16),
-                    painter: ProxyColumnGlyph(target, ink),
-                  ),
-                  onSwitch!,
-                ),
-              wrapMore?.call(more) ?? more,
-            ],
-          ),
-        ],
-      ),
+              onTap: onSwitch,
+            )
+          : null,
     );
   }
 }

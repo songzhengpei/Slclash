@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
 import 'package:flutter/foundation.dart';
@@ -148,7 +149,7 @@ class HeroIdentityDialog extends StatelessWidget {
             child: Row(
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: 20, color: foreground),
+                  SlIcon(icon, size: 20, color: foreground),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
@@ -160,7 +161,7 @@ class HeroIdentityDialog extends StatelessWidget {
                   ),
                 ),
                 if (active)
-                  Icon(SurgeIcons.confirm, size: 20, color: foreground),
+                  SlIcon(SurgeIcons.confirm, size: 20, color: foreground),
               ],
             ),
           ),

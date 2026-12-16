@@ -122,7 +122,7 @@ void main() {
               );
               final icons = find.descendant(
                 of: row,
-                matching: find.byType(Icon),
+                matching: find.bySubtype<Icon>(),
               );
               final up = _painted(tester, labels.first);
               final down = _painted(tester, labels.last);

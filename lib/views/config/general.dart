@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -5,9 +6,14 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
+
+import 'settings_groups.dart';
+
+const _renewDialogs = kProfileMode && bool.fromEnvironment('SLCLASH_R52');
 
 class LogLevelItem extends ConsumerWidget {
   const LogLevelItem({super.key});
@@ -18,8 +24,8 @@ class LogLevelItem extends ConsumerWidget {
     final logLevel = ref.watch(
       patchClashConfigProvider.select((state) => state.logLevel),
     );
-    return ListItem<LogLevel>.options(
-      leading: const Icon(SurgeIcons.info),
+    final tile = ListItem<LogLevel>.options(
+      leading: const SlIcon(SurgeIcons.info),
       title: Text(appLocalizations.logLevel),
       subtitle: Text(logLevel.name),
       delegate: OptionsDelegate<LogLevel>(
@@ -37,6 +43,7 @@ class LogLevelItem extends ConsumerWidget {
         value: logLevel,
       ),
     );
+    return settingsRow(context, SettingsGlyph.logs, tile);
   }
 }
 
@@ -49,8 +56,8 @@ class UaItem extends ConsumerWidget {
     final globalUa = ref.watch(
       patchClashConfigProvider.select((state) => state.globalUa),
     );
-    return ListItem<String?>.options(
-      leading: const Icon(SurgeIcons.computer),
+    final tile = ListItem<String?>.options(
+      leading: const SlIcon(SurgeIcons.computer),
       title: const Text('UA'),
       subtitle: Text(globalUa ?? appLocalizations.defaultText),
       delegate: OptionsDelegate<String?>(
@@ -65,6 +72,7 @@ class UaItem extends ConsumerWidget {
         textBuilder: (ua) => ua ?? appLocalizations.defaultText,
       ),
     );
+    return settingsRow(context, SettingsGlyph.ua, tile);
   }
 }
 
@@ -78,7 +86,7 @@ class KeepAliveIntervalItem extends ConsumerWidget {
       patchClashConfigProvider.select((state) => state.keepAliveInterval),
     );
     return ListItem.input(
-      leading: const Icon(SurgeIcons.timer),
+      leading: const SlIcon(SurgeIcons.timer),
       title: Text(appLocalizations.keepAliveIntervalDesc),
       subtitle: Text('$keepAliveInterval ${appLocalizations.seconds}'),
       delegate: InputDelegate(
@@ -119,8 +127,8 @@ class TestUrlItem extends ConsumerWidget {
     final testUrl = ref.watch(
       appSettingProvider.select((state) => state.testUrl),
     );
-    return ListItem.input(
-      leading: const Icon(SurgeIcons.timeline),
+    final tile = ListItem.input(
+      leading: const SlIcon(SurgeIcons.timeline),
       title: Text(appLocalizations.testUrl),
       subtitle: Text(testUrl),
       delegate: InputDelegate(
@@ -146,6 +154,7 @@ class TestUrlItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.testUrl, tile);
   }
 }
 
@@ -163,8 +172,8 @@ class PortItem extends ConsumerWidget {
     final mixedPort = ref.watch(
       patchClashConfigProvider.select((state) => state.mixedPort),
     );
-    return ListItem(
-      leading: const Icon(SurgeIcons.selector),
+    final tile = ListItem(
+      leading: const SlIcon(SurgeIcons.selector),
       title: Text(appLocalizations.port),
       subtitle: Text('$mixedPort'),
       onTap: () {
@@ -200,6 +209,7 @@ class PortItem extends ConsumerWidget {
       //   resetValue: "$defaultMixedPort",
       // ),
     );
+    return settingsRow(context, SettingsGlyph.port, tile);
   }
 }
 
@@ -212,8 +222,8 @@ class HostsItem extends ConsumerWidget {
     final hosts = ref.watch(
       patchClashConfigProvider.select((state) => state.hosts),
     );
-    return ListItem.open(
-      leading: const Icon(SurgeIcons.list),
+    final tile = ListItem.open(
+      leading: const SlIcon(SurgeIcons.list),
       title: const Text('Hosts'),
       subtitle: Text(appLocalizations.hostsDesc),
       delegate: OpenDelegate(
@@ -234,6 +244,7 @@ class HostsItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.hosts, tile);
   }
 }
 
@@ -245,10 +256,16 @@ class Ipv6Item extends ConsumerWidget {
     final ipv6 = ref.watch(
       patchClashConfigProvider.select((state) => state.ipv6),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.water),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.water),
       title: const Text('IPv6'),
-      subtitle: Text(settingsText(context, '允许内核使用 IPv6，使用 IPv6 节点时开启', 'Allow core IPv6; enable for IPv6 nodes')),
+      subtitle: Text(
+        settingsText(
+          context,
+          '允许内核使用 IPv6，使用 IPv6 节点时开启',
+          'Allow core IPv6; enable for IPv6 nodes',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: ipv6,
         onChanged: (bool value) async {
@@ -258,6 +275,7 @@ class Ipv6Item extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.ipv6, tile);
   }
 }
 
@@ -270,10 +288,16 @@ class AppendSystemDNSItem extends ConsumerWidget {
     final appendSystemDNS = ref.watch(
       networkSettingProvider.select((state) => state.appendSystemDns),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.dns),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.dns),
       title: Text(appLocalizations.appendSystemDns),
-      subtitle: Text(settingsText(context, '向最终 DNS 追加系统解析器', 'Append the system resolver to the final DNS configuration')),
+      subtitle: Text(
+        settingsText(
+          context,
+          '向最终 DNS 追加系统解析器',
+          'Append the system resolver to the final DNS configuration',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: appendSystemDNS,
         onChanged: (bool value) async {
@@ -283,6 +307,7 @@ class AppendSystemDNSItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.dns, tile);
   }
 }
 
@@ -295,8 +320,8 @@ class AllowLanItem extends ConsumerWidget {
     final allowLan = ref.watch(
       patchClashConfigProvider.select((state) => state.allowLan),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.localNetwork),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.localNetwork),
       title: Text(appLocalizations.allowLan),
       subtitle: Text(appLocalizations.allowLanDesc),
       delegate: SwitchDelegate(
@@ -308,6 +333,7 @@ class AllowLanItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.lan, tile);
   }
 }
 
@@ -321,8 +347,8 @@ class UnifiedDelayItem extends ConsumerWidget {
       patchClashConfigProvider.select((state) => state.unifiedDelay),
     );
 
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.compress),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.compress),
       title: Text(appLocalizations.unifiedDelay),
       subtitle: Text(appLocalizations.unifiedDelayDesc),
       delegate: SwitchDelegate(
@@ -334,6 +360,7 @@ class UnifiedDelayItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.delay, tile);
   }
 }
 
@@ -349,8 +376,8 @@ class FindProcessItem extends ConsumerWidget {
       ),
     );
 
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.polymer),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.polymer),
       title: Text(appLocalizations.findProcessMode),
       subtitle: Text(appLocalizations.findProcessModeDesc),
       delegate: SwitchDelegate(
@@ -368,6 +395,7 @@ class FindProcessItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.process, tile);
   }
 }
 
@@ -380,8 +408,8 @@ class TcpConcurrentItem extends ConsumerWidget {
     final tcpConcurrent = ref.watch(
       patchClashConfigProvider.select((state) => state.tcpConcurrent),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.doubleArrow),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.doubleArrow),
       title: Text(appLocalizations.tcpConcurrent),
       subtitle: Text(appLocalizations.tcpConcurrentDesc),
       delegate: SwitchDelegate(
@@ -393,6 +421,7 @@ class TcpConcurrentItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.tcp, tile);
   }
 }
 
@@ -407,8 +436,8 @@ class GeodataLoaderItem extends ConsumerWidget {
         (state) => state.geodataLoader == GeodataLoader.memconservative,
       ),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.memory),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.memory),
       title: Text(appLocalizations.geodataLoader),
       subtitle: Text(appLocalizations.geodataLoaderDesc),
       delegate: SwitchDelegate(
@@ -426,6 +455,7 @@ class GeodataLoaderItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.geo, tile);
   }
 }
 
@@ -440,8 +470,8 @@ class ExternalControllerItem extends ConsumerWidget {
         (state) => state.externalController == ExternalControllerStatus.open,
       ),
     );
-    return ListItem.switchItem(
-      leading: const Icon(SurgeIcons.api),
+    final tile = ListItem.switchItem(
+      leading: const SlIcon(SurgeIcons.api),
       title: Text(appLocalizations.externalController),
       subtitle: Text(appLocalizations.externalControllerDesc),
       delegate: SwitchDelegate(
@@ -459,6 +489,7 @@ class ExternalControllerItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.controller, tile);
   }
 }
 
@@ -519,7 +550,16 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
 
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
-      message: TextSpan(text: context.appLocalizations.resetTip),
+      danger: _renewDialogs,
+      title: _renewDialogs ? context.appLocalizations.port : null,
+      confirmText: _renewDialogs ? context.appLocalizations.reset : null,
+      message: TextSpan(
+        text: _renewDialogs
+            ? (Localizations.localeOf(context).languageCode == 'zh'
+                  ? '混合端口将恢复为 7890，其他端口将重置为 0。'
+                  : 'Reset the mixed port to 7890 and all other ports to 0?')
+            : context.appLocalizations.resetTip,
+      ),
     );
     if (res != true) {
       return;
@@ -578,6 +618,16 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       title: appLocalizations.port,
+      actions: _renewDialogs
+          ? [
+              DialogActions(
+                cancel: appLocalizations.cancel,
+                onCancel: () => Navigator.pop(context),
+                confirm: appLocalizations.save,
+                onConfirm: _handleUpdate,
+              ),
+            ]
+          : null,
       child: Form(
         autovalidateMode: AutovalidateMode.onUserInteraction,
         key: _formKey,
@@ -586,56 +636,59 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 18,
           children: [
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 28,
-                  child: IconButton.filledTonal(
-                    onPressed: _handleMore,
-                    style: IconButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size.square(28),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: IconTheme.merge(
-                      data: const IconThemeData(size: 17),
-                      child: CommonExpandIcon(expand: _isMore),
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                SizedBox(
-                  height: 28,
-                  child: OutlinedButton.icon(
-                    onPressed: _handleReset,
-                    icon: const Icon(SurgeIcons.replay, size: 15),
-                    label: Text(appLocalizations.reset),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(0, 28),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.compact,
-                      foregroundColor: surge.textPrimary,
-                      side: BorderSide(
-                        color: surge.separator.withValues(alpha: 0.9),
-                        width: surge.spacing.hairline,
+            if (!_renewDialogs)
+              Row(
+                children: [
+                  SizedBox.square(
+                    dimension: 28,
+                    child: IconButton.filledTonal(
+                      onPressed: _handleMore,
+                      style: IconButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size.square(28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
                       ),
-                      textStyle: context.typography.controlLabel,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(surge.radii.button),
+                      icon: IconTheme.merge(
+                        data: const IconThemeData(size: 17),
+                        child: CommonExpandIcon(expand: _isMore),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  const Spacer(),
+                  SizedBox(
+                    height: 28,
+                    child: OutlinedButton.icon(
+                      onPressed: _handleReset,
+                      icon: const SlIcon(SurgeIcons.replay, size: 15),
+                      label: Text(appLocalizations.reset),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: surge.textPrimary,
+                        side: BorderSide(
+                          color: surge.separator.withValues(alpha: 0.9),
+                          width: surge.spacing.hairline,
+                        ),
+                        textStyle: context.typography.controlLabel,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            surge.radii.button,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             AnimatedSize(
               duration: SurgeMotion.container,
               curve: SurgeMotion.stateCurve,
               alignment: Alignment.topCenter,
               child: Column(
-                spacing: 16,
+                spacing: _renewDialogs ? 6 : 16,
                 children: [
                   SurgeField(
                     label: appLocalizations.mixedPort,
@@ -681,6 +734,33 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                       },
                     ),
                   ),
+                  if (_renewDialogs)
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          TextButton.icon(
+                            onPressed: _handleMore,
+                            icon: SlIcon(
+                              _isMore
+                                  ? SurgeIcons.expandLess
+                                  : SurgeIcons.expandMore,
+                            ),
+                            label: Text(
+                              _isMore
+                                  ? appLocalizations.collapse
+                                  : appLocalizations.more,
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: _handleReset,
+                            icon: const SlIcon(SurgeIcons.replay),
+                            label: Text(appLocalizations.reset),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (_isMore) ...[
                     SurgeField(
                       label: appLocalizations.port,
@@ -875,14 +955,15 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                 ],
               ),
             ),
-            SurgeDialogActionRow(
-              cancelLabel: appLocalizations.cancel,
-              submitLabel: appLocalizations.submit,
-              onCancel: () {
-                Navigator.of(context).pop();
-              },
-              onSubmit: _handleUpdate,
-            ),
+            if (!_renewDialogs)
+              SurgeDialogActionRow(
+                cancelLabel: appLocalizations.cancel,
+                submitLabel: appLocalizations.submit,
+                onCancel: () {
+                  Navigator.of(context).pop();
+                },
+                onSubmit: _handleUpdate,
+              ),
           ],
         ),
       ),

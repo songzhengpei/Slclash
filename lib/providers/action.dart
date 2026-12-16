@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart';
 
@@ -633,7 +634,7 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                             color: surge.primary,
                             backgroundColor: surge.separator,
                           ),
-                          Icon(
+                          SlIcon(
                             SurgeIcons.download,
                             size: 18,
                             color: surge.primary,
@@ -714,7 +715,7 @@ class _UpdateAvailableDialog extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(SurgeIcons.newRelease, color: surge.primary, size: 22),
+                SlIcon(SurgeIcons.newRelease, color: surge.primary, size: 22),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -790,7 +791,7 @@ class _UpdateStatusDialog extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(icon, color: surge.primary, size: 22),
+                SlIcon(icon, color: surge.primary, size: 22),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(

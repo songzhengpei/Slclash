@@ -1,9 +1,11 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -68,89 +70,104 @@ class TrackerInfoItem extends ConsumerWidget {
           },
         );
       },
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 58),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (showProcessIcon && process.isNotEmpty)
-                        _TrackerProcessIcon(
-                          trackerInfo: trackerInfo,
-                          onTap: onClickKeyword == null
-                              ? null
-                              : () => onClickKeyword!(process),
-                        ),
-                      Expanded(
-                        child: Column(
+      child: useR45
+          ? ActivityTrackerRow(
+              info: trackerInfo,
+              processIcon: showProcessIcon && process.isNotEmpty
+                  ? _TrackerProcessIcon(
+                      trackerInfo: trackerInfo,
+                      onTap: onClickKeyword == null
+                          ? null
+                          : () => onClickKeyword!(process),
+                    )
+                  : null,
+              trailing: trailing,
+              onKeyword: onClickKeyword,
+              showDivider: showDivider,
+            )
+          : Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 58),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              trackerInfo.desc,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.typography.rowTitle.copyWith(
-                                color: surge.textPrimary,
+                            if (showProcessIcon && process.isNotEmpty)
+                              _TrackerProcessIcon(
+                                trackerInfo: trackerInfo,
+                                onTap: onClickKeyword == null
+                                    ? null
+                                    : () => onClickKeyword!(process),
+                              ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    trackerInfo.desc,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.typography.rowTitle.copyWith(
+                                      color: surge.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    _getSourceText(context, trackerInfo),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.typography.techLabel
+                                        .copyWith(color: surge.textSecondary),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 5),
-                            Text(
-                              _getSourceText(context, trackerInfo),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.typography.techLabel.copyWith(
-                                color: surge.textSecondary,
-                              ),
-                            ),
+                            if (trailing != null) ...[
+                              const SizedBox(width: 6),
+                              trailing!,
+                            ],
                           ],
                         ),
-                      ),
-                      if (trailing != null) ...[
-                        const SizedBox(width: 6),
-                        trailing!,
+                        if (trackerInfo.chains.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 28,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: EdgeInsets.zero,
+                              itemCount: trackerInfo.chains.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (_, index) {
+                                final chain = trackerInfo.chains[index];
+                                return _TrackerChainPill(
+                                  label: chain,
+                                  onTap: onClickKeyword == null
+                                      ? null
+                                      : () => onClickKeyword!(chain),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  if (trackerInfo.chains.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      height: 28,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.zero,
-                        itemCount: trackerInfo.chains.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 6),
-                        itemBuilder: (_, index) {
-                          final chain = trackerInfo.chains[index];
-                          return _TrackerChainPill(
-                            label: chain,
-                            onTap: onClickKeyword == null
-                                ? null
-                                : () => onClickKeyword!(chain),
-                          );
-                        },
-                      ),
                     ),
-                  ],
-                ],
-              ),
+                  ),
+                ),
+                if (showDivider)
+                  const Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 0,
+                    child: SoftOsListDivider(),
+                  ),
+              ],
             ),
-          ),
-          if (showDivider)
-            const Positioned(
-              left: 16,
-              right: 16,
-              bottom: 0,
-              child: SoftOsListDivider(),
-            ),
-        ],
-      ),
     );
   }
 }
@@ -351,7 +368,7 @@ class TrackerInfoDetailView extends StatelessWidget {
                   child: IconButton(
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
-                    icon: const Icon(
+                    icon: const SlIcon(
                       SurgeIcons.copy,
                       size: SurgeIconSize.compact,
                     ),
@@ -441,6 +458,163 @@ class TrackerInfoDetailView extends StatelessWidget {
           return items[index];
         },
       ),
+    );
+  }
+}
+
+class ActivityTrackerRow extends StatelessWidget {
+  const ActivityTrackerRow({
+    super.key,
+    required this.info,
+    this.processIcon,
+    this.trailing,
+    this.onKeyword,
+    this.showDivider = true,
+  });
+  final TrackerInfo info;
+  final Widget? processIcon;
+  final Widget? trailing;
+  final ValueChanged<String>? onKeyword;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final meta = info.metadata;
+    final target = meta.host.isNotEmpty ? meta.host : meta.destinationIP;
+    final title = context.typography.compactRowTitle.copyWith(
+      color: surge.textPrimary,
+    );
+    final secondary = context.typography.techLabel.copyWith(
+      color: surge.textSecondary,
+    );
+    final traffic = Traffic(up: info.upload, down: info.download);
+    final metric = trailing == null ? info.start.showTime.trim() : traffic.desc;
+    final network = meta.network.toUpperCase();
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(14, 9, trailing == null ? 14 : 6, 5),
+          child: Row(
+            children: [
+              ?processIcon,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  target,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: title,
+                                ),
+                              ),
+                              if (meta.destinationPort.isNotEmpty)
+                                Text(':${meta.destinationPort}', style: title),
+                            ],
+                          ),
+                        ),
+                        if (network.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            network,
+                            style: context.typography.badgeLabel.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final path = Wrap(
+                          spacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final chain in info.chains)
+                              SurgePressable(
+                                compact: true,
+                                onTap: onKeyword == null
+                                    ? null
+                                    : () => onKeyword!(chain),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  child: Text(
+                                    chain,
+                                    style: secondary.copyWith(
+                                      color: surge.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (info.rule.isNotEmpty)
+                              Text(info.rule, style: secondary),
+                            if (info.progressText.isNotEmpty)
+                              Text(info.progressText, style: secondary),
+                          ],
+                        );
+                        final value = Text(
+                          metric,
+                          style: secondary,
+                          textAlign: TextAlign.end,
+                        );
+                        if (constraints.maxWidth <
+                            MediaQuery.textScalerOf(context).scale(200)) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [path, value],
+                          );
+                        }
+                        return ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          child: Row(
+                            crossAxisAlignment: info.chains.isEmpty
+                                ? CrossAxisAlignment.center
+                                : CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: path),
+                              const SizedBox(width: 8),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: constraints.maxWidth * .48,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  child: value,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              if (trailing != null)
+                Tooltip(
+                  message: context.appLocalizations.blocked,
+                  child: trailing!,
+                ),
+            ],
+          ),
+        ),
+        if (showDivider)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14),
+            child: SoftOsListDivider(alpha: .42),
+          ),
+      ],
     );
   }
 }

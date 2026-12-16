@@ -1,5 +1,7 @@
+import 'tool_detail.dart';
 import 'dart:io';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/dav_client.dart';
@@ -16,13 +18,24 @@ import 'package:fl_clash/widgets/input.dart';
 import 'package:fl_clash/widgets/list.dart';
 import 'package:fl_clash/widgets/scaffold.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/text.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+
+const _renewDialogs = kProfileMode && bool.fromEnvironment('SLCLASH_R52');
 
 class BackupAndRestore extends ConsumerStatefulWidget {
-  const BackupAndRestore({super.key});
+  const BackupAndRestore({
+    super.key,
+    this.renewal = useR44,
+    this.connectionCheck,
+  });
+  final bool renewal;
+  final Future<bool> Function()? connectionCheck;
 
   @override
   ConsumerState<BackupAndRestore> createState() => _BackupAndRestoreState();
@@ -33,6 +46,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   final _isCompleter = ValueNotifier<bool?>(null);
   DAVProps? _lastProps;
   DAVClient? _client;
+  Future<bool>? _connection;
 
   Future<void> _updateDAVClient(DAVProps? props) async {
     _client = props == null ? null : DAVClient(props);
@@ -41,12 +55,16 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     _lastProps = props;
     if (rawProps == rawLastProps) {
       return;
-    } else {
-      _isCompleter.value == null;
-      final res = await _client?.ping() ?? false;
-      if (mounted) {
-        _isCompleter.value = res;
-      }
+    }
+    if (widget.renewal) {
+      _connection = props == null
+          ? null
+          : (widget.connectionCheck ?? _client!.ping)();
+      return;
+    }
+    final res = await _client?.ping() ?? false;
+    if (mounted) {
+      _isCompleter.value = res;
     }
   }
 
@@ -65,7 +83,25 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     required String title,
     required String message,
     String? confirmLabel,
+    String? fileName,
   }) async {
+    if (_renewDialogs) {
+      final strategy = ref.read(appSettingProvider).restoreStrategy;
+      final settings = Localizations.localeOf(context).languageCode == 'zh'
+          ? '如备份包含应用设置，也可能一并恢复。'
+          : 'App settings may also be restored if included.';
+      return await globalState.showMessage(
+            title: title,
+            danger: fileName == null || strategy == RestoreStrategy.override,
+            confirmText: confirmLabel,
+            message: TextSpan(
+              text: fileName == null
+                  ? message
+                  : '${p.basename(fileName)}\n\n${_strategyDetail(context, strategy)}\n$settings',
+            ),
+          ) ??
+          false;
+    }
     return await globalState.showCommonDialog<bool>(
           child: _SoftOsBackupDialog(
             title: title,
@@ -89,23 +125,31 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Future<void> _showBackupInfo({
     required String title,
     required String message,
-  }) => globalState.showCommonDialog<void>(
-    child: _SoftOsBackupDialog(
-      title: title,
-      message: message,
-      actions: [
-        _SoftOsDialogAction(
-          label: context.appLocalizations.cancel,
-          onPressed: () => Navigator.pop(context),
-        ),
-        _SoftOsDialogAction(
-          label: context.appLocalizations.confirm,
-          primary: true,
-          onPressed: () => Navigator.pop(context),
-        ),
-      ],
-    ),
-  );
+  }) => _renewDialogs
+      ? globalState
+            .showMessage(
+              title: title,
+              message: TextSpan(text: message),
+              cancelable: false,
+            )
+            .then<void>((_) {})
+      : globalState.showCommonDialog<void>(
+          child: _SoftOsBackupDialog(
+            title: title,
+            message: message,
+            actions: [
+              _SoftOsDialogAction(
+                label: context.appLocalizations.cancel,
+                onPressed: () => Navigator.pop(context),
+              ),
+              _SoftOsDialogAction(
+                label: context.appLocalizations.confirm,
+                primary: true,
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        );
 
   Future<void> _backupOnWebDAV() async {
     final appLocalizations = context.appLocalizations;
@@ -147,11 +191,12 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     }
 
     final selected = await globalState.showCommonDialog<String>(
-      child: _CenteredWebDAVFileList(files: files),
+      child: WebDAVFileDialog(files: files),
     );
     if (selected == null || !context.mounted) return;
 
     final confirmed = await _showBackupConfirmation(
+      fileName: selected,
       title: appLocalizations.restore,
       message: appLocalizations.restoreProfilesOnlyWarning,
       confirmLabel: appLocalizations.restore,
@@ -204,6 +249,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final path = file?.path;
     if (path == null) return;
     final confirmed = await _showBackupConfirmation(
+      fileName: path,
       title: appLocalizations.restore,
       message: appLocalizations.restoreProfilesOnlyWarning,
       confirmLabel: appLocalizations.restore,
@@ -245,7 +291,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       appSettingProvider.select((state) => state.restoreStrategy),
     );
     final res = await globalState.showCommonDialog(
-      child: _SoftOsRestoreStrategyDialog(value: restoreStrategy),
+      child: RestoreStrategyDialog(value: restoreStrategy),
     );
     if (res == null) {
       return;
@@ -269,6 +315,113 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         .handleClear();
   }
 
+  Widget _settings(DAVProps? dav) {
+    final l = context.appLocalizations;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final surge = SurgeTheme.of(context);
+    final strategy = ref.watch(
+      appSettingProvider.select((state) => state.restoreStrategy),
+    );
+    return ToolDetailList(
+      children: [
+        ToolDetailGroup(
+          title: zh ? '远程备份（WebDAV）' : 'Remote backup (WebDAV)',
+          children: [
+            // A new check must start without the previous account's snapshot.
+            FutureBuilder<bool>(
+              key: ObjectKey(_connection),
+              future: _connection,
+              builder: (_, snapshot) => _DavAccountRow(
+                user: dav?.user,
+                connected: snapshot.hasError ? false : snapshot.data,
+                onTap: () => _showAddWebDAV(dav),
+              ),
+            ),
+            if (dav != null) ...[
+              ListItem.input(
+                leading: const ToolSymbolIcon(ToolSymbol.file),
+                horizontalTitleGap: 12,
+                minTileHeight: 52,
+                title: Text(
+                  l.file,
+                  style: context.typography.toolTileTitle.copyWith(
+                    color: surge.textPrimary,
+                  ),
+                ),
+                trailing: SlIcon(
+                  SurgeIcons.chevronRight,
+                  size: 18,
+                  color: surge.textSecondary,
+                ),
+                subtitle: Text(
+                  _backupFileLabel(dav.fileName),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.typography.supporting.copyWith(
+                    color: surge.textSecondary,
+                  ),
+                ),
+                delegate: InputDelegate(
+                  title: l.file,
+                  value: dav.fileName,
+                  resetValue: defaultDavFileName,
+                  onChanged: (value) => _handleChange(value, ref),
+                ),
+              ),
+              ToolDetailRow(
+                ToolSymbol.upload,
+                l.backup,
+                subtitle: l.remoteBackupDesc,
+                onTap: _backupOnWebDAV,
+              ),
+              ToolDetailRow(
+                ToolSymbol.download,
+                l.restore,
+                subtitle: l.restoreFromWebDAVDesc,
+                onTap: _restoreOnWebDAV,
+              ),
+            ],
+          ],
+        ),
+        ToolDetailGroup(
+          title: zh ? '本地备份' : 'Local backup',
+          children: [
+            ToolDetailRow(
+              ToolSymbol.upload,
+              l.backup,
+              subtitle: l.localBackupDesc,
+              onTap: _backupOnLocal,
+            ),
+            ToolDetailRow(
+              ToolSymbol.download,
+              l.restore,
+              subtitle: l.restoreFromFileDesc,
+              onTap: _restoreOnLocal,
+            ),
+          ],
+        ),
+        ToolDetailGroup(
+          title: zh ? '恢复选项' : 'Restore options',
+          children: [
+            ToolDetailRow(
+              ToolSymbol.strategy,
+              l.restoreStrategy,
+              detail: Intl.message('restoreStrategy_${strategy.name}'),
+              onTap: _handleUpdateRestoreStrategy,
+            ),
+            ToolDetailRow(
+              ToolSymbol.reset,
+              l.factoryReset,
+              subtitle: l.factoryResetDesc,
+              onTap: _handleFactoryReset,
+              danger: true,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
@@ -279,164 +432,290 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       isLoading: isLoading,
       title: appLocalizations.backupAndRestore,
       appBarActions: const [],
-      body: ListView(
-        padding: EdgeInsets.only(
-          top: 12,
-          bottom: 32 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          SurgeSection(
-            title: appLocalizations.remote,
-            showDividers: true,
-            children: [
-              if (dav == null)
-                ListItem(
-                  leading: const Icon(SurgeIcons.accountBox),
-                  title: Text(appLocalizations.noInfo),
-                  subtitle: Text(appLocalizations.pleaseBindWebDAV),
-                  trailing: _BackupPillButton(
-                    label: appLocalizations.bind,
-                    onPressed: () {
-                      _showAddWebDAV(dav);
-                    },
-                  ),
-                )
-              else ...[
-                ListItem(
-                  leading: const Icon(SurgeIcons.accountBox),
-                  title: TooltipText(
-                    text: Text(
-                      dav.user,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Text(appLocalizations.connectivity),
-                        const SizedBox(width: 8),
-                        ValueListenableBuilder(
-                          valueListenable: _isCompleter,
-                          builder: (_, isCompleter, _) {
-                            return Center(
-                              child: FadeThroughBox(
-                                child: isCompleter == null
-                                    ? const SizedBox(
-                                        width: 12,
-                                        height: 12,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1,
-                                        ),
-                                      )
-                                    : Container(
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: !isCompleter
-                                              ? context.colorScheme.error
-                                              : Colors.green.harmonizeWith(
-                                                  context.colorScheme.primary,
-                                                ),
-                                        ),
-                                        width: 12,
-                                        height: 12,
-                                      ),
-                              ),
-                            );
+      backgroundColor: widget.renewal
+          ? SurgeTheme.of(context).background
+          : null,
+      body: widget.renewal
+          ? _settings(dav)
+          : ListView(
+              padding: EdgeInsets.only(
+                top: 12,
+                bottom: 32 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                SurgeSection(
+                  title: appLocalizations.remote,
+                  showDividers: true,
+                  children: [
+                    if (dav == null)
+                      ListItem(
+                        leading: const SlIcon(SurgeIcons.accountBox),
+                        title: Text(appLocalizations.noInfo),
+                        subtitle: Text(appLocalizations.pleaseBindWebDAV),
+                        trailing: _BackupPillButton(
+                          label: appLocalizations.bind,
+                          onPressed: () {
+                            _showAddWebDAV(dav);
                           },
+                        ),
+                      )
+                    else ...[
+                      ListItem(
+                        leading: const SlIcon(SurgeIcons.accountBox),
+                        title: TooltipText(
+                          text: Text(
+                            dav.user,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        subtitle: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(appLocalizations.connectivity),
+                              const SizedBox(width: 8),
+                              ValueListenableBuilder(
+                                valueListenable: _isCompleter,
+                                builder: (_, isCompleter, _) {
+                                  return Center(
+                                    child: FadeThroughBox(
+                                      child: isCompleter == null
+                                          ? const SizedBox(
+                                              width: 12,
+                                              height: 12,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 1,
+                                              ),
+                                            )
+                                          : Container(
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: !isCompleter
+                                                    ? context.colorScheme.error
+                                                    : Colors.green
+                                                          .harmonizeWith(
+                                                            context
+                                                                .colorScheme
+                                                                .primary,
+                                                          ),
+                                              ),
+                                              width: 12,
+                                              height: 12,
+                                            ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        trailing: _BackupPillButton(
+                          label: appLocalizations.edit,
+                          onPressed: () {
+                            _showAddWebDAV(dav);
+                          },
+                        ),
+                      ),
+                      ListItem.input(
+                        title: Text(appLocalizations.file),
+                        subtitle: Text(dav.fileName),
+                        delegate: InputDelegate(
+                          title: appLocalizations.file,
+                          value: dav.fileName,
+                          resetValue: defaultDavFileName,
+                          onChanged: (value) {
+                            _handleChange(value, ref);
+                          },
+                        ),
+                      ),
+                      ListItem(
+                        onTap: () {
+                          _backupOnWebDAV();
+                        },
+                        title: Text(appLocalizations.backup),
+                        subtitle: Text(appLocalizations.remoteBackupDesc),
+                      ),
+                      ListItem(
+                        onTap: () {
+                          _restoreOnWebDAV();
+                        },
+                        title: Text(appLocalizations.restore),
+                        subtitle: Text(appLocalizations.restoreFromWebDAVDesc),
+                      ),
+                    ],
+                  ],
+                ),
+                SurgeSection(
+                  title: appLocalizations.local,
+                  showDividers: true,
+                  children: [
+                    ListItem(
+                      onTap: () {
+                        _backupOnLocal();
+                      },
+                      title: Text(appLocalizations.backup),
+                      subtitle: Text(appLocalizations.localBackupDesc),
+                    ),
+                    ListItem(
+                      onTap: () {
+                        _restoreOnLocal();
+                      },
+                      title: Text(appLocalizations.restore),
+                      subtitle: Text(appLocalizations.restoreFromFileDesc),
+                    ),
+                  ],
+                ),
+                SurgeSection(
+                  title: appLocalizations.options,
+                  showDividers: true,
+                  children: [
+                    Consumer(
+                      builder: (_, ref, _) {
+                        final restoreStrategy = ref.watch(
+                          appSettingProvider.select(
+                            (state) => state.restoreStrategy,
+                          ),
+                        );
+                        return ListItem(
+                          onTap: () {
+                            _handleUpdateRestoreStrategy();
+                          },
+                          title: Text(appLocalizations.restoreStrategy),
+                          trailing: _BackupPillButton(
+                            label: Intl.message(
+                              'restoreStrategy_${restoreStrategy.name}',
+                            ),
+                            onPressed: _handleUpdateRestoreStrategy,
+                          ),
+                        );
+                      },
+                    ),
+                    ListItem(
+                      onTap: _handleFactoryReset,
+                      title: Text(appLocalizations.factoryReset),
+                      subtitle: Text(appLocalizations.factoryResetDesc),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+String _backupFileLabel(String value) {
+  final path = value.trim().replaceAll('\\', '/');
+  final uri = Uri.tryParse(path);
+  final name = p.posix.basename(
+    uri != null && uri.hasAuthority ? uri.path : path,
+  );
+  return name.isEmpty ? defaultDavFileName : name;
+}
+
+String _maskedAccount(String value) {
+  final name = value.trim().split('@').first;
+  if (name.isEmpty || name.contains(RegExp(r'[/\\:?&#]'))) return 'WebDAV';
+  final letters = name.characters;
+  if (letters.length == 1) return '•••';
+  final edge = letters.length >= 6 ? 2 : 1;
+  final suffix = letters.length > 2 ? letters.takeLast(edge).toString() : '';
+  return '${letters.take(edge)}•••$suffix';
+}
+
+class _DavAccountRow extends StatelessWidget {
+  const _DavAccountRow({
+    required this.user,
+    required this.connected,
+    required this.onTap,
+  });
+
+  final String? user;
+  final bool? connected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.appLocalizations;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final surge = SurgeTheme.of(context);
+    final bound = user != null;
+    final status = !bound
+        ? (zh ? '未绑定' : 'Not linked')
+        : switch (connected) {
+            true => zh ? '连接正常' : 'Connected',
+            false => zh ? '无法连接' : 'Connection failed',
+            null => zh ? '检查中' : 'Checking',
+          };
+    return MergeSemantics(
+      child: SurgePressable(
+        onTap: onTap,
+        scaleFeedback: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              const ToolSymbolIcon(ToolSymbol.cloud),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      bound ? _maskedAccount(user!) : 'WebDAV',
+                      style: context.typography.toolTileTitle.copyWith(
+                        color: surge.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        if (bound) ...[
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: switch (connected) {
+                                true => surge.green,
+                                false => surge.red,
+                                null => surge.textSecondary,
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            status,
+                            style: context.typography.supporting.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  trailing: _BackupPillButton(
-                    label: appLocalizations.edit,
-                    onPressed: () {
-                      _showAddWebDAV(dav);
-                    },
-                  ),
+                  ],
                 ),
-                ListItem.input(
-                  title: Text(appLocalizations.file),
-                  subtitle: Text(dav.fileName),
-                  delegate: InputDelegate(
-                    title: appLocalizations.file,
-                    value: dav.fileName,
-                    resetValue: defaultDavFileName,
-                    onChanged: (value) {
-                      _handleChange(value, ref);
-                    },
-                  ),
-                ),
-                ListItem(
-                  onTap: () {
-                    _backupOnWebDAV();
-                  },
-                  title: Text(appLocalizations.backup),
-                  subtitle: Text(appLocalizations.remoteBackupDesc),
-                ),
-                ListItem(
-                  onTap: () {
-                    _restoreOnWebDAV();
-                  },
-                  title: Text(appLocalizations.restore),
-                  subtitle: Text(appLocalizations.restoreFromWebDAVDesc),
-                ),
-              ],
-            ],
-          ),
-          SurgeSection(
-            title: appLocalizations.local,
-            showDividers: true,
-            children: [
-              ListItem(
-                onTap: () {
-                  _backupOnLocal();
-                },
-                title: Text(appLocalizations.backup),
-                subtitle: Text(appLocalizations.localBackupDesc),
               ),
-              ListItem(
-                onTap: () {
-                  _restoreOnLocal();
-                },
-                title: Text(appLocalizations.restore),
-                subtitle: Text(appLocalizations.restoreFromFileDesc),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 7,
+                ),
+                decoration: managementSurfaceDecoration(context),
+                child: Text(
+                  bound ? l.edit : l.bind,
+                  style: context.typography.itemLabel.copyWith(
+                    color: surge.textPrimary,
+                  ),
+                ),
               ),
             ],
           ),
-          SurgeSection(
-            title: appLocalizations.options,
-            showDividers: true,
-            children: [
-              Consumer(
-                builder: (_, ref, _) {
-                  final restoreStrategy = ref.watch(
-                    appSettingProvider.select((state) => state.restoreStrategy),
-                  );
-                  return ListItem(
-                    onTap: () {
-                      _handleUpdateRestoreStrategy();
-                    },
-                    title: Text(appLocalizations.restoreStrategy),
-                    trailing: _BackupPillButton(
-                      label: Intl.message(
-                        'restoreStrategy_${restoreStrategy.name}',
-                      ),
-                      onPressed: _handleUpdateRestoreStrategy,
-                    ),
-                  );
-                },
-              ),
-              ListItem(
-                onTap: _handleFactoryReset,
-                title: Text(appLocalizations.factoryReset),
-                subtitle: Text(appLocalizations.factoryResetDesc),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -470,21 +749,87 @@ class _WebDAVFileList extends StatelessWidget {
   }
 }
 
-class _CenteredWebDAVFileList extends StatefulWidget {
-  const _CenteredWebDAVFileList({required this.files});
+class WebDAVFileDialog extends StatefulWidget {
+  final bool renewal;
+  const WebDAVFileDialog({
+    super.key,
+    this.renewal = _renewDialogs,
+    required this.files,
+  });
 
   final List<DAVFileEntry> files;
 
   @override
-  State<_CenteredWebDAVFileList> createState() =>
-      _CenteredWebDAVFileListState();
+  State<WebDAVFileDialog> createState() => _WebDAVFileDialogState();
 }
 
-class _CenteredWebDAVFileListState extends State<_CenteredWebDAVFileList> {
+class _WebDAVFileDialogState extends State<WebDAVFileDialog> {
   String? selected;
 
   @override
   Widget build(BuildContext context) {
+    if (widget.renewal) {
+      final l = context.appLocalizations;
+      return CommonDialog(
+        renewal: true,
+        title: l.selectBackup,
+        overrideScroll: true,
+        actions: [
+          DialogActions(
+            cancel: l.cancel,
+            onCancel: () => Navigator.pop(context),
+            confirm: Localizations.localeOf(context).languageCode == 'zh'
+                ? '下一步'
+                : 'Next',
+            onConfirm: selected == null
+                ? null
+                : () => Navigator.pop(context, selected),
+          ),
+        ],
+        child: Stack(
+          children: [
+            ListView.builder(
+              primary: false,
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: 24),
+              itemCount: widget.files.length,
+              itemBuilder: (_, index) {
+                final file = widget.files[index];
+                return _BackupChoice(
+                  title: p.basename(file.name),
+                  detail:
+                      "${DateFormat('yyyy-MM-dd HH:mm').format(file.lastModified)}  ·  ${file.size >= 1048576 ? '${(file.size / 1048576).toStringAsFixed(1)} MB' : '${(file.size / 1024).ceil()} KB'}",
+                  selected: selected == file.name,
+                  onTap: () => setState(() => selected = file.name),
+                );
+              },
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 24,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        SurgeTheme.of(context).card.withValues(alpha: 0),
+                        SurgeTheme.of(context).card,
+                        SurgeTheme.of(context).card,
+                      ],
+                      stops: const [0, .76, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return _SoftOsBackupDialog(
       title: context.appLocalizations.selectBackup,
       maxContentHeight: 350,
@@ -604,7 +949,7 @@ class _WebDAVFileItem extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(
+              SlIcon(
                 selected ? SurgeIcons.confirm : SurgeIcons.chevronRight,
                 size: SurgeIconSize.compact,
                 color: selected ? surge.primary : surge.textSecondary,
@@ -649,7 +994,8 @@ class _BackupPillButton extends StatelessWidget {
 class WebDAVFormDialog extends ConsumerStatefulWidget {
   final DAVProps? dav;
 
-  const WebDAVFormDialog({super.key, this.dav});
+  final bool renewal;
+  const WebDAVFormDialog({super.key, this.dav, this.renewal = _renewDialogs});
 
   @override
   ConsumerState<WebDAVFormDialog> createState() => _WebDAVFormDialogState();
@@ -697,6 +1043,139 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final form = Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          TextFormField(
+            controller: _uriController,
+            textInputAction: widget.renewal ? TextInputAction.next : null,
+            maxLines: 5,
+            minLines: 1,
+            keyboardType: TextInputType.url,
+            decoration: surgeInputDecoration(
+              context,
+              hintText: appLocalizations.address,
+              prefixIcon: SlIcon(
+                SurgeIcons.link,
+                renewal: widget.renewal || useR49,
+              ),
+            ),
+            validator: (String? value) {
+              if (value == null || value.isEmpty || !value.isUrl) {
+                return appLocalizations.addressTip;
+              }
+              return null;
+            },
+          ),
+          TextFormField(
+            controller: _userController,
+            textInputAction: widget.renewal ? TextInputAction.next : null,
+            decoration: surgeInputDecoration(
+              context,
+              hintText: appLocalizations.account,
+              prefixIcon: SlIcon(
+                SurgeIcons.account,
+                renewal: widget.renewal || useR49,
+              ),
+            ),
+            validator: (String? value) {
+              if (value == null || value.isEmpty) {
+                return appLocalizations.emptyTip(appLocalizations.account);
+              }
+              return null;
+            },
+          ),
+          ValueListenableBuilder(
+            valueListenable: _obscureController,
+            builder: (_, obscure, _) {
+              return TextFormField(
+                controller: _passwordController,
+                obscureText: obscure,
+                autocorrect: !widget.renewal,
+                enableSuggestions: !widget.renewal,
+                decoration: surgeInputDecoration(
+                  context,
+                  hintText: appLocalizations.password,
+                  prefixIcon: SlIcon(
+                    SurgeIcons.password,
+                    renewal: widget.renewal || useR49,
+                  ),
+                  suffixIcon: IconButton(
+                    tooltip: widget.renewal
+                        ? (zh
+                              ? (obscure ? '显示密码' : '隐藏密码')
+                              : (obscure ? 'Show password' : 'Hide password'))
+                        : null,
+                    icon: SlIcon(
+                      obscure
+                          ? SurgeIcons.visibility
+                          : SurgeIcons.visibilityOff,
+                      renewal: widget.renewal || useR49,
+                    ),
+                    onPressed: () {
+                      _obscureController.value = !obscure;
+                    },
+                  ),
+                ),
+                validator: (String? value) {
+                  if (value == null || value.isEmpty) {
+                    return appLocalizations.emptyTip(appLocalizations.password);
+                  }
+                  return null;
+                },
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    if (widget.renewal) {
+      return CommonDialog(
+        renewal: true,
+        title: appLocalizations.webDAVConfiguration,
+        actions: [
+          DialogActions(
+            cancel: appLocalizations.cancel,
+            onCancel: () => Navigator.pop(context),
+            confirm: appLocalizations.save,
+            onConfirm: _submit,
+          ),
+        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            form,
+            if (widget.dav != null)
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: SurgeTheme.of(context).red,
+                ),
+                icon: const SlIcon(SurgeIcons.delete, renewal: true),
+                label: Text(zh ? '移除本机配置' : 'Remove local configuration'),
+                onPressed: () async {
+                  final confirmed = await globalState.showMessage(
+                    title: appLocalizations.webDAVConfiguration,
+                    confirmText: appLocalizations.delete,
+                    danger: true,
+                    message: TextSpan(
+                      text: zh
+                          ? '删除本机保存的 WebDAV 配置？远端备份将保留。'
+                          : 'Delete the WebDAV configuration on this device? Remote backups will be kept.',
+                    ),
+                  );
+                  if (mounted && confirmed == true) _delete();
+                },
+              ),
+          ],
+        ),
+      );
+    }
     return _SoftOsBackupDialog(
       title: appLocalizations.webDAVConfiguration,
       actions: [
@@ -715,79 +1194,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
           onPressed: _submit,
         ),
       ],
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 16,
-          children: [
-            TextFormField(
-              controller: _uriController,
-              maxLines: 5,
-              minLines: 1,
-              keyboardType: TextInputType.url,
-              decoration: surgeInputDecoration(
-                context,
-                hintText: appLocalizations.address,
-                prefixIcon: const Icon(SurgeIcons.link),
-              ),
-              validator: (String? value) {
-                if (value == null || value.isEmpty || !value.isUrl) {
-                  return appLocalizations.addressTip;
-                }
-                return null;
-              },
-            ),
-            TextFormField(
-              controller: _userController,
-              decoration: surgeInputDecoration(
-                context,
-                hintText: appLocalizations.account,
-                prefixIcon: const Icon(SurgeIcons.account),
-              ),
-              validator: (String? value) {
-                if (value == null || value.isEmpty) {
-                  return appLocalizations.emptyTip(appLocalizations.account);
-                }
-                return null;
-              },
-            ),
-            ValueListenableBuilder(
-              valueListenable: _obscureController,
-              builder: (_, obscure, _) {
-                return TextFormField(
-                  controller: _passwordController,
-                  obscureText: obscure,
-                  decoration: surgeInputDecoration(
-                    context,
-                    hintText: appLocalizations.password,
-                    prefixIcon: const Icon(SurgeIcons.password),
-                    suffixIcon: IconButton(
-                      icon: Icon(
-                        obscure
-                            ? SurgeIcons.visibility
-                            : SurgeIcons.visibilityOff,
-                      ),
-                      onPressed: () {
-                        _obscureController.value = !obscure;
-                      },
-                    ),
-                  ),
-                  validator: (String? value) {
-                    if (value == null || value.isEmpty) {
-                      return appLocalizations.emptyTip(
-                        appLocalizations.password,
-                      );
-                    }
-                    return null;
-                  },
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+      child: form,
     );
   }
 }
@@ -940,23 +1347,53 @@ class _SoftOsDialogAction extends StatelessWidget {
   }
 }
 
-class _SoftOsRestoreStrategyDialog extends StatefulWidget {
-  const _SoftOsRestoreStrategyDialog({required this.value});
+class RestoreStrategyDialog extends StatefulWidget {
+  final bool renewal;
+  const RestoreStrategyDialog({
+    super.key,
+    this.renewal = _renewDialogs,
+    required this.value,
+  });
 
   final RestoreStrategy value;
 
   @override
-  State<_SoftOsRestoreStrategyDialog> createState() =>
-      _SoftOsRestoreStrategyDialogState();
+  State<RestoreStrategyDialog> createState() => _RestoreStrategyDialogState();
 }
 
-class _SoftOsRestoreStrategyDialogState
-    extends State<_SoftOsRestoreStrategyDialog> {
+class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
   late RestoreStrategy selected = widget.value;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    if (widget.renewal) {
+      final l = context.appLocalizations;
+      return CommonDialog(
+        renewal: true,
+        title: l.restoreStrategy,
+        actions: [
+          DialogActions(
+            cancel: l.cancel,
+            onCancel: () => Navigator.pop(context),
+            confirm: l.save,
+            onConfirm: () => Navigator.pop(context, selected),
+          ),
+        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final strategy in RestoreStrategy.values)
+              _BackupChoice(
+                title: Intl.message('restoreStrategy_${strategy.name}'),
+                detail: _strategyDetail(context, strategy),
+                selected: selected == strategy,
+                onTap: () => setState(() => selected = strategy),
+              ),
+          ],
+        ),
+      );
+    }
     return _SoftOsBackupDialog(
       title: currentAppLocalizations.restoreStrategy,
       message: currentAppLocalizations.selectRestoreStrategy,
@@ -1003,7 +1440,7 @@ class _SoftOsRestoreStrategyDialogState
                       ),
                     ),
                     if (strategy == selected)
-                      Icon(
+                      SlIcon(
                         SurgeIcons.confirm,
                         color: surge.primary,
                         size: SurgeIconSize.regular,
@@ -1016,6 +1453,69 @@ class _SoftOsRestoreStrategyDialogState
               const SizedBox(height: 8),
           ],
         ],
+      ),
+    );
+  }
+}
+
+String _strategyDetail(BuildContext context, RestoreStrategy strategy) {
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  return strategy == RestoreStrategy.override
+      ? (zh
+            ? '用备份替换本机的订阅列表。'
+            : 'Replace the local subscription list with the backup.')
+      : (zh
+            ? '合并备份，保留备份之外的订阅。'
+            : 'Merge and keep subscriptions absent from the backup.');
+}
+
+class _BackupChoice extends StatelessWidget {
+  const _BackupChoice({
+    required this.title,
+    required this.detail,
+    required this.selected,
+    required this.onTap,
+  });
+  final String title, detail;
+  final bool selected;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: SurgePressable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(surge.radii.list),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? surge.primary.withValues(alpha: .09) : null,
+            borderRadius: BorderRadius.circular(surge.radii.list),
+          ),
+          width: double.infinity,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style:
+                    (selected
+                            ? context.typography.selectedRowTitle
+                            : context.typography.rowTitle)
+                        .copyWith(color: surge.textPrimary),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                detail,
+                style: context.typography.supporting.copyWith(
+                  color: surge.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

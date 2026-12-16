@@ -1,8 +1,11 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'glass.dart';
+import 'package:fl_clash/enum/enum.dart';
 
 class InfoMessageButton extends StatelessWidget {
   final String message;
@@ -23,7 +26,7 @@ class InfoMessageButton extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
         ),
-        icon: Icon(
+        icon: SlIcon(
           SurgeIcons.info,
           size: SurgeIconSize.regular,
           color: surge.red,
@@ -123,7 +126,7 @@ class OverwriteIconButton extends StatelessWidget {
           backgroundColor: color.withValues(alpha: 0.11),
           foregroundColor: color,
         ),
-        icon: Icon(icon, size: 18),
+        icon: SlIcon(icon, size: 18),
       ),
     );
   }
@@ -138,11 +141,11 @@ class OverwriteListItem extends StatelessWidget {
     this.trailing,
     this.onPressed,
     this.invalid = false,
-    this.selected = false,
+    bool? selected,
     this.destructive = false,
     this.margin = const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-  });
+  }) : _selection = selected;
 
   final Widget title;
   final Widget? subtitle;
@@ -150,7 +153,8 @@ class OverwriteListItem extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onPressed;
   final bool invalid;
-  final bool selected;
+  final bool? _selection;
+  bool get selected => _selection ?? false;
   final bool destructive;
   final EdgeInsetsGeometry margin;
   final EdgeInsetsGeometry padding;
@@ -158,6 +162,7 @@ class OverwriteListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    if (OverwriteGlass.active(context)) return _glassRow(context, surge);
     final activeColor = destructive || invalid ? surge.red : surge.primary;
     return Padding(
       padding: margin,
@@ -220,6 +225,122 @@ class OverwriteListItem extends StatelessWidget {
       ),
     );
   }
+
+  Widget _glassRow(BuildContext context, SurgeTheme surge) {
+    final position = ItemPositionProvider.of(context)?.position;
+    final last =
+        position == ItemPosition.end || position == ItemPosition.startAndEnd;
+    final color = invalid || destructive ? surge.red : surge.textPrimary;
+    final control = trailing;
+    final label = title is TooltipText
+        ? Text((title as TooltipText).text.data ?? '')
+        : title;
+    final value = switch (control) {
+      final Switch sw => SurgeSwitch(
+        value: sw.value,
+        onChanged: sw.onChanged,
+        glass: true,
+      ),
+      SlIcon(icon: SurgeIcons.confirm) when selected => null,
+      _ => control,
+    };
+    return Semantics(
+      selected: _selection,
+      child: Material(
+        color: selected ? surge.selectedFill : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 52),
+            margin: EdgeInsets.symmetric(
+              horizontal: _selection == null ? 4 : 12,
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            decoration: last || selected
+                ? null
+                : BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: surge.textSecondary.withValues(alpha: .13),
+                        width: 0,
+                      ),
+                    ),
+                  ),
+            child: LayoutBuilder(
+              builder: (context, limits) {
+                final text = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DefaultTextStyle(
+                      style: context.typography.controlLabel.copyWith(
+                        color: color,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                      child: label,
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      DefaultTextStyle(
+                        style: context.typography.supporting.copyWith(
+                          color: surge.textSecondary,
+                        ),
+                        child: subtitle!,
+                      ),
+                    ],
+                  ],
+                );
+                final stack =
+                    control is SurgeInlineTextFormField &&
+                    (limits.maxWidth < 302 ||
+                        MediaQuery.textScalerOf(context).scale(14) > 17);
+                if (stack) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [text, const SizedBox(height: 6), control],
+                  );
+                }
+                return Row(
+                  children: [
+                    if (leading != null) ...[
+                      leading!,
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(child: text),
+                    if (value != null) ...[
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: limits.maxWidth * .62,
+                        ),
+                        child: DefaultTextStyle(
+                          style: context.typography.supporting.copyWith(
+                            color: surge.textSecondary,
+                          ),
+                          child: IconTheme.merge(
+                            data: IconThemeData(
+                              size: 17,
+                              color: surge.textSecondary,
+                            ),
+                            child: value,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Widget fadeAndSlideTransition(
@@ -242,5 +363,22 @@ Widget fadeAndSlideTransition(
         child,
       ),
     ),
+  );
+}
+
+Widget overwriteSection(
+  BuildContext context, {
+  required String title,
+  required List<Widget> items,
+}) {
+  if (!OverwriteGlass.active(context)) {
+    return generateSectionV3(title: title, items: items);
+  }
+  if (items.isEmpty) return const SizedBox.shrink();
+  return Column(
+    children: [
+      ListHeader(title: title, padding: const EdgeInsets.fromLTRB(4, 14, 4, 8)),
+      generateSectionV3(items: items),
+    ],
   );
 }

@@ -1,5 +1,6 @@
 library;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -8,7 +9,10 @@ import 'package:fl_clash/models/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/widgets/dialog.dart' as dialogs;
 import 'package:flutter/material.dart';
+import 'package:fl_clash/views/profiles/overwrite/custom/glass.dart'
+    show useR51;
 
 final ruleItemHeight =
     globalState.measure.bodyLargeHeight +
@@ -75,7 +79,11 @@ class RuleItem extends StatelessWidget {
             ),
           );
         },
-        icon: Icon(SurgeIcons.info, size: 16, color: context.colorScheme.error),
+        icon: SlIcon(
+          SurgeIcons.info,
+          size: 16,
+          color: context.colorScheme.error,
+        ),
       ),
     );
   }
@@ -185,7 +193,8 @@ class RuleStatusItem extends StatelessWidget {
 class AddOrEditRuleDialog extends StatefulWidget {
   final Rule? rule;
 
-  const AddOrEditRuleDialog({super.key, this.rule});
+  const AddOrEditRuleDialog({super.key, this.rule, this.renewal = useR51});
+  final bool renewal;
 
   @override
   State<AddOrEditRuleDialog> createState() => _AddOrEditRuleDialogState();
@@ -234,6 +243,13 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
     if (oldWidget.rule != widget.rule) {
       _initState();
     }
+  }
+
+  @override
+  void dispose() {
+    _ruleTargetController.dispose();
+    _contentController.dispose();
+    super.dispose();
   }
 
   void _handleSubmit() {
@@ -303,11 +319,20 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                             ),
                           ) ??
                           _ruleAction;
-                      setState(() {});
+                      if (mounted) setState(() {});
                     },
-                    child: Text(_ruleAction.value),
+                    child: widget.renewal
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(child: Text(_ruleAction.value)),
+                              const SizedBox(width: 8),
+                              const SlIcon(SurgeIcons.expand, size: 18),
+                            ],
+                          )
+                        : Text(_ruleAction.value),
                   ),
-                  const SizedBox(height: 24),
+                  SizedBox(height: widget.renewal ? 14 : 24),
                   TextFormField(
                     keyboardType: TextInputType.text,
                     onFieldSubmitted: (_) {
@@ -327,7 +352,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 24),
+                  SizedBox(height: widget.renewal ? 14 : 24),
                   FormField<String>(
                     validator: (_) {
                       if (_ruleTargetController.text.isEmpty) {
@@ -341,7 +366,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                       return DropdownMenu(
                         controller: _ruleTargetController,
                         label: Text(appLocalizations.ruleTarget),
-                        width: 200,
+                        width: widget.renewal ? constraints.maxWidth : 200,
                         menuHeight: 250,
                         enableFilter: false,
                         enableSearch: false,
@@ -352,59 +377,92 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                   ),
                   if (_ruleAction.hasParams) ...[
                     const SizedBox(height: 20),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        CommonCard(
-                          radius: 8,
-                          isSelected: _src,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 8,
-                            ),
-                            child: Text(
-                              appLocalizations.sourceIp,
-                              style: context.textTheme.bodyMedium,
-                            ),
-                          ),
-                          onPressed: () {
-                            setState(() {
-                              _src = !_src;
-                            });
-                          },
+                    if (widget.renewal) ...[
+                      for (final (label, value, change) in [
+                        (appLocalizations.sourceIp, _src, (bool v) => _src = v),
+                        (
+                          appLocalizations.noResolve,
+                          _noResolve,
+                          (bool v) => _noResolve = v,
                         ),
-                        CommonCard(
-                          radius: 8,
-                          isSelected: _noResolve,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 8,
-                            ),
-                            child: Text(
-                              appLocalizations.noResolve,
-                              style: context.textTheme.bodyMedium,
-                            ),
+                      ])
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(label)),
+                              SurgeSwitch(
+                                value: value,
+                                glass: true,
+                                onChanged: (v) => setState(() {
+                                  change(v);
+                                }),
+                              ),
+                            ],
                           ),
-                          onPressed: () {
-                            setState(() {
-                              _noResolve = !_noResolve;
-                            });
-                          },
                         ),
-                      ],
-                    ),
+                    ] else
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          CommonCard(
+                            radius: 8,
+                            isSelected: _src,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              child: Text(
+                                appLocalizations.sourceIp,
+                                style: context.textTheme.bodyMedium,
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _src = !_src;
+                              });
+                            },
+                          ),
+                          CommonCard(
+                            radius: 8,
+                            isSelected: _noResolve,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              child: Text(
+                                appLocalizations.noResolve,
+                                style: context.textTheme.bodyMedium,
+                              ),
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _noResolve = !_noResolve;
+                              });
+                            },
+                          ),
+                        ],
+                      ),
                   ],
                   const SizedBox(height: 20),
-                  SurgeDialogActionRow(
-                    cancelLabel: appLocalizations.cancel,
-                    submitLabel: appLocalizations.confirm,
-                    onCancel: () {
-                      Navigator.of(context).pop();
-                    },
-                    onSubmit: _handleSubmit,
-                  ),
+                  if (widget.renewal)
+                    dialogs.DialogActions(
+                      confirm: appLocalizations.confirm,
+                      cancel: appLocalizations.cancel,
+                      onConfirm: _handleSubmit,
+                      onCancel: () => Navigator.of(context).pop(),
+                    )
+                  else
+                    SurgeDialogActionRow(
+                      cancelLabel: appLocalizations.cancel,
+                      submitLabel: appLocalizations.confirm,
+                      onCancel: () {
+                        Navigator.of(context).pop();
+                      },
+                      onSubmit: _handleSubmit,
+                    ),
                 ],
               );
             },

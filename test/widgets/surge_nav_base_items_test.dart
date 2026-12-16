@@ -182,7 +182,7 @@ void main() {
             expect(glass.radius, 22);
             expect(glass.film, clearFill);
             expect(
-              find.descendant(of: lens, matching: find.byType(Icon)),
+              find.descendant(of: lens, matching: find.bySubtype<Icon>()),
               findsNothing,
             );
             expect(
@@ -265,7 +265,7 @@ void main() {
               expect(markColor(), fill);
               final icons = find.descendant(
                 of: clip,
-                matching: find.byType(Icon),
+                matching: find.bySubtype<Icon>(),
               );
               final labels = find.descendant(
                 of: clip,

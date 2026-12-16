@@ -9,6 +9,7 @@ import 'package:fl_clash/views/profiles/preview.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'renewal.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'custom/custom.dart';
@@ -18,7 +19,12 @@ import 'standard.dart';
 class OverwriteView extends ConsumerStatefulWidget {
   final int profileId;
 
-  const OverwriteView({super.key, required this.profileId});
+  const OverwriteView({
+    super.key,
+    required this.profileId,
+    this.renewal = useR47,
+  });
+  final bool renewal;
 
   @override
   ConsumerState<OverwriteView> createState() => _OverwriteViewState();
@@ -44,6 +50,9 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
     return ProfileIdProvider(
       profileId: widget.profileId,
       child: CommonScaffold(
+        backgroundColor: widget.renewal
+            ? SurgeTheme.of(context).background
+            : null,
         title: appLocalizations.override,
         appBarActions: [
           SlAppBarIconAction(
@@ -52,7 +61,9 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
             onPressed: _handlePreview,
           ),
         ],
-        body: const CustomScrollView(slivers: [_Title(), _Content()]),
+        body: CustomScrollView(
+          slivers: [_Title(widget.renewal), _Content(widget.renewal)],
+        ),
       ),
     );
   }
@@ -60,13 +71,15 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
   @override
   void dispose() {
     super.dispose();
-    globalState.container.read(settingsApplyProvider.notifier)
+    globalState.container
+        .read(settingsApplyProvider.notifier)
         .savedEdit(widget.profileId, () async {});
   }
 }
 
 class _Title extends ConsumerWidget {
-  const _Title();
+  const _Title(this.renewal);
+  final bool renewal;
 
   String _getTitle(BuildContext context, OverwriteType type) {
     return switch (type) {
@@ -103,6 +116,15 @@ class _Title extends ConsumerWidget {
     final appLocalizations = context.appLocalizations;
     final profileId = ProfileIdProvider.of(context)!.profileId;
     final overwriteType = ref.watch(overwriteTypeProvider(profileId));
+    if (renewal) {
+      return OverwriteTabs(
+        value: overwriteType,
+        labels: [
+          for (final type in OverwriteType.values) _getTitle(context, type),
+        ],
+        onChanged: (type) => _handleChangeType(ref, profileId, type),
+      );
+    }
     return SliverToBoxAdapter(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -166,7 +188,8 @@ class _Title extends ConsumerWidget {
 }
 
 class _Content extends ConsumerWidget {
-  const _Content();
+  const _Content(this.renewal);
+  final bool renewal;
 
   @override
   Widget build(BuildContext context, ref) {
@@ -174,9 +197,9 @@ class _Content extends ConsumerWidget {
     final overwriteType = ref.watch(overwriteTypeProvider(profileId));
     ref.listen(clashConfigProvider(profileId), (_, _) {});
     return switch (overwriteType) {
-      OverwriteType.standard => const StandardContent(),
-      OverwriteType.script => const ScriptContent(),
-      OverwriteType.custom => const CustomContent(),
+      OverwriteType.standard => StandardContent(renewal: renewal),
+      OverwriteType.script => ScriptContent(renewal: renewal),
+      OverwriteType.custom => CustomContent(renewal: renewal),
     };
   }
 }

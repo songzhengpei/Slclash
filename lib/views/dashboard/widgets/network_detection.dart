@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -54,7 +55,9 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
         title: appLocalizations.networkDetection,
         subtitle: appLocalizations.network,
         icon: SurgeIcons.networkCheck,
-        iconColor: isStart ? surge.primary : surge.inactive,
+        iconColor: useR49
+            ? (isStart ? null : surge.textSecondary)
+            : (isStart ? surge.primary : surge.inactive),
         height: getWidgetHeight(1),
         trailing: SizedBox.square(
           dimension: 28,
@@ -68,7 +71,7 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
                 cancelable: false,
               );
             },
-            icon: Icon(SurgeIcons.info, size: 17, color: surge.textSecondary),
+            icon: SlIcon(SurgeIcons.info, size: 17, color: surge.textSecondary),
           ),
         ),
         child: FadeThroughBox(

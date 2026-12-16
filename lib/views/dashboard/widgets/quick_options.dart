@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/views/config/network.dart';
@@ -185,7 +186,12 @@ class _QuickOptionCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(icon, color: surge.primary, size: 20),
+              SlIcon(
+                icon,
+                color: useR49 ? surge.textPrimary : surge.primary,
+                size: 20,
+                duotone: true,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

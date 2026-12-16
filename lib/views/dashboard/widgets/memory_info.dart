@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -80,7 +81,7 @@ class _MemoryCardContent extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(
+            SlIcon(
               SurgeIcons.memory,
               color: surge.primary,
               size: SurgeIconSize.regular,

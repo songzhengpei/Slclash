@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/material.dart';
 
@@ -114,7 +115,7 @@ class SurgeListTile extends StatelessWidget {
                           ],
                           if (showChevron) ...[
                             const SizedBox(width: 8),
-                            Icon(
+                            SlIcon(
                               SurgeIcons.chevronRight,
                               color: surge.textSecondary.withValues(alpha: 0.7),
                               size: 22,

@@ -1,15 +1,18 @@
 // ignore_for_file: deprecated_member_use
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/config/scripts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'renewal.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class ScriptContent extends ConsumerWidget {
-  const ScriptContent({super.key});
+  const ScriptContent({super.key, this.renewal = useR47});
+  final bool renewal;
 
   void _handleChange(WidgetRef ref, int profileId, int scriptId) {
     ref.read(profilesProvider.notifier).updateProfile(profileId, (state) {
@@ -28,6 +31,54 @@ class ScriptContent extends ConsumerWidget {
       profileProvider(profileId).select((state) => state?.scriptId),
     );
     final scripts = ref.watch(scriptsProvider).value ?? [];
+    if (renewal) {
+      final active = scripts.where((s) => s.id == scriptId).firstOrNull;
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (active == null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  child: Text(
+                    overwriteCopy(context, '尚未选择脚本', 'No script selected'),
+                    style: context.typography.supporting.copyWith(
+                      color: surge.textSecondary,
+                    ),
+                  ),
+                ),
+              SurgeListSurface(
+                child: Column(
+                  children: [
+                    for (final script in scripts) ...[
+                      Semantics(
+                        selected: script.id == scriptId,
+                        child: ListItem(
+                          minTileHeight: 52,
+                          title: Text(script.label),
+                          trailing: script.id == scriptId
+                              ? const SlIcon(SurgeIcons.confirm, size: 18)
+                              : null,
+                          onTap: () => _handleChange(ref, profileId, script.id),
+                        ),
+                      ),
+                      Divider(height: 0, indent: 16, color: surge.separator),
+                    ],
+                    OverwriteLink(
+                      label: appLocalizations.goToConfigureScript,
+                      onTap: () =>
+                          BaseNavigator.push(context, const ScriptsView()),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return SliverMainAxisGroup(
       slivers: [
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -55,7 +106,7 @@ class ScriptContent extends ConsumerWidget {
                       ),
                       child: Row(
                         children: [
-                          Icon(
+                          SlIcon(
                             SurgeIcons.codeOff,
                             color: surge.textSecondary,
                             size: 22,
@@ -164,7 +215,7 @@ class _ConfigureScriptButton extends StatelessWidget {
                 color: surge.primary.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(surge.radii.input),
               ),
-              child: Icon(
+              child: SlIcon(
                 SurgeIcons.tune,
                 size: SurgeIconSize.compact,
                 color: surge.primary,
@@ -182,7 +233,7 @@ class _ConfigureScriptButton extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Icon(
+            SlIcon(
               SurgeIcons.forward,
               size: SurgeIconSize.inline,
               color: surge.textSecondary,

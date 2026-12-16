@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 InputDecoration urlImportDecoration(
   BuildContext context, {
-  required String hintText,
+  String? hintText,
 }) {
   final input = surgeInputDecoration(context, hintText: hintText);
   if (!SheetGlassScope.of(context)) return input;

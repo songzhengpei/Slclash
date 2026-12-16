@@ -1,15 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'media_check_region.dart';
+
+part 'media_check_art.dart';
+part 'media_check_results.dart';
+part 'media_check_controls.dart';
+
+const bool useR39 = kProfileMode && bool.fromEnvironment('SLCLASH_R39');
 
 int _regionPriority(String region) {
   if (region.toUpperCase() == 'SG') return 2;
@@ -66,6 +78,83 @@ Future<Map<String, dynamic>> _defaultMediaCheckConfigLoader(int profileId) {
   return coreController.getConfig(profileId);
 }
 
+// A connected Android service may not have initialized Core yet. Avoid both
+// IPC reads until initialization succeeds, including on a retry.
+@visibleForTesting
+Future<List<Proxy>> loadMediaCheckNodes({
+  required int profileId,
+  required Future<bool> Function() ensureReady,
+  required bool Function() isCurrent,
+  required bool Function() ownsRuntime,
+  required Future<ProviderReadinessStatus> Function()? prepareCurrent,
+  required RuntimeLeafProxiesLoader runtimeLoader,
+  required ProfileProxyResolver resolveProfile,
+}) async {
+  var ready = false;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+    if (!isCurrent()) return const [];
+    try {
+      ready = await ensureReady().timeout(const Duration(seconds: 12));
+    } catch (_) {
+      ready = false;
+    }
+    if (!isCurrent()) return const [];
+    if (ready) break;
+  }
+  if (!ready) throw StateError('Core unavailable');
+
+  // Never apply an inactive subscription just to inspect it.
+  if (prepareCurrent == null) return resolveProfile(profileId);
+
+  var runtime = const <Proxy>[];
+  if (ownsRuntime()) {
+    try {
+      runtime = await runtimeLoader();
+    } catch (_) {
+      // Allow one bounded readiness pass below before reporting failure.
+    }
+    if (!isCurrent()) return const [];
+  }
+  if (runtime.isEmpty) {
+    final status = await prepareCurrent();
+    if (!isCurrent()) return const [];
+    // A plain file is also directly addressable by the check API. Providers
+    // require a live runtime and must never fall back to the raw cache union.
+    if (status == ProviderReadinessStatus.noProviders) {
+      return resolveProfile(profileId);
+    }
+    if (status != ProviderReadinessStatus.ready || !ownsRuntime()) {
+      throw StateError('Profile not ready');
+    }
+    runtime = await runtimeLoader();
+    if (!isCurrent()) return const [];
+    if (runtime.isEmpty) {
+      throw StateError('Provider nodes unavailable');
+    }
+  }
+  if (!ownsRuntime()) throw StateError('Runtime profile changed');
+
+  // Provider file entries are only an ordering reference. The check itself
+  // looks up provider nodes in the running Core, so keep its exact node set.
+  var ordered = runtime;
+  if (runtime.length > 1) {
+    try {
+      ordered = sortProxiesByReferenceOrder(
+        runtime,
+        await resolveProfile(profileId),
+      );
+    } catch (_) {
+      // The live set remains usable even when the reference cannot be read.
+    }
+  }
+  if (!isCurrent()) return const [];
+  if (!ownsRuntime()) throw StateError('Runtime profile changed');
+  return ordered;
+}
+
 // ── UI color extensions (SurgeTheme-dependent, kept in view layer) ────────
 
 extension MediaCheckItemColors on MediaCheckItem {
@@ -102,11 +191,22 @@ class ProfileMediaCheckView extends ConsumerStatefulWidget {
     required this.profiles,
     required this.initialProfile,
     this.configLoader = _defaultMediaCheckConfigLoader,
+    this.renewal = useR39,
+    this.request,
   });
+
+  final bool renewal;
 
   final List<Profile> profiles;
   final Profile initialProfile;
   final MediaCheckConfigLoader configLoader;
+  final Future<String> Function(
+    String name, {
+    required int profileId,
+    required bool healthOnly,
+    required String mode,
+  })?
+  request;
 
   @override
   ConsumerState<ProfileMediaCheckView> createState() =>
@@ -127,6 +227,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
   final Set<String> _running = {};
   final Set<String> _queued = {};
   var _loading = true;
+  var _loadFailed = false;
   var _checking = false;
   var _healthSampling = false;
   var _cancelRequested = false;
@@ -151,10 +252,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           .select(_profile.id);
     });
     // Refresh targets when groups data updates (e.g. after profile switch)
-    final sub = globalState.container.listen(
-      groupsProvider,
-      (_, _) => _loadTargets(),
-    );
+    final sub = globalState.container.listen(groupsProvider, (_, _) {
+      // Preparing the current profile publishes its own group snapshot.
+      if (widget.renewal && (_loading || _checking)) return;
+      _loadTargets();
+    });
     _removeGroupsListener = sub.close;
   }
 
@@ -179,6 +281,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     final generation = ++_generation;
     setState(() {
       _loading = true;
+      _loadFailed = false;
+      if (widget.renewal) {
+        _targets = const [];
+        _results.clear();
+      }
       _running.clear();
       _queued.clear();
       _cancelRequested = true;
@@ -188,16 +295,26 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       _currentRunTotal = 0;
     });
 
-    final cache = await _cacheStore.load();
-    final targets = <_MediaCheckTarget>[];
-    final proxies = await _loadRuntimeLeafProxies();
-    targets.addAll(
-      proxies.map(
-        (proxy) => _MediaCheckTarget(profile: _profile, proxy: proxy),
-      ),
-    );
-
+    final MediaCheckCache cache;
+    final List<Proxy> proxies;
+    try {
+      cache = await _cacheStore.load();
+      if (!mounted || generation != _generation) return;
+      proxies = await _loadRuntimeLeafProxies(generation);
+    } catch (_) {
+      if (!mounted || generation != _generation) return;
+      if (!widget.renewal) rethrow;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
     if (!mounted || generation != _generation) return;
+    final targets = [
+      for (final proxy in proxies)
+        _MediaCheckTarget(profile: _profile, proxy: proxy),
+    ];
     final cachedResults = <String, MediaCheckResult>{};
     for (final target in targets) {
       final result = cache.entries[target.key]?.lastResult;
@@ -216,7 +333,47 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     });
   }
 
-  Future<List<Proxy>> _loadRuntimeLeafProxies() async {
+  Future<List<Proxy>> _loadRuntimeLeafProxies(int generation) async {
+    if (widget.renewal) {
+      final id = _profile.id;
+      if (widget.configLoader != _defaultMediaCheckConfigLoader) {
+        return getLeafProxiesFromConfigMap(await widget.configLoader(id));
+      }
+      final container = globalState.container;
+      final actions = container.read(proxiesActionProvider.notifier);
+      final identity = actions.captureRuntimeProfileIdentity();
+      return loadMediaCheckNodes(
+        profileId: id,
+        ensureReady: container
+            .read(coreActionProvider.notifier)
+            .ensureCoreReady,
+        isCurrent: () => mounted && generation == _generation,
+        ownsRuntime: () =>
+            identity != null &&
+            identity.profileId == id &&
+            actions.isRuntimeIdentityActive(identity),
+        prepareCurrent: identity == null || identity.profileId != id
+            ? null
+            : () async {
+                if (!actions.isRuntimeIdentityCurrent(identity) ||
+                    container
+                        .read(setupActionProvider.notifier)
+                        .hasProtectableVpnSessionNow) {
+                  return ProviderReadinessStatus.failed;
+                }
+                final groupsEmpty =
+                    container.read(groupsOwnerProfileIdProvider) != id ||
+                    container.read(groupsProvider).isEmpty;
+                final result = await actions.ensureCurrentProfileReady(
+                  forceApply:
+                      groupsEmpty || !actions.isRuntimeIdentityActive(identity),
+                );
+                return result.status;
+              },
+        runtimeLoader: coreController.getRuntimeLeafProxies,
+        resolveProfile: resolveProfileProxies,
+      );
+    }
     final currentProfileId = globalState.container.read(
       currentProfileIdProvider,
     );
@@ -294,7 +451,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           _running.add(target.key);
         });
         try {
-          final data = await coreController.mediaCheck(
+          final data = await (widget.request ?? coreController.mediaCheck)(
             target.proxy.name,
             profileId: target.profile.id,
             healthOnly: healthOnly,
@@ -433,14 +590,14 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       final result = _results[target.key];
       final cacheEntry = _cache.entries[target.key];
       final hasCache = _hasModeCache(target, _filter);
-      if (result == null && !_running.contains(target.key)) continue;
-      if (!hasCache && !_running.contains(target.key)) continue;
+      final running = _running.contains(target.key);
+      if (!running && (result == null || !hasCache)) continue;
       rows.add(
         _MediaCheckRow(
           target: target,
-          result: result,
+          result: widget.renewal && !hasCache ? null : result,
           health: cacheEntry?.health ?? const MediaHealthStats.empty(),
-          running: _running.contains(target.key),
+          running: running,
           expired: _isModeExpired(target, _filter),
         ),
       );
@@ -481,8 +638,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     return rows;
   }
 
-  List<_MediaCheckRow> get _rows {
-    return _allRows.where((row) {
+  List<_MediaCheckRow> _rows(List<_MediaCheckRow> allRows) {
+    return allRows.where((row) {
+      if (widget.renewal && row.running) return true;
       final result = row.result;
       if (result == null) return true;
       return _filter.matches(result, row.health);
@@ -503,13 +661,149 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     final progress = _currentRunTotal == 0
         ? 0.0
         : _currentRunDone / _currentRunTotal;
-    final rows = _rows;
+    final allRows = _allRows;
+    final rows = _rows(allRows);
+    final cachedCount = _cachedCountForMode;
     final summary = _summary;
+    Widget emptyResults() {
+      final l10n = context.appLocalizations;
+      final title = _filter.subtitle(context);
+      final message = allRows.isEmpty
+          ? _targets.isEmpty
+                ? l10n.noNodesToCheck
+                : l10n.checkResultsAppearHere
+          : _filter == _MediaCheckFilter.green
+          ? l10n.notEnoughHistory
+          : l10n.noFilteredResults(_filter.label(context));
+      return widget.renewal
+          ? _R39EmptyResultCard(
+              title: title,
+              message: message,
+              filter: _filter,
+              hasTargets: _targets.isNotEmpty,
+              checked: allRows.isNotEmpty,
+              checking: _checking,
+              lastCachedAt: _lastCachedAt,
+              onClear: cachedCount > 0 && !_checking
+                  ? _clearCurrentModeCache
+                  : null,
+            )
+          : _MediaCheckEmptyResultCard(title: title, message: message);
+    }
 
     final schedulerState = ref.watch(healthObservationSchedulerProvider);
+    final controls = _MediaCheckControlCard(
+      renewal: widget.renewal,
+      loadFailed: _loadFailed,
+      profiles: widget.profiles,
+      profile: _profile,
+      filter: _filter,
+      loading: _loading,
+      checking: _checking,
+      paused: _paused,
+      targetCount: _targets.length,
+      cachedCount: cachedCount,
+      runningCount: _running.length,
+      concurrency: _concurrency,
+      summary: summary,
+      observing: schedulerState.enabled,
+      observeIntervalLabel: schedulerState.intervalLabel,
+      healthSampling: _healthSampling,
+      progress: progress,
+      onProfileChanged: _checking ? null : _changeProfile,
+      onFilterChanged: _checking ? null : _changeFilter,
+      onConcurrencyChanged: _checking
+          ? null
+          : (value) {
+              setState(() {
+                _concurrency = value;
+              });
+              preferences.setInt(_mediaCheckConcurrencyKey, value);
+            },
+      onStart: () {
+        _start();
+      },
+      onCancel: _cancel,
+      onObservingChanged: (value) {
+        ref.read(healthObservationSchedulerProvider.notifier).setEnabled(value);
+      },
+      onObserveIntervalTap: _checking
+          ? null
+          : () {
+              final currentInterval = ref
+                  .read(healthObservationSchedulerProvider)
+                  .intervalMinutes;
+              final options = HealthObservationScheduler.observeIntervalOptions;
+              final currentIndex = options.indexOf(currentInterval);
+              final nextIndex = (currentIndex + 1) % options.length;
+              ref
+                  .read(healthObservationSchedulerProvider.notifier)
+                  .setIntervalMinutes(options[nextIndex]);
+            },
+      onSummaryFilterChanged: _checking ? null : _changeFilter,
+    );
+    final title = context.appLocalizations.mediaCheck;
+    final resultList = widget.renewal
+        ? _R39ResultList.new
+        : _MediaCheckResultList.new;
+    Widget results() => rows.isEmpty
+        ? emptyResults()
+        : resultList(
+            rows: rows,
+            filter: _filter,
+            cached: !_checking && cachedCount > 0,
+            lastCachedAt: _lastCachedAt,
+            onClear: _checking ? null : _clearCurrentModeCache,
+          );
+    const loading = Center(
+      child: Padding(
+        padding: EdgeInsets.all(28),
+        child: CircularProgressIndicator(),
+      ),
+    );
 
+    if (widget.renewal) {
+      return CommonScaffold(
+        title: title,
+        appBar: controls._appBar(context, title),
+        backgroundColor: surge.background,
+        body: Scrollbar(
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(child: controls),
+              if (_loading)
+                const SliverToBoxAdapter(child: loading)
+              else if (_loadFailed)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            Localizations.localeOf(context).languageCode == 'zh'
+                                ? '节点读取失败'
+                                : 'Could not read nodes',
+                            style: context.typography.itemLabel,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _loadTargets,
+                          child: Text(context.appLocalizations.reload),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                results(),
+            ],
+          ),
+        ),
+      );
+    }
     return CommonScaffold(
-      title: context.appLocalizations.mediaCheck,
+      title: title,
       backgroundColor: surge.background,
       appBarActions: const [],
       body: Align(
@@ -524,87 +818,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _MediaCheckControlCard(
-                profiles: widget.profiles,
-                profile: _profile,
-                filter: _filter,
-                loading: _loading,
-                checking: _checking,
-                paused: _paused,
-                targetCount: _targets.length,
-                cachedCount: _cachedCountForMode,
-                runningCount: _running.length,
-                concurrency: _concurrency,
-                summary: summary,
-                observing: schedulerState.enabled,
-                observeIntervalLabel: schedulerState.intervalLabel,
-                healthSampling: _healthSampling,
-                progress: progress,
-                onProfileChanged: _checking ? null : _changeProfile,
-                onFilterChanged: _checking ? null : _changeFilter,
-                onConcurrencyChanged: _checking
-                    ? null
-                    : (value) {
-                        setState(() {
-                          _concurrency = value;
-                        });
-                        preferences.setInt(_mediaCheckConcurrencyKey, value);
-                      },
-                onStart: () {
-                  _start();
-                },
-                onCancel: _cancel,
-                onObservingChanged: (value) {
-                  ref
-                      .read(healthObservationSchedulerProvider.notifier)
-                      .setEnabled(value);
-                },
-                onObserveIntervalTap: _checking
-                    ? null
-                    : () {
-                        final currentInterval = schedulerState.intervalMinutes;
-                        final options =
-                            HealthObservationScheduler.observeIntervalOptions;
-                        final currentIndex = options.indexOf(currentInterval);
-                        final nextIndex = (currentIndex + 1) % options.length;
-                        ref
-                            .read(healthObservationSchedulerProvider.notifier)
-                            .setIntervalMinutes(options[nextIndex]);
-                      },
-                onSummaryFilterChanged: _checking ? null : _changeFilter,
-              ),
+              controls,
               const SizedBox(height: 12),
-              if (_loading)
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(28),
-                    child: CircularProgressIndicator(),
-                  ),
-                )
-              else if (rows.isEmpty && _allRows.isEmpty)
-                _MediaCheckEmptyResultCard(
-                  title: _filter.subtitle(context),
-                  message: _targets.isEmpty
-                      ? context.appLocalizations.noNodesToCheck
-                      : context.appLocalizations.checkResultsAppearHere,
-                )
-              else if (rows.isEmpty)
-                _MediaCheckEmptyResultCard(
-                  title: _filter.subtitle(context),
-                  message: _filter == _MediaCheckFilter.green
-                      ? context.appLocalizations.notEnoughHistory
-                      : context.appLocalizations.noFilteredResults(
-                          _filter.label(context),
-                        ),
-                )
-              else if (rows.isNotEmpty)
-                _MediaCheckResultList(
-                  rows: rows,
-                  filter: _filter,
-                  cached: !_checking && _cachedCountForMode > 0,
-                  lastCachedAt: _lastCachedAt,
-                  onClear: _checking ? null : _clearCurrentModeCache,
-                ),
+              if (_loading) loading else results(),
             ],
           ),
         ),
@@ -614,7 +830,12 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
 }
 
 class _MediaCheckControlCard extends StatelessWidget {
+  final bool renewal;
+  final bool loadFailed;
+
   const _MediaCheckControlCard({
+    required this.renewal,
+    required this.loadFailed,
     required this.profiles,
     required this.profile,
     required this.filter,
@@ -666,6 +887,7 @@ class _MediaCheckControlCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (renewal) return _buildR39(context);
     final surge = SurgeTheme.of(context);
     return SurgeCard(
       shadow: true,
@@ -688,7 +910,7 @@ class _MediaCheckControlCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(
+                  child: SlIcon(
                     SurgeIcons.mediaCheck,
                     size: 16,
                     color: surge.primary.withValues(alpha: 0.82),
@@ -853,7 +1075,7 @@ class _ObservationControl extends StatelessWidget {
       height: 46,
       child: Row(
         children: [
-          Icon(
+          SlIcon(
             SurgeIcons.monitorHealth,
             size: SurgeIconSize.compact,
             color: surge.green,
@@ -1107,7 +1329,7 @@ class _InlineFilterMetric extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(filter.icon, size: 14, color: color),
+                  SlIcon(filter.icon, size: 14, color: color),
                   const SizedBox(width: 5),
                   Expanded(
                     child: Text(
@@ -1373,7 +1595,7 @@ class _SingleResultLine extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, color: color, size: 15),
+          SlIcon(icon, color: color, size: 15),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -1418,7 +1640,7 @@ class _HealthResultLine extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(SurgeIcons.health, color: color, size: SurgeIconSize.inline),
+          SlIcon(SurgeIcons.health, color: color, size: SurgeIconSize.inline),
           const SizedBox(width: 8),
           Expanded(
             child: Row(
@@ -1695,6 +1917,7 @@ class _MediaCheckSummary {
     required this.chatGPT,
     required this.youtubeCN,
     required this.green,
+    required this.sampled,
   });
 
   factory _MediaCheckSummary.fromTargets(
@@ -1705,11 +1928,17 @@ class _MediaCheckSummary {
     var chatGPT = 0;
     var youtubeCN = 0;
     var green = 0;
+    final sampled = <_MediaCheckFilter>{};
     for (final target in targets) {
       final entry = cache.entries[target.key];
       final result = entry?.lastResult;
       if (entry == null || result == null) continue;
       total++;
+      for (final mode in _MediaCheckFilter.values) {
+        if (!sampled.contains(mode) && entry.hasMode(mode.cacheKey)) {
+          sampled.add(mode);
+        }
+      }
       if (entry.hasMode('gpt') && result.chatGPT.isChatGPTAvailable) {
         chatGPT++;
       }
@@ -1725,9 +1954,11 @@ class _MediaCheckSummary {
       chatGPT: chatGPT,
       youtubeCN: youtubeCN,
       green: green,
+      sampled: sampled,
     );
   }
 
+  final Set<_MediaCheckFilter> sampled;
   final int total;
   final int chatGPT;
   final int youtubeCN;

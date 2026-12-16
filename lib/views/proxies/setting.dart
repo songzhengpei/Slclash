@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -98,7 +99,7 @@ class ProxiesSetting extends ConsumerWidget {
                 for (final item in ProxiesSortType.values)
                   _Choice(
                     label: _sortLabel(context, item),
-                    icon: (ink) => Icon(_sortIcon(item), size: 18, color: ink),
+                    icon: (ink) => SlIcon(_sortIcon(item), size: 18, color: ink),
                     selected: state.sortType == item,
                     onTap: () => ref
                         .read(proxiesStyleSettingProvider.notifier)
@@ -114,7 +115,7 @@ class ProxiesSetting extends ConsumerWidget {
                   _Choice(
                     label: _iconStyleLabel(context, item),
                     icon: (ink) =>
-                        Icon(_iconStyleIcon(item), size: 18, color: ink),
+                        SlIcon(_iconStyleIcon(item), size: 18, color: ink),
                     selected: state.iconStyle == item,
                     onTap: () => ref
                         .read(proxiesStyleSettingProvider.notifier)
@@ -222,7 +223,7 @@ class _SettingSegments extends StatelessWidget {
                 textScaler: MediaQuery.textScalerOf(context),
                 textDirection: Directionality.of(context),
               )..layout();
-              final tooWide = painter.width + 62 > width;
+              final tooWide = painter.width + _Segment.inlineSpace > width;
               painter.dispose();
               return tooWide;
             });
@@ -276,6 +277,10 @@ class _SettingSegments extends StatelessWidget {
 class _Segment extends StatelessWidget {
   const _Segment({required this.choice, required this.stacked});
 
+  static const _inset = 8.0;
+  static const _gap = 6.0;
+  static const inlineSpace = 2 * _inset + 18 + _gap;
+
   final _Choice choice;
   final bool stacked;
 
@@ -320,46 +325,25 @@ class _Segment extends StatelessWidget {
           decoration: selected ? decoration : const BoxDecoration(),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                if (stacked)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 8,
-                      horizontal: 5,
-                    ),
-                    child: Column(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: 8,
+                horizontal: stacked ? 5 : _inset,
+              ),
+              child: stacked
+                  ? Column(
                       mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [icon, const SizedBox(height: 4), text],
-                    ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 8,
-                    ),
-                    child: Row(
+                    )
+                  : Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         icon,
-                        const SizedBox(width: 6),
+                        const SizedBox(width: _gap),
                         Flexible(child: text),
                       ],
                     ),
-                  ),
-                if (selected)
-                  PositionedDirectional(
-                    end: 6,
-                    top: stacked ? 8 : null,
-                    child: Icon(
-                      SurgeIcons.confirm,
-                      color: surge.primary,
-                      size: 13,
-                    ),
-                  ),
-              ],
             ),
           ),
         ),
@@ -435,11 +419,11 @@ class _SettingOption extends StatelessWidget {
               Container(
                 width: 30,
                 height: 30,
-                decoration: BoxDecoration(
+                decoration: useR49 ? null : BoxDecoration(
                   color: selected ? selectedFill : surge.fill,
                   borderRadius: BorderRadius.circular(surge.radii.input),
                 ),
-                child: Icon(icon, size: 17, color: foreground),
+                child: SlIcon(icon, size: 17, color: foreground),
               ),
               const SizedBox(width: 12),
               Expanded(

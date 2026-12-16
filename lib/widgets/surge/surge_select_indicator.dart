@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/material.dart';
 
@@ -73,7 +74,7 @@ class SurgeSelectIndicator extends StatelessWidget {
         duration: SurgeMotion.state,
         curve: SurgeMotion.stateCurve,
         child: selected
-            ? Icon(SurgeIcons.confirm, size: iconSize, color: surge.onPrimary)
+            ? SlIcon(SurgeIcons.confirm, duotone: false, size: iconSize, color: surge.onPrimary)
             : const SizedBox.shrink(),
       ),
     );

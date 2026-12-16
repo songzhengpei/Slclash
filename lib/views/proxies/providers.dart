@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/models/core.dart';
@@ -502,7 +503,7 @@ class _ProviderActionDock extends ConsumerWidget {
                         color: ink,
                       ),
                     )
-                  : Icon(
+                  : SlIcon(
                       icon,
                       size: 17,
                       color: ink.withValues(alpha: dark ? .86 : .76),

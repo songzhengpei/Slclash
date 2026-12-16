@@ -4,6 +4,8 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'config/settings_groups.dart';
+
 class CloseConnectionsItem extends ConsumerWidget {
   const CloseConnectionsItem({super.key});
 
@@ -13,7 +15,7 @@ class CloseConnectionsItem extends ConsumerWidget {
     final closeConnections = ref.watch(
       appSettingProvider.select((state) => state.closeConnections),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.autoCloseConnections),
       subtitle: Text(appLocalizations.autoCloseConnectionsDesc),
       delegate: SwitchDelegate(
@@ -25,6 +27,7 @@ class CloseConnectionsItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.close, tile);
   }
 }
 
@@ -37,7 +40,7 @@ class UsageItem extends ConsumerWidget {
     final onlyStatisticsProxy = ref.watch(
       appSettingProvider.select((state) => state.onlyStatisticsProxy),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.onlyStatisticsProxy),
       subtitle: Text(appLocalizations.onlyStatisticsProxyDesc),
       delegate: SwitchDelegate(
@@ -49,6 +52,7 @@ class UsageItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.usage, tile);
   }
 }
 
@@ -61,7 +65,7 @@ class MinimizeItem extends ConsumerWidget {
     final minimizeOnExit = ref.watch(
       appSettingProvider.select((state) => state.minimizeOnExit),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.minimizeOnExit),
       subtitle: Text(appLocalizations.minimizeOnExitDesc),
       delegate: SwitchDelegate(
@@ -73,6 +77,7 @@ class MinimizeItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.minimize, tile);
   }
 }
 
@@ -133,7 +138,7 @@ class AutoRunItem extends ConsumerWidget {
     final autoRun = ref.watch(
       appSettingProvider.select((state) => state.autoRun),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.autoRun),
       subtitle: Text(appLocalizations.autoRunDesc),
       delegate: SwitchDelegate(
@@ -145,6 +150,7 @@ class AutoRunItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.run, tile);
   }
 }
 
@@ -157,7 +163,7 @@ class HiddenItem extends ConsumerWidget {
     final hidden = ref.watch(
       appSettingProvider.select((state) => state.hidden),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.exclude),
       subtitle: Text(appLocalizations.excludeDesc),
       delegate: SwitchDelegate(
@@ -169,6 +175,7 @@ class HiddenItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.hidden, tile);
   }
 }
 
@@ -181,7 +188,7 @@ class AnimateTabItem extends ConsumerWidget {
     final isAnimateToPage = ref.watch(
       appSettingProvider.select((state) => state.isAnimateToPage),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.tabAnimation),
       subtitle: Text(appLocalizations.tabAnimationDesc),
       delegate: SwitchDelegate(
@@ -193,6 +200,7 @@ class AnimateTabItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.animate, tile);
   }
 }
 
@@ -205,7 +213,7 @@ class AutoCheckUpdateItem extends ConsumerWidget {
     final autoCheckUpdate = ref.watch(
       appSettingProvider.select((state) => state.autoCheckUpdate),
     );
-    return ListItem.switchItem(
+    final tile = ListItem.switchItem(
       title: Text(appLocalizations.autoCheckUpdate),
       subtitle: Text(appLocalizations.autoCheckUpdateDesc),
       delegate: SwitchDelegate(
@@ -217,14 +225,33 @@ class AutoCheckUpdateItem extends ConsumerWidget {
         },
       ),
     );
+    return settingsRow(context, SettingsGlyph.update, tile);
   }
 }
 
 class ApplicationSettingView extends StatelessWidget {
-  const ApplicationSettingView({super.key});
+  const ApplicationSettingView({super.key, this.renewal = useR43});
+
+  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
+    if (renewal && system.isAndroid) {
+      final zh = Localizations.localeOf(context).languageCode == 'zh';
+      return CommonScaffold(
+        title: context.appLocalizations.application,
+        body: SettingsGroups(
+          titles: [
+            zh ? '启动与显示' : 'Startup & display',
+            zh ? '连接与维护' : 'Connections & maintenance',
+          ],
+          groups: const [
+            [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
+            [CloseConnectionsItem(), UsageItem(), AutoCheckUpdateItem()],
+          ],
+        ),
+      );
+    }
     final List<Widget> items = [
       const MinimizeItem(),
       if (system.isDesktop) ...[

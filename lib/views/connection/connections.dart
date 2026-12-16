@@ -5,6 +5,7 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -206,6 +207,13 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
         builder: (context, state, _) {
           final connections = state.list;
           if (connections.isEmpty) {
+            if (useR45) {
+              return ActivityEmpty(
+                page: PageLabel.connections,
+                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                label: appLocalizations.nullTip(appLocalizations.connections),
+              );
+            }
             return NullStatus(
               label: appLocalizations.nullTip(appLocalizations.connections),
               illustration: const ConnectionEmptyIllustration(),

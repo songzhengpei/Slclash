@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/popup.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -52,7 +53,7 @@ class SlAppBarIconButton extends StatelessWidget {
         child: SizedBox.square(
           dimension: _tapSize,
           child: IconButton(
-            icon: Icon(icon, size: _iconSize),
+            icon: SlIcon(icon, size: _iconSize, duotone: false),
             onPressed: effectiveEnabled ? onPressed : null,
             color: color,
             style: const ButtonStyle(

@@ -148,6 +148,7 @@ class AdaptiveSheetScaffold extends StatefulWidget {
   final bool materialPreview;
   final List<SlAppBarAction> appBarActions;
   final VoidCallback? backAction;
+  final VoidCallback? nestedGlassClose;
   final Color? surfaceColor;
 
   const AdaptiveSheetScaffold({
@@ -158,6 +159,7 @@ class AdaptiveSheetScaffold extends StatefulWidget {
     this.materialPreview = false,
     this.appBarActions = const [],
     this.backAction,
+    this.nestedGlassClose,
     this.surfaceColor,
   });
 
@@ -260,6 +262,15 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
           const SizedBox(height: 6),
         ],
       );
+      if (widget.nestedGlassClose != null) {
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [sheetAppBar, Flexible(child: widget.body)],
+          ),
+        );
+      }
       if (finish != SheetFinish.original) {
         return SheetSurface(
           finish: finish,
@@ -346,7 +357,7 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
     VoidCallback? leadingOnPressed;
     if (type != SheetType.page) {
       if (useCloseIcon) {
-        leadingOnPressed = context.safeNestedPop;
+        leadingOnPressed = widget.nestedGlassClose ?? context.safeNestedPop;
         leading = Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: type == SheetType.bottomSheet
@@ -373,11 +384,21 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
             };
         leading = Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: SlAppBarIconButton(
-            icon: backIconData,
-            tooltip: materialLocalizations.backButtonTooltip,
-            onPressed: leadingOnPressed,
-          ),
+          child: widget.nestedGlassClose == null
+              ? SlAppBarIconButton(
+                  icon: backIconData,
+                  tooltip: materialLocalizations.backButtonTooltip,
+                  onPressed: leadingOnPressed,
+                )
+              : SoftOsSheetActionTemplate(
+                  surfaceColor: backgroundColor,
+                  child: SoftOsActionButton(
+                    icon: backIconData,
+                    tooltip: materialLocalizations.backButtonTooltip,
+                    onPressed: leadingOnPressed,
+                    compact: true,
+                  ),
+                ),
         );
       }
     } else if (route?.impliesAppBarDismissal == true) {

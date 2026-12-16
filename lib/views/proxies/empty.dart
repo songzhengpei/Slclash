@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -59,7 +60,7 @@ class ProxiesEmptyState extends StatelessWidget {
                       child: Container(
                         width: metrics.value(44),
                         height: metrics.value(44),
-                        decoration: BoxDecoration(
+                        decoration: useR49 ? null : BoxDecoration(
                           color: accent.withValues(alpha: 0.09),
                           borderRadius: BorderRadius.circular(
                             surge.radii.menuRow,
@@ -78,7 +79,7 @@ class ProxiesEmptyState extends StatelessWidget {
                                   strokeWidth: 2.2,
                                 ),
                               )
-                            : Icon(
+                            : SlIcon(
                                 icon,
                                 color: accent,
                                 size: metrics.value(22),

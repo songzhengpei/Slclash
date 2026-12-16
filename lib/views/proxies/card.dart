@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -390,11 +391,11 @@ class _ProxyComputedMark extends ConsumerWidget {
     }
     return Container(
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
+      decoration: useR49 ? null : BoxDecoration(
         shape: BoxShape.circle,
         color: surge.textSecondary.withValues(alpha: 0.12),
       ),
-      child: Icon(SurgeIcons.autoAwesome, size: 12, color: surge.textPrimary),
+      child: SlIcon(SurgeIcons.autoAwesome, size: 12, color: surge.textPrimary),
     );
   }
 }

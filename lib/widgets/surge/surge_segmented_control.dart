@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:flutter/material.dart';
 
 import 'dashboard_control_finish.dart';
@@ -418,7 +419,7 @@ class _SurgeSegment<T> extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (item.icon != null) ...[
-                Icon(item.icon, color: foreground, size: 15),
+                SlIcon(item.icon, duotone: false, color: foreground, size: 15),
                 const SizedBox(width: 5),
               ],
               Flexible(

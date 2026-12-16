@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -29,7 +30,7 @@ class SettingInfoCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.start,
           children: [
-            Flexible(child: Icon(info.iconData)),
+            Flexible(child: SlIcon(info.iconData)),
             const SizedBox(width: 8),
             Flexible(
               child: Text(

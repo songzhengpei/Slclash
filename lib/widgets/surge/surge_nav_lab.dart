@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:developer' show Timeline;
 import 'dart:ui' show FramePhase, FrameTiming;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:flutter/foundation.dart';
@@ -321,7 +322,7 @@ class _SurgeFinishDialogState extends State<SurgeFinishDialog> {
                 ),
               ),
               if (active)
-                Icon(SurgeIcons.confirm, color: colors.primary, size: 20),
+                SlIcon(SurgeIcons.confirm, color: colors.primary, size: 20),
             ],
           ),
         ),

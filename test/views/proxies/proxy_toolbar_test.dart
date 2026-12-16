@@ -5,13 +5,15 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/header_lab.dart';
 import 'package:fl_clash/views/proxies/proxy_toolbar.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host({
-  required int columns,
+  Widget? toolbar,
+  int columns = 1,
   VoidCallback? onSwitch,
   HeaderLab? lab,
   bool zh = true,
@@ -40,31 +42,32 @@ Widget _host({
       appBar: AppBar(
         title: const Text('代理'),
         actions: [
-          ProxyToolbar(
-            columns: columns,
-            onSwitch: onSwitch,
-            wrapMore: lab == null
-                ? null
-                : (child) => lab.target(child: child, counts: () => []),
-            overflow: SlAppBarOverflowAction(
-              tooltip: '更多',
-              popup: CommonPopupMenu(
-                items: [
-                  if (providers)
-                    PopupMenuItemData(
-                      icon: SurgeIcons.providerDownload,
-                      label: '提供者',
-                      onPressed: () {},
-                    ),
-                  PopupMenuItemData(
-                    icon: SurgeIcons.tune,
-                    label: '设置',
-                    onPressed: () {},
+          toolbar ??
+              ProxyToolbar(
+                columns: columns,
+                onSwitch: onSwitch,
+                wrapMore: lab == null
+                    ? null
+                    : (child) => lab.target(child: child, counts: () => []),
+                overflow: SlAppBarOverflowAction(
+                  tooltip: '更多',
+                  popup: CommonPopupMenu(
+                    items: [
+                      if (providers)
+                        PopupMenuItemData(
+                          icon: SurgeIcons.providerDownload,
+                          label: '提供者',
+                          onPressed: () {},
+                        ),
+                      PopupMenuItemData(
+                        icon: SurgeIcons.tune,
+                        label: '设置',
+                        onPressed: () {},
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
         ],
       ),
     ),
@@ -72,6 +75,62 @@ Widget _host({
 }
 
 void main() {
+  testWidgets('direct settings sliders retain M02 and legacy menus keep dots', (
+    tester,
+  ) async {
+    final lab = HeaderLab();
+    addTearDown(lab.dispose);
+    var calls = 0;
+    await tester.pumpWidget(
+      _host(
+        toolbar: ProxyToolbar.sheets(
+          showSliders: true,
+          onSettings: () => calls++,
+          wrapMore: (child) => lab.target(child: child, counts: () => []),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final glyph = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is ManagementSliders,
+    );
+    expect(tester.getSize(glyph), const Size.square(20));
+    expect(tester.renderObject(glyph), paintsExactlyCountTimes(#drawLine, 3));
+    expect(tester.renderObject(glyph), paintsExactlyCountTimes(#drawCircle, 3));
+    final tracks = paints;
+    for (final knob in const [
+      Offset(6.5, 4.5),
+      Offset(13.5, 10),
+      Offset(6.5, 15.5),
+    ]) {
+      tracks
+        ..line(p1: Offset(2, knob.dy), p2: Offset(18, knob.dy))
+        ..circle(
+          x: knob.dx,
+          y: knob.dy,
+          radius: 2.05,
+          style: PaintingStyle.fill,
+        );
+    }
+    expect(tester.renderObject(glyph), tracks);
+    expect(find.byIcon(SurgeIcons.moreVertical), findsNothing);
+    final settings = find.byTooltip('设置');
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    await tester.longPress(settings);
+    await tester.pumpAndSettle();
+    expect(find.text('04 轻透磨砂'), findsOneWidget);
+    expect(calls, 1);
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+    for (final toolbar in [ProxyToolbar.sheets(onSettings: () {}), null]) {
+      await tester.pumpWidget(_host(toolbar: toolbar));
+      await tester.pumpAndSettle();
+      expect(glyph, findsNothing);
+      expect(find.byIcon(SurgeIcons.moreVertical), findsOneWidget);
+    }
+  });
   for (final top in [0.0, 24.0, 45.0]) {
     testWidgets('anchor with $top dp status inset', (tester) async {
       await tester.binding.setSurfaceSize(const Size(384, 800));

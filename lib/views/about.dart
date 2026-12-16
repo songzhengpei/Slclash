@@ -1,5 +1,7 @@
+import 'tool_detail.dart';
 import 'dart:async';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -10,9 +12,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AboutView extends StatelessWidget {
-  const AboutView({super.key});
+  const AboutView({super.key, this.renewal = useR44});
+  final bool renewal;
 
   static const _unknown = 'unknown';
+
+  String? _known(String value) {
+    final clean = value.trim();
+    return switch (clean.toLowerCase()) {
+      '' || 'unknown' || 'vunknown' => null,
+      _ => clean,
+    };
+  }
 
   String get _coreVersion {
     final version = globalState.mihomoVersion;
@@ -94,95 +105,201 @@ class AboutView extends StatelessWidget {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final surge = SurgeTheme.of(context);
+    final version = _known(globalState.mihomoVersion);
+    final core = version == null ? 'Mihomo' : 'Mihomo $_coreVersion';
+    final date = _known(_coreReleaseDate);
     return CommonScaffold(
       title: appLocalizations.about,
-      body: ColoredBox(
-        color: surge.background,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            32 + MediaQuery.paddingOf(context).bottom,
-          ),
-          children: [
-            SurgeCard(
-              borderRadius: 18,
-              shadow: true,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Consumer(
-                    builder: (_, ref, _) {
-                      return _DeveloperModeDetector(
-                        child: Row(
-                          children: [
-                            Image.asset(
-                              'assets/images/icon.png',
-                              width: 58,
-                              height: 58,
+      backgroundColor: renewal ? surge.background : null,
+      body: renewal
+          ? ToolDetailList(
+              children: [
+                Consumer(
+                  builder: (_, ref, _) => _DeveloperModeDetector(
+                    onEnterDeveloperMode: () {
+                      ref
+                          .read(appSettingProvider.notifier)
+                          .update(
+                            (state) => state.copyWith(developerMode: true),
+                          );
+                      context.showNotifier(
+                        appLocalizations.developerModeEnableTip,
+                      );
+                    },
+
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
+                      child: Column(
+                        children: [
+                          Image.asset(
+                            'assets/images/icon.png',
+                            width: 76,
+                            height: 76,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            appName,
+                            style: context.typography.screenTitle.copyWith(
+                              color: surge.textPrimary,
                             ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            globalState.packageInfo.version,
+                            style: context.typography.itemLabel.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            appLocalizations.aboutDescription,
+                            textAlign: TextAlign.center,
+                            style: context.typography.supporting.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                ToolDetailGroup(
+                  children: [
+                    ToolDetailRow(
+                      ToolSymbol.update,
+                      appLocalizations.checkUpdate,
+                      onTap: () => _checkUpdate(context),
+                    ),
+                    ToolDetailRow(
+                      ToolSymbol.changes,
+                      appLocalizations.changelog,
+                      onTap: () => _showChangelog(context),
+                    ),
+                  ],
+                ),
+                ToolDetailGroup(
+                  children: [
+                    ToolDetailRow(
+                      ToolSymbol.code,
+                      appLocalizations.upstreamProject,
+                      detail: 'FlClash',
+                      onTap: () => globalState.openUrl(
+                        'https://github.com/chen08209/FlClash',
+                      ),
+                    ),
+                    ToolDetailRow(
+                      ToolSymbol.project,
+                      appLocalizations.project,
+                      detail: appName,
+                      onTap: () =>
+                          globalState.openUrl('https://github.com/$repository'),
+                    ),
+                    ToolDetailRow(
+                      ToolSymbol.core,
+                      appLocalizations.core,
+                      detail: date == null ? core : null,
+                      subtitle: date == null ? null : '$core · $date',
+                      onTap: () => globalState.openUrl(_coreSourceUrl),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : ColoredBox(
+              color: surge.background,
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  32 + MediaQuery.paddingOf(context).bottom,
+                ),
+                children: [
+                  SurgeCard(
+                    borderRadius: 18,
+                    shadow: true,
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Consumer(
+                          builder: (_, ref, _) {
+                            return _DeveloperModeDetector(
+                              child: Row(
                                 children: [
-                                  Text(
-                                    appName,
-                                    style: context.typography.appBarTitle
-                                        .copyWith(color: surge.textPrimary),
+                                  Image.asset(
+                                    'assets/images/icon.png',
+                                    width: 58,
+                                    height: 58,
                                   ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    globalState.packageInfo.version,
-                                    style: context.typography.supporting
-                                        .copyWith(color: surge.textSecondary),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    appLocalizations.coreReleaseInfo(
-                                      _coreVersion,
-                                      _coreReleaseDate,
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          appName,
+                                          style: context.typography.appBarTitle
+                                              .copyWith(
+                                                color: surge.textPrimary,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Text(
+                                          globalState.packageInfo.version,
+                                          style: context.typography.supporting
+                                              .copyWith(
+                                                color: surge.textSecondary,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          appLocalizations.coreReleaseInfo(
+                                            _coreVersion,
+                                            _coreReleaseDate,
+                                          ),
+                                          style: context.typography.supporting
+                                              .copyWith(
+                                                color: surge.textSecondary,
+                                              ),
+                                        ),
+                                      ],
                                     ),
-                                    style: context.typography.supporting
-                                        .copyWith(color: surge.textSecondary),
                                   ),
                                 ],
                               ),
-                            ),
-                          ],
+                              onEnterDeveloperMode: () {
+                                ref
+                                    .read(appSettingProvider.notifier)
+                                    .update(
+                                      (state) =>
+                                          state.copyWith(developerMode: true),
+                                    );
+                                context.showNotifier(
+                                  appLocalizations.developerModeEnableTip,
+                                );
+                              },
+                            );
+                          },
                         ),
-                        onEnterDeveloperMode: () {
-                          ref
-                              .read(appSettingProvider.notifier)
-                              .update(
-                                (state) => state.copyWith(developerMode: true),
-                              );
-                          context.showNotifier(
-                            appLocalizations.developerModeEnableTip,
-                          );
-                        },
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  Divider(height: 0, color: surge.separator),
-                  const SizedBox(height: 12),
-                  Text(
-                    appLocalizations.aboutDescription,
-                    style: context.typography.supporting.copyWith(
-                      color: surge.textSecondary,
+                        const SizedBox(height: 14),
+                        Divider(height: 0, color: surge.separator),
+                        const SizedBox(height: 12),
+                        Text(
+                          appLocalizations.aboutDescription,
+                          style: context.typography.supporting.copyWith(
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  _buildMoreSection(context),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            _buildMoreSection(context),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -215,7 +332,7 @@ class _AboutLinkItem extends StatelessWidget {
                 SizedBox.square(
                   dimension: 28,
                   child: Center(
-                    child: Icon(icon, size: 20, color: surge.primary),
+                    child: SlIcon(icon, size: 20, color: surge.primary),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -232,7 +349,7 @@ class _AboutLinkItem extends StatelessWidget {
                 SizedBox.square(
                   dimension: 28,
                   child: Center(
-                    child: Icon(
+                    child: SlIcon(
                       SurgeIcons.openInNew,
                       size: 18,
                       color: surge.textSecondary,

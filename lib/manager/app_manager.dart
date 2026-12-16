@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -374,7 +375,7 @@ class AppSidebarContainer extends ConsumerWidget {
                               state.copyWith(showLabel: !state.showLabel),
                         );
                   },
-                  icon: Icon(
+                  icon: SlIcon(
                     SurgeIcons.menu,
                     color: context.colorScheme.onSurfaceVariant,
                   ),

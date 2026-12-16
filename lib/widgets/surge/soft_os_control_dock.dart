@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/popup.dart';
@@ -163,8 +164,9 @@ class SoftOsIconButton extends StatelessWidget {
             child: SizedBox.square(
               dimension: effectiveVisualSize,
               child: Center(
-                child: Icon(
+                child: SlIcon(
                   icon,
+                  duotone: false,
                   size: effectiveIconSize,
                   color: surge.textPrimary.withValues(
                     alpha: surge.opacity.iconButtonForeground,
@@ -281,7 +283,7 @@ class SoftOsActionButton extends StatelessWidget {
                           ),
                           child:
                               child ??
-                              Icon(icon, size: iconSize, color: foreground),
+                              SlIcon(icon, duotone: false, size: iconSize, color: foreground),
                         ),
                 ),
               ),
@@ -427,7 +429,7 @@ class SoftOsActionDockButton extends StatelessWidget {
                       ),
                       child:
                           child ??
-                          Icon(icon, size: iconSize, color: foreground),
+                          SlIcon(icon, duotone: false, size: iconSize, color: foreground),
                     ),
             ),
           ),
@@ -910,8 +912,9 @@ class SoftOsDockButton extends StatelessWidget {
                         color: foreground,
                       ),
                     )
-                  : Icon(
+                  : SlIcon(
                       icon,
+                      duotone: false,
                       size: metrics.value(
                         iconSize ?? surge.controls.dockButtonIconSize,
                       ),

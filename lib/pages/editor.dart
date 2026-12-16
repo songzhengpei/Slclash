@@ -1,10 +1,14 @@
 import 'dart:convert';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/editor_renewal.dart';
+import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,17 +17,23 @@ import 'package:re_editor/re_editor.dart';
 import 'package:re_highlight/languages/javascript.dart';
 import 'package:re_highlight/languages/json.dart';
 import 'package:re_highlight/languages/yaml.dart';
+import 'package:re_highlight/styles/atom-one-dark.dart';
 import 'package:re_highlight/styles/atom-one-light.dart';
+
+part 'profile_preview_editor.dart';
 
 typedef EditingValueChangeBuilder = Widget Function(CodeLineEditingValue value);
 typedef TextEditingValueChangeBuilder = Widget Function(TextEditingValue value);
 
 class EditorPage extends ConsumerStatefulWidget {
+  final bool renewal;
   final String title;
   final String? content;
   final List<Language> languages;
   final bool supportRemoteDownload;
   final bool titleEditable;
+  final bool profilePreview;
+  final VoidCallback? onPreviewRetry;
   final Function(BuildContext context, String title, String content)? onSave;
   final Future<bool> Function(
     BuildContext context,
@@ -34,9 +44,12 @@ class EditorPage extends ConsumerStatefulWidget {
 
   const EditorPage({
     super.key,
+    this.renewal = useR48,
     required this.title,
     required this.content,
     this.titleEditable = false,
+    this.profilePreview = false,
+    this.onPreviewRetry,
     this.onSave,
     this.onPop,
     this.supportRemoteDownload = false,
@@ -95,6 +108,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   void didUpdateWidget(covariant oldWidget) {
     super.didUpdateWidget(oldWidget);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final content = widget.content;
       if (content != null && oldWidget.content != content) {
         _controller.text = content;
@@ -155,6 +169,87 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final isMobileView = ref.watch(isMobileViewProvider);
+    final preview = widget.profilePreview && readOnly;
+    final writing = widget.renewal && !readOnly;
+    final styled = preview || writing;
+    final surge = SurgeTheme.of(context);
+    final mono = context.typography.technical;
+    final codeEditor = CodeEditor(
+      readOnly: readOnly,
+      autofocus: false,
+      showCursorWhenReadOnly: false,
+      findController: _findController,
+      findBuilder: preview
+          ? null
+          : writing
+          ? (context, controller, _) => _WriteFind(controller)
+          : (context, controller, readOnly) => FindPanel(
+              controller: controller,
+              readOnly: readOnly,
+              isMobileView: isMobileView,
+            ),
+      padding: styled
+          ? const EdgeInsets.fromLTRB(0, 10, 10, 16)
+          : const EdgeInsets.only(right: 16),
+      autocompleteSymbols: true,
+      focusNode: _focusNode,
+      scrollbarBuilder: (context, child, details) {
+        return CommonScrollBar(controller: details.controller, child: child);
+      },
+      toolbarController: _toolbarController,
+      indicatorBuilder:
+          (context, editingController, chunkController, notifier) {
+            return Row(
+              children: [
+                DefaultCodeLineNumber(
+                  controller: editingController,
+                  notifier: notifier,
+                  textStyle: styled
+                      ? mono.copyWith(color: surge.textSecondary)
+                      : null,
+                  focusedTextStyle: styled
+                      ? mono.copyWith(color: surge.textPrimary)
+                      : null,
+                ),
+                DefaultCodeChunkIndicator(
+                  width: 20,
+                  controller: chunkController,
+                  notifier: notifier,
+                ),
+              ],
+            );
+          },
+      shortcutsActivatorsBuilder: const DefaultCodeShortcutsActivatorsBuilder(),
+      controller: _controller,
+      style: CodeEditorStyle(
+        fontSize: mono.fontSize,
+        fontFamily: mono.fontFamily,
+        textColor: styled ? surge.textPrimary : null,
+        backgroundColor: styled ? surge.card : null,
+        chunkIndicatorColor: styled ? surge.textSecondary : null,
+        highlightColor: styled ? surge.primary.withValues(alpha: .18) : null,
+        codeTheme: CodeHighlightTheme(
+          languages: {
+            if (widget.languages.contains(Language.yaml))
+              'yaml': CodeHighlightThemeMode(mode: langYaml),
+            if (widget.languages.contains(Language.javaScript))
+              'javascript': CodeHighlightThemeMode(mode: langJavascript),
+            if (widget.languages.contains(Language.json))
+              'json': CodeHighlightThemeMode(mode: langJson),
+          },
+          theme: styled ? _previewSyntax(context) : atomOneLightTheme,
+        ),
+      ),
+    );
+    if (preview) {
+      return _ProfilePreviewEditor(
+        title: widget.title,
+        content: widget.content,
+        retry: widget.onPreviewRetry,
+        controller: _findController,
+        editor: codeEditor,
+      );
+    }
     return CommonPopScope(
       onPop: (context) async {
         if (widget.onPop == null) {
@@ -172,6 +267,18 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       },
       child: CommonScaffold(
         appBar: AppBar(
+          backgroundColor: writing ? surge.background : null,
+          titleSpacing: writing ? 4 : null,
+          bottom: writing
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(1),
+                  child: Divider(
+                    height: 1,
+                    thickness: surge.spacing.hairline,
+                    color: surge.separator,
+                  ),
+                )
+              : null,
           title: TextField(
             maxLength: 20,
             enabled: widget.titleEditable,
@@ -181,43 +288,61 @@ class _EditorPageState extends ConsumerState<EditorPage> {
               counter: const SizedBox(),
               hintText: appLocalizations.unnamed,
             ),
-            style: context.textTheme.titleLarge,
+            style: writing
+                ? context.typography.appBarTitle.copyWith(
+                    color: surge.textPrimary,
+                  )
+                : context.textTheme.titleLarge,
             autofocus: false,
           ),
           actions: [
             ValueListenableBuilder(
               valueListenable: _controller,
-              builder: (_, __, ___) {
+              builder: (_, _, _) {
                 return ValueListenableBuilder(
                   valueListenable: _titleController,
-                  builder: (_, __, ___) {
+                  builder: (_, _, _) {
+                    final dirty =
+                        !readOnly &&
+                        (_controller.text != widget.content ||
+                            _titleController.text != widget.title);
+                    final save = SlAppBarIconAction(
+                      icon: SurgeIcons.save,
+                      tooltip: appLocalizations.save,
+                      onPressed: dirty
+                          ? () => widget.onSave!(
+                              context,
+                              _titleController.text,
+                              _controller.text,
+                            )
+                          : null,
+                    );
                     return SlAppBarActionsRenderer(
+                      softOs: writing,
                       actions: [
-                        if (!readOnly)
-                          SlAppBarIconAction(
-                            icon: SurgeIcons.save,
-                            tooltip: appLocalizations.save,
-                            onPressed:
-                                _controller.text != widget.content ||
-                                    _titleController.text != widget.title
-                                ? () {
-                                    widget.onSave!(
-                                      context,
-                                      _titleController.text,
-                                      _controller.text,
-                                    );
-                                  }
-                                : null,
-                          ),
+                        if (writing)
+                          SlAppBarActionGroup(
+                            actions: [
+                              SlAppBarIconAction(
+                                icon: SurgeIcons.search,
+                                tooltip: appLocalizations.search,
+                                onPressed: _handleSearch,
+                              ),
+                              save,
+                            ],
+                          )
+                        else if (!readOnly)
+                          save,
                         SlAppBarOverflowAction(
                           tooltip: appLocalizations.more,
                           popup: CommonPopupMenu(
                             items: [
-                              PopupMenuItemData(
-                                icon: SurgeIcons.search,
-                                label: appLocalizations.search,
-                                onPressed: _handleSearch,
-                              ),
+                              if (!writing)
+                                PopupMenuItemData(
+                                  icon: SurgeIcons.search,
+                                  label: appLocalizations.search,
+                                  onPressed: _handleSearch,
+                                ),
                               PopupMenuItemData(
                                 icon: SurgeIcons.undo,
                                 label: appLocalizations.undo,
@@ -260,63 +385,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         ),
         body: Stack(
           children: [
-            CodeEditor(
-              readOnly: readOnly,
-              autofocus: false,
-              showCursorWhenReadOnly: false,
-              findController: _findController,
-              findBuilder: (context, controller, readOnly) => FindPanel(
-                controller: controller,
-                readOnly: readOnly,
-                isMobileView: isMobileView,
-              ),
-              padding: const EdgeInsets.only(right: 16),
-              autocompleteSymbols: true,
-              focusNode: _focusNode,
-              scrollbarBuilder: (context, child, details) {
-                return CommonScrollBar(
-                  controller: details.controller,
-                  child: child,
-                );
-              },
-              toolbarController: _toolbarController,
-              indicatorBuilder:
-                  (context, editingController, chunkController, notifier) {
-                    return Row(
-                      children: [
-                        DefaultCodeLineNumber(
-                          controller: editingController,
-                          notifier: notifier,
-                        ),
-                        DefaultCodeChunkIndicator(
-                          width: 20,
-                          controller: chunkController,
-                          notifier: notifier,
-                        ),
-                      ],
-                    );
-                  },
-              shortcutsActivatorsBuilder:
-                  const DefaultCodeShortcutsActivatorsBuilder(),
-              controller: _controller,
-              style: CodeEditorStyle(
-                fontSize: context.typography.technical.fontSize,
-                fontFamily: context.typography.technical.fontFamily,
-                codeTheme: CodeHighlightTheme(
-                  languages: {
-                    if (widget.languages.contains(Language.yaml))
-                      'yaml': CodeHighlightThemeMode(mode: langYaml),
-                    if (widget.languages.contains(Language.javaScript))
-                      'javascript': CodeHighlightThemeMode(
-                        mode: langJavascript,
-                      ),
-                    if (widget.languages.contains(Language.json))
-                      'json': CodeHighlightThemeMode(mode: langJson),
-                  },
-                  theme: atomOneLightTheme,
-                ),
-              ),
-            ),
+            codeEditor,
             FadeBox(
               child: widget.content == null
                   ? Container(
@@ -328,6 +397,152 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                       ),
                     )
                   : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WriteFind extends StatelessWidget implements PreferredSizeWidget {
+  const _WriteFind(this.controller);
+  final CodeFindController controller;
+  @override
+  Size get preferredSize => Size.fromHeight(
+    controller.value == null
+        ? 0
+        : controller.value!.replaceMode
+        ? 144
+        : 96,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final value = controller.value;
+    if (value == null) return const SizedBox.shrink();
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final surge = SurgeTheme.of(context);
+    final result = value.result;
+    Widget field(bool replace) => Expanded(
+      child: TextField(
+        controller: replace
+            ? controller.replaceInputController
+            : controller.findInputController,
+        focusNode: replace
+            ? controller.replaceInputFocusNode
+            : controller.findInputFocusNode,
+        style: context.typography.itemLabel,
+        decoration: InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          hintText: replace
+              ? (zh ? '替换为' : 'Replace with')
+              : context.appLocalizations.search,
+        ),
+        onSubmitted: (_) {
+          if (result != null) controller.nextMatch();
+          controller.findInputFocusNode.requestFocus();
+        },
+      ),
+    );
+    Widget button(
+      IconData icon,
+      String label,
+      VoidCallback? action, {
+      bool active = false,
+    }) => IconButton(
+      tooltip: label,
+      icon: SlIcon(icon, size: 20),
+      onPressed: action,
+      style: IconButton.styleFrom(
+        backgroundColor: active ? surge.selectedFill : null,
+      ),
+    );
+    return Material(
+      color: surge.background,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 48,
+              child: Row(
+                children: [
+                  field(false),
+                  button(
+                    SurgeIcons.textFields,
+                    zh ? '区分大小写' : 'Match case',
+                    controller.toggleCaseSensitive,
+                    active: value.option.caseSensitive,
+                  ),
+                  button(
+                    SurgeIcons.dataObject,
+                    zh ? '正则表达式' : 'Regular expression',
+                    controller.toggleRegex,
+                    active: value.option.regex,
+                  ),
+                  button(
+                    SurgeIcons.close,
+                    MaterialLocalizations.of(context).closeButtonTooltip,
+                    controller.close,
+                  ),
+                ],
+              ),
+            ),
+            if (value.replaceMode)
+              SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    field(true),
+                    button(
+                      SurgeIcons.findReplace,
+                      zh ? '替换当前' : 'Replace',
+                      result == null ? null : controller.replaceMatch,
+                    ),
+                    button(
+                      SurgeIcons.libraryOutline,
+                      zh ? '全部替换' : 'Replace all',
+                      result == null ? null : controller.replaceAllMatches,
+                    ),
+                  ],
+                ),
+              ),
+            SizedBox(
+              height: 48,
+              child: Row(
+                children: [
+                  button(
+                    value.replaceMode ? SurgeIcons.expandLess : SurgeIcons.expandMore,
+                    zh ? '切换替换' : 'Toggle replace',
+                    controller.toggleMode,
+                  ),
+                  Expanded(
+                    child: Text(
+                      result == null
+                          ? context.appLocalizations.none
+                          : '${result.index + 1}/${result.matches.length}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.typography.supporting.copyWith(
+                        color: surge.textSecondary,
+                      ),
+                    ),
+                  ),
+                  button(
+                    SurgeIcons.arrowUp,
+                    zh ? '上一个' : 'Previous',
+                    result == null ? null : controller.previousMatch,
+                  ),
+                  button(
+                    SurgeIcons.arrowDown,
+                    zh ? '下一个' : 'Next',
+                    result == null ? null : controller.nextMatch,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -418,7 +633,7 @@ class FindPanel extends StatelessWidget implements PreferredSizeWidget {
                 const SizedBox(width: 2),
                 IconButton.filledTonal(
                   onPressed: controller.close,
-                  icon: const Icon(
+                  icon: const SlIcon(
                     SurgeIcons.close,
                     size: SurgeIconSize.inline,
                   ),
@@ -534,7 +749,7 @@ class FindPanel extends StatelessWidget implements PreferredSizeWidget {
   }
 
   Widget _buildIconButton({required IconData icon, VoidCallback? onPressed}) {
-    return IconButton(onPressed: onPressed, icon: Icon(icon, size: 16));
+    return IconButton(onPressed: onPressed, icon: SlIcon(icon, size: 16));
   }
 }
 

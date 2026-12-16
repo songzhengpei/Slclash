@@ -101,6 +101,9 @@ abstract final class SurgeIcons {
   static const undo = Icons.undo_rounded;
   static const redo = Icons.redo_rounded;
   static const dragHandle = Icons.drag_handle_rounded;
+  static const reorderGrip = Icons.drag_indicator_rounded;
+  static const scanProfile = Icons.qr_code_scanner_rounded;
+  static const profileFile = Icons.description_outlined;
   static const play = Icons.play_arrow_rounded;
   static const pause = Icons.pause_circle_outline_rounded;
   static const stop = Icons.stop_rounded;
@@ -200,4 +203,15 @@ abstract final class SurgeIcons {
   static const youtube = Icons.smart_display_rounded;
   static const health = Icons.eco_rounded;
   static const wifiDisabled = Icons.wifi_tethering_off_rounded;
+
+  // Editor, scanner and list navigation
+  static const photoLibrary = Icons.photo_library_outlined;
+  static const errorOutline = Icons.error_outline_rounded;
+  static const textFields = Icons.text_fields;
+  static const dataObject = Icons.data_object;
+  static const findReplace = Icons.find_replace;
+  static const libraryOutline = Icons.library_books_outlined;
+  static const expandLess = Icons.expand_less;
+  static const expandMore = Icons.expand_more;
+  static const verticalAlignBottom = Icons.vertical_align_bottom_rounded;
 }

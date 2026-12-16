@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -140,19 +142,27 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
         valueListenable: _requestsStateNotifier,
         builder: (_, state, _) {
           final autoScrollToEnd = state.autoScrollToEnd;
+          void toggleFollow() {
+            _requestsStateNotifier.value = _requestsStateNotifier.value
+                .copyWith(
+                  autoScrollToEnd:
+                      !_requestsStateNotifier.value.autoScrollToEnd,
+                );
+          }
+
+          if (useR45) {
+            return FollowActivityButton(
+              following: autoScrollToEnd,
+              onTap: toggleFollow,
+            );
+          }
           return FadeRotationScaleBox(
             child: FloatingActionButton(
               key: ValueKey(autoScrollToEnd),
-              onPressed: () {
-                _requestsStateNotifier.value = _requestsStateNotifier.value
-                    .copyWith(
-                      autoScrollToEnd:
-                          !_requestsStateNotifier.value.autoScrollToEnd,
-                    );
-              },
+              onPressed: toggleFollow,
               child: autoScrollToEnd
-                  ? const Icon(SurgeIcons.block)
-                  : const Icon(SurgeIcons.verticalAlignTop),
+                  ? const SlIcon(SurgeIcons.block)
+                  : const SlIcon(SurgeIcons.verticalAlignTop),
             ),
           );
         },
@@ -162,7 +172,15 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
         builder: (context, state, _) {
           final requests = state.list;
           if (requests.isEmpty) {
+            if (useR45) {
+              return ActivityEmpty(
+                page: PageLabel.requests,
+                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                label: appLocalizations.nullTip(appLocalizations.requests),
+              );
+            }
             return NullStatus(
+              emptyIcon: SurgeIcons.requests,
               label: appLocalizations.nullTip(appLocalizations.requests),
             );
           }

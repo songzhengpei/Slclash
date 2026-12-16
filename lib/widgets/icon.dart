@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/cache.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart';
@@ -14,7 +15,7 @@ class CommonTargetIcon extends StatelessWidget {
   const CommonTargetIcon({super.key, required this.src});
 
   Widget _defaultIcon() {
-    return const Icon(SurgeIcons.target);
+    return const SlIcon(SurgeIcons.target);
   }
 
   Widget _buildIcon() {

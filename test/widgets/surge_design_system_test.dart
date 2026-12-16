@@ -607,13 +607,20 @@ void main() {
       final overviewCard = File(
         'lib/views/dashboard/widgets/network_overview_card.dart',
       ).readAsStringSync();
+      String compact(String source) => source.replaceAll(RegExp(r'\s+'), '');
       expect(
-        dashboardCard,
-        contains('Icon(icon, size: 17, color: iconColor ?? surge.primary)'),
+        compact(dashboardCard),
+        contains(
+          'SlIcon(icon,size:17,'
+          'color:iconColor??(useR49?surge.textPrimary:surge.primary),',
+        ),
       );
       expect(
-        overviewCard,
-        contains('color: isStart ? surge.primary : surge.inactive'),
+        compact(overviewCard),
+        contains(
+          'color:useR49?(isStart?surge.textPrimary:surge.textSecondary)'
+          ':(isStart?surge.primary:surge.inactive),',
+        ),
       );
       final networkDetection = File(
         'lib/views/dashboard/widgets/network_detection.dart',
@@ -623,8 +630,11 @@ void main() {
         contains('final isStart = ref.watch(isStartProvider)'),
       );
       expect(
-        networkDetection,
-        contains('iconColor: isStart ? surge.primary : surge.inactive'),
+        compact(networkDetection),
+        contains(
+          'iconColor:useR49?(isStart?null:surge.textSecondary)'
+          ':(isStart?surge.primary:surge.inactive),',
+        ),
       );
     },
   );

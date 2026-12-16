@@ -13,6 +13,80 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _AppSource extends SystemAction {
+  _AppSource(this.failFirst);
+  final bool failFirst;
+  int loads = 0;
+
+  @override
+  Future<List<Package>> getPackages() async {
+    loads++;
+    if (failFirst && loads == 1) throw StateError('Unavailable');
+    return [
+      for (final name in ['Apple', 'Berry', 'Cherry'])
+        Package(
+          packageName: 'test.${name.toLowerCase()}',
+          label: name,
+          system: false,
+          internet: true,
+          lastUpdateTime: 0,
+        ),
+    ];
+  }
+}
+
+Future<ProviderContainer> _renewed(
+  WidgetTester tester, {
+  bool failFirst = false,
+  bool large = false,
+}) async {
+  await tester.binding.setSurfaceSize(Size(large ? 320 : 384, 800));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final container = ProviderContainer(
+    overrides: [systemActionProvider.overrideWith(() => _AppSource(failFirst))],
+  );
+  globalState.container = container;
+  addTearDown(container.dispose);
+  final subscription = container.listen(vpnSettingProvider, (_, _) {});
+  addTearDown(subscription.close);
+  container.read(vpnSettingProvider.notifier).value = const VpnProps(
+    smartAutoStop: true,
+    smartAutoStopApplications: ['test.cherry', 'test.removed'],
+    smartAutoStopNetworks: ['192.0.2.0/24'],
+  );
+  final textTheme = buildSlclashTextTheme();
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        locale: large ? const Locale('en') : const Locale('zh', 'CN'),
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        theme: ThemeData(
+          brightness: large ? Brightness.dark : Brightness.light,
+          textTheme: textTheme,
+          extensions: [
+            large ? SurgeTheme.dark() : SurgeTheme.light(),
+            SurgeTypography.fromTextTheme(textTheme),
+          ],
+        ),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
+          child: child!,
+        ),
+        home: const SmartPauseApplicationsPage(renewal: true),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return container;
+}
+
 void main() {
   const channel = MethodChannel('com.follow.clash/service');
   var permission = false;
@@ -29,6 +103,82 @@ void main() {
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
+  );
+  testWidgets('permission card opens settings and refreshes on resume', (
+    tester,
+  ) async {
+    await _renewed(tester);
+    expect(find.byType(SurgeCard), findsOneWidget);
+    expect(find.text('未授权'), findsOneWidget);
+    expect(find.textContaining('30 秒'), findsOneWidget);
+    await tester.tap(find.text('使用情况访问权限'));
+    await tester.pumpAndSettle();
+    expect(calls, contains('openUsageAccessSettings'));
+    permission = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('已授权'), findsOneWidget);
+    await tester.tap(find.text('已授权'));
+    await tester.pumpAndSettle();
+    expect(calls.where((c) => c == 'openUsageAccessSettings'), hasLength(2));
+  });
+
+  testWidgets('selection stays sorted by initial pins and saves removed apps', (
+    tester,
+  ) async {
+    final container = await _renewed(tester);
+    expect(find.text('已选 2 个应用'), findsOneWidget);
+    final list = find.byType(PackageSelectionList);
+    List<String> order() => tester
+        .widget<PackageSelectionList>(list)
+        .packages
+        .map((p) => p.label)
+        .toList();
+    expect(order(), ['Cherry', 'test.removed', 'Apple', 'Berry']);
+    await tester.tap(find.byKey(const Key('test.removed')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 个应用'), findsOneWidget);
+    await tester.tap(find.text('Berry'));
+    await tester.pumpAndSettle();
+    expect(order(), ['Cherry', 'Apple', 'Berry']);
+    expect(container.read(vpnSettingProvider).smartAutoStopApplications, [
+      'test.cherry',
+      'test.berry',
+    ]);
+    expect(container.read(vpnSettingProvider).smartAutoStopNetworks, [
+      '192.0.2.0/24',
+    ]);
+    expect(find.text('已选 2 个应用'), findsOneWidget);
+  });
+
+  testWidgets(
+    'retry, filtering and selection survive large text and keyboard',
+    (tester) async {
+      await _renewed(tester, large: true, failFirst: true);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Retry loading apps'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(SurgeIcons.search));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.text('Usage access'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'TEST.APP');
+      await tester.pumpAndSettle();
+      expect(find.text('Berry'), findsNothing);
+      await tester.tap(find.text('Apple'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 selected'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Cherry');
+      await tester.pumpAndSettle();
+      expect(find.text('Apple'), findsNothing);
+      expect(find.byKey(const Key('test.cherry')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
   );
   testWidgets(
     'app-only settings are visible and multi-select leaves networks untouched',

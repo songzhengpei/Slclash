@@ -1,8 +1,10 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -125,17 +127,25 @@ class _LogsViewState extends ConsumerState<LogsView> {
         valueListenable: _logsStateNotifier,
         builder: (_, state, _) {
           final autoScrollToEnd = state.autoScrollToEnd;
+          void toggleFollow() {
+            _logsStateNotifier.value = _logsStateNotifier.value.copyWith(
+              autoScrollToEnd: !_logsStateNotifier.value.autoScrollToEnd,
+            );
+          }
+
+          if (useR45) {
+            return FollowActivityButton(
+              following: autoScrollToEnd,
+              onTap: toggleFollow,
+            );
+          }
           return FadeRotationScaleBox(
             child: FloatingActionButton(
               key: ValueKey(autoScrollToEnd),
-              onPressed: () {
-                _logsStateNotifier.value = _logsStateNotifier.value.copyWith(
-                  autoScrollToEnd: !_logsStateNotifier.value.autoScrollToEnd,
-                );
-              },
+              onPressed: toggleFollow,
               child: autoScrollToEnd
-                  ? const Icon(SurgeIcons.block)
-                  : const Icon(SurgeIcons.verticalAlignTop),
+                  ? const SlIcon(SurgeIcons.block)
+                  : const SlIcon(SurgeIcons.verticalAlignTop),
             ),
           );
         },
@@ -145,6 +155,13 @@ class _LogsViewState extends ConsumerState<LogsView> {
         builder: (context, state, _) {
           final logs = state.list;
           if (logs.isEmpty) {
+            if (useR45) {
+              return ActivityEmpty(
+                page: PageLabel.logs,
+                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                label: appLocalizations.nullTip(appLocalizations.logs),
+              );
+            }
             return NullStatus(
               illustration: const LogEmptyIllustration(),
               label: appLocalizations.nullTip(appLocalizations.logs),
@@ -214,6 +231,13 @@ class LogItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final levelColor = log.logLevel.color(context) ?? surge.textSecondary;
+    if (useR45) {
+      return ActivityLogRow(
+        log: log,
+        onClick: onClick,
+        showDivider: showDivider,
+      );
+    }
     return SurgePressable(
       scaleFeedback: false,
       overlayInsets: EdgeInsets.symmetric(vertical: surge.spacing.hairline),
@@ -311,6 +335,82 @@ class _LogsListDivider extends StatelessWidget {
       height: 0,
       thickness: surge.spacing.hairline,
       color: surge.separator.withValues(alpha: 0.56),
+    );
+  }
+}
+
+class ActivityLogRow extends StatelessWidget {
+  const ActivityLogRow({
+    super.key,
+    required this.log,
+    this.onClick,
+    this.showDivider = true,
+  });
+  final Log log;
+  final ValueChanged<String>? onClick;
+  final bool showDivider;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final level = log.logLevel;
+    final color = level.color(context) ?? surge.textSecondary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              SurgePressable(
+                compact: true,
+                onTap: onClick == null ? null : () => onClick!(level.name),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: .09),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      level.name,
+                      style: context.typography.badgeLabel.copyWith(
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                log.dateTime,
+                style: context.typography.techLabel.copyWith(
+                  color: surge.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          SelectableText(
+            log.payload,
+            style: context.typography.supporting.copyWith(
+              color: surge.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (showDivider)
+            Divider(
+              height: 0,
+              thickness: surge.spacing.hairline,
+              color: surge.separator.withValues(alpha: .42),
+            ),
+        ],
+      ),
     );
   }
 }

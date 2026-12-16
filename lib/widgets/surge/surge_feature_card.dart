@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:flutter/material.dart';
 
 import 'surge_pressable.dart';
@@ -72,7 +73,7 @@ class SurgeFeatureCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (icon != null) ...[
-                      Icon(icon, color: onBaseColor, size: 24),
+                      SlIcon(icon, duotone: false, color: onBaseColor, size: 24),
                       const SizedBox(width: 10),
                     ],
                     Expanded(

@@ -95,10 +95,11 @@ Widget _baseContent(
           child: DecoratedBox(
             decoration: selected && beacon ? mark : const BoxDecoration(),
             child: Center(
-              child: Icon(
+              child: SlIcon(
                 selected ? item.icon : item.iconOutlined,
                 color: iconColor,
                 size: SurgeIconSize.navigation,
+                duotone: false,
               ),
             ),
           ),

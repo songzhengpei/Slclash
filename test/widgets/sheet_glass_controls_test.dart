@@ -221,7 +221,7 @@ void main() {
         matching: find.byType(SoftOsActionButton),
       );
       Icon iconOf(Finder target) => tester.widget<Icon>(
-        find.descendant(of: target, matching: find.byType(Icon)),
+        find.descendant(of: target, matching: find.bySubtype<Icon>()),
       );
       final outside = find.byKey(const ValueKey('outside-title'));
       final targets = [

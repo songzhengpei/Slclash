@@ -93,7 +93,7 @@ void main() {
       final icon = tester.widget<Icon>(
         find.descendant(
           of: find.byType(SlAppBarIconButton),
-          matching: find.byType(Icon),
+          matching: find.bySubtype<Icon>(),
         ),
       );
       expect(icon.size, 24);

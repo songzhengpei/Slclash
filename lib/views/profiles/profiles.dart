@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/profile_order.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -11,8 +12,13 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
+import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/views/proxies/common.dart';
+import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,7 +27,70 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'edit.dart';
 import 'media_check.dart';
 import 'preview.dart';
+import 'profile_form.dart';
 import 'url_import_decoration.dart';
+
+part 'profile_node_preview.dart';
+
+const bool useR36 = useR35 && bool.fromEnvironment('SLCLASH_R36');
+const bool useR37 = useR35 && bool.fromEnvironment('SLCLASH_R37');
+
+@visibleForTesting
+bool? debugRenewProfileMenus;
+
+bool get _renewMenus {
+  var enabled = useR37;
+  assert(() {
+    enabled = debugRenewProfileMenus ?? enabled;
+    return true;
+  }());
+  return enabled;
+}
+
+class ProfilesToolbar extends StatelessWidget {
+  const ProfilesToolbar({
+    super.key,
+    required this.profiles,
+    required this.onSync,
+    required this.onManage,
+  });
+
+  final List<Profile> profiles;
+  final VoidCallback onSync;
+  final VoidCallback onManage;
+
+  @override
+  Widget build(BuildContext context) {
+    final syncAll = Localizations.localeOf(context).languageCode == 'zh'
+        ? '同步全部订阅'
+        : 'Sync all subscriptions';
+    return SurgeManagementToolbar(
+      label: context.appLocalizations.profileManagement,
+      onManage: onManage,
+      leading: profiles.any((profile) => profile.type == ProfileType.url)
+          ? (ink) => ManagementButton(
+              tooltip: syncAll,
+              icon: SlIcon(SurgeIcons.sync, size: 20, color: ink),
+              // Leave room for CommonPopupRoute's safe offset on narrow screens.
+              popup: LayoutBuilder(
+                builder: (_, bounds) => ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: bounds.maxWidth - 32),
+                  child: CommonPopupMenu(
+                    items: [
+                      PopupMenuItemData(
+                        icon: SurgeIcons.sync,
+                        label: syncAll,
+                        onPressed: onSync,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+}
 
 class ProfilesView extends StatefulWidget {
   const ProfilesView({super.key});
@@ -78,6 +147,47 @@ class _ProfilesViewState extends State<ProfilesView> {
     _isUpdating = false;
   }
 
+  void _showManagement(List<Profile> profiles) {
+    showSheet(
+      context: context,
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
+      builder: (_) => AdaptiveSheetScaffold(
+        materialPreview: true,
+        body: ProfilesManageSheet(
+          profiles: profiles,
+          currentProfileId: _renewMenus
+              ? globalState.container.read(currentProfileIdProvider)
+              : null,
+          onReordered: (list) =>
+              globalState.container.read(profilesProvider.notifier).reorder(list),
+        ),
+        title: context.appLocalizations.profileManagement,
+        appBarActions: const [],
+      ),
+    );
+  }
+
+  AppBar _buildAppBar(List<Profile> profiles) {
+    return AppBar(
+      automaticallyImplyLeading: false,
+      centerTitle: false,
+      title: Text(
+        context.appLocalizations.profiles,
+        style: context.typography.rootAppBarTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        softWrap: false,
+      ),
+      actions: [
+        ProfilesToolbar(
+          profiles: profiles,
+          onManage: () => _showManagement(profiles),
+          onSync: () => unawaited(_updateProfiles(profiles)),
+        ),
+      ],
+    );
+  }
+
   List<SlAppBarAction> _buildActions(List<Profile> profiles) {
     return [
       SlAppBarOverflowAction(
@@ -95,23 +205,7 @@ class _ProfilesViewState extends State<ProfilesView> {
             PopupMenuItemData(
               icon: SurgeIcons.tune,
               label: context.appLocalizations.settings,
-              onPressed: () {
-                showSheet(
-                  context: context,
-                  props: const SheetProps(
-                    isScrollControlled: true,
-                    materialPreview: true,
-                  ),
-                  builder: (_) {
-                    return AdaptiveSheetScaffold(
-                      materialPreview: true,
-                      body: _ProfilesManageSheet(profiles: profiles),
-                      title: context.appLocalizations.profileManagement,
-                      appBarActions: const [],
-                    );
-                  },
-                );
-              },
+              onPressed: () => _showManagement(profiles),
             ),
           ],
         ),
@@ -134,7 +228,8 @@ class _ProfilesViewState extends State<ProfilesView> {
           backgroundColor: surge.background,
           isLoading: isLoading,
           title: context.appLocalizations.profiles,
-          appBarActions: _buildActions(state.profiles),
+          appBar: useR35 ? _buildAppBar(state.profiles) : null,
+          appBarActions: useR35 ? const [] : _buildActions(state.profiles),
           titleVariant: SlAppBarTitleVariant.root,
           body: state.profiles.isEmpty
               ? NullStatus(
@@ -148,7 +243,7 @@ class _ProfilesViewState extends State<ProfilesView> {
                     padding: EdgeInsets.only(
                       left: 16,
                       right: 16,
-                      top: 12,
+                      top: useR35 ? 16 : 12,
                       bottom: SurgeBottomNavLayout.mainPageBottomPadding(
                         context,
                       ),
@@ -217,6 +312,45 @@ class _ProfilesViewState extends State<ProfilesView> {
   }
 }
 
+@visibleForTesting
+bool? debugRenewProfiles;
+
+bool get _renewProfiles {
+  var enabled = useR35;
+  assert(() {
+    enabled = debugRenewProfiles ?? enabled;
+    return true;
+  }());
+  return enabled;
+}
+
+class _ProfileRoundIcon extends StatelessWidget {
+  const _ProfileRoundIcon(this.icon, {this.iconSize = 16});
+
+  final IconData icon;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    return SizedBox.square(
+      dimension: 44,
+      child: Center(
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: managementSurfaceDecoration(context),
+          child: SlIcon(
+            icon,
+            size: iconSize,
+            color: surge.textPrimary.withValues(alpha: .72),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MediaCheckCompactRow extends StatelessWidget {
   const _MediaCheckCompactRow({required this.profile, required this.profiles});
 
@@ -242,15 +376,18 @@ class _MediaCheckCompactRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            _SoftOsIconSurface(
-              icon: SurgeIcons.mediaCheck,
-              color: surge.primary,
-              size: 30,
-              radius: 10,
-              iconSize: 15,
-              backgroundAlpha: 0.08,
-              foregroundAlpha: 0.88,
-            ),
+            if (_renewProfiles)
+              SlIcon(SurgeIcons.mediaCheck, size: 18, color: surge.textSecondary)
+            else
+              _SoftOsIconSurface(
+                icon: SurgeIcons.mediaCheck,
+                color: surge.primary,
+                size: 30,
+                radius: 10,
+                iconSize: 15,
+                backgroundAlpha: 0.08,
+                foregroundAlpha: 0.88,
+              ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -280,13 +417,16 @@ class _MediaCheckCompactRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const SoftOsIconButton(
-              icon: SurgeIcons.chevronRight,
-              onPressed: null,
-              visualSize: 30,
-              tapSize: 44,
-              iconSize: 15,
-            ),
+            if (_renewProfiles)
+              const _ProfileRoundIcon(SurgeIcons.chevronRight)
+            else
+              const SoftOsIconButton(
+                icon: SurgeIcons.chevronRight,
+                onPressed: null,
+                visualSize: 30,
+                tapSize: 44,
+                iconSize: 15,
+              ),
           ],
         ),
       ),
@@ -322,7 +462,7 @@ class _SoftOsIconSurface extends StatelessWidget {
         color: color.withValues(alpha: backgroundAlpha),
         borderRadius: BorderRadius.circular(radius ?? size / 2),
       ),
-      child: Icon(
+      child: SlIcon(
         icon,
         size: iconSize,
         color: color.withValues(alpha: foregroundAlpha),
@@ -331,16 +471,23 @@ class _SoftOsIconSurface extends StatelessWidget {
   }
 }
 
-class _ProfilesManageSheet extends StatefulWidget {
-  const _ProfilesManageSheet({required this.profiles});
+class ProfilesManageSheet extends StatefulWidget {
+  const ProfilesManageSheet({
+    super.key,
+    required this.profiles,
+    required this.currentProfileId,
+    required this.onReordered,
+  });
 
   final List<Profile> profiles;
+  final int? currentProfileId;
+  final ValueChanged<List<Profile>> onReordered;
 
   @override
-  State<_ProfilesManageSheet> createState() => _ProfilesManageSheetState();
+  State<ProfilesManageSheet> createState() => _ProfilesManageSheetState();
 }
 
-class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
+class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
   late List<Profile> _profiles;
 
   @override
@@ -350,7 +497,7 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
   }
 
   @override
-  void didUpdateWidget(covariant _ProfilesManageSheet oldWidget) {
+  void didUpdateWidget(covariant ProfilesManageSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!profileListEquality.equals(oldWidget.profiles, widget.profiles)) {
       _profiles = List.from(widget.profiles);
@@ -403,6 +550,7 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
         nestedPreview: true,
       ),
       builder: (_) {
+        if (useR38) return const _AddUrlProfileSheet();
         return const FractionallySizedBox(
           heightFactor: 0.75,
           child: _AddUrlProfileSheet(),
@@ -423,7 +571,7 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
     setState(() {
       reorderProfileList(_profiles, oldIndex, newIndex);
     });
-    globalState.container.read(profilesProvider.notifier).reorder(_profiles);
+    widget.onReordered(_profiles);
   }
 
   @override
@@ -438,16 +586,19 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
             title: context.appLocalizations.addProfileTitle,
             children: [
               _ProfileSettingOption(
+                icon: _renewMenus ? SurgeIcons.scanProfile : null,
                 label: appLocalizations.qrcode,
                 subtitle: appLocalizations.qrcodeDesc,
                 onTap: _toScan,
               ),
               _ProfileSettingOption(
+                icon: _renewMenus ? SurgeIcons.profileFile : null,
                 label: appLocalizations.file,
                 subtitle: appLocalizations.fileDesc,
                 onTap: _handleAddProfileFormFile,
               ),
               _ProfileSettingOption(
+                icon: _renewMenus ? SurgeIcons.link : null,
                 label: appLocalizations.url,
                 subtitle: appLocalizations.urlDesc,
                 onTap: _toAddUrl,
@@ -472,6 +623,16 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
                   physics: const NeverScrollableScrollPhysics(),
                   buildDefaultDragHandles: false,
                   proxyDecorator: (child, index, animation) {
+                    if (_renewMenus) {
+                      final surge = SurgeTheme.of(context);
+                      return Material(
+                        color: surge.card.withValues(alpha: .9),
+                        shadowColor: surge.shadow,
+                        elevation: 3,
+                        borderRadius: BorderRadius.circular(14),
+                        child: child,
+                      );
+                    }
                     return commonProxyDecorator(child, index, animation);
                   },
                   onReorder: _handleReorder,
@@ -479,6 +640,7 @@ class _ProfilesManageSheetState extends State<_ProfilesManageSheet> {
                     final profile = _profiles[index];
                     return _ProfileSortOption(
                       key: ValueKey(profile.id),
+                      selected: _renewMenus && profile.id == widget.currentProfileId,
                       profile: profile,
                       index: index,
                     );
@@ -530,8 +692,10 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
         url: _urlController.text.trim(),
         label: _labelController.text.trim(),
         autoUpdate: _autoUpdate,
-        autoUpdateDuration: Duration(
-          minutes: int.parse(_autoUpdateDurationController.text),
+        autoUpdateDuration: profileUpdateDuration(
+          enabled: _autoUpdate,
+          minutes: _autoUpdateDurationController.text,
+          fallback: defaultUpdateDuration,
         ),
       ),
     );
@@ -568,96 +732,105 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUnfocus,
-        child: Builder(
-          builder: (context) => ListView(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              12,
-              20,
-              20 + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              SurgeField(
-                label: appLocalizations.name,
-                child: TextFormField(
-                  textInputAction: TextInputAction.next,
-                  controller: _labelController,
-                  decoration: urlImportDecoration(
-                    context,
-                    hintText: appLocalizations.optional,
+        child: useR38
+            ? ProfileFormFields(
+                label: _labelController,
+                url: _urlController,
+                minutes: _autoUpdateDurationController,
+                autoUpdate: _autoUpdate,
+                onUpdateChanged: _setAutoUpdate,
+                onImport: _handleSubmit,
+              )
+            : Builder(
+                builder: (context) => ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    12,
+                    20,
+                    20 + MediaQuery.paddingOf(context).bottom,
                   ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              SurgeField(
-                label: appLocalizations.url,
-                child: TextFormField(
-                  textInputAction: TextInputAction.done,
-                  keyboardType: TextInputType.url,
-                  controller: _urlController,
-                  decoration: urlImportDecoration(
-                    context,
-                    hintText: appLocalizations.url,
-                  ),
-                  onFieldSubmitted: (_) {
-                    _handleSubmit();
-                  },
-                  validator: (value) {
-                    final url = value?.trim();
-                    if (url == null || url.isEmpty) {
-                      return appLocalizations.emptyTip('').trim();
-                    }
-                    if (!url.isUrl) {
-                      return appLocalizations.urlTip('').trim();
-                    }
-                    return null;
-                  },
-                ),
-              ),
-              const SizedBox(height: 18),
-              SurgeToggleFieldRow(
-                label: appLocalizations.autoUpdate,
-                value: _autoUpdate,
-                onChanged: _setAutoUpdate,
-              ),
-              SurgeAnimatedReveal(
-                visible: _autoUpdate,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 14),
-                  child: SurgeField(
-                    label: appLocalizations.autoUpdateInterval,
-                    child: TextFormField(
-                      textInputAction: TextInputAction.done,
-                      keyboardType: TextInputType.number,
-                      controller: _autoUpdateDurationController,
-                      decoration: urlImportDecoration(
-                        context,
-                        hintText: appLocalizations.autoUpdateInterval,
+                  children: [
+                    SurgeField(
+                      label: appLocalizations.name,
+                      child: TextFormField(
+                        textInputAction: TextInputAction.next,
+                        controller: _labelController,
+                        decoration: urlImportDecoration(
+                          context,
+                          hintText: appLocalizations.optional,
+                        ),
                       ),
-                      onFieldSubmitted: (_) {
-                        _handleSubmit();
-                      },
-                      validator: (value) {
-                        if (!_autoUpdate) return null;
-                        if (value == null || value.isEmpty) {
-                          return appLocalizations
-                              .profileAutoUpdateIntervalNullValidationDesc;
-                        }
-                        try {
-                          int.parse(value);
-                        } catch (_) {
-                          return appLocalizations
-                              .profileAutoUpdateIntervalInvalidValidationDesc;
-                        }
-                        return null;
-                      },
                     ),
-                  ),
+                    const SizedBox(height: 14),
+                    SurgeField(
+                      label: appLocalizations.url,
+                      child: TextFormField(
+                        textInputAction: TextInputAction.done,
+                        keyboardType: TextInputType.url,
+                        controller: _urlController,
+                        decoration: urlImportDecoration(
+                          context,
+                          hintText: appLocalizations.url,
+                        ),
+                        onFieldSubmitted: (_) {
+                          _handleSubmit();
+                        },
+                        validator: (value) {
+                          final url = value?.trim();
+                          if (url == null || url.isEmpty) {
+                            return appLocalizations.emptyTip('').trim();
+                          }
+                          if (!url.isUrl) {
+                            return appLocalizations.urlTip('').trim();
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    SurgeToggleFieldRow(
+                      label: appLocalizations.autoUpdate,
+                      value: _autoUpdate,
+                      onChanged: _setAutoUpdate,
+                    ),
+                    SurgeAnimatedReveal(
+                      visible: _autoUpdate,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: SurgeField(
+                          label: appLocalizations.autoUpdateInterval,
+                          child: TextFormField(
+                            textInputAction: TextInputAction.done,
+                            keyboardType: TextInputType.number,
+                            controller: _autoUpdateDurationController,
+                            decoration: urlImportDecoration(
+                              context,
+                              hintText: appLocalizations.autoUpdateInterval,
+                            ),
+                            onFieldSubmitted: (_) {
+                              _handleSubmit();
+                            },
+                            validator: (value) {
+                              if (!_autoUpdate) return null;
+                              if (value == null || value.isEmpty) {
+                                return appLocalizations
+                                    .profileAutoUpdateIntervalNullValidationDesc;
+                              }
+                              try {
+                                int.parse(value);
+                              } catch (_) {
+                                return appLocalizations
+                                    .profileAutoUpdateIntervalInvalidValidationDesc;
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -677,6 +850,11 @@ class _ProfileSettingSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final radius = BorderRadius.circular(18);
+    final glass = _renewMenus
+        ? sheetGlassDecoration(context, radius: radius, borderWidth: .5)
+        : null;
+    final gradient = glass?.gradient;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -684,11 +862,17 @@ class _ProfileSettingSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           child: Row(
+            crossAxisAlignment: _renewMenus
+                ? CrossAxisAlignment.baseline
+                : CrossAxisAlignment.center,
+            textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                title,
-                style: context.typography.cardTitle.copyWith(
-                  color: surge.textPrimary,
+              Flexible(
+                child: Text(
+                  title,
+                  style: context.typography.cardTitle.copyWith(
+                    color: surge.textPrimary,
+                  ),
                 ),
               ),
               if (subtitle != null) ...[
@@ -703,12 +887,29 @@ class _ProfileSettingSection extends StatelessWidget {
             ],
           ),
         ),
-        SurgeCard(
-          padding: EdgeInsets.zero,
-          borderRadius: 18,
-          shadow: true,
-          child: Column(children: children),
-        ),
+        if (glass != null && gradient is LinearGradient)
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: glass.copyWith(
+              gradient: LinearGradient(
+                begin: gradient.begin,
+                end: gradient.end,
+                stops: gradient.stops,
+                colors: [
+                  Color.lerp(gradient.colors[1], gradient.colors.first, .2)!,
+                  ...gradient.colors.skip(1),
+                ],
+              ),
+            ),
+            child: Column(children: children),
+          )
+        else
+          SurgeCard(
+            padding: EdgeInsets.zero,
+            borderRadius: 18,
+            shadow: true,
+            child: Column(children: children),
+          ),
       ],
     );
   }
@@ -744,7 +945,10 @@ class _ProfileSettingOption extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
             children: [
-              if (icon != null) ...[
+              if (_renewMenus && icon != null) ...[
+                SlIcon(icon, size: 18, color: foreground),
+                const SizedBox(width: 12),
+              ] else if (icon != null) ...[
                 Container(
                   width: 30,
                   height: 30,
@@ -752,7 +956,7 @@ class _ProfileSettingOption extends StatelessWidget {
                     color: foreground.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(surge.radii.input),
                   ),
-                  child: Icon(icon, size: 17, color: foreground),
+                  child: SlIcon(icon, size: 17, color: foreground),
                 ),
                 const SizedBox(width: 12),
               ],
@@ -785,7 +989,7 @@ class _ProfileSettingOption extends StatelessWidget {
                 ),
               ),
               if (enabled)
-                Icon(
+                SlIcon(
                   SurgeIcons.chevronRight,
                   color: surge.textSecondary.withValues(alpha: 0.75),
                   size: 20,
@@ -803,15 +1007,66 @@ class _ProfileSortOption extends StatelessWidget {
     super.key,
     required this.profile,
     required this.index,
+    required this.selected,
   });
 
   final Profile profile;
   final int index;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
 
+    if (_renewMenus) {
+      return Semantics(
+        selected: selected,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 14, end: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          profile.realLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: (selected
+                                  ? context.typography.selectedRowTitle
+                                  : context.typography.rowTitle)
+                              .copyWith(color: surge.textPrimary),
+                        ),
+                      ),
+                      if (selected) ...[
+                        const SizedBox(width: 6),
+                        SlIcon(SurgeIcons.confirm, size: 16, color: surge.textPrimary),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              ReorderableDragStartListener(
+                index: index,
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  color: Colors.transparent,
+                  child: SlIcon(
+                    SurgeIcons.reorderGrip,
+                    size: 20,
+                    color: surge.textSecondary.withValues(alpha: .8),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Material(
       color: Colors.transparent,
       child: Padding(
@@ -830,7 +1085,7 @@ class _ProfileSortOption extends StatelessWidget {
             ),
             ReorderableDragStartListener(
               index: index,
-              child: Icon(
+              child: SlIcon(
                 SurgeIcons.dragHandle,
                 color: surge.textSecondary.withValues(alpha: 0.8),
               ),
@@ -874,6 +1129,7 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
   @override
   void initState() {
     super.initState();
+    if (useR36) return;
     if (widget.expanded) {
       _proxiesFuture = _loadProfileProxies();
     }
@@ -893,6 +1149,7 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
   @override
   void didUpdateWidget(covariant _CurrentProfileSummary oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (useR36) return;
     if (oldWidget.profile.id != widget.profile.id) {
       _proxiesFuture = widget.expanded ? _loadProfileProxies() : null;
       return;
@@ -937,22 +1194,7 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.profile.realLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.typography.featuredTitle.copyWith(
-                              color: surge.textPrimary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        _CurrentProfileStatusPill(profileId: widget.profile.id),
-                      ],
-                    ),
+                    _CurrentProfileTitle(profile: widget.profile),
                     const SizedBox(height: 8),
                     _CurrentProfileDetails(profile: widget.profile),
                     const SizedBox(height: 10),
@@ -969,7 +1211,10 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
                 profiles: widget.profiles,
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: EdgeInsetsDirectional.only(
+                  start: _renewProfiles ? 44 : 16,
+                  end: 16,
+                ),
                 child: Divider(
                   height: 1,
                   thickness: surge.spacing.hairline,
@@ -981,13 +1226,28 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
                 enabled: !isLoading,
                 onTap: widget.onExpandChanged,
               ),
-              SurgeAnimatedReveal(
-                visible: widget.expanded && !isLoading,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: _CurrentProfileProxyPreview(proxies: proxies),
+              if (useR36)
+                Consumer(
+                  builder: (_, ref, _) {
+                    final id = widget.profile.id;
+                    return ProfileNodePreview(
+                      key: ValueKey(id),
+                      profileId: id,
+                      expanded: widget.expanded,
+                      groups: ref.watch(groupsProvider),
+                      owner: ref.watch(groupsOwnerProfileIdProvider),
+                      freshness: ref.watch(proxyGroupsSnapshotProvider).freshness,
+                    );
+                  },
+                )
+              else
+                SurgeAnimatedReveal(
+                  visible: widget.expanded && !isLoading,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: _CurrentProfileProxyPreview(proxies: proxies),
+                  ),
                 ),
-              ),
             ],
           ),
         );
@@ -1010,29 +1270,32 @@ class _CurrentProfileDetails extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(
+        SlIcon(
           SurgeIcons.schedule,
           size: 14,
           color: surge.textSecondary.withValues(alpha: 0.82),
         ),
         const SizedBox(width: 6),
-        LastUpdateTimeText(
-          lastUpdateDate: profile.lastUpdateDate,
-          style: infoStyle,
+        Flexible(
+          child: LastUpdateTimeText(
+            lastUpdateDate: profile.lastUpdateDate,
+            style: infoStyle,
+          ),
         ),
       ],
     );
   }
 }
 
-class _CurrentProfileStatusPill extends ConsumerWidget {
-  const _CurrentProfileStatusPill({required this.profileId});
+class _CurrentProfileTitle extends ConsumerWidget {
+  const _CurrentProfileTitle({required this.profile});
 
-  final int profileId;
+  final Profile profile;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final surge = SurgeTheme.of(context);
+    final profileId = profile.id;
     final snapshot = ref.watch(proxyGroupsSnapshotProvider);
     final groupsOwnerProfileId = ref.watch(groupsOwnerProfileIdProvider);
     final groups = ref.watch(groupsProvider);
@@ -1041,31 +1304,106 @@ class _CurrentProfileStatusPill extends ConsumerWidget {
 
     late final String label;
     late final Color color;
-    late final bool loading;
+    late final IconData? icon;
 
-    if (hasCurrentGroups ||
+    final active =
+        hasCurrentGroups ||
         (snapshot.hydrated &&
             groupsOwnerProfileId == profileId &&
             (snapshot.freshness == ProxyGroupsFreshnessState.fresh ||
-                snapshot.freshness == ProxyGroupsFreshnessState.stale))) {
+                snapshot.freshness == ProxyGroupsFreshnessState.stale));
+    if (active) {
       label = context.appLocalizations.currentlyUsed;
       color = surge.semantic.state.profileActive;
-      loading = false;
+      icon = null;
     } else if (snapshot.freshness == ProxyGroupsFreshnessState.refreshing ||
         (groupsOwnerProfileId != null && groupsOwnerProfileId != profileId)) {
       label = context.appLocalizations.switching;
       color = surge.primary;
-      loading = true;
+      icon = null;
     } else if (snapshot.freshness == ProxyGroupsFreshnessState.failed) {
       label = context.appLocalizations.unavailable;
       color = surge.red;
-      loading = false;
+      icon = SurgeIcons.error;
     } else {
       label = context.appLocalizations.notReady;
       color = surge.textSecondary;
-      loading = false;
+      icon = SurgeIcons.schedule;
     }
 
+    final hideStatus = active && _renewProfiles;
+    final title = Text(
+      profile.realLabel,
+      semanticsLabel: hideStatus ? '${profile.realLabel}, $label' : null,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style:
+          (_renewProfiles
+                  ? context.typography.rootAppBarTitle
+                  : context.typography.featuredTitle)
+              .copyWith(color: surge.textPrimary),
+    );
+    if (hideStatus) return SizedBox(width: double.infinity, child: title);
+
+    final loading = !active && icon == null;
+    final status = _buildStatus(context, label, color, icon, loading);
+    return LayoutBuilder(
+      builder: (_, bounds) => Row(
+        children: [
+          Expanded(child: title),
+          const SizedBox(width: 12),
+          if (_renewProfiles)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: bounds.maxWidth / 2),
+              child: status,
+            )
+          else
+            status,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatus(
+    BuildContext context,
+    String label,
+    Color color,
+    IconData? icon,
+    bool loading,
+  ) {
+    if (_renewProfiles) {
+      final surge = SurgeTheme.of(context);
+      final ink = Color.lerp(surge.textSecondary, surge.textPrimary, .54);
+      final style = context.typography.previewLabel.copyWith(color: ink);
+      return Semantics(
+        label: label,
+        excludeSemantics: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (loading && !MediaQuery.disableAnimationsOf(context))
+              SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.5,
+                  color: color,
+                ),
+              )
+            else
+              SlIcon(icon ?? SurgeIcons.sync, size: 17, color: color),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return SoftOsStatusPill(
       accentColor: color,
       loading: loading,
@@ -1115,12 +1453,23 @@ class _CurrentProfileExpandButton extends StatelessWidget {
   final bool enabled;
   final VoidCallback onTap;
 
+  String _label(BuildContext context) {
+    if (!enabled) return context.appLocalizations.readingCurrentProfileNodes;
+    if (_renewProfiles && expanded) {
+      return Localizations.localeOf(context).languageCode == 'zh'
+          ? '收起当前订阅节点'
+          : 'Hide profile nodes';
+    }
+    return context.appLocalizations.expandCurrentProfileNodes;
+  }
+
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return Semantics(
       button: true,
       enabled: enabled,
+      expanded: _renewProfiles ? expanded : null,
       child: SurgePressable(
         enabled: enabled,
         compact: true,
@@ -1129,27 +1478,31 @@ class _CurrentProfileExpandButton extends StatelessWidget {
         overlayInsets: EdgeInsets.only(top: surge.spacing.hairline),
         overlayBaseColor: surge.card,
         onTap: enabled ? onTap : null,
-        child: SizedBox(
-          height: 52,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: 52,
+            maxHeight: _renewProfiles ? double.infinity : 52,
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
-                _SoftOsIconSurface(
-                  icon: SurgeIcons.hub,
-                  color: enabled ? surge.primary : surge.textSecondary,
-                  size: 30,
-                  radius: 15,
-                  iconSize: 15,
-                  backgroundAlpha: enabled ? 0.08 : 0.04,
-                  foregroundAlpha: enabled ? 0.88 : 0.55,
-                ),
-                const SizedBox(width: 12),
+                if (_renewProfiles)
+                  SlIcon(SurgeIcons.hub, size: 18, color: surge.textSecondary)
+                else
+                  _SoftOsIconSurface(
+                    icon: SurgeIcons.hub,
+                    color: enabled ? surge.primary : surge.textSecondary,
+                    size: 30,
+                    radius: 15,
+                    iconSize: 15,
+                    backgroundAlpha: enabled ? 0.08 : 0.04,
+                    foregroundAlpha: enabled ? 0.88 : 0.55,
+                  ),
+                SizedBox(width: _renewProfiles ? 10 : 12),
                 Expanded(
                   child: Text(
-                    enabled
-                        ? context.appLocalizations.expandCurrentProfileNodes
-                        : context.appLocalizations.readingCurrentProfileNodes,
+                    _label(context),
                     style: context.typography.itemLabel.copyWith(
                       color: enabled ? surge.textPrimary : surge.textSecondary,
                     ),
@@ -1159,14 +1512,20 @@ class _CurrentProfileExpandButton extends StatelessWidget {
                 IgnorePointer(
                   child: AnimatedRotation(
                     turns: expanded ? 0.5 : 0,
-                    duration: SurgeMotion.reveal,
-                    child: SoftOsIconButton(
-                      icon: SurgeIcons.expand,
-                      onPressed: enabled ? onTap : null,
-                      visualSize: 30,
-                      tapSize: 44,
-                      iconSize: 15,
-                    ),
+                    duration:
+                        _renewProfiles &&
+                            MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : SurgeMotion.reveal,
+                    child: _renewProfiles
+                        ? const _ProfileRoundIcon(SurgeIcons.expand)
+                        : SoftOsIconButton(
+                            icon: SurgeIcons.expand,
+                            onPressed: enabled ? onTap : null,
+                            visualSize: 30,
+                            tapSize: 44,
+                            iconSize: 15,
+                          ),
                   ),
                 ),
               ],
@@ -1253,9 +1612,10 @@ class _CurrentProfileProxyPreview extends StatelessWidget {
 }
 
 class _ProfileProxyTestAllButton extends StatefulWidget {
-  const _ProfileProxyTestAllButton({required this.proxies});
+  const _ProfileProxyTestAllButton({required this.proxies, this.refined = false});
 
   final List<Proxy> proxies;
+  final bool refined;
 
   @override
   State<_ProfileProxyTestAllButton> createState() =>
@@ -1271,16 +1631,44 @@ class _ProfileProxyTestAllButtonState
     setState(() {
       _testing = true;
     });
-    await delayTest(widget.proxies);
-    if (!mounted) return;
-    setState(() {
-      _testing = false;
-    });
+    try {
+      await delayTest(widget.proxies);
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    if (widget.refined) {
+      final label = context.appLocalizations.testAllLatencies;
+      return Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: SurgePressable(
+          semanticLabel: label,
+          compact: true,
+          enabled: !_testing,
+          borderRadius: BorderRadius.circular(22),
+          onTap: _handleTestAll,
+          child: _testing
+              ? SizedBox.square(
+                  dimension: 44,
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: surge.textSecondary,
+                      ),
+                    ),
+                  ),
+                )
+              : const _ProfileRoundIcon(SurgeIcons.networkPing),
+        ),
+      );
+    }
     return Tooltip(
       message: context.appLocalizations.testAllLatencies,
       child: SurgePressable(
@@ -1312,7 +1700,7 @@ class _ProfileProxyTestAllButtonState
                       color: surge.textSecondary,
                     ),
                   )
-                : Icon(
+                : SlIcon(
                     SurgeIcons.networkPing,
                     key: const ValueKey('icon'),
                     size: 15,
@@ -1371,9 +1759,10 @@ class _ProfileProxyPreviewCard extends StatelessWidget {
 }
 
 class _ProfileDelayBadge extends ConsumerWidget {
-  const _ProfileDelayBadge({required this.proxy});
+  const _ProfileDelayBadge({required this.proxy, this.lineAreaHeight});
 
   final Proxy proxy;
+  final double? lineAreaHeight;
 
   Future<void> _handleTest(WidgetRef ref) async {
     final testUrl = ref.read(realTestUrlProvider(null));
@@ -1405,6 +1794,19 @@ class _ProfileDelayBadge extends ConsumerWidget {
     final delay = ref.watch(
       delayProvider(proxyName: proxy.name, testUrl: null),
     );
+    if (lineAreaHeight != null) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+        child: ProxyDelayPill(
+          delay: delay,
+          compact: true,
+          refined: true,
+          lineAreaHeight: lineAreaHeight,
+          selected: false,
+          onTap: () => _handleTest(ref),
+        ),
+      );
+    }
     return SurgeDelayPill(delay: delay, onTap: () => _handleTest(ref));
   }
 }
@@ -1462,6 +1864,8 @@ class _ProfileListItem extends StatelessWidget {
   Future<void> _handleDeleteProfile(BuildContext context) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? appLocalizations.delete : null,
       title: appLocalizations.tip,
       message: TextSpan(
         text: appLocalizations.deleteTip(appLocalizations.profile),
@@ -1489,8 +1893,9 @@ class _ProfileListItem extends StatelessWidget {
   void _handleShowEditExtendPage(BuildContext context) {
     showSheet(
       context: context,
-      props: const SheetProps(isScrollControlled: true),
+      props: const SheetProps(isScrollControlled: true, materialPreview: useR38),
       builder: (_) {
+        if (useR38) return EditProfileView(profile: profile, context: context);
         return FractionallySizedBox(
           heightFactor: 0.75,
           child: EditProfileView(profile: profile, context: context),
@@ -1549,6 +1954,7 @@ class _ProfileListItem extends StatelessWidget {
                     ),
                   )
                 : _ProfileActionButton(
+                    useRoundSurface: _renewProfiles,
                     onEdit: () {
                       _handleShowEditExtendPage(context);
                     },
@@ -1590,10 +1996,16 @@ class _ProfileListItem extends StatelessWidget {
           : SurgeSelectableRowPosition.middle,
       radius: surge.radii.list,
       showDivider: showDivider,
-      child: SizedBox(
-        height: hasTraffic ? 92 : 74,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: hasTraffic ? 92 : 74,
+          maxHeight: _renewProfiles ? double.infinity : (hasTraffic ? 92 : 74),
+        ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: _renewProfiles ? 8 : 0,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -1606,6 +2018,7 @@ class _ProfileListItem extends StatelessWidget {
                           _ProfileTextBlock(
                             profile: profile,
                             showTypePill: true,
+                            selected: _renewProfiles && isSelected,
                             info: [_ProfileListSummary(profile: profile)],
                           ),
                           const SizedBox(height: 7),
@@ -1618,6 +2031,7 @@ class _ProfileListItem extends StatelessWidget {
                     : _ProfileTextBlock(
                         profile: profile,
                         showTypePill: true,
+                        selected: _renewProfiles && isSelected,
                         info: [_ProfileListSummary(profile: profile)],
                       ),
               ),
@@ -1646,6 +2060,8 @@ class ProfileItem extends StatelessWidget {
   Future<void> _handleDeleteProfile(BuildContext context) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? appLocalizations.delete : null,
       title: appLocalizations.tip,
       message: TextSpan(
         text: appLocalizations.deleteTip(appLocalizations.profile),
@@ -1675,8 +2091,9 @@ class ProfileItem extends StatelessWidget {
   void _handleShowEditExtendPage(BuildContext context) {
     showSheet(
       context: context,
-      props: const SheetProps(isScrollControlled: true),
+      props: const SheetProps(isScrollControlled: true, materialPreview: useR38),
       builder: (_) {
+        if (useR38) return EditProfileView(profile: profile, context: context);
         return FractionallySizedBox(
           heightFactor: 0.75,
           child: EditProfileView(profile: profile, context: context),
@@ -1880,6 +2297,7 @@ class ProfileItem extends StatelessWidget {
 
 class _ProfileActionButton extends StatelessWidget {
   const _ProfileActionButton({
+    this.useRoundSurface = false,
     required this.onEdit,
     required this.onPreview,
     required this.onOverride,
@@ -1889,6 +2307,7 @@ class _ProfileActionButton extends StatelessWidget {
     this.onCopyLink,
   });
 
+  final bool useRoundSurface;
   final VoidCallback onEdit;
   final VoidCallback onPreview;
   final VoidCallback? onSync;
@@ -1936,6 +2355,14 @@ class _ProfileActionButton extends StatelessWidget {
             label: appLocalizations.exportFile,
             onTap: onExport,
           ),
+          if (_renewMenus)
+            Divider(
+              height: 7,
+              thickness: .5,
+              indent: 14,
+              endIndent: 14,
+              color: SurgeTheme.of(context).textPrimary.withValues(alpha: .13),
+            ),
           _ProfileActionMenuItem(
             icon: SurgeIcons.delete,
             label: appLocalizations.delete,
@@ -1945,6 +2372,16 @@ class _ProfileActionButton extends StatelessWidget {
         ],
       ),
       targetBuilder: (open) {
+        if (useRoundSurface) {
+          return SurgePressable(
+            semanticLabel: appLocalizations.more,
+            onTap: open,
+            borderRadius: BorderRadius.circular(22),
+            compact: true,
+            scaleFeedback: false,
+            child: const _ProfileRoundIcon(SurgeIcons.more, iconSize: 18),
+          );
+        }
         return SoftOsIconButton(
           icon: SurgeIcons.more,
           onPressed: open,
@@ -1965,6 +2402,61 @@ class _ProfileActionMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    if (_renewMenus) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final radius = BorderRadius.circular(16);
+      final menu = Material(
+        color: SurgeGlass.enabled
+            ? surge.card.withValues(alpha: dark ? .72 : .67)
+            : surge.card,
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: IntrinsicWidth(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 188),
+              child: Column(mainAxisSize: MainAxisSize.min, children: children),
+            ),
+          ),
+        ),
+      );
+      return LayoutBuilder(
+        builder: (context, bounds) {
+          // CommonPopupRoute reserves 16 dp at the bottom and right.
+          // Extend its measured footprint to clear the navigation bar.
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 60),
+            child: Container(
+              constraints: BoxConstraints(
+                maxWidth: math.max(0, bounds.maxWidth - 16),
+                maxHeight: math.max(0, bounds.maxHeight - 76),
+              ),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? .2 : .09),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: surge.textPrimary.withValues(alpha: dark ? .16 : .12),
+                  width: .5,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SurgeGlass.enabled
+                  ? BackdropFilter(filter: SurgeGlass.filter, child: menu)
+                  : menu,
+            ),
+          );
+        },
+      );
+    }
     return SurgeCard(
       shadow: true,
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -2015,9 +2507,12 @@ class _ProfileActionMenuItem extends StatelessWidget {
                 color: danger
                     ? surge.red.withValues(alpha: 0.075)
                     : surge.textSecondary.withValues(alpha: 0.055),
-                borderRadius: BorderRadius.circular(surge.radii.button),
+                shape: _renewMenus ? BoxShape.circle : BoxShape.rectangle,
+                borderRadius: _renewMenus
+                    ? null
+                    : BorderRadius.circular(surge.radii.button),
               ),
-              child: Icon(icon, size: 15.5, color: color),
+              child: SlIcon(icon, size: 15.5, color: color),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -2042,11 +2537,13 @@ class _ProfileTextBlock extends StatelessWidget {
     required this.profile,
     this.info = const [],
     this.showTypePill = false,
+    this.selected = false,
   });
 
   final Profile profile;
   final List<Widget> info;
   final bool showTypePill;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -2063,9 +2560,11 @@ class _ProfileTextBlock extends StatelessWidget {
             Flexible(
               child: Text(
                 profile.realLabel,
-                style: context.typography.rowTitle.copyWith(
-                  color: surge.textPrimary,
-                ),
+                style:
+                    (selected
+                            ? context.typography.selectedRowTitle
+                            : context.typography.rowTitle)
+                        .copyWith(color: surge.textPrimary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -2073,6 +2572,10 @@ class _ProfileTextBlock extends StatelessWidget {
             if (showTypePill) ...[
               const SizedBox(width: 7),
               _ProfileTypeLabel(type: profile.type),
+            ],
+            if (selected) ...[
+              const SizedBox(width: 6),
+              SlIcon(SurgeIcons.confirm, size: 16, color: surge.textPrimary),
             ],
           ],
         ),
@@ -2104,11 +2607,15 @@ class _ProfileTypeLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 1),
       child: Text(
-        type.name.toUpperCase(),
+        _renewProfiles && type == ProfileType.file
+            ? 'File'
+            : type.name.toUpperCase(),
         maxLines: 1,
         textScaler: TextScaler.noScaling,
         style: SlclashTypeScale.profileTypeLabel.copyWith(
-          color: color.withValues(alpha: 0.92),
+          color: _renewProfiles
+              ? surge.textSecondary
+              : color.withValues(alpha: 0.92),
         ),
       ),
     );
@@ -2166,10 +2673,15 @@ class SoftOsUsageBar extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(2.5),
       child: LinearProgressIndicator(
-        minHeight: 5,
+        minHeight: _renewProfiles ? 4 : 5,
         value: progress,
         color: color,
-        backgroundColor: surge.textSecondary.withValues(alpha: 0.08),
+        borderRadius: _renewProfiles ? BorderRadius.circular(2) : null,
+        stopIndicatorRadius: _renewProfiles ? 0 : null,
+        trackGap: _renewProfiles ? 0 : null,
+        backgroundColor: surge.textSecondary.withValues(
+          alpha: _renewProfiles ? .13 : .08,
+        ),
       ),
     );
   }
@@ -2251,8 +2763,8 @@ class _SummaryText extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      maxLines: _renewProfiles ? null : 1,
+      overflow: _renewProfiles ? TextOverflow.clip : TextOverflow.ellipsis,
       style: style,
     );
   }
@@ -2356,7 +2868,7 @@ class _ReorderableProfilesSheetState extends State<ReorderableProfilesSheet> {
       child: DecorationListItem(
         trailing: ReorderableDelayedDragStartListener(
           index: index,
-          child: const Icon(SurgeIcons.dragHandle),
+          child: const SlIcon(SurgeIcons.dragHandle),
         ),
         title: Text(profile.realLabel),
       ),

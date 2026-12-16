@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -40,7 +41,7 @@ class InfoHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (info.iconData != null) ...[
-                  Icon(info.iconData, color: surge.textSecondary, size: 18),
+                  SlIcon(info.iconData, color: surge.textSecondary, size: 18),
                   const SizedBox(width: 8),
                 ],
                 Expanded(
@@ -286,7 +287,7 @@ class SelectIcon extends StatelessWidget {
       shape: const CircleBorder(),
       child: Container(
         padding: const EdgeInsets.all(4),
-        child: const Icon(SurgeIcons.confirm, size: SurgeIconSize.inline),
+        child: const SlIcon(SurgeIcons.confirm, size: SurgeIconSize.inline),
       ),
     );
   }

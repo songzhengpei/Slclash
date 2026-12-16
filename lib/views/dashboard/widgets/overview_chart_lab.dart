@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -41,7 +42,7 @@ class OverviewChartLab extends StatelessWidget {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 trailing: style == _style.value
-                    ? const Icon(SurgeIcons.confirm, size: 20)
+                    ? const SlIcon(SurgeIcons.confirm, size: 20)
                     : null,
                 onTap: () => Navigator.pop(context, style),
               ),

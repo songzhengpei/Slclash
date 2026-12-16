@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,10 +7,12 @@ import 'package:flutter_svg/flutter_svg.dart';
 class NullStatus extends StatelessWidget {
   final String label;
   final Widget illustration;
+  final IconData? emptyIcon;
 
   const NullStatus({
     super.key,
     required this.label,
+    this.emptyIcon,
     this.illustration = const DataEmptyIllustration(),
   });
 
@@ -22,7 +25,10 @@ class NullStatus extends StatelessWidget {
         runAlignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          illustration,
+          if (useR49 && emptyIcon != null)
+            _EmptySymbol(emptyIcon!)
+          else
+            illustration,
           const SizedBox(height: 16),
           Text(
             label,
@@ -93,6 +99,20 @@ class ConnectionEmptyIllustration extends StatelessWidget {
       const _SoftOsEmptyIllustration('assets/images/empty/connection.svg');
 }
 
+class _EmptySymbol extends StatelessWidget {
+  const _EmptySymbol(this.icon);
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SlIcon(
+      icon,
+      size: 48,
+      color: SurgeTheme.of(context).textPrimary.withValues(alpha: .76),
+    ),
+  );
+}
+
 class _SoftOsEmptyIllustration extends StatelessWidget {
   const _SoftOsEmptyIllustration(this.assetPath);
 
@@ -100,6 +120,17 @@ class _SoftOsEmptyIllustration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (useR49) {
+      return _EmptySymbol(switch (assetPath) {
+        'assets/images/empty/log.svg' => SurgeIcons.logs,
+        'assets/images/empty/proxy.svg' => SurgeIcons.network,
+        'assets/images/empty/profile.svg' => SurgeIcons.profiles,
+        'assets/images/empty/script.svg' => SurgeIcons.code,
+        'assets/images/empty/rule.svg' => SurgeIcons.rule,
+        'assets/images/empty/connection.svg' => SurgeIcons.connections,
+        _ => SurgeIcons.library,
+      });
+    }
     final surge = SurgeTheme.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
@@ -149,7 +180,7 @@ class _ThemeAwareSvg extends StatelessWidget {
           return SvgPicture.string(svg, width: 160, height: 160);
         }
         if (snapshot.hasError) {
-          return Icon(SurgeIcons.error, color: surge.textSecondary);
+          return SlIcon(SurgeIcons.error, color: surge.textSecondary);
         }
         return const SizedBox.square(dimension: 160);
       },

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:defer_pointer/defer_pointer.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -687,7 +688,7 @@ class _DeletableContainerState extends State<_DeletableContainer>
                   iconSize: 20,
                   padding: const EdgeInsets.all(2),
                   onPressed: _handleDel,
-                  icon: const Icon(SurgeIcons.close),
+                  icon: const SlIcon(SurgeIcons.close),
                 ),
               ),
             ),

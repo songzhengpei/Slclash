@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -8,10 +9,12 @@ import 'package:fl_clash/views/application_setting.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/config/config.dart';
 import 'package:fl_clash/views/config/dns.dart';
+import 'package:fl_clash/views/config/dns_source.dart';
 import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/views/hotkey.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -23,8 +26,16 @@ import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 
+import 'tools_shortcuts.dart';
+
+part 'tools_settings.dart';
+
+const bool useR40 = kProfileMode && bool.fromEnvironment('SLCLASH_R40');
+
 class ToolsView extends ConsumerStatefulWidget {
-  const ToolsView({super.key});
+  const ToolsView({super.key, this.renewal = useR40});
+
+  final bool renewal;
 
   @override
   ConsumerState<ToolsView> createState() => _ToolViewState();
@@ -85,21 +96,23 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         (state) => VM2(state.locale, state.developerMode),
       ),
     );
-    final items = [
-      Consumer(
-        builder: (_, ref, _) {
-          final state = ref.watch(moreToolsSelectorStateProvider);
-          if (state.navigationItems.isEmpty) {
-            return Container();
-          }
-          return SurgeSection(
-            title: context.appLocalizations.more,
-            children: _buildNavigationMenu(state.navigationItems),
-          );
-        },
-      ),
-      _getSettingList(vm2.b),
-    ];
+    final items = widget.renewal
+        ? _settings(ref, vm2.b)
+        : [
+            Consumer(
+              builder: (_, ref, _) {
+                final state = ref.watch(moreToolsSelectorStateProvider);
+                if (state.navigationItems.isEmpty) {
+                  return Container();
+                }
+                return SurgeSection(
+                  title: context.appLocalizations.more,
+                  children: _buildNavigationMenu(state.navigationItems),
+                );
+              },
+            ),
+            _getSettingList(vm2.b),
+          ];
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
       backgroundColor: surge.background,
@@ -111,7 +124,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         itemCount: items.length,
         itemBuilder: (_, index) => items[index],
         padding: EdgeInsets.only(
-          top: 12,
+          top: widget.renewal ? 8 : 12,
           bottom: SurgeBottomNavLayout.mainPageBottomPadding(context),
         ),
       ),
@@ -167,6 +180,11 @@ class _SurgeOpenTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void open() => showExtend(context, builder: (_) => child);
+    final entry = _ToolsEntry.of(context);
+    if (entry != null) {
+      return _ToolsRow(entry: entry, title: title, onTap: open);
+    }
     return SurgeListTile(
       leading: leading,
       title: title,
@@ -175,14 +193,7 @@ class _SurgeOpenTile extends StatelessWidget {
       showDivider: _SurgeTileDividerProvider.of(context),
       titleTextStyle: context.typography.toolTileTitle,
       subtitleTextStyle: context.typography.toolTileSubtitle,
-      onTap: () {
-        showExtend(
-          context,
-          builder: (_) {
-            return child;
-          },
-        );
-      },
+      onTap: open,
     );
   }
 }
@@ -232,23 +243,34 @@ class _LocaleItem extends ConsumerWidget {
     );
     final subTitle = locale ?? context.appLocalizations.defaultText;
     final currentLocale = utils.getLocaleForString(locale);
+    Future<void> chooseLanguage() async {
+      final locale = await globalState.showCommonDialog<Locale?>(
+        child: OptionsDialog<Locale?>(
+          title: context.appLocalizations.language,
+          options: [null, ...AppLocalizations.delegate.supportedLocales],
+          textBuilder: (locale) => _getLocaleString(context, locale),
+          value: currentLocale,
+        ),
+      );
+      ref
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(locale: locale?.toString()));
+    }
+
+    final entry = _ToolsEntry.of(context);
+    if (entry != null) {
+      return _ToolsRow(
+        entry: entry,
+        title: context.appLocalizations.language,
+        localeLabel: _getLocaleString(context, currentLocale),
+        onTap: chooseLanguage,
+      );
+    }
     return _SurgeActionTile(
-      leading: const Icon(SurgeIcons.language),
+      leading: const SlIcon(SurgeIcons.language),
       title: context.appLocalizations.language,
       subtitle: Intl.message(subTitle),
-      onTap: () async {
-        final locale = await globalState.showCommonDialog<Locale?>(
-          child: OptionsDialog<Locale?>(
-            title: context.appLocalizations.language,
-            options: [null, ...AppLocalizations.delegate.supportedLocales],
-            textBuilder: (locale) => _getLocaleString(context, locale),
-            value: currentLocale,
-          ),
-        );
-        ref
-            .read(appSettingProvider.notifier)
-            .update((state) => state.copyWith(locale: locale?.toString()));
-      },
+      onTap: chooseLanguage,
     );
   }
 }
@@ -259,7 +281,7 @@ class _ThemeItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.style),
+      leading: const SlIcon(SurgeIcons.style),
       title: context.appLocalizations.theme,
       subtitle: context.appLocalizations.themeDesc,
       child: const ThemeView(),
@@ -273,7 +295,7 @@ class _BackupItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.cloudSync),
+      leading: const SlIcon(SurgeIcons.cloudSync),
       title: context.appLocalizations.backupAndRestore,
       subtitle: context.appLocalizations.backupAndRestoreDesc,
       child: const BackupAndRestore(),
@@ -287,7 +309,7 @@ class _HotkeyItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.keyboard),
+      leading: const SlIcon(SurgeIcons.keyboard),
       title: context.appLocalizations.hotkeyManagement,
       subtitle: context.appLocalizations.hotkeyManagementDesc,
       child: const HotKeyView(),
@@ -302,7 +324,7 @@ class _NetworkItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.vpnKey),
+      leading: const SlIcon(SurgeIcons.vpnKey),
       title: appLocalizations.network,
       subtitle: appLocalizations.networkDesc,
       child: CommonScaffold(
@@ -320,37 +342,67 @@ class _DnsItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.dns),
+      leading: const SlIcon(SurgeIcons.dns),
       title: 'DNS',
       subtitle: appLocalizations.dnsDesc,
-      child: CommonScaffold(
-        title: 'DNS',
-        appBarActions: [
+      child: const _DnsPage(),
+    );
+  }
+}
+
+class _DnsPage extends ConsumerWidget {
+  const _DnsPage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final editable = !useR42 || ref.watch(dnsPanelSourceProvider).editable;
+    return CommonScaffold(
+      title: 'DNS',
+      appBarActions: [
+        if (editable)
           SlAppBarIconAction(
             icon: SurgeIcons.replay,
             tooltip: appLocalizations.reset,
             onPressed: () async {
-              final container = ProviderScope.containerOf(context);
-              final source = container.read(dnsSettingsSourceProvider).asData?.value;
+              final container = ProviderScope.containerOf(context, listen: false);
+              if (useR42 && !container.read(dnsPanelSourceProvider).editable) {
+                return;
+              }
+              final profileId = container.read(currentProfileIdProvider);
+              final source = container
+                  .read(dnsSettingsSourceProvider)
+                  .asData
+                  ?.value;
               if (source == null || source == DnsSettingsSource.subscription) {
-                globalState.showNotifier(settingsText(context,
-                  '当前未采用 APP DNS，请先确认来源或开启覆写。',
-                  'APP DNS is not active; resolve the source or enable override first.'));
+                globalState.showNotifier(
+                  settingsText(
+                    context,
+                    '当前未采用 APP DNS，请先确认来源或开启覆写。',
+                    'APP DNS is not active; resolve the source or enable override first.',
+                  ),
+                );
                 return;
               }
               final res = await globalState.showMessage(
+                danger: true,
+                confirmText: useR50 ? appLocalizations.reset : null,
                 title: appLocalizations.reset,
                 message: TextSpan(text: appLocalizations.resetTip),
               );
-              if (res != true) return;
+              if (res != true || !context.mounted) return;
+              if (useR42 &&
+                  (profileId != container.read(currentProfileIdProvider) ||
+                      !container.read(dnsPanelSourceProvider).editable)) {
+                return;
+              }
               container
                   .read(patchClashConfigProvider.notifier)
                   .update((state) => state.copyWith(dns: defaultDns));
             },
           ),
-        ],
-        body: const DnsListView(),
-      ),
+      ],
+      body: const DnsListView(),
     );
   }
 }
@@ -361,7 +413,7 @@ class _ConfigItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.edit),
+      leading: const SlIcon(SurgeIcons.edit),
       title: context.appLocalizations.basicConfig,
       subtitle: context.appLocalizations.basicConfigDesc,
       child: const ConfigView(),
@@ -375,7 +427,7 @@ class _AdvancedConfigItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.build),
+      leading: const SlIcon(SurgeIcons.build),
       title: context.appLocalizations.advancedConfig,
       subtitle: context.appLocalizations.advancedConfigDesc,
       child: const AdvancedConfigView(),
@@ -389,7 +441,7 @@ class _SettingItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.settings),
+      leading: const SlIcon(SurgeIcons.settings),
       title: context.appLocalizations.application,
       subtitle: context.appLocalizations.applicationDesc,
       child: const ApplicationSettingView(),
@@ -403,7 +455,7 @@ class _InfoItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.info),
+      leading: const SlIcon(SurgeIcons.info),
       title: context.appLocalizations.about,
       subtitle: context.appLocalizations.versionAndProjectLinks,
       child: const AboutView(),
@@ -417,7 +469,7 @@ class _DeveloperItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeOpenTile(
-      leading: const Icon(SurgeIcons.developer),
+      leading: const SlIcon(SurgeIcons.developer),
       title: context.appLocalizations.developerMode,
       child: const DeveloperView(),
     );

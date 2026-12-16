@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -354,9 +355,12 @@ class _OverviewHeader extends ConsumerWidget {
           height: cardLayout.headerHeight,
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Icon(
+            child: SlIcon(
               SurgeIcons.network,
-              color: isStart ? surge.primary : surge.inactive,
+              color: useR49
+                  ? (isStart ? surge.textPrimary : surge.textSecondary)
+                  : (isStart ? surge.primary : surge.inactive),
+              duotone: isStart,
               size: layout.textIcon(18),
             ),
           ),
@@ -562,10 +566,13 @@ class _OverviewTrafficTotals extends ConsumerWidget {
               height: cardLayout.headerHeight,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Icon(
+                child: SlIcon(
                   SurgeIcons.traffic,
                   size: layout.textIcon(18),
-                  color: isStart ? surge.primary : surge.inactive,
+                  color: useR49
+                      ? (isStart ? surge.textPrimary : surge.textSecondary)
+                      : (isStart ? surge.primary : surge.inactive),
+                  duotone: isStart,
                 ),
               ),
             ),
@@ -1083,7 +1090,7 @@ class _LiveSpeedLine extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: layout.textIcon(14), color: color),
+        SlIcon(icon, size: layout.textIcon(14), color: color, duotone: false),
         SizedBox(width: layout.geometry(4)),
         Text(value, style: context.typography.metric.copyWith(color: color)),
       ],
@@ -1113,10 +1120,11 @@ class OverviewDetectionRow extends StatelessWidget {
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
+        SlIcon(
           SurgeIcons.networkCheck,
           size: layout.textIcon(18),
-          color: surge.primary,
+          color: useR49 ? surge.textPrimary : surge.primary,
+          duotone: true,
         ),
         SizedBox(width: layout.geometry(8)),
         Text(
@@ -1427,7 +1435,7 @@ class _NetworkDetectionBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
+          SlIcon(
             SurgeIcons.networkCheck,
             size: layout.geometry(16),
             color: primaryColor,
@@ -1508,7 +1516,7 @@ class _TrafficAmount extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: layout.textIcon(14), color: color),
+        SlIcon(icon, size: layout.textIcon(14), color: color, duotone: false),
         SizedBox(width: layout.geometry(4)),
         Text(
           formatted,
@@ -1814,10 +1822,13 @@ class OverviewTrafficSection extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          SlIcon(
                             SurgeIcons.traffic,
                             size: layout.textIcon(18),
-                            color: active ? surge.primary : surge.inactive,
+                            color: useR49
+                                ? (active ? surge.textPrimary : surge.textSecondary)
+                                : (active ? surge.primary : surge.inactive),
+                            duotone: active,
                           ),
                           SizedBox(width: layout.geometry(8)),
                           Text(title, style: style, maxLines: 1),
@@ -2274,7 +2285,7 @@ class _RouteFlagBadge extends StatelessWidget {
       height: layout.legacy(20),
       child: flag == null || flag.isEmpty
           ? Center(
-              child: Icon(
+              child: SlIcon(
                 SurgeIcons.network,
                 size: layout.geometry(13),
                 color: surge.textSecondary,

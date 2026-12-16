@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:flutter/material.dart';
 
 import 'soft_os_metrics.dart';
@@ -89,7 +90,7 @@ class SurgeStatusButton extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ] else if (icon != null) ...[
-            Icon(icon, size: resolveSize(compact ? 14 : 16)),
+            SlIcon(icon, duotone: false, size: resolveSize(compact ? 14 : 16)),
             SizedBox(width: resolveSize(6)),
           ],
           Text(

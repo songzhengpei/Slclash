@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -582,11 +583,11 @@ class _HeroModeCardSurface extends StatelessWidget {
               ? Container(
                   width: layout.geometry(38),
                   height: layout.geometry(38),
-                  decoration: BoxDecoration(
+                  decoration: useR49 ? null : BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(layout.geometry(16)),
                   ),
-                  child: Icon(
+                  child: SlIcon(
                     SurgeIcons.outboundMode,
                     color: Colors.white,
                     size: layout.geometry(21),
@@ -1002,7 +1003,7 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
           SizedBox(width: layout.geometry(4)),
           AnimatedContainer(
             duration: SurgeMotion.reveal,
-            child: Icon(
+            child: SlIcon(
               SurgeIcons.expand,
               size: layout.legacy(18),
               color: statusColor,
@@ -1096,7 +1097,7 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
                         ),
                         if (isSelected) ...[
                           const SizedBox(width: 8),
-                          Icon(
+                          SlIcon(
                             SurgeIcons.success,
                             size: 18,
                             color: surge.primary,
@@ -1467,7 +1468,7 @@ class _HeroProxySelectorBar extends ConsumerWidget {
                           ),
                           if (isSelected) ...[
                             const SizedBox(width: 8),
-                            Icon(
+                            SlIcon(
                               SurgeIcons.success,
                               size: 18,
                               color: surge.primary,
@@ -1599,7 +1600,7 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
                     hintStyle: context.typography.body.copyWith(
                       color: surge.textSecondary,
                     ),
-                    prefixIcon: Icon(
+                    prefixIcon: SlIcon(
                       SurgeIcons.search,
                       color: surge.textSecondary,
                       size: 20,
@@ -1612,7 +1613,7 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
                           padding: const EdgeInsets.all(4),
                           onPressed: _scrollToSelected,
                           iconSize: 20,
-                          icon: Icon(
+                          icon: SlIcon(
                             SurgeIcons.selector,
                             color: surge.textSecondary,
                           ),
@@ -1631,7 +1632,7 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
                                     color: surge.textSecondary,
                                   ),
                                 )
-                              : Icon(
+                              : SlIcon(
                                   SurgeIcons.networkPing,
                                   color: surge.textSecondary,
                                 ),
@@ -1804,7 +1805,7 @@ class _NodeCard extends ConsumerWidget {
                 ],
                 if (isSelected) ...[
                   const SizedBox(width: 8),
-                  Icon(
+                  SlIcon(
                     SurgeIcons.success,
                     size: SurgeIconSize.compact,
                     color: surge.primary,

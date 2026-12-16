@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -92,7 +93,7 @@ class MoreActionButton extends StatelessWidget {
             const SizedBox(width: 12),
             IconTheme.merge(
               data: IconThemeData(color: surge.textSecondary, size: 18),
-              child: trailing ?? const Icon(SurgeIcons.forward),
+              child: trailing ?? const SlIcon(SurgeIcons.forward),
             ),
           ],
         ),

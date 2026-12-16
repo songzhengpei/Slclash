@@ -1,0 +1,259 @@
+import 'dart:async';
+
+import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/static_theme.dart';
+import 'package:fl_clash/theme/typography/text_theme.dart';
+import 'package:fl_clash/views/about.dart';
+import 'package:fl_clash/views/backup_and_restore.dart';
+import 'package:fl_clash/views/developer.dart';
+import 'package:fl_clash/views/theme.dart';
+import 'package:fl_clash/views/tool_detail.dart';
+import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+Future<ProviderContainer> _mount(
+  WidgetTester tester,
+  Widget page, {
+  bool large = false,
+  bool bound = false,
+}) async {
+  final size = Size(large ? 320 : 384, 803);
+  await tester.binding.setSurfaceSize(size);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final container = ProviderContainer(
+    overrides: [viewSizeProvider.overrideWithBuild((_, _) => size)],
+  );
+  globalState.container = container;
+  addTearDown(container.dispose);
+  if (bound) {
+    container.read(davSettingProvider.notifier).value = const DAVProps(
+      uri: 'https://sample.invalid',
+      user: 'private-account',
+      password: 'fixture',
+      fileName: 'private-folder/SlClash.zip',
+    );
+  }
+  final text = buildSlclashTextTheme();
+  final spec = large
+      ? StaticThemeSpec.grayBlackDark
+      : StaticThemeSpec.grayBlackLight;
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        navigatorKey: globalState.navigatorKey,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
+        locale: large ? const Locale('en') : const Locale('zh', 'CN'),
+        theme: ThemeData(
+          colorScheme: spec.colorScheme,
+          textTheme: text,
+          extensions: [
+            SurgeTypography.fromTextTheme(text),
+            SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+          ],
+        ),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
+          child: child!,
+        ),
+        home: page,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return container;
+}
+
+void main() {
+  setUpAll(() {
+    globalState.packageInfo = PackageInfo(
+      appName: 'SlClash',
+      packageName: 'org.example',
+      version: '1.0.0',
+      buildNumber: '1',
+    );
+    globalState.mihomoVersion = '1.2.3';
+    globalState.mihomoReleaseDate = '2026-01-01';
+    globalState.coreBuildTime = '';
+  });
+  testWidgets('mode, conditional presets and text scale remain live', (
+    tester,
+  ) async {
+    final container = await _mount(tester, const ThemeView(renewal: true));
+    final l = AppLocalizations.current;
+    ThemeProps state() => container.read(themeSettingProvider);
+    await tester.tap(find.text(l.dark));
+    await tester.pumpAndSettle();
+    expect(state().themeMode, ThemeMode.dark);
+    if (state().dynamicColor) {
+      await tester.tap(find.text(l.dynamicColor));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text(l.darkMonochrome));
+    await tester.pumpAndSettle();
+    expect(find.text(l.darkMonochromeStyle), findsOneWidget);
+    await tester.tap(find.text(l.dynamicColor));
+    await tester.pumpAndSettle();
+    expect(find.text(l.contentColor), findsOneWidget);
+    expect(find.text(l.darkMonochrome), findsNothing);
+    if (!state().textScale.enable) {
+      await tester.tap(find.text(l.textScale));
+      await tester.pumpAndSettle();
+    }
+    final slider = find.byType(Slider);
+    expect(tester.getSize(slider).height, greaterThanOrEqualTo(44));
+    final initial = state().textScale.scale;
+    await tester.tapAt(tester.getTopLeft(slider) + const Offset(28, 24));
+    await tester.pumpAndSettle();
+    expect(state().textScale.scale, isNot(initial));
+  });
+  testWidgets('about preserves version and five tap developer entry', (
+    tester,
+  ) async {
+    final container = await _mount(tester, const AboutView(renewal: true));
+    expect(find.textContaining('Mihomo v1.2.3'), findsOneWidget);
+    expect(find.text('检查更新'), findsOneWidget);
+    expect(find.text('更新日志'), findsOneWidget);
+    final subscription = container.listen(appSettingProvider, (_, _) {});
+    addTearDown(subscription.close);
+    for (int i = 0; i < 4; i++) {
+      await tester.tap(find.text('1.0.0'));
+    }
+    expect(container.read(appSettingProvider).developerMode, isFalse);
+    await tester.tap(find.text('1.0.0'));
+    await tester.pumpAndSettle();
+    expect(container.read(appSettingProvider).developerMode, isTrue);
+    await tester.pump(const Duration(seconds: 5));
+  });
+  testWidgets('unbound backup groups local actions and restore options', (
+    tester,
+  ) async {
+    await _mount(tester, const BackupAndRestore(renewal: true));
+    expect(find.text('未绑定'), findsOneWidget);
+    final l = AppLocalizations.current;
+    expect(find.text(l.bind), findsOneWidget);
+    expect(find.text(l.remoteBackupDesc), findsNothing);
+    expect(find.text(l.localBackupDesc), findsOneWidget);
+    expect(find.text(l.restoreFromFileDesc), findsOneWidget);
+    expect(find.text(AppLocalizations.current.restoreStrategy), findsOneWidget);
+    expect(find.text('恢复出厂设置'), findsOneWidget);
+    expect(find.byType(ToolDetailGroup), findsNWidgets(3));
+    final options = find.byType(ToolDetailGroup).last;
+    expect(
+      find.descendant(of: options, matching: find.text(l.factoryReset)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: options, matching: find.text(l.restoreStrategy)),
+      findsOneWidget,
+    );
+  });
+  testWidgets('bound WebDAV masks identity and shows only the basename', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      BackupAndRestore(renewal: true, connectionCheck: () async => true),
+      bound: true,
+    );
+    expect(find.text('pr•••nt'), findsOneWidget);
+    expect(find.text('编辑'), findsOneWidget);
+    expect(find.text('连接正常'), findsOneWidget);
+    expect(
+      find.text(AppLocalizations.current.remoteBackupDesc),
+      findsOneWidget,
+    );
+    expect(find.text('SlClash.zip'), findsOneWidget);
+    expect(find.textContaining('private-'), findsNothing);
+    expect(find.textContaining('sample.invalid'), findsNothing);
+    expect(find.textContaining('fixture'), findsNothing);
+  });
+  testWidgets('connection status belongs to the latest account, not the file', (
+    tester,
+  ) async {
+    final checks = <Completer<bool>>[];
+    final container = await _mount(
+      tester,
+      BackupAndRestore(
+        renewal: true,
+        connectionCheck: () {
+          final pending = Completer<bool>();
+          checks.add(pending);
+          return pending.future;
+        },
+      ),
+      bound: true,
+    );
+    final settings = container.read(davSettingProvider.notifier);
+    final original = container.read(davSettingProvider)!;
+    expect(find.text('检查中'), findsOneWidget);
+    checks.single.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('连接正常'), findsOneWidget);
+    settings.value = original.copyWith(user: 'second@example.invalid');
+    await tester.pumpAndSettle();
+    expect(find.text('检查中'), findsOneWidget);
+    expect(find.text('se•••nd'), findsOneWidget);
+    expect(find.text('连接正常'), findsNothing);
+    settings.value = original.copyWith(user: 'third');
+    await tester.pumpAndSettle();
+    checks.last.complete(false);
+    await tester.pumpAndSettle();
+    checks[1].complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('无法连接'), findsOneWidget);
+    settings.value = original.copyWith(
+      user: 'third',
+      fileName: r'C:\private-folder\local.zip',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('local.zip'), findsOneWidget);
+    expect(find.textContaining('private-folder'), findsNothing);
+    expect(checks, hasLength(3));
+  });
+  testWidgets('developer switch and conditional crash action remain separate', (
+    tester,
+  ) async {
+    final pre = globalState.isPre;
+    addTearDown(() => globalState.isPre = pre);
+    globalState.isPre = true;
+    final container = await _mount(tester, const DeveloperView(renewal: true));
+    expect(find.text('崩溃测试'), findsOneWidget);
+    expect(find.text('清除数据'), findsOneWidget);
+    expect(find.text('修剪缓存'), findsOneWidget);
+    globalState.isPre = false;
+    await tester.tapAt(tester.getCenter(find.byType(SurgeSwitch)));
+    await tester.pumpAndSettle();
+    expect(container.read(appSettingProvider).developerMode, isTrue);
+    expect(find.text('崩溃测试'), findsNothing);
+  });
+  for (final page in const [
+    ThemeView(renewal: true),
+    DeveloperView(renewal: true),
+    BackupAndRestore(renewal: true),
+    AboutView(renewal: true),
+  ]) {
+    testWidgets('narrow English layout at double size on ${page.runtimeType}', (
+      tester,
+    ) async {
+      await _mount(tester, page, large: true);
+      await tester.drag(find.byType(ToolDetailList), const Offset(0, -630));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

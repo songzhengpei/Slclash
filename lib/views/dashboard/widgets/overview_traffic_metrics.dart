@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/num.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
@@ -110,7 +111,7 @@ Widget _reading(
       mainAxisSize: MainAxisSize.min,
       textDirection: TextDirection.ltr,
       children: [
-        Icon(icon, color: color, size: layout.textIcon(inRing ? 12 : 14)),
+        SlIcon(icon, duotone: false, color: color, size: layout.textIcon(inRing ? 12 : 14)),
         SizedBox(width: layout.geometry(inRing ? 1.5 : 3)),
         overviewMetricText(
           number: formatted.value,

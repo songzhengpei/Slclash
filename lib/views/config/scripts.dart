@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -7,6 +8,9 @@ import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/views/config/advanced_renewal.dart';
+import 'package:fl_clash/views/tool_detail.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +29,8 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   Future<void> _handleDelScript(int id) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? appLocalizations.delete : null,
       message: TextSpan(
         text: appLocalizations.deleteTip(appLocalizations.script),
       ),
@@ -53,6 +59,43 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
 
   Widget _buildContent(List<Script> scripts, int? selectedScriptId) {
     final appLocalizations = context.appLocalizations;
+    if (useR46) {
+      if (scripts.isEmpty) {
+        return AdvancedEmpty(
+          symbol: ToolSymbol.code,
+          label: appLocalizations.nullTip(appLocalizations.script),
+        );
+      }
+      final currentId = ref.watch(
+        currentProfileProvider.select(
+          (profile) => profile?.overwriteType == OverwriteType.script
+              ? profile?.scriptId
+              : null,
+        ),
+      );
+      return ListView.builder(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
+        itemCount: scripts.length,
+        itemBuilder: (_, index) {
+          final script = scripts[index];
+          return ScriptSummaryRow(
+            key: ValueKey(script.id),
+            index: index,
+            count: scripts.length,
+            script: script,
+            selected: script.id == selectedScriptId,
+            current: script.id == currentId,
+            onSelect: () => _handleSelected(script.id),
+            onEdit: () => _handleToEditor(script.id),
+          );
+        },
+      );
+    }
     if (scripts.isEmpty) {
       return NullStatus(
         illustration: const ScriptEmptyIllustration(),
@@ -211,6 +254,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         return false;
       },
       child: CommonScaffold(
+        backgroundColor: useR46 ? SurgeTheme.of(context).background : null,
         appBarActions: [
           if (selectedScriptId != null)
             SlAppBarIconAction(
@@ -237,6 +281,103 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         ],
         body: _buildContent(scripts, selectedScriptId),
         title: appLocalizations.script,
+      ),
+    );
+  }
+}
+
+class ScriptSummaryRow extends StatelessWidget {
+  const ScriptSummaryRow({
+    super.key,
+    required this.script,
+    required this.index,
+    required this.count,
+    required this.current,
+    required this.selected,
+    required this.onSelect,
+    required this.onEdit,
+  });
+  final Script script;
+  final int index;
+  final int count;
+  final bool current;
+  final bool selected;
+  final VoidCallback onSelect;
+  final VoidCallback onEdit;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    return AdvancedListRow(
+      index: index,
+      count: count,
+      selected: selected,
+      indent: 48,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              checked: selected,
+              child: SurgePressable(
+                scaleFeedback: false,
+                onTap: onSelect,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
+                  child: Row(
+                    children: [
+                      const ToolSymbolIcon(ToolSymbol.code),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              script.label,
+                              style: context.typography.toolTileTitle.copyWith(
+                                color: surge.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Wrap(
+                              spacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (current)
+                                  Text(
+                                    context.appLocalizations.currentlyUsed,
+                                    style: context.typography.itemLabel
+                                        .copyWith(color: surge.textPrimary),
+                                  ),
+                                Text(
+                                  script.lastUpdateTime.getLastUpdateTimeDesc(
+                                    context,
+                                  ),
+                                  style: context.typography.supporting.copyWith(
+                                    color: surge.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SurgeSelectIndicator(
+                        selected: selected,
+                        size: 21,
+                        iconSize: 14,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: context.appLocalizations.edit,
+            onPressed: onEdit,
+            icon: SlIcon(SurgeIcons.edit, size: 18, color: surge.textSecondary),
+          ),
+        ],
       ),
     );
   }

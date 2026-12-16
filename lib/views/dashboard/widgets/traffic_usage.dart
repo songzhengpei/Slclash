@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -21,7 +22,7 @@ class TrafficUsage extends StatelessWidget {
 
     return Row(
       children: [
-        Icon(icon, color: color, size: 14),
+        SlIcon(icon, duotone: false, color: color, size: 14),
         const SizedBox(width: 6),
         Text(
           label,

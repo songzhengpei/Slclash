@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -7,6 +8,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
 
@@ -116,7 +118,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                       child: Container(
                         color: Colors.transparent,
                         padding: const EdgeInsets.all(8),
-                        child: const Icon(SurgeIcons.dragHandle),
+                        child: SlIcon(OverwriteGlass.active(context) ? SurgeIcons.reorderGrip : SurgeIcons.dragHandle),
                       ),
                     ),
                   ],
@@ -176,13 +178,15 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
     return SizedBox(
       height: height,
       child: AdaptiveSheetScaffold(
+        nestedGlassClose: OverwriteGlass.of(context)?.close,
+        materialPreview: OverwriteGlass.active(context),
         title: appLocalizations.editProxy,
-        sheetTransparentToolBar: true,
+        sheetTransparentToolBar: !OverwriteGlass.active(context),
         appBarActions: const [],
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: context.sheetTopPadding + 8),
+              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -213,7 +217,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                                 cancelable: false,
                               );
                             },
-                            icon: Icon(
+                            icon: SlIcon(
                               size: 15,
                               SurgeIcons.info,
                               color: context.colorScheme.onSurfaceVariant,
@@ -292,7 +296,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
               )
             else
               SliverFillRemaining(
-                child: NullStatus(label: appLocalizations.proxiesEmpty),
+                child: NullStatus(emptyIcon: SurgeIcons.network, label: appLocalizations.proxiesEmpty),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
@@ -435,21 +439,26 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
     return SizedBox(
       height: height,
       child: AdaptiveSheetScaffold(
-        sheetTransparentToolBar: true,
+        nestedGlassClose: OverwriteGlass.of(context)?.close,
+        materialPreview: OverwriteGlass.active(context),
+        sheetTransparentToolBar: !OverwriteGlass.active(context),
         title: appLocalizations.addProxies,
         appBarActions: const [],
         body: proxies.isEmpty && proxyGroups.isEmpty
-            ? NullStatus(label: appLocalizations.noData)
+            ? NullStatus(emptyIcon: SurgeIcons.network, label: appLocalizations.noData)
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(
-                    child: SizedBox(height: context.sheetTopPadding),
+                    child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
                   ),
                   if (targets.isNotEmpty) ...[
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       sliver: SliverToBoxAdapter(
                         child: InfoHeader(
+                          padding: OverwriteGlass.active(context)
+                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                              : null,
                           info: Info(label: appLocalizations.basicStrategy),
                         ),
                       ),
@@ -480,6 +489,9 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       sliver: SliverToBoxAdapter(
                         child: InfoHeader(
+                          padding: OverwriteGlass.active(context)
+                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                              : null,
                           info: Info(label: appLocalizations.proxyGroup),
                         ),
                       ),
@@ -494,7 +506,9 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
                         );
                         return _buildItem(
                           title: proxyGroup.name,
-                          subtitle: proxyGroup.type.value,
+                          subtitle: OverwriteGlass.active(context)
+                              ? proxyGroup.type.name
+                              : proxyGroup.type.value,
                           position: position,
                           dismiss: dismissGroups.contains(proxyGroup.name),
                           onAdd: () {
@@ -510,6 +524,9 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       sliver: SliverToBoxAdapter(
                         child: InfoHeader(
+                          padding: OverwriteGlass.active(context)
+                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                              : null,
                           info: Info(label: appLocalizations.proxies),
                         ),
                       ),

@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/overwrite/rule.dart';
@@ -8,10 +9,12 @@ import 'package:fl_clash/views/profiles/overwrite/custom/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'renewal.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class StandardContent extends ConsumerStatefulWidget {
-  const StandardContent({super.key});
+  const StandardContent({super.key, this.renewal = useR47});
+  final bool renewal;
 
   @override
   ConsumerState createState() => _StandardContentState();
@@ -55,6 +58,8 @@ class _StandardContentState extends ConsumerState<StandardContent> {
   Future<void> _handleDelete() async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? appLocalizations.delete : null,
       title: appLocalizations.tip,
       message: TextSpan(
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
@@ -77,7 +82,10 @@ class _StandardContentState extends ConsumerState<StandardContent> {
   }
 
   void _handleToEditGlobalAddedRules() {
-    BaseNavigator.push(context, _EditGlobalAddedRules(_profileId));
+    BaseNavigator.push(
+      context,
+      EditGlobalAddedRules(_profileId, renewal: widget.renewal),
+    );
   }
 
   @override
@@ -98,10 +106,30 @@ class _StandardContentState extends ConsumerState<StandardContent> {
       },
       child: SliverMainAxisGroup(
         slivers: [
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          if (widget.renewal)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SurgeListSurface(
+                  child: OverwriteLink(
+                    label: overwriteCopy(context, '全局附加规则', 'Global rules'),
+                    subtitle: overwriteCopy(
+                      context,
+                      '选择本订阅启用的全局规则',
+                      'Choose which global rules apply to this profile',
+                    ),
+                    onTap: _handleToEditGlobalAddedRules,
+                  ),
+                ),
+              ),
+            )
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
           SliverToBoxAdapter(
             child: OverwriteSectionHeader(
-              label: appLocalizations.addedRules,
+              label: widget.renewal
+                  ? overwriteCopy(context, '本订阅附加规则', 'Profile rules')
+                  : appLocalizations.addedRules,
               actions: [
                 if (selectedRules.isNotEmpty) ...[
                   SoftOsActionButton(
@@ -125,7 +153,23 @@ class _StandardContentState extends ConsumerState<StandardContent> {
             ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 8)),
-          if (addedRules.isEmpty)
+          if (addedRules.isEmpty && widget.renewal)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+                child: Text(
+                  overwriteCopy(
+                    context,
+                    '暂无附加规则，点「添加」为本订阅创建规则。',
+                    'Tap Add to create a rule for this profile.',
+                  ),
+                  style: context.typography.supporting.copyWith(
+                    color: SurgeTheme.of(context).textSecondary,
+                  ),
+                ),
+              ),
+            )
+          else if (addedRules.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -137,7 +181,7 @@ class _StandardContentState extends ConsumerState<StandardContent> {
                   ),
                   child: Row(
                     children: [
-                      Icon(
+                      SlIcon(
                         SurgeIcons.rule,
                         color: SurgeTheme.of(context).textSecondary,
                       ),
@@ -161,6 +205,36 @@ class _StandardContentState extends ConsumerState<StandardContent> {
                 itemCount: addedRules.length,
                 itemBuilder: (_, index) {
                   final rule = addedRules[index];
+                  if (widget.renewal) {
+                    void select() => _handleSelected(rule.id);
+                    final selected = selectedRules.contains(rule.id);
+                    return ReorderableDelayedDragStartListener(
+                      key: ValueKey(rule.id),
+                      index: index,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: OverwriteRuleRow(
+                          index: index,
+                          count: addedRules.length,
+                          rule: rule,
+                          selected: selected,
+                          checkInvalid: (rule) => !{
+                            'DIRECT',
+                            'REJECT',
+                            'MATCH',
+                          }.contains(rule.ruleTarget?.toUpperCase()),
+                          onTap: selectedRules.isNotEmpty
+                              ? select
+                              : () => _handleAddOrUpdate(rule),
+                          trailing: OverwriteSelector(
+                            selected: selected,
+                            label: rule.realContent ?? rule.ruleAction.value,
+                            onSelect: select,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
                   final position = ItemPosition.get(index, addedRules.length);
                   return ReorderableDelayedDragStartListener(
                     key: ObjectKey(rule),
@@ -185,7 +259,7 @@ class _StandardContentState extends ConsumerState<StandardContent> {
                     ),
                   );
                 },
-                itemExtent: ruleItemHeight,
+                itemExtent: widget.renewal ? null : ruleItemHeight,
                 onReorder: (oldIndex, newIndex) {
                   final nextIndex = oldIndex < newIndex
                       ? newIndex + 1
@@ -198,64 +272,70 @@ class _StandardContentState extends ConsumerState<StandardContent> {
             },
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SurgeActionCard(
-                onTap: _handleToEditGlobalAddedRules,
-                variant: SurgeActionCardVariant.plain,
-                borderRadius: SurgeTheme.of(context).radii.list,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      SurgeIcons.rule,
-                      color: SurgeTheme.of(context).primary,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            appLocalizations.controlGlobalAddedRules,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.typography.rowTitle,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            appLocalizations.addedRules,
-                            style: context.typography.supporting.copyWith(
-                              color: SurgeTheme.of(context).textSecondary,
-                            ),
-                          ),
-                        ],
+          if (!widget.renewal)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SurgeActionCard(
+                  onTap: _handleToEditGlobalAddedRules,
+                  variant: SurgeActionCardVariant.plain,
+                  borderRadius: SurgeTheme.of(context).radii.list,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      SlIcon(
+                        SurgeIcons.rule,
+                        color: SurgeTheme.of(context).primary,
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Icon(
-                      SurgeIcons.forward,
-                      color: SurgeTheme.of(context).textSecondary,
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              appLocalizations.controlGlobalAddedRules,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.typography.rowTitle,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              appLocalizations.addedRules,
+                              style: context.typography.supporting.copyWith(
+                                color: SurgeTheme.of(context).textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      SlIcon(
+                        SurgeIcons.forward,
+                        color: SurgeTheme.of(context).textSecondary,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-class _EditGlobalAddedRules extends ConsumerWidget {
+class EditGlobalAddedRules extends ConsumerWidget {
   final int profileId;
 
-  const _EditGlobalAddedRules(this.profileId);
+  const EditGlobalAddedRules(
+    this.profileId, {
+    super.key,
+    this.renewal = useR47,
+  });
+  final bool renewal;
 
   void _handleChange(WidgetRef ref, int profileId, bool status, int ruleId) {
     if (status) {
@@ -272,17 +352,46 @@ class _EditGlobalAddedRules extends ConsumerWidget {
         ref.watch(profileDisabledRuleIdsProvider(profileId)).value ?? [];
     final rules = ref.watch(globalRulesProvider).value ?? [];
     return CommonScaffold(
+      backgroundColor: renewal ? SurgeTheme.of(context).background : null,
       title: appLocalizations.editGlobalRules,
-      body: rules.isEmpty
+      body: renewal && rules.isEmpty
+          ? overwriteEmpty(appLocalizations.nullTip(appLocalizations.rule))
+          : rules.isEmpty
           ? NullStatus(
               label: appLocalizations.nullTip(appLocalizations.rule),
               illustration: const RuleEmptyIllustration(),
             )
           : ListView.builder(
               padding: const EdgeInsets.all(16),
-              itemExtent: ruleItemHeight,
+              itemExtent: renewal ? null : ruleItemHeight,
               itemBuilder: (context, index) {
                 final rule = rules[index];
+                if (renewal) {
+                  final enabled = !disabledRuleIds.contains(rule.id);
+                  void toggle() =>
+                      _handleChange(ref, profileId, enabled, rule.id);
+                  return MergeSemantics(
+                    child: Semantics(
+                      toggled: enabled,
+                      child: OverwriteRuleRow(
+                        index: index,
+                        count: rules.length,
+                        rule: rule,
+                        muted: !enabled,
+                        onTap: toggle,
+                        trailing: ExcludeSemantics(
+                          child: IgnorePointer(
+                            child: SurgeSwitch(
+                              glass: true,
+                              value: enabled,
+                              onChanged: (_) => toggle(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }
                 final position = ItemPosition.get(index, rules.length);
                 return ItemPositionProvider(
                   position: position,

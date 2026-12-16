@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -39,7 +40,12 @@ class SurgeDashboardCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 if (icon != null) ...[
-                  Icon(icon, size: 17, color: iconColor ?? surge.primary),
+                  SlIcon(
+                    icon,
+                    size: 17,
+                    color: iconColor ?? (useR49 ? surge.textPrimary : surge.primary),
+                    duotone: iconColor == null,
+                  ),
                   const SizedBox(width: 7),
                 ],
                 Expanded(

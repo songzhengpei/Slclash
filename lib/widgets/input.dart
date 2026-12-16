@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
@@ -5,6 +6,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/app_bar/sl_app_bar_action.dart';
 import 'package:fl_clash/widgets/dialog.dart';
+import 'package:fl_clash/widgets/editor_renewal.dart';
 import 'package:fl_clash/widgets/inherited.dart';
 import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/pop_scope.dart';
@@ -401,8 +403,11 @@ class OptionsDialog<T> extends StatelessWidget {
   final T value;
   final String Function(T value) textBuilder;
 
+  final bool renewal;
+
   const OptionsDialog({
     super.key,
+    this.renewal = useR50,
     required this.title,
     required this.options,
     required this.textBuilder,
@@ -411,6 +416,64 @@ class OptionsDialog<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (renewal) {
+      final surge = SurgeTheme.of(context);
+      return CommonDialog(
+        renewal: true,
+        title: title,
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final option in options)
+              Builder(
+                builder: (context) {
+                  final selected = value == option;
+                  if (selected) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (context.mounted) {
+                        Scrollable.ensureVisible(context, alignment: .5);
+                      }
+                    });
+                  }
+                  final radius = BorderRadius.circular(15);
+                  return Semantics(
+                    selected: selected,
+                    inMutuallyExclusiveGroup: true,
+                    child: Material(
+                      color: selected
+                          ? surge.primary.withValues(alpha: .09)
+                          : Colors.transparent,
+                      borderRadius: radius,
+                      child: InkWell(
+                        borderRadius: radius,
+                        onTap: () => Navigator.of(context).pop(option),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(
+                            textBuilder(option),
+                            style:
+                                (selected
+                                        ? context.typography.selectedRowTitle
+                                        : context.typography.body)
+                                    .copyWith(color: surge.textPrimary),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      );
+    }
     return CommonDialog(
       title: title,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
@@ -483,8 +546,11 @@ class InputDialog extends StatefulWidget {
   final bool? obscureText;
   final int? maxLength;
 
+  final bool renewal;
+
   const InputDialog({
     super.key,
+    this.renewal = useR50,
     required this.title,
     required this.value,
     this.suffixText,
@@ -548,8 +614,9 @@ class _InputDialogState extends State<InputDialog> {
         onFieldSubmitted: (_) {
           _handleUpdate();
         },
-        decoration: surgeInputDecoration(
+        decoration: _dialogDecoration(
           context,
+          renewal: widget.renewal,
           suffixText: suffixText,
           hintText: fieldHintText,
         ),
@@ -558,6 +625,17 @@ class _InputDialogState extends State<InputDialog> {
     }
 
     return CommonDialog(
+      renewal: widget.renewal,
+      actions: widget.renewal
+          ? [
+              DialogActions(
+                cancel: appLocalizations.cancel,
+                confirm: appLocalizations.submit,
+                onCancel: () => Navigator.of(context).pop(),
+                onConfirm: _handleUpdate,
+              ),
+            ]
+          : null,
       title: title,
       child: Form(
         autovalidateMode: widget.autovalidateMode,
@@ -571,14 +649,15 @@ class _InputDialogState extends State<InputDialog> {
               SurgeField(label: labelText, child: buildTextField())
             else
               buildTextField(),
-            SurgeDialogActionRow(
-              cancelLabel: appLocalizations.cancel,
-              submitLabel: appLocalizations.submit,
-              onCancel: () {
-                Navigator.of(context).pop();
-              },
-              onSubmit: _handleUpdate,
-            ),
+            if (!widget.renewal)
+              SurgeDialogActionRow(
+                cancelLabel: appLocalizations.cancel,
+                submitLabel: appLocalizations.submit,
+                onCancel: () {
+                  Navigator.of(context).pop();
+                },
+                onSubmit: _handleUpdate,
+              ),
           ],
         ),
       ),
@@ -598,8 +677,10 @@ class ListInputPage extends ConsumerStatefulWidget {
   final String? addTitle;
   final bool showFieldLabels;
 
+  final bool renewal;
   const ListInputPage({
     super.key,
+    this.renewal = useR48,
     this.validator,
     required this.title,
     required this.items,
@@ -628,10 +709,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
     _originItems = List<String>.from(_items);
   }
 
-  void _handleReorder(int oldIndex, newIndex) {
-    if (oldIndex < newIndex) {
-      newIndex -= 1;
-    }
+  void _handleReorder(int oldIndex, int newIndex) {
     final nextItems = List<String>.from(_items);
     final item = nextItems.removeAt(oldIndex);
     nextItems.insert(newIndex, item);
@@ -709,6 +787,8 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
 
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? context.appLocalizations.reset : null,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
     if (res != true) {
@@ -725,6 +805,21 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
     required bool isSelected,
     required bool isEditing,
   }) {
+    if (widget.renewal) {
+      return _EditableEntry(
+        key: ValueKey(value),
+        selectionLabel: value,
+        index: index,
+        length: length,
+        title: widget.titleBuilder(value),
+        subtitle: widget.subtitleBuilder?.call(value),
+        leading: widget.leadingBuilder?.call(value),
+        selected: isSelected,
+        onSelect: () => _handleSelected(value),
+        onTap: () =>
+            isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
+      );
+    }
     final position = ItemPosition.get(index, length);
     return ReorderableDelayedDragStartListener(
       key: ValueKey(value),
@@ -766,6 +861,9 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
         return false;
       },
       child: CommonScaffold(
+        backgroundColor: widget.renewal
+            ? SurgeTheme.of(context).background
+            : null,
         title: widget.title,
         appBarActions: [
           if (selectedItems.isNotEmpty)
@@ -832,7 +930,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
                     animation,
                   );
                 },
-                onReorder: _handleReorder,
+                onReorderItem: _handleReorder,
               ),
       ),
     );
@@ -852,8 +950,10 @@ class MapInputPage extends ConsumerStatefulWidget {
   final String? addTitle;
   final bool showFieldLabels;
 
+  final bool renewal;
   const MapInputPage({
     super.key,
+    this.renewal = useR48,
     required this.title,
     required this.map,
     required this.titleBuilder,
@@ -883,10 +983,7 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
     _originItems = List<MapEntry<String, String>>.from(_items);
   }
 
-  void _handleReorder(int oldIndex, newIndex) {
-    if (oldIndex < newIndex) {
-      newIndex -= 1;
-    }
+  void _handleReorder(int oldIndex, int newIndex) {
     final nextItems = List<MapEntry<String, String>>.from(_items);
     final item = nextItems.removeAt(oldIndex);
     nextItems.insert(newIndex, item);
@@ -971,6 +1068,8 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
 
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR50 ? context.appLocalizations.reset : null,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
     if (res != true) {
@@ -987,6 +1086,21 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
     required bool isSelected,
     required bool isEditing,
   }) {
+    if (widget.renewal) {
+      return _EditableEntry(
+        key: ValueKey(value),
+        selectionLabel: value.key,
+        index: index,
+        length: length,
+        title: widget.titleBuilder(value),
+        subtitle: widget.subtitleBuilder?.call(value) ?? Text(value.value),
+        leading: widget.leadingBuilder?.call(value),
+        selected: isSelected,
+        onSelect: () => _handleSelected(value),
+        onTap: () =>
+            isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
+      );
+    }
     final position = ItemPosition.get(index, length);
     return ReorderableDelayedDragStartListener(
       key: ValueKey(value),
@@ -1028,6 +1142,9 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
         return false;
       },
       child: CommonScaffold(
+        backgroundColor: widget.renewal
+            ? SurgeTheme.of(context).background
+            : null,
         title: widget.title,
         appBarActions: [
           if (selectedItems.isNotEmpty)
@@ -1097,8 +1214,128 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
                     animation,
                   );
                 },
-                onReorder: _handleReorder,
+                onReorderItem: _handleReorder,
               ),
+      ),
+    );
+  }
+}
+
+class _EditableEntry extends StatelessWidget {
+  const _EditableEntry({
+    super.key,
+    required this.selectionLabel,
+    required this.index,
+    required this.length,
+    required this.title,
+    required this.subtitle,
+    required this.leading,
+    required this.selected,
+    required this.onSelect,
+    required this.onTap,
+  });
+  final int index;
+  final int length;
+  final String selectionLabel;
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? leading;
+  final bool selected;
+  final VoidCallback onSelect;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final radius = Radius.circular(surge.radii.list);
+    return ReorderableDelayedDragStartListener(
+      index: index,
+      child: ClipRRect(
+        borderRadius: BorderRadius.vertical(
+          top: index == 0 ? radius : Radius.zero,
+          bottom: index == length - 1 ? radius : Radius.zero,
+        ),
+        child: ColoredBox(
+          color: surge.card,
+          child: Column(
+            children: [
+              if (index > 0)
+                Divider(
+                  height: surge.spacing.hairline,
+                  thickness: surge.spacing.hairline,
+                  indent: 44,
+                  color: surge.separator,
+                ),
+              SurgePressable(
+                onTap: onTap,
+                scaleFeedback: false,
+                child: Container(
+                  color: selected ? surge.selectedFill : null,
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: Row(
+                    children: [
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: SizedBox(
+                          width: 44,
+                          height: 48,
+                          child: SlIcon(
+                            SurgeIcons.reorderGrip,
+                            size: 18,
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (leading != null) ...[
+                        leading!,
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              DefaultTextStyle.merge(
+                                style: context.typography.toolTileTitle
+                                    .copyWith(color: surge.textPrimary),
+                                child: title,
+                              ),
+                              if (subtitle != null) ...[
+                                const SizedBox(height: 5),
+                                DefaultTextStyle.merge(
+                                  style: context.typography.itemLabel.copyWith(
+                                    color: surge.textSecondary,
+                                  ),
+                                  child: subtitle!,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        checked: selected,
+                        label: selectionLabel,
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: IconButton(
+                            onPressed: onSelect,
+                            icon: SurgeSelectIndicator(
+                              selected: selected,
+                              size: 21,
+                              iconSize: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1112,8 +1349,11 @@ class AddDialog extends StatefulWidget {
   final String? valueHint;
   final bool showFieldLabels;
 
+  final bool renewal;
+
   const AddDialog({
     super.key,
+    this.renewal = useR50,
     required this.title,
     this.keyField,
     required this.valueField,
@@ -1183,7 +1423,11 @@ class _AddDialogState extends State<AddDialog> {
         minLines: 1,
         keyboardType: TextInputType.text,
         controller: _valueController,
-        decoration: surgeInputDecoration(context, hintText: valueHintText),
+        decoration: _dialogDecoration(
+          context,
+          renewal: widget.renewal,
+          hintText: valueHintText,
+        ),
         onFieldSubmitted: (_) {
           _submit();
         },
@@ -1204,6 +1448,17 @@ class _AddDialogState extends State<AddDialog> {
     }
 
     return CommonDialog(
+      renewal: widget.renewal,
+      actions: widget.renewal
+          ? [
+              DialogActions(
+                cancel: appLocalizations.cancel,
+                confirm: appLocalizations.confirm,
+                onCancel: () => Navigator.of(context).pop(),
+                onConfirm: _submit,
+              ),
+            ]
+          : null,
       title: widget.title,
       child: Form(
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -1219,6 +1474,7 @@ class _AddDialogState extends State<AddDialog> {
                   label: keyField!.label,
                   child: _AddDialogTextField(
                     controller: _keyController!,
+                    renewal: widget.renewal,
                     hintText: keyHintText,
                     onSubmit: _submit,
                     validator: (String? value) {
@@ -1239,6 +1495,7 @@ class _AddDialogState extends State<AddDialog> {
               else
                 _AddDialogTextField(
                   controller: _keyController!,
+                  renewal: widget.renewal,
                   hintText: keyHintText,
                   onSubmit: _submit,
                   validator: (String? value) {
@@ -1259,14 +1516,15 @@ class _AddDialogState extends State<AddDialog> {
               SurgeField(label: valueField.label, child: buildValueField())
             else
               buildValueField(),
-            SurgeDialogActionRow(
-              cancelLabel: appLocalizations.cancel,
-              submitLabel: appLocalizations.confirm,
-              onCancel: () {
-                Navigator.of(context).pop();
-              },
-              onSubmit: _submit,
-            ),
+            if (!widget.renewal)
+              SurgeDialogActionRow(
+                cancelLabel: appLocalizations.cancel,
+                submitLabel: appLocalizations.confirm,
+                onCancel: () {
+                  Navigator.of(context).pop();
+                },
+                onSubmit: _submit,
+              ),
           ],
         ),
       ),
@@ -1277,11 +1535,13 @@ class _AddDialogState extends State<AddDialog> {
 class _AddDialogTextField extends StatelessWidget {
   const _AddDialogTextField({
     required this.controller,
+    required this.renewal,
     required this.onSubmit,
     required this.validator,
     this.hintText,
   });
 
+  final bool renewal;
   final TextEditingController controller;
   final VoidCallback onSubmit;
   final FormFieldValidator<String> validator;
@@ -1293,7 +1553,11 @@ class _AddDialogTextField extends StatelessWidget {
       maxLines: 3,
       minLines: 1,
       controller: controller,
-      decoration: surgeInputDecoration(context, hintText: hintText),
+      decoration: _dialogDecoration(
+        context,
+        renewal: renewal,
+        hintText: hintText,
+      ),
       onFieldSubmitted: (_) {
         onSubmit();
       },
@@ -1349,4 +1613,38 @@ class NoInputBorder extends InputBorder {
     double gapPercentage = 0.0,
     TextDirection? textDirection,
   }) {}
+}
+
+InputDecoration _dialogDecoration(
+  BuildContext context, {
+  required bool renewal,
+  String? hintText,
+  String? suffixText,
+}) {
+  final base = surgeInputDecoration(
+    context,
+    hintText: hintText,
+    suffixText: suffixText,
+  );
+  if (!renewal) return base;
+  final surge = SurgeTheme.of(context);
+  final radius = BorderRadius.circular(15);
+  OutlineInputBorder edge(Color color, double width) => OutlineInputBorder(
+    borderRadius: radius,
+    borderSide: BorderSide(color: color, width: width),
+  );
+  final error = edge(surge.red, 1.25);
+  return base.copyWith(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    fillColor: surge.textPrimary.withValues(alpha: .035),
+    enabledBorder: edge(
+      surge.textPrimary.withValues(alpha: .14),
+      surge.spacing.hairline,
+    ),
+    focusedBorder: edge(surge.primary.withValues(alpha: .75), 1.25),
+    errorBorder: error,
+    focusedErrorBorder: error,
+    errorMaxLines: 5,
+    hintStyle: base.hintStyle?.copyWith(color: surge.textSecondary),
+  );
 }

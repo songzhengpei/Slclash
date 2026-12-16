@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/widgets/popup.dart';
 import 'package:flutter/material.dart';
@@ -117,8 +118,9 @@ class _SoftOsSelectTarget<T> extends StatelessWidget {
         child: Row(
           children: [
             if (item.icon != null) ...[
-              Icon(
+              SlIcon(
                 item.icon,
+                duotone: false,
                 size: metrics.value(15),
                 color: enabled ? surge.textPrimary : surge.textSecondary,
               ),
@@ -134,8 +136,9 @@ class _SoftOsSelectTarget<T> extends StatelessWidget {
               ),
             ),
             SizedBox(width: metrics.value(6)),
-            Icon(
+            SlIcon(
               SurgeIcons.down,
+              duotone: false,
               size: metrics.value(19),
               color: surge.textSecondary,
             ),
@@ -219,8 +222,9 @@ class _SoftOsSelectPopup<T> extends StatelessWidget {
                       child: Row(
                         children: [
                           if (item.icon != null) ...[
-                            Icon(
+                            SlIcon(
                               item.icon,
+                              duotone: false,
                               size: metrics.value(17),
                               color: selected
                                   ? surge.primary

@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/models/models.dart';
@@ -11,25 +12,27 @@ class Navigation {
     return [
       NavigationItem(
         keep: false,
-        icon: const Icon(SurgeIcons.dashboard),
+        icon: const SlIcon(SurgeIcons.dashboard),
         label: PageLabel.dashboard,
         builder: (_) =>
             const DashboardView(key: GlobalObjectKey(PageLabel.dashboard)),
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.proxies),
+        icon: const SlIcon(
+          useR49 ? SurgeIcons.proxiesOutlined : SurgeIcons.proxies,
+        ),
         label: PageLabel.proxies,
         builder: (_) =>
             const ProxiesView(key: GlobalObjectKey(PageLabel.proxies)),
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.profiles),
+        icon: const SlIcon(SurgeIcons.profiles),
         label: PageLabel.profiles,
         builder: (_) =>
             const ProfilesView(key: GlobalObjectKey(PageLabel.profiles)),
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.requests),
+        icon: const SlIcon(SurgeIcons.requests),
         label: PageLabel.requests,
         builder: (_) =>
             const RequestsView(key: GlobalObjectKey(PageLabel.requests)),
@@ -37,7 +40,7 @@ class Navigation {
         modes: [NavigationItemMode.desktop, NavigationItemMode.more],
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.connections),
+        icon: const SlIcon(SurgeIcons.connections),
         label: PageLabel.connections,
         builder: (_) =>
             const ConnectionsView(key: GlobalObjectKey(PageLabel.connections)),
@@ -45,7 +48,7 @@ class Navigation {
         modes: [NavigationItemMode.desktop, NavigationItemMode.more],
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.resources),
+        icon: const SlIcon(SurgeIcons.resources),
         label: PageLabel.resources,
         description: 'resourcesDesc',
         builder: (_) =>
@@ -53,14 +56,14 @@ class Navigation {
         modes: [NavigationItemMode.more],
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.logs),
+        icon: const SlIcon(SurgeIcons.logs),
         label: PageLabel.logs,
         builder: (_) => const LogsView(key: GlobalObjectKey(PageLabel.logs)),
         description: 'logsDesc',
         modes: [NavigationItemMode.more],
       ),
       NavigationItem(
-        icon: const Icon(SurgeIcons.tools),
+        icon: const SlIcon(SurgeIcons.tools),
         label: PageLabel.tools,
         builder: (_) => const ToolsView(key: GlobalObjectKey(PageLabel.tools)),
         modes: [NavigationItemMode.desktop, NavigationItemMode.mobile],

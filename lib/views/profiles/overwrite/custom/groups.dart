@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -10,6 +11,8 @@ import 'package:fl_clash/views/profiles/overwrite/custom/proxy_providers.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'glass.dart';
+import '../renewal.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
@@ -21,7 +24,12 @@ import 'widgets.dart';
 class CustomProxyGroupsView extends ConsumerStatefulWidget {
   final int profileId;
 
-  const CustomProxyGroupsView(this.profileId, {super.key});
+  const CustomProxyGroupsView(
+    this.profileId, {
+    super.key,
+    this.renewal = useR47,
+  });
+  final bool renewal;
 
   @override
   ConsumerState createState() => _CustomProxyGroupsViewState();
@@ -52,6 +60,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
       context: context,
       props: const SheetProps(
         isScrollControlled: true,
+        materialPreview: useR51,
         backgroundColor: Colors.transparent,
         maxWidth: double.maxFinite,
       ),
@@ -74,6 +83,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
       context: context,
       props: const SheetProps(
         isScrollControlled: true,
+        materialPreview: useR51,
         backgroundColor: Colors.transparent,
         maxWidth: double.maxFinite,
       ),
@@ -114,6 +124,9 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
         )
         .a;
     return CommonScaffold(
+      backgroundColor: widget.renewal
+          ? SurgeTheme.of(context).background
+          : null,
       title: appLocalizations.proxyGroup,
       appBarActions: [
         SlAppBarIconAction(
@@ -122,8 +135,10 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
           onPressed: _handleAdd,
         ),
       ],
-      body: proxyGroups.isEmpty
-          ? NullStatus(label: appLocalizations.proxyGroupEmpty)
+      body: widget.renewal && proxyGroups.isEmpty
+          ? overwriteEmpty(appLocalizations.proxyGroupEmpty)
+          : proxyGroups.isEmpty
+          ? NullStatus(emptyIcon: SurgeIcons.proxyGroup, label: appLocalizations.proxyGroupEmpty)
           : CommonScrollBar(
               controller: _scrollController,
               child: ReorderableListView.builder(
@@ -139,6 +154,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                     profileId: widget.profileId,
                     proxyGroup: proxyGroup,
                     total: proxyGroups.length,
+                    renewal: widget.renewal,
                     index: index,
                     onPressed: () {
                       _handleEditProxyGroup(context, proxyGroup, index);
@@ -153,6 +169,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                       profileId: widget.profileId,
                       proxyGroup: proxyGroup,
                       total: proxyGroups.length,
+                      renewal: widget.renewal,
                       index: index,
                       onPressed: () {
                         _handleEditProxyGroup(context, proxyGroup, index);
@@ -163,10 +180,11 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                   );
                 },
                 itemCount: proxyGroups.length,
-                itemExtent:
-                    globalState.measure.bodyLargeHeight +
-                    globalState.measure.bodyMediumHeight +
-                    16,
+                itemExtent: widget.renewal
+                    ? null
+                    : globalState.measure.bodyLargeHeight +
+                          globalState.measure.bodyMediumHeight +
+                          16,
                 onReorder: (oldIndex, newIndex) {
                   _handleReorder(oldIndex, newIndex);
                 },
@@ -179,6 +197,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
 class _ProxyGroupItem extends ConsumerWidget {
   final int profileId;
   final ProxyGroup proxyGroup;
+  final bool renewal;
   final int index;
   final int total;
   final VoidCallback onPressed;
@@ -187,6 +206,7 @@ class _ProxyGroupItem extends ConsumerWidget {
     super.key,
     required this.profileId,
     required this.proxyGroup,
+    required this.renewal,
     required this.index,
     required this.total,
     required this.onPressed,
@@ -198,6 +218,44 @@ class _ProxyGroupItem extends ConsumerWidget {
     final isValid = ref.watch(
       customOverwriteGroupIsValidProvider(profileId, proxyGroup),
     );
+    if (renewal) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: OverwriteRow(
+          index: index,
+          count: total,
+          name: proxyGroup.name,
+          kind: [
+            proxyGroup.type.name,
+            if (proxyGroup.hidden == true)
+              overwriteCopy(context, '已隐藏', 'Hidden'),
+          ].join(' · '),
+          icon: SizedBox.square(
+            dimension: 26,
+            child: IconTheme.merge(
+              data: const IconThemeData(size: 26),
+              child: CommonTargetIcon(src: proxyGroup.icon ?? ''),
+            ),
+          ),
+          warning: isValid ? null : appLocalizations.proxyGroupDetectedAbnormal,
+          onTap: onPressed,
+          trailing: ReorderableDelayedDragStartListener(
+            index: index,
+            child: Container(
+              width: 46,
+              height: 48,
+              color: Colors.transparent,
+              alignment: Alignment.center,
+              child: SlIcon(
+                SurgeIcons.reorderGrip,
+                size: 20,
+                color: SurgeTheme.of(context).textSecondary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final position = ItemPosition.get(index, total);
     return ItemPositionProvider(
       position: position,
@@ -234,7 +292,7 @@ class _ProxyGroupItem extends ConsumerWidget {
                   child: Container(
                     padding: const EdgeInsets.all(8),
                     color: Colors.transparent,
-                    child: const Icon(SurgeIcons.dragHandle),
+                    child: const SlIcon(SurgeIcons.dragHandle),
                   ),
                 ),
               ],
@@ -278,7 +336,8 @@ bool _handleSaveProxyGroup(BuildContext context, WidgetRef ref) {
 }
 
 class AddOrEditProxyGroupNestedSheet extends ConsumerStatefulWidget {
-  const AddOrEditProxyGroupNestedSheet({super.key});
+  const AddOrEditProxyGroupNestedSheet({super.key, this.renewal = useR51});
+  final bool renewal;
 
   @override
   ConsumerState<AddOrEditProxyGroupNestedSheet> createState() =>
@@ -294,6 +353,7 @@ class _AddOrEditProxyGroupNestedSheetState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _originProxyGroup = ref.read(proxyGroupProvider);
     });
   }
@@ -358,6 +418,7 @@ class _AddOrEditProxyGroupNestedSheetState
       },
     );
     final sheetProvider = SheetProvider.of(context);
+    final glass = widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
     final fillColor = sheetProvider?.type == SheetType.bottomSheet
         ? context.colorScheme.surfaceContainerLow
         : context.colorScheme.surface;
@@ -388,7 +449,7 @@ class _AddOrEditProxyGroupNestedSheetState
                     transitionDuration: SurgeMotion.container,
                   ),
                   child: PagedSheet(
-                    decoration: MaterialSheetDecoration(
+                    decoration: glass ? overwriteDecoration(fillColor) : MaterialSheetDecoration(
                       size: SheetSize.stretch,
                       color: fillColor,
                       borderRadius: sheetProvider.type == SheetType.bottomSheet
@@ -398,7 +459,9 @@ class _AddOrEditProxyGroupNestedSheetState
                           : BorderRadius.zero,
                       clipBehavior: Clip.antiAlias,
                     ),
-                    navigator: nestedNavigator,
+                    navigator: glass
+                        ? OverwriteGlass(close: _handleClose, child: nestedNavigator)
+                        : nestedNavigator,
                   ),
                 ),
               ),
@@ -495,7 +558,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                   : (!includeAllProviders
                         ? _NumberCard(number: use.length)
                         : const _CheckIcon()),
-              const Icon(SurgeIcons.forward),
+              const SlIcon(SurgeIcons.forward),
             ],
           ),
           onPressed: _handleToProvidersView,
@@ -645,12 +708,24 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                   : (!includeAllProxies
                         ? _NumberCard(number: proxies.length)
                         : const _CheckIcon()),
-              const Icon(SurgeIcons.forward),
+              const SlIcon(SurgeIcons.forward),
             ],
           ),
           onPressed: _handleToProxiesView,
         );
       },
+    );
+  }
+
+  Widget _direction(Widget value, IconData icon) {
+    if (!OverwriteGlass.active(context)) return value;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: value),
+        const SizedBox(width: 6),
+        SlIcon(icon),
+      ],
     );
   }
 
@@ -661,7 +736,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
       onPressed: () {
         _showTypeOptions(type);
       },
-      trailing: Text(type.name),
+      trailing: _direction(Text(type.name), SurgeIcons.expand),
     );
   }
 
@@ -672,15 +747,18 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
       onPressed: () {
         _showIconEdit(icon);
       },
-      trailing: TooltipText(
-        text: Text(
-          icon?.value ?? appLocalizations.optional,
-          maxLines: 1,
-          style: context.textTheme.bodyLarge?.copyWith(
-            color: icon == null ? context.colorScheme.onSurfaceVariant : null,
-            overflow: TextOverflow.ellipsis,
+      trailing: _direction(
+        TooltipText(
+          text: Text(
+            icon?.value ?? appLocalizations.optional,
+            maxLines: 1,
+            style: context.textTheme.bodyLarge?.copyWith(
+              color: icon == null ? context.colorScheme.onSurfaceVariant : null,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
+        SurgeIcons.forward,
       ),
     );
   }
@@ -769,6 +847,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
 
   Future<void> _handleDelete(int profileId, String name) async {
     final res = await globalState.showMessage(
+      danger: true,
+      confirmText: useR51 ? context.appLocalizations.delete : null,
       message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
     );
     if (res == true && mounted) {
@@ -794,7 +874,9 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
         ? globalState.container.read(viewSizeProvider).height * 0.65
         : double.maxFinite;
     return AdaptiveSheetScaffold(
-      sheetTransparentToolBar: true,
+      nestedGlassClose: OverwriteGlass.of(context)?.close,
+      materialPreview: OverwriteGlass.active(context),
+      sheetTransparentToolBar: !OverwriteGlass.active(context),
       appBarActions: [
         SlAppBarIconAction(
           icon: SurgeIcons.confirm,
@@ -807,9 +889,9 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
         child: ListView(
           padding: const EdgeInsets.symmetric(
             horizontal: 16,
-          ).copyWith(bottom: 20, top: context.sheetTopPadding),
+          ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
           children: [
-            generateSectionV3(
+            overwriteSection(context,
               title: appLocalizations.general,
               items: [
                 _buildNameItem(proxyGroup.name),
@@ -819,7 +901,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildDisableUDPItem(proxyGroup.disableUDP),
               ],
             ),
-            generateSectionV3(
+            overwriteSection(context,
               title: appLocalizations.proxies,
               items: [
                 _buildProxiesItem(
@@ -836,7 +918,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildExpectedStatusItem(proxyGroup.expectedStatus),
               ],
             ),
-            generateSectionV3(
+            overwriteSection(context,
               title: appLocalizations.other,
               items: [
                 _buildUrlItem(proxyGroup.url),
@@ -845,7 +927,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildIntervalItem(proxyGroup.interval),
               ],
             ),
-            generateSectionV3(
+            overwriteSection(context,
               title: appLocalizations.action,
               items: [
                 if (proxyGroup.id != -1)
@@ -879,7 +961,7 @@ class _CheckIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(6),
-      child: Icon(
+      child: SlIcon(
         SurgeIcons.successOutline,
         size: 20,
         color: Colors.greenAccent.harmonizeWith(context.colorScheme.primary),

@@ -1,12 +1,19 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
+
+import 'dns_source.dart';
+
+part 'dns_presets.dart';
+part 'dns_preset_icons.dart';
 
 class OverrideItem extends ConsumerWidget {
   const OverrideItem({super.key, this.description});
@@ -39,7 +46,7 @@ class StatusItem extends ConsumerWidget {
     final enable = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.enable),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: Text(appLocalizations.status),
       subtitle: Text(appLocalizations.statusDesc),
       delegate: SwitchDelegate(
@@ -51,6 +58,7 @@ class StatusItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.status, item);
   }
 }
 
@@ -63,7 +71,7 @@ class ListenItem extends ConsumerWidget {
     final listen = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.listen),
     );
-    return ListItem.input(
+    final item = ListItem.input(
       title: Text(appLocalizations.listen),
       subtitle: Text(listen),
       delegate: InputDelegate(
@@ -85,6 +93,7 @@ class ListenItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.listen, item);
   }
 }
 
@@ -97,7 +106,7 @@ class PreferH3Item extends ConsumerWidget {
     final preferH3 = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.preferH3),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: const Text('PreferH3'),
       subtitle: Text(appLocalizations.preferH3Desc),
       delegate: SwitchDelegate(
@@ -109,6 +118,7 @@ class PreferH3Item extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.preferH3, item);
   }
 }
 
@@ -120,7 +130,7 @@ class IPv6Item extends ConsumerWidget {
     final ipv6 = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.ipv6),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: const Text('IPv6'),
       subtitle: Text(settingsText(context, '允许 DNS 返回 IPv6 地址（AAAA）', 'Allow DNS IPv6 answers (AAAA)')),
       delegate: SwitchDelegate(
@@ -132,6 +142,7 @@ class IPv6Item extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.ipv6, item);
   }
 }
 
@@ -144,7 +155,7 @@ class RespectRulesItem extends ConsumerWidget {
     final respectRules = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.respectRules),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: Text(appLocalizations.respectRules),
       subtitle: Text(appLocalizations.respectRulesDesc),
       delegate: SwitchDelegate(
@@ -156,6 +167,7 @@ class RespectRulesItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.respectRules, item);
   }
 }
 
@@ -168,7 +180,7 @@ class DnsModeItem extends ConsumerWidget {
     final enhancedMode = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.enhancedMode),
     );
-    return ListItem<DnsMode>.options(
+    final item = ListItem<DnsMode>.options(
       title: Text(appLocalizations.dnsMode),
       subtitle: Text(enhancedMode.name),
       delegate: OptionsDelegate(
@@ -186,6 +198,7 @@ class DnsModeItem extends ConsumerWidget {
         value: enhancedMode,
       ),
     );
+    return _presetRow(context, _DnsField.dnsMode, item);
   }
 }
 
@@ -198,7 +211,7 @@ class FakeIpRangeItem extends ConsumerWidget {
     final fakeIpRange = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.fakeIpRange),
     );
-    return ListItem.input(
+    final item = ListItem.input(
       title: Text(appLocalizations.fakeipRange),
       subtitle: Text(fakeIpRange),
       delegate: InputDelegate(
@@ -220,6 +233,7 @@ class FakeIpRangeItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.fakeIpRange, item);
   }
 }
 
@@ -232,7 +246,7 @@ class FakeIpFilterItem extends ConsumerWidget {
     final fakeIpFilter = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.fakeIpFilter),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.fakeipFilter),
       delegate: OpenDelegate(
         blur: false,
@@ -250,6 +264,7 @@ class FakeIpFilterItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.fakeIpFilter, item);
   }
 }
 
@@ -262,7 +277,7 @@ class DefaultNameserverItem extends ConsumerWidget {
     final defaultNameserver = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.defaultNameserver),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.defaultNameserver),
       subtitle: Text(appLocalizations.defaultNameserverDesc),
       delegate: OpenDelegate(
@@ -282,6 +297,7 @@ class DefaultNameserverItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.defaultNameserver, item);
   }
 }
 
@@ -294,7 +310,7 @@ class NameserverItem extends ConsumerWidget {
     final nameserver = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.nameserver),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.nameserver),
       subtitle: Text(appLocalizations.nameserverDesc),
       delegate: OpenDelegate(
@@ -313,6 +329,7 @@ class NameserverItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.nameserver, item);
   }
 }
 
@@ -325,7 +342,7 @@ class UseHostsItem extends ConsumerWidget {
     final useHosts = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.useHosts),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: Text(appLocalizations.useHosts),
       delegate: SwitchDelegate(
         value: useHosts,
@@ -336,6 +353,7 @@ class UseHostsItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.useHosts, item);
   }
 }
 
@@ -348,7 +366,7 @@ class UseSystemHostsItem extends ConsumerWidget {
     final useSystemHosts = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.useSystemHosts),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: Text(appLocalizations.useSystemHosts),
       delegate: SwitchDelegate(
         value: useSystemHosts,
@@ -359,6 +377,7 @@ class UseSystemHostsItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.useSystemHosts, item);
   }
 }
 
@@ -371,7 +390,7 @@ class NameserverPolicyItem extends ConsumerWidget {
     final nameserverPolicy = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.nameserverPolicy),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.nameserverPolicy),
       subtitle: Text(appLocalizations.nameserverPolicyDesc),
       delegate: OpenDelegate(
@@ -392,6 +411,7 @@ class NameserverPolicyItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.nameserverPolicy, item);
   }
 }
 
@@ -406,7 +426,7 @@ class ProxyServerNameserverItem extends ConsumerWidget {
         (state) => state.dns.proxyServerNameserver,
       ),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.proxyNameserver),
       subtitle: Text(appLocalizations.proxyNameserverDesc),
       delegate: OpenDelegate(
@@ -426,6 +446,7 @@ class ProxyServerNameserverItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.proxyServerNameserver, item);
   }
 }
 
@@ -438,7 +459,7 @@ class FallbackItem extends ConsumerWidget {
     final fallback = ref.watch(
       patchClashConfigProvider.select((state) => state.dns.fallback),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.fallback),
       subtitle: Text(appLocalizations.fallbackDesc),
       delegate: OpenDelegate(
@@ -457,6 +478,7 @@ class FallbackItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.fallback, item);
   }
 }
 
@@ -470,7 +492,7 @@ class GeoipItem extends ConsumerWidget {
         (state) => state.dns.fallbackFilter.geoip,
       ),
     );
-    return ListItem.switchItem(
+    final item = ListItem.switchItem(
       title: const Text('Geoip'),
       delegate: SwitchDelegate(
         value: geoip,
@@ -483,6 +505,7 @@ class GeoipItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.geoip, item);
   }
 }
 
@@ -497,7 +520,7 @@ class GeoipCodeItem extends ConsumerWidget {
         (state) => state.dns.fallbackFilter.geoipCode,
       ),
     );
-    return ListItem.input(
+    final item = ListItem.input(
       title: Text(appLocalizations.geoipCode),
       subtitle: Text(geoipCode),
       delegate: InputDelegate(
@@ -521,6 +544,7 @@ class GeoipCodeItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.geoipCode, item);
   }
 }
 
@@ -534,7 +558,7 @@ class GeositeItem extends ConsumerWidget {
         (state) => state.dns.fallbackFilter.geosite,
       ),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: const Text('Geosite'),
       delegate: OpenDelegate(
         blur: false,
@@ -554,6 +578,7 @@ class GeositeItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.geosite, item);
   }
 }
 
@@ -568,7 +593,7 @@ class IpcidrItem extends ConsumerWidget {
         (state) => state.dns.fallbackFilter.ipcidr,
       ),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.ipcidr),
       delegate: OpenDelegate(
         blur: false,
@@ -587,6 +612,7 @@ class IpcidrItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.ipcidr, item);
   }
 }
 
@@ -601,7 +627,7 @@ class DomainItem extends ConsumerWidget {
         (state) => state.dns.fallbackFilter.domain,
       ),
     );
-    return ListItem.open(
+    final item = ListItem.open(
       title: Text(appLocalizations.domain),
       delegate: OpenDelegate(
         blur: false,
@@ -620,6 +646,7 @@ class DomainItem extends ConsumerWidget {
         },
       ),
     );
+    return _presetRow(context, _DnsField.domain, item);
   }
 }
 
@@ -682,10 +709,16 @@ const dnsItems = <Widget>[
 ];
 
 class DnsListView extends ConsumerWidget {
-  const DnsListView({super.key});
+  const DnsListView({super.key, this.renewal = useR42});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context, ref) {
+    if (renewal) {
+      return DnsSourcePanel(
+        presetsBuilder: (editable) => _DnsPresets(editable: editable),
+      );
+    }
     final source = ref.watch(dnsSettingsSourceProvider);
     final value = source.asData?.value;
     final editable = value == DnsSettingsSource.override || value == DnsSettingsSource.automatic;

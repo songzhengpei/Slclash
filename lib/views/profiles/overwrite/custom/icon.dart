@@ -9,6 +9,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'glass.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -181,6 +182,8 @@ class _IconEditViewState extends ConsumerState<IconEditView>
         ? globalState.container.read(viewSizeProvider).height * 0.5
         : double.maxFinite;
     return AdaptiveSheetScaffold(
+      nestedGlassClose: OverwriteGlass.of(context)?.close,
+      materialPreview: OverwriteGlass.active(context),
       backAction: () {
         Navigator.of(context).pop(_srcController.text);
       },

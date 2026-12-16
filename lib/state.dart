@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:animations/animations.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/theme.dart';
@@ -52,7 +53,7 @@ class GlobalState {
 
   @visibleForTesting
   GlobalState.test(Future<void> Function() initialize)
-      : _initializeOverride = initialize;
+    : _initializeOverride = initialize;
 
   factory GlobalState() {
     _instance ??= GlobalState._internal();
@@ -201,6 +202,7 @@ class GlobalState {
     String? confirmText,
     String? cancelText,
     bool cancelable = true,
+    bool danger = false,
     bool? dismissible,
   }) async {
     return showCommonDialog<bool>(
@@ -209,6 +211,17 @@ class GlobalState {
       child: Builder(
         builder: (context) {
           final appLocalizations = context.appLocalizations;
+          if (useR50) {
+            return MessageDialog(
+              title: title ?? appLocalizations.tip,
+              message: message,
+              confirm: confirmText ?? appLocalizations.confirm,
+              cancel: cancelable
+                  ? (cancelText ?? appLocalizations.cancel)
+                  : null,
+              danger: danger,
+            );
+          }
           return CommonDialog(
             title: title ?? appLocalizations.tip,
             actions: [
@@ -339,7 +352,7 @@ class GlobalState {
                           8,
                           14,
                         ),
-                        suffixIcon: const Icon(SurgeIcons.lock),
+                        suffixIcon: const SlIcon(SurgeIcons.lock),
                       ).copyWith(
                         suffixIconConstraints: const BoxConstraints(
                           minWidth: 40,
@@ -423,6 +436,8 @@ class GlobalState {
     if (await preferences.isInit) return;
     final res = await showMessage(
       title: currentAppLocalizations.tip,
+      danger: true,
+      confirmText: useR50 ? currentAppLocalizations.reset : null,
       message: TextSpan(text: currentAppLocalizations.cacheCorrupt),
     );
     if (res == true) {

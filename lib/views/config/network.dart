@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -6,9 +7,16 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+
+import 'network_trigger_preview.dart';
+
+part 'network_settings.dart';
+
+const bool useR41 = kProfileMode && bool.fromEnvironment('SLCLASH_R41');
 
 class VPNItem extends ConsumerWidget {
   const VPNItem({super.key});
@@ -19,16 +27,20 @@ class VPNItem extends ConsumerWidget {
     final enable = ref.watch(
       vpnSettingProvider.select((state) => state.enable),
     );
-    return ListItem.switchItem(
-      title: const Text('VPN'),
-      subtitle: Text(appLocalizations.vpnEnableDesc),
-      delegate: SwitchDelegate(
-        value: enable,
-        onChanged: (value) async {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update((state) => state.copyWith(enable: value));
-        },
+    return _networkRow(
+      context,
+      _NetworkGlyph.vpn,
+      ListItem.switchItem(
+        title: const Text('VPN'),
+        subtitle: Text(appLocalizations.vpnEnableDesc),
+        delegate: SwitchDelegate(
+          value: enable,
+          onChanged: (value) async {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update((state) => state.copyWith(enable: value));
+          },
+        ),
       ),
     );
   }
@@ -68,16 +80,20 @@ class AllowBypassItem extends ConsumerWidget {
     final allowBypass = ref.watch(
       vpnSettingProvider.select((state) => state.allowBypass),
     );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.allowBypass),
-      subtitle: Text(appLocalizations.allowBypassDesc),
-      delegate: SwitchDelegate(
-        value: allowBypass,
-        onChanged: (bool value) async {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update((state) => state.copyWith(allowBypass: value));
-        },
+    return _networkRow(
+      context,
+      _NetworkGlyph.bypass,
+      ListItem.switchItem(
+        title: Text(appLocalizations.allowBypass),
+        subtitle: Text(appLocalizations.allowBypassDesc),
+        delegate: SwitchDelegate(
+          value: allowBypass,
+          onChanged: (bool value) async {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update((state) => state.copyWith(allowBypass: value));
+          },
+        ),
       ),
     );
   }
@@ -92,16 +108,20 @@ class VpnSystemProxyItem extends ConsumerWidget {
     final systemProxy = ref.watch(
       vpnSettingProvider.select((state) => state.systemProxy),
     );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.systemProxy),
-      subtitle: Text(appLocalizations.systemProxyDesc),
-      delegate: SwitchDelegate(
-        value: systemProxy,
-        onChanged: (bool value) async {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update((state) => state.copyWith(systemProxy: value));
-        },
+    return _networkRow(
+      context,
+      _NetworkGlyph.systemProxy,
+      ListItem.switchItem(
+        title: Text(appLocalizations.systemProxy),
+        subtitle: Text(appLocalizations.systemProxyDesc),
+        delegate: SwitchDelegate(
+          value: systemProxy,
+          onChanged: (bool value) async {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update((state) => state.copyWith(systemProxy: value));
+          },
+        ),
       ),
     );
   }
@@ -138,20 +158,24 @@ class Ipv6Item extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final ipv6 = ref.watch(vpnSettingProvider.select((state) => state.ipv6));
-    return ListItem.switchItem(
-      title: const Text('IPv6'),
-      subtitle: Text(
-        Localizations.localeOf(context).languageCode == 'zh'
-            ? '允许 IPv6 入站，接管应用 IPv6 流量'
-            : 'Accept and capture app IPv6 traffic',
-      ),
-      delegate: SwitchDelegate(
-        value: ipv6,
-        onChanged: (bool value) async {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update((state) => state.copyWith(ipv6: value));
-        },
+    return _networkRow(
+      context,
+      _NetworkGlyph.ipv6,
+      ListItem.switchItem(
+        title: const Text('IPv6'),
+        subtitle: Text(
+          Localizations.localeOf(context).languageCode == 'zh'
+              ? '允许 IPv6 入站，接管应用 IPv6 流量'
+              : 'Accept and capture app IPv6 traffic',
+        ),
+        delegate: SwitchDelegate(
+          value: ipv6,
+          onChanged: (bool value) async {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update((state) => state.copyWith(ipv6: value));
+          },
+        ),
       ),
     );
   }
@@ -190,22 +214,26 @@ class TunStackItem extends ConsumerWidget {
       patchClashConfigProvider.select((state) => state.tun.stack),
     );
 
-    return ListItem.options(
-      title: Text(appLocalizations.stackMode),
-      subtitle: Text(stack.name),
-      delegate: OptionsDelegate<TunStack>(
-        value: stack,
-        options: tunStacksForMihomoVersion(globalState.mihomoVersion),
-        textBuilder: (value) => value.name,
-        onChanged: (value) {
-          if (value == null) {
-            return;
-          }
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.tun(stack: value));
-        },
-        title: appLocalizations.stackMode,
+    return _networkRow(
+      context,
+      _NetworkGlyph.stack,
+      ListItem.options(
+        title: Text(appLocalizations.stackMode),
+        subtitle: Text(stack.name),
+        delegate: OptionsDelegate<TunStack>(
+          value: stack,
+          options: tunStacksForMihomoVersion(globalState.mihomoVersion),
+          textBuilder: (value) => value.name,
+          onChanged: (value) {
+            if (value == null) {
+              return;
+            }
+            ref
+                .read(patchClashConfigProvider.notifier)
+                .update((state) => state.copyWith.tun(stack: value));
+          },
+          title: appLocalizations.stackMode,
+        ),
       ),
     );
   }
@@ -220,24 +248,29 @@ class BypassDomainItem extends ConsumerWidget {
     final bypassDomain = ref.watch(
       networkSettingProvider.select((state) => state.bypassDomain),
     );
-    return ListItem.open(
-      title: Text(appLocalizations.bypassDomain),
-      subtitle: Text(appLocalizations.bypassDomainDesc),
-      delegate: OpenDelegate(
-        blur: false,
-        widget: ListInputPage(
-          title: appLocalizations.bypassDomain,
-          items: bypassDomain,
-          titleBuilder: (item) => Text(item),
+    return _networkRow(
+      context,
+      _NetworkGlyph.domains,
+      ListItem.open(
+        title: Text(appLocalizations.bypassDomain),
+        subtitle: Text(appLocalizations.bypassDomainDesc),
+        delegate: OpenDelegate(
+          blur: false,
+          widget: ListInputPage(
+            title: appLocalizations.bypassDomain,
+            items: bypassDomain,
+            titleBuilder: (item) => Text(item),
+          ),
+          onChanged: (items) {
+            ref
+                .read(networkSettingProvider.notifier)
+                .update(
+                  (state) => state.copyWith(bypassDomain: List.from(items)),
+                );
+          },
         ),
-        onChanged: (items) {
-          ref
-              .read(networkSettingProvider.notifier)
-              .update(
-                (state) => state.copyWith(bypassDomain: List.from(items)),
-              );
-        },
       ),
+      values: bypassDomain,
     );
   }
 }
@@ -268,22 +301,27 @@ class RouteModeItem extends ConsumerWidget {
     final routeMode = ref.watch(
       networkSettingProvider.select((state) => state.routeMode),
     );
-    return ListItem<RouteMode>.options(
-      title: Text(appLocalizations.routeMode),
-      subtitle: Text(Intl.message('routeMode_${routeMode.name}')),
-      delegate: OptionsDelegate<RouteMode>(
-        title: appLocalizations.routeMode,
-        options: RouteMode.values,
-        onChanged: (RouteMode? value) {
-          if (value == null) {
-            return;
-          }
-          ref
-              .read(networkSettingProvider.notifier)
-              .update((state) => state.copyWith(routeMode: value));
-        },
-        textBuilder: (routeMode) => Intl.message('routeMode_${routeMode.name}'),
-        value: routeMode,
+    return _networkRow(
+      context,
+      _NetworkGlyph.route,
+      ListItem<RouteMode>.options(
+        title: Text(appLocalizations.routeMode),
+        subtitle: Text(Intl.message('routeMode_${routeMode.name}')),
+        delegate: OptionsDelegate<RouteMode>(
+          title: appLocalizations.routeMode,
+          options: RouteMode.values,
+          onChanged: (RouteMode? value) {
+            if (value == null) {
+              return;
+            }
+            ref
+                .read(networkSettingProvider.notifier)
+                .update((state) => state.copyWith(routeMode: value));
+          },
+          textBuilder: (routeMode) =>
+              Intl.message('routeMode_${routeMode.name}'),
+          value: routeMode,
+        ),
       ),
     );
   }
@@ -306,29 +344,34 @@ class RouteAddressItem extends ConsumerWidget {
     final routeAddress = ref.watch(
       patchClashConfigProvider.select((state) => state.tun.routeAddress),
     );
-    return ListItem.open(
-      title: Text(appLocalizations.routeAddress),
-      subtitle: Text(appLocalizations.routeAddressDesc),
-      delegate: OpenDelegate(
-        blur: false,
-        maxWidth: 360,
-        widget: ListInputPage(
-          title: appLocalizations.routeAddress,
-          items: routeAddress,
-          validator: validateRouteCidr,
-          valueLabel: appLocalizations.routeAddress,
-          addTitle: appLocalizations.routeAddress,
-          showFieldLabels: false,
-          titleBuilder: (item) => Text(item),
+    return _networkRow(
+      context,
+      _NetworkGlyph.address,
+      ListItem.open(
+        title: Text(appLocalizations.routeAddress),
+        subtitle: Text(appLocalizations.routeAddressDesc),
+        delegate: OpenDelegate(
+          blur: false,
+          maxWidth: 360,
+          widget: ListInputPage(
+            title: appLocalizations.routeAddress,
+            items: routeAddress,
+            validator: validateRouteCidr,
+            valueLabel: appLocalizations.routeAddress,
+            addTitle: appLocalizations.routeAddress,
+            showFieldLabels: false,
+            titleBuilder: (item) => Text(item),
+          ),
+          onChanged: (items) {
+            ref
+                .read(patchClashConfigProvider.notifier)
+                .update(
+                  (state) => state.copyWith.tun(routeAddress: List.from(items)),
+                );
+          },
         ),
-        onChanged: (items) {
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.tun(routeAddress: List.from(items)),
-              );
-        },
       ),
+      values: routeAddress,
     );
   }
 }
@@ -342,20 +385,24 @@ class SmartAutoStopItem extends ConsumerWidget {
     final smartAutoStop = ref.watch(
       vpnSettingProvider.select((state) => state.smartAutoStop),
     );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.smartAutoStop),
-      subtitle: Text(
-        Localizations.localeOf(context).languageCode == 'zh'
-            ? '任一触发条件命中时暂停整机代理'
-            : 'Pause the device proxy when either condition matches',
-      ),
-      delegate: SwitchDelegate(
-        value: smartAutoStop,
-        onChanged: (bool value) async {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update((state) => state.copyWith(smartAutoStop: value));
-        },
+    return _networkRow(
+      context,
+      _NetworkGlyph.pause,
+      ListItem.switchItem(
+        title: Text(appLocalizations.smartAutoStop),
+        subtitle: Text(
+          Localizations.localeOf(context).languageCode == 'zh'
+              ? '任一触发条件命中时暂停整机代理'
+              : 'Pause the device proxy when either condition matches',
+        ),
+        delegate: SwitchDelegate(
+          value: smartAutoStop,
+          onChanged: (bool value) async {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update((state) => state.copyWith(smartAutoStop: value));
+          },
+        ),
       ),
     );
   }
@@ -374,31 +421,38 @@ class SmartAutoStopNetworksItem extends ConsumerWidget {
       vpnSettingProvider.select((state) => state.smartAutoStop),
     );
     if (!smartAutoStop) return const SizedBox.shrink();
-    return ListItem.open(
-      title: Text(appLocalizations.trustedNetworks),
-      subtitle: Text(
-        networks.isEmpty ? appLocalizations.networksEmpty : networks.join(', '),
-      ),
-      delegate: OpenDelegate(
-        blur: false,
-        widget: ListInputPage(
-          title: appLocalizations.trustedNetworks,
-          items: networks,
-          valueLabel: appLocalizations.networkAddress,
-          valueHint: '192.168.100.0/24',
-          addTitle: appLocalizations.networkAddress,
-          showFieldLabels: false,
-          titleBuilder: (item) => Text(item),
+    return _networkRow(
+      context,
+      _NetworkGlyph.trusted,
+      ListItem.open(
+        title: Text(appLocalizations.trustedNetworks),
+        subtitle: Text(
+          networks.isEmpty
+              ? appLocalizations.networksEmpty
+              : networks.join(', '),
         ),
-        onChanged: (items) {
-          ref
-              .read(vpnSettingProvider.notifier)
-              .update(
-                (state) =>
-                    state.copyWith(smartAutoStopNetworks: List.from(items)),
-              );
-        },
+        delegate: OpenDelegate(
+          blur: false,
+          widget: ListInputPage(
+            title: appLocalizations.trustedNetworks,
+            items: networks,
+            valueLabel: appLocalizations.networkAddress,
+            valueHint: '192.168.100.0/24',
+            addTitle: appLocalizations.networkAddress,
+            showFieldLabels: false,
+            titleBuilder: (item) => Text(item),
+          ),
+          onChanged: (items) {
+            ref
+                .read(vpnSettingProvider.notifier)
+                .update(
+                  (state) =>
+                      state.copyWith(smartAutoStopNetworks: List.from(items)),
+                );
+          },
+        ),
       ),
+      values: networks,
     );
   }
 }
@@ -449,10 +503,12 @@ class SmartAutoStopSection extends ConsumerWidget {
 }
 
 class NetworkListView extends StatelessWidget {
-  const NetworkListView({super.key});
+  const NetworkListView({super.key, this.renewal = useR41});
+  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
+    if (renewal && system.isAndroid) return const _NetworkSettings();
     final appLocalizations = context.appLocalizations;
     return generateListView([
       if (system.isAndroid) const VPNItem(),

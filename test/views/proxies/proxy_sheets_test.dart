@@ -134,7 +134,7 @@ void main() {
         tester.element(find.byType(ProxiesSetting)),
       );
       final initial = container.read(proxiesStyleSettingProvider);
-      expect(find.byIcon(SurgeIcons.confirm), findsNWidgets(3));
+      expect(find.byIcon(SurgeIcons.confirm), findsNothing);
       expect(tester.getSize(find.byType(SheetSurface)).height, lessThan(500));
       expect(find.byType(BackdropFilter), findsOneWidget);
       for (final target in tester.widgetList<SurgePressable>(
@@ -161,7 +161,13 @@ void main() {
       expect(updated.sortType, ProxiesSortType.delay);
       expect(updated.iconStyle, ProxiesIconStyle.icon);
       expect(columns, 2);
-      expect(find.byIcon(SurgeIcons.confirm), findsNWidgets(3));
+      expect(find.byIcon(SurgeIcons.confirm), findsNothing);
+      for (final label in ['双列', '延迟', '仅图标']) {
+        expect(
+          tester.getSemantics(find.text(label)).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+      }
       expect(tester.takeException(), isNull);
     },
   );
@@ -181,6 +187,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('1 column'), findsOneWidget);
+        expect(find.byIcon(SurgeIcons.confirm), findsNothing);
         final two = tester.getSemantics(find.text('2 columns'));
         expect(two.flagsCollection.isEnabled, Tristate.isFalse);
         expect(two.flagsCollection.isSelected, Tristate.isFalse);

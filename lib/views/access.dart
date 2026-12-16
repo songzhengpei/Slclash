@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'dart:async';
 
@@ -7,7 +8,9 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/config/advanced_renewal.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +31,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
   AccessControlMode? _lastMode;
 
   final _completer = Completer();
+  late final _search = AppBarSearchState(onSearch: _onSearch);
 
   @override
   void initState() {
@@ -67,6 +71,42 @@ class _AccessViewState extends ConsumerState<AccessView> {
     }
 
     final appLocalizations = context.appLocalizations;
+    if (useR46) {
+      if (allValueList.isEmpty) return const SizedBox.shrink();
+      return Material(
+        color: SurgeTheme.of(context).card,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onPressed,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: managementSurfaceDecoration(
+              context,
+            ).copyWith(borderRadius: BorderRadius.circular(28)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SlIcon(
+                  isSelectedAll ? SurgeIcons.deselect : SurgeIcons.selectAll,
+                  size: 18,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    isSelectedAll
+                        ? appLocalizations.cancelSelectAll
+                        : appLocalizations.selectAll,
+                    style: context.typography.itemLabel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return FadeRotationScaleBox(
       alignment: Alignment.centerRight,
       child: isSelectedAll
@@ -74,14 +114,14 @@ class _AccessViewState extends ConsumerState<AccessView> {
               key: const ValueKey(true),
               onPressed: onPressed,
               label: Text(appLocalizations.cancelSelectAll),
-              icon: const Icon(SurgeIcons.deselect),
+              icon: const SlIcon(SurgeIcons.deselect),
             )
           : FloatingActionButton.extended(
               key: const ValueKey(false),
               tooltip: appLocalizations.selectAll,
               onPressed: onPressed,
               label: Text(appLocalizations.selectAll),
-              icon: const Icon(SurgeIcons.selectAll),
+              icon: const SlIcon(SurgeIcons.selectAll),
             ),
     );
   }
@@ -115,10 +155,14 @@ class _AccessViewState extends ConsumerState<AccessView> {
   Future<void> _handleToSetting() async {
     await showSheet<int>(
       context: context,
-      props: const SheetProps(isScrollControlled: true),
+      props: const SheetProps(
+        isScrollControlled: true,
+        materialPreview: useR46,
+      ),
       builder: (context) {
         final appLocalizations = context.appLocalizations;
         return AdaptiveSheetScaffold(
+          materialPreview: useR46,
           body: const AccessControlPanel(),
           title: appLocalizations.accessControlSettings,
           appBarActions: const [],
@@ -209,47 +253,52 @@ class _AccessViewState extends ConsumerState<AccessView> {
         onPressed: _handleSave,
       );
     }
+    final actions = [
+      PopupMenuItemData(
+        icon: SurgeIcons.autoAwesome,
+        label: appLocalizations.intelligentSelected,
+        onPressed: _intelligentSelected,
+      ),
+      PopupMenuItemData(
+        icon: SurgeIcons.copy,
+        label: appLocalizations.clipboardExport,
+        onPressed: _exportToClipboard,
+      ),
+      PopupMenuItemData(
+        icon: SurgeIcons.paste,
+        label: appLocalizations.clipboardImport,
+        onPressed: _importFormClipboard,
+      ),
+    ];
     return SlAppBarOverflowAction(
       tooltip: appLocalizations.more,
       popup: CommonPopupMenu(
-        items: [
-          PopupMenuItemData(
-            icon: SurgeIcons.swap,
-            label: enable ? appLocalizations.turnOff : appLocalizations.turnOn,
-            onPressed: _handleToggle,
-          ),
-          PopupMenuItemData(
-            icon: SurgeIcons.search,
-            label: appLocalizations.search,
-            onPressed: _handleSearch,
-          ),
-          PopupMenuItemData(
-            icon: SurgeIcons.tune,
-            label: appLocalizations.settings,
-            onPressed: _handleToSetting,
-          ),
-          PopupMenuItemData(
-            icon: SurgeIcons.emergency,
-            label: appLocalizations.action,
-            subItems: [
-              PopupMenuItemData(
-                icon: SurgeIcons.autoAwesome,
-                label: appLocalizations.intelligentSelected,
-                onPressed: _intelligentSelected,
-              ),
-              PopupMenuItemData(
-                icon: SurgeIcons.copy,
-                label: appLocalizations.clipboardExport,
-                onPressed: _exportToClipboard,
-              ),
-              PopupMenuItemData(
-                icon: SurgeIcons.paste,
-                label: appLocalizations.clipboardImport,
-                onPressed: _importFormClipboard,
-              ),
-            ],
-          ),
-        ],
+        items: useR46
+            ? actions
+            : [
+                PopupMenuItemData(
+                  icon: SurgeIcons.swap,
+                  label: enable
+                      ? appLocalizations.turnOff
+                      : appLocalizations.turnOn,
+                  onPressed: _handleToggle,
+                ),
+                PopupMenuItemData(
+                  icon: SurgeIcons.search,
+                  label: appLocalizations.search,
+                  onPressed: _handleSearch,
+                ),
+                PopupMenuItemData(
+                  icon: SurgeIcons.tune,
+                  label: appLocalizations.settings,
+                  onPressed: _handleToSetting,
+                ),
+                PopupMenuItemData(
+                  icon: SurgeIcons.emergency,
+                  label: appLocalizations.action,
+                  subItems: actions,
+                ),
+              ],
       ),
     );
   }
@@ -265,8 +314,16 @@ class _AccessViewState extends ConsumerState<AccessView> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
+        if (useR46 && packages.isNotEmpty) {
+          return AccessPackageList(
+            controller: _controller,
+            packages: packages,
+            selected: valueList,
+            onToggle: _handleSelected,
+          );
+        }
         return packages.isEmpty
-            ? NullStatus(label: appLocalizations.noData)
+            ? NullStatus(emptyIcon: SurgeIcons.apps, label: appLocalizations.noData)
             : PackageSelectionList(
                 controller: _controller,
                 packages: packages,
@@ -367,10 +424,9 @@ class _AccessViewState extends ConsumerState<AccessView> {
         key: _scaffoldKey,
         isLoading: isLoading,
         backgroundColor: SurgeTheme.of(context).background,
-        searchState: AppBarSearchState(
-          onSearch: _onSearch,
-          autoAddSearch: false,
-        ),
+        searchState: useR46
+            ? _search
+            : AppBarSearchState(onSearch: _onSearch, autoAddSearch: false),
         title: context.appLocalizations.accessControl,
         appBarActions: [
           _buildAction(enable: accessControl.enable, hasChanges: hasChanges),
@@ -378,21 +434,48 @@ class _AccessViewState extends ConsumerState<AccessView> {
         body: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildBannerBar(mode, valueList.length, hasChanges: hasChanges),
-            if (hiddenAccessSelectionCount(accessControl, viewPackageNameList) >
-                0)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
+            if (useR46)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight:
+                      (MediaQuery.sizeOf(context).height -
+                          MediaQuery.viewInsetsOf(context).bottom) *
+                      .32,
                 ),
-                child: Text(
-                  Localizations.localeOf(context).languageCode == 'zh'
-                      ? '已保留 ${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} 个未显示的已选应用'
-                      : '${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} hidden selections retained',
+                child: SingleChildScrollView(
+                  child: AccessScopeHeader(
+                    enabled: accessControl.enable,
+                    mode: mode,
+                    count: valueList.length,
+                    hidden: hiddenAccessSelectionCount(
+                      accessControl,
+                      viewPackageNameList,
+                    ),
+                    onToggle: _handleToggle,
+                    onFilter: _handleToSetting,
+                  ),
                 ),
-              ),
-            const SizedBox(height: 6),
+              )
+            else ...[
+              _buildBannerBar(mode, valueList.length, hasChanges: hasChanges),
+              if (hiddenAccessSelectionCount(
+                    accessControl,
+                    viewPackageNameList,
+                  ) >
+                  0)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    Localizations.localeOf(context).languageCode == 'zh'
+                        ? '已保留 ${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} 个未显示的已选应用'
+                        : '${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} hidden selections retained',
+                  ),
+                ),
+              const SizedBox(height: 6),
+            ],
             Expanded(
               child: DisabledMask(
                 status: !accessControl.enable,
@@ -462,7 +545,7 @@ class PackageSelectionList extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     if (packages.isEmpty) {
-      return NullStatus(label: context.appLocalizations.noData);
+      return NullStatus(emptyIcon: SurgeIcons.apps, label: context.appLocalizations.noData);
     }
     return CommonScrollBar(
       controller: controller,
@@ -602,7 +685,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
                 index++
               )
                 SurgeSettingOption(
-                  leading: Icon(
+                  leading: SlIcon(
                     _getIconWithAccessControlMode(
                       AccessControlMode.values[index],
                     ),
@@ -644,7 +727,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
             children: [
               for (var index = 0; index < AccessSortType.values.length; index++)
                 SurgeSettingOption(
-                  leading: Icon(
+                  leading: SlIcon(
                     _getIconWithProxiesSortType(AccessSortType.values[index]),
                   ),
                   title: _getTextWithAccessSortType(
@@ -685,7 +768,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
             title: appLocalizations.source,
             children: [
               SurgeSettingOption(
-                leading: const Icon(SurgeIcons.apps),
+                leading: const SlIcon(SurgeIcons.apps),
                 title: appLocalizations.systemApp,
                 selected: vm2.a == false,
                 showDivider: false,
@@ -699,7 +782,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
                 },
               ),
               SurgeSettingOption(
-                leading: const Icon(SurgeIcons.wifiDisabled),
+                leading: const SlIcon(SurgeIcons.wifiDisabled),
                 title: appLocalizations.noNetworkApp,
                 selected: vm2.b == false,
                 showDivider: false,
@@ -734,6 +817,215 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
             ..._buildSourceSetting(),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class AccessScopeHeader extends StatelessWidget {
+  const AccessScopeHeader({
+    super.key,
+    required this.enabled,
+    required this.mode,
+    required this.count,
+    required this.hidden,
+    required this.onToggle,
+    required this.onFilter,
+  });
+  final bool enabled;
+  final AccessControlMode mode;
+  final int count;
+  final int hidden;
+  final VoidCallback onToggle;
+  final VoidCallback onFilter;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final strings = context.appLocalizations;
+    final accept = mode == AccessControlMode.acceptSelected;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final secondary = context.typography.supporting.copyWith(
+      color: surge.textSecondary,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: SurgeListSurface(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.start,
+                      spacing: 10,
+                      children: [
+                        Text(
+                          accept
+                              ? strings.whitelistMode
+                              : strings.blacklistMode,
+                          style: context.typography.toolTileTitle.copyWith(
+                            color: surge.textPrimary,
+                          ),
+                        ),
+                        Text('${strings.selected} $count', style: secondary),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: strings.accessControlSettings,
+                    onPressed: onFilter,
+                    icon: SlIcon(
+                      SurgeIcons.tune,
+                      size: 21,
+                      color: surge.textPrimary,
+                    ),
+                  ),
+                  Semantics(
+                    label: strings.accessControl,
+                    child: SurgeSwitch(
+                      value: enabled,
+                      onChanged: (_) => onToggle(),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ),
+              Text(
+                accept
+                    ? strings.accessControlAllowDesc
+                    : strings.accessControlNotAllowDesc,
+                style: secondary,
+              ),
+              if (hidden > 0)
+                Text(
+                  zh
+                      ? '已保留 $hidden 个未显示的已选应用'
+                      : '$hidden hidden selections retained',
+                  style: secondary,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AccessPackageList extends StatelessWidget {
+  const AccessPackageList({
+    super.key,
+    required this.controller,
+    required this.packages,
+    required this.selected,
+    required this.onToggle,
+  });
+  final ScrollController controller;
+  final List<Package> packages;
+  final List<String> selected;
+  final ValueChanged<String> onToggle;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final selection = selected.toSet();
+    return CommonScrollBar(
+      controller: controller,
+      child: ListView.builder(
+        controller: controller,
+        padding: EdgeInsets.fromLTRB(
+          16,
+          0,
+          16,
+          88 + MediaQuery.paddingOf(context).bottom,
+        ),
+        itemCount: packages.length,
+        itemBuilder: (_, index) {
+          final package = packages[index];
+          final checked = selection.contains(package.packageName);
+          return AdvancedListRow(
+            key: ValueKey(package.packageName),
+            index: index,
+            count: packages.length,
+            indent: 62,
+            child: Semantics(
+              checked: checked,
+              child: SurgePressable(
+                onTap: () => onToggle(package.packageName),
+                scaleFeedback: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      _PackageIcon(
+                        key: ValueKey(package.packageName),
+                        name: package.packageName,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              package.label,
+                              style: context.typography.toolTileTitle.copyWith(
+                                color: surge.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              package.packageName,
+                              style: context.typography.techLabel.copyWith(
+                                color: surge.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SurgeSelectIndicator(
+                        selected: checked,
+                        size: 22,
+                        iconSize: 14,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PackageIcon extends StatefulWidget {
+  const _PackageIcon({super.key, required this.name});
+  final String name;
+  @override
+  State<_PackageIcon> createState() => _PackageIconState();
+}
+
+class _PackageIconState extends State<_PackageIcon> {
+  late final _icon = app?.getPackageIcon(widget.name);
+  @override
+  Widget build(BuildContext context) {
+    final fallback = SlIcon(
+      SurgeIcons.apps,
+      color: SurgeTheme.of(context).textSecondary,
+    );
+    return SizedBox.square(
+      dimension: 36,
+      child: FutureBuilder<ImageProvider?>(
+        future: _icon,
+        builder: (_, snapshot) => snapshot.data == null
+            ? fallback
+            : Image(image: snapshot.data!, errorBuilder: (_, _, _) => fallback),
       ),
     );
   }
