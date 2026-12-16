@@ -1,0 +1,42 @@
+name: Publish verified beta 37
+on:
+  push:
+    branches: [beta]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.event.before == 'fb61470f3b4689c434081d5a3223c8b6e25e2a5c'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source and artifact integrity and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 77e8dbaccad60681d86db3bf9863ab6f169170ca HEAD -- . ':(exclude).github/workflows/*'
+          tag=2026.12.16-beta
+          apk=SlClash-2026.12.16-beta-arm64-v8a.apk
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16993807543/zip" > artifact.zip
+          echo '1bf5a3fff0dad515f706a83c8131951f3a49f372f45e854dc0f4e14dafd7a8bb  artifact.zip' | sha256sum -c -
+          unzip -p artifact.zip "$apk" > "$apk"
+          test -s "$apk"
+          cat > notes.md <<'EOF'
+          Android arm64-v8a beta build.
+
+          Mihomo core: v1.19.34 (0455d0d28c45)
+          Mihomo release date: 2026-11-11T07:01:35Z
+          Core build time: 2026-12-16T11:25:29Z
+          Core SHA256: 57ee3560170e4c75c88ff3f7b11119a12cbd5f955b8eaa680151116bae3058d1
+
+          APK built and verified in run #37 (77e8dbaccad60681d86db3bf9863ab6f169170ca). Same package and signing certificate as v2.2.7, versionCode 1797422032.
+          EOF
+          if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --silent -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          gh release create "$tag" "$apk" --verify-tag --prerelease --title "SlClash 9.9.9 Beta" --notes-file notes.md
+          gh release view "$tag" --json assets,isPrerelease,url
