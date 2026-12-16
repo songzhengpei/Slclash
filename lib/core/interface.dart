@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/core/provider_payload.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 
@@ -112,6 +113,8 @@ abstract class CoreHandlerInterface with CoreInterface {
 
   bool _shouldLogInvoke(ActionMethod method) {
     return switch (method) {
+      ActionMethod.sideLoadExternalProvider ||
+      ActionMethod.normalizeProviderContent ||
       ActionMethod.mediaCheck ||
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
@@ -281,10 +284,19 @@ abstract class CoreHandlerInterface with CoreInterface {
   Future<List<Map<String, dynamic>>> normalizeProviderContent(
     List<int> bytes,
   ) async {
-    final data = await _invoke<List<dynamic>>(
-      method: ActionMethod.normalizeProviderContent,
-      data: base64Encode(bytes),
-    );
+    if (bytes.length > providerPayloadLimit) {
+      throw const FormatException('Provider exceeds the 20 MiB limit');
+    }
+    const method = ActionMethod.normalizeProviderContent;
+    Future<List<dynamic>?> send(String wire) =>
+        _invoke<List<dynamic>>(method: method, data: wire);
+    final data = bytes.length <= (providerInlineUnits - 2) ~/ 4 * 3
+        ? await send(base64Encode(bytes))
+        : await withProviderFile(
+            header: {'method': method.name},
+            content: bytes,
+            invoke: send,
+          );
     return data
             ?.whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
@@ -339,15 +351,32 @@ abstract class CoreHandlerInterface with CoreInterface {
     String? data,
   }) async {
     if (provider.generation?.isNotEmpty != true) return staleProviderMessage;
-    return _invokeCommandString(
-      method: method,
-      data: json.encode({
-        'providerName': provider.name,
-        'type': provider.type,
-        'generation': provider.generation,
-        'data': ?data,
-      }),
-    );
+    final target = {
+      'providerName': provider.name,
+      'type': provider.type,
+      'generation': provider.generation!,
+    };
+    Future<String> send(String wire) =>
+        _invokeCommandString(method: method, data: wire);
+    if (data == null) return send(jsonEncode(target));
+    if (data.length > providerPayloadLimit) {
+      return 'Provider exceeds the 20 MiB limit';
+    }
+    if (data.length <= providerInlineUnits) {
+      final wire = jsonEncode({...target, 'data': data});
+      if (canInlineProvider(wire)) return send(wire);
+    }
+    try {
+      return await withProviderFile(
+        header: {'method': method.name, ...target},
+        content: data,
+        invoke: send,
+      );
+    } on FormatException {
+      return 'Invalid provider payload or size (20 MiB limit)';
+    } catch (_) {
+      return CoreCommandOutcome.unconfirmed;
+    }
   }
 
   @override
