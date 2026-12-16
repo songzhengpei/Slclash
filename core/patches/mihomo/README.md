@@ -14,6 +14,8 @@
 
 [`mixed-listener-startup.patch`](mixed-listener-startup.patch) reports bind errors and publishes the mixed port only after both TCP and UDP listeners start.
 
+[`provider-commit-guard.patch`](provider-commit-guard.patch) lets SlClash check the provider generation after a manual download and before applying the response. A concurrent successful refresh or side load of the same provider also supersedes the pending response. Subscription and ETag updates wait for successful loading. A rejected update leaves the file, ETag, subscription information, timestamps, callbacks and retry state unchanged. Automatic pulls continue to use Mihomo's regular update path.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

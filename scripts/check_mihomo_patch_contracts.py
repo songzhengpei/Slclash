@@ -45,6 +45,18 @@ CONTRACTS = {
         "TestMixedListenerRejectsOccupiedPortAndCanRetry/tcp",
         "TestMixedListenerRejectsOccupiedPortAndCanRetry/udp",
     )),
+    "provider-commit-guard.patch": ("component/resource", (
+        "TestGuardedUpdateDefersHTTPState",
+        "TestGuardedUpdateDownloadsOutsideCommit",
+        "TestGuardedUpdateProtectsReadFailureBackoff",
+        "TestProviderDownloadSettingsDuringReload",
+        "TestGuardedUpdateFailedResponse/http_500",
+        "TestGuardedUpdateFailedResponse/parse",
+        "TestGuardedUpdateFailedResponse/write",
+        "TestGuardedUpdateRejectsSupersededResponse/auto_200",
+        "TestGuardedUpdateRejectsSupersededResponse/side_304",
+        "TestGuardedUpdateRejectsSupersededResponse/same_200",
+    )),
 }
 
 
