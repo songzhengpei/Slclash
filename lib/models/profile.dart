@@ -180,6 +180,12 @@ extension ProfileExtension on Profile {
 
   Future<ProfileSourceResponse> downloadSource() async {
     final response = await request.getFileResponseForUrl(url);
+    // A partial response can end on a valid YAML boundary. Reject it before
+    // either the file or the subscription metadata reaches a commit path.
+    if (response.statusCode != HttpStatus.ok ||
+        response.headers[HttpHeaders.contentRangeHeader] != null) {
+      throw currentAppLocalizations.networkException;
+    }
     return ProfileSourceResponse.fromDownload(
       bytes: response.data ?? Uint8List(0),
       headers: response.headers,
