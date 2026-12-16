@@ -25,10 +25,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Require main for manual releases
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "Dispatch the release workflow from main."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+          ref: ${{ github.sha }}
           submodules: recursive
           fetch-depth: 0
 
@@ -43,9 +49,11 @@ jobs:
       - name: Resolve release tag
         id: vars
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG_NAME="${{ inputs.tag }}"
+            TAG_NAME="$INPUT_TAG"
           else
             TAG_NAME="${GITHUB_REF_NAME}"
           fi
@@ -68,18 +76,17 @@ jobs:
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
           echo "apk_name=SlClash-${TAG_NAME}-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Validate manual release tag
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
+      - name: Check event commit against main and release tag
+        id: source
         env:
           RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
+        run: python3 scripts/release_source.py start >> "$GITHUB_OUTPUT"
+
+      - name: Test release guards
         run: |
-          git fetch origin main --tags
-          if git rev-parse "$RELEASE_TAG" >/dev/null 2>&1 || \
-             git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release tag $RELEASE_TAG already exists."
-            exit 1
-          fi
+          python3 scripts/test_release_source.py
+          python3 scripts/test_verify_release_apk.py
+          python3 scripts/test_release_backup_manifest.py
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -107,6 +114,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
           RELEASE_CHANGELOG: ${{ inputs.changelog }}
+          TAG_OBJECT: ${{ steps.source.outputs.tag_object }}
         run: |
           dart run tool/add_release_changelog.dart
           dart format lib/common/app_changelog.dart
@@ -117,20 +125,21 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changelog changes to commit."
           else
+            if [ "$TAG_OBJECT" != "missing" ]; then
+              echo "Cannot add a changelog to an already tagged commit."
+              exit 1
+            fi
+            python3 scripts/release_source.py start
             git commit -m "docs: add $RELEASE_TAG app changelog"
             git push origin HEAD:main
           fi
 
-      - name: Create tag for manual dispatch
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
+      - name: Pin final main commit after changelog
+        id: candidate
         env:
           RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$RELEASE_TAG" -m "SlClash $RELEASE_TAG"
-          git push origin "$RELEASE_TAG"
+          TAG_OBJECT: ${{ steps.source.outputs.tag_object }}
+        run: python3 scripts/release_source.py freeze >> "$GITHUB_OUTPUT"
 
       - name: Show Flutter version
         run: flutter --version
@@ -144,6 +153,7 @@ jobs:
           link-to-sdk: true
 
       - name: Prepare Android signing
+        id: signing
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
@@ -167,6 +177,11 @@ jobs:
           EOF
           sed -i 's/^[[:space:]]*//' android/local.properties
 
+          # Read only the public DER certificate. The password stays in the environment.
+          CERT_SHA="$(keytool -exportcert -keystore android/app/keystore.jks \
+            -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_STORE_PASSWORD \
+            | sha256sum | awk '{print $1}')"
+          echo "cert_sha256=$CERT_SHA" >> "$GITHUB_OUTPUT"
           echo "Android signing files prepared."
 
       - name: Install dependencies
@@ -193,6 +208,9 @@ jobs:
           PROJECT_DIR: ${{ github.workspace }}
         run: |
           bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
+
+      - name: Run release backend regressions
+        run: bash scripts/release_regression.sh
 
       - name: Resolve core metadata
         id: core
@@ -263,6 +281,7 @@ jobs:
           cat > "$NOTES_FILE" <<EOF
           $RELEASE_REASON
 
+          App commit: ${{ steps.candidate.outputs.commit }}
           Mihomo core: ${{ steps.core.outputs.mihomo_version }} (${{ steps.core.outputs.mihomo_commit }})
           Mihomo release date: ${{ steps.core.outputs.mihomo_release_date }}
           Core build time: ${{ steps.core.outputs.core_build_time }}
@@ -298,6 +317,13 @@ jobs:
             --dart-define=MIHOMO_RELEASE_DATE="${{ steps.core.outputs.mihomo_release_date }}" \
             --dart-define=CORE_BUILD_TIME="${{ steps.core.outputs.core_build_time }}"
 
+      # Flutter supplies the Gradle wrapper and local SDK paths during APK build.
+      - name: Run Android JVM regressions
+        working-directory: android
+        env:
+          SLCLASH_SKIP_GO_CORE_BUILD: "true"
+        run: bash gradlew -PslclashSkipGoCoreBuild=true :app:testDebugUnitTest :common:testDebugUnitTest :service:testDebugUnitTest
+
       - name: Rename arm64 APK
         shell: bash
         run: |
@@ -314,45 +340,29 @@ jobs:
           cp "$SRC" "$DEST"
           ls -lh "$DEST"
 
-      - name: Verify APK manifest
+      - name: Verify release package, signer, ABI and core contents
         shell: bash
+        env:
+          ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
+          SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+          PINNED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+          CORE_SHA256: ${{ steps.core.outputs.core_sha256 }}
+          VERSION_NAME: ${{ steps.vars.outputs.version_name }}
+          CANDIDATE: ${{ steps.candidate.outputs.commit }}
+          APK_NAME: ${{ steps.vars.outputs.apk_name }}
+        run: python3 scripts/verify_release_apk.py "$APK_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify candidate and create missing tag after checks
+        id: tagged
+        env:
+          RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
+          CANDIDATE: ${{ steps.candidate.outputs.commit }}
+          TAG_OBJECT: ${{ steps.candidate.outputs.tag_object }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          APK="${{ steps.vars.outputs.apk_name }}"
-          echo "=== APK Manifest Verification ==="
-
-          # Locate aapt2 from Android SDK build-tools
-          AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | head -1)"
-          if [ -z "$AAPT2" ]; then
-            echo "Error: aapt2 not found in Android SDK"
-            exit 1
-          fi
-
-          # 1. Verify packageName
-          PACKAGE="$($AAPT2 dump packagename "$APK")"
-          echo "packageName: $PACKAGE"
-          if [ "$PACKAGE" != "com.slclash.app" ]; then
-            echo "FAIL: packageName mismatch (expected com.slclash.app)"
-            exit 1
-          fi
-          echo "PASS: packageName OK"
-
-          # 2. Verify versionCode > pubspec current build number
-          PUBSPEC_BUILD="$(grep '^version: ' pubspec.yaml | sed 's/.*+//')"
-          VERSION_CODE="$($AAPT2 dump badging "$APK" 2>/dev/null | grep -o "versionCode='[0-9]*'" | cut -d"'" -f2)"
-          echo "versionCode: $VERSION_CODE (pubspec build: $PUBSPEC_BUILD)"
-          if [ -z "$VERSION_CODE" ] || [ "$VERSION_CODE" -le "$PUBSPEC_BUILD" ]; then
-            echo "FAIL: versionCode ($VERSION_CODE) not higher than pubspec build number ($PUBSPEC_BUILD)"
-            exit 1
-          fi
-          echo "PASS: versionCode incremented"
-
-          # 3. Verify release signature
-          jarsigner -verify -certs "$APK" 2>&1 | head -5
-          echo "PASS: APK signature verified"
-
-          echo "=== All manifest checks passed ==="
-
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python3 scripts/release_source.py tag >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -363,17 +373,16 @@ jobs:
       - name: Publish GitHub Release
         shell: bash
         env:
+          RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
+          CANDIDATE: ${{ steps.candidate.outputs.commit }}
+          TAG_OBJECT: ${{ steps.tagged.outputs.tag_object }}
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG_NAME="${{ steps.vars.outputs.tag_name }}"
           APK_NAME="${{ steps.vars.outputs.apk_name }}"
 
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Release $TAG_NAME already exists. Refusing to overwrite existing release."
-            exit 1
-          fi
-
+          python3 scripts/release_source.py verify
           echo "Creating release $TAG_NAME..."
-          gh release create "$TAG_NAME" "$APK_NAME" \
+          gh release create "$TAG_NAME" "$APK_NAME" --verify-tag \
             --title "SlClash ${{ steps.vars.outputs.version_name }}" \
             --notes-file "${{ steps.notes.outputs.file }}"
