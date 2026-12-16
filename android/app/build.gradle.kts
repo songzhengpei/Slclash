@@ -27,6 +27,9 @@ val debugApplicationIdSuffix = providers.gradleProperty("slclashDebugApplication
     .getOrElse(".dev")
 val debugAppLabel = providers.gradleProperty("slclashDebugAppLabel")
     .getOrElse("SlClash Debug")
+val isolatedProfile = providers.gradleProperty("slclashIsolatedProfile")
+    .map { it.toBoolean() }
+    .getOrElse(false)
 
 
 android {
@@ -89,11 +92,12 @@ android {
         }
 
         getByName("profile") {
-            applicationIdSuffix = ".profile"
+            applicationIdSuffix = if (isolatedProfile) ".qa17.profile" else ".profile"
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isShrinkResources = false
-            manifestPlaceholders["profileAppLabel"] = "SlClash Profile"
+            manifestPlaceholders["profileAppLabel"] =
+                if (isolatedProfile) "SlClash QA17" else "SlClash Profile"
         }
 
         release {
