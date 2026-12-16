@@ -216,14 +216,7 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 }
 
 func (result ActionResult) send() {
-	data, err := result.Json()
-	if err != nil {
-		return
-	}
-	invokeResult(result.callback, string(data))
-	if result.Method != messageMethod {
-		releaseObject(result.callback)
-	}
+	result.callback(result)
 }
 
 func nextHandle(action *Action, result ActionResult) bool {
@@ -251,12 +244,13 @@ func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
 		releaseObject(callback)
 		return
 	}
-	result := ActionResult{
-		Id:       action.Id,
-		Method:   action.Method,
-		callback: callback,
-	}
-	go handleAction(action, result)
+	go dispatchNativeAction(
+		action,
+		func(data string) { invokeResult(callback, data) },
+		func() { releaseObject(callback) },
+		actionCallbackLimit,
+		handleAction,
+	)
 }
 
 //export startTUN
@@ -279,7 +273,7 @@ func quickSetup(callback unsafe.Pointer, initParamsChar *C.char, setupParamsChar
 func setEventListener(listener unsafe.Pointer) {
 	eventListenerLock.Lock()
 	defer eventListenerLock.Unlock()
-	if eventListener != nil || listener == nil {
+	if eventListener != nil {
 		releaseObject(eventListener)
 	}
 	eventListener = listener
@@ -306,12 +300,9 @@ func sendMessage(message Message) {
 	if eventListener == nil {
 		return
 	}
-	result := ActionResult{
-		Method:   messageMethod,
-		callback: eventListener,
-		Data:     message,
-	}
-	result.send()
+	sendEventResult(ActionResult{Method: messageMethod, Data: message}, func(data string) {
+		invokeResult(eventListener, data)
+	})
 }
 
 //export stopTun

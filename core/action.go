@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"runtime"
 	"syscall"
-	"unsafe"
 )
 
 type Action struct {
@@ -23,7 +22,7 @@ type ActionResult struct {
 	Code      int         `json:"code"`
 	Message   string      `json:"message,omitempty"`
 	PortInUse bool        `json:"portInUse,omitempty"`
-	callback  unsafe.Pointer
+	callback  func(ActionResult)
 }
 
 func (result ActionResult) Json() ([]byte, error) {
@@ -101,7 +100,7 @@ func handleAction(action *Action, result ActionResult) {
 		return
 	case normalizeProviderContentMethod:
 		data := action.Data.(string)
-		proxies, err := handleNormalizeProviderContent(data)
+		proxies, err := normalizeProviderRequest(data)
 		if err != nil {
 			result.error(err.Error())
 			return
@@ -191,11 +190,23 @@ func handleAction(action *Action, result ActionResult) {
 	case updateExternalProviderMethod, sideLoadExternalProviderMethod:
 		var params struct {
 			providerbridge.Target
-			Data *string `json:"data"`
+			Data *string         `json:"data"`
+			File *providerTicket `json:"providerFile"`
 		}
 		raw, ok := action.Data.(string)
 		if !ok || json.Unmarshal([]byte(raw), &params) != nil {
 			result.success("external provider identity required")
+		} else if params.File != nil {
+			if action.Method != sideLoadExternalProviderMethod || params.Data != nil || params.Target != (providerbridge.Target{}) {
+				result.success("invalid provider file request")
+				return
+			}
+			target, payload, err := consumeProviderFile(*params.File, action.Method)
+			if err != nil {
+				result.success(err.Error())
+				return
+			}
+			result.success(providerUpdateResult(externalProviders.SideLoad(target, payload)))
 		} else if action.Method == updateExternalProviderMethod {
 			result.success(providerUpdateResult(externalProviders.Update(params.Target)))
 		} else if params.Data == nil || *params.Data == "" {

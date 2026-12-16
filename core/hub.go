@@ -66,6 +66,7 @@ func initClashLocked(paramsString string) bool {
 	}
 	version = params.Version
 	constant.SetHomeDir(params.HomeDir)
+	go sweepProviderFiles(params.HomeDir, time.Now())
 	isInit = true
 	return isInit
 }
