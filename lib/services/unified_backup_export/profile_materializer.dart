@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/common/yaml.dart';
-import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 class UnifiedMaterializedProfile {
@@ -28,6 +27,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
   required Uint8List profileBytes,
   required String profilesDirectory,
   ProviderContentNormalizer? normalizeProviderContent,
+  Future<Uint8List> Function(String name, String path)? readFileProvider,
 }) async {
   final decoded = loadYaml(utf8.decode(profileBytes, allowMalformed: false));
   if (decoded is! YamlMap) {
@@ -48,6 +48,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
   ];
   final providerNodeNames = <String, List<String>>{};
   final cache = await ProviderCache.read(profilesDirectory, profileId);
+  var portable = false;
 
   for (final entry in definitions.entries) {
     final providerName = entry.key?.toString() ?? '';
@@ -55,13 +56,41 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
       throw const FormatException('Profile contains an invalid proxy Provider');
     }
     final definition = Map<Object?, Object?>.from(entry.value as Map);
-    final providerNodes = await _readProviderNodes(
-      cache: cache,
-      providerName: providerName,
-      definition: definition,
-      profilesDirectory: profilesDirectory,
-      normalizeProviderContent: normalizeProviderContent,
-    );
+    final List<Object?> providerNodes;
+    if (definition['type'] == 'file') {
+      final path = definition['path'];
+      if (readFileProvider == null || path is! String) {
+        throw FormatException(
+          'Provider "$providerName" requires its active local profile',
+        );
+      }
+      final bytes = await readFileProvider(providerName, path);
+      final root = loadYaml(utf8.decode(bytes));
+      if (root is! YamlMap ||
+          root.length != 1 ||
+          root['proxies'] is! YamlList ||
+          (root['proxies'] as YamlList).isEmpty) {
+        throw FormatException(
+          'Provider "$providerName" requires a standalone proxy list',
+        );
+      }
+      providerNodes = (root['proxies'] as YamlList).map(_plain).toList();
+      // Android restores profiles/<uid>.yaml, not the flattened Worker list.
+      // Embed only in the archive; never write a supplied path on restore.
+      definition
+        ..remove('path')
+        ..['type'] = 'inline'
+        ..['payload'] = providerNodes;
+      definitions[entry.key] = definition;
+      portable = true;
+    } else {
+      providerNodes = await _readProviderNodes(
+        cache: cache,
+        providerName: providerName,
+        definition: definition,
+        normalizeProviderContent: normalizeProviderContent,
+      );
+    }
     final names = <String>[];
     for (final node in providerNodes) {
       if (node is! Map || node.isEmpty || node['name'] is! String) {
@@ -78,12 +107,13 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
   if (nodes.isEmpty) {
     throw const FormatException('Profile has no materialized proxy nodes');
   }
+  final restoreYaml = portable ? utf8.encode(jsonEncode(config)) : profileBytes;
   config['proxies'] = nodes;
   _materializeProxyGroups(config, providerNodeNames);
   config.remove('proxy-providers');
   final text = '${yaml.encode(config).trimRight()}\n';
   return UnifiedMaterializedProfile(
-    yaml: profileBytes,
+    yaml: restoreYaml,
     providerSourceYaml: Uint8List.fromList(utf8.encode(text)),
     externalProvidersFlattened: true,
   );
@@ -93,7 +123,6 @@ Future<List<Object?>> _readProviderNodes({
   required ProviderCache cache,
   required String providerName,
   required Map<Object?, Object?> definition,
-  required String profilesDirectory,
   ProviderContentNormalizer? normalizeProviderContent,
 }) async {
   final payload = definition['payload'];
@@ -106,16 +135,8 @@ Future<List<Object?>> _readProviderNodes({
   if (url is String && url.isNotEmpty) {
     candidates.add(cache.file('proxies', url.toMd5()));
   }
-  final configuredPath = definition['path'];
-  if (configuredPath is String &&
-      configuredPath.isNotEmpty &&
-      cache.allowConfiguredPath(definition['type'])) {
-    candidates.add(
-      p.isAbsolute(configuredPath)
-          ? configuredPath
-          : p.normalize(p.join(profilesDirectory, configuredPath)),
-    );
-  }
+  // HTTP paths are rewritten to the current profile's URL cache by the
+  // runtime. Never fall back to a path supplied by an untrusted subscription.
 
   for (final path in candidates.toSet()) {
     final file = File(path);

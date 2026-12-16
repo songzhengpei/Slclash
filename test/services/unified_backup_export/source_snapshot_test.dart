@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
+import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
@@ -25,7 +26,8 @@ const _initial = Profile(
 );
 const _old = 'proxies: [{name: old, type: direct}]\n';
 const _new = 'proxies: [{name: new, type: direct}]\n';
-const _external = 'proxy-providers: {test: {type: file, path: payload}}\n';
+const _url = 'https://a.invalid/provider';
+const _external = 'proxy-providers: {test: {type: http, url: $_url}}\n';
 
 void main() {
   late Directory home;
@@ -307,7 +309,11 @@ void main() {
   ]) {
     test('reject $change during unlocked Provider normalization', () async {
       await source(1).writeAsString(_external);
-      await File(p.join(profiles.path, 'payload')).writeAsString('opaque');
+      final cache = File(
+        p.join(profiles.path, 'providers', '1', 'proxies', _url.toMd5()),
+      );
+      await cache.parent.create(recursive: true);
+      await cache.writeAsString('opaque');
       if (change == 'selection') {
         await publish(input: _initial.copyWith(id: 2), original: null);
       }

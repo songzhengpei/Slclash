@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,11 +10,14 @@ import 'package:fl_clash/services/backup/backup_limits.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'exporter.dart';
 import 'models.dart';
 import 'profile_materializer.dart';
 import 'validator.dart';
+
+part 'file_provider_snapshot.dart';
 
 /// Read the committed rows, source files and Worker identity under one fence.
 /// Core normalization can be slow and can itself need a source gate. Release
@@ -25,6 +29,7 @@ Future<Uint8List> buildCommittedBackup({
   required String workerArchivePath,
   required int? Function() readCurrentId,
   ProviderContentNormalizer? normalizeProviderContent,
+  BackupFileProviders? Function()? captureFileProviders,
   ProfileSourceMutationOwner? owner,
 }) async {
   final gate = owner ?? profileSourceMutationOwner;
@@ -84,6 +89,7 @@ Future<Uint8List> buildCommittedBackup({
     );
   });
 
+  _FileProviderSnapshot? files;
   final profiles = <UnifiedExportProfile>[];
   for (final (index, profile) in snapshot.rows.indexed) {
     final materialized = await materializeProfileForUnifiedExport(
@@ -91,6 +97,24 @@ Future<Uint8List> buildCommittedBackup({
       profileBytes: snapshot.bytes[index],
       profilesDirectory: profilesDirectory,
       normalizeProviderContent: normalizeProviderContent,
+      readFileProvider: (name, path) async {
+        if (profile.type != ProfileType.file ||
+            profile.id != snapshot.selected) {
+          throw const FormatException(
+            'File Provider requires its selected local profile',
+          );
+        }
+        final authority = files?.authority ?? captureFileProviders?.call();
+        if (authority == null || authority.profileId != profile.id) {
+          throw changed;
+        }
+        final reader = files ??= _FileProviderSnapshot(
+          home,
+          authority,
+          snapshot.bytes,
+        );
+        return reader.read(name, path);
+      },
     );
     final info = profile.subscriptionInfo;
     profiles.add(
@@ -117,6 +141,9 @@ Future<Uint8List> buildCommittedBackup({
     );
   }
 
+  // IPC stays outside the source gate. Discard materialized data if the
+  // provider generation changed while other profiles were being processed.
+  await files?.verifyRuntime();
   await gate.readAllCommitted((revision) async {
     if (revision != snapshot.revision) throw changed;
     await checkJournals();
@@ -126,6 +153,7 @@ Future<Uint8List> buildCommittedBackup({
         readCurrentId() != snapshot.selected) {
       throw changed;
     }
+    await files?.verifyFiles();
   });
 
   return const UnifiedV1Exporter().build(

@@ -2407,6 +2407,27 @@ class BackupAction extends _$BackupAction {
         if (_restores != 0) throw StateError('Backup restore in progress');
         return ref.read(currentProfileIdProvider);
       },
+      captureFileProviders: () {
+        final proxies = ref.read(proxiesActionProvider.notifier);
+        final identity = proxies.captureRuntimeProfileIdentity();
+        final record = settingsRuntimeRecord.value;
+        final owner = record?.profileOwner;
+        if (identity == null ||
+            owner == null ||
+            record?.config.currentProfileId != identity.profileId) {
+          return null;
+        }
+        return (
+          profileId: identity.profileId,
+          owner: owner,
+          current: () =>
+              identical(record, settingsRuntimeRecord.value) &&
+              proxies.isRuntimeIdentityActive(identity),
+          providers: () => coreController.getExternalProviders(
+            requireResponse: true,
+          ),
+        );
+      },
       normalizeProviderContent: (bytes) async {
         final ready = await ensureRestoreValidationCoreReady(
           isConnected: coreController.isCompleted,
