@@ -4,7 +4,7 @@
 set -euo pipefail
 flutter test --no-pub \
   test/mihomo \
-  test/models test/services/providers \
+  test/models test/services/providers test/services/resources \
   test/core/controller_test.dart test/core/command_outcome_test.dart \
   test/services/profile_source_mutation_test.dart \
   test/settings test/services/backup test/services/unified_backup_export \

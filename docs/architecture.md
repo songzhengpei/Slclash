@@ -18,6 +18,12 @@
 
 入口：[订阅原文保全](../lib/services/mihomo_config/source_config.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart) · [设置应用队列](../lib/services/settings/settings_apply_queue.dart)
 
+## 地理资源更新
+
+- 订阅的 `geo-auto-update` 和按小时计的 `geo-update-interval` 在配置合成中保留。Android 嵌入式内核未注册 Mihomo 独立程序的小时更新任务，重载配置不会启动新的后台循环。
+- [应用计划](../lib/services/resources/resource_update_plan.dart)只在打开资源页时检查。默认每 7 天，可选 1 天、3 天或关闭。订阅字段不会改变此计划。关闭后仍可手动更新。
+- GEOIP、GEOSITE、MMDB 和 ASN 分别记账，按内核生效的资源地址更新。确认成功才推进该项周期，内容相同也可成功。失败后按项退避，手动操作可提前重试。旧版整批时间不能证明单项成功，升级后首次打开可能重新检查。
+
 ## 智能暂停与网络恢复
 
 - 智能暂停可由可信 IP/CIDR 或选中的前台应用触发。应用条件需要使用情况访问权限。离开选中应用后保留 30 秒，再和可信网络条件一起判断是否恢复。手动停止结束会话，手动恢复临时压制自动暂停，直到触发条件解除。
