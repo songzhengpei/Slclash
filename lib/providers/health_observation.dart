@@ -211,6 +211,7 @@ class HealthObservationRun {
 @visibleForTesting
 Future<({bool success, String? skipReason})> runHealthObservationBatch({
   required int profileId,
+  MediaProfileSource? source,
   required String profileLabel,
   required Iterable<String> proxyNames,
   required MediaCheckCacheStore cacheStore,
@@ -222,6 +223,7 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   int? revision,
   HealthObservationRun? run,
 }) => runMediaProbeBatch(
+  source: source,
   profileId: profileId,
   profileLabel: profileLabel,
   mode: 'health',
@@ -585,7 +587,13 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     // Enumeration and dispatch share a single core-issued snapshot, including
     // provider leaves. Re-parsing the source would ignore script changes.
     final revision = _cacheStore.revision;
+    final source = await MediaProfileSource.runtime(
+      targetProfile.id,
+      settingsRuntimeRecord.value?.profileOwner,
+    ).timeout(_setupTimeout);
+    if (source == null || !isCurrent()) return skip('profileNotActive');
     final batch = await MediaProbeBatch.open(
+      source: source,
       core: coreController,
       runtimeYaml: settingsRuntimeRecord.value?.yaml,
       isCurrent: isCurrent,
@@ -593,6 +601,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     if (batch == null) return skip('targetUnavailable');
     run.attach(batch);
     return runHealthObservationBatch(
+      source: source,
       profileId: targetProfile.id,
       profileLabel: targetProfile.realLabel,
       proxyNames: batch.names,

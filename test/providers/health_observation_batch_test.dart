@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_clash/common/media_check_data.dart';
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/providers/health_observation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -52,8 +54,10 @@ void main() {
     List<String> names = const ['a'],
     bool Function()? isCurrent,
     MediaCheckCacheStore? storage,
+    MediaProfileSource? source,
   }) {
     return runHealthObservationBatch(
+      source: source,
       profileId: 1,
       profileLabel: 'profile',
       proxyNames: names,
@@ -246,8 +250,12 @@ void main() {
   });
 
   test(
-    'unreadable cache is preserved and legacy v2 keys remain usable',
+    'unreadable cache is preserved but unowned v2 samples cannot migrate',
     () async {
+      final home = await Directory.systemTemp.createTemp('media-legacy-');
+      AppPath.useDirectoryForTesting(home);
+      addTearDown(() => home.delete(recursive: true));
+      final source = (await MediaProfileSource.offline(1))!;
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final realStore = MediaCheckCacheStore();
@@ -259,7 +267,7 @@ void main() {
 
       for (final raw in ['{', '{}', '{"version":2,"entries":{"bad":null}}']) {
         await prefs.setString(mediaCheckCacheKey, raw);
-        expect(await run(check, storage: realStore), (
+        expect(await run(check, storage: realStore, source: source), (
           success: false,
           skipReason: 'cacheReadFailed',
         ));
@@ -280,9 +288,14 @@ void main() {
           },
         }),
       );
-      expect((await run(check, storage: realStore)).success, isTrue);
-      final entry = (await realStore.load()).entries['1::a']!;
-      expect(entry.modeTimes.keys, containsAll(['gpt', 'health']));
+      expect((await realStore.load(source: source)).entries, isEmpty);
+      expect(
+        (await run(check, storage: realStore, source: source)).success,
+        isTrue,
+      );
+      final entry = (await realStore.load(source: source)).entries['1::a']!;
+      expect(entry.modeTimes.keys, ['health']);
+      expect(entry.profileOwner, source.owner);
     },
   );
 }

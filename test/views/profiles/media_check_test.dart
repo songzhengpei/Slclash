@@ -794,6 +794,7 @@ void main() {
             supportedLocales: AppLocalizations.delegate.supportedLocales,
             locale: const Locale('zh', 'CN'),
             home: ProfileMediaCheckView(
+              testCacheStore: MediaCheckCacheStore.isolated(),
               profiles: profiles,
               initialProfile: profiles.first,
               configLoader: loadConfig,

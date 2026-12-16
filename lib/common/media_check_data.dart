@@ -6,13 +6,17 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:flutter/foundation.dart'
     show immutable, kDebugMode, protected, visibleForTesting;
 import 'package:intl/intl.dart' show Intl;
 
 part 'media_check_reply.dart';
+part 'media_check_source.dart';
 part 'media_check_store.dart';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -241,6 +245,7 @@ class MediaCheckCacheEntry {
   const MediaCheckCacheEntry({
     required this.key,
     required this.profileId,
+    this.profileOwner,
     required this.profileLabel,
     required this.proxyName,
     required this.samples,
@@ -256,6 +261,9 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: json['key'] as String? ?? '',
       profileId: json['profile-id'] as int? ?? 0,
+      profileOwner: json['profile-owner'] is String
+          ? json['profile-owner'] as String
+          : null,
       profileLabel: json['profile-label'] as String? ?? '',
       proxyName: json['proxy-name'] as String? ?? '',
       lastResult: json['last-result'] == null
@@ -285,6 +293,7 @@ class MediaCheckCacheEntry {
 
   final String key;
   final int profileId;
+  final String? profileOwner;
   final String profileLabel;
   final String proxyName;
   final MediaCheckResult? lastResult;
@@ -422,6 +431,7 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: key,
       profileId: profileId,
+      profileOwner: profileOwner,
       profileLabel: profileLabel,
       proxyName: proxyName,
       lastResult: lastResult,
@@ -518,6 +528,7 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: key,
       profileId: profileId,
+      profileOwner: profileOwner,
       profileLabel: profileLabel,
       proxyName: proxyName,
       lastResult: lastResult ?? this.lastResult,
@@ -542,6 +553,7 @@ class MediaCheckCacheEntry {
     return {
       'key': key,
       'profile-id': profileId,
+      'profile-owner': ?profileOwner,
       'profile-label': profileLabel,
       'proxy-name': proxyName,
       'last-result': lastResult?.toJson(),

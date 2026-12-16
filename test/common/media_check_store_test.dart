@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_clash/common/media_check_data.dart';
+import 'package:fl_clash/common/path.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,12 +52,14 @@ MediaCheckResult _result(String mode, {int? at, bool failed = false}) {
 Future<bool> _save(
   MediaCheckCacheStore store,
   String mode, {
+  MediaProfileSource? source,
   int? revision,
   bool Function()? current,
   Future<bool> Function()? verify,
   List<MediaCheckResult>? results,
 }) {
   return store.commit(
+    source: source,
     revision: revision ?? store.revision,
     mode: mode,
     results: results ?? [_result(mode)],
@@ -182,6 +186,10 @@ void main() {
   );
 
   test('independent handles merge simultaneous modes and persist v2', () async {
+    final home = await Directory.systemTemp.createTemp('media-handles-');
+    AppPath.useDirectoryForTesting(home);
+    addTearDown(() => home.delete(recursive: true));
+    final source = (await MediaProfileSource.offline(7))!;
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     for (final modes in [
@@ -193,11 +201,11 @@ void main() {
       final revisions = handles.map((store) => store.revision).toList();
       final pending = [
         for (var i = 0; i < modes.length; i++)
-          _save(handles[i], modes[i], revision: revisions[i]),
+          _save(handles[i], modes[i], source: source, revision: revisions[i]),
       ];
       expect(await Future.wait(pending), everyElement(isTrue));
       final reload = MediaCheckCacheStore.isolated();
-      final entry = (await reload.readLatest()).entries[_key]!;
+      final entry = (await reload.readLatest(source: source)).entries[_key]!;
       expect(entry.samples, hasLength(1));
       expect(entry.lastResult!.chatGPT.status, 'clean');
       expect(entry.lastResult!.youTube.status, 'available');
@@ -205,15 +213,24 @@ void main() {
       final raw = jsonDecode(prefs.getString(mediaCheckCacheKey)!);
       expect(raw['version'], 2);
       final old = handles.first.revision;
-      expect(await handles.last.clear(mode: 'youtube', keys: {_key}), isTrue);
-      expect(await _save(handles.first, 'health', revision: old), isTrue);
-      expect(await _save(handles.first, 'youtube', revision: old), isFalse);
-      final after = (await reload.readLatest()).entries[_key]!;
+      expect(
+        await handles.last.clear(mode: 'youtube', keys: {_key}, source: source),
+        isTrue,
+      );
+      expect(
+        await _save(handles.first, 'health', revision: old, source: source),
+        isTrue,
+      );
+      expect(
+        await _save(handles.first, 'youtube', revision: old, source: source),
+        isFalse,
+      );
+      final after = (await reload.readLatest(source: source)).entries[_key]!;
       expect(after.samples, hasLength(2));
       expect(after.modeTimes.keys, unorderedEquals(['health', 'gpt']));
       expect(after.lastResult!.youTube.status, 'skipped');
       expect(after.lastResult!.region, 'US');
-      expect(await _save(handles.first, 'youtube'), isTrue);
+      expect(await _save(handles.first, 'youtube', source: source), isTrue);
     }
   });
 

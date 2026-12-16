@@ -14,15 +14,33 @@ class MediaCheckCacheStore {
   /// Capture before starting work, so a later clear invalidates old replies.
   int get revision => _writes.revision;
 
-  Future<MediaCheckCache> load() async {
+  Future<MediaCheckCache> load({MediaProfileSource? source}) async {
     try {
-      return await readLatest();
+      return await readLatest(source: source);
     } catch (_) {
       return const MediaCheckCache(entries: {});
     }
   }
 
-  Future<MediaCheckCache> readLatest() => _writes.serial(_read);
+  // Only isolated unit-test stores may model a profile with no disk owner.
+  bool get _isolated => !identical(_writes, _shared);
+
+  Future<MediaCheckCache> readLatest({MediaProfileSource? source}) =>
+      _writes.serial(() async {
+        final cache = await _read();
+        if (source == null && _isolated) return cache;
+        if (source == null || !await source.isCurrent()) {
+          throw StateError('Media source unavailable');
+        }
+        return MediaCheckCache(
+          entries: {
+            for (final item in cache.entries.entries)
+              if (item.value.profileId == source.profileId &&
+                  item.value.profileOwner == source.owner)
+                item.key: item.value,
+          },
+        );
+      });
 
   /// Seed or reset a complete fixture. Production callers must use deltas.
   @visibleForTesting
@@ -76,6 +94,7 @@ class MediaCheckCacheStore {
   }
 
   Future<bool> commit({
+    MediaProfileSource? source,
     required int revision,
     required String mode,
     required Iterable<MediaCheckResult> results,
@@ -83,42 +102,69 @@ class MediaCheckCacheStore {
     Future<bool> Function()? verify,
   }) {
     final batch = List<MediaCheckResult>.of(results);
-    return _change(isCurrent, (cache) {
-      final entries = Map.of(cache.entries);
-      var changed = false;
-      for (final result in batch) {
-        final id = result.profileId;
-        if (id == null || result.name.isEmpty) continue;
-        final key = '$id::${result.name}';
-        if (!_writes.accepts(mode, key, revision)) continue;
-        final entry =
-            entries[key] ??
-            MediaCheckCacheEntry(
-              key: key,
-              profileId: id,
-              profileLabel: result.profileLabel,
-              proxyName: result.name,
-              samples: const [],
-            );
-        if (mode == 'health') {
-          entries[key] = entry.addHealthResult(result);
-        } else {
-          if ((entry.modeTime(mode) ?? 0) > result.checkedAt) continue;
-          entries[key] = entry.addModeResult(result, mode);
+    if (source == null
+        ? !_isolated
+        : batch.any((r) => r.profileId != source.profileId)) {
+      return Future.value(false);
+    }
+    return _change(
+      isCurrent,
+      (cache) {
+        final entries = Map.of(cache.entries);
+        var changed = false;
+        for (final result in batch) {
+          final id = result.profileId;
+          if (id == null || result.name.isEmpty) continue;
+          final key = '$id::${result.name}';
+          if (!_writes.accepts(mode, source?.owner, key, revision)) continue;
+          final entry =
+              entries[key] ??
+              MediaCheckCacheEntry(
+                key: key,
+                profileId: id,
+                profileOwner: source?.owner,
+                profileLabel: result.profileLabel,
+                proxyName: result.name,
+                samples: const [],
+              );
+          if (mode == 'health') {
+            entries[key] = entry.addHealthResult(result);
+          } else {
+            if ((entry.modeTime(mode) ?? 0) > result.checkedAt) continue;
+            entries[key] = entry.addModeResult(result, mode);
+          }
+          changed = true;
         }
-        changed = true;
-      }
-      if (!changed) return null;
-      return MediaCheckCache(entries: entries)._enforceCapacity();
-    }, verify: verify);
+        if (!changed) return null;
+        return MediaCheckCache(entries: entries)._enforceCapacity();
+      },
+      verify: verify,
+      source: source,
+    );
   }
 
-  Future<bool> clear({required String mode, required Set<String> keys}) {
+  Future<bool> clear({
+    required String mode,
+    required Set<String> keys,
+    MediaProfileSource? source,
+  }) {
     final targets = Set<String>.of(keys);
-    _writes.markCleared(mode, targets);
+    if (source == null
+        ? !_isolated
+        : targets.any((key) => !key.startsWith('${source.profileId}::'))) {
+      return Future.value(false);
+    }
+    // Reserve the request boundary now. A probe begun while this clear waits
+    // in the writer queue belongs after it. A stale owner must never publish
+    // even an eviction watermark into the new owner's history.
+    final requested = _writes.reserveClear(mode);
+    if (requested == null) return Future.value(false);
     return _change(
       () => true,
       (cache) => cache.clearModeForKeys(keys: targets, mode: mode),
+      source: source,
+      onSaved: () =>
+          _writes.markCleared(mode, source?.owner, targets, requested),
     );
   }
 
@@ -126,6 +172,8 @@ class MediaCheckCacheStore {
     bool Function() isCurrent,
     MediaCheckCache? Function(MediaCheckCache) update, {
     Future<bool> Function()? verify,
+    MediaProfileSource? source,
+    void Function()? onSaved,
   }) {
     return _writes.serial(() async {
       if (!isCurrent()) return false;
@@ -136,8 +184,26 @@ class MediaCheckCacheStore {
         return false;
       }
       if (!isCurrent()) return false;
-      final next = update(before);
+      // Legacy unowned samples cannot be attributed retroactively. Drop
+      // another lifetime's entire entry before merging even a single mode.
+      final base = source == null
+          ? before
+          : MediaCheckCache(
+              entries: {
+                for (final item in before.entries.entries)
+                  if (item.value.profileId != source.profileId ||
+                      item.value.profileOwner == source.owner)
+                    item.key: item.value,
+              },
+            );
+      final next = update(base);
       if (next == null) return false;
+
+      Future<bool> persist() async {
+        if (!isCurrent() || !await saveForObservation(next)) return false;
+        onSaved?.call();
+        return true;
+      }
 
       // Retry at the head of the queue only. The candidate is capped at 500
       // entries. Never reapply deltas or retry behind a newer write/clear.
@@ -152,7 +218,11 @@ class MediaCheckCacheStore {
           }
         }
         try {
-          if (await saveForObservation(next)) {
+          final saved = source == null
+              ? await persist()
+              : await source._guard<bool>(persist);
+          if (saved == null) return false;
+          if (saved) {
             _writes.beforeFailedWrite = null;
             return true;
           }
@@ -192,36 +262,58 @@ class _MediaWrites {
   }
 
   final _cleared = {
-    for (final mode in ['health', 'gpt', 'youtube']) mode: <String, int>{},
+    for (final mode in ['health', 'gpt', 'youtube'])
+      mode: <(String?, String), int>{},
   };
+  final _ownerFloor = <String, Map<String?, int>>{};
   final _floor = <String, int>{};
 
   void invalidateAll() {
     revision++;
+    _ownerFloor.clear();
     for (final mode in _cleared.keys) {
       _cleared[mode]!.clear();
       _floor[mode] = revision;
     }
   }
 
-  void markCleared(String mode, Set<String> keys) {
+  int? reserveClear(String mode) =>
+      _cleared.containsKey(mode) ? ++revision : null;
+
+  void markCleared(
+    String mode,
+    String? owner,
+    Set<String> keys,
+    int requested,
+  ) {
+    if (requested <= (_floor[mode] ?? 0)) return;
     final marks = _cleared[mode]!;
-    revision++;
     for (final key in keys) {
-      marks.remove(key);
-      marks[key] = revision;
+      final identity = (owner, key);
+      marks.remove(identity);
+      marks[identity] = requested;
       if (marks.length > maxCacheEntries) {
-        // An evicted marker cannot allow a late reply to resurrect its key.
-        _floor[mode] = marks.remove(marks.keys.first)!;
+        // A large subscription can overflow the key budget on its own.
+        // Compact by owner first, keeping other profiles' probes eligible.
+        final oldest = marks.keys.first;
+        final floors = _ownerFloor[mode] ??= {};
+        floors.remove(oldest.$1);
+        floors[oldest.$1] = marks.remove(oldest)!;
+        if (floors.length > maxCacheEntries) {
+          // Bound the number of retired lifetimes too. Never resurrect an
+          // evicted marker, even after hundreds of different source clears.
+          _floor[mode] = floors.remove(floors.keys.first)!;
+        }
       }
     }
   }
 
-  bool accepts(String mode, String key, int start) {
+  bool accepts(String mode, String? owner, String key, int start) {
     final marks = _cleared[mode];
     return marks != null &&
         start <= revision &&
         start >= (_floor[mode] ?? 0) &&
-        start >= (marks[key] ?? 0);
+        start >= (_ownerFloor[mode]?[owner] ?? 0) &&
+        start >= (marks[(owner, key)] ?? 0);
   }
 }

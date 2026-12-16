@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/media_check_data.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/providers/media_probe_batch.dart';
@@ -52,7 +53,12 @@ Future<MediaProbeBatch?> openManualMediaTarget({
             runtime;
   }
 
+  final source = runtime
+      ? await MediaProfileSource.runtime(profileId, record?.profileOwner)
+      : await MediaProfileSource.offline(profileId);
+  if (source == null || !current()) return null;
   return openReadyManualMediaBatch(
+    source: source,
     core: coreController,
     ensureReady: () =>
         container.read(coreActionProvider.notifier).ensureCoreReady(),
@@ -66,6 +72,7 @@ Future<MediaProbeBatch?> openManualMediaTarget({
 /// readiness calls. IPC alone is not evidence that offline parsing is ready.
 /// No profile application, listener start or network probe happens here.
 Future<MediaProbeBatch?> openReadyManualMediaBatch({
+  MediaProfileSource? source,
   required CoreController core,
   required Future<bool> Function() ensureReady,
   required bool Function() isCurrent,
@@ -86,6 +93,7 @@ Future<MediaProbeBatch?> openReadyManualMediaBatch({
     }
   }
   return MediaProbeBatch.open(
+    source: source,
     core: core,
     isCurrent: isCurrent,
     runtimeYaml: runtimeYaml,

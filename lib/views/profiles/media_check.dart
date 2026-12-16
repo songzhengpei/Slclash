@@ -9,6 +9,7 @@ import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -103,11 +104,14 @@ class ProfileMediaCheckView extends ConsumerStatefulWidget {
     required this.profiles,
     required this.initialProfile,
     this.configLoader = _defaultMediaCheckConfigLoader,
+    this.testCacheStore,
   });
 
   final List<Profile> profiles;
   final Profile initialProfile;
   final MediaCheckConfigLoader configLoader;
+  @visibleForTesting
+  final MediaCheckCacheStore? testCacheStore;
 
   @override
   ConsumerState<ProfileMediaCheckView> createState() =>
@@ -121,7 +125,17 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
   void Function()? _removeGroupsListener;
 
   late Profile _profile;
-  final _cacheStore = MediaCheckCacheStore();
+  late final _cacheStore = () {
+    MediaCheckCacheStore? fixture;
+    assert(() {
+      if (kDebugMode && widget.configLoader != _defaultMediaCheckConfigLoader) {
+        fixture = widget.testCacheStore;
+      }
+      return true;
+    }());
+    return fixture ?? MediaCheckCacheStore();
+  }();
+  MediaProfileSource? _source;
   MediaCheckCache _cache = const MediaCheckCache(entries: {});
   List<_MediaCheckTarget> _targets = const [];
   final Map<String, MediaCheckResult> _results = {};
@@ -187,10 +201,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       _currentRunTotal = 0;
     });
 
-    final cache = await _cacheStore.load();
-    if (!mounted || generation != _generation) return;
+    _source = null;
     final targets = <_MediaCheckTarget>[];
     final proxies = await _loadRuntimeLeafProxies(generation);
+    if (!mounted || generation != _generation) return;
+    final cache = await _cacheStore.load(source: _source);
     targets.addAll(
       proxies.map(
         (proxy) => _MediaCheckTarget(profile: _profile, proxy: proxy),
@@ -244,7 +259,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       } catch (_) {
         ordered = frozen;
       }
-      return await batch.verify() ? ordered : const [];
+      if (!await batch.verify() || !mounted || generation != _generation) {
+        return const [];
+      }
+      _source = batch.source;
+      return ordered;
     } finally {
       await batch.close();
     }
@@ -300,6 +319,10 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       if (batch == null) return;
       try {
         if (!current() || stop.isCompleted || !batch.current) return;
+        if (batch.source?.matches(_source) != true) {
+          await _loadTargets();
+          return;
+        }
         final targets = {
           for (final target in _targets)
             if (batch.names.contains(target.proxy.name))
@@ -323,6 +346,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         });
         final stats = MediaProbeStats();
         final outcome = await runMediaProbeBatch(
+          source: batch.source,
           profileId: profile.id,
           profileLabel: profile.realLabel,
           mode: runMode.cacheKey,
@@ -372,7 +396,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       }
     } finally {
       if (current()) {
-        final latest = await _cacheStore.load();
+        final latest = await _cacheStore.load(source: _source);
         if (current()) {
           setState(() {
             _displayCache(latest);
@@ -439,11 +463,12 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     final targetKeys = _targets.map((target) => target.key).toSet();
     final generation = _generation;
     final saved = await _cacheStore.clear(
+      source: _source,
       mode: _filter.cacheKey,
       keys: targetKeys,
     );
     if (!saved || !mounted || generation != _generation) return;
-    final latest = await _cacheStore.load();
+    final latest = await _cacheStore.load(source: _source);
     if (!mounted || generation != _generation) return;
     setState(() => _displayCache(latest));
   }

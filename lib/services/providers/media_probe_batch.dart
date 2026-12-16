@@ -11,8 +11,9 @@ import 'package:fl_clash/core/controller.dart';
 /// A core-issued capability for an exact set of proxy instances. The profile
 /// ID stays local for accounting. Only an offline open receives a file path.
 class MediaProbeBatch {
-  MediaProbeBatch._(this._core, this._id, this.names, this._owner);
+  MediaProbeBatch._(this._core, this._id, this.names, this._owner, this.source);
 
+  final MediaProfileSource? source;
   final CoreController _core;
   final String _id;
   final Set<String> names;
@@ -34,9 +35,14 @@ class MediaProbeBatch {
     required bool Function() isCurrent,
     String? runtimeYaml,
     int? offlineProfileId,
+    MediaProfileSource? source,
   }) async {
     if ((runtimeYaml == null) == (offlineProfileId == null) ||
         runtimeYaml?.isEmpty == true ||
+        (source != null &&
+            ((offlineProfileId != null &&
+                    source.profileId != offlineProfileId) ||
+                !await source.isCurrent())) ||
         !isCurrent()) {
       return null;
     }
@@ -60,8 +66,9 @@ class MediaProbeBatch {
           names.isNotEmpty &&
           names.length == list.length &&
           !names.contains('') &&
+          (source == null || await source.isCurrent()) &&
           isCurrent()) {
-        return MediaProbeBatch._(core, id, names, isCurrent);
+        return MediaProbeBatch._(core, id, names, isCurrent, source);
       }
     } catch (_) {
       // Unconfirmed transport, unavailable target, or incompatible core.
@@ -124,7 +131,10 @@ class MediaProbeBatch {
           )
           .timeout(_controlTimeout);
       final data = jsonDecode(raw) as Map<String, dynamic>;
-      if (data['batchId'] == _id && data['error'] == null && current) {
+      if (data['batchId'] == _id &&
+          data['error'] == null &&
+          (source == null || await source!.isCurrent()) &&
+          current) {
         return true;
       }
     } catch (_) {
@@ -217,6 +227,7 @@ class MediaProbeStats {
 /// stop keeps already confirmed samples while dropping in-flight callbacks.
 Future<MediaProbeOutcome> runMediaProbeBatch({
   required int profileId,
+  MediaProfileSource? source,
   required String profileLabel,
   required String mode,
   required Iterable<String> proxyNames,
@@ -234,14 +245,16 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   void Function(String, MediaCheckResult?)? onFinish,
 }) async {
   const changed = (success: false, skipReason: 'profileChanged');
-  if (!isCurrent()) return changed;
+  if (!isCurrent() || (source != null && source.profileId != profileId)) {
+    return changed;
+  }
   final eligible = proxyNames.toSet();
   if (eligible.isEmpty) return (success: false, skipReason: 'noProxies');
   if (observe) {
     try {
-      final cache = await cacheStore.readLatest().timeout(
-        const Duration(seconds: 15),
-      );
+      final cache = await cacheStore
+          .readLatest(source: source)
+          .timeout(const Duration(seconds: 15));
       eligible.removeWhere(
         (name) =>
             cache.entries['$profileId::$name']?.isObservationCoolingDown() ??
@@ -256,6 +269,7 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   final workers = await readWorkerCount(
     eligible.length,
   ).timeout(const Duration(seconds: 15));
+  if (source != null && !await source.isCurrent()) return changed;
   if (!isCurrent()) return changed;
   if (workers <= 0) return (success: false, skipReason: 'observationPaused');
 
@@ -334,6 +348,7 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   try {
     stats.saved = await cacheStore
         .commit(
+          source: source,
           revision: revision,
           mode: mode,
           results: samples,
