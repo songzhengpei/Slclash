@@ -71,6 +71,72 @@ class NetworkConnectionRecoveryTest {
         snapshot: PhysicalNetworkSnapshot?,
     ) = observe(snapshot, closeConnections = true, sessionActive = true)
 
+    private val mobileOnline = network(
+        id = 2, addresses = listOf("10.0.0.2"), validation = cellular.validation,
+        outboundNetworkId = 2,
+    ).copy(
+        generation = 59, transport = "cellular",
+        outboundAddresses = setOf("10.0.0.2", "2001:db8::2"),
+        outboundValidation = cellular.validation,
+    )
+    private val joiningWifi = network(outboundNetworkId = 2).copy(
+        generation = 62, reason = PhysicalNetworkUpdateReason.NETWORK_LINK_PROPERTIES_CHANGED,
+        outboundAddresses = mobileOnline.outboundAddresses, outboundValidation = cellular.validation,
+    )
+    private val wifiOnline = joiningWifi.copy(
+        generation = 64, reason = PhysicalNetworkUpdateReason.APP_FOREGROUND,
+        validation = NetworkValidationState(validated = true),
+        outboundNetworkId = joiningWifi.networkId,
+        outboundAddresses = joiningWifi.ipv4Addresses.toSet(),
+        outboundValidation = NetworkValidationState(validated = true),
+    )
+
+    @Test
+    fun wifiArrivalDefersCleanupUntilTheValidatedMobilePathActuallyChanges() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        assertNull(policy.observe(mobileOnline))
+        assertNull(policy.observe(joiningWifi))
+        assertNull(policy.observe(joiningWifi.copy(reason = PhysicalNetworkUpdateReason.CONFIG_CHANGE)))
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(wifiOnline))
+        assertNull(policy.observe(wifiOnline.copy(generation = 65)))
+        // Even an immediate switch back to mobile is a real handover.
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(mobileOnline))
+    }
+
+    @Test
+    fun joiningWifiCannotMaskAnIndependentLanChangeOrAnOutboundRecovery() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        assertNull(policy.observe(mobileOnline))
+        assertNull(policy.observe(joiningWifi))
+        val lan = joiningWifi.copy(networkId = 3)
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(lan))
+        assertEquals(NetworkConnectionRecoveryReason.ADDRESS_CHANGED,
+            policy.observe(lan.copy(ipv4Addresses = listOf("192.168.1.3"))))
+
+        policy.reset()
+        assertNull(policy.observe(mobileOnline))
+        assertNull(policy.observe(null))
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(joiningWifi))
+        assertNull(policy.observe(joiningWifi))
+
+        policy.reset()
+        assertNull(policy.observe(mobileOnline))
+        val renewed = joiningWifi.copy(outboundAddresses = setOf("2001:db8::3"))
+        assertEquals(NetworkConnectionRecoveryReason.ADDRESS_CHANGED, policy.observe(renewed))
+        assertNull(policy.observe(renewed))
+    }
+
+    @Test
+    fun deferredWifiHandoverIsConsumedWhileDisabledOrStopped() {
+        for ((enabled, active) in listOf(false to true, true to false)) {
+            val policy = NetworkConnectionRecoveryPolicy()
+            assertNull(policy.observe(mobileOnline))
+            assertNull(policy.observe(joiningWifi))
+            assertNull(policy.observe(wifiOnline, closeConnections = enabled, sessionActive = active))
+            assertNull(policy.observe(wifiOnline))
+        }
+    }
+
     @Test
     fun initialValidationAndRepeatedCapabilitiesDoNotDisconnectTraffic() {
         val tracker = NetworkValidationTracker()

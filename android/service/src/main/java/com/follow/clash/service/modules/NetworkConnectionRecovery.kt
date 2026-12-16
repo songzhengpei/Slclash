@@ -123,8 +123,18 @@ internal class NetworkConnectionRecoveryPolicy {
             connectivityGap = true
             return null
         }
+        // Wi-Fi can win LAN selection before Android moves Internet traffic
+        // off a validated cellular path. Consume the LAN observation now, but
+        // leave global cleanup to the actual outbound handover. A separate
+        // LAN changing beneath an existing outbound path still matters.
+        val joiningWifi = localChange == NetworkConnectionRecoveryReason.NETWORK_CHANGED &&
+            network?.transport == "wifi" && !network.validation.validated &&
+            !network.validation.captivePortal && !connectivityGap &&
+            nextOutbound != null && nextOutbound == outbound &&
+            nextOutbound.networkId == local?.networkId &&
+            nextOutbound.validation.validated && !nextOutbound.validation.captivePortal
         val reason = nextOutbound?.changeFrom(outbound ?: local.takeIf { nextLocal == null })
-            ?: localChange
+            ?: localChange.takeUnless { joiningWifi }
             ?: NetworkConnectionRecoveryReason.NETWORK_RESTORED.takeIf { connectivityGap }
         local = nextLocal
         outbound = nextOutbound
