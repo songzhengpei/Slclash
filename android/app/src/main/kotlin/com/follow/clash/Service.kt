@@ -4,6 +4,9 @@ import android.os.SystemClock
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.ServiceDelegate
 import com.follow.clash.common.formatString
+import com.follow.clash.plugins.CoreInvocation
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.follow.clash.common.intent
 import com.follow.clash.service.IAckInterface
 import com.follow.clash.service.ICallbackInterface
@@ -56,7 +59,8 @@ object Service {
         }
     }
 
-    var onServiceDisconnected: ((String) -> Unit)? = null
+    private val eventBinding = Mutex()
+    @Volatile var onServiceDisconnected: ((String) -> Unit)? = null
 
     private fun handleServiceDisconnected(message: String) {
         onServiceDisconnected?.let {
@@ -74,23 +78,14 @@ object Service {
         delegate.unbind()
     }
 
-    suspend fun invokeAction(data: String, cb: ((result: String?) -> Unit)?): Result<Unit> {
-        val res = mutableListOf<ByteArray>()
+    internal suspend fun invokeAction(data: String, call: CoreInvocation): Result<Unit> {
         return delegate.useService {
-            it.invokeAction(
-                data, object : ICallbackInterface.Stub() {
-                    override fun onResult(
-                        result: ByteArray?, isSuccess: Boolean, ack: IAckInterface?
-                    ) {
-                        res.add(result ?: byteArrayOf())
-                        ack?.onAck()
-                        if (isSuccess) {
-                            cb?.let { cb ->
-                                cb(completedCorePayload(res))
-                            }
-                        }
-                    }
-                })
+            if (call.done.isCompleted) return@useService
+            it.invokeAction(data, object : ICallbackInterface.Stub() {
+                override fun onResult(result: ByteArray?, isSuccess: Boolean, ack: IAckInterface?) {
+                    call.receive(result, isSuccess) { ack?.onAck() }
+                }
+            })
         }
     }
 
@@ -107,31 +102,22 @@ object Service {
         }
     }
 
+    // Serialise actual listener replacement across engine detach/rebind. An
+    // old queued unbind cannot clear a newer owner's event stream.
     suspend fun setEventListener(
-        cb: ((result: String?) -> Unit)?
-    ): Result<Unit> {
-        val results = HashMap<String, MutableList<ByteArray>>()
-        return delegate.useService {
-            it.setEventListener(
-                when (cb != null) {
-                    true -> object : IEventInterface.Stub() {
-                        override fun onEvent(
-                            id: String, data: ByteArray?, isSuccess: Boolean, ack: IAckInterface?
-                        ) {
-                            if (results[id] == null) {
-                                results[id] = mutableListOf()
-                            }
-                            results[id]?.add(data ?: byteArrayOf())
-                            ack?.onAck()
-                            if (isSuccess) {
-                                cb(results[id]?.formatString())
-                                results.remove(id)
-                            }
-                        }
-                    }
-
-                    false -> null
-                })
+        owner: ((String) -> Unit)?,
+        cb: ((result: String?) -> Unit)?,
+    ): Result<Unit> = eventBinding.withLock {
+        if (owner !== onServiceDisconnected) return@withLock Result.success(Unit)
+        delegate.useService { remote ->
+            if (owner !== onServiceDisconnected) return@useService
+            val chunks = EventChunks(GlobalState)
+            remote.setEventListener(if (cb == null) null else object : IEventInterface.Stub() {
+                override fun onEvent(id: String, data: ByteArray?, isSuccess: Boolean, ack: IAckInterface?) {
+                    if (owner !== onServiceDisconnected) return
+                    chunks.receive(id, data, isSuccess) { ack?.onAck() }?.let(cb)
+                }
+            })
         }
     }
 

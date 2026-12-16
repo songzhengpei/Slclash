@@ -46,7 +46,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.suspendCoroutine
@@ -2099,23 +2098,10 @@ class RemoteService : Service(), CoroutineScope {
             launch {
                 runCatching {
                     val chunks = payload?.chunkedForAidl().orEmpty()
-                    if (chunks.isEmpty()) {
-                        callback.onResult(null, true, null)
-                        return@runCatching
+                    val sent = sendAcknowledgedChunks(chunks) { chunk, last, ack ->
+                        callback.onResult(chunk, last, ack.asAidlAck())
                     }
-                    for ((index, chunk) in chunks.withIndex()) {
-                        suspendCancellableCoroutine { cont ->
-                            callback.onResult(
-                                chunk,
-                                index == chunks.lastIndex,
-                                object : IAckInterface.Stub() {
-                                    override fun onAck() {
-                                        cont.resume(Unit)
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    if (!sent) callback.onResult(null, true, null)
                 }
             }
         }
@@ -2176,21 +2162,11 @@ class RemoteService : Service(), CoroutineScope {
                     launch {
                         runCatching {
                             val id = UUID.randomUUID().toString()
-                            val chunks = it?.chunkedForAidl() ?: listOf()
-                            for ((index, chunk) in chunks.withIndex()) {
-                                suspendCancellableCoroutine { cont ->
-                                    eventListener.onEvent(
-                                        id,
-                                        chunk,
-                                        index == chunks.lastIndex,
-                                        object : IAckInterface.Stub() {
-                                            override fun onAck() {
-                                                cont.resume(Unit)
-                                            }
-                                        },
-                                    )
-                                }
+                            var index = 0
+                            val sent = sendAcknowledgedChunks(it?.chunkedForAidl().orEmpty()) { chunk, last, ack ->
+                                eventListener.onEvent("$id:${index++}", chunk, last, ack.asAidlAck())
                             }
+                            if (!sent) eventListener.onEvent(id, null, true, null)
                         }
                     }
                 }

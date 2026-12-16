@@ -113,9 +113,10 @@ class CoreLib extends CoreHandlerInterface {
       id: id,
       method: method.name,
       body: () async {
-        final result = await service
-            ?.invokeAction(Action(id: id, method: method, data: data))
-            .withTimeout(timeout: timeout, onTimeout: () => null);
+        final result = await service?.invokeAction(
+          Action(id: id, method: method, data: data),
+          timeout: timeout,
+        );
         if (result == null) {
           CoreIpcTrace.classify(id, 'transport_null_or_timeout');
           return null;

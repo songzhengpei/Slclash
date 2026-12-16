@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/state.dart';
@@ -24,6 +25,87 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  group('core invocation deadline', () {
+    const action = Action(
+      id: 'action',
+      method: ActionMethod.getMemory,
+      data: '',
+    );
+    const confirmed = {
+      'id': 'action',
+      'method': 'getMemory',
+      'code': 0,
+      'data': '',
+    };
+    late FutureOr<String?> Function(Map request) respond;
+
+    setUp(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'invokeAction');
+            final request = call.arguments as String;
+            expect(request, startsWith('{"timeout-ms":'));
+            return respond(jsonDecode(request));
+          });
+    });
+
+    test(
+      'keeps the existing action payload and transmits its method budget',
+      () async {
+        respond = (request) {
+          expect(request, {'timeout-ms': 6000, ...action.toJson()});
+          return jsonEncode(confirmed);
+        };
+        expect((await service.invokeAction(action))?.data, '');
+        respond = (request) {
+          expect(request['timeout-ms'], 180000);
+          return jsonEncode({...confirmed, 'code': -1, 'data': 'rejected'});
+        };
+        final result = await service.invokeAction(
+          action,
+          timeout: const Duration(minutes: 8),
+        );
+        expect(result?.code, ResultType.error);
+        expect(result?.data, 'rejected');
+      },
+    );
+
+    test('transport and non-correlated receipts stay unconfirmed', () async {
+      for (final data in [
+        '',
+        'truncated{',
+        jsonEncode({...confirmed, 'id': 'old'}),
+        jsonEncode({...confirmed, 'method': 'crash'}),
+        jsonEncode({...confirmed, 'code': -1, 'data': null}),
+        jsonEncode({...confirmed, 'code': null}),
+      ]) {
+        respond = (_) => data;
+        expect(await service.invokeAction(action), isNull);
+      }
+      respond = (_) => throw PlatformException(code: 'binder');
+      expect(await service.invokeAction(action), isNull);
+    });
+
+    testWidgets('timeout has one terminal even if the receipt arrives late', (
+      tester,
+    ) async {
+      final late = Completer<String>();
+      respond = (request) {
+        expect(request['timeout-ms'], 75);
+        return late.future;
+      };
+      final replies = <ActionResult?>[];
+      final future = service
+          .invokeAction(action, timeout: const Duration(milliseconds: 75))
+          .then(replies.add);
+      await tester.pump(const Duration(milliseconds: 76));
+      await future;
+      late.complete(jsonEncode(confirmed));
+      await tester.pump();
+      expect(replies, [null]);
+    });
   });
 
   test('init transport null remains unconfirmed', () async {
@@ -61,49 +143,52 @@ void main() {
     configRevision: 'config-a',
   );
 
-  test('restore requires a correlated receipt and fresh native revision', () async {
-    var stage = 'restorePrepared';
-    var revision = 'B';
-    var latest = 'B';
-    late int reads;
-    late int writes;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'freshSettingsFence') {
+  test(
+    'restore requires a correlated receipt and fresh native revision',
+    () async {
+      var stage = 'restorePrepared';
+      var revision = 'B';
+      var latest = 'B';
+      late int reads;
+      late int writes;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'freshSettingsFence') {
+              return jsonEncode({
+                'fence': {
+                  ...fence.toJson(),
+                  if (reads++ != 0) 'configRevision': latest,
+                },
+              });
+            }
+            writes++;
+            final request = jsonDecode(call.arguments as String);
+            expect(request['operation'], 'prepareRestore');
+            expect(request['data'], fence.configRevision);
             return jsonEncode({
-              'fence': {
-                ...fence.toJson(),
-                if (reads++ != 0) 'configRevision': latest,
-              },
+              'fence': {...fence.toJson(), 'configRevision': revision},
+              'message': '',
+              'stage': stage,
+              'operationId': request['data'],
             });
-          }
-          writes++;
-          final request = jsonDecode(call.arguments as String);
-          expect(request['operation'], 'prepareRestore');
-          expect(request['data'], fence.configRevision);
-          return jsonEncode({
-            'fence': {...fence.toJson(), 'configRevision': revision},
-            'message': '',
-            'stage': stage,
-            'operationId': request['data'],
           });
-        });
-    Future<void> prepare() async {
-      reads = 0;
-      writes = 0;
-      await service.prepareRestore();
-      expect(writes, 1);
-    }
+      Future<void> prepare() async {
+        reads = 0;
+        writes = 0;
+        await service.prepareRestore();
+        expect(writes, 1);
+      }
 
-    await prepare();
-    latest = 'C';
-    await expectLater(prepare(), throwsStateError);
-    latest = revision = fence.configRevision;
-    await expectLater(prepare(), throwsStateError);
-    latest = revision = 'B';
-    stage = 'unconfirmed';
-    await expectLater(prepare(), throwsStateError);
-  });
+      await prepare();
+      latest = 'C';
+      await expectLater(prepare(), throwsStateError);
+      latest = revision = fence.configRevision;
+      await expectLater(prepare(), throwsStateError);
+      latest = revision = 'B';
+      stage = 'unconfirmed';
+      await expectLater(prepare(), throwsStateError);
+    },
+  );
 
   group('confirmed proxy selection', () {
     late SettingsFence active;
@@ -201,16 +286,19 @@ void main() {
     });
 
     for (final choice in ['B', '']) {
-      test('lost write receipt reconciles without replaying "$choice"', () async {
-        final op = attempt(choice);
-        respond = (operation, data) {
-          expect(data, jsonDecode(op.data));
-          return operation == 'selection' ? null : selected(data);
-        };
-        expect((await apply(op)).state, SelectionState.selected);
-        expect(calls, ['selection', 'selectionStatus']);
-        expect(saved, [choice]);
-      });
+      test(
+        'lost write receipt reconciles without replaying "$choice"',
+        () async {
+          final op = attempt(choice);
+          respond = (operation, data) {
+            expect(data, jsonDecode(op.data));
+            return operation == 'selection' ? null : selected(data);
+          };
+          expect((await apply(op)).state, SelectionState.selected);
+          expect(calls, ['selection', 'selectionStatus']);
+          expect(saved, [choice]);
+        },
+      );
     }
 
     test('only an explicit rejection permits rollback', () async {
@@ -229,23 +317,26 @@ void main() {
       expect(saved, isEmpty);
     });
 
-    test('expired same-name group cannot mutate a newer configuration', () async {
-      active = const SettingsFence(
-        sessionId: 7,
-        state: 'RUNNING',
-        epoch: 'session:1',
-        configRevision: 'config-b',
-      );
-      expect((await apply(attempt('B'))).state, SelectionState.expired);
-      expect(calls, isEmpty);
-      active = fence;
-      respond = (_, data) {
-        current = false;
-        return selected(data);
-      };
-      expect((await apply(attempt('B'))).state, SelectionState.expired);
-      expect(saved, isEmpty);
-    });
+    test(
+      'expired same-name group cannot mutate a newer configuration',
+      () async {
+        active = const SettingsFence(
+          sessionId: 7,
+          state: 'RUNNING',
+          epoch: 'session:1',
+          configRevision: 'config-b',
+        );
+        expect((await apply(attempt('B'))).state, SelectionState.expired);
+        expect(calls, isEmpty);
+        active = fence;
+        respond = (_, data) {
+          current = false;
+          return selected(data);
+        };
+        expect((await apply(attempt('B'))).state, SelectionState.expired);
+        expect(saved, isEmpty);
+      },
+    );
 
     test('a matching receipt delivered after stop cannot publish', () async {
       respond = (_, data) {
@@ -303,8 +394,13 @@ void main() {
         };
         final outcome = await apply(attempt('B'));
         expect(outcome.state, SelectionState.unconfirmed);
-        expect(preview.finish('G', current: current, latest: latest), !newerTap);
-        expect(container.read(selectedMapProvider), {'G': newerTap ? 'C' : 'A'});
+        expect(
+          preview.finish('G', current: current, latest: latest),
+          !newerTap,
+        );
+        expect(container.read(selectedMapProvider), {
+          'G': newerTap ? 'C' : 'A',
+        });
         expect(saved, ['A']);
         expect(calls, ['selection', 'selectionStatus', 'selectionSnapshot']);
       });
@@ -321,56 +417,65 @@ void main() {
     });
 
     for (final degraded in [false, true]) {
-      test('rejection repairs a lost B baseline (degraded=$degraded)', () async {
-        final b = attempt('B');
-        final c = attempt('C');
-        var snapshots = 0;
-        respond = (operation, data) {
-          if (operation == 'selectionSnapshot') {
-            if (++snapshots == 1) return null;
-            return selected(
-              data,
-              selection: jsonEncode({'G': 'B', 'other': 'ignored'}),
-              degraded: degraded,
-            );
-          }
-          return data['choice'] == 'C' ? reject(data) : null;
-        };
-        expect((await apply(b)).state, SelectionState.unconfirmed);
-        expect(saved, isEmpty);
-        expect((await apply(c)).state, SelectionState.rejected);
-        expect(saved, degraded ? isEmpty : equals(['B']));
-        expect(container.read(runtimeSelectionsProvider), degraded ? {'G': 'B'} : null);
-        expect(calls, [
-          'selection',
-          'selectionStatus',
-          'selectionSnapshot',
-          'selection',
-          'selectionSnapshot',
-        ]);
-      });
+      test(
+        'rejection repairs a lost B baseline (degraded=$degraded)',
+        () async {
+          final b = attempt('B');
+          final c = attempt('C');
+          var snapshots = 0;
+          respond = (operation, data) {
+            if (operation == 'selectionSnapshot') {
+              if (++snapshots == 1) return null;
+              return selected(
+                data,
+                selection: jsonEncode({'G': 'B', 'other': 'ignored'}),
+                degraded: degraded,
+              );
+            }
+            return data['choice'] == 'C' ? reject(data) : null;
+          };
+          expect((await apply(b)).state, SelectionState.unconfirmed);
+          expect(saved, isEmpty);
+          expect((await apply(c)).state, SelectionState.rejected);
+          expect(saved, degraded ? isEmpty : equals(['B']));
+          expect(
+            container.read(runtimeSelectionsProvider),
+            degraded ? {'G': 'B'} : null,
+          );
+          expect(calls, [
+            'selection',
+            'selectionStatus',
+            'selectionSnapshot',
+            'selection',
+            'selectionSnapshot',
+          ]);
+        },
+      );
     }
 
-    test('SQLite failure retains B under a newer tap and retries on rejection', () async {
-      databaseFails = true;
-      expect((await apply(attempt('B'))).state, SelectionState.selected);
-      expect(container.read(selectedMapProvider), {'G': 'B'});
-      expect(container.read(currentProfileProvider)?.selectedMap, {'G': 'A'});
-      final preview = container.read(selectionPreviewProvider.notifier);
-      preview.show('G', 'C');
-      respond = (operation, data) => operation == 'selectionSnapshot'
-          ? selected(data, selection: jsonEncode({'G': 'B'}))
-          : reject(data);
-      expect((await apply(attempt('C'))).state, SelectionState.rejected);
-      expect(container.read(selectedMapProvider), {'G': 'C'});
-      preview.clear('G');
-      expect(container.read(selectedMapProvider), {'G': 'B'});
-      expect(saved, isEmpty);
-      databaseFails = false;
-      expect((await apply(attempt('D'))).state, SelectionState.rejected);
-      expect(saved, ['B']);
-      expect(container.read(unmirroredSelectionsProvider), isEmpty);
-    });
+    test(
+      'SQLite failure retains B under a newer tap and retries on rejection',
+      () async {
+        databaseFails = true;
+        expect((await apply(attempt('B'))).state, SelectionState.selected);
+        expect(container.read(selectedMapProvider), {'G': 'B'});
+        expect(container.read(currentProfileProvider)?.selectedMap, {'G': 'A'});
+        final preview = container.read(selectionPreviewProvider.notifier);
+        preview.show('G', 'C');
+        respond = (operation, data) => operation == 'selectionSnapshot'
+            ? selected(data, selection: jsonEncode({'G': 'B'}))
+            : reject(data);
+        expect((await apply(attempt('C'))).state, SelectionState.rejected);
+        expect(container.read(selectedMapProvider), {'G': 'C'});
+        preview.clear('G');
+        expect(container.read(selectedMapProvider), {'G': 'B'});
+        expect(saved, isEmpty);
+        databaseFails = false;
+        expect((await apply(attempt('D'))).state, SelectionState.rejected);
+        expect(saved, ['B']);
+        expect(container.read(unmirroredSelectionsProvider), isEmpty);
+      },
+    );
 
     test('late rejection snapshot cannot mirror across a stop', () async {
       respond = (operation, data) {
@@ -394,64 +499,71 @@ void main() {
       profileId: 41,
       owner: 'owner',
       expected: fence,
-      runtimeConfirmed: container.read(runtimeSelectionsProvider.notifier).replace,
+      runtimeConfirmed: container
+          .read(runtimeSelectionsProvider.notifier)
+          .replace,
     );
 
     for (final lost in [false, true]) {
-      test('degraded activation keeps recovery A intact (lost=$lost)', () async {
-        respond = (operation, data) => lost && operation == 'selection'
-            ? null
-            : selected(data, degraded: true);
-        expect((await apply(attempt('B'))).state, SelectionState.selected);
-        expect(saved, isEmpty);
-        expect(container.read(selectedMapProvider), {'G': 'B'});
-        final preview = container.read(selectionPreviewProvider.notifier);
-        preview.show('G', 'C');
-        expect(container.read(selectedMapProvider), {'G': 'C'});
-        respond = (_, data) => reject(data);
-        expect((await apply(attempt('C'))).state, SelectionState.rejected);
-        preview.clear('G');
-        expect(container.read(selectedMapProvider), {'G': 'B'});
-        expect(container.read(currentProfileProvider)?.selectedMap, {'G': 'A'});
-        container.read(runtimeSelectionsProvider.notifier).replace(null);
-        expect(container.read(selectedMapProvider), {'G': 'A'});
-        expect(saved, isEmpty);
-      });
+      test(
+        'degraded activation keeps recovery A intact (lost=$lost)',
+        () async {
+          respond = (operation, data) => lost && operation == 'selection'
+              ? null
+              : selected(data, degraded: true);
+          expect((await apply(attempt('B'))).state, SelectionState.selected);
+          expect(saved, isEmpty);
+          expect(container.read(selectedMapProvider), {'G': 'B'});
+          final preview = container.read(selectionPreviewProvider.notifier);
+          preview.show('G', 'C');
+          expect(container.read(selectedMapProvider), {'G': 'C'});
+          respond = (_, data) => reject(data);
+          expect((await apply(attempt('C'))).state, SelectionState.rejected);
+          preview.clear('G');
+          expect(container.read(selectedMapProvider), {'G': 'B'});
+          expect(container.read(currentProfileProvider)?.selectedMap, {
+            'G': 'A',
+          });
+          container.read(runtimeSelectionsProvider.notifier).replace(null);
+          expect(container.read(selectedMapProvider), {'G': 'A'});
+          expect(saved, isEmpty);
+        },
+      );
     }
 
     test('degraded snapshot only replaces the runtime projection', () async {
       const choices = {'G': 'B', 'pin': ''};
-      respond = (_, data) => selected(
-        data,
-        degraded: true,
-        selection: jsonEncode(choices),
-      );
+      respond = (_, data) =>
+          selected(data, degraded: true, selection: jsonEncode(choices));
       expect(await read(), isEmpty);
       expect(container.read(selectedMapProvider), choices);
       expect(container.read(currentProfileProvider)?.selectedMap, {'G': 'A'});
       expect(calls, ['selectionSnapshot']);
     });
 
-    test('snapshot accepts only native choices from this exact fence', () async {
-      final floor = attempt('A').seq + 10000000;
-      respond = (_, data) => jsonEncode({
-        'fence': active,
-        'stage': 'selected',
-        'message': '',
-        'sequenceFloor': floor,
-        'selection': jsonEncode({'G': 'B', 'pin': ''}),
-      });
-      expect(await read(), {'G': 'B', 'pin': ''});
-      expect(attempt('C').seq, greaterThan(floor));
-      active = const SettingsFence(
-        sessionId: 8,
-        state: 'RUNNING',
-        epoch: 'session:2',
-        configRevision: 'config-a',
-      );
-      expect(await read(), isNull);
-      expect(calls, ['selectionSnapshot', 'selectionSnapshot']);
-    });
+    test(
+      'snapshot accepts only native choices from this exact fence',
+      () async {
+        final floor = attempt('A').seq + 10000000;
+        respond = (_, data) => jsonEncode({
+          'fence': active,
+          'stage': 'selected',
+          'message': '',
+          'sequenceFloor': floor,
+          'selection': jsonEncode({'G': 'B', 'pin': ''}),
+        });
+        expect(await read(), {'G': 'B', 'pin': ''});
+        expect(attempt('C').seq, greaterThan(floor));
+        active = const SettingsFence(
+          sessionId: 8,
+          state: 'RUNNING',
+          epoch: 'session:2',
+          configRevision: 'config-a',
+        );
+        expect(await read(), isNull);
+        expect(calls, ['selectionSnapshot', 'selectionSnapshot']);
+      },
+    );
   });
 
   test('settings reads never use the cached startup snapshot', () async {
@@ -468,86 +580,96 @@ void main() {
     expect(result.fence, isNull);
   });
 
-  test('settings forward the original fence and require a complete reply', () async {
-    MethodCall? captured;
-    var reply = jsonEncode({'fence': fence, 'message': ''});
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          captured = call;
-          return reply;
-        });
-    expect(await service.freshSettingsFence(), fence);
-    expect(captured?.method, 'freshSettingsFence');
-    final write = await service.conditionalSettingsWrite(
-      fence,
-      'setupConfig',
-      '{}',
-      stagedName: 'candidate',
-      expectedSha256: 'new',
-      currentSha256: 'old',
-    );
-    expect(write.fence, fence);
-    expect(captured?.method, 'conditionalSettingsWrite');
-    expect(jsonDecode(captured!.arguments as String), {
-      'expected': fence.toJson(),
-      'operation': 'setupConfig',
-      'data': '{}',
-      'stagedName': 'candidate',
-      'expectedSha256': 'new',
-      'currentSha256': 'old',
-    });
-    reply = '{"message":""}';
-    final incomplete = await service.conditionalSettingsWrite(fence, 'sync', '{}');
-    expect(incomplete.message, isNotEmpty);
-    expect(incomplete.fence, isNull);
-  });
-
-  test('profile receipts carry the owner and distinguish degraded success', () async {
-    const stopped = SettingsFence(
-      sessionId: 0,
-      state: 'STOPPED',
-      epoch: 'remote:2:3',
-      configRevision: 'candidate-b',
-    );
-    MethodCall? captured;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          captured = call;
-          if (call.method == 'freshSettingsFence') {
-            return jsonEncode({
-              'fence': stopped,
-              'listenerFailureRevision': stopped.configRevision,
-            });
-          }
-          return jsonEncode({
-            'fence': fence,
-            'message': '',
-            'stage': 'applied',
-            'rollback': 'none',
-            'degraded': true,
+  test(
+    'settings forward the original fence and require a complete reply',
+    () async {
+      MethodCall? captured;
+      var reply = jsonEncode({'fence': fence, 'message': ''});
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            captured = call;
+            return reply;
           });
-        });
-    final retry = await service.freshSettingsFence();
-    expect(retry?.listenerFailureRevision, stopped.configRevision);
-    expect(retry?.toJson(), stopped.toJson());
-    final receipt = await service.conditionalSettingsWrite(
-      retry!,
-      'profileFallback',
-      '{}',
-      profileId: 12,
-      profileOwner: 'owner-a',
-    );
-    expect(jsonDecode(captured!.arguments as String), {
-      'expected': stopped.toJson(),
-      'operation': 'profileFallback',
-      'data': '{}',
-      'profileId': 12,
-      'profileOwner': 'owner-a',
-    });
-    expect(receipt.stage, 'applied');
-    expect(receipt.rollback, 'none');
-    expect(receipt.degraded, isTrue);
-  });
+      expect(await service.freshSettingsFence(), fence);
+      expect(captured?.method, 'freshSettingsFence');
+      final write = await service.conditionalSettingsWrite(
+        fence,
+        'setupConfig',
+        '{}',
+        stagedName: 'candidate',
+        expectedSha256: 'new',
+        currentSha256: 'old',
+      );
+      expect(write.fence, fence);
+      expect(captured?.method, 'conditionalSettingsWrite');
+      expect(jsonDecode(captured!.arguments as String), {
+        'expected': fence.toJson(),
+        'operation': 'setupConfig',
+        'data': '{}',
+        'stagedName': 'candidate',
+        'expectedSha256': 'new',
+        'currentSha256': 'old',
+      });
+      reply = '{"message":""}';
+      final incomplete = await service.conditionalSettingsWrite(
+        fence,
+        'sync',
+        '{}',
+      );
+      expect(incomplete.message, isNotEmpty);
+      expect(incomplete.fence, isNull);
+    },
+  );
+
+  test(
+    'profile receipts carry the owner and distinguish degraded success',
+    () async {
+      const stopped = SettingsFence(
+        sessionId: 0,
+        state: 'STOPPED',
+        epoch: 'remote:2:3',
+        configRevision: 'candidate-b',
+      );
+      MethodCall? captured;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            captured = call;
+            if (call.method == 'freshSettingsFence') {
+              return jsonEncode({
+                'fence': stopped,
+                'listenerFailureRevision': stopped.configRevision,
+              });
+            }
+            return jsonEncode({
+              'fence': fence,
+              'message': '',
+              'stage': 'applied',
+              'rollback': 'none',
+              'degraded': true,
+            });
+          });
+      final retry = await service.freshSettingsFence();
+      expect(retry?.listenerFailureRevision, stopped.configRevision);
+      expect(retry?.toJson(), stopped.toJson());
+      final receipt = await service.conditionalSettingsWrite(
+        retry!,
+        'profileFallback',
+        '{}',
+        profileId: 12,
+        profileOwner: 'owner-a',
+      );
+      expect(jsonDecode(captured!.arguments as String), {
+        'expected': stopped.toJson(),
+        'operation': 'profileFallback',
+        'data': '{}',
+        'profileId': 12,
+        'profileOwner': 'owner-a',
+      });
+      expect(receipt.stage, 'applied');
+      expect(receipt.rollback, 'none');
+      expect(receipt.degraded, isTrue);
+    },
+  );
 
   test('shutdown transport null fails closed', () async {
     expect(await service.shutdown(), isFalse);

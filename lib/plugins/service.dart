@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -24,7 +25,10 @@ class SettingsFence {
   // Advisory detail on a fresh read. Native checks the full fence again.
   final String? listenerFailureRevision;
 
-  static SettingsFence? _decode(dynamic raw, {String? listenerFailureRevision}) {
+  static SettingsFence? _decode(
+    dynamic raw, {
+    String? listenerFailureRevision,
+  }) {
     if (raw case {
       'sessionId': final int id,
       'state': final String state,
@@ -125,16 +129,56 @@ class Service {
     });
   }
 
-  Future<ActionResult?> invokeAction(Action action) async {
-    final data = await methodChannel.invokeMethod<String>(
-      'invokeAction',
-      json.encode(action),
-    );
-    if (data == null) {
+  Future<ActionResult?> invokeAction(Action action, {Duration? timeout}) {
+    final budget =
+        timeout ??
+        switch (action.method) {
+          ActionMethod.getTraffic ||
+          ActionMethod.getTotalTraffic ||
+          ActionMethod.getTrafficSnapshot ||
+          ActionMethod.getMemory ||
+          ActionMethod.asyncTestDelay => const Duration(seconds: 6),
+          ActionMethod.mediaCheck => const Duration(seconds: 15),
+          ActionMethod.materializeProfileSnapshot => const Duration(
+            seconds: 30,
+          ),
+          _ => const Duration(minutes: 3),
+        };
+    if (budget <= Duration.zero) return Future.value();
+    final ms = budget.inMilliseconds.clamp(1, 180000).toInt();
+    return _dispatchAction(
+      action,
+      ms,
+    ).timeout(Duration(milliseconds: ms), onTimeout: () => null);
+  }
+
+  Future<ActionResult?> _dispatchAction(Action action, int ms) async {
+    // Keep a single JSON string for older plugins and the core. Android reads
+    // only this prefix, without parsing a potentially large nested request.
+    final request = json.encode({'timeout-ms': ms, ...action.toJson()});
+    try {
+      final data = await methodChannel.invokeMethod<String>(
+        'invokeAction',
+        request,
+      );
+      if (data == null || data.isEmpty) return null;
+      final raw = await data.commonToJSON<Map<String, dynamic>>();
+      if (raw['id'] != action.id ||
+          raw['method'] != action.method.name ||
+          (raw['code'] != 0 && raw['code'] != -1) ||
+          (raw['code'] == -1 && raw['data'] == null)) {
+        return null;
+      }
+      return ActionResult.fromJson(raw);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
       return null;
     }
-    final dataJson = await data.commonToJSON<dynamic>();
-    return ActionResult.fromJson(dataJson);
   }
 
   Future<bool> start() async {
@@ -207,17 +251,20 @@ class Service {
     );
     try {
       final payload = await methodChannel
-          .invokeMethod<String>('conditionalSettingsWrite', jsonEncode({
-            'expected': expected,
-            'operation': operation,
-            'data': data,
-            'stagedName': ?stagedName,
-            'expectedSha256': ?expectedSha256,
-            'currentSha256': ?currentSha256,
-            'profileId': ?profileId,
-            'profileOwner': ?profileOwner,
-            'setupData': ?setupData,
-          }))
+          .invokeMethod<String>(
+            'conditionalSettingsWrite',
+            jsonEncode({
+              'expected': expected,
+              'operation': operation,
+              'data': data,
+              'stagedName': ?stagedName,
+              'expectedSha256': ?expectedSha256,
+              'currentSha256': ?currentSha256,
+              'profileId': ?profileId,
+              'profileOwner': ?profileOwner,
+              'setupData': ?setupData,
+            }),
+          )
           .timeout(const Duration(seconds: 185));
       if (payload == null) return unknown;
       final reply = jsonDecode(payload);
