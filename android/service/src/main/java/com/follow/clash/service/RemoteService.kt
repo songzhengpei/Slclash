@@ -16,6 +16,7 @@ import com.follow.clash.core.Core
 import com.follow.clash.service.State.delegate
 import com.follow.clash.service.State.intent
 import com.follow.clash.service.State.runLock
+import com.follow.clash.service.State.lifecycle
 import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
@@ -37,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -104,6 +106,7 @@ class RemoteService : Service(), CoroutineScope {
     private val sessionCounter = AtomicLong(System.currentTimeMillis())
     private var delegateGeneration = 0L
     private val finishVpnRevocation: (SessionSnapshot) -> Unit = { stopped ->
+        disableRecovery()
         clearDelegate()
         applySession(stopped)
     }
@@ -205,6 +208,7 @@ class RemoteService : Service(), CoroutineScope {
     }
 
     private suspend fun reconcileSmartPauseStateLocked(reason: String): Boolean? {
+        if (VpnRecoveryStore.access.current.blocked) return null
         // Read physical truth only after acquiring runLock. A snapshot captured
         // while waiting for this lifecycle gate is historical, not authority.
         val network = latestPhysicalNetwork
@@ -431,7 +435,10 @@ class RemoteService : Service(), CoroutineScope {
 
     private suspend fun transitionSmartPauseLocked(
         current: SessionSnapshot, pause: Boolean, source: String,
+        authorize: Boolean = false,
     ): Boolean {
+        val owner = VpnRecoveryStore.access.current
+        if (!lifecycle.allows(owner)) return false
         Phase4Mark.emit(
             "smart_pause_transition_requested",
             mapOf("session_state" to current.state, "action" to if (pause) "pause" else "resume", "source" to source),
@@ -456,6 +463,7 @@ class RemoteService : Service(), CoroutineScope {
             return false
         }
         val serviceResult = active.useService { service ->
+            if (!lifecycle.allows(owner)) return@useService false
             if (pause) {
                 service.smartStop() && !service.isOperational()
             } else {
@@ -484,6 +492,7 @@ class RemoteService : Service(), CoroutineScope {
                 ),
             )
         }
+        if (!lifecycle.allows(owner)) return false
         var success = serviceResult.getOrNull() == true
         if (success) {
             val next = if (pause) {
@@ -491,21 +500,25 @@ class RemoteService : Service(), CoroutineScope {
             } else {
                 SessionTransitions.running(current)
             }
-            if (State.options?.enable == true && !persistCheckpoint(next, next.state)) {
+            if (State.options?.enable == true && !persistCheckpoint(next, next.state, authorize = authorize)) {
+                // A queued Stop owns cleanup. Never restore its TUN as compensation.
+                if (!lifecycle.allows(owner)) return false
                 GlobalState.log("Smart-pause transition rolled back because recovery checkpoint commit failed")
                 val rolledBack = active.useService { service ->
+                    if (!lifecycle.allows(owner)) return@useService false
                     if (pause) {
                         service.smartResume() && service.isOperational()
                     } else {
                         service.smartStop() && !service.isOperational()
                     }
                 }.getOrNull() == true
-                if (!rolledBack) {
+                if (!rolledBack && lifecycle.allows(owner)) {
                     clearRecoveryCheckpoint("smart_pause_checkpoint_rollback_failed")
                     stopActiveSessionLocked()
                 }
                 success = false
             } else {
+                if (!lifecycle.allows(owner)) return false
                 applySession(next)
             }
         }
@@ -519,6 +532,7 @@ class RemoteService : Service(), CoroutineScope {
     private suspend fun resumePausedSessionLocked(
         current: SessionSnapshot,
         source: PausedResumeSource,
+        authorize: Boolean = false,
     ): Boolean {
         Phase4Mark.emit(
             "smart_pause_resume",
@@ -534,6 +548,7 @@ class RemoteService : Service(), CoroutineScope {
             current = current,
             pause = false,
             source = source.name.lowercase(),
+            authorize = authorize,
         )
         if (!success) {
             Phase4Mark.emit(
@@ -596,6 +611,7 @@ class RemoteService : Service(), CoroutineScope {
         state: String,
         options: VpnOptions? = State.options,
         setup: QuickSetupPayload? = activeSetupPayload,
+        authorize: Boolean = false,
     ): Boolean {
         options ?: return false
         val resolvedSetup = setup ?: loadPersistedQuickSetupPayload(this) ?: return false
@@ -604,7 +620,9 @@ class RemoteService : Service(), CoroutineScope {
             recoveryStore.clear()
             return true
         }
-        val saved = recoveryStore.save(checkpointFor(snapshot, state, options, resolvedSetup))
+        val owner = VpnRecoveryStore.access.current
+        if (!lifecycle.allows(owner)) return false
+        val saved = recoveryStore.save(checkpointFor(snapshot, state, options, resolvedSetup), authorize)
         Phase4Mark.emit(
             "vpn_recovery_checkpoint",
             mapOf(
@@ -614,7 +632,7 @@ class RemoteService : Service(), CoroutineScope {
                 "session_id" to snapshot.sessionId,
             ),
         )
-        if (!saved) return false
+        if (!saved || !lifecycle.allows(owner)) return false
 
         forceNonSticky = false
         startRecoveryWatchdog()
@@ -640,26 +658,34 @@ class RemoteService : Service(), CoroutineScope {
     private fun startRecoveryWatchdog() {
         VpnRecoveryWatchdog.noteHealthy()
         VpnRecoveryWatchdog.arm(this)
-        if (recoveryWatchdogJob?.isActive == true) return
+        // Each committed checkpoint re-arms the alarm under runLock. Discard
+        // any heartbeat that read an older checkpoint or timed out during this save.
+        recoveryWatchdogJob?.cancel()
         recoveryWatchdogJob = launch {
             while (true) {
                 delay(VpnRecoveryWatchdog.HEARTBEAT_INTERVAL_MILLIS)
-                if (
-                    TaskRemovalStopStore.isRequested(this@RemoteService) ||
-                    recoveryStore.readValid() == null
-                ) {
-                    VpnRecoveryWatchdog.cancel(this@RemoteService)
-                    break
+                val action = if (TaskRemovalStopStore.isRequested(this@RemoteService)) {
+                    WatchdogAction.CANCEL
+                } else recoveryStore.watchdogAction()
+                if (action == WatchdogAction.RETRY) continue
+                // A cancelled heartbeat may return from disk after a restart.
+                runLock.withLock {
+                    if (!isActive) return@launch
+                    if (action == WatchdogAction.CANCEL) {
+                        VpnRecoveryWatchdog.cancel(this@RemoteService)
+                        return@launch
+                    }
+                    VpnRecoveryWatchdog.arm(this@RemoteService)
                 }
-                VpnRecoveryWatchdog.arm(this@RemoteService)
             }
         }
     }
 
-    private fun stopRecoveryWatchdog() {
+    private fun cancelRecoveryJobs() {
+        forceNonSticky = true
+        invalidateQueuedRecovery()
         recoveryWatchdogJob?.cancel()
         recoveryWatchdogJob = null
-        VpnRecoveryWatchdog.cancel(this)
     }
 
     private fun invalidateQueuedRecovery() {
@@ -710,10 +736,13 @@ class RemoteService : Service(), CoroutineScope {
         return if (saved) RecoveryFailurePersist.SAVED else RecoveryFailurePersist.EXHAUSTED
     }
 
-    private fun clearRecoveryCheckpoint(reason: String, preventSticky: Boolean = true): Boolean {
-        if (preventSticky) forceNonSticky = true
-        invalidateQueuedRecovery()
-        stopRecoveryWatchdog()
+    private fun disableRecovery() {
+        cancelRecoveryJobs()
+        VpnRecoveryWatchdog.cancel(this)
+    }
+
+    private fun clearRecoveryCheckpoint(reason: String): Boolean {
+        disableRecovery()
         val cleared = recoveryStore.clear()
         Phase4Mark.emit(
             "vpn_recovery_checkpoint",
@@ -879,11 +908,18 @@ class RemoteService : Service(), CoroutineScope {
         }
     }
 
-    private fun clearDelegate() {
-        delegate?.unbind()
-        delegate = null
-        intent = null
-        delegateGeneration += 1L
+    private fun clearDelegate(owner: RecoveryAccess.Generation? = null): Boolean {
+        // An accepted revoke needs the original delegate to verify and
+        // finish the session. Hand it off under the same monitor.
+        var previous: ServiceDelegate<IBaseService>? = null
+        val detached = lifecycle.detach(owner) {
+            previous = delegate
+            delegate = null
+            intent = null
+            delegateGeneration += 1L
+        }
+        previous?.unbind()
+        return detached
     }
 
     private fun applySession(snapshot: SessionSnapshot) {
@@ -932,62 +968,72 @@ class RemoteService : Service(), CoroutineScope {
             .onFailure { GlobalState.log("Operation result callback failed: ${it.message}") }
     }
 
-    private val lifecycleIntent = AtomicLong(0)
-
     private fun handleStopService(result: IOperationResultInterface) {
-        val intent = lifecycleIntent.incrementAndGet()
-        resetAllPolicyRetries()
-        clearRecoveryCheckpoint("explicit_stop")
+        val (done, revocation) = synchronized(lifecycle) {
+            val stop = lifecycle.stopping() to recoveryStore.beginRevocation("explicit_stop", State.snapshot.sessionId)
+            // Fence in-memory cancellation with ownership. No alarm IPC or
+            // retry monitor while holding the lifecycle monitor.
+            cancelRecoveryJobs()
+            stop
+        }
         Phase4Mark.emit(
             "vpn_service_dispatch",
             mapOf("action" to "stop", "state" to State.snapshot.state),
         )
-        launch {
-            runLock.withLock {
-                if (intent != lifecycleIntent.get()) {
-                    replyOperation(result, ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded stop"))
-                    return@withLock
+        GlobalState.launch {
+            val stopResult = try {
+                runLock.withLock {
+                    if (!revocation.isCurrent) {
+                        return@withLock ServiceOperationResult.failure(
+                            ServiceErrorCode.INTERNAL_ERROR, "Superseded stop",
+                        )
+                    }
+                    resetAllPolicyRetries()
+                    disableRecovery()
+                    stopActiveSessionLocked(revocation)
                 }
-                // Recovery may have completed after the binder thread's first
-                // clear but before this lifecycle lock was acquired. Clear the
-                // intent again at the serialized stop commit point.
-                clearRecoveryCheckpoint("explicit_stop_commit")
-                val stopResult = stopActiveSessionLocked()
-                replyOperation(result, stopResult)
+            } finally {
+                done.complete(Unit)
             }
+            replyOperation(result, stopResult)
         }
     }
 
-    private suspend fun stopActiveSessionLocked(): ServiceOperationResult {
+    private suspend fun stopActiveSessionLocked(
+        revocation: RecoveryRevocation? = null,
+    ): ServiceOperationResult {
         val current = State.snapshot
-        if (current.state == SessionState.STOPPED) {
-            if (!setCoreListeners(false)) return ServiceOperationResult.failure(
-                ServiceErrorCode.INTERNAL_ERROR, "Core listener cleanup failed",
+        val alreadyStopped = current.state == SessionState.STOPPED
+        val stopResult = if (alreadyStopped) {
+            if (setCoreListeners(false)) ServiceOperationResult.success()
+            else ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Core listener cleanup failed")
+        } else {
+            applySession(SessionTransitions.stopping(current))
+            delegate?.useService(timeoutMillis = 10_000L) { service ->
+                service.stop()
+            }?.getOrNull() ?: ServiceOperationResult.failure(
+                ServiceErrorCode.SERVICE_DISCONNECTED,
+                "Background service is unavailable during stop",
             )
-            coreLifecycleAction("resetTraffic")
-            clearDelegate()
-            applySession(SessionSnapshot.stopped())
-            return ServiceOperationResult.success()
         }
-        applySession(SessionTransitions.stopping(current))
-        val stopResult = delegate?.useService(timeoutMillis = 10_000L) { service ->
-            service.stop()
-        }?.getOrNull() ?: ServiceOperationResult.failure(
-            ServiceErrorCode.SERVICE_DISCONNECTED,
-            "Background service is unavailable during stop",
-        )
+        val confirmed = revocation?.finishLocked {
+            if (State.snapshot.lastErrorCode == ServiceErrorCode.RECOVERY_REVOCATION_PENDING) {
+                State.snapshot = SessionSnapshot.stopped()
+            }
+        } ?: true
+        if (alreadyStopped && !stopResult.success) return stopResult
         if (stopResult.success) {
             coreLifecycleAction("resetTraffic")
-            coreLifecycleAction("forceGc")
+            if (!alreadyStopped) coreLifecycleAction("forceGc")
         }
         val resolution = cleanupResolution(State.snapshot, stopResult)
         if (resolution.clearDelegate) clearDelegate()
-        applySession(resolution.snapshot)
-        return stopResult
+        applySession(resolution.snapshot.withRevocation(confirmed))
+        return stopResult.withRevocation(confirmed)
     }
 
     private fun requestTaskRemovalStop() {
-        lifecycleIntent.incrementAndGet()
+        lifecycle.invalidate()
         resetAllPolicyRetries()
         TaskRemovalStopStore.mark(this)
         // These commits are synchronous so a vendor task cleaner cannot race
@@ -1036,7 +1082,7 @@ class RemoteService : Service(), CoroutineScope {
         runTime: Long,
         result: IOperationResultInterface,
     ) {
-        val intent = lifecycleIntent.incrementAndGet()
+        val start = lifecycle.start()
         if (TaskRemovalStopStore.isRequested(this)) {
             replyOperation(
                 result,
@@ -1053,8 +1099,9 @@ class RemoteService : Service(), CoroutineScope {
             mapOf("action" to "start", "state" to State.snapshot.state, "run_time" to runTime),
         )
         launch {
+            start.previousStop?.await()
             runLock.withLock {
-                if (intent != lifecycleIntent.get()) {
+                if (!lifecycle.accept(start)) {
                     replyOperation(result, ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded start"))
                     return@withLock
                 }
@@ -1065,7 +1112,7 @@ class RemoteService : Service(), CoroutineScope {
                     }?.getOrNull() == true
                     if (canReuseRunningSession(current.state, operational)) {
                         State.options = options
-                        if (options.enable && !persistCheckpoint(current, SessionState.RUNNING, options)) {
+                        if (options.enable && !persistCheckpoint(current, SessionState.RUNNING, options, authorize = true)) {
                             replyOperation(
                                 result,
                                 ServiceOperationResult.failure(
@@ -1094,7 +1141,7 @@ class RemoteService : Service(), CoroutineScope {
                 }
                 if (current.state == SessionState.PAUSED) {
                     State.options = options
-                    val resumed = resumePausedSessionLocked(current, PausedResumeSource.USER)
+                    val resumed = resumePausedSessionLocked(current, PausedResumeSource.USER, authorize = true)
                     if (resumed) {
                         replyOperation(result, ServiceOperationResult.success(current.startedAt))
                     } else {
@@ -1148,7 +1195,7 @@ class RemoteService : Service(), CoroutineScope {
                     applicationRetentionStartedAt = System.currentTimeMillis()
                     latestApplicationMatched = false
                     foregroundAppObserver.beginSession(applicationRetentionStartedAt)
-                    if (options.enable && !persistCheckpoint(running, SessionState.RUNNING, options)) {
+                    if (options.enable && !persistCheckpoint(running, SessionState.RUNNING, options, authorize = true)) {
                         rollbackStart(
                             ServiceErrorCode.INTERNAL_ERROR,
                             "VPN recovery checkpoint commit failed",
@@ -1218,12 +1265,14 @@ class RemoteService : Service(), CoroutineScope {
         ) {
             // Do not create a new user start intent. A stop/pause that arrives
             // during this transaction must win, including from notification/tile.
-            val intent = lifecycleIntent.get()
+            val intent = lifecycle.version
+            val owner = VpnRecoveryStore.access.current
             launch {
                 runLock.withLock {
                     val original = State.snapshot
                     val previous = State.options
-                    fun currentIntent() = intent == lifecycleIntent.get() &&
+                    var touched = false
+                    fun currentIntent() = lifecycle.ownsSettings(intent, owner, touched) &&
                         !TaskRemovalStopStore.isRequested(this@RemoteService)
                     if (!currentIntent() || original.state != SessionState.RUNNING ||
                         original.sessionId != expectedSessionId || previous == null) {
@@ -1231,46 +1280,57 @@ class RemoteService : Service(), CoroutineScope {
                             ServiceErrorCode.INTERNAL_ERROR, "Settings superseded by session change"))
                         return@withLock
                     }
-                    var touched = false
                     suspend fun replace(next: VpnOptions) {
                         check(currentIntent()) { "Settings superseded by stop/pause" }
                         // Validate all routes before touching the current TUN.
                         next.getIpv4RouteAddress()
                         next.getIpv6RouteAddress()
+                        check(currentIntent()) { "Settings superseded before handover" }
                         touched = true
                         val stopped = delegate?.useService(timeoutMillis = 10_000L) {
                             it.stop()
                         }?.getOrThrow()
                         check(stopped == null || stopped.success) { "VPN stop failed" }
-                        clearDelegate()
+                        check(clearDelegate(owner)) { "Settings superseded during shutdown" }
                         check(currentIntent()) { "Settings superseded by stop/pause" }
                         State.options = next
                         applySession(original.copy(state = SessionState.STARTING))
                         ensurePhysicalDelegateLocked(next)
                         check(currentIntent()) { "Settings superseded by stop/pause" }
-                        val started = delegate?.useService { it.start() }?.getOrThrow()
+                        val started = delegate?.useService {
+                            check(currentIntent()) { "Settings superseded by stop/pause" }
+                            it.start()
+                        }?.getOrThrow()
                         check(started?.success == true) { started?.message ?: "VPN start failed" }
                         check(currentIntent()) { "Settings superseded by stop/pause" }
-                        check(!next.enable || persistCheckpoint(original, SessionState.RUNNING, next)) {
+                        check(!next.enable || persistCheckpoint(original, SessionState.RUNNING, next, authorize = true)) {
                             "VPN recovery checkpoint commit failed"
                         }
                         if (!next.enable) check(clearRecoveryCheckpoint("settings_vpn_disabled")) {
                             "VPN recovery checkpoint clear failed"
                         }
+                        check(currentIntent()) { "Settings superseded by stop/pause" }
                         applySession(original)
                     }
                     try {
                         replace(options)
                         replyOperation(result, ServiceOperationResult.success(original.startedAt))
                     } catch (error: Exception) {
-                        // At most one restoration, and never after a newer
-                        // lifecycle intent. Flutter restores the old core YAML.
+                        // Finish or restore under runLock before handing over to
+                        // queued non-terminal commands. Stop/revoke take ownership.
                         if (touched && currentIntent()) {
                             try {
                                 replace(previous)
                             } catch (restoreError: Exception) {
-                                rollbackStart(ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
+                                if (currentIntent()) {
+                                    rollbackStart(ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
+                                }
                             }
+                        }
+                        if (touched && delegate == null && !currentIntent()) {
+                            // Stop arrived between detach and bind. The old service
+                            // has stopped and no replacement has been dispatched.
+                            applySession(SessionSnapshot.stopped())
                         }
                         replyOperation(result, ServiceOperationResult.failure(
                             ServiceErrorCode.INTERNAL_ERROR, error.message))
@@ -1311,10 +1371,10 @@ class RemoteService : Service(), CoroutineScope {
             setupParamsString: String,
             result: IOperationResultInterface,
         ) {
-            val intent = lifecycleIntent.get()
+            val intent = lifecycle.version
             launch {
                 runLock.withLock {
-                    if (intent != lifecycleIntent.get() || State.snapshot.state != SessionState.STOPPED) {
+                    if (intent != lifecycle.version || State.snapshot.state != SessionState.STOPPED) {
                         replyOperation(result, ServiceOperationResult.failure(
                             ServiceErrorCode.INTERNAL_ERROR, "Setup superseded or session already active",
                         ))
@@ -1399,7 +1459,7 @@ class RemoteService : Service(), CoroutineScope {
         }
 
         override fun smartStop(result: IResultInterface) {
-            val intent = lifecycleIntent.incrementAndGet()
+            val intent = lifecycle.smartRequest() ?: return result.onResult(0)
             resetAllPolicyRetries()
             Phase4Mark.emit(
                 "smart_stop_begin",
@@ -1407,7 +1467,7 @@ class RemoteService : Service(), CoroutineScope {
             )
             launch {
                 runLock.withLock {
-                    if (intent != lifecycleIntent.get()) {
+                    if (intent != lifecycle.version || VpnRecoveryStore.access.current.blocked) {
                         result.onResult(0)
                         return@withLock
                     }
@@ -1448,7 +1508,7 @@ class RemoteService : Service(), CoroutineScope {
         }
 
         override fun smartResume(result: IResultInterface) {
-            val intent = lifecycleIntent.incrementAndGet()
+            val intent = lifecycle.smartRequest() ?: return result.onResult(0)
             resetAllPolicyRetries()
             Phase4Mark.emit(
                 "smart_resume_begin",
@@ -1456,7 +1516,7 @@ class RemoteService : Service(), CoroutineScope {
             )
             launch {
                 runLock.withLock {
-                    if (intent != lifecycleIntent.get()) {
+                    if (intent != lifecycle.version || VpnRecoveryStore.access.current.blocked) {
                         result.onResult(0)
                         return@withLock
                     }
@@ -1468,6 +1528,10 @@ class RemoteService : Service(), CoroutineScope {
                             delegate?.useService { it.isOperational() }?.getOrNull() == true
                         } else {
                             false
+                        }
+                        if (intent != lifecycle.version || VpnRecoveryStore.access.current.blocked) {
+                            result.onResult(0)
+                            return@withLock
                         }
                         if (current.state == SessionState.RUNNING && !operational) {
                             delegate?.useService(timeoutMillis = 10_000L) { it.stop() }
@@ -1654,7 +1718,7 @@ class RemoteService : Service(), CoroutineScope {
                     clearDelegate()
                     applySession(
                         if (stopped) {
-                            SessionSnapshot.stopped()
+                            State.snapshot.takeIf { it.state == SessionState.STOPPED } ?: SessionSnapshot.stopped()
                         } else {
                             State.snapshot.copy(
                                 state = SessionState.STOPPING,

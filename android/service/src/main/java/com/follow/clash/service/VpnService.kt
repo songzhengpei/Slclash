@@ -51,6 +51,13 @@ internal fun shouldStopRevokedSession(
         current.sessionId == revokedSessionId &&
         current.state != SessionState.STOPPED
 
+internal fun ownsRevokedSession(
+    service: IBaseService,
+    bound: IBaseService?,
+    sessionId: Long,
+    current: SessionSnapshot,
+): Boolean = bound === service && shouldStopRevokedSession(sessionId, current)
+
 class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
 
     private val serviceJob = SupervisorJob()
@@ -157,26 +164,47 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         super.onDestroy()
     }
 
+    private fun ownsSession(sessionId: Long) = ownsRevokedSession(
+        this, State.delegate?.serviceState?.value?.first, sessionId, State.snapshot,
+    )
+
     override fun onRevoke() {
-        // Android has already deactivated our interface. Publish that fact
-        // synchronously so a later explicit Start cannot reuse a stale
-        // RUNNING session while shutdown is still being dispatched.
+        // Android has already deactivated this interface. Check the physical
+        // instance before invalidating any process-wide recovery state.
         tunEstablished = false
+        val (sessionId, done, revocation) = synchronized(State.lifecycle) {
+            val id = State.snapshot.sessionId
+            if (!ownsSession(id) || VpnRecoveryStore.access.current.blocked) null
+            else Triple(id, State.lifecycle.stopping(), VpnRecoveryStore(this).beginRevocation("vpn_revoked", id))
+        } ?: return super.onRevoke()
         Phase4Mark.emit("vpn_revoked")
-        val revokedSessionId = State.snapshot.sessionId
-        VpnRecoveryStore(this).clear()
         GlobalState.launch {
-            State.runLock.withLock {
-                if (shouldStopRevokedSession(revokedSessionId, State.snapshot)) {
-                    shutdown("vpn_revoked")
+            try {
+                State.runLock.withLock {
+                    if (!revocation.isCurrent) return@withLock
+                    VpnRecoveryWatchdog.cancel(this@VpnService)
+                    val active = ownsSession(sessionId)
                     val stopped = SessionSnapshot.stopped(
                         ServiceErrorCode.VPN_REVOKED,
                         "VPN ownership was revoked by Android",
                     )
-                    val finishRevocation = State.onVpnRevoked
-                    if (finishRevocation != null) finishRevocation(stopped)
-                    else State.snapshot = stopped
+                    val confirmed: Boolean
+                    try {
+                        if (active) shutdown("vpn_revoked")
+                    } finally {
+                        confirmed = revocation.finishLocked {
+                            if (State.snapshot == stopped.withRevocation(false)) State.snapshot = stopped
+                        }
+                    }
+                    if (active && revocation.isCurrent) {
+                        val snapshot = stopped.withRevocation(confirmed)
+                        val finishRevocation = State.onVpnRevoked
+                        if (finishRevocation != null) finishRevocation(snapshot)
+                        else State.snapshot = snapshot
+                    }
                 }
+            } finally {
+                done.complete(Unit)
             }
         }
         super.onRevoke()
@@ -355,6 +383,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                 )
             }
             Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "builder_establish_begin"))
+            check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
             establish()?.detachFd()
                 ?: throw NullPointerException("Establish VPN rejected by system")
         }
@@ -382,6 +411,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                 "Native TUN listener failed to start",
             )
         }
+        check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
         tunEstablished = true
         Phase4Mark.emit(
             "vpn_tun_observed",
