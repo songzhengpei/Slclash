@@ -224,6 +224,7 @@ String proxyFullDisplayName({
 double getScrollToSelectedOffset({
   required String groupName,
   required List<Proxy> proxies,
+  int columns = 1,
 }) {
   final ref = globalState.container;
   final selectedProxyName = ref.read(selectedProxyNameProvider(groupName));
@@ -231,5 +232,5 @@ double getScrollToSelectedOffset({
     (proxy) => proxy.name == selectedProxyName,
   );
   final selectedIndex = findSelectedIndex != -1 ? findSelectedIndex : 0;
-  return (selectedIndex * getProxyTileHeight()) - 40;
+  return (selectedIndex ~/ columns) * getProxyTileHeight() - 40;
 }

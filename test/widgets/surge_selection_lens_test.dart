@@ -6,6 +6,82 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('lens follows retained ancestors without repainting its clip', () {
+    const dpr = 2.8125;
+    const bounds = Rect.fromLTWH(4.5, 6, 80, 50);
+    final samples = <Rect>[];
+    // Stand in for the Impeller filter so this runs on the Skia test host.
+    final lens = SelectionLensLayer((pixels, origin) {
+      expect(origin, Offset.zero);
+      samples.add(pixels);
+      return ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1);
+    })..bounds = bounds;
+    final root = TransformLayer(
+      transform: Matrix4.diagonal3Values(dpr, dpr, 1),
+    );
+    final page = OffsetLayer(offset: const Offset(10, 20));
+    final selection = TransformLayer(transform: Matrix4.identity());
+    final clip = ClipRRectLayer(
+      clipRRect: RRect.fromRectAndRadius(bounds, const Radius.circular(22)),
+    );
+    root.append(page);
+    page.append(selection);
+    selection.append(clip);
+    clip.append(lens);
+    addTearDown(root.dispose);
+
+    void compose() => root.buildScene(ui.SceneBuilder()).dispose();
+    compose();
+    page.offset += const Offset(0, 37.25);
+    compose();
+    selection.transform = Matrix4.translationValues(63.125, 0, 0);
+    compose();
+    page.offset -= const Offset(0, 37.25);
+    compose();
+    Rect expected(double x, double y) =>
+        Rect.fromLTWH(x * dpr, y * dpr, 80 * dpr, 50 * dpr);
+    expect(samples, [
+      expected(14.5, 26),
+      expected(14.5, 63.25),
+      expected(77.625, 63.25),
+      expected(77.625, 26),
+    ]);
+  });
+
+  test('stretch pass moves the texture origin independently of the light', () {
+    const dpr = 2.8125;
+    final root = TransformLayer(
+      transform: Matrix4.diagonal3Values(dpr, dpr, 1),
+    );
+    final shell = OffsetLayer(offset: const Offset(0, 40));
+    final stretch = ImageFilterLayer(
+      imageFilter: ui.ImageFilter.matrix(Matrix4.identity().storage),
+      offset: const Offset(0, 20),
+    );
+    final scroll = OffsetLayer(offset: const Offset(0, -8));
+    final samples = <(Offset, Offset)>[];
+    final lens = SelectionLensLayer((pixels, origin) {
+      samples.add((pixels.topLeft, pixels.topLeft - origin));
+      return ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1);
+    })..bounds = const Rect.fromLTWH(32, 120, 80, 50);
+    root.append(shell);
+    shell.append(stretch);
+    stretch.append(scroll);
+    scroll.append(lens);
+    addTearDown(root.dispose);
+    void compose() => root.buildScene(ui.SceneBuilder()).dispose();
+    compose();
+    stretch.offset += const Offset(0, 10);
+    compose();
+    scroll.offset -= const Offset(0, 10);
+    compose();
+    Offset point(double y) => Offset(32, y) * dpr;
+    expect(samples, [
+      (point(172), point(112)),
+      (point(182), point(112)),
+      (point(172), point(102)),
+    ]);
+  });
   testWidgets(
     'registered lens exposes all geometry, film and lighting uniforms',
     (tester) async {
@@ -15,7 +91,7 @@ void main() {
         );
         final shader = program.fragmentShader();
         try {
-          for (int i = 2; i <= 13; i++) {
+          for (int i = 2; i <= 17; i++) {
             shader.setFloat(i, 1);
           }
           if (ui.ImageFilter.isShaderFilterSupported) {

@@ -54,6 +54,7 @@ class HeaderSurface extends StatelessWidget {
     required this.background,
     required this.radius,
     required this.reveal,
+    this.horizontalInset = 16,
     required this.child,
   });
 
@@ -62,11 +63,12 @@ class HeaderSurface extends StatelessWidget {
   final Color background;
   final BorderRadius radius;
   final double reveal;
+  final double horizontalInset;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    const inset = EdgeInsets.symmetric(horizontal: 16);
+    final inset = EdgeInsets.symmetric(horizontal: horizontalInset);
     final header = Padding(padding: inset, child: child);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final alpha = 1 - reveal * (1 - material.tint(dark));

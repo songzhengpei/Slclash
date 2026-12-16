@@ -155,6 +155,7 @@ abstract final class SurgeIcons {
   static const storage = Icons.storage_rounded;
   static const library = Icons.library_books_rounded;
   static const list = Icons.view_list_rounded;
+  static const twoColumns = Icons.grid_view_rounded;
   static const timeline = Icons.timeline_rounded;
   static const schedule = Icons.schedule_rounded;
   static const timer = Icons.timer_rounded;

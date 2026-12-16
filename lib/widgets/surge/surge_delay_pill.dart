@@ -18,6 +18,7 @@ class SurgeMetricBadge extends StatelessWidget {
     required this.foreground,
     this.onTap,
     this.width = 64,
+    this.singleLayer = false,
   });
 
   final SurgeMetricState state;
@@ -27,6 +28,7 @@ class SurgeMetricBadge extends StatelessWidget {
   final Color foreground;
   final VoidCallback? onTap;
   final double width;
+  final bool singleLayer;
 
   @override
   Widget build(BuildContext context) {
@@ -46,37 +48,38 @@ class SurgeMetricBadge extends StatelessWidget {
             borderRadius: BorderRadius.circular(height / 2),
             border: Border.all(color: border, width: surge.spacing.hairline),
           ),
-          child: AnimatedSwitcher(
-            duration: SurgeMotion.state,
-            layoutBuilder: (currentChild, previousChildren) => Stack(
-              alignment: Alignment.center,
-              children: [...previousChildren, ?currentChild],
-            ),
-            child: Center(
-              key: ValueKey(label),
-              child: state == SurgeMetricState.loading
-                  ? SizedBox.square(
-                      dimension: 12,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: foreground,
-                      ),
-                    )
-                  : Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: context.typography.badgeLabel.copyWith(
-                        color: foreground,
-                      ),
-                    ),
-            ),
-          ),
+          child: singleLayer
+              ? Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _content(context),
+                  ),
+                )
+              : AnimatedSwitcher(
+                  duration: SurgeMotion.state,
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: Alignment.center,
+                    children: [...previousChildren, ?currentChild],
+                  ),
+                  child: Center(key: ValueKey(label), child: _content(context)),
+                ),
         ),
       ),
     );
   }
+
+  Widget _content(BuildContext context) => state == SurgeMetricState.loading
+      ? SizedBox.square(
+          dimension: 12,
+          child: CircularProgressIndicator(strokeWidth: 1.6, color: foreground),
+        )
+      : Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: context.typography.badgeLabel.copyWith(color: foreground),
+        );
 }
 
 /// Shared Soft OS delay-test control for a single proxy.

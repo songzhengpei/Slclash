@@ -16,6 +16,13 @@ void main() {
     'SL_OVERVIEW_CHART': true,
     'SLCLASH_M02': true,
     'SLCLASH_GLASS_04': true,
+    'SLCLASH_R28': true,
+    'SLCLASH_R29': true,
+    'SLCLASH_R30': true,
+    'SLCLASH_R31': true,
+    'SLCLASH_R32': true,
+    'SLCLASH_R33': true,
+    'SLCLASH_R34': true,
   };
 
   test(

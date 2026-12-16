@@ -35,6 +35,9 @@ class ProxyLabelPlaybackCoordinator {
   String? _pendingReplayOwnerKey;
   var _flushScheduled = false;
   final _queued = <_QueuedPlayback>[];
+  final _selected = <_QueuedPlayback>[];
+  _QueuedPlayback? _playingNode;
+  bool _scrolling = false;
   final _visitListeners = ObserverList<VoidCallback>();
   final _replayListeners = ObserverList<void Function(String ownerKey)>();
 
@@ -64,6 +67,7 @@ class ProxyLabelPlaybackCoordinator {
     if (_pageActive == active) return;
     _pageActive = active;
     _queued.clear();
+    _scrolling = false;
     _flushScheduled = false;
     if (active) {
       _initialPlaybackClaimed = false;
@@ -75,6 +79,18 @@ class ProxyLabelPlaybackCoordinator {
     } else {
       _pendingReplayOwnerKey = null;
       cancelActive();
+    }
+  }
+
+  void setListScrolling(bool scrolling) {
+    if (_scrolling == scrolling) return;
+    _scrolling = scrolling;
+    if (scrolling) {
+      final node = _playingNode;
+      if (node != null) _selected.add(node);
+      _stopActive();
+    } else {
+      _scheduleFlush();
     }
   }
 
@@ -91,6 +107,7 @@ class ProxyLabelPlaybackCoordinator {
     required ProxyLabelPlayback playback,
     required VoidCallback stop,
     bool initial = false,
+    bool selectedNode = false,
     String? ownerKey,
     int order = 0,
   }) {
@@ -103,8 +120,15 @@ class ProxyLabelPlaybackCoordinator {
       ownerKey: ownerKey,
       initial: initial,
     );
+    if (selectedNode) {
+      _selected.removeWhere((entry) => entry.owner == owner);
+      _selected.add(queued);
+      _scheduleFlush();
+      return;
+    }
     if (initial ||
-        (_pendingReplayOwnerKey != null && ownerKey == _pendingReplayOwnerKey)) {
+        (_pendingReplayOwnerKey != null &&
+            ownerKey == _pendingReplayOwnerKey)) {
       _queued.add(queued);
       _scheduleFlush();
       return;
@@ -125,7 +149,17 @@ class ProxyLabelPlaybackCoordinator {
   }
 
   void _flush() {
-    if (!_pageActive || _queued.isEmpty) return;
+    if (!_pageActive || _scrolling) return;
+    if (_selected.isNotEmpty) {
+      _queued.clear();
+      _initialPlaybackClaimed = true;
+      if (_playingNode == null) {
+        _selected.sort((a, b) => a.order.compareTo(b.order));
+        _start(_selected.removeAt(0), selectedNode: true);
+      }
+      return;
+    }
+    if (_queued.isEmpty) return;
     _queued.sort((a, b) => a.order.compareTo(b.order));
     final remaining = List<_QueuedPlayback>.of(_queued);
     _queued.clear();
@@ -154,8 +188,9 @@ class ProxyLabelPlaybackCoordinator {
     _start(chosen);
   }
 
-  void _start(_QueuedPlayback request) {
-    cancelActive();
+  void _start(_QueuedPlayback request, {bool selectedNode = false}) {
+    _stopActive();
+    _playingNode = selectedNode ? request : null;
     final generation = ++_generation;
     _activeOwner = request.owner;
     _activeStop = request.stop;
@@ -166,17 +201,28 @@ class ProxyLabelPlaybackCoordinator {
         }
         _activeOwner = null;
         _activeStop = null;
+        _playingNode = null;
+        if (_selected.isNotEmpty) _scheduleFlush();
       }),
     );
   }
 
   void release(Object owner) {
+    _selected.removeWhere((entry) => entry.owner == owner);
+    _queued.removeWhere((entry) => entry.owner == owner);
     if (_activeOwner != owner) return;
-    cancelActive();
+    _stopActive();
+    if (_selected.isNotEmpty) _scheduleFlush();
   }
 
   void cancelActive() {
+    _selected.clear();
+    _stopActive();
+  }
+
+  void _stopActive() {
     _generation++;
+    _playingNode = null;
     final stop = _activeStop;
     _activeOwner = null;
     _activeStop = null;
@@ -204,6 +250,8 @@ class ScrollingProxyLabel extends StatefulWidget {
     this.order = 0,
     this.leading = '',
     this.enableInternalLongPress = true,
+    this.selectedNode = false,
+    this.overflowLabel,
   });
 
   final String text;
@@ -216,6 +264,8 @@ class ScrollingProxyLabel extends StatefulWidget {
   /// Changing this token replays the label even when its text is unchanged.
   final Object replayToken;
   final bool enableInternalLongPress;
+  final bool selectedNode;
+  final Widget? overflowLabel;
 
   @override
   State<ScrollingProxyLabel> createState() => _ScrollingProxyLabelState();
@@ -302,7 +352,15 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
   Future<void> _play() async {
     final generation = ++_playbackGeneration;
     await Future<void>.delayed(_startDelay);
-    if (!_canContinue(generation)) return;
+    if (!mounted || !_canContinue(generation) || !_isOverflowing) return;
+    if (widget.selectedNode) {
+      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+      final label = context.findRenderObject();
+      if (viewport is RenderBox && label is RenderBox) {
+        final top = label.localToGlobal(Offset.zero, ancestor: viewport).dy;
+        if (top + label.size.height <= 0 || top >= viewport.size.height) return;
+      }
+    }
     setState(() => _isPlaying = true);
     await WidgetsBinding.instance.endOfFrame;
     if (!_canContinue(generation) || !_scrollController.hasClients) return;
@@ -361,6 +419,7 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
       playback: _play,
       stop: _stopPlayback,
       initial: initial,
+      selectedNode: widget.selectedNode,
       ownerKey: widget.ownerKey,
       order: widget.order,
     );
@@ -389,11 +448,41 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
     )..layout(maxWidth: double.infinity);
-    return painter.width > constraints.maxWidth + 0.5;
+    final overflowing = painter.width > constraints.maxWidth + 0.5;
+    painter.dispose();
+    return overflowing;
   }
 
   Widget _maybeFadeEdges(Widget child) {
     if (!_isPlaying) return child;
+    if (widget.selectedNode) {
+      // Only the mask follows the scroll position. The laid-out label and
+      // both tap targets stay mounted throughout the trip.
+      return ListenableBuilder(
+        listenable: _scrollController,
+        child: child,
+        builder: (_, content) => ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) {
+            final position = _scrollController.position;
+            final fade = (_edgeFadeWidth / bounds.width).clamp(0.0, 0.15);
+            Color edge(double hidden) => Colors.white.withValues(
+              alpha: (1 - hidden / _edgeFadeWidth).clamp(0.0, 1.0),
+            );
+            return LinearGradient(
+              colors: [
+                edge(position.extentBefore),
+                Colors.white,
+                Colors.white,
+                edge(position.extentAfter),
+              ],
+              stops: [0, fade, 1 - fade, 1],
+            ).createShader(bounds);
+          },
+          child: content,
+        ),
+      );
+    }
     return ShaderMask(
       shaderCallback: (bounds) {
         final fade = bounds.width <= 0
@@ -446,6 +535,8 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
                   style: widget.style,
                 ),
               )
+            : overflowing && widget.overflowLabel != null
+            ? widget.overflowLabel!
             : EmojiText(
                 _displayText,
                 maxLines: 1,

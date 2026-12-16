@@ -312,6 +312,7 @@ void main() {
       const capture = ValueKey('base-capture');
       Widget host(
         int index, {
+        bool lens = false,
         bool disabled = false,
         bool rtl = false,
         double width = 384,
@@ -333,18 +334,34 @@ void main() {
                     data: MediaQueryData(disableAnimations: disabled),
                     child: NavShapeScope(
                       notifier: mode,
-                      child: SurgeBottomNav(
-                        currentIndex: index,
-                        pageProgress: progress,
-                        items: [
-                          for (final label in ['首页', '代理', '订阅', 'Preferences'])
-                            SurgeBottomNavItem(
-                              icon: Icons.home,
-                              iconOutlined: Icons.home_outlined,
-                              label: label,
-                            ),
-                        ],
-                        onTap: taps.add,
+                      child: Builder(
+                        builder: (context) {
+                          final nav = SurgeBottomNav(
+                            currentIndex: index,
+                            pageProgress: progress,
+                            items: [
+                              for (final label in [
+                                '首页',
+                                '代理',
+                                '订阅',
+                                'Preferences',
+                              ])
+                                SurgeBottomNavItem(
+                                  icon: Icons.home,
+                                  iconOutlined: Icons.home_outlined,
+                                  label: label,
+                                ),
+                            ],
+                            onTap: taps.add,
+                          );
+                          return lens
+                              ? nav.buildForFinish(
+                                  context,
+                                  NavFinish.glass,
+                                  glass04: true,
+                                )
+                              : nav;
+                        },
                       ),
                     ),
                   ),
@@ -421,6 +438,50 @@ void main() {
 
       final tabs = find.byType(InkWell);
       double center(int index) => tester.getCenter(tabs.at(index)).dx;
+      await tester.pumpWidget(host(0, lens: true));
+      await tester.pumpAndSettle();
+      final beforeTap = await selectedPixels();
+      final weight = tester.widget<Text>(find.text('首页')).style!.fontWeight;
+      progress.value = 0;
+      await tester.pumpWidget(host(3, lens: true));
+      expect(await selectedPixels(), orderedEquals(beforeTap));
+      expect(tester.getCenter(find.byIcon(Icons.home).first).dx, center(0));
+      expect(
+        tester.widgetList<Text>(find.text('首页')).last.style!.fontWeight,
+        weight,
+      );
+      for (var i = 0; i < 4; i++) {
+        expect(
+          tester
+              .getSemantics(tabs.at(i))
+              .getSemanticsData()
+              .flagsCollection
+              .isSelected,
+          i == 3 ? Tristate.isTrue : Tristate.isFalse,
+        );
+      }
+      Future<void> retarget(double position, int index) async {
+        progress.value = position;
+        await tester.pump(const Duration(milliseconds: 32));
+        final before = await selectedPixels();
+        await tester.pumpWidget(host(index, lens: true));
+        expect(await selectedPixels(), orderedEquals(before));
+      }
+
+      await retarget(.32, 0);
+      await retarget(.24, 3);
+      await retarget(2.71, 0);
+      await retarget(2.62, 3);
+      progress.value = 1;
+      await tester.pump();
+      expect(find.byIcon(Icons.home), findsOneWidget);
+      expect(tester.getCenter(find.byIcon(Icons.home)).dx, center(3));
+      await retarget(1, 1);
+      await tester.pump(const Duration(milliseconds: 120));
+      final arrival = await selectedPixels();
+      progress.value = null;
+      await tester.pump();
+      expect(await selectedPixels(), orderedEquals(arrival));
       await tester.pumpWidget(host(0));
       verifyMark(moving: false);
       final initial = mark();

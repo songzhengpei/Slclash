@@ -23,7 +23,7 @@ class SurgeSelectionLens extends SingleChildRenderObjectWidget {
     film: film,
     dark: dark,
     dpr: MediaQuery.devicePixelRatioOf(context),
-    width: MediaQuery.sizeOf(context).width,
+    screen: MediaQuery.sizeOf(context),
   );
 
   @override
@@ -44,7 +44,7 @@ typedef _LensStyle = ({
   Color film,
   bool dark,
   double dpr,
-  double width,
+  Size screen,
 });
 
 class _SelectionLens extends RenderProxyBox {
@@ -75,7 +75,9 @@ class _SelectionLens extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  final _backdrop = LayerHandle<BackdropFilterLayer>();
+  final _backdrop = LayerHandle<SelectionLensLayer>();
+  ({Rect bounds, Offset passOrigin, _LensStyle style})? _lastInputs;
+  ui.ImageFilter? _lastFilter;
   ui.FragmentShader? _shader;
   bool _disposed = false;
 
@@ -109,41 +111,29 @@ class _SelectionLens extends RenderProxyBox {
       super.paint(context, offset);
       return;
     }
-    // Resolve geometry during this paint, never from the previous frame.
-    final origin = localToGlobal(Offset.zero);
-    final (:radius, :film, :dark, :dpr, :width) = _style;
-    final position = width > 0 ? (2 * origin.dx + size.width) / width - 1 : 0.0;
-    final ui.ImageFilter filter;
-    try {
-      shader
-        ..setFloat(2, origin.dx * dpr)
-        ..setFloat(3, origin.dy * dpr)
-        ..setFloat(4, size.width * dpr)
-        ..setFloat(5, size.height * dpr)
-        ..setFloat(6, dpr)
-        ..setFloat(7, radius)
-        ..setFloat(8, film.r)
-        ..setFloat(9, film.g)
-        ..setFloat(10, film.b)
-        ..setFloat(11, film.a)
-        ..setFloat(12, dark ? 1 : 0)
-        ..setFloat(13, position.clamp(-1.0, 1.0));
-      filter = ui.ImageFilter.shader(shader);
-    } catch (e) {
-      debugPrint('M05_LENS filter failed fallback=M04 $e');
-      _backdrop.layer = null;
-      layer = null;
-      _shader = null;
-      shader.dispose();
-      super.paint(context, offset);
-      return;
-    }
-    if (_backdrop.layer == null) {
-      debugPrint('M05_LENS ready size=$size radius=$radius dpr=$dpr');
-      _backdrop.layer = BackdropFilterLayer();
-    }
-    _backdrop.layer!.filter = filter;
+
+    final radius = _style.radius;
+    final dark = _style.dark;
+    final dpr = _style.dpr;
     final rect = offset & size;
+    if (_backdrop.layer == null) {
+      try {
+        // Validate the uniform layout and backend before replacing M04.
+        _filterFor(
+          Rect.fromLTWH(0, 0, size.width * dpr, size.height * dpr),
+          Offset.zero,
+        );
+      } catch (e) {
+        debugPrint('M05_LENS filter failed fallback=M04 $e');
+        _shader = null;
+        shader.dispose();
+        super.paint(context, offset);
+        return;
+      }
+      debugPrint('M05_LENS ready size=$size radius=$radius dpr=$dpr');
+      _backdrop.layer = SelectionLensLayer(_filterFor);
+    }
+    _backdrop.layer!.bounds = rect;
     final shape = RRect.fromRectAndRadius(
       rect,
       Radius.circular(radius),
@@ -164,5 +154,73 @@ class _SelectionLens extends RenderProxyBox {
           context.pushLayer(_backdrop.layer!, (_, _) {}, Offset.zero),
       oldLayer: layer as ClipRRectLayer?,
     );
+  }
+
+  ui.ImageFilter _filterFor(Rect bounds, Offset passOrigin) {
+    final inputs = (bounds: bounds, passOrigin: passOrigin, style: _style);
+    if (inputs == _lastInputs) return _lastFilter!;
+    final (:radius, :film, :dark, :dpr, :screen) = _style;
+    final width = screen.width;
+    final position = width > 0 ? 2 * bounds.center.dx / (width * dpr) - 1 : 0.0;
+    final shader = _shader!;
+    shader
+      ..setFloat(2, bounds.left)
+      ..setFloat(3, bounds.top)
+      ..setFloat(4, bounds.width)
+      ..setFloat(5, bounds.height)
+      ..setFloat(6, dpr)
+      ..setFloat(7, radius)
+      ..setFloat(8, film.r)
+      ..setFloat(9, film.g)
+      ..setFloat(10, film.b)
+      ..setFloat(11, film.a)
+      ..setFloat(12, dark ? 1 : 0)
+      ..setFloat(13, position.clamp(-1.0, 1.0))
+      ..setFloat(14, passOrigin.dx)
+      ..setFloat(15, passOrigin.dy)
+      ..setFloat(16, screen.width * dpr)
+      ..setFloat(17, screen.height * dpr);
+    _lastFilter = ui.ImageFilter.shader(shader);
+    _lastInputs = inputs;
+    return _lastFilter!;
+  }
+}
+
+/// A retained repaint boundary can move without repainting the lens. Resolve
+/// the clip in backdrop pixels when its ancestors push their scene transforms.
+/// The root TransformLayer already includes the device pixel ratio.
+@visibleForTesting
+class SelectionLensLayer extends ContainerLayer {
+  SelectionLensLayer(this._filterFor);
+
+  final ui.ImageFilter Function(Rect, Offset) _filterFor;
+  late Rect bounds;
+
+  @override
+  bool get alwaysNeedsAddToScene => true;
+
+  Offset _applyAncestors(Layer child, Matrix4 transform) {
+    final ancestor = child.parent;
+    if (ancestor == null) return Offset.zero;
+    final origin = _applyAncestors(ancestor, transform);
+    ancestor.applyTransform(child, transform);
+    // StretchEffect inserts an ImageFiltered pass during overscroll. Its
+    // corner markers anchor the pass to the viewport, before the stretch.
+    if (ancestor is ImageFilterLayer) {
+      return MatrixUtils.transformPoint(transform, Offset.zero);
+    }
+    return origin;
+  }
+
+  @override
+  void addToScene(ui.SceneBuilder builder) {
+    final transform = Matrix4.identity();
+    final passOrigin = _applyAncestors(this, transform);
+    final pixels = MatrixUtils.transformRect(transform, bounds);
+    engineLayer = builder.pushBackdropFilter(
+      _filterFor(pixels, passOrigin),
+      oldLayer: engineLayer as ui.BackdropFilterEngineLayer?,
+    );
+    builder.pop();
   }
 }

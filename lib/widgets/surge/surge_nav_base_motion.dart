@@ -66,6 +66,45 @@ class _RenderBaseTargets extends RenderProxyBox {
   }
 }
 
+// A retarget can leave two partially covered tabs in view. Keep their
+// current glyphs until the mask clears them, independent of tap semantics.
+class _LensFrame extends StatefulWidget {
+  const _LensFrame({
+    required this.target,
+    required this.position,
+    required this.builder,
+  });
+
+  final int target;
+  final double? position;
+  final Widget Function(Set<int> filled) builder;
+
+  @override
+  State<_LensFrame> createState() => _LensFrameState();
+}
+
+class _LensFrameState extends State<_LensFrame> {
+  final _filled = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _filled.add(widget.target);
+  }
+
+  @override
+  void didUpdateWidget(_LensFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final position = widget.position;
+    // The mark is at most one tab wide. At one step there is no overlap.
+    _filled.removeWhere((i) => position == null || (position - i).abs() >= 1);
+    _filled.add(widget.target);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_filled);
+}
+
 Widget _movingBase(
   BuildContext context, {
   required int index,
@@ -99,20 +138,41 @@ Widget _movingBase(
       : film;
   // The overlay is a sibling of the InkWells. Give it the same text
   // defaults as their Material, including when the bar sits above a route.
-  final foreground = Material(
+  Widget glyph(int i, bool selected) => KeyedSubtree(
+    key: ValueKey(selected),
+    child: _baseContent(
+      context,
+      items[i],
+      selected,
+      NavShape.base,
+      palette,
+      inverted: true,
+    ),
+  );
+  final normal = [
+    for (var i = 0; i < items.length; i++)
+      if (lens || i != index) glyph(i, false) else const SizedBox(),
+  ];
+  final active = [
+    for (var i = 0; i < items.length; i++)
+      if (lens || i == index) glyph(i, true) else const SizedBox(),
+  ];
+  Widget foreground(Set<int> filled, double position) => Material(
     type: MaterialType.transparency,
     child: Row(
       children: [
         for (var i = 0; i < items.length; i++)
           Expanded(
-            child: _baseContent(
-              context,
-              items[i],
-              i == index,
-              NavShape.base,
-              palette,
-              inverted: true,
-            ),
+            // Only a passing outline that becomes the new destination
+            // while already visible needs a transition inside the mask.
+            child: lens && (position - i).abs() < 1
+                ? AnimatedSwitcher(
+                    duration: SurgeMotion.press,
+                    child: filled.contains(i) ? active[i] : normal[i],
+                  )
+                : filled.contains(i)
+                ? active[i]
+                : normal[i],
           ),
       ],
     ),
@@ -121,8 +181,7 @@ Widget _movingBase(
     builder: (context, constraints) {
       final step = constraints.maxWidth / items.length;
 
-      // Only the clip and mark track the page. Keep both rows outside the
-      // listener and reserve selected typography and semantics for the target.
+      final standard = lens ? null : foreground({index}, index.toDouble());
       Widget frame(BuildContext context, double? progress, Widget? _) {
         final settled = disabled || progress == null;
         final position = settled ? index.toDouble() : progress;
@@ -135,7 +194,7 @@ Widget _movingBase(
           width: math.min(step, _baseSelection.width),
           height: _baseSelection.height,
         );
-        return Stack(
+        Widget stack(Set<int> filled) => Stack(
           fit: StackFit.expand,
           children: [
             Positioned.fromRect(rect: bounds, child: mark),
@@ -148,11 +207,17 @@ Widget _movingBase(
                 child: IgnorePointer(
                   child: ClipRRect(
                     clipper: _BaseClip(bounds),
-                    child: foreground,
+                    child: standard ?? foreground(filled, position),
                   ),
                 ),
               ),
           ],
+        );
+        if (!lens) return stack(const {});
+        return _LensFrame(
+          target: index,
+          position: settled ? null : position,
+          builder: stack,
         );
       }
 

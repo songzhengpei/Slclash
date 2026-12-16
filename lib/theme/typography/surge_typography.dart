@@ -133,6 +133,8 @@ class SurgeTypography extends ThemeExtension<SurgeTypography> {
   final TextStyle selectedNavigationLabel;
   final TextStyle detailLabel;
   final TextStyle compactRowTitle;
+  TextStyle get selectedCompactRowTitle =>
+      compactRowTitle.copyWith(fontWeight: selectedRowTitle.fontWeight);
   final TextStyle proxyGroupTitle;
   final TextStyle proxySelectorLabel;
   final TextStyle proxyCardSubtitle;

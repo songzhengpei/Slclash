@@ -4,15 +4,19 @@ import 'package:fl_clash/models/core.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'common.dart';
+import 'proxy_polish.dart';
 
 class ProvidersView extends ConsumerStatefulWidget {
-  const ProvidersView({super.key});
+  const ProvidersView({super.key, this.glass = proxySheetsEnabled});
+
+  final bool glass;
 
   @override
   ConsumerState<ProvidersView> createState() => _ProvidersViewState();
@@ -56,6 +60,7 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
         .toList();
 
     return AdaptiveSheetScaffold(
+      materialPreview: widget.glass,
       surfaceColor: surge.background,
       appBarActions: [
         SlAppBarIconAction(
@@ -64,27 +69,100 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
           onPressed: _updateProviders,
         ),
       ],
-      body: ColoredBox(
-        color: surge.background,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-          children: [
-            if (proxyProviders.isNotEmpty)
-              _ProviderSection(
-                title: appLocalizations.proxyProviders,
-                providers: proxyProviders,
+      body: widget.glass
+          ? _ProviderList(proxies: proxyProviders, rules: ruleProviders)
+          : ColoredBox(
+              color: surge.background,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                children: [
+                  if (proxyProviders.isNotEmpty)
+                    _ProviderSection(
+                      title: appLocalizations.proxyProviders,
+                      providers: proxyProviders,
+                    ),
+                  if (proxyProviders.isNotEmpty && ruleProviders.isNotEmpty)
+                    const SizedBox(height: 14),
+                  if (ruleProviders.isNotEmpty)
+                    _ProviderSection(
+                      title: appLocalizations.ruleProviders,
+                      providers: ruleProviders,
+                    ),
+                ],
               ),
-            if (proxyProviders.isNotEmpty && ruleProviders.isNotEmpty)
-              const SizedBox(height: 14),
-            if (ruleProviders.isNotEmpty)
-              _ProviderSection(
-                title: appLocalizations.ruleProviders,
-                providers: ruleProviders,
-              ),
-          ],
-        ),
-      ),
+            ),
       title: appLocalizations.providers,
+    );
+  }
+}
+
+class _ProviderList extends StatelessWidget {
+  const _ProviderList({required this.proxies, required this.rules});
+
+  final List<ExternalProvider> proxies;
+  final List<ExternalProvider> rules;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final labels = context.appLocalizations;
+    final radius = BorderRadius.circular(surge.radii.card);
+    final surface =
+        sheetGlassDecoration(
+          context,
+          radius: radius,
+          borderWidth: surge.spacing.hairline,
+        ) ??
+        BoxDecoration(color: surge.card, borderRadius: radius);
+
+    return CustomScrollView(
+      shrinkWrap: true,
+      slivers: [
+        if (proxies.isEmpty && rules.isEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 30, 20, 52),
+              child: Text(
+                labels.noData,
+                textAlign: TextAlign.center,
+                style: context.typography.body.copyWith(
+                  color: surge.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        for (final (title, items) in [
+          if (proxies.isNotEmpty) (labels.proxyProviders, proxies),
+          if (rules.isNotEmpty) (labels.ruleProviders, rules),
+        ]) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+              child: Text(
+                title,
+                style: context.typography.rowTitle.copyWith(
+                  color: surge.textPrimary,
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            sliver: DecoratedSliver(
+              decoration: surface,
+              sliver: SliverList.builder(
+                itemCount: items.length,
+                itemBuilder: (context, index) => ProviderItem(
+                  provider: items[index],
+                  glass: true,
+                  showDivider: index + 1 < items.length,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      ],
     );
   }
 }
@@ -138,11 +216,13 @@ class ProviderItem extends StatelessWidget {
     required this.provider,
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
+    this.glass = false,
   });
 
   final ExternalProvider provider;
   final ProxyListRowPosition rowPosition;
   final bool showDivider;
+  final bool glass;
 
   Future<void> _handleUpdateProvider() async {
     if (provider.vehicleType != 'HTTP') return;
@@ -201,6 +281,15 @@ class ProviderItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final hasUpdated = provider.updateAt.microsecondsSinceEpoch > 0;
+    final name = Text(
+      provider.name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.typography.rowTitle.copyWith(color: surge.textPrimary),
+    );
+    final subscription = SubscriptionInfoView(
+      subscriptionInfo: provider.subscriptionInfo,
+    );
     final radius = BorderRadius.vertical(
       top:
           rowPosition == ProxyListRowPosition.first ||
@@ -243,24 +332,26 @@ class ProviderItem extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      borderRadius: radius,
+      borderRadius: glass ? BorderRadius.zero : radius,
       child: Ink(
-        decoration: BoxDecoration(
-          color: surge.card,
-          borderRadius: radius,
-          border: border,
-          boxShadow:
-              rowPosition == ProxyListRowPosition.first ||
-                  rowPosition == ProxyListRowPosition.single
-              ? [
-                  BoxShadow(
-                    color: surge.shadow.withValues(alpha: 0.10),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
+        decoration: glass
+            ? const BoxDecoration()
+            : BoxDecoration(
+                color: surge.card,
+                borderRadius: radius,
+                border: border,
+                boxShadow:
+                    rowPosition == ProxyListRowPosition.first ||
+                        rowPosition == ProxyListRowPosition.single
+                    ? [
+                        BoxShadow(
+                          color: surge.shadow.withValues(alpha: 0.10),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
+              ),
         child: Stack(
           children: [
             Padding(
@@ -274,23 +365,38 @@ class ProviderItem extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              provider.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.typography.rowTitle.copyWith(
-                                color: surge.textPrimary,
-                              ),
-                            ),
+                            if (glass)
+                              LongPressFullText(
+                                message: provider.name,
+                                child: name,
+                              )
+                            else
+                              name,
                             const SizedBox(height: 5),
                             Text(
-                              hasUpdated
+                              glass
+                                  ? [
+                                      if (hasUpdated)
+                                        provider.updateAt.getLastUpdateTimeDesc(
+                                          context,
+                                        ),
+                                      '${provider.count}${context.appLocalizations.entries}',
+                                    ].join('  ·  ')
+                                  : hasUpdated
                                   ? _providerDesc(context)
                                   : provider.type,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              maxLines: glass ? null : 1,
+                              overflow: glass
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
                               style: context.typography.supporting.copyWith(
-                                color: surge.textSecondary,
+                                color: glass
+                                    ? Color.lerp(
+                                        surge.textSecondary,
+                                        surge.textPrimary,
+                                        .25,
+                                      )
+                                    : surge.textSecondary,
                               ),
                             ),
                           ],
@@ -298,6 +404,7 @@ class ProviderItem extends StatelessWidget {
                       ),
                       const SizedBox(width: 12),
                       _ProviderActionDock(
+                        glass: glass,
                         uploadLabel: context.appLocalizations.upload,
                         syncLabel: context.appLocalizations.sync,
                         canSync: provider.vehicleType == 'HTTP',
@@ -307,11 +414,18 @@ class ProviderItem extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (provider.subscriptionInfo != null) ...[
+                  if (provider.subscriptionInfo != null &&
+                      (!glass || provider.subscriptionInfo!.total > 0)) ...[
                     const SizedBox(height: 10),
-                    SubscriptionInfoView(
-                      subscriptionInfo: provider.subscriptionInfo,
-                    ),
+                    if (glass)
+                      ProgressIndicatorTheme(
+                        data: ProgressIndicatorTheme.of(
+                          context,
+                        ).copyWith(borderRadius: BorderRadius.circular(3)),
+                        child: subscription,
+                      )
+                    else
+                      subscription,
                   ],
                 ],
               ),
@@ -336,6 +450,7 @@ class ProviderItem extends StatelessWidget {
 
 class _ProviderActionDock extends ConsumerWidget {
   const _ProviderActionDock({
+    required this.glass,
     required this.uploadLabel,
     required this.syncLabel,
     required this.canSync,
@@ -345,6 +460,7 @@ class _ProviderActionDock extends ConsumerWidget {
   });
 
   final String uploadLabel;
+  final bool glass;
   final String syncLabel;
   final bool canSync;
   final VoidCallback onUpload;
@@ -354,6 +470,81 @@ class _ProviderActionDock extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isUpdating = canSync && ref.watch(isUpdatingProvider(updatingKey));
+
+    if (glass) {
+      final surge = SurgeTheme.of(context);
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final radius = BorderRadius.circular(18);
+      final ink = surge.textPrimary;
+      Widget button(
+        String label,
+        IconData icon,
+        VoidCallback onTap, {
+        bool loading = false,
+      }) => Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: SurgePressable(
+          semanticLabel: label,
+          enabled: !loading,
+          onTap: onTap,
+          compact: true,
+          borderRadius: radius,
+          overlayInsets: const EdgeInsets.all(-4),
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: loading
+                  ? SizedBox.square(
+                      dimension: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: ink,
+                      ),
+                    )
+                  : Icon(
+                      icon,
+                      size: 17,
+                      color: ink.withValues(alpha: dark ? .86 : .76),
+                    ),
+            ),
+          ),
+        ),
+      );
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            left: 4,
+            right: 4,
+            height: 36,
+            child: DecoratedBox(
+              decoration:
+                  sheetGlassActionDecoration(
+                    context,
+                    radius: radius,
+                    borderWidth: surge.spacing.hairline,
+                  ) ??
+                  BoxDecoration(color: surge.fill, borderRadius: radius),
+            ),
+          ),
+          if (canSync)
+            SizedBox(
+              width: surge.spacing.hairline,
+              height: 16,
+              child: ColoredBox(color: ink.withValues(alpha: dark ? .22 : .16)),
+            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              button(uploadLabel, SurgeIcons.uploadFile, onUpload),
+              if (canSync)
+                button(syncLabel, SurgeIcons.sync, onSync, loading: isUpdating),
+            ],
+          ),
+        ],
+      );
+    }
 
     return SoftOsControlDock(
       children: [

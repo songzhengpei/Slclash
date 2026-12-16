@@ -8,12 +8,18 @@ uniform float uRadius;
 uniform vec4 uFilm;
 uniform float uDark;
 uniform float uPosition;
+uniform vec2 uPassOrigin;
+uniform vec2 uScreenSize;
 uniform sampler2D uBackdrop;
 out vec4 fragColor;
 
 void main() {
   vec2 pixel = FlutterFragCoord().xy;
-  vec2 origin = clamp(uBounds.xy, vec2(0.0), max(uTextureSize - uBounds.zw, vec2(0.0)));
+  // Keep the light in display coordinates. Only sampling and the surface
+  // normal use the local origin of an offscreen stretch pass.
+  bool fullScreen = all(lessThan(abs(uTextureSize - uScreenSize), vec2(0.5)));
+  vec2 topLeft = uBounds.xy - (fullScreen ? vec2(0.0) : uPassOrigin);
+  vec2 origin = clamp(topLeft, vec2(0.0), max(uTextureSize - uBounds.zw, vec2(0.0)));
   vec2 halfSize = uBounds.zw * (0.5 / uDpr);
   vec2 p = (pixel - origin) / uDpr - halfSize;
   float radius = min(uRadius, min(halfSize.x, halfSize.y));

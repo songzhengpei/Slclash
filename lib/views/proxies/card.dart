@@ -3,6 +3,10 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/proxies/common.dart';
+import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
+import 'package:fl_clash/views/proxies/proxy_polish.dart';
+import 'package:fl_clash/views/proxies/proxy_selected_surface.dart';
+import 'package:fl_clash/views/proxies/scrolling_label.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +21,10 @@ class ProxyCard extends StatelessWidget {
   final bool isExpanded;
   final ProxyListRowPosition rowPosition;
   final bool showDivider;
+  final bool compactColumn;
+  final ProxyLabelPlaybackCoordinator? coordinator;
+  final int playbackOrder;
+  final bool refined;
 
   const ProxyCard({
     super.key,
@@ -28,6 +36,10 @@ class ProxyCard extends StatelessWidget {
     this.isExpanded = false,
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
+    this.compactColumn = false,
+    this.coordinator,
+    this.playbackOrder = 0,
+    this.refined = proxyRefinementEnabled,
   });
 
   void _handleTestCurrentDelay() {
@@ -49,50 +61,98 @@ class ProxyCard extends StatelessWidget {
           selectedProxyNameProvider(groupName),
         );
         final isSelected = selectedProxyName == proxy.name;
+        final selectedSurface =
+            (proxyHierarchyEnabled || compactColumn) && isSelected
+            ? proxySelectedSurface(SurgeTheme.of(context))
+            : null;
+        final resolved = ref.watch(realSelectedProxyStateProvider(proxy.name));
         final fullName = proxyFullDisplayName(
           visibleName: proxy.name,
-          resolved: ref.watch(realSelectedProxyStateProvider(proxy.name)),
+          resolved: resolved,
         );
+        final target =
+            compactColumn &&
+                resolved.group &&
+                resolved.proxyName.isNotEmpty &&
+                resolved.proxyName != proxy.name &&
+                GroupType.values.any((group) => group.name == proxy.type)
+            ? resolved.proxyName
+            : null;
         ProxyTrace.noteHotspotBuild('proxy_card');
+        final mark = groupType.supportsFixedSelection
+            ? _ProxyComputedMark(groupName: groupName, proxy: proxy)
+            : null;
+        final readout = Consumer(
+          builder: (context, ref, child) {
+            final delay = ref.watch(
+              delayProvider(proxyName: proxy.name, testUrl: testUrl),
+            );
+            if (proxyPolishEnabled || compactColumn) {
+              return ProxyDelayPill(
+                compact: compactColumn,
+                refined: refined,
+                delay: delay,
+                selected: isSelected,
+                selectedSurface: selectedSurface,
+                onTap: _handleTestCurrentDelay,
+              );
+            }
+            return SurgeDelayPill(delay: delay, onTap: _handleTestCurrentDelay);
+          },
+        );
         return LongPressFullText(
-          message: fullName,
+          message: target == null ? fullName : '$fullName · ${proxy.type}',
           child: SurgeSelectableRow(
             key: key,
             selected: isSelected,
+            selectedSurfaceColor: selectedSurface,
             onTap: () => _changeProxy(ref),
-            position: switch (rowPosition) {
-              ProxyListRowPosition.single => SurgeSelectableRowPosition.single,
-              ProxyListRowPosition.first => SurgeSelectableRowPosition.first,
-              ProxyListRowPosition.middle => SurgeSelectableRowPosition.middle,
-              ProxyListRowPosition.last => SurgeSelectableRowPosition.last,
-            },
-            showBorder: true,
-            showDivider: showDivider,
+            position: compactColumn
+                ? SurgeSelectableRowPosition.middle
+                : switch (rowPosition) {
+                    ProxyListRowPosition.single =>
+                      SurgeSelectableRowPosition.single,
+                    ProxyListRowPosition.first =>
+                      SurgeSelectableRowPosition.first,
+                    ProxyListRowPosition.middle =>
+                      SurgeSelectableRowPosition.middle,
+                    ProxyListRowPosition.last =>
+                      SurgeSelectableRowPosition.last,
+                  },
+            showBorder: !compactColumn,
+            showDivider: !compactColumn && showDivider,
+            selectedIndicatorLeft: compactColumn ? 6 : 14,
             dividerInsets: const EdgeInsets.only(left: 32, right: 16),
             dividerOpacity: 0.35,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(32, 7, 12, 7),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _ProxyTextBlock(proxy: proxy, type: type),
-                  ),
-                  if (groupType.supportsFixedSelection) ...[
-                    const SizedBox(width: 8),
-                    _ProxyComputedMark(groupName: groupName, proxy: proxy),
-                  ],
-                  const SizedBox(width: 12),
-                  Consumer(
-                    builder: (context, ref, child) => SurgeDelayPill(
-                      delay: ref.watch(
-                        delayProvider(proxyName: proxy.name, testUrl: testUrl),
-                      ),
-                      onTap: _handleTestCurrentDelay,
+            child: compactColumn
+                ? _ProxyTextBlock(
+                    proxy: proxy,
+                    type: type,
+                    emphasized: selectedSurface != null,
+                    readout: readout,
+                    mark: mark,
+                    target: target,
+                    refined: refined,
+                    coordinator: isSelected && refined ? coordinator : null,
+                    playbackOrder: playbackOrder,
+                  )
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(32, 7, 12, 7),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _ProxyTextBlock(
+                            proxy: proxy,
+                            type: type,
+                            emphasized: selectedSurface != null,
+                          ),
+                        ),
+                        if (mark != null) ...[const SizedBox(width: 8), mark],
+                        const SizedBox(width: 12),
+                        readout,
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
           ),
         );
       },
@@ -101,16 +161,95 @@ class ProxyCard extends StatelessWidget {
 }
 
 class _ProxyTextBlock extends ConsumerWidget {
-  const _ProxyTextBlock({required this.proxy, required this.type});
+  const _ProxyTextBlock({
+    required this.proxy,
+    required this.type,
+    required this.emphasized,
+    this.readout,
+    this.mark,
+    this.target,
+    this.refined = false,
+    this.coordinator,
+    this.playbackOrder = 0,
+  });
 
   final Proxy proxy;
   final ProxyCardType type;
+  final bool emphasized;
+  final Widget? readout;
+  final Widget? mark;
+  final String? target;
+  final bool refined;
+  final ProxyLabelPlaybackCoordinator? coordinator;
+  final int playbackOrder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final surge = SurgeTheme.of(context);
-    final desc = ref.watch(proxyDescProvider(proxy));
-    final subtitle = type == ProxyCardType.min ? proxy.type : desc;
+    final subtitle = readout != null || type == ProxyCardType.min
+        ? proxy.type
+        : ref.watch(proxyDescProvider(proxy));
+    final title = emphasized
+        ? context.typography.selectedCompactRowTitle
+        : context.typography.compactRowTitle;
+    final detailStyle = context.typography.proxyCardSubtitle.copyWith(
+      color: surge.textSecondary,
+    );
+    Widget compactName(String name, TextStyle style, {bool secondary = false}) {
+      final idle = CompactProxyName(
+        name: name,
+        style: style,
+        preferNumber: secondary,
+        refined: refined,
+      );
+      final playback = coordinator;
+      if (playback == null) return idle;
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: ScrollingProxyLabel(
+          text: name,
+          style: style,
+          coordinator: playback,
+          order: playbackOrder * 2 + (secondary ? 1 : 0),
+          replayToken: name,
+          enableInternalLongPress: false,
+          selectedNode: true,
+          overflowLabel: idle,
+        ),
+      );
+    }
+
+    final detail = target != null
+        ? Semantics(
+            excludeSemantics: true,
+            label: '${proxy.type}, $target',
+            child: compactName(target!, detailStyle, secondary: true),
+          )
+        : Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: detailStyle,
+          );
+    if (readout != null) {
+      return Padding(
+        padding: EdgeInsets.only(left: refined ? 13 : 15, right: 8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            compactName(proxy.name, title.copyWith(color: surge.textPrimary)),
+            Row(
+              children: [
+                Expanded(child: detail),
+                ?mark,
+                const SizedBox(width: 4),
+                readout!,
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -120,20 +259,112 @@ class _ProxyTextBlock extends ConsumerWidget {
           proxy.name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: context.typography.compactRowTitle.copyWith(
-            color: surge.textPrimary,
-          ),
+          style: title.copyWith(color: surge.textPrimary),
         ),
         const SizedBox(height: 3),
-        Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.typography.proxyCardSubtitle.copyWith(
-            color: surge.textSecondary,
-          ),
-        ),
+        detail,
       ],
+    );
+  }
+}
+
+/// Keep the identifying end of a long node name visible without splitting
+/// emoji or changing the font size. Short names retain normal text shaping.
+class CompactProxyName extends StatelessWidget {
+  const CompactProxyName({
+    super.key,
+    required this.name,
+    required this.style,
+    this.preferNumber = false,
+    this.refined = false,
+  });
+
+  final String name;
+  final TextStyle style;
+  final bool preferNumber;
+  final bool refined;
+
+  static final _number = RegExp(r'[0-9]+');
+  static final _terminalNumber = RegExp(r'[0-9]+$');
+
+  String _middle(TextPainter painter, double width) {
+    final trimmed = name.trimRight();
+    final tail = _terminalNumber.firstMatch(trimmed)?.group(0) ??
+        trimmed.characters.takeLast(3).toString();
+    final suffix = tail.characters.takeLast(5).toString();
+    final end = TextPainter(
+      text: buildEmojiTextSpan('…$suffix', style),
+      textDirection: painter.textDirection,
+      textScaler: painter.textScaler,
+      maxLines: 1,
+    )..layout();
+    final available = width - end.width;
+    end.dispose();
+    if (available <= 0) return suffix;
+    final glyph = painter.getClosestGlyphForOffset(Offset(available, 0));
+    if (glyph == null) return '…$suffix';
+    final cut = glyph.graphemeClusterCodeUnitRange.start;
+    final prefix = name.substring(0, cut).trimRight();
+    return '$prefix…$suffix';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget label(String text) => EmojiText(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: buildEmojiTextSpan(name, style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final fits = painter.width <= constraints.maxWidth;
+        if (refined && !fits) {
+          final text = _middle(painter, constraints.maxWidth);
+          painter.dispose();
+          return Semantics(
+            excludeSemantics: true,
+            label: name,
+            child: Align(alignment: Alignment.centerLeft, child: label(text)),
+          );
+        }
+        painter.dispose();
+        if (fits) {
+          return Align(alignment: Alignment.centerLeft, child: label(name));
+        }
+
+        final number = _number.allMatches(name).lastOrNull;
+        final tail = name.characters.takeLast(3).toString();
+        final suffix =
+            number != null &&
+                number.start > 0 &&
+                (preferNumber || number.start < name.length - tail.length)
+            ? name.substring(number.start)
+            : tail;
+        return Semantics(
+          excludeSemantics: true,
+          label: name,
+          child: Row(
+            children: [
+              Flexible(
+                child: label(name.substring(0, name.length - suffix.length)),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * .48,
+                ),
+                child: label(suffix),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
