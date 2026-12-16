@@ -176,6 +176,7 @@ func updateConfig(params *UpdateParams) error {
 }
 
 func updateConfigLocked(params *UpdateParams) error {
+	advanceSelectionEpoch()
 	general := currentConfig.General
 	if params.AllowLan != nil {
 		general.AllowLan = *params.AllowLan
@@ -352,6 +353,10 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 }
 
 func installDocumentLocked(next *config.Config, groups groupManifest, params *SetupParams, digest string) error {
+	advanceSelectionEpoch()
+	// Never inherit permission to persist from a previous runtime, even
+	// with identical YAML. Dependency verification grants it explicitly.
+	selectionTemporaryOnly = true
 	defaultTestURL = params.TestURL
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL

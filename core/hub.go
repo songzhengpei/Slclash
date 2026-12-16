@@ -872,15 +872,26 @@ func handleQuickSetup(initParams, setupParams string) string {
 	// Keep initialization, provider materialization and readiness under the
 	// same lock, before the native service is allowed to start listeners.
 	params := defaultSetupParams()
-	if err := json.Unmarshal([]byte(setupParams), params); err != nil {
+	request := struct {
+		*SetupParams
+		DegradedTicket string `json:"slclash-degraded-ticket"`
+	}{SetupParams: params}
+	if err := json.Unmarshal([]byte(setupParams), &request); err != nil {
 		return err.Error()
 	}
 	if err := applyConfigLocked(params); err != nil {
 		return err.Error()
 	}
-	if _, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap); err != nil {
+	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap)
+	if err != nil {
 		activeConfigSHA = ""
 		return err.Error()
+	}
+	// Android opts in with a one-use ticket on the wire only. Legacy callers
+	// still receive empty success, even when using an explicit empty fallback.
+	selectionTemporaryOnly = degraded
+	if degraded && request.DegradedTicket != "" {
+		return "slclash-degraded:" + request.DegradedTicket
 	}
 	return ""
 }
