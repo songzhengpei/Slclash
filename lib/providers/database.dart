@@ -70,7 +70,7 @@ class Profiles extends _$Profiles {
     final previous = List<Profile>.from(state);
     final current = previous.where((item) => item.id == profile.id).firstOrNull;
     final newProfile = previous.optimizeLabel(
-      current == null ? profile : profile.copyWith(order: current.order),
+      prepareProfileForPut(current, profile),
     );
     state = previous.copyAndPut(newProfile, (item) => item.id == newProfile.id);
     unawaited(
