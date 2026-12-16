@@ -120,6 +120,7 @@ func handleShutdown() bool {
 	isRunning = false
 	stopListeners()
 	executor.Shutdown()
+	activeConfigSHA = ""
 	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
 	handleForceGC()
@@ -422,8 +423,8 @@ func getProxyNameList() []string {
 		return nil
 	}
 
-	if len(currentProxyGroupNames) > 0 {
-		return append([]string{}, currentProxyGroupNames...)
+	if len(currentGroups.names) > 0 {
+		return append([]string{}, currentGroups.names...)
 	}
 
 	names := make([]string, 0, len(currentConfig.Proxies))
@@ -867,5 +868,19 @@ func handleQuickSetup(initParams, setupParams string) string {
 	if !initClashLocked(initParams) {
 		return "init failed"
 	}
-	return setupConfigLocked([]byte(setupParams))
+	// A confirmed document can lose its provider cache between launches.
+	// Keep initialization, provider materialization and readiness under the
+	// same lock, before the native service is allowed to start listeners.
+	params := defaultSetupParams()
+	if err := json.Unmarshal([]byte(setupParams), params); err != nil {
+		return err.Error()
+	}
+	if err := applyConfigLocked(params); err != nil {
+		return err.Error()
+	}
+	if _, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap); err != nil {
+		activeConfigSHA = ""
+		return err.Error()
+	}
+	return ""
 }

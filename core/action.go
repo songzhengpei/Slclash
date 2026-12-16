@@ -75,6 +75,10 @@ func handleAction(action *Action, result ActionResult) {
 		data := []byte(action.Data.(string))
 		result.success(handleUpdateConfig(data))
 		return
+	case "applyCandidate":
+		request, _ := action.Data.(string)
+		result.success(handleApplyCandidate(request))
+		return
 	case setupConfigMethod:
 		data := []byte(action.Data.(string))
 		result.success(handleSetupConfig(data))
