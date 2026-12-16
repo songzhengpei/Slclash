@@ -10,6 +10,7 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:flutter/foundation.dart'
     show immutable, kDebugMode, protected, visibleForTesting;
+import 'package:intl/intl.dart' show Intl;
 
 part 'media_check_reply.dart';
 part 'media_check_store.dart';
@@ -806,6 +807,13 @@ class MediaCheckResult {
 
 // ── MediaCheckItem ─────────────────────────────────────────────────────────
 
+enum YouTubePremiumEvidence {
+  unavailableMarker,
+  pageMarker,
+  regionEstimate,
+  unknown,
+}
+
 class MediaCheckItem {
   const MediaCheckItem({
     required this.status,
@@ -831,8 +839,10 @@ class MediaCheckItem {
   final bool? premiumAvailable;
   final String error;
 
+  /// Trace and region ranking only. Account access is not tested.
   bool get isChatGPTAvailable => status == 'clean';
 
+  /// Legacy candidate group for sorting and TTL only. Never count it as CN.
   bool get isYouTubeCN =>
       status == 'cn_confirmed' ||
       status == 'cn_inferred' ||
@@ -840,9 +850,54 @@ class MediaCheckItem {
       region.toUpperCase() == 'CN' ||
       evidence == 'google-cn';
 
+  // Go also emits CN + cn_confirmed for a mention of www.google.cn in the
+  // absence of a country field. Preserve the wire sample but separate this hint.
+  String? get observedYouTubeRegion {
+    final code = region.trim().toUpperCase();
+    if (code.isEmpty) return null;
+    if (code == 'CN' && (evidence == 'google-cn' || status == 'cn_inferred')) {
+      return null;
+    }
+    return code;
+  }
+
+  bool get isYouTubeCNConfirmed =>
+      status == 'cn_confirmed' && observedYouTubeRegion == 'CN';
+
+  bool get isYouTubeCNInferred =>
+      observedYouTubeRegion == null &&
+      (status == 'cn_inferred' ||
+          (status == 'cn_confirmed' && evidence == 'google-cn'));
+
+  /// Timeout and transport failure leave reachability unconfirmed.
+  bool get hasYouTubePageResponse => switch (status) {
+    'available' || 'unavailable' || 'cn_confirmed' || 'unknown' => true,
+    _ => false,
+  };
+
+  YouTubePremiumEvidence get youTubePremiumEvidence {
+    if (status == 'unavailable') {
+      return YouTubePremiumEvidence.unavailableMarker;
+    }
+    if (status == 'available' && evidence == 'page-marker') {
+      return YouTubePremiumEvidence.pageMarker;
+    }
+    if ((status == 'available' || status == 'cn_confirmed') &&
+        observedYouTubeRegion != null &&
+        premiumAvailable != null) {
+      return YouTubePremiumEvidence.regionEstimate;
+    }
+    return YouTubePremiumEvidence.unknown;
+  }
+
+  String _withRegion(String label) {
+    final observed = observedYouTubeRegion;
+    return observed == null ? label : '$label ($observed)';
+  }
+
   String get chatGPTCompactLabel {
     if (status == 'clean') {
-      return region.isEmpty ? '解锁' : '解锁($region)';
+      return region.isEmpty ? '未知' : '地区 $region';
     }
     return switch (status) {
       'blocked' => '阻断',
@@ -853,13 +908,27 @@ class MediaCheckItem {
     };
   }
 
+  String _youtubePositiveLabel(String country, String unknown, String marker) {
+    if (youTubePremiumEvidence == YouTubePremiumEvidence.pageMarker) {
+      return marker;
+    }
+    final observed = observedYouTubeRegion;
+    if (observed == null || observed == 'CN') return unknown;
+    return '$country $observed';
+  }
+
   String get youtubeCompactLabel {
     return switch (status) {
-      'cn_confirmed' => '送中',
-      'cn_inferred' => '疑似送中',
-      'unavailable' => '送中',
-      'available' => region.isEmpty ? '解锁' : '解锁($region)',
-      'unknown' || 'failed' || 'timeout' => '超时',
+      'cn_confirmed' || 'cn_inferred' =>
+        isYouTubeCNConfirmed
+            ? '送中'
+            : isYouTubeCNInferred
+            ? '疑似送中'
+            : _withRegion('未知'),
+      'unavailable' => _withRegion('Premium 不可用'),
+      'available' => _youtubePositiveLabel('地区', '未知', 'Premium 页面标记'),
+      'unknown' => '未知',
+      'failed' || 'timeout' => '超时',
       'skipped' => 'N/A',
       _ => '超时',
     };
@@ -867,7 +936,7 @@ class MediaCheckItem {
 
   String localizedChatGPTCompactLabel(AppLocalizations l10n) {
     if (status == 'clean') {
-      return region.isEmpty ? l10n.unlocked : l10n.unlockedWithRegion(region);
+      return region.isEmpty ? l10n.unknown : '${l10n.country} $region';
     }
     return switch (status) {
       'blocked' || 'disallowed_isp' || 'unsupported' => l10n.blocked,
@@ -878,10 +947,21 @@ class MediaCheckItem {
 
   String localizedYoutubeCompactLabel(AppLocalizations l10n) {
     return switch (status) {
-      'cn_confirmed' || 'unavailable' => l10n.routedToChina,
-      'cn_inferred' => l10n.possiblyRoutedToChina,
-      'available' =>
-        region.isEmpty ? l10n.unlocked : l10n.unlockedWithRegion(region),
+      'cn_confirmed' || 'cn_inferred' =>
+        isYouTubeCNConfirmed
+            ? l10n.routedToChina
+            : isYouTubeCNInferred
+            ? l10n.possiblyRoutedToChina
+            : _withRegion(l10n.unknown),
+      'unavailable' => _withRegion('Premium ${l10n.unavailable}'),
+      'available' => _youtubePositiveLabel(
+        l10n.country,
+        l10n.unknown,
+        Intl.getCurrentLocale().startsWith('zh')
+            ? 'Premium 页面标记'
+            : 'Premium page marker',
+      ),
+      'unknown' => l10n.unknown,
       'skipped' => 'N/A',
       _ => l10n.timedOut,
     };

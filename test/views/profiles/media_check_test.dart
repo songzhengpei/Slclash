@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -67,8 +69,8 @@ void main() {
 
       final entry = cache.entries['7::JP01']!;
       expect(entry.samples, hasLength(1));
-      expect(entry.lastResult!.chatGPT.chatGPTCompactLabel, '解锁(JP)');
-      expect(entry.lastResult!.youTube.youtubeCompactLabel, '解锁(JP)');
+      expect(entry.lastResult!.chatGPT.chatGPTCompactLabel, '地区 JP');
+      expect(entry.lastResult!.youTube.youtubeCompactLabel, '地区 JP');
       expect(entry.lastResult!.https.delay, 92);
       expect(entry.health.greenRate, 1);
       expect(entry.health.greenStreak, 1);
@@ -404,10 +406,155 @@ void main() {
   });
 
   group('MediaCheckItem labels', () {
+    test(
+      'trace and Premium outcomes retain evidence without promoting hints',
+      () {
+        final strings = AppLocalizations();
+        const gpt = MediaCheckItem(
+          status: 'clean',
+          region: 'US',
+          evidence: 'trace',
+        );
+        expect(
+          gpt.localizedChatGPTCompactLabel(strings),
+          '${strings.country} US',
+        );
+        const jp = MediaCheckItem(
+          status: 'unavailable',
+          region: 'JP',
+          evidence: 'countryCode',
+          premiumAvailable: false,
+        );
+        final original = jp.toJson();
+        final item = MediaCheckItem.fromJson(original);
+        expect(item.observedYouTubeRegion, 'JP');
+        expect(item.isYouTubeCN, isTrue);
+        expect(item.isYouTubeCNConfirmed, isFalse);
+        expect(item.isYouTubeCNInferred, isFalse);
+        expect(item.hasYouTubePageResponse, isTrue);
+        expect(
+          item.youTubePremiumEvidence,
+          YouTubePremiumEvidence.unavailableMarker,
+        );
+        expect(
+          item.localizedYoutubeCompactLabel(strings),
+          'Premium ${strings.unavailable} (JP)',
+        );
+        expect(item.toJson(), original);
+        const marker = MediaCheckItem(
+          status: 'available',
+          evidence: 'page-marker',
+          premiumAvailable: true,
+        );
+        expect(
+          marker.youTubePremiumEvidence,
+          YouTubePremiumEvidence.pageMarker,
+        );
+        expect(marker.observedYouTubeRegion, isNull);
+        const byRegion = MediaCheckItem(
+          status: 'available',
+          region: 'US',
+          evidence: 'GL',
+          premiumAvailable: true,
+        );
+        expect(
+          byRegion.youTubePremiumEvidence,
+          YouTubePremiumEvidence.regionEstimate,
+        );
+        expect(
+          const MediaCheckItem(status: 'unknown').hasYouTubePageResponse,
+          isTrue,
+        );
+        expect(
+          const MediaCheckItem(status: 'timeout').hasYouTubePageResponse,
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'YouTube labels distinguish a response, a region and a page marker',
+      () async {
+        final strings = await AppLocalizations.load(const Locale('en'));
+        const marker = MediaCheckItem(
+          status: 'available',
+          evidence: 'page-marker',
+          premiumAvailable: true,
+        );
+        expect(marker.youtubeCompactLabel, 'Premium 页面标记');
+        expect(
+          marker.localizedYoutubeCompactLabel(strings),
+          'Premium page marker',
+        );
+        const unknown = MediaCheckItem(status: 'unknown');
+        expect(unknown.localizedYoutubeCompactLabel(strings), strings.unknown);
+        for (final sample in [
+          const MediaCheckItem(
+            status: 'available',
+            region: 'US',
+            evidence: 'GL',
+            premiumAvailable: true,
+          ),
+          MediaCheckItem.fromJson({'status': 'available', 'region': 'US'}),
+        ]) {
+          expect(sample.youtubeCompactLabel, '地区 US');
+          expect(
+            sample.localizedYoutubeCompactLabel(strings),
+            '${strings.country} US',
+          );
+        }
+        const legacy = MediaCheckItem(status: 'available');
+        expect(legacy.youtubeCompactLabel, '未知');
+        expect(legacy.localizedYoutubeCompactLabel(strings), strings.unknown);
+      },
+    );
+
+    test('a body hint, an unknown region and conflicts cannot confirm CN', () {
+      final strings = AppLocalizations();
+      const confirmed = MediaCheckItem(
+        status: 'cn_confirmed',
+        region: 'CN',
+        evidence: 'countryCode',
+      );
+      expect(confirmed.isYouTubeCNConfirmed, isTrue);
+      expect(
+        confirmed.localizedYoutubeCompactLabel(strings),
+        strings.routedToChina,
+      );
+      const hint = MediaCheckItem(
+        status: 'cn_confirmed',
+        region: 'CN',
+        evidence: 'google-cn',
+        premiumAvailable: false,
+      );
+      expect(hint.observedYouTubeRegion, isNull);
+      expect(hint.isYouTubeCNInferred, isTrue);
+      expect(
+        hint.localizedYoutubeCompactLabel(strings),
+        strings.possiblyRoutedToChina,
+      );
+      for (final other in [
+        hint,
+        const MediaCheckItem(status: 'cn_inferred', region: 'CN'),
+        const MediaCheckItem(status: 'cn_confirmed'),
+        const MediaCheckItem(status: 'cn_confirmed', region: 'US'),
+        const MediaCheckItem(status: 'unavailable'),
+        const MediaCheckItem(status: 'failed', region: 'CN'),
+        const MediaCheckItem(status: 'unknown'),
+      ]) {
+        expect(other.isYouTubeCNConfirmed, isFalse);
+        expect(
+          other.localizedYoutubeCompactLabel(strings),
+          isNot(strings.routedToChina),
+        );
+        expect(other.youtubeCompactLabel, isNot('送中'));
+      }
+    });
+
     test('collapses negative unlock states into timeout and blocked', () {
       expect(
         const MediaCheckItem(status: 'clean', region: 'JP').chatGPTCompactLabel,
-        '解锁(JP)',
+        '地区 JP',
       );
       expect(const MediaCheckItem(status: 'failed').chatGPTCompactLabel, '超时');
       expect(const MediaCheckItem(status: 'timeout').chatGPTCompactLabel, '超时');
@@ -430,11 +577,11 @@ void main() {
           status: 'unavailable',
           region: 'HK',
         ).youtubeCompactLabel,
-        '送中',
+        'Premium 不可用 (HK)',
       );
       expect(const MediaCheckItem(status: 'failed').youtubeCompactLabel, '超时');
       expect(const MediaCheckItem(status: 'timeout').youtubeCompactLabel, '超时');
-      expect(const MediaCheckItem(status: 'unknown').youtubeCompactLabel, '超时');
+      expect(const MediaCheckItem(status: 'unknown').youtubeCompactLabel, '未知');
     });
   });
 
@@ -567,7 +714,35 @@ void main() {
 
   group('ProfileMediaCheckView', () {
     testWidgets('renders control card and fixed filter grid', (tester) async {
-      SharedPreferences.setMockInitialValues({});
+      var cache = const MediaCheckCache(entries: {});
+      for (final sample in const {
+        '🇯🇵 JP01': MediaCheckItem(
+          status: 'unavailable',
+          region: 'JP',
+          premiumAvailable: false,
+        ),
+        '🇭🇰 HK01': MediaCheckItem(
+          status: 'cn_confirmed',
+          region: 'CN',
+          evidence: 'countryCode',
+        ),
+      }.entries) {
+        cache = cache.addResult(
+          key: '1::${sample.key}',
+          profileId: 1,
+          profileLabel: 'Daily',
+          proxyName: sample.key,
+          result: MediaCheckResult.fromJson({
+            'name': sample.key,
+            'profile-id': 1,
+            'youtube': sample.value.toJson(),
+          }),
+          mode: 'youtube',
+        );
+      }
+      SharedPreferences.setMockInitialValues({
+        mediaCheckCacheKey: jsonEncode(cache),
+      });
       final container = ProviderContainer();
       globalState.container = container;
       addTearDown(container.dispose);
@@ -639,6 +814,15 @@ void main() {
       expect(find.text('YouTube'), findsWidgets);
       expect(find.text('健康'), findsWidgets);
       expect(find.text('检测结果会展示在这里'), findsOneWidget);
+      // Historical JP + unavailable stays in the sorted candidate group,
+      // but the live metric must count only the other, confirmed CN sample.
+      final metric = find
+          .ancestor(of: find.text('送中候选'), matching: find.byType(Row))
+          .first;
+      expect(
+        find.descendant(of: metric, matching: find.text('1')),
+        findsOneWidget,
+      );
     });
   });
 }

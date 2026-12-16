@@ -1743,7 +1743,7 @@ class _MediaCheckSummary {
       if (entry.hasMode('gpt') && result.chatGPT.isChatGPTAvailable) {
         chatGPT++;
       }
-      if (entry.hasMode('youtube') && result.youTube.isYouTubeCN) {
+      if (entry.hasMode('youtube') && result.youTube.isYouTubeCNConfirmed) {
         youtubeCN++;
       }
       if (entry.hasMode('health') && entry.health.isStableLowLatency) {

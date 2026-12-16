@@ -35,6 +35,9 @@
 ## 媒体检测与界面
 
 - GPT、YouTube 和健康检测各自独立运行。进入媒体检测页不会发起 GPT 或 YouTube 检测。健康检测限制并发，复用有效缓存，并跳过冷却中的节点。
+- GPT 的 trace 只观测请求地区。clean 表示地区通过内置规则，无法证明账号可登录或完整对话可用。
+- YouTube 页面响应、地区、Premium 标记与推断分开解释。仅明确的 CN 地区与确认状态一致时计数。正文中的 google.cn 字样只算推断，Premium 不可用仍保留原地区。历史排序和缓存期限沿用原候选分组，原样本在读取时重新判定。
+- 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。
 - UI 使用 Material `TextTheme` 和 `SurgeTypography` 语义角色。修改全局字阶从主题定义入手，组件沿用现有角色。
 
 入口：[媒体检测回归](../test/views/profiles/media_check_test.dart) · [字体主题](../lib/theme/typography/) · [字体检查](../test/theme/typography/)
