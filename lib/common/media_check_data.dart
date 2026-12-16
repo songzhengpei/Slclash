@@ -113,8 +113,35 @@ class MediaCheckCacheStore {
     }
   }
 
+  // A background read-modify-write must not replace an unreadable cache
+  // with just this batch. The manual page retains its tolerant load above.
+  Future<MediaCheckCache> loadForObservation() async {
+    if (!await preferences.isInit) {
+      throw StateError('Media check storage unavailable');
+    }
+    final raw = await preferences.getString(mediaCheckCacheKey);
+    if (raw == null) return const MediaCheckCache(entries: {});
+    final data = json.decode(raw) as Map<String, dynamic>;
+    if (data['version'] != 2 || data['entries'] is! Map) {
+      throw const FormatException('Invalid media check cache');
+    }
+    final cache = MediaCheckCache.fromJson(data);
+    for (final item in cache.entries.entries) {
+      final entry = item.value;
+      if (entry.key != item.key ||
+          entry.key != '${entry.profileId}::${entry.proxyName}') {
+        throw const FormatException('Invalid media check identity');
+      }
+    }
+    return cache.purgeExpired();
+  }
+
+  Future<bool> saveForObservation(MediaCheckCache cache) {
+    return preferences.setString(mediaCheckCacheKey, json.encode(cache));
+  }
+
   Future<void> save(MediaCheckCache cache) async {
-    await preferences.setString(mediaCheckCacheKey, json.encode(cache));
+    await saveForObservation(cache);
   }
 }
 

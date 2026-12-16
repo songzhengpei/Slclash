@@ -282,10 +282,13 @@ class CoreController {
     int? profileId,
     bool healthOnly = false,
     String mode = 'full',
+    bool Function()? isCurrent,
   }) async {
     final profilePath = profileId == null
         ? null
         : await appPath.getProfilePath(profileId.toString());
+    // A background task may lose its runtime identity while awaiting the path.
+    if (isCurrent != null && !isCurrent()) return '';
     return _interface.mediaCheck(
       proxyName,
       profilePath: profilePath,

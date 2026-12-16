@@ -428,19 +428,39 @@ class UiAutoRefreshEnabled extends _$UiAutoRefreshEnabled
 class MediaCheckSelectedProfileId extends _$MediaCheckSelectedProfileId
     with AutoDisposeNotifierMixin {
   static const _key = 'media-check-selected-profile-id';
+  late Future<bool> _initialLoad;
+  int _revision = 0;
+  int get revision => _revision;
 
   @override
   int? build() {
-    _load();
+    _initialLoad = _load();
     return null;
   }
 
-  Future<void> _load() async {
-    final id = await preferences.getInt(_key);
-    if (id != null) state = id;
+  // Null means no preference only after a successful read. A user selection
+  // made while the read is pending always wins, including on a read failure.
+  Future<bool> ensureLoaded() async {
+    final owner = ref;
+    final loaded = state != null || await _initialLoad;
+    return owner.mounted && (loaded || state != null);
+  }
+
+  Future<bool> _load() async {
+    final owner = ref;
+    try {
+      if (!await preferences.isInit || !owner.mounted) return false;
+      final id = await preferences.getInt(_key);
+      if (!owner.mounted) return false;
+      if (id != null && state == null) state = id;
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> select(int profileId) async {
+    if (state != profileId) _revision++;
     state = profileId;
     await preferences.setInt(_key, profileId);
   }

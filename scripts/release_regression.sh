@@ -8,6 +8,7 @@ flutter test --no-pub \
   test/core/controller_test.dart test/services/profile_source_mutation_test.dart \
   test/settings test/services/backup test/services/unified_backup_export \
   test/providers/action_test.dart test/providers/health_observation_test.dart \
+  test/providers/health_observation_batch_test.dart \
   test/plugins/service_terminal_semantics_test.dart test/views/profiles/media_check_test.dart \
   test/common/update_test.dart
 (cd core && go test -count=1 ./providerbridge ./configfixture)

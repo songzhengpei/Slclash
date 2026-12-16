@@ -1553,7 +1553,7 @@ final class MediaCheckSelectedProfileIdProvider
 }
 
 String _$mediaCheckSelectedProfileIdHash() =>
-    r'a3d2738b0b080170a7e76fab72fd4e97b16c8a9d';
+    r'8d449ffeb71d1da068fcab4890fc4016504bac37';
 
 /// Tracks the profile ID selected in the media check page for
 /// background health observation. Persisted to preferences so the

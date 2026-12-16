@@ -9,6 +9,8 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/providers/health_observation_target.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -134,8 +136,9 @@ int healthObservationWorkerCount({
   bool networkPowerLimited = false,
 }) {
   if (eligibleProxyCount <= 0 || powerSaveMode) return 0;
-  if (!screenOn || cellular || networkPowerLimited)
+  if (!screenOn || cellular || networkPowerLimited) {
     return math.min(5, eligibleProxyCount);
+  }
   final maxWorkers = appForeground ? 10 : 5;
   return math.min(maxWorkers, eligibleProxyCount);
 }
@@ -153,6 +156,114 @@ bool healthObservationLooksStuck({
 }) {
   if (!isObserving || lastAttemptAt == null) return false;
   return now.difference(lastAttemptAt) > const Duration(minutes: 10);
+}
+
+// A successful Go checkHTTPS always returns a sorted array, even when all
+// three probes failed. A lookup error instead has a top-level error and
+// values: null. MediaCheckResult.fromJson alone erases that distinction.
+MediaCheckResult? _decodeHealthReply(String raw, String name) {
+  if (raw.isEmpty || name.isEmpty) return null;
+  final data = json.decode(raw) as Map<String, dynamic>;
+  if (data['name'] != name ||
+      data['error'] != null ||
+      data['checked-at'] is! int ||
+      (data['checked-at'] as int) <= 0 ||
+      (data['checked-at'] as int) > 8640000000000000 ||
+      data['chatgpt']?['status'] != 'skipped' ||
+      data['youtube']?['status'] != 'skipped') {
+    return null;
+  }
+  final https = data['https'] as Map<String, dynamic>;
+  final values = https['values'] as List;
+  if (https['total'] != 3 ||
+      https['success'] != values.length ||
+      values.length > 3 ||
+      https['delay'] != (values.isEmpty ? -1 : values[values.length ~/ 2])) {
+    return null;
+  }
+  var previous = 0;
+  for (final value in values) {
+    if (value is! int || value <= 0 || value > 65535 || value < previous) {
+      return null;
+    }
+    previous = value;
+  }
+  return MediaCheckResult.fromJson(data);
+}
+
+@visibleForTesting
+Future<({bool success, String? skipReason})> runHealthObservationBatch({
+  required int profileId,
+  required String profileLabel,
+  required Iterable<String> proxyNames,
+  required MediaCheckCacheStore cacheStore,
+  required Future<int> Function(int count) readWorkerCount,
+  required bool Function() isCurrent,
+  required Future<String> Function(String name) check,
+}) async {
+  const changed = (success: false, skipReason: 'profileChanged');
+  if (!isCurrent()) return changed;
+  MediaCheckCache cache;
+  try {
+    cache = await cacheStore.loadForObservation();
+  } catch (_) {
+    return (success: false, skipReason: 'cacheReadFailed');
+  }
+  if (!isCurrent()) return changed;
+  final eligible = proxyNames.where((name) {
+    final entry = cache.entries['$profileId::$name'];
+    return entry == null || !entry.isObservationCoolingDown();
+  }).toList();
+  if (eligible.isEmpty) return (success: false, skipReason: 'allCoolingDown');
+  final workerCount = await readWorkerCount(eligible.length);
+  if (!isCurrent()) return changed;
+  if (workerCount <= 0) {
+    return (success: false, skipReason: 'observationPaused');
+  }
+
+  var nextIndex = 0;
+  var observed = 0;
+  var anyReachable = false;
+  Future<void> worker() async {
+    while (nextIndex < eligible.length && isCurrent()) {
+      final name = eligible[nextIndex++];
+      MediaCheckResult? result;
+      try {
+        final raw = await check(name);
+        if (!isCurrent()) return;
+        result = _decodeHealthReply(raw, name);
+      } catch (_) {
+        // A transport exception or malformed response is not a node failure.
+        continue;
+      }
+      if (result == null) continue;
+      cache = cache.addHealthResult(
+        key: '$profileId::$name',
+        profileId: profileId,
+        profileLabel: profileLabel,
+        proxyName: name,
+        result: result.copyWith(
+          profileId: profileId,
+          profileLabel: profileLabel,
+        ),
+      );
+      observed++;
+      anyReachable |= result.https.success > 0;
+    }
+  }
+
+  await Future.wait(List.generate(workerCount, (_) => worker()));
+  if (!isCurrent()) return changed;
+  if (observed == 0) return (success: false, skipReason: 'noValidSamples');
+  try {
+    if (!await cacheStore.saveForObservation(cache)) {
+      return (success: false, skipReason: 'cacheWriteFailed');
+    }
+  } catch (_) {
+    return (success: false, skipReason: 'cacheWriteFailed');
+  }
+  if (!isCurrent()) return changed;
+  return (success: anyReachable, skipReason: null);
 }
 
 /// App-level health observation scheduler.
@@ -191,6 +302,8 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   DateTime? _appStartedAt;
   DateTime? _lastLifecycleChangeAt;
   bool _engineReady = false;
+  int _connectionEpoch = 0;
+  int _enableRevision = 0;
 
   /// Whether the scheduler appears stuck (isObserving for > 10 min).
   bool get _looksStuck {
@@ -232,6 +345,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
     // 3. Core reconnects (network recovery / VPN restored) + overdue → request soon.
     ref.listen(coreStatusProvider, (prev, next) {
+      if (prev != next) _connectionEpoch++;
       if (prev != CoreStatus.connected &&
           next == CoreStatus.connected &&
           isOverdue) {
@@ -264,8 +378,10 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
   /// Reload scheduler settings from preferences (enabled, intervalMinutes).
   Future<void> _loadSettings() async {
+    final revision = _enableRevision;
     try {
       final raw = await preferences.getString(_observeSettingsKey);
+      if (!ref.mounted || revision != _enableRevision) return;
       if (raw == null || raw.isEmpty) {
         _scheduleNext();
         return;
@@ -283,7 +399,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       _scheduleNext();
     } catch (_) {
       // Ignore parse errors — keep current settings
-      _scheduleNext();
+      if (ref.mounted && revision == _enableRevision) _scheduleNext();
     }
   }
 
@@ -390,20 +506,21 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
   /// Guarded wrapper that ensures isObserving is always cleaned up.
   Future<void> _performObservationGuarded() async {
+    final generation = state.triggerGeneration;
     try {
-      await _performObservation();
+      await _performObservation(generation);
     } catch (e, s) {
+      if (!_ownsAttempt(generation)) return;
       commonPrint.log(
         'health observation fatal: $e\n$s',
         logLevel: LogLevel.warning,
       );
-      if (state.isObserving) {
-        _completeObservation(skipReason: 'fatalError');
-      } else {
-        _scheduleNext(retryDelay: const Duration(minutes: 2));
-      }
+      _completeObservation(skipReason: 'fatalError');
     }
   }
+
+  bool _ownsAttempt(int generation) =>
+      ref.mounted && state.isObserving && state.triggerGeneration == generation;
 
   /// Execute the health observation batch.
   ///
@@ -417,7 +534,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// Environment unavailability is recorded as a skip with a short retry —
   /// it does NOT pollute node health scores and does NOT push the next
   /// observation far into the future.
-  Future<void> _performObservation() async {
+  Future<void> _performObservation(int generation) async {
     // ── Pre-checks ──────────────────────────────────────────────────────
     final coreStatus = ref.read(coreStatusProvider);
     if (coreStatus != CoreStatus.connected) {
@@ -426,16 +543,60 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     }
 
     // ── Resolve target profile ──────────────────────────────────────────
-    final selectedProfileId = ref.read(mediaCheckSelectedProfileIdProvider);
-    Profile? profile;
-
-    if (selectedProfileId != null) {
-      profile = _findProfileById(selectedProfileId);
+    final enableRevision = _enableRevision;
+    final selection = ref.read(mediaCheckSelectedProfileIdProvider.notifier);
+    final loaded = await selection.ensureLoaded();
+    if (!_ownsAttempt(generation)) return;
+    if (!loaded) {
+      _completeObservation(skipReason: 'selectionUnavailable');
+      return;
     }
-    profile ??= ref.read(currentProfileProvider);
-
-    if (profile == null) {
+    final targetProfile = ref.read(currentProfileProvider);
+    if (targetProfile == null) {
       _completeObservation(skipReason: 'noSelectedProfile');
+      return;
+    }
+
+    // Use the already acknowledged activation. Observation must not apply a
+    // profile, start a VPN or wake a disconnected service to obtain a target.
+    final proxies = ref.read(proxiesActionProvider.notifier);
+    final identity = proxies.captureRuntimeProfileIdentity();
+    final isCurrent = captureHealthObservationGuard(() {
+      if (!_ownsAttempt(generation) ||
+          !state.enabled ||
+          enableRevision != _enableRevision ||
+          ref.read(coreStatusProvider) != CoreStatus.connected ||
+          identity == null ||
+          !identical(proxies, ref.read(proxiesActionProvider.notifier)) ||
+          !proxies.isRuntimeIdentityActive(identity) ||
+          !identical(
+            selection,
+            ref.read(mediaCheckSelectedProfileIdProvider.notifier),
+          )) {
+        return null;
+      }
+      final configuration = settingsRuntimeRecord.value;
+      final profile = ref.read(currentProfileProvider);
+      if (profile == null || configuration == null) return null;
+      final preferred = ref.read(mediaCheckSelectedProfileIdProvider);
+      final selected = preferred == null || preferred == profile.id
+          ? preferred
+          : _findProfileById(preferred)?.id;
+      return (
+        profileId: profile.id,
+        selectedProfileId: selected,
+        selectionRevision: selection.revision,
+        activeProfileId: identity.profileId,
+        configuredProfileId: configuration.config.currentProfileId,
+        configuration: configuration,
+        connectionEpoch: _connectionEpoch,
+        lifecycle: ref.read(setupActionProvider.notifier).lifecycleGeneration,
+        sourceUrl: profile.url,
+        updatedAt: profile.lastUpdateDate,
+      );
+    });
+    if (isCurrent == null) {
+      _completeObservation(skipReason: 'profileNotActive');
       return;
     }
 
@@ -444,7 +605,14 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     try {
       allProxies = await coreController.getRuntimeLeafProxies();
     } catch (_) {
-      _completeObservation(skipReason: 'coreUnavailable');
+      if (_ownsAttempt(generation)) {
+        _completeObservation(skipReason: 'coreUnavailable');
+      }
+      return;
+    }
+    if (!_ownsAttempt(generation)) return;
+    if (!isCurrent()) {
+      _completeObservation(skipReason: 'profileChanged');
       return;
     }
 
@@ -453,24 +621,31 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       return;
     }
 
-    // ── Load current cache for merging health results ───────────────────
-    MediaCheckCache cache;
-    try {
-      cache = await _cacheStore.load();
-    } catch (_) {
-      cache = const MediaCheckCache(entries: {});
-    }
+    final outcome = await runHealthObservationBatch(
+      profileId: targetProfile.id,
+      profileLabel: targetProfile.realLabel,
+      proxyNames: allProxies.map((proxy) => proxy.name),
+      cacheStore: _cacheStore,
+      readWorkerCount: _readWorkerCount,
+      isCurrent: isCurrent,
+      check: (name) => coreController
+          .mediaCheck(
+            name,
+            profileId: targetProfile.id,
+            isCurrent: isCurrent,
+            healthOnly: true,
+            mode: 'health',
+          )
+          .timeout(_mediaCheckTimeout),
+    );
+    if (!_ownsAttempt(generation)) return;
+    _completeObservation(
+      success: outcome.success,
+      skipReason: outcome.skipReason,
+    );
+  }
 
-    final targetProfile = profile;
-    final eligibleProxies = allProxies.where((proxy) {
-      final entry = cache.entries['${targetProfile.id}::${proxy.name}'];
-      return entry == null || !entry.isObservationCoolingDown();
-    }).toList();
-
-    if (eligibleProxies.isEmpty) {
-      _completeObservation(success: true);
-      return;
-    }
+  Future<int> _readWorkerCount(int count) async {
     final powerState = await _readPowerState();
     final connectivityPlusCellular = healthObservationIsCellular(
       ref.read(connectivityResultsProvider),
@@ -486,7 +661,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
         connectivityPlusCellular || isMeteredByNative || isCellularByNative;
 
     final workerCount = healthObservationWorkerCount(
-      eligibleProxyCount: eligibleProxies.length,
+      eligibleProxyCount: count,
       appForeground: ref.read(appForegroundProvider),
       cellular: connectivityPlusCellular,
       screenOn: powerState.screenOn,
@@ -496,7 +671,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     StartupTrace.mark(
       'health_observation_workload',
       extras: {
-        'eligible_proxy_count': eligibleProxies.length,
+        'eligible_proxy_count': count,
         'worker_count': workerCount,
         'foreground': ref.read(appForegroundProvider),
         'screen_on': powerState.screenOn,
@@ -506,86 +681,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       },
     );
 
-    if (workerCount <= 0) {
-      _completeObservation(skipReason: 'observationPaused');
-      return;
-    }
-
-    // ── Test all eligible proxies with bounded concurrency ──────────────
-    var observedCount = 0;
-    var nextIndex = 0;
-
-    Future<void> worker() async {
-      while (nextIndex < eligibleProxies.length) {
-        final proxy = eligibleProxies[nextIndex++];
-        final proxyName = proxy.name;
-        MediaCheckResult result;
-        String? rawResult;
-        String? error;
-
-        try {
-          rawResult = await coreController
-              .mediaCheck(
-                proxyName,
-                profileId: targetProfile.id,
-                healthOnly: true,
-                mode: 'health',
-              )
-              .timeout(_mediaCheckTimeout);
-        } catch (e) {
-          error = '$e';
-        }
-
-        if (rawResult != null && rawResult.isNotEmpty) {
-          try {
-            result =
-                MediaCheckResult.fromJson(
-                  json.decode(rawResult) as Map<String, dynamic>,
-                ).copyWith(
-                  profileId: targetProfile.id,
-                  profileLabel: targetProfile.realLabel,
-                );
-          } catch (e) {
-            result = MediaCheckResult.failed(
-              proxyName,
-              '$e',
-              profileId: targetProfile.id,
-              profileLabel: targetProfile.realLabel,
-            );
-          }
-        } else {
-          result = MediaCheckResult.failed(
-            proxyName,
-            error ?? 'empty result',
-            profileId: targetProfile.id,
-            profileLabel: targetProfile.realLabel,
-          );
-        }
-
-        cache = cache.addHealthResult(
-          key: '${targetProfile.id}::$proxyName',
-          profileId: targetProfile.id,
-          profileLabel: targetProfile.realLabel,
-          proxyName: proxyName,
-          result: result,
-        );
-        observedCount++;
-      }
-    }
-
-    await Future.wait(List.generate(workerCount, (_) => worker()));
-
-    // ── Persist updated cache ───────────────────────────────────────────
-    if (observedCount > 0) {
-      try {
-        await _cacheStore.save(cache);
-      } catch (_) {
-        // Persistence failure is non-fatal; health data is already
-        // collected and will be written on the next successful run.
-      }
-    }
-
-    _completeObservation(success: observedCount > 0);
+    return workerCount;
   }
 
   Future<({bool screenOn, bool powerSaveMode})> _readPowerState() async {
@@ -662,6 +758,10 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       'coreUnavailable' => _retryCoreUnavailable,
       'noSelectedProfile' => _retryNoProfile,
       'noProxies' => _retryNoProxies,
+      'allCoolingDown' ||
+      'profileNotActive' ||
+      'cacheWriteFailed' ||
+      'cacheReadFailed' => Duration(minutes: state.intervalMinutes),
       'fatalError' => const Duration(minutes: 2),
       'observationPaused' => const Duration(minutes: 5),
       _ => _retryNoNetwork,
@@ -678,6 +778,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
   /// Update the enabled flag.
   void setEnabled(bool value) {
+    if (value != state.enabled) _enableRevision++;
     state = state.copyWith(enabled: value);
     _scheduleNext();
     _persistSettings();
