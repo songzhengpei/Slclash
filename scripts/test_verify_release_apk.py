@@ -40,6 +40,19 @@ class VerifyApkTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 check_cert(output, alias, pin)
 
+    def test_signer_labels_and_unrelated_digests(self):
+        sdk = "Signer (minSdkVersion=33, maxSdkVersion=2147483647)"
+        other = (f"Signer #1 public key SHA-256 digest: {CERT}\n"
+                 f"Source Stamp Signer certificate SHA-256 digest: {CERT}\n")
+        self.assertEqual(check_cert(other + OUTPUT.replace("Signer #1", sdk), CERT, CERT), CERT)
+        colon = ":".join(["AB"] * 32)
+        self.assertEqual(check_cert(f"  Signer #1 certificate SHA256 digest:  {colon}\r\n",
+                                    CERT, ""), CERT)
+        for output in (other, OUTPUT + OUTPUT.replace("Signer #1", sdk),
+                       OUTPUT + OUTPUT.replace(CERT, "bad"), OUTPUT.replace(CERT, "00:")):
+            with self.assertRaises(SystemExit):
+                check_cert(output, CERT, "")
+
     def test_package_and_version(self):
         self.assertEqual(check_manifest(BADGING, "1.2.3", 1), 1200)
         with self.assertRaises(SystemExit):

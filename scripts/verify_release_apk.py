@@ -27,12 +27,19 @@ def digest(path):
 
 
 def check_cert(output, expected, pin):
+    # apksigner can label a signer by number or by its SDK range.
+    # Count certificate records before validating the digest, so a malformed
+    # second signer cannot silently disappear. Ignore public keys and stamps.
     signers = re.findall(
-        r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",
-        output, re.MULTILINE,
+        r"^[ \t]*Signer\b[^\r\n]*?\bcertificate(?:[ \t]+#\d+)?[ \t]+"
+        r"SHA-?256[ \t]+digest[ \t]*:[ \t]*([^\r\n]*)",
+        output, re.MULTILINE | re.IGNORECASE,
     )
-    require(len(signers) == 1, "Expected one verified APK signer")
-    actual = signers[0].lower()
+    require(len(signers) == 1, f"Expected one verified APK signer, found {len(signers)}")
+    value = signers[0].strip()
+    require(re.fullmatch(r"(?:[0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})", value),
+            "Invalid APK signer SHA-256 digest")
+    actual = value.replace(":", "").lower()
     require(actual == expected.lower(), "APK signer differs from signing alias")
     if pin:
         require(actual == pin.strip().replace(":", "").lower(), "Signer differs from pinned certificate")
