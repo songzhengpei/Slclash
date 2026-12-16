@@ -61,6 +61,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private lateinit var channel: MethodChannel
 
     private lateinit var scope: CoroutineScope
+    private val pendingInstall = PendingInstall()
 
     private var vpnPrepareCallback: (suspend (Boolean) -> Unit)? = null
 
@@ -194,7 +195,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             }
 
             "installApk" -> {
-                result.success(installApk(call.argument<String>("path")))
+                installApk(call.arguments as? Map<*, *>, result)
             }
 
             else -> {
@@ -283,11 +284,53 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
     }
 
-    private fun installApk(path: String?): Boolean {
-        if (path.isNullOrEmpty()) return false
-        val activity = activityRef?.get() ?: return false
-        val apkFile = File(path)
-        if (!apkFile.exists()) return false
+    private fun installApk(args: Map<*, *>?, result: Result) {
+        val app = GlobalState.application
+        val owner = activityRef
+        if (args == null || app.packageName != "com.slclash.app") {
+            result.success("rejected")
+            return
+        }
+        val reply: (String) -> Unit = result::success
+        if (owner?.get() == null || !pendingInstall.begin(reply)) {
+            result.success("unavailable")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val apkFile = try {
+                claimUpdateApk(
+                    app.cacheDir,
+                    args["path"] as? String,
+                    args["sha256"] as? String,
+                    args["versionName"] as? String,
+                    app.packageManager::acceptsRelease,
+                )
+            } catch (_: Exception) {
+                null
+            }
+            var launched = false
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    if (!pendingInstall.owns(reply)) return@withContext
+                    val activity = owner.get()
+                    val outcome = when {
+                        activityRef !== owner || activity == null || activity.isFinishing ||
+                            activity.isDestroyed || !activity.hasWindowFocus() -> "unavailable"
+                        apkFile == null -> "rejected"
+                        else -> launchInstaller(activity, apkFile)
+                    }
+                    launched = outcome == "launched"
+                    pendingInstall.complete(reply, outcome)
+                }
+            } finally {
+                if (!launched) apkFile?.delete()
+            }
+        }.invokeOnCompletion {
+            pendingInstall.complete(reply, "unavailable")
+        }
+    }
+
+    private fun launchInstaller(activity: Activity, apkFile: File): String {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val canInstall = GlobalState.application.packageManager.canRequestPackageInstalls()
@@ -296,7 +339,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                         data = "package:${GlobalState.application.packageName}".toUri()
                     }
                     activity.startActivity(settingsIntent)
-                    return false
+                    return "permissionRequired"
                 }
             }
 
@@ -311,9 +354,9 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             activity.startActivity(intent)
-            true
+            "launched"
         } catch (_: Exception) {
-            false
+            "unavailable"
         }
     }
 
@@ -504,6 +547,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        pendingInstall.cancel()
         channel.setMethodCallHandler(null)
         scope.cancel()
     }
