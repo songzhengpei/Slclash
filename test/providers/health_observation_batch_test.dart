@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Store extends MediaCheckCacheStore {
+  _Store() : super.isolated();
   var cache = const MediaCheckCache(entries: {});
   var writes = 0;
   bool writable = true;
@@ -62,6 +63,45 @@ void main() {
       check: check,
     );
   }
+
+  test(
+    'retry clock uses confirmed reachability and storage outcomes',
+    () async {
+      var now = DateTime.utc(2026);
+      Future<void> advance(
+        Future<String> Function(String) check,
+        int minutes, {
+        List<String> names = const ['a'],
+      }) async {
+        final outcome = await run(check, names: names);
+        final next = nextHealthObservationAt(
+          now: now,
+          success: outcome.success,
+          skipReason: outcome.skipReason,
+          intervalMinutes: 40,
+        );
+        expect(next.difference(now), Duration(minutes: minutes));
+        now = next;
+      }
+
+      for (var i = 0; i < 3; i++) {
+        await advance((_) async => '', 2);
+      }
+      expect(store.cache.entries, isEmpty);
+      await advance(
+        (name) async => name == 'b' ? _reply(name, [12]) : '',
+        40,
+        names: ['a', 'b'],
+      );
+      for (var i = 0; i < 3; i++) {
+        await advance((name) async => _reply(name, []), 2);
+      }
+      await advance((_) async => fail('cooldown must not dispatch'), 40);
+      store.writable = false;
+      await advance((name) async => _reply(name, [8]), 40, names: ['c']);
+      expect(store.cache.entries.containsKey('1::c'), isFalse);
+    },
+  );
 
   test('three empty replies neither succeed nor cool a healthy node', () async {
     await run((name) async => _reply(name, [1, 2, 3]));

@@ -11,7 +11,7 @@ flutter test --no-pub \
   test/providers/action_test.dart test/providers/health_observation_test.dart \
   test/providers/health_observation_batch_test.dart \
   test/plugins/service_terminal_semantics_test.dart test/views/profiles/media_check_test.dart \
-  test/common/update_test.dart
+  test/common/update_test.dart test/common/media_check_store_test.dart
 race=()
 if [[ "$(go env GOHOSTOS)" == linux && "$(go env CGO_ENABLED)" == 1 ]]; then
   race=(-race)

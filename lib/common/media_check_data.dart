@@ -8,7 +8,11 @@ import 'dart:math' as math;
 
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:flutter/foundation.dart' show immutable, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show immutable, kDebugMode, protected, visibleForTesting;
+
+part 'media_check_reply.dart';
+part 'media_check_store.dart';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -95,53 +99,6 @@ class MediaCheckObserveSettings {
       'interval-minutes': intervalMinutes,
       'last-run-at': lastRunAt,
     };
-  }
-}
-
-// ── MediaCheckCacheStore ───────────────────────────────────────────────────
-
-class MediaCheckCacheStore {
-  Future<MediaCheckCache> load() async {
-    final raw = await preferences.getString(mediaCheckCacheKey);
-    if (raw == null || raw.isEmpty) return const MediaCheckCache(entries: {});
-    try {
-      return MediaCheckCache.fromJson(
-        json.decode(raw) as Map<String, dynamic>,
-      ).purgeExpired();
-    } catch (_) {
-      return const MediaCheckCache(entries: {});
-    }
-  }
-
-  // A background read-modify-write must not replace an unreadable cache
-  // with just this batch. The manual page retains its tolerant load above.
-  Future<MediaCheckCache> loadForObservation() async {
-    if (!await preferences.isInit) {
-      throw StateError('Media check storage unavailable');
-    }
-    final raw = await preferences.getString(mediaCheckCacheKey);
-    if (raw == null) return const MediaCheckCache(entries: {});
-    final data = json.decode(raw) as Map<String, dynamic>;
-    if (data['version'] != 2 || data['entries'] is! Map) {
-      throw const FormatException('Invalid media check cache');
-    }
-    final cache = MediaCheckCache.fromJson(data);
-    for (final item in cache.entries.entries) {
-      final entry = item.value;
-      if (entry.key != item.key ||
-          entry.key != '${entry.profileId}::${entry.proxyName}') {
-        throw const FormatException('Invalid media check identity');
-      }
-    }
-    return cache.purgeExpired();
-  }
-
-  Future<bool> saveForObservation(MediaCheckCache cache) {
-    return preferences.setString(mediaCheckCacheKey, json.encode(cache));
-  }
-
-  Future<void> save(MediaCheckCache cache) async {
-    await saveForObservation(cache);
   }
 }
 
@@ -332,6 +289,7 @@ class MediaCheckCacheEntry {
   final String observeLastReason;
 
   MediaCheckCacheEntry addModeResult(MediaCheckResult result, String mode) {
+    final latest = math.max(result.checkedAt, lastResult?.checkedAt ?? 0);
     final merged = switch (mode) {
       'gpt' => (lastResult ?? result).copyWith(
         chatGPT: result.chatGPT,
@@ -339,7 +297,7 @@ class MediaCheckCacheEntry {
           result.chatGPT.region,
           lastResult?.region ?? '',
         ),
-        checkedAt: result.checkedAt,
+        checkedAt: latest,
       ),
       'youtube' => (lastResult ?? result).copyWith(
         youTube: result.youTube,
@@ -347,7 +305,7 @@ class MediaCheckCacheEntry {
           result.youTube.region,
           lastResult?.region ?? '',
         ),
-        checkedAt: result.checkedAt,
+        checkedAt: latest,
       ),
       _ => result,
     };
@@ -364,11 +322,33 @@ class MediaCheckCacheEntry {
       green: result.https.isGreen,
       chatGPT: lastResult?.chatGPT.isChatGPTAvailable ?? false,
     );
+    // Manual and scheduled health batches may commit in reverse probe order.
+    // Preserve both samples and calculate streaks as of the newest probe.
+    if (samples.isNotEmpty && samples.last.checkedAt > sample.checkedAt) {
+      final ordered = List.of(samples);
+      final index = ordered.indexWhere((s) => s.checkedAt > sample.checkedAt);
+      ordered.insert(index, sample);
+      var replay = copyWith(
+        samples: const [],
+        observeBadStreak: 0,
+        observeSlowStreak: 0,
+        observeLastReason: '',
+        observeCooldownUntil: 0,
+      );
+      for (final item in ordered) {
+        replay = replay._addSample(
+          sample: item,
+          lastResult: lastResult ?? result,
+          mode: 'health',
+        );
+      }
+      return replay;
+    }
     final nextLastResult = lastResult == null
         ? result
         : lastResult!.copyWith(
             https: result.https,
-            checkedAt: result.checkedAt,
+            checkedAt: math.max(lastResult!.checkedAt, result.checkedAt),
           );
     return _addSample(
       sample: sample,
@@ -493,9 +473,11 @@ class MediaCheckCacheEntry {
       nextResult = switch (mode) {
         'gpt' => nextResult.copyWith(
           chatGPT: const MediaCheckItem(status: 'skipped'),
+          region: nextResult.youTube.region,
         ),
         'youtube' => nextResult.copyWith(
           youTube: const MediaCheckItem(status: 'skipped'),
+          region: nextResult.chatGPT.region,
         ),
         'health' => nextResult.copyWith(
           https: const MediaHTTPSResult(delay: -1, success: 0, total: 0),

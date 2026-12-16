@@ -10,6 +10,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/providers/health_observation_target.dart';
+import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -112,6 +113,28 @@ class HealthObservationSchedulerState {
   }
 }
 
+/// Missing replies and real all-failure batches both warrant a short retry.
+/// An unreadable/unwritable cache or cooling pool should not force re-probes.
+@visibleForTesting
+DateTime nextHealthObservationAt({
+  required DateTime now,
+  required bool success,
+  required String? skipReason,
+  required int intervalMinutes,
+}) {
+  final minutes = switch (skipReason) {
+    null when success => intervalMinutes,
+    'allCoolingDown' ||
+    'profileNotActive' ||
+    'cacheWriteFailed' ||
+    'cacheReadFailed' => intervalMinutes,
+    'noSelectedProfile' => 3,
+    'noProxies' || 'observationPaused' => 5,
+    _ => 2,
+  };
+  return now.add(Duration(minutes: minutes));
+}
+
 @visibleForTesting
 Duration? healthObservationOneShotDelay({
   required bool enabled,
@@ -158,39 +181,6 @@ bool healthObservationLooksStuck({
   return now.difference(lastAttemptAt) > const Duration(minutes: 10);
 }
 
-// A successful Go checkHTTPS always returns a sorted array, even when all
-// three probes failed. A lookup error instead has a top-level error and
-// values: null. MediaCheckResult.fromJson alone erases that distinction.
-MediaCheckResult? _decodeHealthReply(String raw, String name) {
-  if (raw.isEmpty || name.isEmpty) return null;
-  final data = json.decode(raw) as Map<String, dynamic>;
-  if (data['name'] != name ||
-      data['error'] != null ||
-      data['checked-at'] is! int ||
-      (data['checked-at'] as int) <= 0 ||
-      (data['checked-at'] as int) > 8640000000000000 ||
-      data['chatgpt']?['status'] != 'skipped' ||
-      data['youtube']?['status'] != 'skipped') {
-    return null;
-  }
-  final https = data['https'] as Map<String, dynamic>;
-  final values = https['values'] as List;
-  if (https['total'] != 3 ||
-      https['success'] != values.length ||
-      values.length > 3 ||
-      https['delay'] != (values.isEmpty ? -1 : values[values.length ~/ 2])) {
-    return null;
-  }
-  var previous = 0;
-  for (final value in values) {
-    if (value is! int || value <= 0 || value > 65535 || value < previous) {
-      return null;
-    }
-    previous = value;
-  }
-  return MediaCheckResult.fromJson(data);
-}
-
 @visibleForTesting
 Future<({bool success, String? skipReason})> runHealthObservationBatch({
   required int profileId,
@@ -200,71 +190,23 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   required Future<int> Function(int count) readWorkerCount,
   required bool Function() isCurrent,
   required Future<String> Function(String name) check,
-}) async {
-  const changed = (success: false, skipReason: 'profileChanged');
-  if (!isCurrent()) return changed;
-  MediaCheckCache cache;
-  try {
-    cache = await cacheStore.loadForObservation();
-  } catch (_) {
-    return (success: false, skipReason: 'cacheReadFailed');
-  }
-  if (!isCurrent()) return changed;
-  final eligible = proxyNames.where((name) {
-    final entry = cache.entries['$profileId::$name'];
-    return entry == null || !entry.isObservationCoolingDown();
-  }).toList();
-  if (eligible.isEmpty) return (success: false, skipReason: 'allCoolingDown');
-  final workerCount = await readWorkerCount(eligible.length);
-  if (!isCurrent()) return changed;
-  if (workerCount <= 0) {
-    return (success: false, skipReason: 'observationPaused');
-  }
-
-  var nextIndex = 0;
-  var observed = 0;
-  var anyReachable = false;
-  Future<void> worker() async {
-    while (nextIndex < eligible.length && isCurrent()) {
-      final name = eligible[nextIndex++];
-      MediaCheckResult? result;
-      try {
-        final raw = await check(name);
-        if (!isCurrent()) return;
-        result = _decodeHealthReply(raw, name);
-      } catch (_) {
-        // A transport exception or malformed response is not a node failure.
-        continue;
-      }
-      if (result == null) continue;
-      cache = cache.addHealthResult(
-        key: '$profileId::$name',
-        profileId: profileId,
-        profileLabel: profileLabel,
-        proxyName: name,
-        result: result.copyWith(
-          profileId: profileId,
-          profileLabel: profileLabel,
-        ),
-      );
-      observed++;
-      anyReachable |= result.https.success > 0;
-    }
-  }
-
-  await Future.wait(List.generate(workerCount, (_) => worker()));
-  if (!isCurrent()) return changed;
-  if (observed == 0) return (success: false, skipReason: 'noValidSamples');
-  try {
-    if (!await cacheStore.saveForObservation(cache)) {
-      return (success: false, skipReason: 'cacheWriteFailed');
-    }
-  } catch (_) {
-    return (success: false, skipReason: 'cacheWriteFailed');
-  }
-  if (!isCurrent()) return changed;
-  return (success: anyReachable, skipReason: null);
-}
+  Future<bool> Function()? verify,
+  MediaProbeStats? stats,
+  int? revision,
+}) => runMediaProbeBatch(
+  profileId: profileId,
+  profileLabel: profileLabel,
+  mode: 'health',
+  proxyNames: proxyNames,
+  cacheStore: cacheStore,
+  readWorkerCount: readWorkerCount,
+  isCurrent: isCurrent,
+  check: check,
+  verify: verify ?? () async => true,
+  stats: stats ?? MediaProbeStats(),
+  revision: revision ?? cacheStore.revision,
+  observe: true,
+);
 
 /// App-level health observation scheduler.
 ///
@@ -287,12 +229,6 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   static const _idleRetryDelay = Duration(seconds: 30);
   static const _mediaCheckTimeout = Duration(seconds: 15);
   static const _observeSettingsKey = 'media-check-observe-settings-v1';
-
-  // ── Retry intervals for different skip reasons ─────────────────────────
-  static const _retryCoreUnavailable = Duration(minutes: 2);
-  static const _retryNoProfile = Duration(minutes: 3);
-  static const _retryNoProxies = Duration(minutes: 5);
-  static const _retryNoNetwork = Duration(minutes: 2);
 
   static List<int> get observeIntervalOptions {
     return kDebugMode ? const [2, 20, 40, 60, 120] : const [20, 40, 60, 120];
@@ -525,7 +461,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// Execute the health observation batch.
   ///
   /// 1. Resolves target profile (from persisted selection or current active).
-  /// 2. Loads runtime ProxiesData and enumerates all real leaf proxies.
+  /// 2. Freezes the applied leaf instances in the core, including providers.
   /// 3. Tests every non-cooled proxy via coreController.mediaCheck() in
   ///    healthOnly mode.
   /// 4. Parses each result and writes to [MediaCheckCache] via
@@ -600,49 +536,44 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       return;
     }
 
-    // ── Load runtime leaf proxies ───────────────────────────────────────
-    List<Proxy> allProxies;
-    try {
-      allProxies = await coreController.getRuntimeLeafProxies();
-    } catch (_) {
+    // Enumeration and dispatch share a single core-issued snapshot, including
+    // provider leaves. Re-parsing the source would ignore script changes.
+    final revision = _cacheStore.revision;
+    final batch = await MediaProbeBatch.open(
+      core: coreController,
+      runtimeYaml: settingsRuntimeRecord.value?.yaml,
+      isCurrent: isCurrent,
+    );
+    if (batch == null) {
       if (_ownsAttempt(generation)) {
-        _completeObservation(skipReason: 'coreUnavailable');
+        _completeObservation(skipReason: 'targetUnavailable');
       }
       return;
     }
-    if (!_ownsAttempt(generation)) return;
-    if (!isCurrent()) {
-      _completeObservation(skipReason: 'profileChanged');
-      return;
+    final stats = MediaProbeStats();
+    try {
+      final outcome = await runHealthObservationBatch(
+        profileId: targetProfile.id,
+        profileLabel: targetProfile.realLabel,
+        proxyNames: batch.names,
+        cacheStore: _cacheStore,
+        readWorkerCount: _readWorkerCount,
+        isCurrent: () => batch.current,
+        check: (name) =>
+            batch.check(name, 'health').timeout(_mediaCheckTimeout),
+        verify: batch.verify,
+        revision: revision,
+        stats: stats,
+      );
+      if (!_ownsAttempt(generation)) return;
+      _completeObservation(
+        success: outcome.success,
+        skipReason: outcome.skipReason,
+        stats: stats,
+      );
+    } finally {
+      await batch.close();
     }
-
-    if (allProxies.isEmpty) {
-      _completeObservation(skipReason: 'noProxies');
-      return;
-    }
-
-    final outcome = await runHealthObservationBatch(
-      profileId: targetProfile.id,
-      profileLabel: targetProfile.realLabel,
-      proxyNames: allProxies.map((proxy) => proxy.name),
-      cacheStore: _cacheStore,
-      readWorkerCount: _readWorkerCount,
-      isCurrent: isCurrent,
-      check: (name) => coreController
-          .mediaCheck(
-            name,
-            profileId: targetProfile.id,
-            isCurrent: isCurrent,
-            healthOnly: true,
-            mode: 'health',
-          )
-          .timeout(_mediaCheckTimeout),
-    );
-    if (!_ownsAttempt(generation)) return;
-    _completeObservation(
-      success: outcome.success,
-      skipReason: outcome.skipReason,
-    );
   }
 
   Future<int> _readWorkerCount(int count) async {
@@ -714,7 +645,11 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// - Success: advance by full [intervalMinutes].
   /// - Skip with known reason: short retry based on reason type.
   /// - Ran but all proxies failed: short retry (network may be down).
-  void _completeObservation({bool success = false, String? skipReason}) {
+  void _completeObservation({
+    bool success = false,
+    String? skipReason,
+    MediaProbeStats? stats,
+  }) {
     final now = DateTime.now();
     StartupTrace.mark(
       skipReason == null ? 'health_observation_end' : 'health_observation_skip',
@@ -722,50 +657,43 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
         'success': success,
         'reason': skipReason ?? 'none',
         'total': state.totalObservations,
+        if (stats != null) ...{
+          'attempted': stats.attempted,
+          'valid': stats.valid,
+          'reachable': stats.successful,
+          'unavailable': stats.unavailable,
+          'saved': stats.saved ?? false,
+        },
       },
     );
 
+    final next = nextHealthObservationAt(
+      now: now,
+      success: success,
+      skipReason: skipReason,
+      intervalMinutes: state.intervalMinutes,
+    );
     if (skipReason != null) {
-      final retryAfter = _retryForSkipReason(skipReason);
       state = state.copyWith(
         isObserving: false,
         lastSkippedReason: skipReason,
         skippedObservations: state.skippedObservations + 1,
-        nextEligibleAt: now.add(retryAfter),
+        nextEligibleAt: next,
       );
     } else if (success) {
       state = state.copyWith(
         isObserving: false,
         lastCompletedAt: now,
         successfulObservations: state.successfulObservations + 1,
-        nextEligibleAt: now.add(Duration(minutes: state.intervalMinutes)),
+        nextEligibleAt: next,
         clearSkipReason: true,
       );
     } else {
       // Observation ran but all proxy checks failed.
       // Retry sooner — the network or core may be temporarily degraded.
-      state = state.copyWith(
-        isObserving: false,
-        nextEligibleAt: now.add(_retryNoNetwork),
-      );
+      state = state.copyWith(isObserving: false, nextEligibleAt: next);
     }
     _scheduleNext();
-  }
-
-  /// Map a skip reason to its retry duration.
-  Duration _retryForSkipReason(String reason) {
-    return switch (reason) {
-      'coreUnavailable' => _retryCoreUnavailable,
-      'noSelectedProfile' => _retryNoProfile,
-      'noProxies' => _retryNoProxies,
-      'allCoolingDown' ||
-      'profileNotActive' ||
-      'cacheWriteFailed' ||
-      'cacheReadFailed' => Duration(minutes: state.intervalMinutes),
-      'fatalError' => const Duration(minutes: 2),
-      'observationPaused' => const Duration(minutes: 5),
-      _ => _retryNoNetwork,
-    };
   }
 
   // ── Public API ────────────────────────────────────────────────────────

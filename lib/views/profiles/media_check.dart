@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/providers/manual_media_target.dart';
+import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -129,7 +130,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
   var _loading = true;
   var _checking = false;
   var _healthSampling = false;
-  var _cancelRequested = false;
+  Completer<void>? _stop;
   final _paused = false;
   var _generation = 0;
   var _concurrency = _defaultConcurrency;
@@ -151,10 +152,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           .select(_profile.id);
     });
     // Refresh targets when groups data updates (e.g. after profile switch)
-    final sub = globalState.container.listen(
-      groupsProvider,
-      (_, _) => _loadTargets(),
-    );
+    final sub = globalState.container.listen(groupsProvider, (_, _) {
+      if (!_checking) _loadTargets();
+    });
     _removeGroupsListener = sub.close;
   }
 
@@ -169,7 +169,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
 
   @override
   void dispose() {
-    _cancelRequested = true;
+    _cancel();
     _generation++;
     _removeGroupsListener?.call();
     super.dispose();
@@ -181,7 +181,6 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       _loading = true;
       _running.clear();
       _queued.clear();
-      _cancelRequested = true;
       _checking = false;
       _healthSampling = false;
       _currentRunDone = 0;
@@ -189,8 +188,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     });
 
     final cache = await _cacheStore.load();
+    if (!mounted || generation != _generation) return;
     final targets = <_MediaCheckTarget>[];
-    final proxies = await _loadRuntimeLeafProxies();
+    final proxies = await _loadRuntimeLeafProxies(generation);
     targets.addAll(
       proxies.map(
         (proxy) => _MediaCheckTarget(profile: _profile, proxy: proxy),
@@ -212,21 +212,42 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         ..clear()
         ..addAll(cachedResults);
       _loading = false;
-      _cancelRequested = false;
     });
   }
 
-  Future<List<Proxy>> _loadRuntimeLeafProxies() async {
+  Future<List<Proxy>> _loadRuntimeLeafProxies(int generation) async {
+    final profileId = _profile.id;
     final currentProfileId = globalState.container.read(
       currentProfileIdProvider,
     );
-    final groups = globalState.container.read(groupsProvider);
-    return loadProfileLeafProxies(
-      profileId: _profile.id,
-      currentProfileId: currentProfileId,
-      configLoader: widget.configLoader,
-      fallbackGroups: groups,
+    if (widget.configLoader != _defaultMediaCheckConfigLoader) {
+      return loadProfileLeafProxies(
+        profileId: profileId,
+        currentProfileId: currentProfileId,
+        configLoader: widget.configLoader,
+      );
+    }
+    final batch = await openManualMediaTarget(
+      container: globalState.container,
+      profileId: profileId,
+      isListing: () => mounted && generation == _generation,
     );
+    if (batch == null) return const [];
+    try {
+      final frozen = [
+        for (final name in batch.names) Proxy(name: name, type: ''),
+      ];
+      List<Proxy> ordered;
+      try {
+        final reference = await resolveProfileProxies(profileId);
+        ordered = sortProxiesByReferenceOrder(frozen, reference);
+      } catch (_) {
+        ordered = frozen;
+      }
+      return await batch.verify() ? ordered : const [];
+    } finally {
+      await batch.close();
+    }
   }
 
   /// Update in-memory cache only — no disk I/O, instant.
@@ -254,113 +275,121 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     _cache = nextCache;
   }
 
-  /// Persist current cache to disk asynchronously — fire and forget.
-  void _persistCache() {
-    _cacheStore.save(_cache);
-  }
-
   Future<void> _start({_MediaCheckFilter? mode}) async {
+    if (_checking || _targets.isEmpty) return;
     final runMode = mode ?? _filter;
-    final healthOnly = runMode == _MediaCheckFilter.green;
-    final runTargets = _targets;
-    if (_checking || runTargets.isEmpty) {
-      return;
-    }
     final generation = ++_generation;
+    final profile = _profile;
+    final revision = _cacheStore.revision;
+    final stop = _stop = Completer<void>();
+    bool current() => mounted && generation == _generation;
     setState(() {
-      _running.clear();
-      _queued
-        ..clear()
-        ..addAll(runTargets.map((target) => target.key));
       _checking = true;
-      _healthSampling = healthOnly;
-      _cancelRequested = false;
+      _healthSampling = runMode == _MediaCheckFilter.green;
       _currentRunDone = 0;
-      _currentRunTotal = runTargets.length;
+      _currentRunTotal = _targets.length;
     });
-
-    var nextIndex = 0;
-    final workerCount = _concurrency.clamp(1, _maxConcurrency).toInt();
-
-    Future<void> worker() async {
-      while (mounted && generation == _generation && !_cancelRequested) {
-        while (mounted && _paused && !_cancelRequested) {
-          await Future<void>.delayed(const Duration(milliseconds: 350));
+    try {
+      final batch = await openManualMediaTarget(
+        container: globalState.container,
+        profileId: profile.id,
+        // The confirmed samples belong to the frozen profile, not this page.
+        // Disposal stops dispatch and callbacks via stop, but must not cancel
+        // the final queued owner check and write of completed samples.
+      );
+      if (batch == null) return;
+      try {
+        if (!current() || stop.isCompleted || !batch.current) return;
+        final targets = {
+          for (final target in _targets)
+            if (batch.names.contains(target.proxy.name))
+              target.proxy.name: target,
+        };
+        for (final name in batch.names) {
+          targets.putIfAbsent(
+            name,
+            () => _MediaCheckTarget(
+              profile: profile,
+              proxy: Proxy(name: name, type: ''),
+            ),
+          );
         }
-        if (nextIndex >= runTargets.length) break;
-        final target = runTargets[nextIndex++];
         setState(() {
-          _queued.remove(target.key);
-          _running.add(target.key);
+          _targets = targets.values.toList(growable: false);
+          _currentRunTotal = _targets.length;
+          _queued
+            ..clear()
+            ..addAll(_targets.map((target) => target.key));
         });
-        try {
-          final data = await coreController.mediaCheck(
-            target.proxy.name,
-            profileId: target.profile.id,
-            healthOnly: healthOnly,
-            mode: runMode.coreMode,
-          );
-          if (!mounted || generation != _generation || data.isEmpty) continue;
-          final decoded = json.decode(data) as Map<String, dynamic>;
-          final result = MediaCheckResult.fromJson(decoded).copyWith(
-            profileId: target.profile.id,
-            profileLabel: target.profile.realLabel,
-          );
-          // Update in-memory cache synchronously, then update UI immediately
-          _updateCacheInMemory(target, result, runMode);
-          if (!mounted || generation != _generation) continue;
+        final stats = MediaProbeStats();
+        final outcome = await runMediaProbeBatch(
+          profileId: profile.id,
+          profileLabel: profile.realLabel,
+          mode: runMode.cacheKey,
+          proxyNames: targets.keys,
+          cacheStore: _cacheStore,
+          readWorkerCount: (_) async => _concurrency.clamp(1, _maxConcurrency),
+          isCurrent: () => batch.current,
+          check: (name) => batch.check(
+            name,
+            runMode.coreMode,
+            cancelled: () => stop.isCompleted,
+          ),
+          verify: batch.verify,
+          revision: revision,
+          stats: stats,
+          stop: stop,
+          onStart: (name) => setState(() {
+            final key = targets[name]!.key;
+            _queued.remove(key);
+            _running.add(key);
+          }),
+          onFinish: (name, result) => setState(() {
+            final target = targets[name]!;
+            if (result != null) {
+              _updateCacheInMemory(target, result, runMode);
+              final cached = _cache.entries[target.key]?.lastResult;
+              if (cached != null) _results[target.key] = cached;
+            }
+            _running.remove(target.key);
+            _currentRunDone++;
+          }),
+        );
+        StartupTrace.mark(
+          'media_check_end',
+          extras: {
+            'mode': runMode.cacheKey,
+            'attempted': stats.attempted,
+            'valid': stats.valid,
+            'successful': stats.successful,
+            'saved': stats.saved ?? false,
+            'cancelled': stop.isCompleted,
+            'reason': outcome.skipReason ?? 'none',
+          },
+        );
+      } finally {
+        await batch.close();
+      }
+    } finally {
+      if (current()) {
+        final latest = await _cacheStore.load();
+        if (current()) {
           setState(() {
-            final cached = _cache.entries[target.key]?.lastResult;
-            if (cached != null) _results[target.key] = cached;
+            _displayCache(latest);
+            _checking = false;
+            _healthSampling = false;
+            _stop = null;
+            _running.clear();
+            _queued.clear();
           });
-          // Persist to disk asynchronously — don't block the UI
-          _persistCache();
-        } catch (e) {
-          if (!mounted || generation != _generation) continue;
-          final result = MediaCheckResult.failed(
-            target.proxy.name,
-            '$e',
-            profileId: target.profile.id,
-            profileLabel: target.profile.realLabel,
-          );
-          _updateCacheInMemory(target, result, runMode);
-          if (!mounted || generation != _generation) continue;
-          setState(() {
-            final cached = _cache.entries[target.key]?.lastResult;
-            if (cached != null) _results[target.key] = cached;
-          });
-          _persistCache();
-        } finally {
-          if (mounted && generation == _generation) {
-            setState(() {
-              _running.remove(target.key);
-              _currentRunDone++;
-            });
-          }
         }
       }
     }
-
-    await Future.wait(List.generate(workerCount, (_) => worker()));
-    if (!mounted || generation != _generation) return;
-    setState(() {
-      _checking = false;
-      _healthSampling = false;
-      _cancelRequested = false;
-      _running.clear();
-      _queued.clear();
-    });
   }
 
   void _cancel() {
-    setState(() {
-      _cancelRequested = true;
-      _checking = false;
-      _healthSampling = false;
-      _queued.clear();
-      _running.clear();
-      _generation++;
-    });
+    final stop = _stop;
+    if (stop != null && !stop.isCompleted) stop.complete();
   }
 
   void _changeProfile(Profile profile) {
@@ -408,23 +437,24 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
   Future<void> _clearCurrentModeCache() async {
     if (_checking) return;
     final targetKeys = _targets.map((target) => target.key).toSet();
-    final nextCache = _cache.clearModeForKeys(
-      keys: targetKeys,
+    final generation = _generation;
+    final saved = await _cacheStore.clear(
       mode: _filter.cacheKey,
+      keys: targetKeys,
     );
-    await _cacheStore.save(nextCache);
-    if (!mounted) return;
-    setState(() {
-      _cache = nextCache;
-      _results
-        ..clear()
-        ..addEntries(
-          _targets.map((target) {
-            final result = nextCache.entries[target.key]?.lastResult;
-            return result == null ? null : MapEntry(target.key, result);
-          }).whereType<MapEntry<String, MediaCheckResult>>(),
-        );
-    });
+    if (!saved || !mounted || generation != _generation) return;
+    final latest = await _cacheStore.load();
+    if (!mounted || generation != _generation) return;
+    setState(() => _displayCache(latest));
+  }
+
+  void _displayCache(MediaCheckCache cache) {
+    _cache = cache;
+    _results.clear();
+    for (final target in _targets) {
+      final result = cache.entries[target.key]?.lastResult;
+      if (result != null) _results[target.key] = result;
+    }
   }
 
   List<_MediaCheckRow> get _allRows {
