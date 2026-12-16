@@ -31,6 +31,7 @@ import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/services/unified_backup_export/exporter.dart';
 import 'package:fl_clash/services/unified_backup_export/models.dart';
 import 'package:fl_clash/services/unified_backup_export/profile_materializer.dart';
+import 'package:fl_clash/services/unified_backup_export/validator.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
@@ -2204,6 +2205,7 @@ class BackupAction extends _$BackupAction {
 
   Future<String> backup() async {
     final profiles = ref.read(profilesProvider);
+    validateUnifiedProfileCount(profiles.length);
     final currentProfileId = ref.read(currentProfileIdProvider);
     final profilesPath = await appPath.profilesPath;
     final exportProfiles = <UnifiedExportProfile>[];

@@ -18,9 +18,23 @@ class UnifiedV1Exporter {
   const UnifiedV1Exporter();
 
   Uint8List build(UnifiedExportInput input) {
+    final result = _encode(input);
+    validateUnifiedArchive(
+      result.bytes,
+      identities: result.identities,
+      current: result.current,
+    );
+    return result.bytes;
+  }
+
+  // Keep only the encoded bytes and expected identities alive for readback.
+  ({Uint8List bytes, List<UnifiedIdentity> identities, String current}) _encode(
+    UnifiedExportInput input,
+  ) {
     if (input.profiles.isEmpty) {
       throw StateError('Cannot export an empty unified archive');
     }
+    validateUnifiedInputSize(input.profiles);
     for (final profile in input.profiles) {
       if (profile.updateIntervalMinutes <= 0 ||
           profile.updateIntervalMinutes > maxClientUpdateIntervalMinutes) {
@@ -249,7 +263,7 @@ class UnifiedV1Exporter {
         .where((profile) => profile.androidId == input.currentAndroidId)
         .firstOrNull;
     final currentIdentity = current == null
-        ? airports.first['profileUid']
+        ? prepared.first.identity.profileUid
         : prepared
               .singleWhere(
                 (item) => item.profile.androidId == current.androidId,
@@ -284,6 +298,8 @@ class UnifiedV1Exporter {
             ),
       publicBaseUrl: outputBaseUrl,
     );
+    final manifestBytes = utf8.encode(jsonEncode(manifest));
+    validateUnifiedOutputSize(files, manifestBytes);
     final archive = Archive();
     for (final entry in files.entries) {
       archive.addFile(
@@ -292,10 +308,14 @@ class UnifiedV1Exporter {
       );
     }
     archive.addFile(
-      ArchiveFile.string('manifest.json', jsonEncode(manifest))
+      ArchiveFile.bytes('manifest.json', manifestBytes)
         ..lastModTime = createdAt.millisecondsSinceEpoch ~/ 1000,
     );
-    return Uint8List.fromList(ZipEncoder().encode(archive, level: 0));
+    return (
+      bytes: ZipEncoder().encodeBytes(archive, level: 0),
+      identities: [for (final item in prepared) item.identity],
+      current: currentIdentity,
+    );
   }
 
   String _fixedToken(List<Map<String, Object?>> items) {
