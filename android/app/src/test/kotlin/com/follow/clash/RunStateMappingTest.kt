@@ -1,6 +1,7 @@
 package com.follow.clash
 
 import com.follow.clash.service.models.SessionState
+import com.follow.clash.service.models.SessionSnapshot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -43,22 +44,24 @@ class RunStateMappingTest {
     }
 
     @Test
-    fun fullStopAllowsRunningAndPausedOnly() {
-        assertEquals(true, canFullStopSession(SessionState.RUNNING))
-        assertEquals(true, canFullStopSession(SessionState.PAUSED))
-        assertEquals(false, canFullStopSession(SessionState.STARTING))
-        assertEquals(false, canFullStopSession(SessionState.STOPPING))
-        assertEquals(false, canFullStopSession(SessionState.STOPPED))
+    fun explicitStopCanCancelRecoveryAndRetryOnlyFailedCleanupForCurrentSession() {
+        val starting = SessionSnapshot(7, SessionState.STARTING)
+        val stopping = starting.copy(state = SessionState.STOPPING)
+        val failed = stopping.copy(lastErrorCode = "timeout")
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(SessionSnapshot.stopped(), starting))
+        assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(starting, stopping))
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(starting, failed))
+        assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(failed, starting.copy(sessionId = 8)))
     }
 
     @Test
-    fun stopRequestCancelsPreparationWithoutDestroyingActiveTransitions() {
+    fun stopRequestCancelsPreparationAndWaitingRecoveryButDoesNotDuplicateStop() {
         assertEquals(
             StopRequestAction.CANCEL_PENDING_START,
             stopRequestActionForSessionState(SessionState.STOPPED),
         )
         assertEquals(
-            StopRequestAction.WAIT_FOR_TRANSITION,
+            StopRequestAction.FULL_STOP,
             stopRequestActionForSessionState(SessionState.STARTING),
         )
         assertEquals(

@@ -21,6 +21,9 @@ object State {
     )
 
     val runLock = Mutex()
+    @Volatile internal var recoveryClaim: RecoveryClaim? = null
+    internal val cleanup = PhysicalCleanup(runLock)
+    internal var delegateGeneration = 0L
     internal val settingsGate = SettingsGate()
     @Volatile internal var settingsInstance: String? = null
     internal val lifecycle = ServiceLifecycle(VpnRecoveryStore.access)
@@ -29,9 +32,12 @@ object State {
     @Volatile
     var onVpnRevoked: ((SessionSnapshot) -> Unit)? = null
     @Volatile
+    internal var onDelegateDisconnected: ((Long, String) -> Unit)? = null
+    @Volatile
     var snapshot: SessionSnapshot = SessionSnapshot.stopped()
         set(value) {
             val previous = field
+            if (recoveryClaim?.starting !== value) recoveryClaim = null
             if (previous.state != value.state || previous.sessionId != value.sessionId) {
                 settingsGate.sessionChanged()
             }

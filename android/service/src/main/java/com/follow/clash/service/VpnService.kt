@@ -188,16 +188,17 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                         ServiceErrorCode.VPN_REVOKED,
                         "VPN ownership was revoked by Android",
                     )
-                    val confirmed: Boolean
-                    try {
-                        if (active) shutdown("vpn_revoked")
-                    } finally {
-                        confirmed = revocation.finishLocked {
-                            if (State.snapshot == stopped.withRevocation(false)) State.snapshot = stopped
-                        }
+                    val receipt = CleanupReceipt(stopped)
+                    val result = if (active) physicalStop { shutdown("vpn_revoked") }
+                        else ServiceOperationResult.success()
+                    receipt.confirmed = revocation.finishLocked {
+                        receipt.confirmed = true
+                        if (State.snapshot == stopped.withRevocation(false)) State.snapshot = stopped
                     }
                     if (active && revocation.isCurrent) {
-                        val snapshot = stopped.withRevocation(confirmed)
+                        val snapshot = State.cleanup.resolveLocked(
+                            State.snapshot, State.delegateGeneration, State.delegate, result, receipt,
+                        )
                         val finishRevocation = State.onVpnRevoked
                         if (finishRevocation != null) finishRevocation(snapshot)
                         else State.snapshot = snapshot

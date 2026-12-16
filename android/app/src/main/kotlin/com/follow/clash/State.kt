@@ -46,19 +46,26 @@ internal fun startAcknowledged(state: String): Boolean =
 internal fun permissionIntentIsCurrent(expected: Long, pending: Long?, stopEpoch: Long): Boolean =
     expected == stopEpoch && pending == expected
 
-internal fun canFullStopSession(state: String): Boolean =
-    state == SessionState.RUNNING || state == SessionState.PAUSED
-
 internal enum class StopRequestAction {
     CANCEL_PENDING_START,
     FULL_STOP,
     WAIT_FOR_TRANSITION,
 }
 
-internal fun stopRequestActionForSessionState(state: String): StopRequestAction = when (state) {
-    SessionState.RUNNING, SessionState.PAUSED -> StopRequestAction.FULL_STOP
-    SessionState.STARTING, SessionState.STOPPING -> StopRequestAction.WAIT_FOR_TRANSITION
+internal fun stopRequestActionForSessionState(
+    state: String,
+    errorCode: String? = null,
+): StopRequestAction = when (state) {
+    SessionState.RUNNING, SessionState.PAUSED, SessionState.STARTING -> StopRequestAction.FULL_STOP
+    SessionState.STOPPING -> if (errorCode != null) StopRequestAction.FULL_STOP
+        else StopRequestAction.WAIT_FOR_TRANSITION
     else -> StopRequestAction.CANCEL_PENDING_START
+}
+
+internal fun stopRequestAction(cached: SessionSnapshot, fresh: SessionSnapshot): StopRequestAction {
+    if (fresh.state != SessionState.STOPPED && cached.sessionId != 0L &&
+        cached.sessionId != fresh.sessionId) return StopRequestAction.WAIT_FOR_TRANSITION
+    return stopRequestActionForSessionState(fresh.state, fresh.lastErrorCode)
 }
 
 internal fun canAttemptExplicitStart(runState: RunState): Boolean =
@@ -467,10 +474,16 @@ object State {
     }
 
     suspend fun stopServiceAndAwait(): Boolean {
+        val cached = sessionSnapshot
         stopEpoch.incrementAndGet()
         return runLock.withLock {
             pendingStartEpoch = null
-            when (stopRequestActionForSessionState(sessionSnapshot.state)) {
+            // A sticky recovery may be waiting for network while Flutter
+            // still sees STOPPED. Only an explicit stop takes this path.
+            Service.bind()
+            val current = Service.getSessionSnapshot().getOrNull() ?: return@withLock false
+            applySnapshot(current)
+            when (stopRequestAction(cached, current)) {
                 StopRequestAction.CANCEL_PENDING_START -> {
                     // A Flutter Start can still be preparing Core/config or
                     // waiting for VPN permission while the authoritative
@@ -478,20 +491,18 @@ object State {
                     // above is sufficient; dispatching a remote full-stop here
                     // would tear down the service underneath that cancelled
                     // request and surface a spurious binder disconnect.
-                    applySnapshot(sessionSnapshot)
-                    return@withLock sessionSnapshot.state == SessionState.STOPPED
+                    return@withLock current.state == SessionState.STOPPED
                 }
                 StopRequestAction.WAIT_FOR_TRANSITION -> {
-                    // STARTING/STOPPING are serialized remote transitions.
-                    // A rapid UI tap must not destroy their physical service;
-                    // lifecycle signals will publish the terminal snapshot.
+                    // Another generation owns this session, or the first
+                    // stop is still active without a reported error.
                     return@withLock false
                 }
                 StopRequestAction.FULL_STOP -> Unit
             }
             try {
                 runStateFlow.tryEmit(RunState.PENDING)
-                val result = Service.stopService()
+                val result = Service.stopService(current.sessionId)
                 Phase4Mark.emit(
                     "vpn_service_result",
                     mapOf(

@@ -199,10 +199,10 @@ object Service {
             ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
         }
     }
-    suspend fun stopService(): ServiceOperationResult {
+    suspend fun stopService(expectedSessionId: Long): ServiceOperationResult {
         return delegate.useService(timeoutMillis = 12_000L) {
             awaitOperationResult { callback ->
-                it.stopService(callback)
+                it.stopSession(expectedSessionId, callback)
             }
         }.getOrElse {
             ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
