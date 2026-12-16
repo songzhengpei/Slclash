@@ -35,7 +35,6 @@ import (
 
 var (
 	isInit                = false
-	externalProviders     = map[string]cp.Provider{}
 	logSubscriber         observable.Subscription[log.Event]
 	proxiesCache          ProxiesData
 	proxiesCacheRawCount  int
@@ -121,6 +120,7 @@ func handleShutdown() bool {
 	isRunning = false
 	stopListeners()
 	executor.Shutdown()
+	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
 	handleForceGC()
 	isInit = false
@@ -243,12 +243,6 @@ func snapshotProviderCacheVersions(providers map[string]cp.ProxyProvider) map[st
 		}
 	}
 	return versions
-}
-
-func invalidateProxiesCache() {
-	runLock.Lock()
-	defer runLock.Unlock()
-	invalidateProxiesCacheLocked()
 }
 
 func invalidateProxiesCacheLocked() {
@@ -495,9 +489,9 @@ func handleCloseConnection(connectionId string) bool {
 func handleGetExternalProviders() string {
 	runLock.Lock()
 	defer runLock.Unlock()
-	externalProviders = getExternalProvidersRaw()
-	eps := make([]ExternalProvider, 0)
-	for _, p := range externalProviders {
+	providers := externalProviders.SourcesLocked().All()
+	eps := make([]ExternalProvider, 0, len(providers))
+	for _, p := range providers {
 		externalProvider, err := toExternalProvider(p)
 		if err != nil {
 			continue
@@ -505,6 +499,9 @@ func handleGetExternalProviders() string {
 		eps = append(eps, *externalProvider)
 	}
 	slices.SortFunc(eps, func(a, b ExternalProvider) int {
+		if a.Name == b.Name {
+			return cmp.Compare(a.Type, b.Type)
+		}
 		return cmp.Compare(a.Name, b.Name)
 	})
 	data, err := json.Marshal(eps)
@@ -517,8 +514,8 @@ func handleGetExternalProviders() string {
 func handleGetExternalProvider(externalProviderName string) string {
 	runLock.Lock()
 	defer runLock.Unlock()
-	externalProvider, exist := externalProviders[externalProviderName]
-	if !exist {
+	externalProvider, err := externalProviders.SourcesLocked().Resolve(externalProviderName)
+	if err != nil {
 		return ""
 	}
 	e, err := toExternalProvider(externalProvider)
@@ -565,40 +562,11 @@ func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) 
 	}()
 }
 
-func handleUpdateExternalProvider(providerName string, fn func(value string)) {
-	go func() {
-		externalProvider, exist := externalProviders[providerName]
-		if !exist {
-			fn("external provider is not exist")
-			return
-		}
-		err := externalProvider.Update()
-		if err != nil {
-			fn(err.Error())
-			return
-		}
-		invalidateProxiesCache()
-		fn("")
-	}()
-}
-
-func handleSideLoadExternalProvider(providerName string, data []byte, fn func(value string)) {
-	go func() {
-		runLock.Lock()
-		defer runLock.Unlock()
-		externalProvider, exist := externalProviders[providerName]
-		if !exist {
-			fn("external provider is not exist")
-			return
-		}
-		err := sideUpdateExternalProvider(externalProvider, data)
-		if err != nil {
-			fn(err.Error())
-			return
-		}
-		invalidateProxiesCacheLocked()
-		fn("")
-	}()
+func providerUpdateResult(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func handleSuspend(suspended bool) bool {

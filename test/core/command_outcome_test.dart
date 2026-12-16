@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fl_clash/core/command_outcome.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -13,6 +14,7 @@ class FakeCoreHandler extends CoreHandlerInterface {
   String? invokeResult;
   Duration? lastTimeout;
   ActionMethod? lastMethod;
+  dynamic lastData;
 
   final Completer<bool> _completer = Completer<bool>()..complete(true);
 
@@ -35,12 +37,53 @@ class FakeCoreHandler extends CoreHandlerInterface {
     Duration? timeout,
   }) async {
     lastMethod = method;
+    lastData = data;
     lastTimeout = timeout;
     return invokeResult as T?;
   }
 }
 
 void main() {
+  final provider = ExternalProvider(
+    name: 'p',
+    type: 'Proxy',
+    generation: 'activation-A',
+    count: 1,
+    vehicleType: 'HTTP',
+    updateAt: DateTime.utc(2026),
+  );
+
+  test('provider commands carry the original card identity', () async {
+    final core = FakeCoreHandler(invokeResult: '');
+    final controller = CoreController.test(core);
+    final card = ExternalProvider.fromJson(provider.toJson());
+    final target = {
+      'providerName': 'p',
+      'type': 'Proxy',
+      'generation': 'activation-A',
+    };
+    expect(await controller.updateExternalProvider(card), '');
+    expect(core.lastMethod, ActionMethod.updateExternalProvider);
+    expect(jsonDecode(core.lastData as String), target);
+    expect(
+      await controller.sideLoadExternalProvider(provider: card, data: 'x'),
+      '',
+    );
+    expect(core.lastMethod, ActionMethod.sideLoadExternalProvider);
+    expect(jsonDecode(core.lastData as String), {...target, 'data': 'x'});
+  });
+
+  test('legacy provider cards are readable but cannot submit a write', () async {
+    final core = FakeCoreHandler(invokeResult: '');
+    final card = ExternalProvider.fromJson(provider.toJson()..remove('generation'));
+    expect(card.generation, isNull);
+    expect(await core.updateExternalProvider(card), isNotEmpty);
+    expect(
+      await core.sideLoadExternalProvider(provider: card, data: 'x'),
+      isNotEmpty,
+    );
+    expect(core.lastMethod, isNull);
+  });
   const setupParams = SetupParams(selectedMap: {}, testUrl: 'http://x.com');
   const setupState = SetupState(
     profileId: null,
@@ -125,10 +168,10 @@ void main() {
       expected,
     );
     expect(
-      await core.sideLoadExternalProvider(providerName: 'p', data: 'x'),
+      await core.sideLoadExternalProvider(provider: provider, data: 'x'),
       expected,
     );
-    expect(await core.updateExternalProvider('p'), expected);
+    expect(await core.updateExternalProvider(provider), expected);
     expect(await core.deleteFile('/tmp/x'), expected);
     expect(expected, isNotEmpty);
     expect(CoreCommandOutcome.isConfirmedSuccess(expected), isFalse);

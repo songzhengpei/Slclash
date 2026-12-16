@@ -318,6 +318,12 @@ void main() {
       when(() => mock.getExternalProviders()).thenAnswer((_) async => '');
       final result = await controller.getExternalProviders();
       expect(result, isEmpty);
+      await expectLater(
+        controller.getExternalProviders(requireResponse: true),
+        throwsStateError,
+      );
+      when(() => mock.getExternalProviders()).thenAnswer((_) async => '[]');
+      expect(await controller.getExternalProviders(requireResponse: true), isEmpty);
     });
 
     test('getExternalProvider returns null on empty', () async {

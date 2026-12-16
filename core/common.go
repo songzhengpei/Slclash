@@ -45,26 +45,16 @@ var (
 	debugError             = false
 )
 
-func getExternalProvidersRaw() map[string]cp.Provider {
-	eps := make(map[string]cp.Provider)
-	for n, p := range tunnel.Providers() {
-		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
-		}
-	}
-	for n, p := range tunnel.RuleProviders() {
-		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
-		}
-	}
-	return eps
-}
+var externalProviders = providerbridge.NewRegistry(&runLock, func() providerbridge.Sources {
+	return providerbridge.Sources{Proxies: tunnel.Providers(), Rules: tunnel.RuleProviders()}
+}, invalidateProxiesCacheLocked)
 
 func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	switch p.(type) {
 	case *provider.ProxySetProvider:
 		psp := p.(*provider.ProxySetProvider)
 		return &ExternalProvider{
+			Generation:       externalProviders.GenerationLocked(),
 			Name:             psp.Name(),
 			Type:             psp.Type().String(),
 			VehicleType:      psp.VehicleType().String(),
@@ -76,6 +66,7 @@ func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	case *rp.RuleSetProvider:
 		rsp := p.(*rp.RuleSetProvider)
 		return &ExternalProvider{
+			Generation:  externalProviders.GenerationLocked(),
 			Name:        rsp.Name(),
 			Type:        rsp.Type().String(),
 			VehicleType: rsp.VehicleType().String(),
@@ -86,10 +77,6 @@ func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	default:
 		return nil, errors.New("not external provider")
 	}
-}
-
-func sideUpdateExternalProvider(p cp.Provider, bytes []byte) error {
-	return providerbridge.SideUpdateExternalProvider(p, bytes)
 }
 
 func updateListeners() error {
@@ -329,6 +316,7 @@ func applyConfigLocked(params *SetupParams) error {
 	currentConfig = nextConfig
 	currentProxyGroupNames = getRawProxyGroupNames(configPath)
 	hub.ApplyConfig(currentConfig)
+	externalProviders.AdvanceLocked(true)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)
 	return updateListeners()

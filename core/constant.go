@@ -69,6 +69,7 @@ type MediaCheckParams struct {
 }
 
 type ExternalProvider struct {
+	Generation       string                     `json:"generation"`
 	Name             string                     `json:"name"`
 	Type             string                     `json:"type"`
 	VehicleType      string                     `json:"vehicle-type"`

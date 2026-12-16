@@ -66,11 +66,11 @@ mixin CoreInterface {
   Future<String> updateGeoData(UpdateGeoDataParams params);
 
   Future<String> sideLoadExternalProvider({
-    required String providerName,
+    required ExternalProvider provider,
     required String data,
   });
 
-  Future<String> updateExternalProvider(String providerName);
+  Future<String> updateExternalProvider(ExternalProvider provider);
 
   FutureOr<String> getTraffic(bool onlyStatisticsProxy);
 
@@ -324,24 +324,34 @@ abstract class CoreHandlerInterface with CoreInterface {
     );
   }
 
-  @override
-  Future<String> sideLoadExternalProvider({
-    required String providerName,
-    required String data,
+  static const staleProviderMessage = 'external provider changed during update';
+
+  Future<String> _writeProvider(
+    ActionMethod method,
+    ExternalProvider provider, {
+    String? data,
   }) async {
+    if (provider.generation?.isNotEmpty != true) return staleProviderMessage;
     return _invokeCommandString(
-      method: ActionMethod.sideLoadExternalProvider,
-      data: json.encode({'providerName': providerName, 'data': data}),
+      method: method,
+      data: json.encode({
+        'providerName': provider.name,
+        'type': provider.type,
+        'generation': provider.generation,
+        'data': ?data,
+      }),
     );
   }
 
   @override
-  Future<String> updateExternalProvider(String providerName) async {
-    return _invokeCommandString(
-      method: ActionMethod.updateExternalProvider,
-      data: providerName,
-    );
-  }
+  Future<String> sideLoadExternalProvider({
+    required ExternalProvider provider,
+    required String data,
+  }) => _writeProvider(ActionMethod.sideLoadExternalProvider, provider, data: data);
+
+  @override
+  Future<String> updateExternalProvider(ExternalProvider provider) =>
+      _writeProvider(ActionMethod.updateExternalProvider, provider);
 
   @override
   Future<String> getConnections() async {

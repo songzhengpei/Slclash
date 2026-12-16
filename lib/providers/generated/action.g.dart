@@ -91,7 +91,7 @@ final class SetupActionProvider extends $NotifierProvider<SetupAction, void> {
   }
 }
 
-String _$setupActionHash() => r'88bc57d6bdff696c09396f3a3621efc6027892f8';
+String _$setupActionHash() => r'8d71e9029bccbf2158d107b3109d53ee084d4222';
 
 abstract class _$SetupAction extends $Notifier<void> {
   void build();
@@ -398,7 +398,7 @@ final class ProxiesActionProvider
   }
 }
 
-String _$proxiesActionHash() => r'15736760aedf72e485d7aa3e4f822613a648cad3';
+String _$proxiesActionHash() => r'0d70aad70305014789029ee54daeea113fc4b867';
 
 abstract class _$ProxiesAction extends $Notifier<void> {
   void build();

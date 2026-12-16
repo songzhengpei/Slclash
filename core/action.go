@@ -1,6 +1,7 @@
 package main
 
 import (
+	"core/providerbridge"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,25 +180,21 @@ func handleAction(action *Action, result ActionResult) {
 			result.success(value)
 		})
 		return
-	case updateExternalProviderMethod:
-		providerName := action.Data.(string)
-		handleUpdateExternalProvider(providerName, func(value string) {
-			result.success(value)
-		})
-		return
-	case sideLoadExternalProviderMethod:
-		paramsString := action.Data.(string)
-		var params = map[string]string{}
-		err := json.Unmarshal([]byte(paramsString), &params)
-		if err != nil {
-			result.success(err.Error())
-			return
+	case updateExternalProviderMethod, sideLoadExternalProviderMethod:
+		var params struct {
+			providerbridge.Target
+			Data *string `json:"data"`
 		}
-		providerName := params["providerName"]
-		data := params["data"]
-		handleSideLoadExternalProvider(providerName, []byte(data), func(value string) {
-			result.success(value)
-		})
+		raw, ok := action.Data.(string)
+		if !ok || json.Unmarshal([]byte(raw), &params) != nil {
+			result.success("external provider identity required")
+		} else if action.Method == updateExternalProviderMethod {
+			result.success(providerUpdateResult(externalProviders.Update(params.Target)))
+		} else if params.Data == nil || *params.Data == "" {
+			result.success("external provider content required")
+		} else {
+			result.success(providerUpdateResult(externalProviders.SideLoad(params.Target, []byte(*params.Data))))
+		}
 		return
 	case startLogMethod:
 		handleStartLog()

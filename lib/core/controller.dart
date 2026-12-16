@@ -218,9 +218,12 @@ class CoreController {
     await _interface.resetConnections();
   }
 
-  Future<List<ExternalProvider>> getExternalProviders() async {
+  Future<List<ExternalProvider>> getExternalProviders({
+    bool requireResponse = false,
+  }) async {
     final externalProvidersRawString = await _interface.getExternalProviders();
     if (externalProvidersRawString.isEmpty) {
+      if (requireResponse) throw StateError('Provider list unavailable');
       return [];
     }
     final externalProviders =
@@ -246,18 +249,20 @@ class CoreController {
     return _interface.updateGeoData(params);
   }
 
+  static const staleProviderMessage = CoreHandlerInterface.staleProviderMessage;
+
   Future<String> sideLoadExternalProvider({
-    required String providerName,
+    required ExternalProvider provider,
     required String data,
   }) {
     return _interface.sideLoadExternalProvider(
-      providerName: providerName,
+      provider: provider,
       data: data,
     );
   }
 
-  Future<String> updateExternalProvider({required String providerName}) async {
-    return _interface.updateExternalProvider(providerName);
+  Future<String> updateExternalProvider(ExternalProvider provider) {
+    return _interface.updateExternalProvider(provider);
   }
 
   Future<bool> startListener() async {

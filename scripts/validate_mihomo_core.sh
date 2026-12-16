@@ -15,7 +15,7 @@ flutter test test/mihomo/runtime_config_regression_test.dart
 flutter test test/mihomo/source_config_preservation_test.dart
 flutter test test/mihomo/runtime_config_ownership_test.dart
 flutter test test/models/profile_atomic_write_test.dart
-flutter test test/core/controller_test.dart
+flutter test test/core/controller_test.dart test/core/command_outcome_test.dart
 flutter test test/mihomo/structural_config_diff_test.dart
 flutter test test/mihomo/script_source_preservation_test.dart
 flutter test test/mihomo/e2e_compatibility_test.dart
@@ -26,13 +26,17 @@ go mod tidy
 git diff --exit-code go.mod go.sum
 cd ..
 
-# The wrapper is Android-specific and cannot be tested as a Linux
-# executable. Test the patched Mihomo package here; the arm64 build
-# below validates the complete wrapper and native library.
-(cd core/Clash.Meta && go test ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
+# The non-cgo wrapper supports host tests. The arm64 build exercises native integration.
+(cd core/Clash.Meta && go test ./component/resource ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)
-(cd core && go test ./providerbridge ./configfixture)
+race=()
+if [[ "$(go env GOHOSTOS)" == linux && "$(go env CGO_ENABLED)" == 1 ]]; then
+  race=(-race)
+fi
+(cd core && go test "${race[@]}" ./providerbridge)
+(cd core && go test ./configfixture)
+(cd core && CGO_ENABLED=0 go test .)
 
 flutter build apk --debug --target-platform android-arm64 \
   --dart-define=MIHOMO_VERSION="$LATEST_TAG"

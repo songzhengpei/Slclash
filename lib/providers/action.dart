@@ -123,6 +123,20 @@ final class RuntimeConfigPostUpdateContext {
   int? get targetProfileId => targetProfile?.id;
 }
 
+// Settings can replace providers without changing the active profile. Check
+// the same read again after loading groups, before publishing either result.
+@visibleForTesting
+final class ProviderCardReads {
+  int _latest = 0;
+
+  int get latest => _latest;
+  int begin() => ++_latest;
+
+  void requireLatest(int request) {
+    if (request != _latest) throw StateError('Provider read superseded');
+  }
+}
+
 @visibleForTesting
 Future<bool> fetchAndPublishRuntimeProjection<T>({
   required int targetProfileId,
@@ -1619,17 +1633,7 @@ class SetupAction extends _$SetupAction {
         await proxiesAction.updateGroups(commitContext: context);
         if (!proxiesAction.isRuntimeIdentityActive(runtimeIdentity)) return;
         StartupTrace.mark('applyProfile.groups');
-        final published = await fetchAndPublishRuntimeProjection(
-          targetProfileId: targetProfileId,
-          currentProfileId: () =>
-              proxiesAction.isRuntimeIdentityActive(runtimeIdentity)
-              ? runtimeIdentity.profileId
-              : null,
-          fetch: coreController.getExternalProviders,
-          publish: (providers) {
-            ref.read(providersProvider.notifier).value = providers;
-          },
-        );
+        final published = await proxiesAction._reloadProviderCards(runtimeIdentity);
         if (published) StartupTrace.mark('syncProviders');
       },
     );
@@ -1698,6 +1702,7 @@ class SetupAction extends _$SetupAction {
         final configFile = File(await appPath.configFilePath);
         var touched = false;
         var nativeApplied = false;
+        var providersReplaced = false;
         try {
           if (!active()) throw const SettingsApplyCancelled();
           touched = true;
@@ -1718,6 +1723,7 @@ class SetupAction extends _$SetupAction {
               mixedPort: patch.mixedPort,
             ));
           } else {
+            providersReplaced = true;
             message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
           }
           if (message.isNotEmpty) throw StateError(message);
@@ -1752,6 +1758,7 @@ class SetupAction extends _$SetupAction {
               // Restoring the core does not start/resume the VPN. Even when a
               // newer stop wins, avoid leaving a failed YAML on disk.
               await configFile.safeWriteAsString(previous.yaml);
+              providersReplaced = true;
               final message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
               if (message.isNotEmpty) throw StateError(message);
               globalState.lastConfigMd5 = previous.yaml.toMd5();
@@ -1776,6 +1783,14 @@ class SetupAction extends _$SetupAction {
           if (system.isAndroid) await reconcileNativeSession();
           if (error is SettingsApplyCancelled && restoreError == null) rethrow;
           throw SettingsApplyFailure(error, restoreError: restoreError);
+        } finally {
+          if (providersReplaced && active()) {
+            final proxies = ref.read(proxiesActionProvider.notifier);
+            final identity = proxies.captureRuntimeProfileIdentity();
+            if (identity != null && identity.profileId == profileId) {
+              await proxies._reloadProviderCards(identity);
+            }
+          }
         }
       },
     );
@@ -2902,6 +2917,7 @@ class ProxiesAction extends _$ProxiesAction {
   }) async {
     final profileId = ref.read(currentProfileIdProvider);
     final identity = captureRuntimeProfileIdentity();
+    var cardRead = _providerReads.latest;
     ref.read(proxyGroupsSnapshotProvider.notifier).refreshing();
     if (profileId != null && !coreController.isCompleted) {
       final connected = await ref
@@ -2944,7 +2960,11 @@ class ProxiesAction extends _$ProxiesAction {
         if (identity == null || !isRuntimeIdentityActive(identity)) {
           throw StateError('Runtime profile is not active');
         }
-        final providers = await coreController.getExternalProviders();
+        cardRead = _providerReads.begin();
+        final providers = await coreController.getExternalProviders(
+          requireResponse: true,
+        );
+        _providerReads.requireLatest(cardRead);
         if (!isRuntimeIdentityActive(identity)) {
           throw StateError('Runtime profile activation changed');
         }
@@ -2953,8 +2973,11 @@ class ProxiesAction extends _$ProxiesAction {
       isProxyProvider: (provider) => provider.type.toLowerCase() == 'proxy',
       readGroups: () => _readRuntimeGroups(identity),
       groupsAreValid: _isSnapshotWritableGroups,
-      commitReady: (providers, groups) =>
-          _commitReady(identity, providers, groups),
+      commitReady: (providers, groups) {
+        // The readiness service retries a superseded pair within its timeout.
+        _providerReads.requireLatest(cardRead);
+        return _commitReady(identity, providers, groups);
+      },
       forceApply:
           forceApply || identity == null || !isRuntimeIdentityActive(identity),
       timeout: timeout,
@@ -2964,6 +2987,8 @@ class ProxiesAction extends _$ProxiesAction {
       case ProviderReadinessStatus.ready:
         break;
       case ProviderReadinessStatus.noProviders:
+        if (cardRead != _providerReads.latest) break;
+        _providerReads.begin();
         ref.read(providersProvider.notifier).clear();
         await updateGroups();
         break;
@@ -3877,16 +3902,53 @@ class ProxiesAction extends _$ProxiesAction {
     globalState.showNotifier(result);
   }
 
+  final _providerReads = ProviderCardReads();
+
+  // A settings reload can replace all providers without changing profile ID.
+  // Never retry a rejected write against a freshly fetched card.
+  Future<bool> _reloadProviderCards(RuntimeProfileIdentity identity) async {
+    if (!isRuntimeIdentityActive(identity)) return false;
+    final request = _providerReads.begin();
+    try {
+      return await fetchAndPublishRuntimeProjection(
+        targetProfileId: identity.profileId,
+        currentProfileId: () =>
+            request == _providerReads.latest && isRuntimeIdentityActive(identity)
+            ? identity.profileId
+            : null,
+        fetch: () => coreController.getExternalProviders(requireResponse: true),
+        publish: (cards) {
+          ref.read(providersProvider.notifier).value = cards;
+        },
+      );
+    } catch (_) {
+      // A failed projection must not roll back a confirmed configuration.
+      commonPrint.log('Provider list unavailable', logLevel: LogLevel.warning);
+      return false;
+    }
+  }
+
   Future<ExternalProvider?> refreshExternalProviderProjection(
     RuntimeProfileIdentity identity,
     String providerName,
   ) {
+    final cardRead = _providerReads.latest;
     return _providerProjection.refresh(
       identity: identity,
       providerName: providerName,
-      isActive: isRuntimeIdentityActive,
+      isActive: (target) =>
+          cardRead == _providerReads.latest && isRuntimeIdentityActive(target),
       fetch: () => coreController.getExternalProvider(providerName),
       publish: (provider) {
+        if (provider == null ||
+            !ref.read(providersProvider).any(
+              (p) =>
+                  p.name == provider.name &&
+                  p.type == provider.type &&
+                  p.generation == provider.generation,
+            )) {
+          return;
+        }
         ref.read(providersProvider.notifier).setProvider(provider);
       },
     );
@@ -3910,11 +3972,13 @@ class ProxiesAction extends _$ProxiesAction {
       final update = await runRuntimeMutationIfCurrent(
         identity: targetIdentity,
         isCurrent: isRuntimeIdentityActive,
-        mutation: () =>
-            coreController.updateExternalProvider(providerName: provider.name),
+        mutation: () => coreController.updateExternalProvider(provider),
       );
       if (!update.current) return null;
       final message = update.value!;
+      if (message == CoreController.staleProviderMessage) {
+        await _reloadProviderCards(targetIdentity);
+      }
       if (message.isNotEmpty) return message;
       await refreshExternalProviderProjection(targetIdentity, provider.name);
       if (!isRuntimeIdentityActive(targetIdentity)) return null;
@@ -3936,10 +4000,16 @@ class ProxiesAction extends _$ProxiesAction {
       path: provider.path,
       bytes: bytes,
       isCurrent: () => isRuntimeIdentityActive(identity),
-      submit: (data) => coreController.sideLoadExternalProvider(
-        providerName: provider.name,
-        data: data,
-      ),
+      submit: (data) async {
+        final message = await coreController.sideLoadExternalProvider(
+          provider: provider,
+          data: data,
+        );
+        if (message == CoreController.staleProviderMessage) {
+          await _reloadProviderCards(identity);
+        }
+        return message;
+      },
       refresh: () => refreshExternalProviderProjection(identity, provider.name),
     );
   }
