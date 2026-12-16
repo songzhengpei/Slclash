@@ -842,8 +842,12 @@ func handleNormalizeProviderContent(encoded string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return normalizeProviderContent(buf)
+}
+
+func normalizeProviderContent(buf []byte) ([]map[string]any, error) {
 	schema := &providerContentSchema{}
-	if err = yaml.Unmarshal(buf, schema); err != nil || schema.Proxies == nil {
+	if err := yaml.Unmarshal(buf, schema); err != nil || schema.Proxies == nil {
 		proxies, convertErr := convert.ConvertsV2Ray(buf)
 		if convertErr != nil {
 			if err != nil {

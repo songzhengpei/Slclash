@@ -60,6 +60,7 @@ var chatGPTSupportedRegions = map[string]struct{}{
 }
 
 type MediaCheckResult struct {
+	BatchID   string           `json:"batchId,omitempty"`
 	Name      string           `json:"name"`
 	ChatGPT   MediaCheckItem   `json:"chatgpt"`
 	YouTube   MediaCheckItem   `json:"youtube"`
@@ -92,6 +93,17 @@ func handleMediaCheck(paramsString string) string {
 		return mediaCheckError("", err).json()
 	}
 
+	if params.BatchOp != "" || params.BatchID != "" || params.Digest != "" {
+		return handleMediaBatch(params)
+	}
+	proxy, err := getMediaCheckProxy(params)
+	if err != nil {
+		return mediaCheckError(params.ProxyName, err).json()
+	}
+	return probeMediaProxy(params, proxy)
+}
+
+func probeMediaProxy(params *MediaCheckParams, proxy C.Proxy) string {
 	timeout := time.Duration(params.Timeout) * time.Millisecond
 	if timeout <= 0 {
 		timeout = mediaCheckDefaultTimeout
@@ -109,6 +121,7 @@ func handleMediaCheck(paramsString string) string {
 
 	result := MediaCheckResult{
 		Name:      params.ProxyName,
+		BatchID:   params.BatchID,
 		CheckedAt: time.Now().UnixMilli(),
 		ChatGPT:   MediaCheckItem{Status: "failed"},
 		YouTube:   MediaCheckItem{Status: "failed"},
@@ -123,16 +136,6 @@ func handleMediaCheck(paramsString string) string {
 	} else if mode == "youtube" {
 		result.ChatGPT = MediaCheckItem{Status: "skipped"}
 		result.HTTPS = MediaHTTPSResult{Delay: -1, Total: 0}
-	}
-
-	proxy, err := getMediaCheckProxy(params)
-	if err != nil {
-		result.Error = err.Error()
-		return result.withScore().json()
-	}
-	if proxy == nil {
-		result.Error = "proxy not found"
-		return result.withScore().json()
 	}
 
 	if mode == "health" {
@@ -197,6 +200,8 @@ func handleMediaCheck(paramsString string) string {
 
 func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 	if params.ProfilePath == "" {
+		runLock.Lock()
+		defer runLock.Unlock()
 		proxy := tunnel.Proxies()[params.ProxyName]
 		if proxy == nil {
 			for _, p := range tunnel.Providers() {
@@ -230,15 +235,14 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 		if !ok || name != params.ProxyName {
 			continue
 		}
-		return adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(tunnel.Tunnel))
-	}
-	// Fallback: search tunnel.Providers() for proxy-provider proxies
-	for _, p := range tunnel.Providers() {
-		for _, pp := range p.Proxies() {
-			if pp.Name() == params.ProxyName {
-				return pp, nil
-			}
+		if !isolatedMediaAdapter(mapping) {
+			return nil, errors.New("runtime-only adapter")
 		}
+		p, err := adapter.ParseProxy(mapping)
+		if err == nil && p.ProxyInfo().DialerProxy != "" {
+			return nil, errors.New("offline dialer dependency unavailable")
+		}
+		return p, err
 	}
 	return nil, fmt.Errorf("proxy %q not found in profile", params.ProxyName)
 }
@@ -486,6 +490,9 @@ func isYouTubePremiumAvailable(bodyLower string) bool {
 }
 
 func checkHTTPS(ctx context.Context, proxy C.Proxy) MediaHTTPSResult {
+	// URLTest writes alive/history on its receiver. Share the actual outbound,
+	// never the automatic group's latency history or selection inputs.
+	proxy = adapter.NewProxy(proxy.Adapter())
 	expectedStatus, err := utils.NewUnsignedRanges[uint16]("")
 	if err != nil {
 		return MediaHTTPSResult{Delay: -1, Total: 3, Error: err.Error()}
