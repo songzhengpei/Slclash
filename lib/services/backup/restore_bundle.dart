@@ -30,6 +30,8 @@ class StagedRestoreFile {
 class RestoreBundle {
   final BackupSourceFormat sourceFormat;
   final List<Profile> profiles;
+  // Only populated when local rows were used to remap incoming identities.
+  final List<Profile>? matchedAgainst;
   final List<Script> scripts;
   final List<Rule> rules;
   final List<ProfileRuleLink> links;
@@ -51,6 +53,7 @@ class RestoreBundle {
   const RestoreBundle({
     required this.sourceFormat,
     required this.profiles,
+    this.matchedAgainst,
     this.scripts = const [],
     this.rules = const [],
     this.links = const [],

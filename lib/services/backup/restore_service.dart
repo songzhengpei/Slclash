@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
@@ -13,8 +14,19 @@ typedef ProfileYamlValidator =
     Future<void> Function(int profileId, Uint8List bytes);
 typedef RestoreConfigReader = Future<Config?> Function();
 typedef RestoreConfigWriter = Future<bool> Function(Config config);
+// Null denotes an ownership conflict, false a failed persistence attempt.
+typedef RestoreConfigCompareAndSet =
+    Future<bool?> Function(Config? expected, Config? next);
 typedef RestoreProgressCallback =
     void Function(String stage, int? profileCount);
+
+class RestoreRollbackException extends RestoreValidationException {
+  final Object cause;
+  final List<String> incomplete;
+
+  RestoreRollbackException(this.cause, this.incomplete)
+    : super('incomplete restore rollback: ${incomplete.join(', ')}');
+}
 
 class RestorePaths {
   final String profilesDirectory;
@@ -36,6 +48,7 @@ class RestoreService {
   final ProfileYamlValidator? validateProfileYaml;
   final RestoreConfigReader? readConfig;
   final RestoreConfigWriter? writeConfig;
+  final RestoreConfigCompareAndSet? compareAndSetConfig;
   final RestoreProgressCallback? onProgress;
   final ProfileSourceMutationOwner? sourceMutationOwner;
 
@@ -45,6 +58,7 @@ class RestoreService {
     this.validateProfileYaml,
     this.readConfig,
     this.writeConfig,
+    this.compareAndSetConfig,
     this.onProgress,
     this.sourceMutationOwner,
   });
@@ -53,21 +67,197 @@ class RestoreService {
     RestoreBundle bundle, {
     bool override = true,
   }) async {
+    // Preflight is not a rollback snapshot. A new id appearing during
+    // validation is not part of the user's overwrite selection.
+    final observed =
+        bundle.matchedAgainst ?? await database.profilesDao.query().get();
     await _validate(bundle);
     onProgress?.call('validated', bundle.profiles.length);
-
-    final oldProfiles = await database.profilesDao.query().get();
-    final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
-    final oldScripts = profilesOnly
-        ? const <Script>[]
-        : await database.scriptsDao.query().get();
     final profileIds = bundle.profiles.map((e) => e.id).toSet();
     final selected =
         bundle.currentProfileId != null &&
             profileIds.contains(bundle.currentProfileId)
         ? bundle.currentProfileId
         : (bundle.profiles.isEmpty ? null : bundle.profiles.first.id);
-    final touched = <String>{
+    final observedIds = observed.map((row) => row.id).toSet();
+    Config? restoredConfig;
+    await (sourceMutationOwner ?? profileSourceMutationOwner)
+        .invalidateAndCommitAll(
+          {...profileIds, if (override) ...observedIds},
+          () async {
+            restoredConfig = await _commit(
+              bundle,
+              profileIds,
+              selected,
+              override,
+              observedIds,
+            );
+          },
+          replaceAll: override,
+        );
+    onProgress?.call('committed', bundle.profiles.length);
+    return RestoreCommitResult(
+      currentProfileId: selected,
+      restoredProfileIds: profileIds,
+      config: restoredConfig,
+    );
+  }
+
+  Future<Config?> _commit(
+    RestoreBundle bundle,
+    Set<int> profileIds,
+    int? selected,
+    bool override,
+    Set<int> observedIds,
+  ) async {
+    final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
+    final previousConfig = bundle.config == null
+        ? null
+        : await readConfig?.call();
+    final restoredConfig = bundle.config == null
+        ? null
+        : preserveLocalBackupSecrets(
+            bundle.config!.copyWith(currentProfileId: selected),
+            previousConfig,
+          );
+    final writer = writeConfig;
+    final compareAndSet = compareAndSetConfig;
+    final persist = writer != null || compareAndSet != null;
+    if (restoredConfig != null &&
+        persist &&
+        (readConfig == null ||
+            (previousConfig == null && compareAndSet == null))) {
+      throw const RestoreValidationException('cannot snapshot local settings');
+    }
+    var configAttempted = false;
+    _FileSnapshot? snapshot;
+    try {
+      await database.transaction(() async {
+        final oldProfiles = await database.profilesDao.query().get();
+        final oldScripts = await database.scriptsDao.query().get();
+        final currentIds = oldProfiles.map((row) => row.id).toSet();
+        final affected = {
+          ...profileIds,
+          if (override) ...currentIds,
+          if (override) ...observedIds,
+        };
+        if (affected.any(
+              (id) => currentIds.contains(id) != observedIds.contains(id),
+            ) ||
+            (bundle.matchedAgainst != null &&
+                !const ListEquality<Profile>().equals(
+                  bundle.matchedAgainst,
+                  oldProfiles,
+                ))) {
+          throw const RestoreValidationException(
+            'profiles changed during restore',
+          );
+        }
+        if (profilesOnly) {
+          final scripts = oldScripts.map((row) => row.id).toSet();
+          if (bundle.profiles.any(
+            (row) => row.scriptId != null && !scripts.contains(row.scriptId),
+          )) {
+            throw const RestoreValidationException(
+              'local script changed during restore',
+            );
+          }
+        }
+        if (profilesOnly) {
+          await database.restoreProfilesOnly(
+            bundle.profiles,
+            isOverride: override,
+          );
+          await database.proxyGroupsSnapshotsDao.deleteSnapshots({
+            ...profileIds,
+            if (override) ...oldProfiles.map((profile) => profile.id),
+          });
+        } else {
+          await database.restore(
+            bundle.profiles,
+            bundle.scripts,
+            bundle.rules,
+            bundle.links,
+            bundle.proxyGroups,
+            isOverride: override,
+          );
+        }
+        onProgress?.call('database-restored', bundle.profiles.length);
+        snapshot = await _FileSnapshot.capture(
+          _touchedPaths(bundle, profileIds, oldProfiles, oldScripts, override),
+        );
+        await _commitFiles(
+          bundle,
+          override: override,
+          oldProfiles: oldProfiles,
+          oldScripts: oldScripts,
+          replaceScripts: !profilesOnly,
+        );
+        onProgress?.call('files-committed', bundle.profiles.length);
+        await _commitWorkerArchive(bundle);
+        onProgress?.call('archive-committed', bundle.profiles.length);
+        if (restoredConfig != null && persist) {
+          // A failed write can still have changed the preferences cache.
+          configAttempted = true;
+          final applied = compareAndSet != null
+              ? await compareAndSet(previousConfig, restoredConfig)
+              : await writer!(restoredConfig);
+          if (applied == null) {
+            configAttempted = false;
+            throw const RestoreValidationException(
+              'local settings changed during restore',
+            );
+          }
+          if (!applied) {
+            throw const RestoreValidationException(
+              'failed to persist backup settings',
+            );
+          }
+        }
+      });
+    } catch (failure) {
+      // The transaction future includes SQLite COMMIT. Keep the source gates
+      // until both compensations have been attempted exactly once.
+      final incomplete = <String>[];
+      try {
+        await snapshot?.restore();
+      } catch (_) {
+        incomplete.add('files');
+      }
+      if (configAttempted) {
+        try {
+          if (compareAndSet != null) {
+            final ok = await compareAndSet(restoredConfig, previousConfig);
+            // An intervening edit owns the value and must survive rollback.
+            if (ok == false) incomplete.add('settings');
+          } else {
+            final current = await readConfig!();
+            if ((current == restoredConfig || current == previousConfig) &&
+                !await writer!(previousConfig!)) {
+              incomplete.add('settings');
+            }
+          }
+        } catch (_) {
+          incomplete.add('settings');
+        }
+      }
+      if (incomplete.isNotEmpty) {
+        throw RestoreRollbackException(failure, incomplete);
+      }
+      rethrow;
+    }
+    return restoredConfig;
+  }
+
+  Set<String> _touchedPaths(
+    RestoreBundle bundle,
+    Set<int> profileIds,
+    List<Profile> oldProfiles,
+    List<Script> oldScripts,
+    bool override,
+  ) {
+    final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
+    return <String>{
       ...bundle.files.map((e) => _targetFor(e.relativePath)),
       if (bundle.replaceWorkerUnifiedArchive &&
           paths.workerUnifiedArchivePath != null)
@@ -86,91 +276,6 @@ class RestoreService {
               ProviderCachePolicy.invalidateRestoredProfiles)
         ...oldProfiles.map((e) => p.join(paths.providersDirectory, '${e.id}')),
     };
-    final snapshot = await _FileSnapshot.capture(touched);
-    final previousConfig = bundle.config == null
-        ? null
-        : await readConfig?.call();
-    final restoredConfig = bundle.config == null
-        ? null
-        : preserveLocalBackupSecrets(
-            bundle.config!.copyWith(currentProfileId: selected),
-            previousConfig,
-          );
-    var configWritten = false;
-
-    try {
-      await (sourceMutationOwner ?? profileSourceMutationOwner)
-          .invalidateAndCommitAll(
-            {
-              ...profileIds,
-              if (override) ...oldProfiles.map((profile) => profile.id),
-            },
-            () async {
-              await database.transaction(() async {
-                if (profilesOnly) {
-                  await database.restoreProfilesOnly(
-                    bundle.profiles,
-                    isOverride: override,
-                  );
-                  await database.proxyGroupsSnapshotsDao.deleteSnapshots({
-                    ...profileIds,
-                    if (override) ...oldProfiles.map((profile) => profile.id),
-                  });
-                } else {
-                  await database.restore(
-                    bundle.profiles,
-                    bundle.scripts,
-                    bundle.rules,
-                    bundle.links,
-                    bundle.proxyGroups,
-                    isOverride: override,
-                  );
-                }
-                onProgress?.call('database-restored', bundle.profiles.length);
-                try {
-                  await _commitFiles(
-                    bundle,
-                    override: override,
-                    oldProfiles: oldProfiles,
-                    oldScripts: oldScripts,
-                    replaceScripts: !profilesOnly,
-                  );
-                  onProgress?.call('files-committed', bundle.profiles.length);
-                  await _commitWorkerArchive(bundle);
-                  onProgress?.call('archive-committed', bundle.profiles.length);
-                  if (restoredConfig case final config?) {
-                    final writer = writeConfig;
-                    configWritten = writer != null;
-                    if (writer != null && !await writer(config)) {
-                      throw const RestoreValidationException(
-                        'failed to persist backup settings',
-                      );
-                    }
-                  }
-                } catch (_) {
-                  await snapshot.restore();
-                  rethrow;
-                }
-              });
-            },
-          );
-    } catch (_) {
-      // Also covers the unlikely case where committing the SQLite transaction
-      // fails after the filesystem switch completed.
-      await snapshot.restore();
-      if (configWritten && previousConfig != null) {
-        await writeConfig?.call(previousConfig);
-      }
-      rethrow;
-    }
-
-    onProgress?.call('committed', bundle.profiles.length);
-
-    return RestoreCommitResult(
-      currentProfileId: selected,
-      restoredProfileIds: profileIds,
-      config: restoredConfig,
-    );
   }
 
   Future<void> _validate(RestoreBundle bundle) async {
@@ -268,8 +373,15 @@ class RestoreService {
         );
       }
     }
+    final allowed = {
+      for (final id in profileIds) 'profiles/$id.yaml',
+      if (bundle.scope == RestoreScope.all)
+        for (final script in bundle.scripts) 'scripts/${script.id}.js',
+    };
     for (final file in bundle.files) {
-      _targetFor(file.relativePath);
+      if (!allowed.contains(file.relativePath)) {
+        throw const RestoreValidationException('file outside restored rows');
+      }
     }
   }
 

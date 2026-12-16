@@ -26,8 +26,14 @@ final class _ProfileSourceMutationState {
 final class ProfileSourceMutationOwner {
   final Map<int, _ProfileSourceMutationState> _states = {};
 
-  _ProfileSourceMutationState _stateFor(int profileId) =>
-      _states.putIfAbsent(profileId, _ProfileSourceMutationState.new);
+  // Restores share the archive and preferences even for disjoint source ids.
+  Future<void> _restoreTail = Future<void>.value();
+  Future<void> _newProfileTail = Future<void>.value();
+
+  _ProfileSourceMutationState _stateFor(int profileId) => _states.putIfAbsent(
+    profileId,
+    () => _ProfileSourceMutationState()..tail = _newProfileTail,
+  );
 
   ProfileSourceMutationToken begin(int profileId) {
     final state = _stateFor(profileId);
@@ -81,27 +87,31 @@ final class ProfileSourceMutationOwner {
   /// transaction. Generations are invalidated before waiting on active commits.
   Future<void> invalidateAndCommitAll(
     Iterable<int> profileIds,
-    Future<void> Function() transaction,
-  ) async {
-    final states = profileIds.toSet().map(_stateFor).toList();
+    Future<void> Function() transaction, {
+    bool replaceAll = false,
+  }) async {
+    // Install one fence synchronously, including ids first seen while waiting.
+    // Never acquire another profile gate from inside the transaction.
+    final ids = {...profileIds, if (replaceAll) ..._states.keys};
+    final states = ids.map(_stateFor).toList();
+    final release = Completer<void>();
+    final predecessors = {_restoreTail, for (final state in states) state.tail};
+    _restoreTail = release.future;
+    if (replaceAll) _newProfileTail = release.future;
     for (final state in states) {
       ++state.generation;
-    }
-    final predecessors = <Future<void>>[];
-    final releases = <Completer<void>>[];
-    for (final state in states) {
-      predecessors.add(state.tail);
-      final release = Completer<void>();
-      releases.add(release);
       state.tail = release.future;
     }
-    await Future.wait(predecessors);
     try {
+      await Future.wait(predecessors);
       await transaction();
-    } finally {
-      for (final release in releases) {
-        release.complete();
+      // In-flight requests issued against the old rows must not replace the
+      // newly restored sources. A failed restore leaves queued requests valid.
+      for (final state in states) {
+        ++state.generation;
       }
+    } finally {
+      release.complete();
     }
   }
 }

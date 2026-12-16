@@ -27,6 +27,7 @@ class UnifiedBackupService {
     this.validateProfileYaml,
     this.readConfig,
     this.writeConfig,
+    this.compareAndSetConfig,
     this.onProgress,
   });
 
@@ -35,6 +36,7 @@ class UnifiedBackupService {
   final ProfileYamlValidator? validateProfileYaml;
   final RestoreConfigReader? readConfig;
   final RestoreConfigWriter? writeConfig;
+  final RestoreConfigCompareAndSet? compareAndSetConfig;
   final RestoreProgressCallback? onProgress;
 
   Future<RestoreCommitResult> restoreBytes(
@@ -61,6 +63,7 @@ class UnifiedBackupService {
       validateProfileYaml: validateProfileYaml,
       readConfig: readConfig,
       writeConfig: writeConfig,
+      compareAndSetConfig: compareAndSetConfig,
       onProgress: onProgress,
     ).restore(bundle, override: override);
   }
@@ -274,6 +277,7 @@ class UnifiedBackupService {
     return RestoreBundle(
       sourceFormat: BackupSourceFormat.clashVergeRev,
       profiles: merged.profiles,
+      matchedAgainst: merged.existing,
       currentProfileId: merged.currentProfileId,
       files: merged.files,
       providerCachePolicy: ProviderCachePolicy.invalidateRestoredProfiles,
@@ -288,6 +292,7 @@ class UnifiedBackupService {
   Future<
     ({
       List<Profile> profiles,
+      List<Profile> existing,
       List<StagedRestoreFile> files,
       int? currentProfileId,
     })
@@ -355,6 +360,7 @@ class UnifiedBackupService {
     return (
       profiles: profiles,
       files: files,
+      existing: existing,
       currentProfileId: package.currentProfileId == null
           ? null
           : remappedIds[package.currentProfileId!] ?? package.currentProfileId,

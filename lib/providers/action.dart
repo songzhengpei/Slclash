@@ -2343,7 +2343,8 @@ class BackupAction extends _$BackupAction {
               await temporary.safeDelete();
             }
           },
-          readConfig: preferences.getConfig,
+          readConfig: preferences.getRestoreConfig,
+          compareAndSetConfig: preferences.compareAndSetRestoreConfig,
           writeConfig: preferences.saveConfig,
           onProgress: (stage, profileCount) {
             commonPrint.log(
