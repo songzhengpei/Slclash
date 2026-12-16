@@ -34,6 +34,25 @@ const val TUN_DNS_V6 = "fdfe:dcba:9876::2"
 const val TUN_DNS_ANY_V4 = "0.0.0.0"
 const val TUN_DNS_ANY_V6 = "::"
 
+// One snapshot drives both VpnService.Builder and the fd passed to the core.
+// These families describe the VPN interface, independent of the uplink.
+internal class AndroidTunPlan(options: VpnOptions) {
+    val mtu = 9000
+    val stack = options.stack
+    private val prefixes = buildList {
+        add("172.19.0.1/30")
+        if (options.ipv6) add("fdfe:dcba:9876::1/126")
+    }
+    val address = prefixes.joinToString(",")
+    val addresses = prefixes.map { it.toCIDR() }
+    val routes = buildList {
+        addAll(options.getIpv4RouteAddress().ifEmpty { listOf("0.0.0.0/0".toCIDR()) })
+        if (options.ipv6) addAll(options.getIpv6RouteAddress().ifEmpty { listOf("::/0".toCIDR()) })
+    }
+    val dnsServers = if (options.ipv6) listOf(TUN_DNS_V4, TUN_DNS_V6) else listOf(TUN_DNS_V4)
+    val dns = tunDnsHijackServers(options.ipv6)
+}
+
 /// Always hijack UDP/53 on TUN, not only the VPN DNS address.
 /// Xiaomi SmartDns and Private DNS ignore VpnService addDnsServer and query
 /// other resolvers through the tunnel; without 0.0.0.0:53 those lookups

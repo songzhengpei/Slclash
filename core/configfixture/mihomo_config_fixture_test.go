@@ -3,6 +3,7 @@ package configfixture
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/metacubex/mihomo/config"
@@ -38,8 +39,15 @@ func TestBundledMihomoAcceptsCompatibilityFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := config.Parse(contents); err != nil {
+			parsed, err := config.Parse(contents)
+			if err != nil {
 				t.Fatalf("bundled Mihomo rejected %s: %v", name, err)
+			}
+			if suffix, ok := strings.CutPrefix(name, "e2e_dns_mode_"); ok {
+				tun := parsed.General.Tun
+				if tun.DNSMode != strings.TrimSuffix(suffix, ".yaml") || tun.MTU != 1380 {
+					t.Fatalf("materialized TUN settings changed: mode=%q mtu=%d", tun.DNSMode, tun.MTU)
+				}
 			}
 		})
 	}

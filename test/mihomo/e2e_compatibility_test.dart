@@ -6,6 +6,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
+import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
@@ -88,12 +89,37 @@ void main() {
     expect(runtime['tun']['stack'], 'mips');
     expect(runtime['tun']['processors-per-channel'], 1);
   });
+  test('Android fd options are independent of source MTU and dns-mode', () {
+    for (final dual in [false, true]) {
+      final config = const Config(themeProps: defaultThemeProps)
+          .copyWith.vpnProps(ipv6: dual)
+          .copyWith.patchClashConfig(tun: const Tun(enable: true));
+      final options = settingsVpnOptions(config);
+      final wire = jsonEncode(options);
+      final fields = jsonDecode(wire) as Map<String, dynamic>;
+      expect(fields['ipv6'], dual);
+      expect(fields['stack'], 'mixed');
+      expect(fields.containsKey('mtu'), isFalse);
+      expect(fields.containsKey('dns-mode'), isFalse);
+      final family = dual ? 'dual' : 'v4';
+      final path = p.join(
+        'build',
+        'mihomo-runtime-fixtures',
+        'e2e_android_tun_$family.json',
+      );
+      File(path)
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(wire);
+    }
+  });
   for (final dnsMode in ['native', 'hijack', 'disabled']) {
     test('TUN dns-mode $dnsMode survives the runtime overlay', () async {
       final config = _bridgeToDart(
         _readRawConfigJson('bridge_contract', '-v1.19.33'),
       );
-      (config['tun'] as Map)['dns-mode'] = dnsMode;
+      (config['tun'] as Map)
+        ..['dns-mode'] = dnsMode
+        ..['mtu'] = 1380;
       final runtime = await _materialize(
         config,
         patch: const PatchClashConfig(tun: Tun(enable: true)),
@@ -104,6 +130,7 @@ void main() {
         ),
       );
       expect(runtime['tun']['dns-mode'], dnsMode);
+      expect(runtime['tun']['mtu'], 1380);
     });
   }
   for (final baseline in ['', '-v1.19.31', '-v1.19.32', '-v1.19.33']) {
