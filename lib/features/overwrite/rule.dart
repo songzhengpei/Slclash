@@ -277,6 +277,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
       borderSide: BorderSide.none,
     );
     return CommonDialog(
+      wide: true,
       title: widget.rule != null
           ? appLocalizations.editRule
           : appLocalizations.addRule,
@@ -284,7 +285,9 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
         data: DropdownMenuThemeData(
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: surge.fill,
+            fillColor: widget.renewal
+                ? CommonDialog.fieldFill(context)
+                : surge.fill,
             border: inputBorder,
             enabledBorder: inputBorder,
             focusedBorder: inputBorder.copyWith(
@@ -307,11 +310,17 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   FilledButton.tonal(
+                    style: widget.renewal
+                        ? FilledButton.styleFrom(
+                            side: CommonDialog.secondaryEdge(context),
+                          )
+                        : null,
                     onPressed: () async {
                       _ruleAction =
                           await globalState.showCommonDialog<RuleAction>(
                             filter: false,
                             child: OptionsDialog<RuleAction>(
+                              backgroundColor: surge.card.withValues(alpha: 1),
                               title: appLocalizations.ruleName,
                               options: RuleAction.addedRuleActions,
                               textBuilder: (item) => item.value,
@@ -341,6 +350,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                     controller: _contentController,
                     decoration: surgeInputDecoration(
                       context,
+                      dialogGlass: widget.renewal,
                       labelText: appLocalizations.content,
                     ),
                     validator: (_) {

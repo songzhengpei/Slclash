@@ -6,6 +6,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -123,6 +124,9 @@ class _ColumnPosition extends ScrollPositionWithSingleContext {
   }
 }
 
+double proxySectionInset({required bool refinedPair, bool renewal = useR53}) =>
+    refinedPair && !renewal ? 10 : 16;
+
 class ProxiesListView extends StatefulWidget {
   const ProxiesListView({super.key, this.labController, this.columns = 1});
 
@@ -150,7 +154,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
   List<double> _headerOffset = [];
   ProxiesListState? _sectionState;
   bool get _refinedPair => proxyRefinementEnabled && widget.columns == 2;
-  double get _sectionInset => _refinedPair ? 10 : 16;
+  double get _sectionInset => proxySectionInset(refinedPair: _refinedPair);
   double containerHeight = 0;
 
   @override

@@ -10,6 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/widgets/selection_check.dart' show useR53;
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
@@ -992,7 +993,9 @@ class ResourceSchedulePicker extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.readMode,
+    this.renewal = useR53,
   });
+  final bool renewal;
   final ResourceAutoUpdateMode value;
   final FutureOr<void> Function(ResourceAutoUpdateMode) onChanged;
   final ResourceAutoUpdateMode Function()? readMode;
@@ -1116,10 +1119,11 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-            child: Text(_value.subtitle(context), style: secondary),
-          ),
+          if (!widget.renewal)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
+              child: Text(_value.subtitle(context), style: secondary),
+            ),
         ],
       ),
     );

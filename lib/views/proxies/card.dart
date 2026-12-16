@@ -8,6 +8,7 @@ import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/views/proxies/proxy_selected_surface.dart';
 import 'package:fl_clash/views/proxies/scrolling_label.dart';
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,7 @@ class ProxyCard extends StatelessWidget {
   final ProxyListRowPosition rowPosition;
   final bool showDivider;
   final bool compactColumn;
+  final bool renewal;
   final ProxyLabelPlaybackCoordinator? coordinator;
   final int playbackOrder;
   final bool refined;
@@ -38,6 +40,7 @@ class ProxyCard extends StatelessWidget {
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
     this.compactColumn = false,
+    this.renewal = useR53,
     this.coordinator,
     this.playbackOrder = 0,
     this.refined = proxyRefinementEnabled,
@@ -106,6 +109,9 @@ class ProxyCard extends StatelessWidget {
           child: SurgeSelectableRow(
             key: key,
             selected: isSelected,
+            presentation: compactColumn && renewal
+                ? SurgeSelectionPresentation.subtle
+                : SurgeSelectionPresentation.list,
             selectedSurfaceColor: selectedSurface,
             onTap: () => _changeProxy(ref),
             position: compactColumn
@@ -130,6 +136,7 @@ class ProxyCard extends StatelessWidget {
                     proxy: proxy,
                     type: type,
                     emphasized: selectedSurface != null,
+                    renewal: renewal,
                     readout: readout,
                     mark: mark,
                     target: target,
@@ -167,6 +174,7 @@ class _ProxyTextBlock extends ConsumerWidget {
     required this.type,
     required this.emphasized,
     this.readout,
+    this.renewal = false,
     this.mark,
     this.target,
     this.refined = false,
@@ -178,6 +186,7 @@ class _ProxyTextBlock extends ConsumerWidget {
   final ProxyCardType type;
   final bool emphasized;
   final Widget? readout;
+  final bool renewal;
   final Widget? mark;
   final String? target;
   final bool refined;
@@ -197,7 +206,9 @@ class _ProxyTextBlock extends ConsumerWidget {
       color: surge.textSecondary,
     );
     Widget compactName(String name, TextStyle style, {bool secondary = false}) {
+      final inline = renewal && emphasized && !secondary;
       final idle = CompactProxyName(
+        inline: inline,
         name: name,
         style: style,
         preferNumber: secondary,
@@ -207,6 +218,7 @@ class _ProxyTextBlock extends ConsumerWidget {
       if (playback == null) return idle;
       return Align(
         alignment: Alignment.centerLeft,
+        widthFactor: inline ? 1 : null,
         child: ScrollingProxyLabel(
           text: name,
           style: style,
@@ -233,12 +245,27 @@ class _ProxyTextBlock extends ConsumerWidget {
             style: detailStyle,
           );
     if (readout != null) {
+      final name = compactName(
+        proxy.name,
+        title.copyWith(color: surge.textPrimary),
+      );
       return Padding(
-        padding: EdgeInsets.only(left: refined ? 13 : 15, right: 8),
+        padding: EdgeInsets.only(
+          left: renewal ? 9 : (refined ? 13 : 15),
+          right: 8,
+        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            compactName(proxy.name, title.copyWith(color: surge.textPrimary)),
+            if (renewal && emphasized)
+              Row(
+                children: [
+                  Flexible(child: name),
+                  const SelectionCheck(),
+                ],
+              )
+            else
+              name,
             Row(
               children: [
                 Expanded(child: detail),
@@ -277,12 +304,14 @@ class CompactProxyName extends StatelessWidget {
     required this.name,
     required this.style,
     this.preferNumber = false,
+    this.inline = false,
     this.refined = false,
   });
 
   final String name;
   final TextStyle style;
   final bool preferNumber;
+  final bool inline;
   final bool refined;
 
   static final _number = RegExp(r'[0-9]+');
@@ -337,6 +366,7 @@ class CompactProxyName extends StatelessWidget {
         }
         painter.dispose();
         if (fits) {
+          if (inline) return label(name);
           return Align(alignment: Alignment.centerLeft, child: label(name));
         }
 

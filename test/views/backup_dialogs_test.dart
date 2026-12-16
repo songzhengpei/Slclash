@@ -88,11 +88,20 @@ void main() {
     DialogActions actions() =>
         tester.widget<DialogActions>(find.byType(DialogActions));
     expect(actions().onConfirm, isNull);
+    final fade = find.ancestor(
+      of: find.byType(ListView),
+      matching: find.byType(ShaderMask),
+    );
+    expect(fade, findsOneWidget);
+    expect(tester.widget<ShaderMask>(fade).blendMode, BlendMode.dstIn);
     await tester.scrollUntilVisible(
       find.text('android-backup-24.zip'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.drag(find.byType(ListView), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(fade, findsNothing);
     await tester.tap(find.text('android-backup-24.zip'));
     await tester.pumpAndSettle();
     expect(actions().onConfirm, isNotNull);

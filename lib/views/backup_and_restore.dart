@@ -764,12 +764,39 @@ class WebDAVFileDialog extends StatefulWidget {
 }
 
 class _WebDAVFileDialogState extends State<WebDAVFileDialog> {
+  // Preserve the list position as the fade appears and disappears.
+  final _listKey = GlobalKey();
+  bool _fade = false;
+
+  bool _updateFade(ScrollMetrics metrics) {
+    final fade = metrics.extentAfter > .5;
+    if (_fade != fade) setState(() => _fade = fade);
+    return false;
+  }
+
   String? selected;
 
   @override
   Widget build(BuildContext context) {
     if (widget.renewal) {
       final l = context.appLocalizations;
+      final list = ListView.builder(
+        primary: false,
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        key: _listKey,
+        itemCount: widget.files.length,
+        itemBuilder: (_, index) {
+          final file = widget.files[index];
+          return _BackupChoice(
+            title: p.basename(file.name),
+            detail:
+                "${DateFormat('yyyy-MM-dd HH:mm').format(file.lastModified)}  ·  ${file.size >= 1048576 ? '${(file.size / 1048576).toStringAsFixed(1)} MB' : '${(file.size / 1024).ceil()} KB'}",
+            selected: selected == file.name,
+            onTap: () => setState(() => selected = file.name),
+          );
+        },
+      );
       return CommonDialog(
         renewal: true,
         title: l.selectBackup,
@@ -786,47 +813,30 @@ class _WebDAVFileDialogState extends State<WebDAVFileDialog> {
                 : () => Navigator.pop(context, selected),
           ),
         ],
-        child: Stack(
-          children: [
-            ListView.builder(
-              primary: false,
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: 24),
-              itemCount: widget.files.length,
-              itemBuilder: (_, index) {
-                final file = widget.files[index];
-                return _BackupChoice(
-                  title: p.basename(file.name),
-                  detail:
-                      "${DateFormat('yyyy-MM-dd HH:mm').format(file.lastModified)}  ·  ${file.size >= 1048576 ? '${(file.size / 1048576).toStringAsFixed(1)} MB' : '${(file.size / 1024).ceil()} KB'}",
-                  selected: selected == file.name,
-                  onTap: () => setState(() => selected = file.name),
-                );
-              },
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 24,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        SurgeTheme.of(context).card.withValues(alpha: 0),
-                        SurgeTheme.of(context).card,
-                        SurgeTheme.of(context).card,
-                      ],
-                      stops: const [0, .76, 1],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (event) => _updateFade(event.metrics),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (event) => _updateFade(event.metrics),
+            child: _fade
+                ? ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) =>
+                        const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.white, Colors.transparent],
+                        ).createShader(
+                          Rect.fromLTWH(
+                            0,
+                            bounds.bottom - 24,
+                            bounds.width,
+                            24,
+                          ),
+                        ),
+                    child: list,
+                  )
+                : list,
+          ),
         ),
       );
     }
@@ -1059,6 +1069,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
             keyboardType: TextInputType.url,
             decoration: surgeInputDecoration(
               context,
+              dialogGlass: widget.renewal,
               hintText: appLocalizations.address,
               prefixIcon: SlIcon(
                 SurgeIcons.link,
@@ -1077,6 +1088,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
             textInputAction: widget.renewal ? TextInputAction.next : null,
             decoration: surgeInputDecoration(
               context,
+              dialogGlass: widget.renewal,
               hintText: appLocalizations.account,
               prefixIcon: SlIcon(
                 SurgeIcons.account,
@@ -1100,6 +1112,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
                 enableSuggestions: !widget.renewal,
                 decoration: surgeInputDecoration(
                   context,
+                  dialogGlass: widget.renewal,
                   hintText: appLocalizations.password,
                   prefixIcon: SlIcon(
                     SurgeIcons.password,
@@ -1137,6 +1150,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
     if (widget.renewal) {
       return CommonDialog(
         renewal: true,
+        wide: true,
         title: appLocalizations.webDAVConfiguration,
         actions: [
           DialogActions(

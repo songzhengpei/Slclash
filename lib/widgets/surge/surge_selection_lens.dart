@@ -11,17 +11,20 @@ class SurgeSelectionLens extends SingleChildRenderObjectWidget {
     required this.radius,
     required this.film,
     required this.dark,
+    this.lightModeThumb = false,
     required super.child,
   });
 
   final double radius;
   final Color film;
   final bool dark;
+  final bool lightModeThumb;
 
   _LensStyle _style(BuildContext context) => (
     radius: radius,
     film: film,
     dark: dark,
+    lightModeThumb: lightModeThumb,
     dpr: MediaQuery.devicePixelRatioOf(context),
     screen: MediaQuery.sizeOf(context),
   );
@@ -43,6 +46,7 @@ typedef _LensStyle = ({
   double radius,
   Color film,
   bool dark,
+  bool lightModeThumb,
   double dpr,
   Size screen,
 });
@@ -142,7 +146,9 @@ class _SelectionLens extends RenderProxyBox {
     context.canvas.drawRRect(
       shape.shift(const Offset(0, .65)),
       Paint()
-        ..color = Color(dark ? 0x29000000 : 0x19000000)
+        ..color = _style.lightModeThumb
+            ? Color(dark ? 0x15000000 : 0x0d000000)
+            : Color(dark ? 0x29000000 : 0x19000000)
         ..maskFilter = const ui.MaskFilter.blur(BlurStyle.outer, 1.1),
     );
     layer = context.pushClipRRect(
@@ -159,7 +165,7 @@ class _SelectionLens extends RenderProxyBox {
   ui.ImageFilter _filterFor(Rect bounds, Offset passOrigin) {
     final inputs = (bounds: bounds, passOrigin: passOrigin, style: _style);
     if (inputs == _lastInputs) return _lastFilter!;
-    final (:radius, :film, :dark, :dpr, :screen) = _style;
+    final (:radius, :film, :dark, :dpr, :screen, :lightModeThumb) = _style;
     final width = screen.width;
     final position = width > 0 ? 2 * bounds.center.dx / (width * dpr) - 1 : 0.0;
     final shader = _shader!;
@@ -179,7 +185,8 @@ class _SelectionLens extends RenderProxyBox {
       ..setFloat(14, passOrigin.dx)
       ..setFloat(15, passOrigin.dy)
       ..setFloat(16, screen.width * dpr)
-      ..setFloat(17, screen.height * dpr);
+      ..setFloat(17, screen.height * dpr)
+      ..setFloat(18, lightModeThumb ? 1 : 0);
     _lastFilter = ui.ImageFilter.shader(shader);
     _lastInputs = inputs;
     return _lastFilter!;

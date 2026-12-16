@@ -8,6 +8,16 @@ void main() {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
 
+  test('network detection label and IP are 14 while statuses remain 13', () {
+    const label = SlclashTypeScale.overviewDetectionLabel;
+    expect(label.fontSize, 14);
+    expect(label.fontWeight, FontWeight.w500);
+    expect(typography.overviewProportionalAddress.fontSize, 14);
+    expect(typography.overviewProportionalAddress.fontWeight, FontWeight.w600);
+    expect(typography.overviewDetectionStatus.fontSize, 13);
+    expect(typography.overviewDetectionStatus.fontWeight, FontWeight.w500);
+  });
+
   test('direct roles map to Material TextTheme slots', () {
     expect(typography.screenTitle, textTheme.headlineSmall);
     expect(typography.appBarTitle, textTheme.titleLarge);

@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
 import 'type_scale.dart';
@@ -167,12 +168,17 @@ class SurgeTypography extends ThemeExtension<SurgeTypography> {
 
   TextStyle get selectedBeaconLabel =>
       selectedNavigationLabel.merge(SlclashTypeScale.navigationEmphasis);
-  TextStyle get overviewDetectionLabel =>
-      supporting.merge(SlclashTypeScale.overviewDetectionLabel);
+  TextStyle get overviewDetectionLabel => supporting.merge(
+    useR53
+        ? SlclashTypeScale.overviewDetectionLabel
+        : SlclashTypeScale.overviewDetectionStatus,
+  );
   TextStyle get overviewDetectionStatus =>
-      compactMetric.merge(SlclashTypeScale.overviewDetectionLabel);
+      compactMetric.merge(SlclashTypeScale.overviewDetectionStatus);
   TextStyle get overviewAddress =>
       dashboardIpValue.merge(SlclashTypeScale.overviewAddress);
+  TextStyle get overviewProportionalAddress =>
+      dashboardIpValue.merge(SlclashTypeScale.overviewProportionalAddress);
   TextStyle get overviewTrafficNote =>
       controlLabel.merge(SlclashTypeScale.overviewTrafficNote);
   TextStyle get overviewLatency =>

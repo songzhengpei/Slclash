@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:flutter/material.dart';
 
@@ -93,6 +94,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
     this.indicatorDuration = SurgeMotion.container,
     this.textDuration = SurgeMotion.state,
     this.dashboardStyle = false,
+    this.lightModeThumb = useR53,
     this.glass04 = SurgeGlass.enabled,
     this.finish,
   });
@@ -113,6 +115,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
   final Duration indicatorDuration;
   final Duration textDuration;
   final bool dashboardStyle;
+  final bool lightModeThumb;
   final bool glass04;
   final DashboardControlFinish? finish;
 
@@ -223,10 +226,12 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
         base: base,
         radius: radius,
         thumb: true,
+        lightModeThumb: lightModeThumb,
       );
       if (!glass04) return thumb;
       return SurgeSelectionLens(
         radius: selectedRadius,
+        lightModeThumb: lightModeThumb,
         film: base.withValues(alpha: .76),
         dark: dark,
         child: thumb,

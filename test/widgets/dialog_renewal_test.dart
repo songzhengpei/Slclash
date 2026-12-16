@@ -141,6 +141,10 @@ void main() {
     Object? result;
     await mount(tester, language, result: (value) => result = value);
     expect(find.byIcon(SurgeIcons.confirm), findsNothing);
+    final dialog = tester.widget<Dialog>(find.byType(Dialog));
+    expect(dialog.constraints!.maxWidth, 312);
+    expect(dialog.backgroundColor!.a, lessThan(1));
+    expect(tester.widget<Text>(find.text('语言')).textAlign, TextAlign.center);
     expect(
       tester
           .getSize(
@@ -186,6 +190,8 @@ void main() {
   ) async {
     Object? result;
     await mount(tester, form, result: (value) => result = value);
+    final dialog = tester.widget<Dialog>(find.byType(Dialog));
+    expect(dialog.constraints!.maxWidth, 324);
     await tester.tap(find.byType(FilledButton).last);
     await tester.pumpAndSettle();
     expect(find.byType(AddDialog), findsOneWidget);

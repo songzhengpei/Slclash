@@ -10,6 +10,7 @@ uniform float uDark;
 uniform float uPosition;
 uniform vec2 uPassOrigin;
 uniform vec2 uScreenSize;
+uniform float uLightModeThumb;
 uniform sampler2D uBackdrop;
 out vec4 fragColor;
 
@@ -50,7 +51,13 @@ void main() {
   float spec = pow(max(0.0, facing), 3.0) * (0.28 + 0.72 * aperture);
   float rim = 1.0 - smoothstep(0.0, 1.25, depth);
   float shade = max(0.0, -facing) * bend;
-  color *= 1.0 - (0.023 * bend + 0.040 * rim + 0.045 * shade) * (1.0 - 0.48 * uDark);
+  float attenuation = (0.023 * bend + 0.040 * rim + 0.045 * shade) * (1.0 - 0.48 * uDark);
+  // Only soften the underside of the dashboard thumb. Side refraction and
+  // the fixed sky reflection are shared with the navigation selection.
+  if (uLightModeThumb > 0.5) {
+    attenuation *= 1.0 - (2.0 / 3.0) * smoothstep(0.0, 1.0, normal.y);
+  }
+  color *= 1.0 - attenuation;
   float reflected = (0.075 * bend + 0.32 * rim) * spec + 0.055 * rim * max(0.0, -facing);
   color = mix(color, vec3(sampleColor.a), reflected * (1.0 - 0.61 * uDark));
   fragColor = vec4(color, sampleColor.a);

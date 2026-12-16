@@ -179,6 +179,7 @@ void main() {
           } else {
             expect(lens, findsOneWidget);
             final glass = tester.widget<SurgeSelectionLens>(lens);
+            expect(glass.lightModeThumb, isFalse);
             expect(glass.radius, 22);
             expect(glass.film, clearFill);
             expect(

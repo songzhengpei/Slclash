@@ -275,12 +275,10 @@ class OverwriteListItem extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DefaultTextStyle(
-                      style: context.typography.controlLabel.copyWith(
-                        color: color,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
+                      style: (selected
+                              ? context.typography.controlLabel
+                              : context.typography.compactRowTitle)
+                          .copyWith(color: color),
                       child: label,
                     ),
                     if (subtitle != null) ...[

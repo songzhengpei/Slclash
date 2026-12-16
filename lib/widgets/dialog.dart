@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 const useR50 = kProfileMode && bool.fromEnvironment('SLCLASH_R50');
 
 class CommonDialog extends ConsumerWidget {
+  final bool wide;
+
+  static Color fieldFill(BuildContext context) => Colors.white.withValues(
+    alpha: Theme.of(context).brightness == Brightness.dark ? .09 : .62,
+  );
+
+  static BorderSide? secondaryEdge(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.light
+      ? BorderSide(
+          color: SurgeTheme.of(context).textPrimary.withValues(alpha: .14),
+          width: .6,
+        )
+      : null;
+
   final bool renewal;
   final String title;
   final Widget? child;
@@ -21,6 +36,7 @@ class CommonDialog extends ConsumerWidget {
     super.key,
     required this.title,
     this.renewal = useR50,
+    this.wide = false,
     this.actions,
     this.child,
     this.padding,
@@ -32,13 +48,15 @@ class CommonDialog extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     if (renewal) {
       final surge = SurgeTheme.of(context);
+      final dark = Theme.of(context).brightness == Brightness.dark;
       final heading = Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
         child: Semantics(
           namesRoute: true,
           header: true,
           child: Text(
             title,
+            textAlign: TextAlign.center,
             style: context.typography.dialogTitle.copyWith(
               color: surge.textPrimary,
             ),
@@ -52,13 +70,13 @@ class CommonDialog extends ConsumerWidget {
               20,
               0,
               20,
-              actions?.isNotEmpty == true ? 4 : 18,
+              actions?.isNotEmpty == true ? 0 : 18,
             ),
         child: child,
       );
       final footer = actions?.isNotEmpty == true
           ? Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
               child: OverflowBar(
                 alignment: MainAxisAlignment.end,
                 spacing: 10,
@@ -71,19 +89,22 @@ class CommonDialog extends ConsumerWidget {
       // after Dialog has animated the keyboard insets.
       return Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        constraints: const BoxConstraints(
+        constraints: BoxConstraints(
           minWidth: 0,
-          maxWidth: 396,
+          maxWidth: wide || overrideScroll ? 324 : 312,
           maxHeight: 620,
         ),
-        backgroundColor: backgroundColor ?? surge.card,
-        elevation: 0,
+        backgroundColor:
+            backgroundColor ??
+            SurgeGlass.neutral(surge.card).withValues(alpha: dark ? .78 : .76),
+        elevation: 10,
+        shadowColor: Colors.black.withValues(alpha: dark ? .34 : .17),
         surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
           side: BorderSide(
-            color: surge.separator.withValues(alpha: .72),
+            color: Colors.white.withValues(alpha: dark ? .22 : .82),
             width: surge.spacing.hairline,
           ),
         ),
@@ -204,6 +225,7 @@ class DialogActions extends StatelessWidget {
         style: FilledButton.styleFrom(
           minimumSize: const Size(0, 46),
           backgroundColor: color,
+          side: primary ? null : CommonDialog.secondaryEdge(context),
           foregroundColor: ink,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           textStyle: labelStyle,

@@ -318,12 +318,21 @@ abstract final class SlclashTypeScale {
   // Variants inherit the remaining metrics from the active theme role.
   static const navigationEmphasis = TextStyle(fontWeight: FontWeight.w700);
   static const overviewDetectionLabel = TextStyle(
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
+  );
+  static const overviewDetectionStatus = TextStyle(
     fontSize: 13,
     fontWeight: FontWeight.w500,
   );
   static const overviewAddress = TextStyle(
     fontSize: 14,
     fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const overviewProportionalAddress = TextStyle(
+    fontSize: 14,
+    letterSpacing: -.25,
+    fontFeatures: [FontFeature.proportionalFigures()],
   );
   static const overviewTrafficNote = TextStyle(
     fontSize: 12.5,

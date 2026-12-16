@@ -41,6 +41,7 @@ void main() {
     'SLCLASH_R50': true,
     'SLCLASH_R51': true,
     'SLCLASH_R52': true,
+    'SLCLASH_R53': true,
   };
 
   test(

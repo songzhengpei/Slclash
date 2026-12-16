@@ -1122,8 +1122,11 @@ class OverviewDetectionRow extends StatelessWidget {
       children: [
         SlIcon(
           SurgeIcons.networkCheck,
+          renewal: useR49 || networkDetectionRenewal,
           size: layout.textIcon(18),
-          color: useR49 ? surge.textPrimary : surge.primary,
+          color: useR49 || networkDetectionRenewal
+              ? surge.textPrimary
+              : surge.primary,
           duotone: true,
         ),
         SizedBox(width: layout.geometry(8)),
@@ -1252,9 +1255,10 @@ class _OverviewAddress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = context.typography.overviewAddress.copyWith(
-      color: SurgeTheme.of(context).textPrimary,
-    );
+    final style = (networkDetectionRenewal
+            ? context.typography.overviewProportionalAddress
+            : context.typography.overviewAddress)
+        .copyWith(color: SurgeTheme.of(context).textPrimary);
     return LayoutBuilder(
       builder: (context, constraints) {
         final measure = TextPainter(

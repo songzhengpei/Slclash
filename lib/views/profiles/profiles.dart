@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/profile_order.dart';
 import 'dart:async';
@@ -1041,10 +1042,7 @@ class _ProfileSortOption extends StatelessWidget {
                               .copyWith(color: surge.textPrimary),
                         ),
                       ),
-                      if (selected) ...[
-                        const SizedBox(width: 6),
-                        SlIcon(SurgeIcons.confirm, size: 16, color: surge.textPrimary),
-                      ],
+                      if (selected) const SelectionCheck(),
                     ],
                   ),
                 ),
@@ -2573,10 +2571,7 @@ class _ProfileTextBlock extends StatelessWidget {
               const SizedBox(width: 7),
               _ProfileTypeLabel(type: profile.type),
             ],
-            if (selected) ...[
-              const SizedBox(width: 6),
-              SlIcon(SurgeIcons.confirm, size: 16, color: surge.textPrimary),
-            ],
+            if (selected) const SelectionCheck(),
           ],
         ),
         if (info.isNotEmpty)

@@ -22,6 +22,7 @@ Future<void> _pumpControl(
   TextDirection direction = TextDirection.ltr,
   bool reduceMotion = false,
   bool glass04 = false,
+  bool lightModeThumb = false,
   double width = 306,
   List<String> labels = _labels,
   ValueChanged<int>? onChanged,
@@ -45,6 +46,7 @@ Future<void> _pumpControl(
                 builder: (context, setState) =>
                     SurgeSlidingSegmentedControl<int>(
                       dashboardStyle: true,
+                      lightModeThumb: lightModeThumb,
                       glass04: glass04,
                       finish: finish,
                       value: selected,
@@ -85,6 +87,56 @@ final _thumb = find
     .last;
 
 void main() {
+  testWidgets(
+    'mode thumb halves contact shadow at every stop without changing film or geometry',
+    (tester) async {
+      for (final spec in [
+        StaticThemeSpec.grayBlackLight,
+        StaticThemeSpec.grayBlackDark,
+      ]) {
+        BoxDecoration? original;
+        Color? film;
+        for (final lighter in [false, true]) {
+          await _pumpControl(
+            tester,
+            scheme: spec.colorScheme,
+            palette: spec.colors,
+            finish: DashboardControlFinish.glass,
+            glass04: true,
+            lightModeThumb: lighter,
+          );
+          await tester.pumpAndSettle();
+          for (final (i, label) in _labels.indexed) {
+            await tester.tap(find.text(label));
+            await tester.pumpAndSettle();
+            final lens = tester.widget<SurgeSelectionLens>(
+              find.byType(SurgeSelectionLens),
+            );
+            expect(lens.lightModeThumb, lighter);
+            film ??= lens.film;
+            expect(lens.film, film);
+            final thumb =
+                tester.widget<DecoratedBox>(_thumb).decoration as BoxDecoration;
+            original ??= thumb;
+            expect(thumb.gradient, original.gradient);
+            expect(
+              thumb.boxShadow!.single.color.a,
+              original.boxShadow!.single.color.a * (lighter ? .5 : 1),
+            );
+            expect(
+              tester.getRect(_thumb).left,
+              tester.getRect(_control).left + 3 + i * 100,
+            );
+            expect(
+              tester.getCenter(_thumb),
+              tester.getCenter(find.text(label)),
+            );
+          }
+        }
+      }
+    },
+  );
+
   testWidgets(
     'only the glass thumb carries the lens across its original slots',
     (tester) async {

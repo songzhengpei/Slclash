@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PictureRecorder;
 
 import 'package:fl_clash/common/icons.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 

@@ -9,6 +9,7 @@ import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
 import 'package:fl_clash/widgets/list.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -329,19 +330,25 @@ class GlobalState {
     bool filter = true,
   }) async {
     FocusManager.instance.primaryFocus?.unfocus();
+    final glass = useR50 && filter;
+    final host = context ?? globalState.navigatorKey.currentContext!;
     final result = await showModal<T>(
       useRootNavigator: false,
-      context: context ?? globalState.navigatorKey.currentContext!,
+      context: host,
       configuration: FadeScaleTransitionConfiguration(
         barrierColor: Colors.black.withValues(
-          alpha: SurgeMotion.modalBarrierOpacity,
+          alpha: glass ? .23 : SurgeMotion.modalBarrierOpacity,
         ),
         barrierDismissible: dismissible ?? true,
         transitionDuration: SurgeMotion.container,
         reverseTransitionDuration: SurgeMotion.state,
       ),
       builder: (_) => child,
-      filter: filter ? commonFilter : null,
+      filter: glass
+          ? SurgeGlass.sheetFilter(Theme.of(host).brightness == Brightness.dark)
+          : filter
+          ? commonFilter
+          : null,
     );
     FocusManager.instance.primaryFocus?.unfocus();
     return result;
@@ -370,6 +377,7 @@ class GlobalState {
                   decoration:
                       surgeInputDecoration(
                         context,
+                        dialogGlass: useR50,
                         hintText: appLocalizations.externalLink,
                         contentPadding: const EdgeInsets.fromLTRB(
                           16,

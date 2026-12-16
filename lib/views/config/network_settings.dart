@@ -191,10 +191,9 @@ Widget _networkRow<T>(
                   ? const NetworkTriggerPreview()
                   : preview(),
             ),
-      subtitle: domains ? item.subtitle : null,
       trailing: const SlIcon(SurgeIcons.chevronRight, size: 18),
       padding: padding,
-      minTileHeight: domains ? 60 : 51,
+      minTileHeight: 51,
       minVerticalPadding: 9,
       delegate: delegate,
     );

@@ -210,14 +210,12 @@ void main() {
       final title = find.text('排除域名');
       final detail = find.text('仅在系统代理启用时生效');
       expect(find.textContaining('example.org'), findsNothing);
-      expect(tester.getTopLeft(title).dx, tester.getTopLeft(detail).dx);
+      expect(detail, findsNothing);
+      expect(tester.getSize(find.byType(BypassDomainItem)).height, 51);
       final arrow = find.byIcon(SurgeIcons.chevronRight);
       expect(
         tester.getCenter(arrow.first).dy,
-        closeTo(
-          (tester.getTopLeft(title).dy + tester.getBottomLeft(detail).dy) / 2,
-          1,
-        ),
+        closeTo(tester.getCenter(title).dy, 1),
       );
       expect(
         tester.getCenter(arrow.at(1)).dy,
@@ -239,7 +237,7 @@ void main() {
       await tester.tap(find.text('系统代理'));
       await tester.pumpAndSettle();
       expect(container.read(vpnSettingProvider).systemProxy, isFalse);
-      expect(find.text('仅在系统代理启用时生效'), findsOneWidget);
+      expect(find.text('仅在系统代理启用时生效'), findsNothing);
       expect(find.text('example.org'), findsNothing);
       await tester.tap(find.text('排除域名'));
       await tester.pumpAndSettle();

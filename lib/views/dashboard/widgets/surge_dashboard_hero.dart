@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -1024,7 +1025,6 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
       context: context,
       props: const SheetProps(isScrollControlled: false, materialPreview: true),
       builder: (sheetContext) {
-        final surge = SurgeTheme.of(sheetContext);
         return AdaptiveSheetScaffold(
           materialPreview: true,
           title: context.appLocalizations.selectProfile,
@@ -1035,78 +1035,20 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
             itemBuilder: (context, index) {
               final profile = profiles[index];
               final isSelected = profile.id == currentProfileId;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: SurgeSelectableRow(
-                  selected: isSelected,
-                  onTap: () {
-                    ref
-                        .read(proxiesActionProvider.notifier)
-                        .beginRuntimeProfileTransition(profile.id);
-                    ref.read(currentProfileIdProvider.notifier).value =
-                        profile.id;
-                    Navigator.of(context).pop();
-                  },
-                  presentation: SurgeSelectionPresentation.menu,
-                  showBorder: true,
-                  radius: surge.radii.menuRow,
-                  selectedSurfaceColor: surge.selectedFill,
-                  unselectedSurfaceColor: surge.fill,
-                  selectedBorderColor: surge.primary.withValues(alpha: 0.48),
-                  unselectedBorderColor: surge.separator,
-                  selectedBorderWidth: 1,
-                  unselectedBorderWidth: surge.spacing.hairline,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        if (isSelected) ...[
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: surge.semantic.connected,
-                              shape: BoxShape.circle,
-                            ),
-                            margin: const EdgeInsets.only(right: 8),
-                          ),
-                        ],
-                        Expanded(
-                          child: Text(
-                            profile.realLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.typography.sheetRowTitle.copyWith(
-                              color: surge.textPrimary,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          profile.type == ProfileType.url
-                              ? 'URL'
-                              : context.appLocalizations.local,
-                          style: context.typography.sheetLabel.copyWith(
-                            color: sheetMenuTypeColor(
-                              context,
-                              selected: isSelected,
-                            ),
-                          ),
-                        ),
-                        if (isSelected) ...[
-                          const SizedBox(width: 8),
-                          SlIcon(
-                            SurgeIcons.success,
-                            size: 18,
-                            color: surge.primary,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+              return DashboardSelectionRow(
+                name: profile.realLabel,
+                type: profile.type == ProfileType.url
+                    ? 'URL'
+                    : context.appLocalizations.local,
+                selected: isSelected,
+                onTap: () {
+                  ref
+                      .read(proxiesActionProvider.notifier)
+                      .beginRuntimeProfileTransition(profile.id);
+                  ref.read(currentProfileIdProvider.notifier).value =
+                      profile.id;
+                  Navigator.of(context).pop();
+                },
               );
             },
           ),
@@ -1399,7 +1341,6 @@ class _HeroProxySelectorBar extends ConsumerWidget {
       context: context,
       props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (sheetContext) {
-        final surge = SurgeTheme.of(sheetContext);
         return SizedBox(
           height: MediaQuery.of(context).size.height * 0.65,
           child: AdaptiveSheetScaffold(
@@ -1412,72 +1353,14 @@ class _HeroProxySelectorBar extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final group = groups[index];
                 final isSelected = group.name == selectedGroupName;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: SurgeSelectableRow(
-                    selected: isSelected,
-                    onTap: () {
-                      proxy_common.updateCurrentGroupName(group.name);
-                      Navigator.of(context).pop();
-                    },
-                    presentation: SurgeSelectionPresentation.menu,
-                    showBorder: true,
-                    radius: surge.radii.menuRow,
-                    selectedSurfaceColor: surge.selectedFill,
-                    unselectedSurfaceColor: surge.fill,
-                    selectedBorderColor: surge.primary.withValues(alpha: 0.48),
-                    unselectedBorderColor: surge.separator,
-                    selectedBorderWidth: 1,
-                    unselectedBorderWidth: surge.spacing.hairline,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          if (isSelected) ...[
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: surge.semantic.connected,
-                                shape: BoxShape.circle,
-                              ),
-                              margin: const EdgeInsets.only(right: 8),
-                            ),
-                          ],
-                          Expanded(
-                            child: Text(
-                              group.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.typography.sheetRowTitle.copyWith(
-                                color: surge.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            group.type.name,
-                            style: context.typography.sheetLabel.copyWith(
-                              color: sheetMenuTypeColor(
-                                context,
-                                selected: isSelected,
-                              ),
-                            ),
-                          ),
-                          if (isSelected) ...[
-                            const SizedBox(width: 8),
-                            SlIcon(
-                              SurgeIcons.success,
-                              size: 18,
-                              color: surge.primary,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
+                return DashboardSelectionRow(
+                  name: group.name,
+                  type: group.type.name,
+                  selected: isSelected,
+                  onTap: () {
+                    proxy_common.updateCurrentGroupName(group.name);
+                    Navigator.of(context).pop();
+                  },
                 );
               },
             ),
@@ -1718,36 +1601,60 @@ class _NodeCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final surge = SurgeTheme.of(context);
     final delay = ref.watch(
       delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
     );
-    final delayColor = delay == null
-        ? surge.textSecondary
-        : delay == 0
+    return DashboardSelectionRow(
+      name: proxy.name,
+      selected: isSelected,
+      delay: delay,
+      onTap: onTap,
+    );
+  }
+}
+
+class DashboardSelectionRow extends StatelessWidget {
+  const DashboardSelectionRow({
+    super.key,
+    required this.name,
+    required this.selected,
+    required this.onTap,
+    this.type,
+    this.delay,
+    this.renewal = useR53,
+  });
+
+  final String name;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? type;
+  final int? delay;
+  final bool renewal;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final title = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.typography.sheetRowTitle.copyWith(color: surge.textPrimary),
+    );
+    final type = this.type;
+    final delay = this.delay;
+    final delayColor = delay == null || delay == 0
         ? surge.textSecondary
         : delay < 0
         ? surge.red
         : utils.getDelayColor(delay) ?? surge.textSecondary;
-    final delayLabel = delay == null
-        ? ''
-        : delay == 0
-        ? '...'
-        : delay > 0
-        ? '${delay}ms'
-        : 'Timeout';
-    final badge = delayLabel.isEmpty
+    final badge = delay == null
         ? null
-        : nodeDelayBadgeColors(
-            context,
-            accent: delayColor,
-            selected: isSelected,
-          );
+        : nodeDelayBadgeColors(context, accent: delayColor, selected: selected);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SurgeSelectableRow(
-        selected: isSelected,
+        selected: selected,
         onTap: onTap,
         presentation: SurgeSelectionPresentation.menu,
         showBorder: true,
@@ -1758,61 +1665,60 @@ class _NodeCard extends ConsumerWidget {
         unselectedBorderColor: surge.separator,
         selectedBorderWidth: 1,
         unselectedBorderWidth: surge.spacing.hairline,
-        child: SizedBox(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                if (isSelected) ...[
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: surge.semantic.connected,
-                      shape: BoxShape.circle,
-                    ),
-                    margin: const EdgeInsets.only(right: 8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              if (!renewal && selected)
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: surge.semantic.connected,
+                    shape: BoxShape.circle,
                   ),
-                ],
-                Expanded(
+                  margin: const EdgeInsets.only(right: 8),
+                ),
+              Expanded(
+                child: renewal && selected
+                    ? Row(
+                        children: [
+                          Flexible(child: title),
+                          const SelectionCheck(),
+                        ],
+                      )
+                    : title,
+              ),
+              if (type != null) ...[
+                if (renewal) const SizedBox(width: 8),
+                Text(
+                  type,
+                  style: context.typography.sheetLabel.copyWith(
+                    color: sheetMenuTypeColor(context, selected: selected),
+                  ),
+                ),
+              ],
+              if (badge != null && delay != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: badge.background,
+                    borderRadius: BorderRadius.circular(surge.radii.metric),
+                  ),
                   child: Text(
-                    proxy.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.sheetRowTitle.copyWith(
-                      color: surge.textPrimary,
+                    delay == 0 ? '...' : delay > 0 ? '${delay}ms' : 'Timeout',
+                    style: context.typography.sheetLabel.copyWith(
+                      color: badge.foreground,
                     ),
                   ),
                 ),
-                if (badge != null) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badge.background,
-                      borderRadius: BorderRadius.circular(surge.radii.metric),
-                    ),
-                    child: Text(
-                      delayLabel,
-                      style: context.typography.sheetLabel.copyWith(
-                        color: badge.foreground,
-                      ),
-                    ),
-                  ),
-                ],
-                if (isSelected) ...[
-                  const SizedBox(width: 8),
-                  SlIcon(
-                    SurgeIcons.success,
-                    size: SurgeIconSize.compact,
-                    color: surge.primary,
-                  ),
-                ],
               ],
-            ),
+              if (!renewal && selected) ...[
+                const SizedBox(width: 8),
+                SlIcon(SurgeIcons.success, size: 18, color: surge.primary),
+              ],
+            ],
           ),
         ),
       ),

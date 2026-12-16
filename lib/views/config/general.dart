@@ -617,6 +617,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
     final appLocalizations = context.appLocalizations;
     final surge = SurgeTheme.of(context);
     return CommonDialog(
+      wide: true,
       title: appLocalizations.port,
       actions: _renewDialogs
           ? [
@@ -702,6 +703,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                       },
                       decoration: surgeInputDecoration(
                         context,
+                        dialogGlass: _renewDialogs,
                         hintText: appLocalizations.mixedPort,
                       ),
                       validator: (value) {
@@ -774,6 +776,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                         },
                         decoration: surgeInputDecoration(
                           context,
+                          dialogGlass: _renewDialogs,
                           hintText: appLocalizations.port,
                         ),
                         validator: (value) {
@@ -821,6 +824,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                         },
                         decoration: surgeInputDecoration(
                           context,
+                          dialogGlass: _renewDialogs,
                           hintText: appLocalizations.socksPort,
                         ),
                         validator: (value) {
@@ -868,6 +872,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                         },
                         decoration: surgeInputDecoration(
                           context,
+                          dialogGlass: _renewDialogs,
                           hintText: appLocalizations.redirPort,
                         ),
                         validator: (value) {
@@ -915,6 +920,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                         },
                         decoration: surgeInputDecoration(
                           context,
+                          dialogGlass: _renewDialogs,
                           hintText: appLocalizations.tproxyPort,
                         ),
                         validator: (value) {

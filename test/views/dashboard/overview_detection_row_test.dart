@@ -7,6 +7,7 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/loading.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -110,6 +111,38 @@ Rect _painted(WidgetTester tester, Finder target) {
 }
 
 void main() {
+  testWidgets('renewed addresses use proportional figures and keep both ends', (
+    tester,
+  ) async {
+    debugNetworkDetectionRenewal = true;
+    addTearDown(() => debugNetworkDetectionRenewal = null);
+    for (final info in [_v4, _v6]) {
+      await _pump(tester, info: info, width: 320, scale: 1.5);
+      final address = find.byWidgetPredicate(
+        (widget) => widget is Text && widget.semanticsLabel == info.ip,
+      );
+      final text = tester.widget<Text>(address);
+      expect(text.textDirection, TextDirection.ltr);
+      expect(text.style!.fontFeatures, [
+        const FontFeature.proportionalFigures(),
+      ]);
+      expect(text.style!.fontSize, 14);
+      expect(text.style!.letterSpacing, isNegative);
+      expect(tester.getSemantics(address).label, contains(info.ip));
+      expect(
+        tester.widget<SlIcon>(find.byIcon(SurgeIcons.networkCheck)).renewal,
+        isTrue,
+      );
+      if (info == _v6) {
+        expect(text.data, startsWith('2001'));
+        expect(text.data, endsWith('beef'));
+        expect(tester.widget<Tooltip>(find.byType(Tooltip)).message, info.ip);
+      } else {
+        expect(text.data, info.ip);
+      }
+    }
+  });
+
   for (final spec in StaticThemeSpec.values) {
     testWidgets(
       'quiet but distinct detection fill ${spec.preset} ${spec.brightness}',

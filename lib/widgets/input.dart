@@ -30,10 +30,13 @@ InputDecoration surgeInputDecoration(
   Widget? suffixIcon,
   EdgeInsetsGeometry? contentPadding,
   bool useFloatingLabel = false,
+  bool dialogGlass = false,
 }) {
   final surge = SurgeTheme.of(context);
   final isDark = Theme.of(context).brightness == Brightness.dark;
-  final fillColor = isDark
+  final fillColor = dialogGlass
+      ? CommonDialog.fieldFill(context)
+      : isDark
       ? Color.lerp(surge.fill, surge.card, 0.10)!
       : surge.fill;
   final borderSide = BorderSide(
@@ -405,7 +408,10 @@ class OptionsDialog<T> extends StatelessWidget {
 
   final bool renewal;
 
+  final Color? backgroundColor;
+
   const OptionsDialog({
+    this.backgroundColor,
     super.key,
     this.renewal = useR50,
     required this.title,
@@ -420,6 +426,7 @@ class OptionsDialog<T> extends StatelessWidget {
       final surge = SurgeTheme.of(context);
       return CommonDialog(
         renewal: true,
+        backgroundColor: backgroundColor,
         title: title,
         padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
         child: Column(
@@ -626,6 +633,7 @@ class _InputDialogState extends State<InputDialog> {
 
     return CommonDialog(
       renewal: widget.renewal,
+      wide: true,
       actions: widget.renewal
           ? [
               DialogActions(
@@ -1463,6 +1471,7 @@ class _AddDialogState extends State<AddDialog> {
 
     return CommonDialog(
       renewal: widget.renewal,
+      wide: true,
       actions: widget.renewal
           ? [
               DialogActions(
@@ -1650,7 +1659,7 @@ InputDecoration _dialogDecoration(
   final error = edge(surge.red, 1.25);
   return base.copyWith(
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    fillColor: surge.textPrimary.withValues(alpha: .035),
+    fillColor: CommonDialog.fieldFill(context),
     enabledBorder: edge(
       surge.textPrimary.withValues(alpha: .14),
       surge.spacing.hairline,

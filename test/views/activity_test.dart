@@ -150,6 +150,30 @@ void main() {
     },
   );
 
+  testWidgets('R53 keeps frequency choices without the changing caption', (
+    tester,
+  ) async {
+    final choices = <ResourceAutoUpdateMode>[];
+    await mount(
+      tester,
+      ResourceSchedulePicker(
+        renewal: true,
+        value: ResourceAutoUpdateMode.everySevenDays,
+        onChanged: choices.add,
+      ),
+    );
+    final picker = find.byType(ResourceSchedulePicker);
+    final context = tester.element(picker);
+    for (final mode in ResourceAutoUpdateMode.values) {
+      await tester.tap(find.text(mode.title(context)));
+      await tester.pumpAndSettle();
+      expect(find.text(mode.subtitle(context)), findsNothing);
+      expect(choices.last, mode);
+    }
+    expect(find.text('首次打开资源页时触发'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('keyboard focus activates follow without a raised resting edge', (
     tester,
   ) async {
