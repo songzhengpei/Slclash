@@ -39,6 +39,7 @@ class VpnRecoveryCheckpointTest {
         var beforeDelete: () -> Unit = {}
         var grantFile: File? = null
         var failSync = false
+        var failNextSave = false
         val clears = mutableListOf<String>()
         private var persisted: String? = null
         private var persistedId: String? = null
@@ -48,6 +49,10 @@ class VpnRecoveryCheckpointTest {
             if (checkpoint == raw && this.grantId == grantId) return true
             checkpoint = raw
             this.grantId = grantId
+            if (raw != null && failNextSave) {
+                failNextSave = false
+                return false
+            }
             if (raw == null) {
                 clears.add(grantId)
                 if (clears.size <= failClears) return false
@@ -410,6 +415,44 @@ class VpnRecoveryCheckpointTest {
         recoveryFailures = failures,
         updatedAt = 13L,
     )
+
+    @Test
+    fun observerReattachRequiresTheSameActiveSessionAndKeepsOnlyItsOwnPauseEvidence() {
+        val stamp = ManualResumeStamp("scope", "wifi", null)
+        val saved = checkpoint().copy(
+            manualResume = stamp, applicationPauseActive = true, applicationRetentionStartedAt = 12L,
+        )
+        val active = SessionSnapshot(saved.sessionId, saved.state, saved.startedAt)
+        val running = requireNotNull(saved.forObserverReattach(active))
+        assertEquals(stamp, running.manualResume)
+        assertFalse(running.applicationPauseActive)
+        val paused = saved.copy(state = SessionState.PAUSED)
+        val locked = requireNotNull(paused.forObserverReattach(active.copy(state = SessionState.PAUSED)))
+        assertTrue(locked.applicationPauseActive)
+        assertEquals(12L, locked.applicationRetentionStartedAt)
+        assertNull(locked.manualResume)
+        assertNull(paused.forObserverReattach(active))
+        assertNull(saved.forObserverReattach(active.copy(sessionId = active.sessionId + 1)))
+        assertNull(saved.forObserverReattach(active.copy(startedAt = active.startedAt + 1)))
+        for (state in listOf(SessionState.STOPPED, SessionState.STARTING, SessionState.STOPPING)) {
+            assertNull(saved.copy(state = state).forObserverReattach(active.copy(state = state)))
+        }
+    }
+
+    @Test
+    fun failedManualResumeDoesNotAuthorizeTheMutatedPreferenceCache() {
+        val disk = Disk()
+        val store = disk.restart()
+        val paused = checkpoint(SessionState.PAUSED)
+        assertTrue(store.save(paused, authorize = true))
+        val running = checkpoint().copy(manualResume = ManualResumeStamp("a".repeat(64), "b".repeat(64), null))
+        for (authorize in listOf(false, true)) {
+            disk.failNextSave = true
+            assertFalse(store.save(running, authorize))
+            assertEquals(paused, store.readValid())
+            assertEquals(paused, disk.restart().readValid())
+        }
+    }
 
     @Test
     fun checkpointRoundTripsAllExplicitVpnFields() {

@@ -36,6 +36,9 @@ internal class ForegroundAppCondition(
     private var lastResumeAt = Long.MIN_VALUE
     private var releaseAt: Long? = null
     private var held = false
+    // Start of the current uninterrupted hold, including its 30s grace.
+    // A fresh history replay must not join two visits across an expired grace.
+    private var heldSince: Long? = null
     private var frozenAt: Long? = null
     private var triggerPackage: String? = null
 
@@ -51,6 +54,7 @@ internal class ForegroundAppCondition(
             releaseAt = null
             triggerPackage = null
         } else if (packageName in selected) {
+            if (!held || releaseAt?.let { eventElapsed >= it } == true) heldSince = timestamp
             triggerPackage = packageName
             held = true
             releaseAt = null
@@ -78,6 +82,8 @@ internal class ForegroundAppCondition(
     fun nextPollDelayMillis(selected: Set<String>, sessionPaused: Boolean): Long =
         if (sessionPaused && foreground in selected) 1_000L else 250L
 
+    fun continuousSince(): Long? = heldSince?.takeIf { held && it > 0L }
+
     fun freeze(now: Long) {
         if (frozenAt == null) frozenAt = now
     }
@@ -92,6 +98,7 @@ internal class ForegroundAppCondition(
         it.lastResumeAt = lastResumeAt
         it.releaseAt = releaseAt
         it.held = held
+        it.heldSince = heldSince
         it.frozenAt = frozenAt
         it.triggerPackage = triggerPackage
     }
@@ -108,6 +115,7 @@ internal class ForegroundAppCondition(
     fun reset() {
         foreground = null
         lastResumeAt = Long.MIN_VALUE
+        heldSince = null
         releaseAt = null
         held = false
         frozenAt = null
@@ -135,6 +143,26 @@ internal class ForegroundAppQueryWindow {
     fun reset() { cursor = 0L }
 }
 
+// A single query can contain both departure and re-entry after the grace
+// expired. Publish that new hold even if no poll saw an unmatched interval.
+internal class ForegroundAppPublication {
+    private var matched = false
+    private var heldSince: Long? = null
+
+    fun changed(current: Boolean, condition: ForegroundAppCondition): Boolean {
+        val since = if (current) condition.continuousSince() else null
+        val changed = current != matched || since != heldSince
+        matched = current
+        heldSince = since
+        return changed
+    }
+
+    fun reset() {
+        matched = false
+        heldSince = null
+    }
+}
+
 /** RemoteService owns this bounded poller, independently of the Flutter UI lifecycle. */
 internal class ForegroundAppObserver(
     private val context: Context,
@@ -148,7 +176,7 @@ internal class ForegroundAppObserver(
     private var packageReceiverRegistered = false
     private val queryWindow = ForegroundAppQueryWindow()
     private var wasLocked = false
-    private var published = false
+    private val publication = ForegroundAppPublication()
     private var keepPausedOnLock = false
     private var sessionPaused = false
     private var usageAccessAvailable = false
@@ -183,7 +211,7 @@ internal class ForegroundAppObserver(
         queryWindow.reset()
         readFailureSince = null
         wasLocked = false
-        published = false
+        publication.reset()
         keepPausedOnLock = false
     }
 
@@ -221,13 +249,13 @@ internal class ForegroundAppObserver(
         condition.reset()
         readFailureSince = null
         queryWindow.reset()
-        published = false
+        publication.reset()
         if (next.isNotEmpty()) job = scope.launch {
             var previousPollDelay: Long? = null
             while (isActive) {
                 val (changed, pollDelay) = synchronized(this@ForegroundAppObserver) {
                     val current = sampleLocked()
-                    val changed = (current != published).also { published = current }
+                    val changed = publication.changed(current, condition)
                     val unavailable = wasLocked || !usageAccessAvailable ||
                         readFailureSince != null || selected.isEmpty()
                     val interval = if (unavailable) 1_000L else
@@ -246,6 +274,13 @@ internal class ForegroundAppObserver(
 
     @Synchronized
     fun matched(): Boolean = sampleLocked()
+
+    @Synchronized
+    fun continuity(): Long? =
+        // A frozen live hold retains its original timestamp. A cold locked
+        // observer has no timestamp and cannot manufacture continuity.
+        if (!usageAccessAvailable || readFailureSince != null) null
+        else condition.continuousSince()
 
     private fun isLocked(): Boolean =
         !context.getSystemService(PowerManager::class.java).isInteractive ||

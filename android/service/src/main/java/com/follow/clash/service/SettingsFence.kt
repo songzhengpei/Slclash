@@ -41,6 +41,9 @@ internal data class SettingsReceipt(
     val rollback: String? = null,
     val listenerFailureRevision: String? = null,
     val degraded: Boolean = false,
+    val operationId: String? = null,
+    val selection: String? = null,
+    val sequenceFloor: Long? = null,
 )
 
 // All reads and mutations except sessionChanged() run under State.runLock.
@@ -50,6 +53,46 @@ internal class SettingsGate {
     private val transitions = AtomicLong()
     private var revision = UUID.randomUUID().toString()
     private var pending: String? = null
+    // A permitted empty-group fallback may run a different document than
+    // the recovery archive. Retain that identity across service recreation
+    // in this process only, under the same mutex as the configuration gate.
+    private var overlay: Pair<String, RuntimeImage>? = null
+    private var selectionUnknown = false
+
+    // A failed rollback can leave Go on the same digest with a different
+    // provider set. No durable choice is safe until activation is confirmed.
+    fun isolateSelectionRuntime() {
+        overlay = null
+        selectionUnknown = true
+    }
+
+    fun confirmReplay(image: RuntimeImage, replay: CandidateOutcome?, operational: Boolean): Boolean {
+        if (replay?.stage != "applied" || !operational) {
+            isolateSelectionRuntime()
+            return false
+        }
+        publishSelectionRuntime(image.copy(degraded = replay.degraded))
+        return !replay.degraded
+    }
+
+    fun publishSelectionRuntime(applied: RuntimeImage?) {
+        // A provider may disappear with identical YAML and setup bytes.
+        selectionUnknown = false
+        overlay = applied?.takeIf { it.degraded }?.let { revision to it }
+    }
+
+    fun liveOverlay(): RuntimeImage? {
+        check(!selectionUnknown && !busy)
+        return overlay?.let {
+            check(it.first == revision)
+            it.second
+        }
+    }
+
+    fun retainSelectionRuntime(previous: String) {
+        overlay?.takeIf { it.first == previous }?.let { overlay = revision to it.second }
+    }
+
     val busy get() = pending != null
 
     fun sessionChanged() { transitions.incrementAndGet() }
@@ -64,6 +107,11 @@ internal class SettingsGate {
 
     fun permits(request: SettingsRequest, current: SettingsFence?, blocked: Boolean): Boolean {
         if (busy || current == null || request.expected != current) return false
+        if (request.operation.isSelectionCommand()) {
+            return current.state == SessionState.STOPPED ||
+                (!blocked && current.sessionId > 0L &&
+                    current.state in setOf(SessionState.RUNNING, SessionState.PAUSED))
+        }
         if (request.operation == "profileFallback") return current.state == SessionState.STOPPED
         if (request.operation == "profileSetup" && current.state == SessionState.STOPPED) return true
         if (blocked || current.sessionId <= 0L) return false
@@ -123,7 +171,8 @@ internal fun isCoreConfigMutation(payload: String): Boolean = runCatching {
         while (reader.hasNext()) {
             if (reader.nextName() == "method") {
                 return@use when (reader.nextString()) {
-                    "setupConfig", "applyCandidate", "updateConfig", "shutdown", "initClash" -> true
+                    "setupConfig", "applyCandidate", "updateConfig", "shutdown", "initClash",
+                    "selectionCommit", "changeProxy", "unfixProxy" -> true
                     else -> false
                 }
             }

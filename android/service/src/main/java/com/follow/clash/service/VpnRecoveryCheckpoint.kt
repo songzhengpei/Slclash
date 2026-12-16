@@ -34,12 +34,14 @@ internal data class VpnRecoveryCheckpoint(
     val updatedAt: Long,
     val applicationPauseActive: Boolean = false,
     val applicationRetentionStartedAt: Long = 0L,
+    val manualResume: ManualResumeStamp? = null,
 ) {
     fun withState(nextState: String, now: Long) = copy(
         state = nextState,
         recoveryFailures = 0,
         updatedAt = now,
         applicationPauseActive = nextState == SessionState.PAUSED && applicationPauseActive,
+        manualResume = manualResume.takeIf { nextState == SessionState.RUNNING },
     )
 
     fun withFailureCount(count: Int, now: Long) = copy(
@@ -111,6 +113,9 @@ internal object VpnRecoveryCheckpointCodec {
         addProperty("updatedAt", checkpoint.updatedAt)
         addProperty("applicationPauseActive", checkpoint.applicationPauseActive)
         addProperty("applicationRetentionStartedAt", checkpoint.applicationRetentionStartedAt)
+        checkpoint.manualResume?.takeIf { checkpoint.state == SessionState.RUNNING }?.let {
+            add("manualResume", it.encode())
+        }
         add("options", encodeOptions(checkpoint.options))
     }.toString()
 
@@ -133,6 +138,7 @@ internal object VpnRecoveryCheckpointCodec {
             updatedAt = root.requiredLong("updatedAt"),
             applicationPauseActive = root.get("applicationPauseActive")?.asBoolean ?: false,
             applicationRetentionStartedAt = root.get("applicationRetentionStartedAt")?.asLong ?: 0L,
+            manualResume = ManualResumeStamp.decode(root),
         )
     }.getOrNull()?.takeIf(::isStructurallyValid)
 
@@ -328,15 +334,26 @@ internal class VpnRecoveryStore(
         if (owner.blocked || checkpoint.installEpoch <= 0L) return false
         return gate.withStorage(owner, false) {
             runCatching {
+                val previousId = storage.grantId
+                val previous = storage.checkpoint
                 val id = if (authorize) {
                     UUID.randomUUID().toString()
                 } else {
                     if (!owner.readable) return false
-                    val current = storage.grantId ?: return false
+                    val current = previousId ?: return false
                     if (storage.readGrant() != checkpoint.grant(current)) return false
                     current
                 }
-                if (!storage.commit(VpnRecoveryCheckpointCodec.encode(checkpoint), id)) return false
+                val raw = VpnRecoveryCheckpointCodec.encode(checkpoint)
+                if (!runCatching { storage.commit(raw, id) }.getOrDefault(false)) {
+                    // SharedPreferences can change its in-process cache even
+                    // when commit returns false. The old grant can still match
+                    // this session, so restore its original pair under the gate.
+                    if (owner === gate.current && previousId != null && storage.checkpoint == raw &&
+                        storage.grantId == id
+                    ) storage.commit(previous, previousId)
+                    return false
+                }
                 if (owner !== gate.current) return false
                 if (authorize) storage.writeGrant(checkpoint.grant(id)) { owner === gate.current }
                 owner.readable = true

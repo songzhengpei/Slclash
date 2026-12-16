@@ -75,6 +75,15 @@ internal fun quickSetupOperationResult(message: String?): ServiceOperationResult
 internal fun canReuseRunningSession(state: String, operational: Boolean): Boolean =
     state == SessionState.RUNNING && operational
 
+internal fun VpnRecoveryCheckpoint.forObserverReattach(snapshot: SessionSnapshot): VpnRecoveryCheckpoint? {
+    if (state != snapshot.state || sessionId != snapshot.sessionId || startedAt != snapshot.startedAt) return null
+    return when (state) {
+        SessionState.RUNNING -> copy(applicationPauseActive = false)
+        SessionState.PAUSED -> copy(manualResume = null)
+        else -> null
+    }
+}
+
 internal fun disconnectedSessionSnapshot(message: String): SessionSnapshot =
     SessionSnapshot.stopped(ServiceErrorCode.SERVICE_DISCONNECTED, message)
 
@@ -118,6 +127,13 @@ class RemoteService : Service(), CoroutineScope {
         if (stopped.state == SessionState.STOPPING) resumeCleanupLocked()
     }
     private val smartPausePolicy = SmartPausePolicy()
+    private val bootCount by lazy {
+        runCatching {
+            android.provider.Settings.Global.getInt(contentResolver, "boot_count", -1)
+        }.getOrDefault(-1)
+    }
+    private var savedManualResume: ManualResumeStamp? = null
+    private var restoreManualResume = false
     @Volatile private var smartPauseConfig = SmartPauseConfig()
     @Volatile private var latestPhysicalNetwork: PhysicalNetworkSnapshot? = null
     private val foregroundAppObserver by lazy {
@@ -155,6 +171,11 @@ class RemoteService : Service(), CoroutineScope {
 
     override fun onCreate() {
         super.onCreate()
+        policyExecutor = ConflatedPolicyExecutor(
+            scope = this,
+            evaluate = ::reconcileSmartPauseState,
+            onError = { GlobalState.log("Smart Pause policy evaluator failed: ${it.message}") },
+        )
         val interrupted = synchronized(lifecycle) {
             State.settingsInstance = settingsInstance
             State.recoveryClaim?.takeIf { it.interrupted(State.snapshot) }
@@ -182,11 +203,18 @@ class RemoteService : Service(), CoroutineScope {
             closeConnections = preferences.getBoolean(KEY_CLOSE_CONNECTIONS, true),
             triggerApplications = preferences.getStringSet(KEY_APPLICATIONS, emptySet()).orEmpty().toList(),
         )
-        policyExecutor = ConflatedPolicyExecutor(
-            scope = this,
-            evaluate = ::reconcileSmartPauseState,
-            onError = { GlobalState.log("Smart Pause policy evaluator failed: ${it.message}") },
-        )
+        // The physical service can outlive this Binder service in one process.
+        val attached = State.snapshot
+        if (attached.state == SessionState.RUNNING || attached.state == SessionState.PAUSED) {
+            recoveryStore.peekValid()?.forObserverReattach(attached)?.let {
+                // Enabling the observer can publish its first sample immediately.
+                savedManualResume = it.manualResume
+                restoreManualResume = it.manualResume != null
+                applicationRetentionStartedAt = it.applicationRetentionStartedAt
+                foregroundAppObserver.beginSession(applicationRetentionStartedAt)
+                updateForegroundAppObserver(it)
+            }
+        }
         PhysicalNetworkControlPlane.attach(::onPhysicalNetworkSnapshot)
         networkObserverJob = launch {
             runCatching { networkObserveModule.install() }
@@ -253,8 +281,8 @@ class RemoteService : Service(), CoroutineScope {
         val config = smartPauseConfig
         val previousConfig = previousPolicyConfig
         if (previousConfig != null && (previousConfig.enabled != config.enabled ||
-                previousConfig.trustedNetworks != config.trustedNetworks ||
-                previousConfig.triggerApplications != config.triggerApplications)) {
+                previousConfig.trustedNetworks.toSet() != config.trustedNetworks.toSet() ||
+                previousConfig.triggerApplications.toSet() != config.triggerApplications.toSet())) {
             smartPausePolicy.onSessionStopped()
         }
         previousPolicyConfig = config
@@ -265,6 +293,28 @@ class RemoteService : Service(), CoroutineScope {
             enabled = config.enabled && State.options?.enable == true,
         )
         latestApplicationMatched = policyConfig.enabled && foregroundAppObserver.matched()
+        val restoring = recovering || (restoreManualResume && current.state == SessionState.RUNNING)
+        val checkingLive = current.state == SessionState.RUNNING && previousOverride && savedManualResume != null
+        var witnessed: ManualResumeStamp? = null
+        if (restoring || checkingLive) {
+            val proof = if (recovering) recovery?.checkpoint?.manualResume else savedManualResume
+            val setup = recovery?.checkpoint?.setup ?: activeSetupPayload ?: recoveryStore.peekValid()?.setup
+            witnessed = setup?.let { captureManualResume(current, it, policyConfig, network) }
+            val decision = smartPausePolicy.recheckManualResume(
+                proof, witnessed,
+                policyConfig.enabled && policyConfig.trustedNetworks.isNotEmpty() &&
+                    networkState == SmartPausePhysicalNetwork.UNKNOWN && !unknownExhausted,
+            )
+            if (decision == ResumeContinuity.WAITING) {
+                if (!recovering) scheduleUnknownRetry()
+                return null
+            }
+            restoreManualResume = false
+            if (proof != null && (restoring || decision == ResumeContinuity.UNPROVEN)) Phase4Mark.emit(
+                "smart_pause_override_recovery",
+                mapOf("result" to decision.name.lowercase()),
+            )
+        }
         val desired = smartPausePolicy.desiredState(
             config = policyConfig,
             sessionState = current.state,
@@ -274,6 +324,9 @@ class RemoteService : Service(), CoroutineScope {
             applicationMatched = latestApplicationMatched,
         )
         val action = smartPauseActionFor(current.state, desired, recovering)
+        if (current.state == SessionState.RUNNING && action == SmartPauseAction.NO_ACTION && savedManualResume != null) {
+            updateManualResumeEvidence(current, witnessed.takeIf { smartPausePolicy.manualOverride })
+        }
         if (current.state == SessionState.PAUSED && action == SmartPauseAction.NO_ACTION) {
             recoveryStore.readValid()?.takeIf { it.applicationPauseActive != latestApplicationMatched }?.let {
                 recoveryStore.save(it.copy(applicationPauseActive = latestApplicationMatched,
@@ -330,7 +383,7 @@ class RemoteService : Service(), CoroutineScope {
             return null
         }
         val transitionSucceeded = when {
-            recovery != null -> completePendingRecoveryLocked(action, recovery)
+            recovery != null -> completePendingRecoveryLocked(action, recovery, witnessed)
             action == SmartPauseAction.PAUSE ->
                 transitionSmartPauseLocked(current, true, "native_policy")
             action == SmartPauseAction.START ->
@@ -348,6 +401,7 @@ class RemoteService : Service(), CoroutineScope {
     private suspend fun completePendingRecoveryLocked(
         action: SmartPauseAction,
         recovery: RecoveryOwner,
+        witnessed: ManualResumeStamp?,
     ): Boolean {
         val checkpoint = recovery.checkpoint
         val starting = recovery.starting
@@ -368,7 +422,9 @@ class RemoteService : Service(), CoroutineScope {
                     }
                 }?.getOrNull() == true
             },
-            persist = { persistCheckpoint(next, next.state, checkpoint.options, checkpoint.setup) },
+            persist = {
+                persistCheckpoint(next, next.state, checkpoint.options, checkpoint.setup, witnessed = witnessed)
+            },
             publish = {
                 pendingRecovery = null
                 recoveryWaiter = null
@@ -464,6 +520,7 @@ class RemoteService : Service(), CoroutineScope {
     private suspend fun transitionSmartPauseLocked(
         current: SessionSnapshot, pause: Boolean, source: String,
         authorize: Boolean = false,
+        witnessed: ManualResumeStamp? = null,
     ): Boolean {
         val owner = VpnRecoveryStore.access.current
         if (!lifecycle.allows(owner) || (!pause && settingsGate.busy)) return false
@@ -530,7 +587,7 @@ class RemoteService : Service(), CoroutineScope {
             }
             val committed = if (pause) {
                 State.options?.enable != true || persistCheckpoint(next, next.state, authorize = authorize)
-            } else publishRuntime(next, State.options, authorize)
+            } else publishRuntime(next, State.options, authorize, witnessed = witnessed)
             if (!committed) {
                 // A queued Stop owns cleanup. Never restore its TUN as compensation.
                 if (!lifecycle.allows(owner)) return false
@@ -575,12 +632,30 @@ class RemoteService : Service(), CoroutineScope {
                 "attempt" to (transitionRetrySchedule.executedAttempts + 1),
             ),
         )
-        val success = transitionSmartPauseLocked(
-            current = current,
-            pause = false,
-            source = source.name.lowercase(),
-            authorize = authorize,
-        )
+        val config = smartPauseConfig
+        latestApplicationMatched = config.enabled && foregroundAppObserver.matched()
+        val network = latestPhysicalNetwork
+        val protect = config.enabled && source == PausedResumeSource.USER &&
+            (manualResumeTrusted(source, network, config) || latestApplicationMatched)
+        // Never resample after the suspend point. A replacement Wi-Fi or
+        // foreground visit can have arrived while the TUN was starting.
+        val witnessed = if (protect) {
+            val version = pendingRuntime?.image?.version ?: activeSetupPayload?.runtimeVersion
+                ?: recoveryStore.peekValid()?.setup?.runtimeVersion
+            ManualResumeStamp.capture(
+                current, version, config, bootCount, network,
+                if (latestApplicationMatched) foregroundAppObserver.continuity() else null,
+            )
+        } else null
+        val success = smartPausePolicy.commitResume(protect) {
+            transitionSmartPauseLocked(
+                current = current,
+                pause = false,
+                source = source.name.lowercase(),
+                authorize = authorize,
+                witnessed = witnessed,
+            )
+        }
         if (!success) {
             Phase4Mark.emit(
                 "smart_pause_resume",
@@ -593,10 +668,6 @@ class RemoteService : Service(), CoroutineScope {
             )
             return false
         }
-        smartPausePolicy.markManualResume(
-            manualResumeTrusted(source, latestPhysicalNetwork, smartPauseConfig) ||
-                (source == PausedResumeSource.USER && foregroundAppObserver.matched()),
-        )
         Phase4Mark.emit(
             "smart_pause_override_changed",
             mapOf(
@@ -618,11 +689,41 @@ class RemoteService : Service(), CoroutineScope {
         return true
     }
 
+    private fun captureManualResume(
+        snapshot: SessionSnapshot,
+        setup: QuickSetupPayload,
+        config: SmartPauseConfig = smartPauseConfig,
+        network: PhysicalNetworkSnapshot? = latestPhysicalNetwork,
+    ) = ManualResumeStamp.capture(
+        snapshot, setup.runtimeVersion, config, bootCount, network,
+        if (latestApplicationMatched) foregroundAppObserver.continuity() else null,
+    )
+
+    // A second trigger can overlap the first. Keep the latest witnessed
+    // interval while running, and erase the proof once all triggers clear.
+    private fun updateManualResumeEvidence(
+        current: SessionSnapshot,
+        next: ManualResumeStamp?,
+    ) {
+        if (next == savedManualResume) return
+        val checkpoint = recoveryStore.peekValid() ?: return
+        val setup = activeSetupPayload ?: checkpoint.setup
+        if (checkpoint.state != SessionState.RUNNING || checkpoint.sessionId != current.sessionId ||
+            checkpoint.startedAt != current.startedAt || checkpoint.setup != setup
+        ) return
+        if (recoveryStore.save(checkpoint.copy(manualResume = next, updatedAt = System.currentTimeMillis()))) {
+            savedManualResume = next
+        } else {
+            Phase4Mark.emit("smart_pause_override_save", mapOf("result" to false))
+        }
+    }
+
     private fun checkpointFor(
         snapshot: SessionSnapshot,
         state: String,
         options: VpnOptions,
         setup: QuickSetupPayload,
+        witnessed: ManualResumeStamp?,
         recoveryFailures: Int = 0,
     ) = VpnRecoveryCheckpoint(
         installEpoch = recoveryStore.installEpoch,
@@ -635,6 +736,7 @@ class RemoteService : Service(), CoroutineScope {
         updatedAt = System.currentTimeMillis(),
         applicationPauseActive = state == SessionState.PAUSED && latestApplicationMatched,
         applicationRetentionStartedAt = applicationRetentionStartedAt,
+        manualResume = witnessed.takeIf { state == SessionState.RUNNING && smartPausePolicy.manualOverride },
     )
 
     private fun persistCheckpoint(
@@ -643,6 +745,7 @@ class RemoteService : Service(), CoroutineScope {
         options: VpnOptions? = State.options,
         setup: QuickSetupPayload? = activeSetupPayload,
         authorize: Boolean = false,
+        witnessed: ManualResumeStamp? = savedManualResume,
     ): Boolean {
         options ?: return false
         val resolvedSetup = setup ?: recoveryStore.peekValid()?.setup
@@ -653,7 +756,13 @@ class RemoteService : Service(), CoroutineScope {
         }
         val owner = VpnRecoveryStore.access.current
         if (!lifecycle.allows(owner)) return false
-        val saved = recoveryStore.save(checkpointFor(snapshot, state, options, resolvedSetup), authorize)
+        val priorVersion = activeSetupPayload?.runtimeVersion
+        val changedSource = State.snapshot.state == SessionState.RUNNING && priorVersion != null &&
+            priorVersion.substringBeforeLast(':') != resolvedSetup.runtimeVersion?.substringBeforeLast(':')
+        val checkpoint = checkpointFor(snapshot, state, options, resolvedSetup, witnessed).let {
+            if (changedSource) it.copy(manualResume = null) else it
+        }
+        val saved = recoveryStore.save(checkpoint, authorize)
         Phase4Mark.emit(
             "vpn_recovery_checkpoint",
             mapOf(
@@ -664,6 +773,10 @@ class RemoteService : Service(), CoroutineScope {
             ),
         )
         if (!saved || !lifecycle.allows(owner)) return false
+
+        savedManualResume = checkpoint.manualResume
+        restoreManualResume = false
+        if (state == SessionState.PAUSED || changedSource) smartPausePolicy.onSessionStopped()
 
         activeSetupPayload = resolvedSetup
         forceNonSticky = false
@@ -814,7 +927,11 @@ class RemoteService : Service(), CoroutineScope {
             discardRuntime()
             val resolved = runCatching {
                 val id = JsonParser.parseString(payload.initParamsJson).asJsonObject.get("profile-id")?.asLong
-                versions.prepare(payload, id)
+                versions.prepare(payload, id).also {
+                    if (it.runtimeVersion == null && it.setupParamsJson != payload.setupParamsJson) {
+                        GlobalState.log("Skipped legacy proxy choices without a confirmed configuration identity")
+                    }
+                }
             }.getOrElse {
                 return@withContext ServiceOperationResult.failure(
                     ServiceErrorCode.INTERNAL_ERROR, "Confirmed configuration unavailable",
@@ -822,12 +939,17 @@ class RemoteService : Service(), CoroutineScope {
             }
             val ticket = settingsGate.begin()
             try {
-                val operation = suspendCoroutine<ServiceOperationResult> { continuation ->
-                    Core.quickSetup(resolved.initParamsJson, resolved.setupParamsJson) { message ->
-                        continuation.resume(quickSetupOperationResult(message))
+                val message = suspendCoroutine<String?> { continuation ->
+                    Core.quickSetup(resolved.initParamsJson, resolved.setupWithTicket(ticket)) { response ->
+                        continuation.resume(response)
                     }
                 }
-                if (operation.success) activeSetupPayload = resolved
+                val degraded = resolved.degradedReply(message, ticket)
+                val operation = quickSetupOperationResult(if (degraded != null) "" else message)
+                if (operation.success) {
+                    activeSetupPayload = resolved
+                    settingsGate.publishSelectionRuntime(degraded)
+                }
                 operation
             } finally {
                 settingsGate.finish(ticket)
@@ -1000,6 +1122,8 @@ class RemoteService : Service(), CoroutineScope {
     private fun applySession(snapshot: SessionSnapshot) {
         networkObserveModule.setCoreDnsUpdatesEnabled(snapshot.state != SessionState.STOPPED)
         if (snapshot.state == SessionState.STOPPED) {
+            savedManualResume = null
+            restoreManualResume = false
             discardRuntime()
             pendingRecovery = null
             recoveryWaiter = null
@@ -1024,14 +1148,14 @@ class RemoteService : Service(), CoroutineScope {
             stopSelf()
         }
     }
-    private fun updateForegroundAppObserver() {
+    private fun updateForegroundAppObserver(checkpoint: VpnRecoveryCheckpoint? = pendingRecovery) {
         val state = State.snapshot.state
         foregroundAppObserver.update(
             smartPauseConfig.enabled && State.options?.enable == true &&
                 (state == SessionState.RUNNING || state == SessionState.PAUSED ||
                     (state == SessionState.STARTING && pendingRecovery != null)),
             smartPauseConfig.triggerApplications,
-            keepPausedOnLock = pendingRecovery?.let {
+            keepPausedOnLock = checkpoint?.let {
                 it.state == SessionState.PAUSED && it.applicationPauseActive
             } == true,
             sessionPaused = state == SessionState.PAUSED,
@@ -1318,6 +1442,7 @@ class RemoteService : Service(), CoroutineScope {
                     // Automatic recovery restores this boundary from its checkpoint.
                     applicationRetentionStartedAt = System.currentTimeMillis()
                     latestApplicationMatched = false
+                    smartPausePolicy.onSessionStopped()
                     foregroundAppObserver.beginSession(applicationRetentionStartedAt)
                     if (!publishRuntime(running, options, true, intent = start.version)) {
                         rollbackStart(
@@ -1431,11 +1556,13 @@ class RemoteService : Service(), CoroutineScope {
         sync: Boolean = false,
         intent: Long = lifecycle.version,
         deadline: Long = Long.MAX_VALUE,
+        witnessed: ManualResumeStamp? = savedManualResume,
     ): Boolean {
         val candidate = pendingRuntime
         if (candidate == null || (candidate.needsSync && !sync)) {
             if (sync) return false
-            return options?.enable != true || persistCheckpoint(next, next.state, options, authorize = authorize)
+            return options?.enable != true ||
+                persistCheckpoint(next, next.state, options, authorize = authorize, witnessed = witnessed)
         }
         val owner = VpnRecoveryStore.access.current
         val init = JsonObject().apply {
@@ -1457,10 +1584,13 @@ class RemoteService : Service(), CoroutineScope {
                 val previous = if (candidate.image.degraded) {
                     recoveryStore.peekValid()?.takeIf { it.setup.runtimeVersion == durable.version }
                 } else null
-                if (options.enable) persistCheckpoint(next, next.state, previous?.options ?: options, setup, authorize)
+                if (options.enable) persistCheckpoint(
+                    next, next.state, previous?.options ?: options, setup, authorize, witnessed,
+                )
                 else !sync || clearRecoveryCheckpoint("settings_vpn_disabled")
             }
             activeSetupPayload = setup
+            settingsGate.publishSelectionRuntime(candidate.selectionImage)
             discardRuntime()
             true
         }.getOrDefault(false)
@@ -1478,6 +1608,7 @@ class RemoteService : Service(), CoroutineScope {
         result: IOperationResultInterface,
         original: CandidateOutcome = CandidateOutcome("commit", "Runtime version was not committed", "failed"),
     ) {
+        settingsGate.isolateSelectionRuntime()
         checkSettings(request, deadline)
         check(candidate.receipt == request.expected)
         val previous = runCatching {
@@ -1514,10 +1645,11 @@ class RemoteService : Service(), CoroutineScope {
                             try {
                                 versions.requireSelected(image)
                                 val replay = candidateOutcome(raw, ticket)
-                                val restored = replay?.stage == "applied" && !replay.degraded &&
+                                val operational = replay?.stage == "applied" &&
                                     versions.baseline() == image.digest &&
                                     delegate?.useService { it.isOperational() }?.getOrNull() == true
                                 checkSettings(request.copy(expected = expected), deadline)
+                                val restored = settingsGate.confirmReplay(image, replay, operational)
                                 reply(expected, restored)
                             } catch (_: Exception) {
                                 replySettings(result, null)
@@ -1544,7 +1676,7 @@ class RemoteService : Service(), CoroutineScope {
         val owner = requireNotNull(request.profileOwner)
         val fallback = request.operation == "profileFallback"
         val profile = request.operation == "profileSetup" || fallback
-        val image = if (fallback) {
+        val input = if (fallback) {
             runLock.withLock {
                 checkSettings(request, deadline)
                 val rejected = requireNotNull(rejectedRuntime)
@@ -1556,7 +1688,7 @@ class RemoteService : Service(), CoroutineScope {
             }
         } else RuntimeImage(id, owner, requireNotNull(request.expectedSha256), requireNotNull(request.setupData))
         val source = if (fallback) null else verifiedSettingsCandidate(filesDir, request)
-        val staged = versions.stage(image, source)
+        val staged = versions.stage(input, source)
         var dispatched = false
         try {
             runLock.withLock {
@@ -1573,6 +1705,17 @@ class RemoteService : Service(), CoroutineScope {
                 }
                 versions.select(id, owner)
                 checkSettings(request, deadline)
+                val indexed = runCatching { versions.indexed(id, owner) }.getOrNull()
+                val previous = pending?.image?.takeIf {
+                    !it.degraded && it.owner == owner && it.profileId == id && it.digest == input.digest
+                } ?: indexed
+                val hotBase = if (request.operation == "updateConfig") {
+                    check(pending == null && settingsGate.liveOverlay() == null &&
+                        indexed != null && request.currentSha256 == base &&
+                        indexed.digest == base && indexed.version == activeSetupPayload?.runtimeVersion)
+                    base
+                } else null
+                val image = if (fallback) input else input.withConfirmedChoices(previous, hotBase)
                 discardRuntime()
                 val ticket = settingsGate.begin()
                 val expected = request.expected.copy(configRevision = ticket)
@@ -1589,7 +1732,13 @@ class RemoteService : Service(), CoroutineScope {
                                 if (!settingsGate.finish(ticket)) return@launch
                                 val outcome = candidateOutcome(raw, ticket)
                                 try {
+                                    if (outcome == null || outcome.rollback == "failed") {
+                                        settingsGate.isolateSelectionRuntime()
+                                    }
                                     checkNotNull(outcome)
+                                    if (outcome.stage in setOf("input", "parse") || outcome.rollback == "restored") {
+                                        settingsGate.retainSelectionRuntime(request.expected.configRevision)
+                                    }
                                     val owned = request.copy(expected = expected)
                                     checkSettings(owned, deadline)
                                     versions.requireSelected(image)
@@ -1636,10 +1785,89 @@ class RemoteService : Service(), CoroutineScope {
         }
     }
 
+    private val selectionCommitter = SelectionCommitter()
+
+    private suspend fun submitSelection(
+        request: SettingsRequest, deadline: Long, result: IOperationResultInterface,
+    ) {
+        val receipt = runLock.withLock {
+            checkSettings(request, deadline)
+            val fence = request.expected
+            val id = requireNotNull(request.profileId)
+            val owner = requireNotNull(request.profileOwner)
+            val pending = pendingRuntime
+            // A profile can be materialized while stopped or paused. Never
+            // promote it as a side effect of a choice made before activation.
+            if (pending != null) check(!pending.needsSync && pending.receipt == fence)
+            val indexed = runCatching { versions.indexed(id, owner) }.getOrNull()
+            val overlay = if (pending == null) settingsGate.liveOverlay() else null
+            val image = pending?.selectionImage ?: overlay ?: requireNotNull(indexed)
+            check(image.profileId == id && image.owner == owner)
+            val durable = if (overlay == null) image.durableSelectionBase(indexed) else null
+            val runningVpn = fence.state != SessionState.STOPPED && State.options?.enable == true
+            val checkpoint = if (runningVpn && durable != null) {
+                requireNotNull(recoveryStore.peekValid()).also {
+                    check(it.sessionId == fence.sessionId && it.setup.runtimeVersion == durable.version)
+                }
+            } else null
+            val active = checkpoint?.setup ?: activeSetupPayload
+            if (pending == null && overlay == null) check(active?.runtimeVersion == image.version)
+            fun owned() = runCatching {
+                checkSettings(request, deadline)
+                versions.requireSelected(image)
+                true
+            }.getOrDefault(false)
+            if (!owned()) return@withLock null
+            if (request.operation == "selectionSnapshot") {
+                return@withLock SettingsReceipt(
+                    fence, "", "selected", selection = image.confirmedChoices(),
+                    sequenceFloor = selectionCommitter.floor(fence), degraded = image.degraded,
+                )
+            }
+            val intent = SelectionIntent.parse(request.data)
+            selectionCommitter.submit(
+                fence, image, intent, request.operation == "selectionStatus", ::owned,
+                core = { command, epoch, write ->
+                    observeSelection(command, image.digest, epoch, write, image.degraded) { data, callback ->
+                        Core.invokeAction(data) { callback(it) }
+                    }
+                },
+                persist = { next ->
+                    runCatching {
+                        check(owned())
+                        if (durable != null) {
+                            val confirmed = if (pending == null) next else durable.selected(intent)
+                            versions.updateSelection(durable, confirmed) {
+                                owned() && (checkpoint == null || recoveryStore.save(
+                                    checkpoint.copy(
+                                        setup = confirmed.payload(checkpoint.setup.initParamsJson),
+                                        updatedAt = System.currentTimeMillis(),
+                                    ),
+                                ))
+                            }
+                            if (active != null && active.runtimeVersion == durable.version) {
+                                activeSetupPayload = confirmed.payload(active.initParamsJson)
+                            }
+                        }
+                        if (pending != null) pendingRuntime = pending.withSelection(next)
+                        else if (next.degraded) settingsGate.publishSelectionRuntime(next)
+                        true
+                    }.getOrDefault(false)
+                },
+            )?.takeIf { owned() }?.copy(degraded = image.degraded)
+        }
+        if (receipt == null) replySettings(result, null)
+        else replyOperation(result, ServiceOperationResult(success = true, message = Gson().toJson(receipt)))
+    }
+
     private suspend fun submitSettings(
         request: SettingsRequest, deadline: Long, result: IOperationResultInterface,
     ) {
         val method = request.operation
+        if (method.isSelectionCommand()) {
+            submitSelection(request, deadline, result)
+            return
+        }
         if (method in setOf("profileSetup", "profileFallback", "setupConfig", "updateConfig")) {
             applyRuntime(request, deadline, result)
             return
@@ -1770,7 +1998,8 @@ class RemoteService : Service(), CoroutineScope {
             launch {
                 runLock.withLock {
                     val method = runCatching { JsonParser.parseString(data).asJsonObject.get("method").asString }.getOrNull()
-                    if (method == "applyCandidate" || (versions.managed && method in setOf("setupConfig", "updateConfig")) ||
+                    if (method in setOf("applyCandidate", "selectionCommit") ||
+                        (versions.managed && method in setOf("setupConfig", "updateConfig", "changeProxy", "unfixProxy")) ||
                         settingsGate.busy || State.settingsInstance != settingsInstance) {
                         forwardCoreResult(null, callback)
                         return@withLock

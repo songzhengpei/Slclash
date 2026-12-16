@@ -31,6 +31,27 @@ internal data class RuntimeImage(
     fun payload(init: String) = QuickSetupPayload(init, setup, version)
 }
 
+internal fun QuickSetupPayload.versionedImage(): RuntimeImage {
+    val parts = requireNotNull(runtimeVersion).split(':')
+    require(parts.size == 4)
+    return RuntimeImage(parts[0].toLong(), parts[1], parts[2], setupParamsJson).also {
+        check(it.version == runtimeVersion)
+    }
+}
+
+// Advertise support for a degraded success without changing the version,
+// checkpoint or the legacy quick-setup contract.
+internal fun QuickSetupPayload.setupWithTicket(ticket: String): String =
+    if (runtimeVersion == null) setupParamsJson
+    else JsonParser.parseString(setupParamsJson).asJsonObject.apply {
+        addProperty("slclash-degraded-ticket", ticket)
+    }.toString()
+
+internal fun QuickSetupPayload.degradedReply(message: String?, ticket: String): RuntimeImage? =
+    if (runtimeVersion != null && message == "slclash-degraded:$ticket")
+        versionedImage().copy(degraded = true)
+    else null
+
 internal data class CandidateOutcome(
     val stage: String,
     val message: String,
@@ -83,7 +104,9 @@ internal class RuntimeVersions(
             if (old == null) check(!index.exists() || index.delete())
             else atomic(index) { it.write(old.toByteArray()) }
             val digest = record.get("previousDigest")?.asString
-            if (digest == null) check(!compatibility.exists() || compatibility.delete())
+            if (record.get("selectionOnly")?.asBoolean == true) {
+                check(digest == null)
+            } else if (digest == null) check(!compatibility.exists() || compatibility.delete())
             else {
                 check(settingsDigest(backup) == digest)
                 copy(backup, compatibility)
@@ -153,7 +176,12 @@ internal class RuntimeVersions(
         check(requested.readText() == "${image.profileId}:${image.owner}")
     }
 
-    fun latest(id: Long, owner: String? = null): RuntimeImage {
+    fun latest(id: Long, owner: String? = null): RuntimeImage =
+        indexed(id, owner).also { verifySettingsDigest(archive(it), it.digest) }
+
+    // An active Go digest proves the installed bytes. A selection changes
+    // only setup, so neither read nor duplicate a multi-MB archive per tap.
+    fun indexed(id: Long, owner: String?): RuntimeImage {
         val raw = JsonParser.parseString(confirmed(id).readText()).asJsonObject
         val image = RuntimeImage(
             id, raw.get("owner").asString, raw.get("digest").asString, raw.get("setup").asString,
@@ -161,8 +189,35 @@ internal class RuntimeVersions(
         )
         check(raw.get("version").asString == image.version && (owner == null || owner == image.owner))
         requireSelected(image)
-        verifySettingsDigest(archive(image), image.digest)
         return image
+    }
+
+    fun updateSelection(before: RuntimeImage, next: RuntimeImage, bind: () -> Boolean) {
+        check(before.copy(setup = next.setup) == next && !journal.exists())
+        check(indexed(before.profileId, before.owner) == before)
+        val index = confirmed(before.profileId)
+        val original = index.readText()
+        val replacement = JsonParser.parseString(original).asJsonObject.apply {
+            addProperty("previousVersion", before.version)
+            addProperty("version", next.version)
+            addProperty("setup", next.setup)
+        }
+        val undo = JsonObject().apply {
+            addProperty("id", before.profileId)
+            addProperty("selectionOnly", true)
+            addProperty("version", next.version)
+            addProperty("previousIndex", original)
+        }
+        atomic(journal) { it.write(undo.toString().toByteArray()) }
+        try {
+            atomic(index, { requireSelected(before) }) { it.write(replacement.toString().toByteArray()) }
+            requireSelected(next)
+            check(bind()) { "Selection checkpoint not acknowledged" }
+        } catch (failure: Throwable) {
+            runCatching { recover(null) }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
+        journal.delete()
     }
 
     // This one-use name belongs to native code. Dart may time out and delete
@@ -258,15 +313,18 @@ internal class RuntimeVersions(
         val token = payload.runtimeVersion
         if (!requested.exists() && token == null) {
             check(!root.exists() || root.listFiles().orEmpty().isEmpty())
-            return payload // Legacy installations, before the first managed apply.
+            // Legacy payloads have no document identity. Keep the original
+            // subscription and other arguments, but never force stale groups.
+            val legacy = JsonParser.parseString(payload.setupParamsJson).asJsonObject
+            if (!legacy.has("selected-map") && !legacy.has("selection-revisions")) return payload
+            legacy.remove("selected-map")
+            legacy.remove("selection-revisions")
+            return payload.copy(setupParamsJson = legacy.toString())
         }
         val image = if (token == null) {
             latest(requireNotNull(explicitId))
         } else {
-            val parts = token.split(':')
-            require(parts.size == 4)
-            RuntimeImage(parts[0].toLong(), parts[1], parts[2], payload.setupParamsJson).also {
-                check(it.version == token)
+            payload.versionedImage().also {
                 requireSelected(it)
                 val index = JsonParser.parseString(confirmed(it.profileId).readText()).asJsonObject
                 check(index.get("owner").asString == it.owner)
@@ -287,7 +345,15 @@ internal data class RuntimeCandidate(
     val needsSync: Boolean,
     val baseDigest: String? = null,
     val fallback: Boolean = false,
+    private val temporary: RuntimeImage? = null,
 ) {
+    // Before listener confirmation a degraded image can still become the
+    // first recovery archive. Keep temporary taps outside its setup bytes.
+    val selectionImage get() = temporary ?: image
+
+    fun withSelection(next: RuntimeImage): RuntimeCandidate =
+        if (image.degraded) copy(temporary = next) else copy(image = next)
+
     fun publish(
         versions: RuntimeVersions,
         revision: String,

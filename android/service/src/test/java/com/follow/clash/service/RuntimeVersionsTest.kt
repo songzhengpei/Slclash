@@ -74,6 +74,199 @@ class RuntimeVersionsTest {
     }
 
     @Test
+    fun choiceUpdatesOnlyTheIndexAndSurvivesBothRestartEntrypoints() = files {
+        installA()
+        val b = a.selected(SelectionIntent("b".repeat(32), "route", "B", 7))
+        val touched = mutableListOf<String>()
+        store { touched.add(it.name) }.updateSelection(a, b) { true }
+        assertEquals(listOf("publishing.json", "confirmed.json"), touched)
+        assertEquals("A", compatibility.readText())
+        assertEquals(b.payload(init), store().prepare(b.payload(init)))
+        assertEquals(b.payload(init), store().prepare(QuickSetupPayload(init, "{}"), 12))
+        assertEquals("""{"route":"B"}""", store().latest(12).confirmedChoices())
+        val c = b.selected(SelectionIntent("c".repeat(32), "route", "C", 8))
+        assertFails { store().updateSelection(b, c) { false } }
+        assertEquals(b, store().latest(12))
+        assertFails { store().prepare(c.payload(init)) }
+        assertFails { store().updateSelection(a, c) { true } }
+    }
+
+    @Test
+    fun interruptedChoiceUsesOnlyTheGrantedIndexAndNeverRewritesYaml() = files {
+        installA()
+        val next = a.selected(SelectionIntent("b".repeat(32), "route", "B", 4))
+        val snapshot = File(root.parentFile, "crash")
+        store().updateSelection(a, next) {
+            root.copyRecursively(snapshot)
+            true
+        }
+        for (expected in listOf(a, next)) {
+            snapshot.copyRecursively(root, overwrite = true)
+            store().recover(expected.version)
+            assertEquals(expected, store().latest(12))
+            assertEquals("A", compatibility.readText())
+        }
+    }
+
+    @Test
+    fun stoppedAndPausedChoicesSurviveRecompositionWithoutPromotingPendingSetup() = files {
+        installA()
+        val oldIntent = SelectionIntent("a".repeat(32), "route", "A", 2)
+        val confirmed = a.selected(oldIntent)
+        store().updateSelection(a, confirmed) { true }
+        val pending = a.copy(setup = """{"test-url":"new","selected-map":{"route":"A"}}""")
+            .withConfirmedChoices(confirmed)
+        val base = requireNotNull(pending.durableSelectionBase(store().indexed(12, owner)))
+        assertEquals(confirmed, base)
+        val newIntent = SelectionIntent("b".repeat(32), "route", "B", 3)
+        val next = base.selected(newIntent)
+        store().updateSelection(base, next) { true }
+        val quick = store().prepare(QuickSetupPayload(init, "{}"), 12)
+        val sticky = store().prepare(next.payload(init))
+        assertEquals(next.payload(init), quick)
+        assertEquals(quick, sticky)
+        assertFalse(quick.setupParamsJson.contains("test-url"))
+        val rebuilt = pending.withConfirmedChoices(store().latest(12))
+        assertEquals("""{"route":"B"}""", rebuilt.confirmedChoices())
+        assertTrue(rebuilt.setup.contains("test-url"))
+        assertEquals(rebuilt, pending.selected(newIntent))
+        assertEquals(null, b.durableSelectionBase(next))
+        assertEquals("{}", b.withConfirmedChoices(next).confirmedChoices())
+        assertEquals("""{"route":"B"}""", b.withConfirmedChoices(next, a.digest).confirmedChoices())
+        assertEquals("{}", b.copy(owner = "f".repeat(32)).withConfirmedChoices(next, a.digest).confirmedChoices())
+    }
+
+    @Test
+    fun degradedRuntimeUsesLiveGroupsAndLeavesTheConfirmedChoiceUntouched() = files {
+        installA()
+        val first = SelectionIntent("a".repeat(32), "route", "A", 1)
+        val confirmed = a.selected(first)
+        val versions = store()
+        versions.updateSelection(a, confirmed) { true }
+        val degraded = candidate("B").copy(image = b.copy(degraded = true))
+        val gate = SettingsGate()
+        degraded.publish(versions, "ticket", false, true, { true }) { durable ->
+            gate.publishSelectionRuntime(degraded.image)
+            durable == confirmed
+        }
+        val live = requireNotNull(gate.liveOverlay())
+        assertEquals(b.digest, live.digest)
+        assertEquals("{}", live.confirmedChoices())
+        assertEquals(null, live.durableSelectionBase(confirmed))
+        assertEquals(null, live.copy(digest = a.digest).durableSelectionBase(confirmed))
+        val chosen = live.selected(first.copy(id = "b".repeat(32), choice = "B", seq = 2))
+        gate.publishSelectionRuntime(chosen)
+        assertEquals("""{"route":"B"}""", gate.liveOverlay()?.confirmedChoices())
+        assertEquals(confirmed, store().latest(12))
+        assertEquals("""{"route":"A"}""", store().latest(12).confirmedChoices())
+        assertEquals(null, SettingsGate().liveOverlay())
+        val revision = requireNotNull(gate.read(
+            com.follow.clash.service.models.SessionSnapshot.stopped(), "instance", 2,
+        )).configRevision
+        val attempt = gate.begin()
+        gate.finish(attempt)
+        assertFails { gate.liveOverlay() }
+        gate.retainSelectionRuntime(revision)
+        assertEquals(chosen, gate.liveOverlay())
+        gate.publishSelectionRuntime(null)
+        assertEquals(null, gate.liveOverlay())
+    }
+
+    @Test
+    fun replayOfCompleteArchiveCanLoseProvidersWithoutChangingDigest() = files {
+        installA()
+        val gate = SettingsGate()
+        val applied = CandidateOutcome("applied", "", "none")
+        gate.isolateSelectionRuntime()
+        val ticket = gate.begin()
+        assertTrue(gate.finish(ticket))
+        assertFails { gate.liveOverlay() }
+        assertFalse(gate.confirmReplay(a, applied.copy(degraded = true), operational = true))
+        val live = requireNotNull(gate.liveOverlay())
+        assertEquals(a.copy(degraded = true), live)
+        assertEquals(a.version, live.version)
+        assertNull(live.durableSelectionBase(a))
+        gate.publishSelectionRuntime(live.selected(SelectionIntent("a".repeat(32), "route", "B", 1)))
+        assertEquals("""{"route":"B"}""", gate.liveOverlay()?.confirmedChoices())
+        verifyA()
+        assertTrue(gate.confirmReplay(a, applied, operational = true))
+        assertNull(gate.liveOverlay())
+        verifyA()
+    }
+
+    @Test
+    fun unconfirmedReplayCannotFallThroughToTheCompleteArchive() = files {
+        val gate = SettingsGate()
+        val applied = CandidateOutcome("applied", "", "none")
+        val failed = CandidateOutcome("listeners", "failed", "failed")
+        for ((reply, operational) in listOf(null to true, failed to true, applied to false)) {
+            gate.publishSelectionRuntime(null)
+            assertFalse(gate.confirmReplay(a, reply, operational))
+            assertFails { gate.liveOverlay() }
+            val ticket = gate.begin()
+            assertTrue(gate.finish(ticket))
+            gate.retainSelectionRuntime(ticket)
+            assertFails { gate.liveOverlay() }
+            assertTrue(gate.confirmReplay(a, applied, operational = true))
+            assertNull(gate.liveOverlay())
+        }
+    }
+
+    @Test
+    fun sameBytesCanLoseProvidersOnApplyAndQuickSetup() = files {
+        installA()
+        val first = SelectionIntent("a".repeat(32), "route", "A", 1)
+        val complete = a.selected(first)
+        store().updateSelection(a, complete) { true }
+        val live = complete.copy(degraded = true)
+        assertEquals(complete.version, live.version)
+        val gate = SettingsGate()
+        candidate("A").copy(image = live).publish(store(), "ticket", false, true, { true }) {
+            it == complete
+        }
+        gate.publishSelectionRuntime(live)
+        assertEquals(live, gate.liveOverlay())
+        val temporary = live.selected(first.copy(choice = "B", seq = 2))
+        gate.publishSelectionRuntime(temporary)
+        assertEquals("""{"route":"B"}""", gate.liveOverlay()?.confirmedChoices())
+        assertNull(temporary.durableSelectionBase(complete))
+        assertEquals("{}", a.withConfirmedChoices(temporary).confirmedChoices())
+        assertEquals("""{"route":"A"}""", a.withConfirmedChoices(store().latest(12)).confirmedChoices())
+
+        val restored = store().prepare(complete.payload(init))
+        assertTrue(restored.setupWithTicket("one").contains("slclash-degraded-ticket"))
+        assertEquals(complete.setup, restored.setupParamsJson)
+        gate.publishSelectionRuntime(restored.degradedReply("slclash-degraded:one", "one"))
+        assertEquals(live, gate.liveOverlay())
+        assertNull(restored.degradedReply("slclash-degraded:one", "two"))
+        assertNull(restored.degradedReply(null, "one"))
+        assertNull(restored.degradedReply("invalid config", "one"))
+        gate.publishSelectionRuntime(restored.degradedReply("", "two"))
+        assertNull(gate.liveOverlay())
+        val legacy = QuickSetupPayload(init, "{}")
+        assertEquals("{}", legacy.setupWithTicket("one"))
+        assertNull(legacy.degradedReply("slclash-degraded:one", "one"))
+    }
+
+    @Test
+    fun firstDegradedArchiveExcludesPreActivationTaps() = files {
+        val live = b.copy(degraded = true)
+        val temporary = live.selected(SelectionIntent("c".repeat(32), "route", "C", 1))
+        val pending = candidate("B").copy(image = live).withSelection(temporary)
+        assertEquals(temporary, pending.selectionImage)
+        pending.publish(store(), "ticket", false, true, { true }) { it == live }
+        assertEquals(live, store().latest(12))
+        assertNull(temporary.durableSelectionBase(store().latest(12)))
+        assertEquals("{}", store().prepare(live.payload(init)).versionedImage().confirmedChoices())
+    }
+
+    @Test
+    fun legacySetupDoesNotForceAnUnboundChoice() = files {
+        val legacy = QuickSetupPayload(init, """{"selected-map":{"route":"B"},"test-url":"url"}""")
+        assertEquals("""{"test-url":"url"}""", store().prepare(legacy).setupParamsJson)
+    }
+
+    @Test
     fun receiptDoesNotCommitBeforeListenerAndSettingsSync() = files {
         installA()
         val candidate = candidate("B", true)
