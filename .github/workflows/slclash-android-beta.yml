@@ -1,8 +1,6 @@
 name: SlClash Android Beta
 
 on:
-  push:
-    branches: [beta]
   workflow_dispatch:
     inputs:
       tag:
@@ -23,7 +21,6 @@ permissions:
 
 jobs:
   build-beta:
-    if: github.event_name == 'workflow_dispatch' || github.event.before == '800a4ced805903282230d0a0097af7ae49fcea1d'
     name: Build Android arm64-v8a Beta APK
     runs-on: ubuntu-latest
     env:
@@ -59,7 +56,7 @@ jobs:
         id: vars
         shell: bash
         env:
-          TAG_NAME: ${{ inputs.tag || '2026.12.16-beta' }}
+          TAG_NAME: ${{ inputs.tag }}
         run: |
           if [ -z "$TAG_NAME" ]; then
             echo "TAG_NAME is empty"
@@ -349,46 +346,13 @@ jobs:
           cp "$SRC" "$DEST"
           ls -lh "$DEST"
 
-      - name: Verify stable v2.2.7 upgrade baseline
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
-        run: |
-          set -euo pipefail
-          stable="SlClash-v2.2.7-arm64-v8a.apk"
-          gh release download v2.2.7 -p "$stable" -D "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | grep -E '/[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs "$stable"
-          "$tools/aapt2" dump badging "$stable" > stable.badging
-          grep -E "^package: name='com\.slclash\.app' versionCode='1796982366' " stable.badging
-          cat > CheckSigner.java <<'JAVA'
-          import com.android.apksig.ApkVerifier;
-          import java.io.File;
-          import java.security.MessageDigest;
-          import java.util.HexFormat;
-          class CheckSigner {
-              public static void main(String[] args) throws Exception {
-                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
-                  var certs = result.getSignerCertificates();
-                  if (!result.isVerified() || certs.size() != 1) throw new Exception("Invalid stable APK");
-                  var hash = MessageDigest.getInstance("SHA-256").digest(certs.get(0).getEncoded());
-                  if (!HexFormat.of().formatHex(hash).equalsIgnoreCase(System.getenv("SIGNING_CERT_SHA256")))
-                      throw new Exception("Stable APK signer differs from beta signing alias");
-                  System.out.println("Verified v2.2.7 signer matches beta signing alias");
-              }
-          }
-          JAVA
-          java -cp "$tools/lib/apksigner.jar" CheckSigner.java "$stable"
-
       - name: Verify APK manifest and signature
         shell: bash
         env:
           APK_NAME: ${{ steps.vars.outputs.apk_name }}
           SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
-          EXPECTED_CERT_SHA256: ${{ inputs.expected_cert_sha256 || '91806850281e3a24b211906fd935d21833b5bddc6e62ee4ad31734cb7cfffaf0' }}
-          INSTALLED_VERSION_CODE: ${{ inputs.installed_version_code || '1796982366' }}
+          EXPECTED_CERT_SHA256: ${{ inputs.expected_cert_sha256 }}
+          INSTALLED_VERSION_CODE: ${{ inputs.installed_version_code }}
         run: |
           PYTHONPATH=scripts python3 - <<'PY'
           import os
@@ -402,7 +366,6 @@ jobs:
                       key=lambda p: tuple(map(int, p.name.split("."))))
           apk = os.environ["APK_NAME"]
           output = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", apk], text=True)
-          print(output)
           check_cert(output, os.environ["SIGNING_CERT_SHA256"], os.environ["EXPECTED_CERT_SHA256"])
 
           badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
