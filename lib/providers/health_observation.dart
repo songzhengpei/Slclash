@@ -25,7 +25,7 @@ class HealthObservationSchedulerState {
     this.lastSkippedReason,
     this.isObserving = false,
     this.enabled = false,
-    this.intervalMinutes = 10,
+    this.intervalMinutes = MediaCheckObserveSettings.defaultIntervalMinutes,
     this.nextEligibleAt,
     this.triggerGeneration = 0,
     this.totalObservations = 0,
@@ -171,14 +171,41 @@ bool healthObservationIsCellular(Iterable<ConnectivityResult> results) {
   return results.contains(ConnectivityResult.mobile);
 }
 
-@visibleForTesting
-bool healthObservationLooksStuck({
-  required bool isObserving,
-  required DateTime? lastAttemptAt,
-  required DateTime now,
-}) {
-  if (!isObserving || lastAttemptAt == null) return false;
-  return now.difference(lastAttemptAt) > const Duration(minutes: 10);
+/// Each run has its own timer, independent of the next-due scheduler.
+/// Active batches may take arbitrarily long if probes keep finishing.
+class HealthObservationRun {
+  HealthObservationRun._(this._onStall);
+
+  final void Function() _onStall;
+  final _stop = Completer<void>();
+  final stats = MediaProbeStats();
+  Timer? _watchdog;
+  MediaProbeBatch? _batch;
+  bool get cancelled => _stop.isCompleted;
+
+  void progress() {
+    if (cancelled) return;
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 45), _onStall);
+  }
+
+  void attach(MediaProbeBatch batch) {
+    if (cancelled) {
+      unawaited(batch.close());
+    } else {
+      _batch = batch;
+      progress();
+    }
+  }
+
+  void _finish() {
+    if (cancelled) return;
+    _watchdog?.cancel();
+    _stop.complete();
+    final batch = _batch;
+    _batch = null;
+    if (batch != null) unawaited(batch.close());
+  }
 }
 
 @visibleForTesting
@@ -193,6 +220,7 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   Future<bool> Function()? verify,
   MediaProbeStats? stats,
   int? revision,
+  HealthObservationRun? run,
 }) => runMediaProbeBatch(
   profileId: profileId,
   profileLabel: profileLabel,
@@ -206,13 +234,15 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   stats: stats ?? MediaProbeStats(),
   revision: revision ?? cacheStore.revision,
   observe: true,
+  stop: run?._stop,
+  onProgress: run?.progress,
 );
 
 /// App-level health observation scheduler.
 ///
 /// Runs independently of widget lifecycle, page visibility, and VPN state.
 /// Uses a one-shot timer scheduled to the next eligible observation time.
-/// Actual observation interval is user-configured (default 10 min).
+/// The default observation interval is one hour.
 ///
 /// **nextEligibleAt policy (fix: not advanced before execution)**
 /// - Successful observation: advance by full [intervalMinutes].
@@ -227,12 +257,18 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
 class HealthObservationScheduler extends _$HealthObservationScheduler {
   static const _idleDelay = Duration(seconds: 30);
   static const _idleRetryDelay = Duration(seconds: 30);
-  static const _mediaCheckTimeout = Duration(seconds: 15);
+  static const _setupTimeout = Duration(seconds: 15);
   static const _observeSettingsKey = 'media-check-observe-settings-v1';
 
-  static List<int> get observeIntervalOptions {
-    return kDebugMode ? const [2, 20, 40, 60, 120] : const [20, 40, 60, 120];
-  }
+  static List<int> get observeIntervalOptions =>
+      MediaCheckObserveSettings.intervalOptions;
+
+  @protected
+  DateTime get currentTime => DateTime.now();
+
+  HealthObservationRun? _run;
+  int _intervalRevision = 0;
+  late Future<void> _settingsReady;
 
   Timer? _timer;
   DateTime? _appStartedAt;
@@ -241,26 +277,20 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   int _connectionEpoch = 0;
   int _enableRevision = 0;
 
-  /// Whether the scheduler appears stuck (isObserving for > 10 min).
-  bool get _looksStuck {
-    final lastAttempt = state.lastAttemptAt;
-    if (!state.isObserving || lastAttempt == null) return false;
-    return DateTime.now().difference(lastAttempt) > const Duration(minutes: 10);
-  }
-
   final _cacheStore = MediaCheckCacheStore();
 
   @override
   HealthObservationSchedulerState build() {
-    _appStartedAt ??= DateTime.now();
-    _lastLifecycleChangeAt ??= DateTime.now();
+    _appStartedAt ??= currentTime;
+    _lastLifecycleChangeAt ??= currentTime;
 
     ref.onDispose(() {
       _timer?.cancel();
       _timer = null;
+      _endRun();
     });
 
-    _loadSettings();
+    _settingsReady = _loadSettings();
 
     // ── Reactive triggers ──────────────────────────────────────────────
 
@@ -304,7 +334,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     }
     final delay = healthObservationOneShotDelay(
       enabled: state.enabled,
-      now: DateTime.now(),
+      now: currentTime,
       nextEligibleAt: state.nextEligibleAt,
       retryDelay: retryDelay,
     );
@@ -315,9 +345,12 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// Reload scheduler settings from preferences (enabled, intervalMinutes).
   Future<void> _loadSettings() async {
     final revision = _enableRevision;
+    final intervalRevision = _intervalRevision;
     try {
-      final raw = await preferences.getString(_observeSettingsKey);
-      if (!ref.mounted || revision != _enableRevision) return;
+      final raw = await preferences
+          .getString(_observeSettingsKey)
+          .timeout(_setupTimeout);
+      if (!ref.mounted) return;
       if (raw == null || raw.isEmpty) {
         _scheduleNext();
         return;
@@ -328,14 +361,16 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       if (state.enabled != settings.enabled ||
           state.intervalMinutes != settings.intervalMinutes) {
         state = state.copyWith(
-          enabled: settings.enabled,
-          intervalMinutes: settings.intervalMinutes,
+          enabled: revision == _enableRevision ? settings.enabled : null,
+          intervalMinutes: intervalRevision == _intervalRevision
+              ? settings.intervalMinutes
+              : null,
         );
       }
       _scheduleNext();
     } catch (_) {
       // Ignore parse errors — keep current settings
-      if (ref.mounted && revision == _enableRevision) _scheduleNext();
+      if (ref.mounted) _scheduleNext();
     }
   }
 
@@ -353,23 +388,10 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     );
     if (!_engineReady) return;
 
-    if (_looksStuck) {
-      commonPrint.log(
-        'health observation watchdog reset',
-        logLevel: LogLevel.warning,
-      );
-      state = state.copyWith(
-        isObserving: false,
-        lastSkippedReason: 'watchdogReset',
-      );
-      _scheduleNext(retryDelay: const Duration(minutes: 2));
-      return;
-    }
-
     final s = state;
     if (!s.enabled) return;
     if (s.isObserving) return;
-    if (!s.isDue) {
+    if (s.nextEligibleAt?.isAfter(currentTime) == true) {
       _scheduleNext();
       return;
     }
@@ -386,7 +408,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// 2. App in foreground with no user interaction for >=30s
   /// 3. App started >=30s ago with no interaction yet
   bool _isIdle() {
-    final now = DateTime.now();
+    final now = currentTime;
     final isForeground = ref.read(appForegroundProvider);
     final lastInteraction = ref.read(lastUserInteractionAtProvider);
 
@@ -429,24 +451,42 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
         'interval_minutes': state.intervalMinutes,
       },
     );
+    late final HealthObservationRun run;
+    run = HealthObservationRun._(() {
+      if (_ownsAttempt(run)) {
+        _completeObservation(skipReason: 'watchdogReset', stats: run.stats);
+      }
+    });
+    _run = run;
+    run.progress();
     state = state.copyWith(
-      lastAttemptAt: DateTime.now(),
+      lastAttemptAt: currentTime,
       isObserving: true,
       triggerGeneration: state.triggerGeneration + 1,
       totalObservations: state.totalObservations + 1,
       clearSkipReason: true,
     );
 
-    _performObservationGuarded();
+    if (_ownsAttempt(run)) unawaited(_performObservationGuarded(run));
   }
 
-  /// Guarded wrapper that ensures isObserving is always cleaned up.
-  Future<void> _performObservationGuarded() async {
-    final generation = state.triggerGeneration;
+  void _endRun() {
+    final run = _run;
+    _run = null;
+    run?._finish();
+  }
+
+  Future<void> _performObservationGuarded(HealthObservationRun run) async {
     try {
-      await _performObservation(generation);
+      final outcome = await observe(run);
+      if (!_ownsAttempt(run)) return;
+      _completeObservation(
+        success: outcome.success,
+        skipReason: outcome.skipReason,
+        stats: run.stats,
+      );
     } catch (e, s) {
-      if (!_ownsAttempt(generation)) return;
+      if (!_ownsAttempt(run)) return;
       commonPrint.log(
         'health observation fatal: $e\n$s',
         logLevel: LogLevel.warning,
@@ -455,8 +495,12 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     }
   }
 
-  bool _ownsAttempt(int generation) =>
-      ref.mounted && state.isObserving && state.triggerGeneration == generation;
+  bool _ownsAttempt(HealthObservationRun run) =>
+      !run.cancelled &&
+      ref.mounted &&
+      identical(_run, run) &&
+      state.enabled &&
+      state.isObserving;
 
   /// Execute the health observation batch.
   ///
@@ -470,27 +514,32 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// Environment unavailability is recorded as a skip with a short retry —
   /// it does NOT pollute node health scores and does NOT push the next
   /// observation far into the future.
-  Future<void> _performObservation(int generation) async {
+  @protected
+  Future<MediaProbeOutcome> observe(HealthObservationRun run) async {
+    MediaProbeOutcome skip(String reason) =>
+        (success: false, skipReason: reason);
     // ── Pre-checks ──────────────────────────────────────────────────────
     final coreStatus = ref.read(coreStatusProvider);
     if (coreStatus != CoreStatus.connected) {
-      _completeObservation(skipReason: 'coreUnavailable');
-      return;
+      return skip('coreUnavailable');
     }
 
     // ── Resolve target profile ──────────────────────────────────────────
-    final enableRevision = _enableRevision;
+    final power = await _readPowerState().timeout(_setupTimeout);
+    if (!_ownsAttempt(run) || power.powerSaveMode) {
+      return skip('observationPaused');
+    }
+    run.progress();
     final selection = ref.read(mediaCheckSelectedProfileIdProvider.notifier);
-    final loaded = await selection.ensureLoaded();
-    if (!_ownsAttempt(generation)) return;
+    final loaded = await selection.ensureLoaded().timeout(_setupTimeout);
+    if (!_ownsAttempt(run)) return skip('observationPaused');
+    run.progress();
     if (!loaded) {
-      _completeObservation(skipReason: 'selectionUnavailable');
-      return;
+      return skip('selectionUnavailable');
     }
     final targetProfile = ref.read(currentProfileProvider);
     if (targetProfile == null) {
-      _completeObservation(skipReason: 'noSelectedProfile');
-      return;
+      return skip('noSelectedProfile');
     }
 
     // Use the already acknowledged activation. Observation must not apply a
@@ -498,9 +547,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     final proxies = ref.read(proxiesActionProvider.notifier);
     final identity = proxies.captureRuntimeProfileIdentity();
     final isCurrent = captureHealthObservationGuard(() {
-      if (!_ownsAttempt(generation) ||
-          !state.enabled ||
-          enableRevision != _enableRevision ||
+      if (!_ownsAttempt(run) ||
           ref.read(coreStatusProvider) != CoreStatus.connected ||
           identity == null ||
           !identical(proxies, ref.read(proxiesActionProvider.notifier)) ||
@@ -532,8 +579,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       );
     });
     if (isCurrent == null) {
-      _completeObservation(skipReason: 'profileNotActive');
-      return;
+      return skip('profileNotActive');
     }
 
     // Enumeration and dispatch share a single core-issued snapshot, including
@@ -543,41 +589,28 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       core: coreController,
       runtimeYaml: settingsRuntimeRecord.value?.yaml,
       isCurrent: isCurrent,
+    ).timeout(_setupTimeout);
+    if (batch == null) return skip('targetUnavailable');
+    run.attach(batch);
+    return runHealthObservationBatch(
+      profileId: targetProfile.id,
+      profileLabel: targetProfile.realLabel,
+      proxyNames: batch.names,
+      cacheStore: _cacheStore,
+      readWorkerCount: (count) => _readWorkerCount(count, run),
+      isCurrent: () => batch.current,
+      check: (name) => batch.check(name, 'health'),
+      verify: batch.verify,
+      revision: revision,
+      stats: run.stats,
+      run: run,
     );
-    if (batch == null) {
-      if (_ownsAttempt(generation)) {
-        _completeObservation(skipReason: 'targetUnavailable');
-      }
-      return;
-    }
-    final stats = MediaProbeStats();
-    try {
-      final outcome = await runHealthObservationBatch(
-        profileId: targetProfile.id,
-        profileLabel: targetProfile.realLabel,
-        proxyNames: batch.names,
-        cacheStore: _cacheStore,
-        readWorkerCount: _readWorkerCount,
-        isCurrent: () => batch.current,
-        check: (name) =>
-            batch.check(name, 'health').timeout(_mediaCheckTimeout),
-        verify: batch.verify,
-        revision: revision,
-        stats: stats,
-      );
-      if (!_ownsAttempt(generation)) return;
-      _completeObservation(
-        success: outcome.success,
-        skipReason: outcome.skipReason,
-        stats: stats,
-      );
-    } finally {
-      await batch.close();
-    }
   }
 
-  Future<int> _readWorkerCount(int count) async {
+  Future<int> _readWorkerCount(int count, HealthObservationRun run) async {
     final powerState = await _readPowerState();
+    if (!_ownsAttempt(run) || powerState.powerSaveMode) return 0;
+    run.progress();
     final connectivityPlusCellular = healthObservationIsCellular(
       ref.read(connectivityResultsProvider),
     );
@@ -585,12 +618,14 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     final isMeteredByNative = appPlugin != null
         ? await appPlugin.isActiveNetworkMetered()
         : false;
+    if (!_ownsAttempt(run)) return 0;
     final isCellularByNative = appPlugin != null
         ? await appPlugin.isActiveNetworkCellular()
         : false;
     final networkPowerLimited =
         connectivityPlusCellular || isMeteredByNative || isCellularByNative;
 
+    if (!_ownsAttempt(run)) return 0;
     final workerCount = healthObservationWorkerCount(
       eligibleProxyCount: count,
       appForeground: ref.read(appForegroundProvider),
@@ -626,7 +661,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
         powerSaveMode: await appPlugin.isPowerSaveMode(),
       );
     } catch (_) {
-      return (screenOn: true, powerSaveMode: false);
+      return (screenOn: false, powerSaveMode: true);
     }
   }
 
@@ -650,7 +685,8 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     String? skipReason,
     MediaProbeStats? stats,
   }) {
-    final now = DateTime.now();
+    _endRun();
+    final now = currentTime;
     StartupTrace.mark(
       skipReason == null ? 'health_observation_end' : 'health_observation_skip',
       extras: {
@@ -706,15 +742,19 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
   /// Update the enabled flag.
   void setEnabled(bool value) {
-    if (value != state.enabled) _enableRevision++;
-    state = state.copyWith(enabled: value);
+    _enableRevision++;
+    if (!value) _endRun();
+    state = state.copyWith(enabled: value, isObserving: value ? null : false);
     _scheduleNext();
     _persistSettings();
   }
 
   /// Update the observation interval (minutes).
   void setIntervalMinutes(int minutes) {
-    state = state.copyWith(intervalMinutes: minutes);
+    _intervalRevision++;
+    state = state.copyWith(
+      intervalMinutes: MediaCheckObserveSettings.normalizeInterval(minutes),
+    );
     _scheduleNext();
     _persistSettings();
   }
@@ -725,12 +765,25 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   }
 
   Future<void> _persistSettings() async {
-    await preferences.setString(
-      _observeSettingsKey,
-      json.encode({
-        'enabled': state.enabled,
-        'interval-minutes': state.intervalMinutes,
-      }),
+    await _settingsReady;
+    if (!ref.mounted) return;
+    try {
+      final saved = await preferences
+          .setString(
+            _observeSettingsKey,
+            json.encode({
+              'enabled': state.enabled,
+              'interval-minutes': state.intervalMinutes,
+            }),
+          )
+          .timeout(_setupTimeout);
+      if (saved) return;
+    } catch (_) {
+      // A missing acknowledgement does not undo a local stop.
+    }
+    commonPrint.log(
+      'health observation settings unconfirmed',
+      logLevel: LogLevel.warning,
     );
   }
 
@@ -741,7 +794,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   /// - App returns to foreground and observation is overdue.
   /// - Network changes and observation is overdue.
   void requestSoon() {
-    state = state.copyWith(nextEligibleAt: DateTime.now());
+    state = state.copyWith(nextEligibleAt: currentTime);
     _scheduleNext();
   }
 
@@ -757,7 +810,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
   bool get isOverdue {
     final last = state.lastCompletedAt;
     if (last == null) return true;
-    final elapsed = DateTime.now().difference(last);
+    final elapsed = currentTime.difference(last);
     return elapsed.inMinutes >= state.intervalMinutes;
   }
 

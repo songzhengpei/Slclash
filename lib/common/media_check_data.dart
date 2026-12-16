@@ -47,17 +47,23 @@ bool _isBadOrSlowHealthSample(MediaHealthSample sample) {
 // ── MediaCheckObserveSettings ──────────────────────────────────────────────
 
 class MediaCheckObserveSettings {
+  static const defaultIntervalMinutes = 60;
+
+  static int normalizeInterval(Object? value) =>
+      value is int && intervalOptions.contains(value)
+      ? value
+      : defaultIntervalMinutes;
+
   const MediaCheckObserveSettings({
     this.enabled = false,
-    this.intervalMinutes = 60,
+    this.intervalMinutes = defaultIntervalMinutes,
     this.lastRunAt = 0,
   });
 
   factory MediaCheckObserveSettings.fromJson(Map<String, dynamic> json) {
-    final interval = json['interval-minutes'] as int? ?? 60;
     return MediaCheckObserveSettings(
       enabled: json['enabled'] as bool? ?? false,
-      intervalMinutes: intervalOptions.contains(interval) ? interval : 60,
+      intervalMinutes: normalizeInterval(json['interval-minutes']),
       lastRunAt: json['last-run-at'] as int? ?? 0,
     );
   }
