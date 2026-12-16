@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:path/path.dart' as p;
@@ -46,6 +47,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
     if (config['proxies'] case final List existing) ...existing,
   ];
   final providerNodeNames = <String, List<String>>{};
+  final cache = await ProviderCache.read(profilesDirectory, profileId);
 
   for (final entry in definitions.entries) {
     final providerName = entry.key?.toString() ?? '';
@@ -54,7 +56,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
     }
     final definition = Map<Object?, Object?>.from(entry.value as Map);
     final providerNodes = await _readProviderNodes(
-      profileId: profileId,
+      cache: cache,
       providerName: providerName,
       definition: definition,
       profilesDirectory: profilesDirectory,
@@ -88,7 +90,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
 }
 
 Future<List<Object?>> _readProviderNodes({
-  required int profileId,
+  required ProviderCache cache,
   required String providerName,
   required Map<Object?, Object?> definition,
   required String profilesDirectory,
@@ -102,18 +104,12 @@ Future<List<Object?>> _readProviderNodes({
   final candidates = <String>[];
   final url = definition['url'];
   if (url is String && url.isNotEmpty) {
-    candidates.add(
-      p.join(
-        profilesDirectory,
-        'providers',
-        '$profileId',
-        'proxies',
-        url.toMd5(),
-      ),
-    );
+    candidates.add(cache.file('proxies', url.toMd5()));
   }
   final configuredPath = definition['path'];
-  if (configuredPath is String && configuredPath.isNotEmpty) {
+  if (configuredPath is String &&
+      configuredPath.isNotEmpty &&
+      cache.allowConfiguredPath(definition['type'])) {
     candidates.add(
       p.isAbsolute(configuredPath)
           ? configuredPath

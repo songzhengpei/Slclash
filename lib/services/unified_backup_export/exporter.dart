@@ -65,9 +65,15 @@ class UnifiedV1Exporter {
               .cast<Map>()
               .map((item) => Map<String, Object?>.from(item))
               .toList();
+    final configMap = standalone
+        ? <Object?, Object?>{}
+        : _trustedConfig(trusted);
+    final providers = configMap['proxy-providers'] is Map
+        ? Map<Object?, Object?>.from(configMap['proxy-providers'] as Map)
+        : <Object?, Object?>{};
     final fixedToken = standalone
         ? standaloneUnifiedBackupToken
-        : _fixedToken(trustedItems);
+        : _fixedToken(trusted, trustedItems, providers);
     final trustedByAndroidId = <int, _TrustedIdentity>{};
     final trustedByClashVergeId = <int, _TrustedIdentity>{};
     final trustedByProfileHash = <String, List<_TrustedIdentity>>{};
@@ -102,12 +108,6 @@ class UnifiedV1Exporter {
       }
     }
 
-    final configMap = standalone
-        ? <Object?, Object?>{}
-        : _trustedConfig(trusted);
-    final providers = configMap['proxy-providers'] is Map
-        ? Map<Object?, Object?>.from(configMap['proxy-providers'] as Map)
-        : <Object?, Object?>{};
     final files = <String, List<int>>{};
     final airports = <Map<String, Object?>>[];
     final profileItems = <Map<String, Object?>>[];
@@ -318,15 +318,53 @@ class UnifiedV1Exporter {
     );
   }
 
-  String _fixedToken(List<Map<String, Object?>> items) {
-    final tokens = items.map((item) {
-      final uri = Uri.parse(item['url'] as String);
-      if (uri.pathSegments.length != 3 || uri.pathSegments.first != 'config') {
-        throw StateError('Trusted profile has an invalid fixed URL');
+  String _fixedToken(
+    WorkerV1Package trusted,
+    List<Map<String, Object?>> items,
+    Map<Object?, Object?> providers,
+  ) {
+    final manifest = trusted.manifest;
+    final base = manifest.raw['publicBaseUrl'] as String;
+    final worker = manifest.raw['generator'] == 'worker';
+    final slugs = {
+      for (final airport in manifest.airports)
+        airport['profileUid']: airport['slug'] as String,
+    };
+    if (slugs.values.toSet().length != items.length) {
+      throw StateError('Trusted provider identity is ambiguous');
+    }
+    final tokens = <String>{};
+    for (final item in items) {
+      final slug = slugs[item['uid']]!;
+      // Worker uses fixed config URLs. A SlClash re-export keeps private
+      // or local sources in profiles.yaml. Only use the hash-checked
+      // per-airport provider map for its fixed URLs.
+      final Object? url;
+      if (worker) {
+        url = item['url'];
+      } else {
+        final provider = providers[slug];
+        if (provider is! Map ||
+            provider['type'] != 'http' ||
+            provider['path'] != './providers/$slug.yaml') {
+          throw StateError('Trusted provider binding is invalid');
+        }
+        url = provider['url'];
       }
-      return uri.pathSegments.last;
-    }).toSet();
-    if (tokens.length != 1 || tokens.single.isEmpty) {
+      final route = worker ? 'config' : 'provider';
+      final prefix = '$base/$route/$slug/';
+      if (url is! String || !url.startsWith(prefix)) {
+        throw StateError('Trusted fixed URL is invalid');
+      }
+      final token = url.substring(prefix.length);
+      if (token == '.' ||
+          token == '..' ||
+          !RegExp(r'^[a-zA-Z0-9._~-]+$').hasMatch(token)) {
+        throw StateError('Trusted fixed token is invalid');
+      }
+      tokens.add(token);
+    }
+    if (tokens.length != 1) {
       throw StateError('Trusted profiles do not share one fixed token');
     }
     return tokens.single;
