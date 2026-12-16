@@ -1,5 +1,6 @@
 package com.follow.clash
 
+import android.os.SystemClock
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.ServiceDelegate
 import com.follow.clash.common.formatString
@@ -141,16 +142,23 @@ object Service {
     }
 
     private suspend fun awaitOperationResult(
+        onAcknowledged: (() -> Boolean)? = null,
         block: (IOperationResultInterface) -> Unit
     ): ServiceOperationResult = suspendCancellableCoroutine { continuation ->
         val callback = object : IOperationResultInterface.Stub() {
             override fun onResult(result: ServiceOperationResult?) {
                 if (continuation.isActive) {
                     continuation.resume(
-                        result ?: ServiceOperationResult.failure(
-                            ServiceErrorCode.INTERNAL_ERROR,
-                            "Empty service result",
-                        )
+                        when {
+                            result == null -> ServiceOperationResult.failure(
+                                ServiceErrorCode.INTERNAL_ERROR, "Empty service result",
+                            )
+                            result.success && onAcknowledged?.invoke() == false ->
+                                ServiceOperationResult.failure(
+                                    ServiceErrorCode.INTERNAL_ERROR, "Settings sync superseded",
+                                )
+                            else -> result
+                        }
                     )
                 }
             }
@@ -180,14 +188,14 @@ object Service {
             ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
         }
     }
-    suspend fun reconfigureSettings(options: VpnOptions, sessionId: Long): ServiceOperationResult {
-        return delegate.useService(timeoutMillis = 30_000L) {
-            awaitOperationResult { callback ->
-                it.reconfigureSettings(options, sessionId, callback)
+    suspend fun settings(request: String, onAcknowledged: (() -> Boolean)? = null): String? {
+        val timeout = if (request.isEmpty()) 3_000L else 180_000L
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        return delegate.useService(timeoutMillis = timeout) {
+            awaitOperationResult(onAcknowledged) { callback ->
+                it.settings(request, deadline, callback)
             }
-        }.getOrElse {
-            ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
-        }
+        }.getOrNull()?.takeIf { it.success }?.message
     }
     suspend fun clearTaskRemovalStop(): Boolean {
         return delegate.useService {

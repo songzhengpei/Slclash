@@ -7,6 +7,63 @@ import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+@immutable
+class SettingsFence {
+  const SettingsFence({
+    required this.sessionId,
+    required this.state,
+    required this.epoch,
+    required this.configRevision,
+  });
+
+  final int sessionId;
+  final String state;
+  final String epoch;
+  final String configRevision;
+
+  static SettingsFence? _decode(dynamic raw) {
+    if (raw case {
+      'sessionId': final int id,
+      'state': final String state,
+      'epoch': final String epoch,
+      'configRevision': final String revision,
+    }) {
+      if (state.isEmpty || epoch.isEmpty || revision.isEmpty) return null;
+      return SettingsFence(
+        sessionId: id,
+        state: state,
+        epoch: epoch,
+        configRevision: revision,
+      );
+    }
+    return null;
+  }
+
+  Map<String, Object> toJson() => {
+    'sessionId': sessionId,
+    'state': state,
+    'epoch': epoch,
+    'configRevision': configRevision,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is SettingsFence &&
+      sessionId == other.sessionId &&
+      state == other.state &&
+      epoch == other.epoch &&
+      configRevision == other.configRevision;
+
+  @override
+  int get hashCode => Object.hash(sessionId, state, epoch, configRevision);
+}
+
+class SettingsWriteResult {
+  const SettingsWriteResult({required this.message, this.fence});
+  final SettingsFence? fence;
+  final String message;
+}
+
 abstract mixin class ServiceListener {
   void onServiceEvent(CoreEvent event) {}
 
@@ -74,12 +131,51 @@ class Service {
     return await methodChannel.invokeMethod<bool>('stop') ?? false;
   }
 
-  Future<String> reconfigureSettings(VpnOptions options, int sessionId) async {
-    return await methodChannel.invokeMethod<String>('reconfigureSettings', {
-          'options': json.encode(options),
-          'sessionId': sessionId,
-        }) ??
-        'VPN settings application was not acknowledged';
+  /// Bypass the launch-time snapshot cache. An absent remote is unknown.
+  Future<SettingsFence?> freshSettingsFence() async {
+    try {
+      final payload = await methodChannel
+          .invokeMethod<String>('freshSettingsFence')
+          .timeout(const Duration(seconds: 4));
+      if (payload == null) return null;
+      final reply = jsonDecode(payload);
+      return SettingsFence._decode(reply['fence']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<SettingsWriteResult> conditionalSettingsWrite(
+    SettingsFence expected,
+    String operation,
+    String data, {
+    String? stagedName,
+    String? expectedSha256,
+    String? currentSha256,
+  }) async {
+    const unknown = SettingsWriteResult(
+      message: 'Settings change was not confirmed',
+    );
+    try {
+      final payload = await methodChannel
+          .invokeMethod<String>('conditionalSettingsWrite', jsonEncode({
+            'expected': expected,
+            'operation': operation,
+            'data': data,
+            'stagedName': ?stagedName,
+            'expectedSha256': ?expectedSha256,
+            'currentSha256': ?currentSha256,
+          }))
+          .timeout(const Duration(seconds: 185));
+      if (payload == null) return unknown;
+      final reply = jsonDecode(payload);
+      final fence = SettingsFence._decode(reply['fence']);
+      final message = reply['message'];
+      if (fence == null || message is! String) return unknown;
+      return SettingsWriteResult(message: message, fence: fence);
+    } catch (_) {
+      return unknown;
+    }
   }
 
   Future<String?> init() async {

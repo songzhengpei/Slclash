@@ -86,7 +86,15 @@ object State {
 
     var sessionSnapshot: SessionSnapshot = SessionSnapshot.stopped()
 
+    @get:Synchronized @set:Synchronized
     var sharedState: SharedState = SharedState()
+
+    @Synchronized
+    fun commitSharedState(previous: SharedState, next: SharedState): Boolean {
+        if (sharedState !== previous) return false
+        sharedState = next
+        return true
+    }
 
     val runStateFlow: MutableStateFlow<RunState> = MutableStateFlow(RunState.STOP)
 

@@ -17,6 +17,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -120,15 +121,26 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         "start" -> {
             handleStart(result)
         }
-        "reconfigureSettings" -> {
-            val options = Gson().fromJson(call.argument<String>("options"),
-                com.follow.clash.service.models.VpnOptions::class.java)
-            val sessionId = call.argument<Number>("sessionId")!!.toLong()
+        "freshSettingsFence" -> {
+            launch { result.success(Service.settings("")) }
+            Unit
+        }
+        "conditionalSettingsWrite" -> {
+            val previous = State.sharedState
             launch {
-                val outcome = Service.reconfigureSettings(options, sessionId)
-                State.handleSyncState()
-                result.success(if (outcome.success) "" else
-                    outcome.message ?: "VPN settings application failed")
+                val outcome = runCatching {
+                    val raw = requireNotNull(call.arguments<String>())
+                    val request = JsonParser.parseString(raw).asJsonObject
+                    if (request.get("operation").asString == "sync") {
+                        val next = Gson().fromJson(request.get("data").asString, SharedState::class.java)
+                        // Synchronous AIDL reply, while the remote still owns
+                        // runLock. Never overwrite an intervening app sync.
+                        Service.settings(raw) { State.commitSharedState(previous, next) }
+                    } else {
+                        Service.settings(raw)
+                    }
+                }.getOrNull()
+                result.success(outcome)
             }
             Unit
         }

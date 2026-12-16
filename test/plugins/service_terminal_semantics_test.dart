@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/core/command_outcome.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
@@ -46,6 +48,61 @@ void main() {
       CoreCommandOutcome.fromInvoke(result),
       CoreCommandOutcome.unconfirmed,
     );
+  });
+
+  const fence = SettingsFence(
+    sessionId: 7,
+    state: 'RUNNING',
+    epoch: 'session:1',
+    configRevision: 'config-a',
+  );
+
+  test('settings reads never use the cached startup snapshot', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'getSessionSnapshot') return fence.toJson();
+          if (call.method == 'freshSettingsFence') return null;
+          throw MissingPluginException();
+        });
+    expect(await service.getSessionSnapshot(), fence.toJson());
+    expect(await service.freshSettingsFence(), isNull);
+    final result = await service.conditionalSettingsWrite(fence, 'sync', '{}');
+    expect(result.message, isNotEmpty);
+    expect(result.fence, isNull);
+  });
+
+  test('settings forward the original fence and require a complete reply', () async {
+    MethodCall? captured;
+    var reply = jsonEncode({'fence': fence, 'message': ''});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          captured = call;
+          return reply;
+        });
+    expect(await service.freshSettingsFence(), fence);
+    expect(captured?.method, 'freshSettingsFence');
+    final write = await service.conditionalSettingsWrite(
+      fence,
+      'setupConfig',
+      '{}',
+      stagedName: 'candidate',
+      expectedSha256: 'new',
+      currentSha256: 'old',
+    );
+    expect(write.fence, fence);
+    expect(captured?.method, 'conditionalSettingsWrite');
+    expect(jsonDecode(captured!.arguments as String), {
+      'expected': fence.toJson(),
+      'operation': 'setupConfig',
+      'data': '{}',
+      'stagedName': 'candidate',
+      'expectedSha256': 'new',
+      'currentSha256': 'old',
+    });
+    reply = '{"message":""}';
+    final incomplete = await service.conditionalSettingsWrite(fence, 'sync', '{}');
+    expect(incomplete.message, isNotEmpty);
+    expect(incomplete.fence, isNull);
   });
 
   test('shutdown transport null fails closed', () async {

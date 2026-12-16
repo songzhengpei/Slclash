@@ -21,6 +21,8 @@ object State {
     )
 
     val runLock = Mutex()
+    internal val settingsGate = SettingsGate()
+    @Volatile internal var settingsInstance: String? = null
     internal val lifecycle = ServiceLifecycle(VpnRecoveryStore.access)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val presenceDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -30,6 +32,9 @@ object State {
     var snapshot: SessionSnapshot = SessionSnapshot.stopped()
         set(value) {
             val previous = field
+            if (previous.state != value.state || previous.sessionId != value.sessionId) {
+                settingsGate.sessionChanged()
+            }
             field = value
             Phase4Mark.emit(
                 "vpn_state_transition",

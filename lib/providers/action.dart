@@ -20,6 +20,7 @@ import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/services/overview_traffic_timing.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/services/settings/settings_commit.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
 import 'package:fl_clash/services/backup/backup_file_guard.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
@@ -1660,13 +1661,28 @@ class SetupAction extends _$SetupAction {
     required SettingsApplyKind kind,
     required bool Function() isLatest,
   }) async {
-    final generation = _runtimeConfigCommitOwner.beginRequest();
     final lifecycle = lifecycleGeneration;
     final profileId = candidate.currentProfileId;
-    bool active() => ref.read(currentProfileIdProvider) == profileId &&
+    final proxies = ref.read(proxiesActionProvider.notifier);
+    final identity = proxies.captureRuntimeProfileIdentity();
+    if (profileId == null || identity == null || identity.profileId != profileId) {
+      throw const SettingsApplyCancelled();
+    }
+    bool active() => proxies.isRuntimeIdentityCurrent(identity) &&
         isCurrentLifecycle(lifecycle) &&
         !ref.read(isSmartStoppedProvider);
-    if (profileId == null || !active() || !ref.read(isStartProvider)) {
+    if (!active() || !isLatest() || !ref.read(isStartProvider)) {
+      throw const SettingsApplyCancelled();
+    }
+    final generation = captureSettingsGeneration(
+      _runtimeConfigCommitOwner,
+      settingsRuntimeRecord.value,
+      profileId,
+      activated: proxies.isRuntimeIdentityActive(identity),
+    );
+    final channel = service;
+    final initial = await channel?.freshSettingsFence();
+    if (channel == null || initial == null || initial.state != 'RUNNING') {
       throw const SettingsApplyCancelled();
     }
     final savedRevision = settingsSavedEditRevision;
@@ -1682,107 +1698,60 @@ class SetupAction extends _$SetupAction {
       settingsSnapshot: candidate,
     );
     final validation = await coreController.validateConfigWithData(materialized.a);
-    if (validation.isNotEmpty) throw SettingsApplyFailure(validation);
-    final snapshot = await service?.getSessionSnapshot();
-    if (!active() || !isLatest() || !ref.read(isStartProvider) ||
-        (system.isAndroid && snapshot?['state'] != 'RUNNING')) {
+    if (!active() || !isLatest() || !ref.read(isStartProvider)) {
       throw const SettingsApplyCancelled();
     }
-    final sessionId = snapshot?['sessionId'] as int? ?? 0;
+    if (validation.isNotEmpty) throw SettingsApplyFailure(validation);
     final result = await _runtimeConfigCommitOwner.commit(
       generation: generation,
       transaction: (_) async {
+        final previous = settingsRuntimeRecord.value;
+        if (previous != null && previous.config.currentProfileId != profileId) {
+          throw const SettingsApplyCancelled();
+        }
+        final configFile = File(await appPath.configFilePath);
         if (!active() || !isLatest() || !ref.read(isStartProvider)) {
           throw const SettingsApplyCancelled();
         }
-        final previous = settingsRuntimeRecord.value;
-        if (previous == null || previous.config.currentProfileId != profileId) {
-          throw const SettingsApplyFailure('No acknowledged runtime configuration');
-        }
-        final configFile = File(await appPath.configFilePath);
-        var touched = false;
-        var nativeApplied = false;
         var providersReplaced = false;
         try {
-          if (!active()) throw const SettingsApplyCancelled();
-          touched = true;
-          await configFile.safeWriteAsString(materialized.a);
-          String message;
-          if (kind == SettingsApplyKind.hot) {
-            final patch = candidate.patchClashConfig;
-            message = await coreController.updateConfig(UpdateParams(
-              tun: patch.tun.getRealTun(candidate.networkProps.routeMode).copyWith(enable: false),
-              allowLan: patch.allowLan,
-              findProcessMode: patch.findProcessMode,
-              mode: patch.mode,
-              logLevel: patch.logLevel,
-              ipv6: patch.ipv6,
-              tcpConcurrent: patch.tcpConcurrent,
-              externalController: patch.externalController,
-              unifiedDelay: patch.unifiedDelay,
-              mixedPort: patch.mixedPort,
-            ));
-          } else {
-            providersReplaced = true;
-            message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
-          }
-          if (message.isNotEmpty) throw StateError(message);
-          if (!active()) throw const SettingsApplyCancelled();
-          if (system.isAndroid) {
-            final native = await service!.getSessionSnapshot();
-            if (native['state'] != 'RUNNING' || native['sessionId'] != sessionId) {
-              throw const SettingsApplyCancelled();
-            }
-            if (kind == SettingsApplyKind.vpn) {
-              final error = await service!.reconfigureSettings(settingsVpnOptions(candidate), sessionId);
-              if (error.isNotEmpty) throw StateError(error);
-              nativeApplied = true;
-            }
-            final confirmed = await service!.getSessionSnapshot();
-            if (!active() || confirmed['state'] != 'RUNNING' || confirmed['sessionId'] != sessionId) {
-              throw const SettingsApplyCancelled();
-            }
-            final sync = await service!.syncState(ref.read(sharedStateProvider).copyWith(
-              vpnOptions: settingsVpnOptions(candidate),
-            ));
-            if (sync != '') throw StateError(sync ?? 'Settings sync not acknowledged');
-          }
-          globalState.lastConfigMd5 = materialized.b;
-          settingsRuntimeRecord.value = SettingsRuntimeRecord(candidate, materialized.a, savedEditRevision: savedRevision);
+          await commitRunningSettings(
+            channel: channel,
+            initial: initial,
+            previous: previous,
+            kind: kind,
+            candidate: candidate,
+            materialized: materialized.a,
+            configFile: configFile,
+            setupData: jsonEncode(_setupParams),
+            syncData: (config) => jsonEncode(
+              ref.read(sharedStateProvider).copyWith(
+                vpnOptions: settingsVpnOptions(config),
+              ),
+            ),
+            active: () => active() && ref.read(isStartProvider),
+            invalidateDigest: () => globalState.lastConfigMd5 = null,
+            replacedProviders: () => providersReplaced = true,
+            acknowledge: (config, yaml, revision) {
+              globalState.lastConfigMd5 = yaml.toMd5();
+              settingsRuntimeRecord.value = SettingsRuntimeRecord(
+                config,
+                yaml,
+                configRevision: revision,
+                savedEditRevision: identical(config, candidate)
+                    ? savedRevision
+                    : previous?.savedEditRevision ?? 0,
+              );
+            },
+          );
           ref.read(checkIpNumProvider.notifier).add();
           NetworkDiagnosticsRevision.bump(reason: 'settings_applied');
-        } catch (error) {
-          Object? restoreError;
-          if (touched) {
-            try {
-              // Restoring the core does not start/resume the VPN. Even when a
-              // newer stop wins, avoid leaving a failed YAML on disk.
-              await configFile.safeWriteAsString(previous.yaml);
-              providersReplaced = true;
-              final message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
-              if (message.isNotEmpty) throw StateError(message);
-              globalState.lastConfigMd5 = previous.yaml.toMd5();
-              if (system.isAndroid) {
-                final native = await service!.getSessionSnapshot();
-                if (active() && native['state'] == 'RUNNING' && native['sessionId'] == sessionId) {
-                  if (nativeApplied) {
-                    final error = await service!.reconfigureSettings(settingsVpnOptions(previous.config), sessionId);
-                    if (error.isNotEmpty) throw StateError(error);
-                  }
-                  await service!.syncState(ref.read(sharedStateProvider).copyWith(
-                    vpnOptions: settingsVpnOptions(previous.config),
-                  ));
-                } else if (error is! SettingsApplyCancelled) {
-                  throw StateError('VPN did not recover its running session');
-                }
-              }
-            } catch (failure) {
-              restoreError = failure;
-            }
+          if (previous == null && active()) {
+            await proxies.activateRuntimeIdentity(identity);
           }
-          if (system.isAndroid) await reconcileNativeSession();
-          if (error is SettingsApplyCancelled && restoreError == null) rethrow;
-          throw SettingsApplyFailure(error, restoreError: restoreError);
+        } catch (_) {
+          await reconcileNativeSession();
+          rethrow;
         } finally {
           if (providersReplaced && active()) {
             final proxies = ref.read(proxiesActionProvider.notifier);
@@ -2057,7 +2026,7 @@ class SetupAction extends _$SetupAction {
       // Background/profile refreshes use the last successful settings while
       // the settings queue owns an uncommitted edit. Explicit starts use the
       // saved preferences. This also preserves the one-second quiet period.
-      final settingsSnapshot = preloadInvoke == null &&
+      var settingsSnapshot = preloadInvoke == null &&
               ref.read(isStartProvider) && acknowledgedSettings != null
           ? acknowledgedSettings.config.copyWith(
               currentProfileId: desiredSettings.currentProfileId,
@@ -2094,8 +2063,8 @@ class SetupAction extends _$SetupAction {
         settingsSnapshot: settingsSnapshot,
       );
       StartupTrace.mark('getProfile');
-      final yamlString = vm2.a;
-      final yamlMd5 = vm2.b;
+      var yamlString = vm2.a;
+      var yamlMd5 = vm2.b;
       final configFilePath = await appPath.configFilePath;
       var outcome = SetupConfigOutcome.failed;
       await globalState.loadingRun(
@@ -2120,23 +2089,99 @@ class SetupAction extends _$SetupAction {
               );
             }
 
-            if (yamlMd5 == globalState.lastConfigMd5 && force == false) {
+            // A settings write may have finished while a delayed profile
+            // reload was materializing outside the lease. Do not undo it.
+            final current = settingsRuntimeRecord.value;
+            if (preloadInvoke == null &&
+                ref.read(isStartProvider) &&
+                current != null &&
+                !identical(current, acknowledgedSettings)) {
+              settingsSnapshot = current.config.copyWith(
+                currentProfileId: desiredSettings.currentProfileId,
+              );
+              final updated = await getProfile(
+                setupState: setupState,
+                patchConfig: settingsSnapshot.patchClashConfig.copyWith.tun(
+                  enable: realTunEnable,
+                ),
+                settingsSnapshot: settingsSnapshot,
+              );
+              yamlString = updated.a;
+              yamlMd5 = updated.b;
+            }
+            final failure = profileSetupFailure(setupState.profileId, yamlString);
+            if (failure != null) {
+              outcome = failure;
+              return;
+            }
+            final channel = service;
+            final remote = await channel?.freshSettingsFence();
+            if (!force &&
+                preloadInvoke == null &&
+                canSkipProfileSetup(
+                  record: current,
+                  remote: remote,
+                  profileId: setupState.profileId,
+                  materialized: yamlString,
+                  acknowledgedDigest: globalState.lastConfigMd5,
+                  digest: yamlMd5,
+                )) {
               if (!await acknowledgeRuntimeActivation(
                 SetupConfigOutcome.unchanged,
               )) {
                 outcome = SetupConfigOutcome.superseded;
                 return;
               }
-              settingsRuntimeRecord.value = SettingsRuntimeRecord(settingsSnapshot, yamlString, savedEditRevision: savedRevision);
+              settingsRuntimeRecord.value = SettingsRuntimeRecord(
+                settingsSnapshot,
+                yamlString,
+                configRevision: remote?.configRevision,
+                savedEditRevision: savedRevision,
+              );
               outcome = SetupConfigOutcome.unchanged;
               return;
             }
-            await File(configFilePath).safeWriteAsString(yamlString);
-            final message = await coreController.setupConfig(
-              setupState: setupState,
-              params: _setupParams,
-              preloadInvoke: preloadInvoke,
-            );
+            globalState.lastConfigMd5 = null;
+            final String message;
+            String? confirmedRevision;
+            if (system.isAndroid) {
+              if (remote == null || channel == null) {
+                throw StateError('Runtime configuration ownership unavailable');
+              }
+              final result = await writeRuntimeYaml(
+                channel: channel,
+                expected: remote,
+                operation: 'profileSetup',
+                data: jsonEncode(_setupParams),
+                materialized: yamlString,
+                configFile: File(configFilePath),
+              );
+              message = result.message;
+              if (message.isEmpty) {
+                final applied = result.fence;
+                if (applied == null ||
+                    applied.configRevision.isEmpty ||
+                    applied.configRevision == remote.configRevision) {
+                  throw StateError('Profile application was not acknowledged');
+                }
+                await preloadInvoke?.call();
+                // Preloading may transition STOPPED to RUNNING. A revision
+                // issued by this exact setup must survive that transition.
+                final after = await channel.freshSettingsFence();
+                if (after?.configRevision != applied.configRevision) {
+                  outcome = SetupConfigOutcome.superseded;
+                  return;
+                }
+                confirmedRevision = applied.configRevision;
+              }
+            } else {
+              await File(configFilePath).safeWriteAsString(yamlString);
+              message = await coreController.setupConfig(
+                setupState: setupState,
+                params: _setupParams,
+                preloadInvoke: preloadInvoke,
+              );
+            }
             StartupTrace.mark('setupConfig');
 
             if (message.isNotEmpty) {
@@ -2154,14 +2199,19 @@ class SetupAction extends _$SetupAction {
               throw message;
             }
 
-            globalState.lastConfigMd5 = yamlMd5;
             if (!await acknowledgeRuntimeActivation(
               SetupConfigOutcome.applied,
             )) {
               outcome = SetupConfigOutcome.superseded;
               return;
             }
-            settingsRuntimeRecord.value = SettingsRuntimeRecord(settingsSnapshot, yamlString, savedEditRevision: savedRevision);
+            globalState.lastConfigMd5 = yamlMd5;
+            settingsRuntimeRecord.value = SettingsRuntimeRecord(
+              settingsSnapshot,
+              yamlString,
+              configRevision: confirmedRevision,
+              savedEditRevision: savedRevision,
+            );
             ref.read(checkIpNumProvider.notifier).add();
             NetworkDiagnosticsRevision.bump(reason: 'profile_apply');
             await onUpdated?.call(

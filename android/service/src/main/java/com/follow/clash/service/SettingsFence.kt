@@ -1,0 +1,133 @@
+package com.follow.clash.service
+
+import androidx.annotation.Keep
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.SessionState
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import java.io.StringReader
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+@Keep
+internal data class SettingsFence(
+    val sessionId: Long,
+    val state: String,
+    val epoch: String,
+    val configRevision: String,
+)
+
+@Keep
+internal data class SettingsRequest(
+    val expected: SettingsFence,
+    val operation: String,
+    val data: String,
+    val stagedName: String? = null,
+    val expectedSha256: String? = null,
+    val currentSha256: String? = null,
+)
+
+@Keep
+internal data class SettingsReceipt(val fence: SettingsFence?, val message: String)
+
+// All reads and mutations except sessionChanged() run under State.runLock.
+// Retain a pending Go operation across RemoteService recreation in the same
+// process. Only its own callback may release it, even after a caller timeout.
+internal class SettingsGate {
+    private val transitions = AtomicLong()
+    private var revision = UUID.randomUUID().toString()
+    private var pending: String? = null
+    val busy get() = pending != null
+
+    fun sessionChanged() { transitions.incrementAndGet() }
+
+    fun read(snapshot: SessionSnapshot, instance: String, intent: Long): SettingsFence? {
+        if (busy) return null
+        return SettingsFence(
+            snapshot.sessionId, snapshot.state,
+            "$instance:${transitions.get()}:$intent", revision,
+        )
+    }
+
+    fun permits(request: SettingsRequest, current: SettingsFence?, blocked: Boolean): Boolean {
+        if (busy || current == null || request.expected != current) return false
+        if (request.operation == "profileSetup" && current.state == SessionState.STOPPED) return true
+        if (blocked || current.sessionId <= 0L) return false
+        return current.state == SessionState.RUNNING ||
+            (request.operation == "profileSetup" && current.state == SessionState.PAUSED)
+    }
+
+    fun begin(): String {
+        check(!busy)
+        revision = UUID.randomUUID().toString()
+        pending = revision
+        return revision
+    }
+
+    fun finish(ticket: String): Boolean {
+        if (pending != ticket) return false
+        pending = null
+        return true
+    }
+}
+
+private val candidateName = Regex("""\.settings-[0-9a-f]{32}\.yaml""")
+private val digestText = Regex("""[0-9a-f]{64}""")
+
+// Hash outside the lifecycle mutex. A private, one-use name is never recycled
+// by Dart. Rename in the same directory only after rechecking the live fence.
+internal fun verifiedSettingsCandidate(root: File, request: SettingsRequest): File {
+    val name = requireNotNull(request.stagedName)
+    val digest = requireNotNull(request.expectedSha256)
+    require(candidateName.matches(name) && digestText.matches(digest))
+    val file = File(root.canonicalFile, name)
+    verifySettingsDigest(file, digest)
+    return file
+}
+
+internal fun verifySettingsDigest(file: File, digest: String) {
+    require(file.canonicalFile == file && file.isFile && file.length() > 0)
+    val sha = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            sha.update(buffer, 0, read)
+        }
+    }
+    require(sha.digest().joinToString("") { "%02x".format(it) } == digest)
+}
+
+internal fun isCoreConfigMutation(payload: String): Boolean = runCatching {
+    JsonReader(StringReader(payload)).use { reader ->
+        reader.beginObject()
+        while (reader.hasNext()) {
+            if (reader.nextName() == "method") {
+                return@use when (reader.nextString()) {
+                    "setupConfig", "updateConfig", "shutdown", "initClash" -> true
+                    else -> false
+                }
+            }
+            reader.skipValue()
+        }
+        false
+    }
+}.getOrDefault(true)
+
+internal fun settingsCoreCommand(method: String, data: String, id: String) =
+    JsonObject().apply {
+        addProperty("id", id)
+        addProperty("method", method)
+        addProperty("data", data)
+    }.toString()
+
+internal fun settingsCoreMessage(raw: String?, id: String, method: String): String? = runCatching {
+    val reply = JsonParser.parseString(raw).asJsonObject
+    require(reply.get("id").asString == id && reply.get("method").asString == method)
+    require(reply.get("code").asInt == 0 && reply.get("data").asJsonPrimitive.isString)
+    reply.get("data").asString
+}.getOrNull()

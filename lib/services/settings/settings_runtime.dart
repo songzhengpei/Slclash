@@ -3,8 +3,14 @@ import 'package:fl_clash/models/models.dart';
 
 /// Last acknowledged materialization, not merely the current preferences.
 class SettingsRuntimeRecord {
-  const SettingsRuntimeRecord(this.config, this.yaml, {this.savedEditRevision = 0});
+  const SettingsRuntimeRecord(
+    this.config,
+    this.yaml, {
+    this.savedEditRevision = 0,
+    this.configRevision,
+  });
   final int savedEditRevision;
+  final String? configRevision;
   final Config config;
   final String yaml;
 }

@@ -4,6 +4,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.SystemClock
+import android.system.Os
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import java.io.File
 import com.follow.clash.common.BroadcastAction
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
@@ -143,6 +148,7 @@ class RemoteService : Service(), CoroutineScope {
 
     override fun onCreate() {
         super.onCreate()
+        State.settingsInstance = settingsInstance
         State.onVpnRevoked = finishVpnRevocation
         recoveryStore.readValid()?.let { checkpoint ->
             if (TaskRemovalExitGuard.applyIfNeeded(this, checkpoint)) {
@@ -438,7 +444,7 @@ class RemoteService : Service(), CoroutineScope {
         authorize: Boolean = false,
     ): Boolean {
         val owner = VpnRecoveryStore.access.current
-        if (!lifecycle.allows(owner)) return false
+        if (!lifecycle.allows(owner) || (!pause && settingsGate.busy)) return false
         Phase4Mark.emit(
             "smart_pause_transition_requested",
             mapOf("session_state" to current.state, "action" to if (pause) "pause" else "resume", "source" to source),
@@ -775,10 +781,18 @@ class RemoteService : Service(), CoroutineScope {
 
     private suspend fun quickSetupAwait(payload: QuickSetupPayload): ServiceOperationResult =
         withContext(NonCancellable) {
-            suspendCoroutine { continuation ->
-                Core.quickSetup(payload.initParamsJson, payload.setupParamsJson) { message ->
-                    continuation.resume(quickSetupOperationResult(message))
+            if (settingsGate.busy) return@withContext ServiceOperationResult.failure(
+                ServiceErrorCode.INTERNAL_ERROR, "Configuration update pending",
+            )
+            val ticket = settingsGate.begin()
+            try {
+                suspendCoroutine { continuation ->
+                    Core.quickSetup(payload.initParamsJson, payload.setupParamsJson) { message ->
+                        continuation.resume(quickSetupOperationResult(message))
+                    }
                 }
+            } finally {
+                settingsGate.finish(ticket)
             }
         }
 
@@ -1101,7 +1115,7 @@ class RemoteService : Service(), CoroutineScope {
         launch {
             start.previousStop?.await()
             runLock.withLock {
-                if (!lifecycle.accept(start)) {
+                if (settingsGate.busy || !lifecycle.accept(start)) {
                     replyOperation(result, ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded start"))
                     return@withLock
                 }
@@ -1259,107 +1273,233 @@ class RemoteService : Service(), CoroutineScope {
         )
     }
 
-    private val binder = object : IRemoteInterface.Stub() {
-        override fun reconfigureSettings(
-            options: VpnOptions, expectedSessionId: Long, result: IOperationResultInterface,
-        ) {
-            // Do not create a new user start intent. A stop/pause that arrives
-            // during this transaction must win, including from notification/tile.
-            val intent = lifecycle.version
-            val owner = VpnRecoveryStore.access.current
-            launch {
-                runLock.withLock {
-                    val original = State.snapshot
-                    val previous = State.options
-                    var touched = false
-                    fun currentIntent() = lifecycle.ownsSettings(intent, owner, touched) &&
-                        !TaskRemovalStopStore.isRequested(this@RemoteService)
-                    if (!currentIntent() || original.state != SessionState.RUNNING ||
-                        original.sessionId != expectedSessionId || previous == null) {
-                        replyOperation(result, ServiceOperationResult.failure(
-                            ServiceErrorCode.INTERNAL_ERROR, "Settings superseded by session change"))
-                        return@withLock
-                    }
-                    suspend fun replace(next: VpnOptions) {
-                        check(currentIntent()) { "Settings superseded by stop/pause" }
-                        // Validate all routes before touching the current TUN.
-                        next.getIpv4RouteAddress()
-                        next.getIpv6RouteAddress()
-                        check(currentIntent()) { "Settings superseded before handover" }
-                        touched = true
-                        val stopped = delegate?.useService(timeoutMillis = 10_000L) {
-                            it.stop()
-                        }?.getOrThrow()
-                        check(stopped == null || stopped.success) { "VPN stop failed" }
-                        check(clearDelegate(owner)) { "Settings superseded during shutdown" }
-                        check(currentIntent()) { "Settings superseded by stop/pause" }
-                        State.options = next
-                        applySession(original.copy(state = SessionState.STARTING))
-                        ensurePhysicalDelegateLocked(next)
-                        check(currentIntent()) { "Settings superseded by stop/pause" }
-                        val started = delegate?.useService {
-                            check(currentIntent()) { "Settings superseded by stop/pause" }
-                            it.start()
-                        }?.getOrThrow()
-                        check(started?.success == true) { started?.message ?: "VPN start failed" }
-                        check(currentIntent()) { "Settings superseded by stop/pause" }
-                        check(!next.enable || persistCheckpoint(original, SessionState.RUNNING, next, authorize = true)) {
-                            "VPN recovery checkpoint commit failed"
-                        }
-                        if (!next.enable) check(clearRecoveryCheckpoint("settings_vpn_disabled")) {
-                            "VPN recovery checkpoint clear failed"
-                        }
-                        check(currentIntent()) { "Settings superseded by stop/pause" }
-                        applySession(original)
-                    }
-                    try {
-                        replace(options)
-                        replyOperation(result, ServiceOperationResult.success(original.startedAt))
-                    } catch (error: Exception) {
-                        // Finish or restore under runLock before handing over to
-                        // queued non-terminal commands. Stop/revoke take ownership.
-                        if (touched && currentIntent()) {
-                            try {
-                                replace(previous)
-                            } catch (restoreError: Exception) {
-                                if (currentIntent()) {
-                                    rollbackStart(ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
-                                }
+    private val settingsInstance = UUID.randomUUID().toString()
+    private val settingsGate get() = State.settingsGate
+
+    private fun currentSettings(): SettingsFence? {
+        if (State.settingsInstance != settingsInstance) return null
+        return settingsGate.read(State.snapshot, settingsInstance, lifecycle.version)
+    }
+
+    private fun replySettings(result: IOperationResultInterface, fence: SettingsFence?, message: String = "") {
+        if (fence == null) {
+            replyOperation(result, ServiceOperationResult.failure(
+                ServiceErrorCode.INTERNAL_ERROR, "Settings change was not confirmed",
+            ))
+        } else {
+            replyOperation(result, ServiceOperationResult(
+                success = true, message = Gson().toJson(SettingsReceipt(fence, message)),
+            ))
+        }
+    }
+
+    private fun checkSettings(request: SettingsRequest, deadline: Long) {
+        check(SystemClock.elapsedRealtime() < deadline)
+        val blocked = VpnRecoveryStore.access.current.blocked ||
+            TaskRemovalStopStore.isRequested(this)
+        check(settingsGate.permits(request, currentSettings(), blocked))
+    }
+
+    private suspend fun submitSettings(
+        request: SettingsRequest, deadline: Long, result: IOperationResultInterface,
+    ) {
+        val method = if (request.operation == "profileSetup") "setupConfig" else request.operation
+        if (method == "setupConfig" || method == "updateConfig") {
+            // Avoid holding the service lock while reading files or downloading
+            // providers. Only an immediate, confirmed owner can publish a file.
+            val target = File(filesDir.canonicalFile, "config.yaml")
+            val staged = verifiedSettingsCandidate(filesDir, request)
+            val stagedInode = Os.lstat(staged.path).st_ino
+            val original = request.currentSha256?.let {
+                val inode = Os.lstat(target.path).st_ino
+                verifySettingsDigest(target, it)
+                inode
+            }
+            runLock.withLock {
+                checkSettings(request, deadline)
+                check(stagedInode == Os.lstat(staged.path).st_ino)
+                check(original == null || original == Os.lstat(target.path).st_ino)
+                Os.rename(staged.path, target.path)
+                val ticket = settingsGate.begin()
+                val expected = request.expected.copy(configRevision = ticket)
+                try {
+                    Core.invokeAction(settingsCoreCommand(method, request.data, ticket)) { raw ->
+                        GlobalState.launch {
+                            runLock.withLock {
+                                if (!settingsGate.finish(ticket)) return@launch
+                                val message = settingsCoreMessage(raw, ticket, method)
+                                val stillOwned = message != null && currentSettings() == expected &&
+                                    SystemClock.elapsedRealtime() < deadline
+                                replySettings(result, expected.takeIf { stillOwned }, message.orEmpty())
                             }
                         }
-                        if (touched && delegate == null && !currentIntent()) {
-                            // Stop arrived between detach and bind. The old service
-                            // has stopped and no replacement has been dispatched.
-                            applySession(SessionSnapshot.stopped())
-                        }
-                        replyOperation(result, ServiceOperationResult.failure(
-                            ServiceErrorCode.INTERNAL_ERROR, error.message))
                     }
+                } catch (failure: Exception) {
+                    settingsGate.finish(ticket)
+                    throw failure
+                }
+            }
+            return
+        }
+        runLock.withLock {
+            val intent = lifecycle.version
+            checkSettings(request, deadline)
+            val message = when (method) {
+                "reconfigure" -> reconfigureSettings(
+                    Gson().fromJson(request.data, VpnOptions::class.java), intent,
+                )
+                "sync" -> {
+                    val state = JsonParser.parseString(request.data).asJsonObject
+                    val params = NotificationParams(
+                        title = state.get("currentProfileName").asString,
+                        stopText = state.get("stopText").asString,
+                        onlyStatisticsProxy = state.get("onlyStatisticsProxy").asBoolean,
+                    )
+                    checkSettings(request, deadline)
+                    State.notificationParamsFlow.value = params
+                    ""
+                }
+                else -> error("Unknown settings operation")
+            }
+            val current = currentSettings()
+            val owned = current?.state == SessionState.RUNNING &&
+                current.sessionId == request.expected.sessionId && intent == lifecycle.version &&
+                !VpnRecoveryStore.access.current.blocked && SystemClock.elapsedRealtime() < deadline
+            replySettings(result, current.takeIf { owned }, message)
+        }
+    }
+
+    private suspend fun reconfigureSettings(options: VpnOptions, intent: Long): String {
+        val owner = VpnRecoveryStore.access.current
+        val original = State.snapshot
+        val previous = State.options ?: return "VPN options unavailable"
+        var touched = false
+        fun currentIntent() = lifecycle.ownsSettings(intent, owner, touched) &&
+            !TaskRemovalStopStore.isRequested(this@RemoteService)
+        suspend fun replace(next: VpnOptions) {
+            check(currentIntent()) { "Settings superseded by stop/pause" }
+            // Validate all routes before touching the current TUN.
+            next.getIpv4RouteAddress()
+            next.getIpv6RouteAddress()
+            check(currentIntent()) { "Settings superseded before handover" }
+            touched = true
+            val stopped = delegate?.useService(timeoutMillis = 10_000L) {
+                it.stop()
+            }?.getOrThrow()
+            check(stopped == null || stopped.success) { "VPN stop failed" }
+            check(clearDelegate(owner)) { "Settings superseded during shutdown" }
+            check(currentIntent()) { "Settings superseded by stop/pause" }
+            State.options = next
+            applySession(original.copy(state = SessionState.STARTING))
+            ensurePhysicalDelegateLocked(next)
+            check(currentIntent()) { "Settings superseded by stop/pause" }
+            val started = delegate?.useService {
+                check(currentIntent()) { "Settings superseded by stop/pause" }
+                it.start()
+            }?.getOrThrow()
+            check(started?.success == true) { started?.message ?: "VPN start failed" }
+            check(currentIntent()) { "Settings superseded by stop/pause" }
+            check(!next.enable || persistCheckpoint(original, SessionState.RUNNING, next, authorize = true)) {
+                "VPN recovery checkpoint commit failed"
+            }
+            if (!next.enable) check(clearRecoveryCheckpoint("settings_vpn_disabled")) {
+                "VPN recovery checkpoint clear failed"
+            }
+            check(currentIntent()) { "Settings superseded by stop/pause" }
+            applySession(original)
+        }
+        try {
+            replace(options)
+            return ""
+        } catch (error: Exception) {
+            // Finish or restore under runLock before handing over to
+            // queued non-terminal commands. Stop/revoke take ownership.
+            if (touched && currentIntent()) {
+                try {
+                    replace(previous)
+                } catch (restoreError: Exception) {
+                    if (currentIntent()) {
+                        rollbackStart(ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
+                    }
+                }
+            }
+            if (touched && delegate == null && !currentIntent()) {
+                // Stop arrived between detach and bind. The old service
+                // has stopped and no replacement has been dispatched.
+                applySession(SessionSnapshot.stopped())
+            }
+            return error.message?.takeIf { it.isNotBlank() } ?: "VPN settings handover failed"
+        }
+    }
+
+    private val binder = object : IRemoteInterface.Stub() {
+        override fun settings(request: String, deadline: Long, result: IOperationResultInterface) {
+            launch {
+                try {
+                    if (request.isEmpty()) {
+                        runLock.withLock {
+                            replySettings(result, currentSettings().takeIf {
+                                SystemClock.elapsedRealtime() < deadline
+                            })
+                        }
+                    } else {
+                        submitSettings(Gson().fromJson(request, SettingsRequest::class.java), deadline, result)
+                    }
+                } catch (_: Exception) {
+                    replySettings(result, null)
                 }
             }
         }
 
         override fun invokeAction(data: String, callback: ICallbackInterface) {
-            Core.invokeAction(data) {
-                launch {
-                    runCatching {
-                        val chunks = it?.chunkedForAidl().orEmpty()
-                        if (chunks.isEmpty()) {
-                            callback.onResult(null, true, null)
-                            return@runCatching
-                        }
-                        for ((index, chunk) in chunks.withIndex()) {
-                            suspendCancellableCoroutine { cont ->
-                                callback.onResult(
-                                    chunk,
-                                    index == chunks.lastIndex,
-                                    object : IAckInterface.Stub() {
-                                        override fun onAck() {
-                                            cont.resume(Unit)
-                                        }
-                                    },
-                                )
+            val mutation = isCoreConfigMutation(data)
+            if (!mutation) {
+                Core.invokeAction(data) { forwardCoreResult(it, callback) }
+                return
+            }
+            // Existing entry points must participate even without a settings
+            // fence, including initial core setup and older debounced updates.
+            launch {
+                runLock.withLock {
+                    if (settingsGate.busy || State.settingsInstance != settingsInstance) {
+                        forwardCoreResult(null, callback)
+                        return@withLock
+                    }
+                    val ticket = settingsGate.begin()
+                    try {
+                        Core.invokeAction(data) { raw ->
+                            GlobalState.launch {
+                                runLock.withLock { settingsGate.finish(ticket) }
+                                forwardCoreResult(raw, callback)
                             }
+                        }
+                    } catch (_: Exception) {
+                        settingsGate.finish(ticket)
+                        forwardCoreResult(null, callback)
+                    }
+                }
+            }
+        }
+
+        private fun forwardCoreResult(payload: String?, callback: ICallbackInterface) {
+            launch {
+                runCatching {
+                    val chunks = payload?.chunkedForAidl().orEmpty()
+                    if (chunks.isEmpty()) {
+                        callback.onResult(null, true, null)
+                        return@runCatching
+                    }
+                    for ((index, chunk) in chunks.withIndex()) {
+                        suspendCancellableCoroutine { cont ->
+                            callback.onResult(
+                                chunk,
+                                index == chunks.lastIndex,
+                                object : IAckInterface.Stub() {
+                                    override fun onAck() {
+                                        cont.resume(Unit)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -1684,6 +1824,7 @@ class RemoteService : Service(), CoroutineScope {
     }
 
     override fun onDestroy() {
+        if (State.settingsInstance == settingsInstance) State.settingsInstance = null
         if (State.onVpnRevoked === finishVpnRevocation) State.onVpnRevoked = null
         foregroundAppObserver.close()
         PhysicalNetworkControlPlane.detach()
