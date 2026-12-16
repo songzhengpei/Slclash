@@ -287,6 +287,9 @@ class CoreController {
     int? profileId,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
     bool Function()? isCurrent,
   }) async {
     final profilePath = profileId == null
@@ -297,6 +300,10 @@ class CoreController {
     return _interface.mediaCheck(
       proxyName,
       profilePath: profilePath,
+      batchOp: batchOp,
+      isCurrent: isCurrent,
+      batchId: batchId,
+      digest: digest,
       healthOnly: healthOnly,
       mode: mode,
     );

@@ -21,6 +21,10 @@ class _Core extends Fake implements CoreHandlerInterface {
     Duration? timeout,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   }) async {
     calls++;
     return 'reply';

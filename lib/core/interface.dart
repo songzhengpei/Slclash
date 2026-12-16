@@ -29,6 +29,10 @@ mixin CoreInterface {
     Duration? timeout,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   });
 
   Future<String> updateConfig(UpdateParams updateParams);
@@ -108,6 +112,7 @@ abstract class CoreHandlerInterface with CoreInterface {
 
   bool _shouldLogInvoke(ActionMethod method) {
     return switch (method) {
+      ActionMethod.mediaCheck ||
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
       ActionMethod.getTrafficSnapshot ||
@@ -121,6 +126,7 @@ abstract class CoreHandlerInterface with CoreInterface {
     required ActionMethod method,
     dynamic data,
     Duration? timeout,
+    bool Function()? isCurrent,
   }) async {
     final preWait = Stopwatch()..start();
     try {
@@ -137,6 +143,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       );
       return null;
     }
+    if (isCurrent != null && !isCurrent()) return null;
     final shouldLog = _shouldLogInvoke(method);
     return await utils.handleWatch(
       onStart: () {
@@ -464,11 +471,18 @@ abstract class CoreHandlerInterface with CoreInterface {
     Duration? timeout,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   }) async {
     final requestTimeout = timeout ?? Duration(seconds: healthOnly ? 12 : 15);
     final mediaCheckParams = {
       'proxy-name': proxyName,
       'profile-path': ?profilePath,
+      'batchOp': ?batchOp,
+      'batchId': ?batchId,
+      'digest': ?digest,
       'timeout': requestTimeout.inMilliseconds,
       'health-only': healthOnly,
       'mode': mode,
@@ -476,6 +490,7 @@ abstract class CoreHandlerInterface with CoreInterface {
     return await _invoke<String>(
           method: ActionMethod.mediaCheck,
           data: json.encode(mediaCheckParams),
+          isCurrent: isCurrent,
           timeout: requestTimeout,
         ) ??
         '';
