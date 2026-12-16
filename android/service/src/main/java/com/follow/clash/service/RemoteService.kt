@@ -165,6 +165,8 @@ class RemoteService : Service(), CoroutineScope {
     @Volatile private var recoveryGeneration = 0L
     private val queuedRecovery = QueuedRecovery()
 
+    private fun restoring() = restorePending(filesDir)
+
     private fun exposedSnapshot(): SessionSnapshot = synchronized(lifecycle) {
         queuedRecovery.expose(State.snapshot)
     }
@@ -184,6 +186,19 @@ class RemoteService : Service(), CoroutineScope {
         State.onDelegateDisconnected = disconnected
         launch {
             runLock.withLock {
+                if (settingsGate.claimColdCleanup() && android.os.Build.VERSION.SDK_INT >= 26 &&
+                    State.snapshot.state == SessionState.STOPPED && !restoring()
+                ) {
+                    val checkpoint = recoveryStore.peekValid()
+                    if (checkpoint == null || checkpoint.setup.runtimeVersion != null) {
+                        runCatching {
+                            retireProviderCaches(
+                                filesDir.canonicalFile, File(noBackupFilesDir, "runtime-versions").canonicalFile,
+                                checkpoint?.setup?.runtimeVersion,
+                            )
+                        }
+                    }
+                }
                 val binding = delegate?.serviceState?.value
                 if (binding != null && binding.first == null) {
                     // A disconnect can arrive between service incarnations.
@@ -229,7 +244,7 @@ class RemoteService : Service(), CoroutineScope {
             requestSmartPauseEvaluation(PhysicalNetworkUpdateReason.SERVICE_CREATED.name)
         }
         requestSmartPauseEvaluation(PhysicalNetworkUpdateReason.SERVICE_CREATED.name)
-        if (interrupted != null) {
+        if (interrupted != null && !restoring()) {
             synchronized(lifecycle) {
                 val recovery = RecoveryOwner(interrupted.checkpoint)
                 recoveryJob = launch { recoverFromCheckpoint(recovery, interrupted) }
@@ -264,7 +279,8 @@ class RemoteService : Service(), CoroutineScope {
     private suspend fun reconcileSmartPauseState(reason: String) {
         runLock.withLock {
             val waiter = recoveryWaiter
-            if (waiter != null) waiter.wake() else reconcileSmartPauseStateLocked(reason)
+            if (waiter != null) waiter.wake()
+            else if (!restoring()) reconcileSmartPauseStateLocked(reason)
         }
     }
 
@@ -517,13 +533,19 @@ class RemoteService : Service(), CoroutineScope {
         )
     }
 
+    private fun mayActivateRuntime(): Boolean {
+        if (restoring()) return false
+        val active = activeSetupPayload ?: recoveryStore.peekValid()?.setup
+        return versions.mayActivate(pendingRuntime?.image, active, false)
+    }
+
     private suspend fun transitionSmartPauseLocked(
         current: SessionSnapshot, pause: Boolean, source: String,
         authorize: Boolean = false,
         witnessed: ManualResumeStamp? = null,
     ): Boolean {
         val owner = VpnRecoveryStore.access.current
-        if (!lifecycle.allows(owner) || (!pause && settingsGate.busy)) return false
+        if (!lifecycle.allows(owner) || (!pause && (settingsGate.busy || !mayActivateRuntime()))) return false
         Phase4Mark.emit(
             "smart_pause_transition_requested",
             mapOf("session_state" to current.state, "action" to if (pause) "pause" else "resume", "source" to source),
@@ -595,7 +617,7 @@ class RemoteService : Service(), CoroutineScope {
                 val rolledBack = active.useService { service ->
                     if (!lifecycle.allows(owner)) return@useService false
                     if (pause) {
-                        service.smartResume() && service.isOperational()
+                        mayActivateRuntime() && service.smartResume() && service.isOperational()
                     } else {
                         service.smartStop() && !service.isOperational()
                     }
@@ -993,6 +1015,8 @@ class RemoteService : Service(), CoroutineScope {
             runLock, RETRY_DELAYS, SystemClock::elapsedRealtime, interrupted = interrupted != null,
         )
         val priorFailures = runLock.withLock {
+            // No attempt, cleanup, or failure-budget debit for a pending import.
+            if (restoring()) return
             val latest = recovery.latest()
             if (interrupted == null) {
                 if (State.snapshot.state != SessionState.STOPPED || latest == null) return
@@ -1297,6 +1321,12 @@ class RemoteService : Service(), CoroutineScope {
         runTime: Long,
         result: IOperationResultInterface,
     ) {
+        if (restoring()) {
+            replyOperation(result, ServiceOperationResult.failure(
+                ServiceErrorCode.INTERNAL_ERROR, "Backup restore pending",
+            ))
+            return
+        }
         val start = lifecycle.start()
         if (TaskRemovalStopStore.isRequested(this)) {
             replyOperation(
@@ -1316,7 +1346,9 @@ class RemoteService : Service(), CoroutineScope {
         launch {
             start.previousStop?.await()
             runLock.withLock {
-                if (State.snapshot.state == SessionState.STOPPING || settingsGate.busy || !lifecycle.accept(start)) {
+                if (restoring() || State.snapshot.state == SessionState.STOPPING ||
+                    settingsGate.busy || !lifecycle.accept(start)
+                ) {
                     replyOperation(result, ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded start"))
                     return@withLock
                 }
@@ -1331,6 +1363,12 @@ class RemoteService : Service(), CoroutineScope {
                         ))
                         return@withLock
                     }
+                }
+                if (!mayActivateRuntime()) {
+                    replyOperation(result, ServiceOperationResult.failure(
+                        ServiceErrorCode.INTERNAL_ERROR, "Configuration was replaced",
+                    ))
+                    return@withLock
                 }
                 if (current.state == SessionState.RUNNING) {
                     val operational = delegate?.useService { service ->
@@ -1522,6 +1560,13 @@ class RemoteService : Service(), CoroutineScope {
         }
     }
 
+    // Validate the journal at dispatch, not in the callback of a Go operation
+    // already covered by settingsGate.busy. A busy gate cannot hand off to Dart.
+    private fun admitSettings(request: SettingsRequest, deadline: Long) {
+        check(!restoring())
+        checkSettings(request, deadline)
+    }
+
     private fun checkSettings(request: SettingsRequest, deadline: Long) {
         check(SystemClock.elapsedRealtime() < deadline)
         val blocked = VpnRecoveryStore.access.current.blocked ||
@@ -1678,7 +1723,7 @@ class RemoteService : Service(), CoroutineScope {
         val profile = request.operation == "profileSetup" || fallback
         val input = if (fallback) {
             runLock.withLock {
-                checkSettings(request, deadline)
+                admitSettings(request, deadline)
                 val rejected = requireNotNull(rejectedRuntime)
                 check(rejected.first == request.expected && rejected.second.profileId == id &&
                     rejected.second.owner == owner)
@@ -1692,7 +1737,7 @@ class RemoteService : Service(), CoroutineScope {
         var dispatched = false
         try {
             runLock.withLock {
-                checkSettings(request, deadline)
+                admitSettings(request, deadline)
                 val pending = pendingRuntime
                 val base = versions.baseline()
                 request.currentSha256?.let { digest ->
@@ -1791,7 +1836,7 @@ class RemoteService : Service(), CoroutineScope {
         request: SettingsRequest, deadline: Long, result: IOperationResultInterface,
     ) {
         val receipt = runLock.withLock {
-            checkSettings(request, deadline)
+            admitSettings(request, deadline)
             val fence = request.expected
             val id = requireNotNull(request.profileId)
             val owner = requireNotNull(request.profileOwner)
@@ -1864,6 +1909,29 @@ class RemoteService : Service(), CoroutineScope {
         request: SettingsRequest, deadline: Long, result: IOperationResultInterface,
     ) {
         val method = request.operation
+        if (method == "prepareRestore") {
+            runLock.withLock {
+                check(SystemClock.elapsedRealtime() < deadline && restoring())
+                val transition = recoveryJob?.isActive == true || State.recoveryClaim != null ||
+                    State.cleanup.receiptLocked() != null || pendingRuntime?.needsSync == true
+                check(settingsGate.prepareRestore(
+                    request, currentSettings(), File(filesDir.canonicalFile, ".restore-pending"), transition,
+                ))
+                lifecycle.invalidate()
+                val retained = pendingRuntime
+                pendingRuntime = null
+                discardRuntime()
+                val refreshed = checkNotNull(currentSettings())
+                // An unactivated candidate remains subject to source ownership.
+                // If Dart rolls back, the existing paused session can resume it.
+                pendingRuntime = retained?.copy(receipt = refreshed)
+                val after = refreshed.exposedForRestore(true)
+                val receipt = SettingsReceipt(after, "", "restorePrepared", operationId = request.data)
+                replyOperation(result, ServiceOperationResult(success = true, message = Gson().toJson(receipt)))
+            }
+            return
+        }
+        check(!restoring())
         if (method.isSelectionCommand()) {
             submitSelection(request, deadline, result)
             return
@@ -1874,7 +1942,7 @@ class RemoteService : Service(), CoroutineScope {
         }
         runLock.withLock {
             val intent = lifecycle.version
-            checkSettings(request, deadline)
+            admitSettings(request, deadline)
             val pending = requireNotNull(pendingRuntime)
             check(pending.needsSync && pending.receipt == request.expected)
             versions.requireSelected(pending.image)
@@ -1974,7 +2042,7 @@ class RemoteService : Service(), CoroutineScope {
                 try {
                     if (request.isEmpty()) {
                         runLock.withLock {
-                            replySettings(result, currentSettings().takeIf {
+                            replySettings(result, currentSettings()?.exposedForRestore(restoring()).takeIf {
                                 SystemClock.elapsedRealtime() < deadline
                             })
                         }
@@ -1988,17 +2056,23 @@ class RemoteService : Service(), CoroutineScope {
         }
 
         override fun invokeAction(data: String, callback: ICallbackInterface) {
+            if (restoring()) {
+                forwardCoreResult(null, callback)
+                return
+            }
             val mutation = isCoreConfigMutation(data)
             if (!mutation) {
                 Core.invokeAction(data) { forwardCoreResult(it, callback) }
                 return
             }
+            val generation = lifecycle.version
             // Existing entry points must participate even without a settings
             // fence, including initial core setup and older debounced updates.
             launch {
                 runLock.withLock {
                     val method = runCatching { JsonParser.parseString(data).asJsonObject.get("method").asString }.getOrNull()
-                    if (method in setOf("applyCandidate", "selectionCommit") ||
+                    if (restoring() || generation != lifecycle.version ||
+                        method in setOf("applyCandidate", "selectionCommit") ||
                         (versions.managed && method in setOf("setupConfig", "updateConfig", "changeProxy", "unfixProxy")) ||
                         settingsGate.busy || State.settingsInstance != settingsInstance) {
                         forwardCoreResult(null, callback)
@@ -2054,7 +2128,7 @@ class RemoteService : Service(), CoroutineScope {
             val intent = lifecycle.version
             launch {
                 runLock.withLock {
-                    if (intent != lifecycle.version || State.snapshot.state != SessionState.STOPPED) {
+                    if (restoring() || intent != lifecycle.version || State.snapshot.state != SessionState.STOPPED) {
                         replyOperation(result, ServiceOperationResult.failure(
                             ServiceErrorCode.INTERNAL_ERROR, "Setup superseded or session already active",
                         ))
@@ -2193,6 +2267,7 @@ class RemoteService : Service(), CoroutineScope {
         }
 
         override fun smartResume(result: IResultInterface) {
+            if (restoring()) return result.onResult(0)
             val intent = lifecycle.smartRequest() ?: return result.onResult(0)
             resetAllPolicyRetries()
             Phase4Mark.emit(
@@ -2205,6 +2280,7 @@ class RemoteService : Service(), CoroutineScope {
                         result.onResult(0)
                         return@withLock
                     }
+                    if (restoring()) return@withLock result.onResult(0)
                     // Only a physically operational RUNNING session is
                     // idempotent. A stale snapshot must not confirm resume.
                     val current = State.snapshot
@@ -2311,6 +2387,10 @@ class RemoteService : Service(), CoroutineScope {
             TaskRemovalStopStore.isRequested(this)
         ) {
             requestTaskRemovalStop()
+            return START_NOT_STICKY
+        }
+        if (restoring()) {
+            if (!SessionState.keepsRemoteService(State.snapshot.state)) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         if (!shouldKeepVpnServiceSticky(forceNonSticky, checkpointValid = true)) {

@@ -63,6 +63,9 @@ internal object VpnRecoveryWatchdog {
 
     fun onAlarm(context: Context) {
         val app = context.applicationContext
+        // A pending file switch has no timeout of its own. Keep the grant,
+        // but never re-arm indefinitely or consume the VPN retry allowance.
+        if (restorePending(app.filesDir)) return
         val checkpointValid = VpnRecoveryStore(app).readValid() != null
         val taskRemovalStopRequested = TaskRemovalStopStore.isRequested(app)
         if (!checkpointValid || taskRemovalStopRequested) return

@@ -6,8 +6,10 @@ import androidx.core.content.ContextCompat
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
 
-internal fun shouldDispatchVpnProcessRecovery(checkpointHintValid: Boolean): Boolean =
-    checkpointHintValid
+internal fun shouldDispatchVpnProcessRecovery(
+    checkpointHintValid: Boolean,
+    restoring: Boolean = false,
+): Boolean = !restoring && checkpointHintValid
 
 internal fun shouldStopOrphanStartedService(
     checkpointValid: Boolean,
@@ -59,7 +61,10 @@ object VpnProcessRecovery {
         val app = context.applicationContext
         // Read-only hint. A stale empty cache only skips this fast path;
         // the remote watchdog stays armed. Never cancel or write here.
-        if (!shouldDispatchVpnProcessRecovery(VpnRecoveryStore(app).peekValid() != null)) {
+        if (!shouldDispatchVpnProcessRecovery(
+                VpnRecoveryStore(app).peekValid() != null, restorePending(app.filesDir),
+            )
+        ) {
             Phase4Mark.emit(
                 "vpn_process_recovery_request",
                 mapOf("reason" to reason, "dispatched" to false),

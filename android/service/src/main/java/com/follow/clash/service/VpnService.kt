@@ -94,6 +94,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         if (taskRemovalStopRequested) {
             VpnRecoveryStore(this).clear()
         }
+        if (!taskRemovalStopRequested && restorePending(filesDir)) {
+            if (!tunEstablished && !SessionState.keepsRemoteService(State.snapshot.state)) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         val checkpoint = if (taskRemovalStopRequested) {
             null
         } else {

@@ -249,6 +249,11 @@ internal class RuntimeVersions(
             addProperty("version", image.version)
             addProperty("setup", image.setup)
             addProperty("degraded", image.degraded)
+            // Evidence for cold cleanup only. Missing evidence retains caches.
+            val generation = File(home, ".provider-generations/${image.profileId}")
+            if (generation.isFile && generation.length() == 32L && generation.canonicalFile == generation) {
+                generation.readText().takeIf(ownerFormat::matches)?.let { addProperty("cacheGeneration", it) }
+            }
             // The last two acknowledged generations are the only legal
             // checkpoint targets. A failed commit can leave orphan bytes and
             // even a new in-memory SharedPreferences value under the old grant.
@@ -309,10 +314,33 @@ internal class RuntimeVersions(
 
     // Explicit Android starts use the persisted profile identity. Sticky VPN
     // recovery pins the exact version and the original quick-setup arguments.
+    // A paused service may survive a successful import without Flutter ever
+    // activating the replacement. Check ownership before opening listeners.
+    fun mayActivate(candidate: RuntimeImage?, active: QuickSetupPayload?, restoring: Boolean): Boolean {
+        if (restoring) return false
+        return runCatching {
+            when {
+                candidate != null -> requireSelected(candidate)
+                active?.runtimeVersion != null -> {
+                    val image = active.versionedImage()
+                    requireSelected(image)
+                    val index = JsonParser.parseString(confirmed(image.profileId).readText()).asJsonObject
+                    check(index.get("owner").asString == image.owner)
+                    check(index.get("version").asString == active.runtimeVersion ||
+                        index.get("previousVersion")?.asString == active.runtimeVersion)
+                }
+                else -> check(!managed && !File(home, ".provider-generations").exists())
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     fun prepare(payload: QuickSetupPayload, explicitId: Long? = null): QuickSetupPayload {
         val token = payload.runtimeVersion
         if (!requested.exists() && token == null) {
             check(!root.exists() || root.listFiles().orEmpty().isEmpty())
+            // An imported source has no authority to use pre-import config.yaml.
+            check(!File(home, ".provider-generations").exists())
             // Legacy payloads have no document identity. Keep the original
             // subscription and other arguments, but never force stale groups.
             val legacy = JsonParser.parseString(payload.setupParamsJson).asJsonObject

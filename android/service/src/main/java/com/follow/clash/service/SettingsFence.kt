@@ -53,6 +53,11 @@ internal class SettingsGate {
     private val transitions = AtomicLong()
     private var revision = UUID.randomUUID().toString()
     private var pending: String? = null
+    private var cold = true
+
+    // Process-owned like this gate. Service rebinds must not delete a cache
+    // still in use by a Go fetcher in the same process.
+    fun claimColdCleanup(): Boolean = cold.also { cold = false }
     // A permitted empty-group fallback may run a different document than
     // the recovery archive. Retain that identity across service recreation
     // in this process only, under the same mutex as the configuration gate.
@@ -121,6 +126,7 @@ internal class SettingsGate {
 
     fun begin(): String {
         check(!busy)
+        cold = false
         revision = UUID.randomUUID().toString()
         pending = revision
         return revision
