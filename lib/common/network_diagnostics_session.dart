@@ -214,7 +214,8 @@ class NetworkDiagnosticsSession {
 
     switch (target.id) {
       case NetworkDiagnosticTargetId.chatgpt:
-        final trace = parseCloudflareTrace(latencyRes?.body ?? '');
+        if (latencyRes == null || latencyRes.statusCode != HttpStatus.ok) break;
+        final trace = parseCloudflareTrace(latencyRes.body);
         if (trace.loc != null) {
           country = trace.loc!;
           egressIp = trace.ip;
@@ -230,7 +231,8 @@ class NetworkDiagnosticsSession {
           headers: const {},
           readBody: true,
         );
-        final mapping = parseGoogleReportMapping(mappingRes?.body ?? '');
+        if (mappingRes == null || mappingRes.statusCode != HttpStatus.ok) break;
+        final mapping = parseGoogleReportMapping(mappingRes.body);
         if (mapping.ip != null) {
           egressIp = mapping.ip;
           final info = await geo.lookupCountryForIp(

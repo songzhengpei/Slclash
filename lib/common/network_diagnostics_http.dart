@@ -117,7 +117,6 @@ class ExplicitIpGeoLookup {
       }
     }
     final urls = [
-      Uri.parse('http://ip-api.com/json/$ip?fields=status,countryCode,query'),
       Uri.parse('https://ipapi.co/$ip/json'),
       Uri.parse('https://ipinfo.io/$ip/json'),
     ];
@@ -131,7 +130,9 @@ class ExplicitIpGeoLookup {
         readBody: true,
       );
       if (generation != currentGeneration()) return null;
-      if (res == null || res.body.isEmpty) continue;
+      if (res == null || res.statusCode != HttpStatus.ok || res.body.isEmpty) {
+        continue;
+      }
       try {
         final json = jsonDecode(res.body);
         if (json is! Map) continue;

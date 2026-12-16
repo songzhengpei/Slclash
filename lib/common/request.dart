@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/redirect_adapter.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/state.dart';
@@ -17,71 +18,67 @@ class Request {
   String? userAgent;
 
   Request() {
-    dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
-    _clashDio = Dio();
-    _clashDio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () {
-        final client = HttpClient();
-        client.findProxy = (Uri uri) {
-          client.userAgent = globalState.ua;
-          return FlClashHttpOverrides.handleFindProxy(uri);
-        };
-        return client;
-      },
-    );
+    dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}))
+      ..httpClientAdapter = RedirectAdapter(IOHttpClientAdapter());
+    _clashDio = Dio()
+      ..httpClientAdapter = RedirectAdapter(
+        IOHttpClientAdapter(
+          createHttpClient: () =>
+              HttpClient()..findProxy = FlClashHttpOverrides.handleFindProxy,
+        ),
+      );
   }
 
-  Future<Response<Uint8List>> getFileResponseForUrl(String url) async {
+  Future<Response<T>> _download<T>(
+    String url,
+    ResponseType type, {
+    Map<String, String> headers = const {},
+    bool image = false,
+  }) async {
     try {
-      return await _clashDio.get<Uint8List>(
+      return await (image ? dio : _clashDio).get<T>(
         url,
-        options: Options(responseType: ResponseType.bytes),
+        options: Options(
+          responseType: type,
+          headers: {
+            if (!image)
+              HttpHeaders.userAgentHeader: userAgent ?? globalState.ua,
+            ...headers,
+          },
+        ),
       );
     } catch (e) {
-      if (e is DioException) {
-        commonPrint.log(
-          'network-download:error type=${e.type.name} '
-          'status=${e.response?.statusCode ?? '-'}',
-          logLevel: LogLevel.warning,
-        );
-        if (e.type == DioExceptionType.unknown) {
-          throw currentAppLocalizations.unknownNetworkError;
-        } else if (e.type == DioExceptionType.badResponse) {
-          throw currentAppLocalizations.networkException;
-        }
-        rethrow;
-      }
+      // The original exception may include the full URI or a response body.
+      // Keep those out of both this log and the caller's failure reporting.
       commonPrint.log(
-        'network-download:error type=${e.runtimeType}',
+        'network-download:error ${_failureSummary(e)}',
         logLevel: LogLevel.warning,
       );
-      throw currentAppLocalizations.unknownNetworkError;
+      throw currentAppLocalizations.networkException;
     }
   }
+
+  String _failureSummary(Object error) => error is DioException
+      ? 'type=${error.type.name} status=${error.response?.statusCode ?? '-'}'
+      : 'type=${error.runtimeType}';
+
+  Future<Response<Uint8List>> getFileResponseForUrl(String url) =>
+      _download<Uint8List>(url, ResponseType.bytes);
 
   Future<Response<Uint8List>> getFileResponseForUrlWithHeaders(
     String url,
     Map<String, String> headers,
-  ) async {
-    return _clashDio.get<Uint8List>(
-      url,
-      options: Options(responseType: ResponseType.bytes, headers: headers),
-    );
-  }
+  ) => _download<Uint8List>(url, ResponseType.bytes, headers: headers);
 
-  Future<Response<String>> getTextResponseForUrl(String url) async {
-    final response = await _clashDio.get<String>(
-      url,
-      options: Options(responseType: ResponseType.plain),
-    );
-    return response;
-  }
+  Future<Response<String>> getTextResponseForUrl(String url) =>
+      _download<String>(url, ResponseType.plain);
 
   Future<MemoryImage?> getImage(String url) async {
     if (url.isEmpty) return null;
-    final response = await dio.get<Uint8List>(
+    final response = await _download<Uint8List>(
       url,
-      options: Options(responseType: ResponseType.bytes),
+      ResponseType.bytes,
+      image: true,
     );
     final data = response.data;
     if (data == null) return null;
@@ -106,7 +103,6 @@ class Request {
     'https://api.myip.com': IpInfo.fromMyIpJson,
     'https://ipapi.co/json': IpInfo.fromIpApiCoJson,
     'https://ident.me/json': IpInfo.fromIdentMeJson,
-    'http://ip-api.com/json': IpInfo.fromIpAPIJson,
     'https://api.ip.sb/geoip': IpInfo.fromIpSbJson,
     'https://ipinfo.io/json': IpInfo.fromIpInfoIoJson,
   };
@@ -145,7 +141,10 @@ class Request {
               completer.complete(Result.error('cancelled'));
               return;
             }
-            commonPrint.log('checkIp error $e', logLevel: LogLevel.warning);
+            commonPrint.log(
+              'checkIp error ${_failureSummary(e)}',
+              logLevel: LogLevel.warning,
+            );
             handleFailRes();
           });
       return completer.future;

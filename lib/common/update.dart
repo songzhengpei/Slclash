@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/redirect_adapter.dart';
 
 const githubUpdateApiUrl =
     'https://api.github.com/repos/$repository/releases/latest';
@@ -98,8 +99,7 @@ AndroidUpdateApk? _selectApk(
   return AndroidUpdateApk._(url as String, hash, version);
 }
 
-// App-wide HTTP overrides accept invalid certificates. Update metadata is
-// authoritative only on a separate, certificate-validating connection.
+// Require verification even if an embedding context changes its defaults.
 HttpClient createUpdateHttpClient() =>
     HttpClient()..badCertificateCallback = null;
 
@@ -111,8 +111,8 @@ class AndroidUpdates {
   }) : _client =
            client ??
            (Dio(BaseOptions(connectTimeout: const Duration(seconds: 8)))
-             ..httpClientAdapter = IOHttpClientAdapter(
-               createHttpClient: createUpdateHttpClient,
+             ..httpClientAdapter = RedirectAdapter(
+               IOHttpClientAdapter(createHttpClient: createUpdateHttpClient),
              ));
 
   final Dio _client;
