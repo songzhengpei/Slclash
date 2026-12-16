@@ -30,7 +30,7 @@ flutter build apk --debug --target-platform android-arm64
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 流量统计补丁](../core/patches/mihomo/README.md)。
+Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 补丁](../core/patches/mihomo/README.md)。
 
 默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
 
@@ -52,6 +52,8 @@ go -C core/Clash.Meta test ./tunnel/statistic
 ```
 
 内核升级 CI 的完整检查顺序见 [validate_mihomo_core.sh](../scripts/validate_mihomo_core.sh)。
+
+升级 Mihomo 时，用[补丁行为测试](../scripts/check_mihomo_patch_contracts.py)复核下载跳转。移除 `https-redirect-guard.patch` 前，先在未应用该补丁的上游版本验证合法 HTTPS 跳转、拒绝降级和跨源凭据隔离，再同步调整补丁清单与测试登记。
 
 ## 发布
 

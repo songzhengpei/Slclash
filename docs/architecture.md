@@ -18,6 +18,12 @@
 
 入口：[订阅原文保全](../lib/services/mihomo_config/source_config.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart) · [设置应用队列](../lib/services/settings/settings_apply_queue.dart)
 
+## 下载与证书校验
+
+- [Dart 网络客户端](../lib/common/http.dart)沿用当前安全上下文的证书校验。默认路由对 `127.0.0.1` 直连，对其他目标在 VPN 运行且未暂停时使用本地混合端口，其他时候直连。内置公网 IP 和地区查询的远程接口仅使用 HTTPS。
+- [应用的 Dio 下载](../lib/common/redirect_adapter.dart)与内核的 Provider、地理资源下载逐跳检查目标。进入 HTTPS 后禁止降级到 HTTP，跨源时不转发原请求的凭据和自定义头。仍支持用户明确填写的 HTTP 地址，首段明文传输没有证书保护。
+- GPT 和 YouTube 检测只跟随 HTTPS 跳转。健康检测的 URLTest 不跟随跳转。节点的 `skip-cert-verify` 由 Mihomo 按节点配置处理。配置脚本文件的下载受应用规则约束，脚本运行时的 XHR 使用独立客户端，不经过 Dio 的跳转检查。
+
 ## 地理资源更新
 
 - 订阅的 `geo-auto-update` 和按小时计的 `geo-update-interval` 在配置合成中保留。Android 嵌入式内核未注册 Mihomo 独立程序的小时更新任务，重载配置不会启动新的后台循环。
