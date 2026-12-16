@@ -17,13 +17,10 @@ import (
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/log"
-	anytlsSession "github.com/metacubex/mihomo/transport/anytls/session"
 	"golang.org/x/sync/semaphore"
 	"net"
-	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -32,7 +29,6 @@ import (
 var (
 	eventListener     unsafe.Pointer
 	eventListenerLock sync.Mutex
-	dnsUpdateLock     sync.Mutex
 )
 
 type TunHandler struct {
@@ -219,27 +215,6 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	return true
 }
 
-func handleUpdateDns(value string, networkChanged bool) {
-	dnsUpdateLock.Lock()
-	defer dnsUpdateLock.Unlock()
-	log.Infoln("[DNS] updateDns %s", value)
-	servers := []string{}
-	if value != "" {
-		servers = strings.Split(value, ",")
-	}
-	dns.UpdateSystemDNS(servers)
-	if networkChanged {
-		advanceOutboundNetwork()
-	} else {
-		dns.FlushCacheWithDefaultResolver()
-	}
-}
-
-func advanceOutboundNetwork() {
-	dialer.AdvanceNetworkGeneration()
-	anytlsSession.InvalidateOutboundSessions()
-}
-
 func (result ActionResult) send() {
 	data, err := result.Json()
 	if err != nil {
@@ -254,8 +229,12 @@ func (result ActionResult) send() {
 func nextHandle(action *Action, result ActionResult) bool {
 	switch action.Method {
 	case updateDnsMethod:
-		data := action.Data.(string)
-		handleUpdateDns(data, false)
+		data, ok := action.Data.(string)
+		if !ok {
+			result.error("updateDns expects a string")
+			return true
+		}
+		handleUpdateDns(&data, false)
 		result.success(true)
 		return true
 	}
@@ -352,11 +331,10 @@ func forceGC() {
 
 //export updateDns
 func updateDns(s *C.char, networkChanged bool) {
-	if s != nil {
-		handleUpdateDns(takeCString(s), networkChanged)
-	} else if networkChanged {
-		dnsUpdateLock.Lock()
-		defer dnsUpdateLock.Unlock()
-		advanceOutboundNetwork()
+	if s == nil {
+		handleUpdateDns(nil, networkChanged)
+		return
 	}
+	value := takeCString(s)
+	handleUpdateDns(&value, networkChanged)
 }
