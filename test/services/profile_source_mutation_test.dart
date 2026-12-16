@@ -24,6 +24,7 @@ void main() {
       autoUpdateDuration: Duration(hours: 24),
       subscriptionInfo: SubscriptionInfo(total: 12),
       selectedMap: {'group': 'choice'},
+      computedSelectedMap: {'group': 'computed'},
     );
     final edited = initial.copyWith(
       url: 'https://b.invalid',
@@ -75,6 +76,52 @@ void main() {
       }
     }
 
+    test('selection changes only its group and never follows a reused id', () async {
+      Map<String, String>? published;
+      Future<void> confirm(Map<String, String> choices) =>
+          commitConfirmedSelections(
+            db: db,
+            home: home.path,
+            profileId: 1,
+            owner: owner,
+            choices: choices,
+            publish: (value) => published = value,
+          );
+      await confirm({'manual': 'B', 'pin': ''});
+      final row = await db.profilesDao.query().getSingle();
+      expect(row.selectedMap, {...initial.selectedMap, 'manual': 'B', 'pin': ''});
+      expect(published, row.selectedMap);
+      expect(row.url, initial.url);
+      await writeProfileMetadata(db, initial, initial.copyWith(
+        selectedMap: {'manual': 'A'}, label: 'new',
+      ));
+      expect((await db.profilesDao.query().getSingle()).selectedMap, row.selectedMap);
+      await invalidateProfileOwner(home.path, 1);
+      await captureProfileOwner(home.path, 1);
+      published = null;
+      await confirm({'manual': 'C'});
+      expect(published, isNull);
+      expect((await db.profilesDao.query().getSingle()).selectedMap, row.selectedMap);
+    });
+
+    test('failed selection mirror cannot publish an uncommitted map', () async {
+      await db.customStatement(
+        'CREATE TRIGGER reject_choice AFTER UPDATE ON profiles '
+        "BEGIN SELECT RAISE(ABORT, 'failure'); END",
+      );
+      var published = false;
+      await expectLater(commitConfirmedSelections(
+        db: db,
+        home: home.path,
+        profileId: 1,
+        owner: owner,
+        choices: {'group': 'B'},
+        publish: (_) => published = true,
+      ), throwsA(isA<Exception>()));
+      expect(published, isFalse);
+      expect((await db.profilesDao.query().getSingle()).selectedMap, initial.selectedMap);
+    });
+
     for (final deferred in [false, true]) {
       test(
         'SQLite failure preserves source, row and owner (deferred=$deferred)',
@@ -123,7 +170,8 @@ void main() {
         expect(row.label, edited.label);
         expect(row.autoUpdate, isFalse);
         expect(row.autoUpdateDuration, edited.autoUpdateDuration);
-        expect(row.selectedMap, initial.selectedMap);
+        expect(row.selectedMap, isEmpty);
+        expect(row.computedSelectedMap, isEmpty);
         expect(row.subscriptionInfo, isNull);
         expect(row.lastUpdateDate, isNotNull);
         expect(published.copyWith(lastUpdateDate: row.lastUpdateDate), row);
@@ -137,6 +185,42 @@ void main() {
         expect(await db.profilesDao.query().getSingle(), row);
       },
     );
+
+    test('same-owner refresh keeps confirmed choices and computed cache', () async {
+      final refreshed = await publish(
+        initial.copyWith(
+          selectedMap: {'group': 'stale'},
+          computedSelectedMap: {'group': 'stale'},
+        ),
+        edit: false,
+      );
+      expect(await captureProfileOwner(home.path, 1), owner);
+      expect(refreshed.selectedMap, initial.selectedMap);
+      expect(refreshed.computedSelectedMap, initial.computedSelectedMap);
+      final row = await db.profilesDao.query().getSingle();
+      expect(row.selectedMap, initial.selectedMap);
+      expect(row.computedSelectedMap, initial.computedSelectedMap);
+    });
+
+    test('same-named group cannot inherit a late selection across URLs', () async {
+      await publish(edited);
+      await commitConfirmedSelections(
+        db: db,
+        home: home.path,
+        profileId: 1,
+        owner: owner,
+        choices: {'group': 'late'},
+        publish: (_) => fail('a retired source must not publish'),
+      );
+      await writeProfileMetadata(
+        db,
+        initial,
+        initial.copyWith(computedSelectedMap: {'group': 'old'}),
+      );
+      final row = await db.profilesDao.query().getSingle();
+      expect(row.selectedMap, isEmpty);
+      expect(row.computedSelectedMap, isEmpty);
+    });
 
     test(
       'a delayed metadata write cannot replace B with A or revive a deletion',

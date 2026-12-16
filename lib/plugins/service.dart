@@ -69,8 +69,14 @@ class SettingsWriteResult {
     this.stage,
     this.rollback,
     this.degraded = false,
+    this.sequenceFloor,
+    this.operationId,
+    this.selection,
   });
   final bool degraded;
+  final int? sequenceFloor;
+  final String? operationId;
+  final String? selection;
   final String? stage;
   final String? rollback;
   final SettingsFence? fence;
@@ -200,6 +206,9 @@ class Service {
         stage: reply['stage'] as String?,
         rollback: reply['rollback'] as String?,
         degraded: reply['degraded'] as bool? ?? false,
+        sequenceFloor: reply['sequenceFloor'] as int?,
+        operationId: reply['operationId'] as String?,
+        selection: reply['selection'] as String?,
       );
     } catch (_) {
       return unknown;

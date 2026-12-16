@@ -136,11 +136,17 @@ Future<Profile> commitProfileSource({
           (!edit && latest?.url != input.url)) {
         throw const ProfileSourceMutationSuperseded();
       }
+      // A different URL starts a different source lifetime, even when the
+      // profile ID and all group names are reused. Never replay the old map.
       final base = latest == null
-          ? input
+          ? input.copyWith(selectedMap: const {}, computedSelectedMap: const {})
           : edit
           ? latest.copyWith(
               url: input.url,
+              selectedMap: rotate ? const {} : latest.selectedMap,
+              computedSelectedMap: rotate
+                  ? const {}
+                  : latest.computedSelectedMap,
               label: input.label,
               autoUpdate: input.autoUpdate,
               autoUpdateDuration: input.autoUpdateDuration,
@@ -164,6 +170,12 @@ Future<Profile> commitProfileSource({
                   ProfilesCompanion(
                     label: Value(merged.label),
                     url: Value(merged.url),
+                    selectedMap: rotate
+                        ? const Value({})
+                        : const Value.absent(),
+                    computedSelectedMap: rotate
+                        ? const Value({})
+                        : const Value.absent(),
                     autoUpdate: Value(merged.autoUpdate),
                     autoUpdateDurationMillis: Value(
                       merged.autoUpdateDuration.inMilliseconds,
@@ -229,6 +241,38 @@ Profile? applyProfileForm(Profile? current, Profile form) {
   );
 }
 
+/// Only mirror values already confirmed by the service. Never write a stale
+/// copy of the entire profile or recreate an entry deleted during the IPC.
+Future<void> commitConfirmedSelections({
+  required Database db,
+  required String home,
+  required int profileId,
+  required String owner,
+  required Map<String, String> choices,
+  required void Function(Map<String, String>) publish,
+}) => profileSourceMutationOwner.readCommitted(profileId, () async {
+  final marker = profileOwnerFile(home, profileId);
+  if (!await marker.exists() || await marker.readAsString() != owner) return;
+  final merged = await db.transaction(() async {
+    final row = await (db.select(
+      db.profiles,
+    )..where((item) => item.id.equals(profileId))).getSingleOrNull();
+    if (row == null) return null;
+    final selected = row.toProfile().selectedMap;
+    if (choices.entries.every((entry) => selected[entry.key] == entry.value)) {
+      return selected;
+    }
+    final updated = {...selected, ...choices};
+    final changed =
+        await (db.update(db.profiles)
+              ..where((item) => item.id.equals(profileId)))
+            .write(ProfilesCompanion(selectedMap: Value(updated)));
+    if (changed != 1) throw const ProfileSourceMutationSuperseded();
+    return updated;
+  });
+  if (merged != null) publish(merged);
+});
+
 /// Only publish the metadata actually edited. A delayed write must never
 /// upsert a deleted row, change a URL, or rewind the source timestamp/quota.
 Future<void> writeProfileMetadata(
@@ -252,7 +296,6 @@ Future<void> writeProfileMetadata(
             current.autoUpdateDuration.inMilliseconds,
             next.autoUpdateDuration.inMilliseconds,
           ),
-          selectedMap: change(current.selectedMap, next.selectedMap),
           computedSelectedMap: change(
             current.computedSelectedMap,
             next.computedSelectedMap,

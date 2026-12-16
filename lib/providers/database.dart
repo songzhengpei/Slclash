@@ -72,6 +72,13 @@ class Profiles extends _$Profiles {
     state = state.copyAndPut(profile, (item) => item.id == profile.id);
   }
 
+  void applyCommittedSelection(int id, Map<String, String> selectedMap) {
+    final current = state.getProfile(id);
+    if (current == null) return;
+    final next = current.copyWith(selectedMap: selectedMap);
+    if (next != current) state = state.copyAndPut(next, (item) => item.id == id);
+  }
+
   void put(Profile profile) {
     final previous = List<Profile>.from(state);
     final current = previous.where((item) => item.id == profile.id).firstOrNull;
@@ -79,6 +86,7 @@ class Profiles extends _$Profiles {
     final newProfile = previous.optimizeLabel(
       profile.copyWith(
         order: current.order,
+        selectedMap: current.selectedMap,
         subscriptionInfo: current.subscriptionInfo,
         lastUpdateDate: current.lastUpdateDate,
       ),

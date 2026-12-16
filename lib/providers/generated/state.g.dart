@@ -1082,7 +1082,7 @@ final class SelectedMapProvider
   }
 }
 
-String _$selectedMapHash() => r'd4438d8d87d0c7ec7d9c5d02f577cdba6ba2a785';
+String _$selectedMapHash() => r'd281bf891258cc4b13714af7aa2460cfe1a6a1fb';
 
 @ProviderFor(computedSelectedMap)
 final computedSelectedMapProvider = ComputedSelectedMapProvider._();
