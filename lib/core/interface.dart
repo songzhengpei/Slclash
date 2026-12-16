@@ -70,6 +70,11 @@ mixin CoreInterface {
 
   Future<String> updateGeoData(UpdateGeoDataParams params);
 
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  );
+
   Future<String> sideLoadExternalProvider({
     required ExternalProvider provider,
     required String data,
@@ -341,6 +346,24 @@ abstract class CoreHandlerInterface with CoreInterface {
       method: ActionMethod.updateGeoData,
       data: json.encode(params),
     );
+  }
+
+  /// Null means cancelled before dispatch. Once admitted, even a lost reply
+  /// is a real attempt. Do not discard the outcome if the page later closes.
+  @override
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  ) async {
+    bool? admitted;
+    final raw = await _invoke<String>(
+      method: ActionMethod.updateGeoData,
+      data: json.encode(params),
+      isCurrent: () => admitted = isCurrent(),
+    );
+    // If readiness itself timed out, the admission guard did not run.
+    if (!(admitted ?? isCurrent())) return null;
+    return CoreCommandOutcome.fromInvoke(raw);
   }
 
   static const staleProviderMessage = 'external provider changed during update';

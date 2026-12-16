@@ -249,6 +249,13 @@ class CoreController {
     return _interface.updateGeoData(params);
   }
 
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  ) {
+    return _interface.updateGeoDataIfCurrent(params, isCurrent);
+  }
+
   static const staleProviderMessage = CoreHandlerInterface.staleProviderMessage;
 
   Future<String> sideLoadExternalProvider({
