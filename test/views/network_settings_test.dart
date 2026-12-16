@@ -116,6 +116,49 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets('trusted network edits validate and save the same address', (
+    tester,
+  ) async {
+    final container = await _mount(tester);
+    const original = ['192.0.2.0/24', '10。0。0。5'];
+    container.read(vpnSettingProvider.notifier).update(
+      (state) => state.copyWith(smartAutoStopNetworks: original),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('可信网络'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('添加'));
+    await tester.pumpAndSettle();
+
+    Future<void> submit(String value) async {
+      await tester.enterText(find.byType(TextFormField), value);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(find.byType(TextFormField), '192。');
+    await tester.pump();
+    expect(find.textContaining('有效的 IPv4'), findsNothing);
+    expect(find.text('192。'), findsOneWidget);
+    await submit('192。0。2。0/24');
+    expect(find.textContaining('当前已存在'), findsOneWidget);
+    await submit(' 198。51．100。8 ');
+    expect(find.text('198.51.100.8'), findsOneWidget);
+    await tester.tap(find.text('198.51.100.8'));
+    await tester.pumpAndSettle();
+    await submit('198。51。100。8/33');
+    expect(find.textContaining('有效的 IPv4'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('198.51.100.8'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(container.read(vpnSettingProvider).smartAutoStopNetworks, [
+      ...original,
+      '198.51.100.8',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('smart pause hides conditions while preserving both lists', (
     tester,
   ) async {

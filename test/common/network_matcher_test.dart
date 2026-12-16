@@ -2,6 +2,48 @@ import 'package:fl_clash/common/network_matcher.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('trusted network input', () {
+    test('normalizes only typed dots and outer whitespace', () {
+      const typed = '  192。168．1｡50/24  ';
+      final value = NetworkMatcher.normalizeInput(typed);
+      expect(value, '192.168.1.50/24');
+      expect(NetworkMatcher.isValidInput(value), isTrue);
+      expect(NetworkMatcher.matches('192.168.1.1', [value]), isTrue);
+      expect(NetworkMatcher.matches('192.168.1.1', [typed]), isFalse);
+    });
+
+    test('accepts exact IPv4 and CIDR boundaries', () {
+      for (final input in ['10.0.0.1', '0.0.0.0/0', '255.255.255.255/32']) {
+        expect(NetworkMatcher.isValidInput(input), isTrue, reason: input);
+      }
+    });
+
+    test('requires canonical CIDR prefixes on submission', () {
+      for (final prefix in ['00', '000', '08', '024', '032']) {
+        final rule = '10.0.0.1/$prefix';
+        expect(NetworkMatcher.isValidInput(rule), isFalse, reason: rule);
+      }
+      expect(NetworkMatcher.isValidInput('10.0.0.1/0'), isTrue);
+      expect(NetworkMatcher.isValidInput('10.0.0.1/8'), isTrue);
+    });
+
+    test('rejects malformed rules without guessing another address', () {
+      expect(NetworkMatcher.isValidInput(null), isFalse);
+      for (final input in [
+        '', ' ', '10.0.0', '10..0.1', '10。0。0。256', '10.0.0.01',
+        '10.0.0.+1', '10.0.0. 1', '10,0,0,1', '10.0.0.1/',
+        '10.0.0.1/33', '10.0.0.1/-1', '10.0.0.1/0x10', '10.0.0.1/8/8',
+        '::1', 'example.org',
+      ]) {
+        expect(
+          NetworkMatcher.isValidInput(NetworkMatcher.normalizeInput(input)),
+          isFalse,
+          reason: input,
+        );
+      }
+    });
+  });
+
   group('parseIpv4', () {
     test('valid addresses', () {
       expect(NetworkMatcher.parseIpv4('192.168.1.1'), 3232235777);

@@ -667,6 +667,7 @@ class _InputDialogState extends State<InputDialog> {
 
 class ListInputPage extends ConsumerStatefulWidget {
   final String? Function(String?)? validator;
+  final String Function(String)? normalizeSubmittedValue;
   final String title;
   final List<String> items;
   final Widget Function(String item) titleBuilder;
@@ -682,6 +683,7 @@ class ListInputPage extends ConsumerStatefulWidget {
     super.key,
     this.renewal = useR48,
     this.validator,
+    this.normalizeSubmittedValue,
     required this.title,
     required this.items,
     required this.titleBuilder,
@@ -733,7 +735,11 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
 
   Future<void> _handleAddOrEdit([String? item]) async {
     final appLocalizations = context.appLocalizations;
-    String? uniqueValidator(String? value) {
+    final normalize = widget.normalizeSubmittedValue;
+    String? accepted;
+    String? uniqueValidator(String? input) {
+      accepted = null;
+      final value = input == null ? null : normalize?.call(input) ?? input;
       final error = widget.validator?.call(value);
       if (error != null) return error;
       final index = _items.indexWhere((entry) {
@@ -743,11 +749,15 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       if (index != -1 && !current) {
         return appLocalizations.existsTip(appLocalizations.value);
       }
+      accepted = value;
       return null;
     }
 
-    final value = await globalState.showCommonDialog<String>(
+    final submitted = await globalState.showCommonDialog<String>(
       child: AddDialog(
+        autovalidateMode: normalize == null
+            ? AutovalidateMode.onUserInteraction
+            : AutovalidateMode.disabled,
         valueHint: widget.valueHint,
         showFieldLabels: widget.showFieldLabels,
         valueField: Field(
@@ -761,6 +771,8 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       ),
     );
 
+    if (submitted == null) return;
+    final value = normalize == null ? submitted : accepted;
     if (value == null) return;
     final index = _items.indexWhere((entry) {
       return entry == item;
@@ -1343,6 +1355,7 @@ class _EditableEntry extends StatelessWidget {
 
 class AddDialog extends StatefulWidget {
   final String title;
+  final AutovalidateMode autovalidateMode;
   final Field? keyField;
   final Field valueField;
   final String? keyHint;
@@ -1354,6 +1367,7 @@ class AddDialog extends StatefulWidget {
   const AddDialog({
     super.key,
     this.renewal = useR50,
+    this.autovalidateMode = AutovalidateMode.onUserInteraction,
     required this.title,
     this.keyField,
     required this.valueField,
@@ -1461,7 +1475,7 @@ class _AddDialogState extends State<AddDialog> {
           : null,
       title: widget.title,
       child: Form(
-        autovalidateMode: AutovalidateMode.onUserInteraction,
+        autovalidateMode: widget.autovalidateMode,
         key: _formKey,
         child: Column(
           mainAxisSize: MainAxisSize.min,

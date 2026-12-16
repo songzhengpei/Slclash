@@ -1,6 +1,7 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/network_matcher.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
@@ -436,6 +437,13 @@ class SmartAutoStopNetworksItem extends ConsumerWidget {
           widget: ListInputPage(
             title: appLocalizations.trustedNetworks,
             items: networks,
+            normalizeSubmittedValue: NetworkMatcher.normalizeInput,
+            validator: (value) {
+              if (NetworkMatcher.isValidInput(value)) return null;
+              return Localizations.localeOf(context).languageCode == 'zh'
+                  ? '请输入有效的 IPv4 地址或 CIDR 网段'
+                  : 'Enter a valid IPv4 address or CIDR range';
+            },
             valueLabel: appLocalizations.networkAddress,
             valueHint: '192.168.100.0/24',
             addTitle: appLocalizations.networkAddress,

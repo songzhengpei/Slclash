@@ -3,6 +3,23 @@
 /// Supports plain IPv4 addresses (e.g. "192.168.1.100") and CIDR notation
 /// (e.g. "192.168.1.0/24") in the trusted networks list.
 class NetworkMatcher {
+  /// Applied only to a new or edited rule when its dialog is submitted.
+  /// Stored rules must not start matching just because the app was upgraded.
+  static String normalizeInput(String value) =>
+      value.trim().replaceAll(RegExp('[。．｡]'), '.');
+
+  static bool isValidInput(String? value) {
+    if (value == null || !RegExp(r'^[0-9.]+(?:/[0-9]+)?$').hasMatch(value)) {
+      return false;
+    }
+    final parts = value.split('/');
+    if (parseIpv4(parts.first) == null) return false;
+    if (parts.length == 1) return true;
+    if (parts.last.length > 1 && parts.last.startsWith('0')) return false;
+    final prefix = int.tryParse(parts.last, radix: 10);
+    return prefix != null && prefix >= 0 && prefix <= 32;
+  }
+
   /// Check if [ip] matches any network in [networks].
   ///
   /// Each entry in [networks] can be:
