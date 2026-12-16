@@ -39,7 +39,9 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
         ref.read(vpnSettingProvider.notifier).value = config.vpnProps;
         ref.read(networkSettingProvider.notifier).value = config.networkProps;
         ref.read(overrideDnsProvider.notifier).value = config.overrideDns;
-        await preferences.saveConfig(ref.read(configProvider));
+        await requireConfigSave(
+          preferences.saveConfig(ref.read(configProvider)),
+        );
       },
       onStatus: (next) {
         StartupTrace.mark(

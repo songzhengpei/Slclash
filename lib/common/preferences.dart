@@ -6,6 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'constant.dart';
 
+Future<void> requireConfigSave(Future<bool> result) async {
+  if (!await result) {
+    throw StateError('Settings persistence was not acknowledged');
+  }
+}
+
 class Preferences {
   static Preferences? _instance;
   Completer<SharedPreferences?> sharedPreferencesCompleter = Completer();

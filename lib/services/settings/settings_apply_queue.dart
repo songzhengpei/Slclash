@@ -61,7 +61,15 @@ class SettingsApplyQueue {
     _schedule();
   }
 
+  void _invalidateContext() {
+    _context++;
+    _pendingAcknowledgement = null;
+    _pendingSavedRevision = null;
+    _timer?.cancel();
+  }
+
   void acknowledged(Config config, {int? savedRevision}) {
+    if (_disposed || config.currentProfileId != read().currentProfileId) return;
     if (_busy) {
       _pendingAcknowledgement = config;
       _pendingSavedRevision = savedRevision;
@@ -80,11 +88,11 @@ class SettingsApplyQueue {
   }
 
   void change(Config previous, Config next) {
-    if (_disposed || _restoring) return;
+    if (_disposed) return;
     if (previous.currentProfileId != next.currentProfileId) {
-      _context++;
+      _invalidateContext();
+      _forceRecovery = false;
       _revision++;
-      _timer?.cancel();
       _baseline = _baseline.copyWith(currentProfileId: next.currentProfileId);
       _savedEdits.clear();
       // CoreManager owns immediate profile application and its feedback.
@@ -92,7 +100,9 @@ class SettingsApplyQueue {
       onStatus(const SettingsApplyStatus(SettingsApplyPhase.idle));
       return;
     }
-    if (settingsApplyKind(previous, next) == SettingsApplyKind.none) return;
+    if (_restoring || settingsApplyKind(previous, next) == SettingsApplyKind.none) {
+      return;
+    }
     if (_busy) {
       _editsDuringAttempt.addAll(
         diffStructuralChanges(runtimeSettings(previous), runtimeSettings(next)),
@@ -104,8 +114,7 @@ class SettingsApplyQueue {
 
   void sessionChanged() {
     if (!canApply()) {
-      _context++;
-      _timer?.cancel();
+      _invalidateContext();
       if (_kind(read()) != SettingsApplyKind.none) {
         onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
       }
@@ -183,15 +192,25 @@ class SettingsApplyQueue {
         onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
       }
     } catch (error) {
-      if (!_disposed && attempt.currentProfileId == read().currentProfileId) {
+      if (valid()) {
+        // The runtime may have re-acknowledged A as part of compensating B.
+        // That does not acknowledge the preference rollback below. Replaying
+        // it in finally would overwrite a persistence failure with idle.
+        if (_pendingAcknowledgement == before) {
+          _pendingAcknowledgement = null;
+          _pendingSavedRevision = null;
+        }
         if (error is SettingsApplyFailure && error.restoreError != null) {
           _forceRecovery = true;
         }
         try {
           for (final rollback in savedEdits.values.toList().reversed) {
             await rollback();
+            if (!valid()) return;
           }
-          _savedEdits.removeWhere((revision, _) => savedEdits.containsKey(revision));
+          _savedEdits.removeWhere(
+            (revision, _) => savedEdits.containsKey(revision),
+          );
           _restoring = true;
           final persistence = restorePreferences(
             rollbackSettings(
@@ -203,7 +222,9 @@ class SettingsApplyQueue {
           );
           _restoring = false;
           await persistence;
+          if (!valid()) return;
         } catch (restoreError) {
+          if (!valid()) return;
           onStatus(
             SettingsApplyStatus(
               SettingsApplyPhase.failed,
@@ -221,12 +242,11 @@ class SettingsApplyQueue {
     } finally {
       _busy = false;
       final acknowledgement = _pendingAcknowledgement;
+      final savedRevision = _pendingSavedRevision;
       _pendingAcknowledgement = null;
-      if (!_disposed &&
-          acknowledgement != null &&
-          acknowledgement.currentProfileId == read().currentProfileId) {
-        acknowledged(acknowledgement, savedRevision: _pendingSavedRevision);
-        _pendingSavedRevision = null;
+      _pendingSavedRevision = null;
+      if (acknowledgement != null) {
+        acknowledged(acknowledgement, savedRevision: savedRevision);
       }
       if (!_disposed && valid() && revision != _revision && canApply()) {
         _schedule();
