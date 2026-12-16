@@ -76,7 +76,9 @@ void main() {
         if (alwaysSuperseded) {
           expect(result.status, ProviderReadinessStatus.timeout);
           expect(result.error, isA<StateError>());
-          expect(published, ['reload B']);
+          // A timer can wake before the stopwatch deadline and allow a retry.
+          expect(attempts, greaterThanOrEqualTo(1));
+          expect(published, List.filled(attempts, 'reload B'));
         } else {
           expect(result.status, ProviderReadinessStatus.ready);
           expect(attempts, 2);
