@@ -65,11 +65,21 @@ CONTRACTS = {
 }
 
 
-def check_contracts():
+def check_inventory():
     patches = {p.name for p in (CORE / "patches/mihomo").glob("*.patch")}
     unknown = patches.symmetric_difference(CONTRACTS)
     if unknown:
         raise ValueError(f"Patch inventory changed, review contracts for {sorted(unknown)}")
+    # Also guard the ordered list actually applied by build_tool. Leftover
+    # changes in a reused submodule could hide a missing patch invocation.
+    patcher = CORE.parent / "plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart"
+    applied = re.findall(r"(?m)^\s*'([\w-]+\.patch)',\s*$", patcher.read_text(encoding="utf-8"))
+    if applied != list(CONTRACTS):
+        raise ValueError(f"Review Mihomo patch order in build_tool: {applied}")
+
+
+def check_contracts():
+    check_inventory()
 
     packages = set()
     required = set()
@@ -108,6 +118,20 @@ def require_passes(result, required):
     missing = required - (ran & passed)
     if missing:
         raise ValueError(f"Required patch tests did not run and pass: {sorted(missing)}")
+
+
+def check_tun():
+    required = {("core/tun", name) for name in (
+        "TestParseAddresses", "TestParseAddressesRejectsInvalidAddress",
+        "TestAndroidTunOptions/ipv4", "TestAndroidTunOptions/dual",
+        "TestAndroidTunStackAndAddressValidation",
+    )}
+    result = subprocess.run(
+        ["go", "test", "-mod=readonly", "-count=1", "-json", "./tun"],
+        cwd=CORE, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    require_passes(result, required)
+    print(f"Android TUN: {len(required)} host checks passed")
 
 
 def android_dns_overlay(temp: Path) -> Path:
@@ -169,9 +193,14 @@ def check_android_dns():
     print(f"Android CMFA resolver and wrapper: {len(required)} host checks passed")
 
 
+def main():
+    check_contracts()
+    check_android_dns()
+    check_tun()
+
+
 if __name__ == "__main__":
     try:
-        check_contracts()
-        check_android_dns()
+        main()
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

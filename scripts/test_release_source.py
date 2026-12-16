@@ -106,7 +106,20 @@ class ReleaseSourceTest(unittest.TestCase):
         ):
             previous = release.index(command, previous + 1)
         suite = (ROOT / "scripts/release_regression.sh").read_text()
-        self.assertLess(suite.index("flutter test"), suite.index("go test"))
+        self.assertLess(suite.index("flutter test"), suite.index("bash scripts/mihomo_regression.sh"))
+
+
+class StableVersionTest(unittest.TestCase):
+    def test_reserved_beta_and_overflow_fail_before_any_git_or_api_call(self):
+        for tag in ("v9.9.9", "9.9.9", "3.2.999999999999"):
+            for step in ("start", "freeze", "tag", "verify"):
+                with self.subTest(tag=tag, step=step), \
+                     patch.object(sys, "argv", ["release_source.py", step]), \
+                     patch("release_source.os.environ", {"RELEASE_TAG": tag}), \
+                     patch("release_source.subprocess.check_output") as command:
+                    with self.assertRaisesRegex(SystemExit, "beta|Int range"):
+                        main()
+                    command.assert_not_called()
 
 
 class ReleaseListingTest(unittest.TestCase):

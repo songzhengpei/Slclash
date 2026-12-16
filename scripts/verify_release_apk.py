@@ -9,9 +9,11 @@ import tempfile
 from zipfile import ZipFile
 
 from release_backup_manifest import backup_summary
+from release_source import release_version
 
 CORE = Path("libclash/android/arm64-v8a/libclash.so")
 PACKAGED = "lib/arm64-v8a/libclash.so"
+REQUIRED_LIBRARIES = {"libclash.so", "libcore.so", "libflutter.so", "libapp.so"}
 
 
 def require(condition, reason):
@@ -38,6 +40,7 @@ def check_cert(output, expected, pin):
 
 
 def check_manifest(badging, version, baseline):
+    require(version == release_version(version), "Expected unprefixed Android version")
     row = next((line for line in badging.splitlines() if line.startswith("package:")), "")
     fields = dict(re.findall(r"(\w+)='([^']*)'", row))
     require(fields.get("name") == "com.slclash.app", "Unexpected release package")
@@ -49,17 +52,23 @@ def check_manifest(badging, version, baseline):
 
 def packaged_digest(apk):
     with ZipFile(apk) as archive:
-        libs = [entry for entry in archive.infolist()
-                if entry.filename.startswith("lib/") and entry.filename.endswith(".so")]
-        require(sum(entry.filename == PACKAGED for entry in libs) == 1, "Expected exactly one core")
-        for entry in libs:
-            require(re.fullmatch(r"lib/arm64-v8a/[^/]+\.so", entry.filename),
+        found = set()
+        for entry in archive.infolist():
+            if not entry.filename.startswith("lib/") or entry.is_dir():
+                continue
+            match = re.fullmatch(r"lib/arm64-v8a/([^/]+\.so)", entry.filename)
+            require(match and entry.orig_filename == entry.filename,
                     f"Unexpected ABI path: {entry.filename}")
+            name = match[1]
+            require(name not in found, f"Duplicate native library: {name}")
+            found.add(name)
             with archive.open(entry) as source:
                 header = source.read(20)
             # ELF64, little endian, ET_DYN, EM_AARCH64.
             require(header[:6] == b"\x7fELF\x02\x01" and header[16:20] == b"\x03\x00\xb7\x00",
                     f"Not an arm64 shared library: {entry.filename}")
+        missing = REQUIRED_LIBRARIES - found
+        require(not missing, f"Missing required arm64 libraries: {sorted(missing)}")
         with archive.open(PACKAGED) as source:
             return hashlib.file_digest(source, "sha256").hexdigest()
 

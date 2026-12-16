@@ -27,16 +27,10 @@ git diff --exit-code go.mod go.sum
 cd ..
 
 # The non-cgo wrapper supports host tests. The arm64 build exercises native integration.
-(cd core/Clash.Meta && go test ./component/resource ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
+bash scripts/mihomo_regression.sh
+(cd core/Clash.Meta && go test ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)
-race=()
-if [[ "$(go env GOHOSTOS)" == linux && "$(go env CGO_ENABLED)" == 1 ]]; then
-  race=(-race)
-fi
-(cd core && go test "${race[@]}" ./providerbridge)
-(cd core && go test ./configfixture)
-(cd core && CGO_ENABLED=0 go test .)
 
 flutter build apk --debug --target-platform android-arm64 \
   --dart-define=MIHOMO_VERSION="$LATEST_TAG"

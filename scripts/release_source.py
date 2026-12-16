@@ -15,9 +15,18 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def release_version(tag):
+    require(re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid release tag")
+    version = tag.removeprefix("v")
+    require(version != "9.9.9", "Reserved beta version")
+    require(all(int(part) <= 2147483647 for part in version.split(".")),
+            "Version component exceeds Android Int range")
+    return version
+
+
 def check(tag, candidate, expected_tag=None):
     """Compare main and the peeled tag from a single remote advertisement."""
-    require(re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+", tag), "Invalid release tag")
+    release_version(tag)
     require(git("rev-parse", "HEAD") == candidate, "HEAD differs from candidate")
     main = "refs/heads/main"
     ref = f"refs/tags/{tag}"
@@ -76,6 +85,7 @@ def main():
     args = parser.parse_args()
     env = os.environ
     tag = env["RELEASE_TAG"]
+    release_version(tag)
     if args.step == "start":
         oid = start(tag, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], env["GITHUB_SHA"])
     elif args.step == "freeze":

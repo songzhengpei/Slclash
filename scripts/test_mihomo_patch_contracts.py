@@ -1,10 +1,11 @@
-"""Exercise the release gate with simulated go test -json output."""
+"""Exercise the shared upgrade/release gate with simulated go test -json output."""
 import contextlib
 import io
 import json
 import re
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import check_mihomo_patch_contracts as gate
@@ -44,7 +45,8 @@ class PatchContractsTest(unittest.TestCase):
 
     def test_zero_exit_with_no_matching_test_or_one_missing_subtest(self):
         original = self.events
-        for missing in (None, "TestMixedListenerRejectsOccupiedPortAndCanRetry/udp"):
+        for missing in (None, "TestMixedListenerRejectsOccupiedPortAndCanRetry/udp",
+                        "TestDownloadCrossOriginHeaders"):
             self.events = [e for e in original if missing and e["Test"] != missing]
             with self.assertRaisesRegex(ValueError, "did not run and pass"):
                 self.check()
@@ -65,9 +67,42 @@ class PatchContractsTest(unittest.TestCase):
             self.check(code=1)
 
     def test_patch_without_contract_blocks_before_go(self):
-        with patch.dict(gate.CONTRACTS, {}, clear=True):
+        with patch.dict(gate.CONTRACTS):
+            del gate.CONTRACTS["https-redirect-guard.patch"]
             with self.assertRaisesRegex(ValueError, "inventory changed"):
                 self.check()
+
+    def test_missing_build_tool_entry_blocks_even_if_checkout_is_patched(self):
+        with patch.object(Path, "read_text", return_value=""), patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "patch order"):
+                gate.main()
+            run.assert_not_called()
+
+    def test_missing_or_failing_tun_blocks_shared_gate(self):
+        for code, problem in ((0, ValueError), (1, subprocess.CalledProcessError)):
+            with self.subTest(code=code), patch.object(gate, "check_contracts") as patches, \
+                 patch.object(gate, "check_android_dns") as dns, \
+                 patch.object(subprocess, "run",
+                              return_value=subprocess.CompletedProcess(["go"], code, "")) as run:
+                with self.assertRaises(problem):
+                    gate.main()
+                patches.assert_called_once()
+                dns.assert_called_once()
+                self.assertEqual(run.call_args.kwargs["cwd"], gate.CORE)
+                self.assertIn("./tun", run.call_args.args[0])
+
+    def test_release_and_upgrade_require_same_gate(self):
+        root = gate.CORE.parent
+        shared = "scripts/mihomo_regression.sh"
+        for workflow, script in (("slclash-android-release", "release_regression"),
+                                 ("mihomo-core-update", "validate_mihomo_core")):
+            yaml = (root / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")
+            self.assertIn(f"bash scripts/{script}.sh", yaml)
+            lines = (root / f"scripts/{script}.sh").read_text(encoding="utf-8").splitlines()
+            self.assertLess(lines.index("set -euo pipefail"), lines.index("bash " + shared))
+        lines = (root / shared).read_text(encoding="utf-8").splitlines()
+        self.assertLess(lines.index("set -euo pipefail"),
+                        lines.index("python3 -B scripts/check_mihomo_patch_contracts.py"))
 
 
 if __name__ == "__main__":

@@ -93,8 +93,12 @@ class UpdateApkTest {
         wrongCpu: Boolean = false,
     ): File {
         val download = File(cache, "updates/test.apk")
+        val paths = names.map { "lib/arm64-v8a/$it" }
+        // ZipOutputStream refuses duplicate names. Write an equal-length alias
+        // and rename it in both the local header and the central directory.
+        val alias = extra?.takeIf { it in paths }?.dropLast(1)?.plus("X")
         ZipOutputStream(download.outputStream()).use { zip ->
-            for (path in names.map { "lib/arm64-v8a/$it" } + listOfNotNull(extra)) {
+            for (path in paths + listOfNotNull(alias ?: extra)) {
                 zip.putNextEntry(ZipEntry(path))
                 val machine = if (wrongCpu && path.endsWith("libapp.so")) 0x3e else 0xb7
                 zip.write(
@@ -104,7 +108,26 @@ class UpdateApkTest {
                 zip.closeEntry()
             }
         }
+        if (alias != null) {
+            val bytes = download.readText(Charsets.ISO_8859_1)
+            download.writeText(bytes.replace(alias, requireNotNull(extra)), Charsets.ISO_8859_1)
+        }
         return download
+    }
+
+    @Test
+    fun acceptsSamePackagesAsReleaseGate() = withCache { cache ->
+        val cases = File("../../scripts/testdata/update_apk_cases.tsv").readLines()
+            .filterNot { it.isBlank() || it.startsWith("#") }
+        assertTrue(cases.isNotEmpty())
+        for (row in cases) {
+            val (accepted, version, omit, extra, wrongCpu) = row.split('\t')
+            val file = archive(cache, libraries - omit, extra.takeUnless { it == "-" }, wrongCpu == "yes")
+            val result = claimUpdateApk(cache, file.path, hash(file), version) { _, expected ->
+                acceptsUpdate(host, apk.copy(version = version), expected)
+            }
+            assertEquals(accepted == "yes", result != null, row)
+        }
     }
 
     private fun hash(file: File) = MessageDigest.getInstance("SHA-256")

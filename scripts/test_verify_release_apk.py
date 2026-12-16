@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+import warnings
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -15,13 +16,18 @@ ARM = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
 CERT = "ab" * 32
 OUTPUT = f"Signer #1 certificate SHA-256 digest: {CERT}\n"
 BADGING = "package: name='com.slclash.app' versionCode='1200' versionName='1.2.3'\n"
+LIBS = {f"lib/arm64-v8a/{name}.so": ARM for name in ("libclash", "libcore", "libflutter", "libapp")}
 
 
-def package(entries):
+def package(entries, extra=None):
     data = io.BytesIO()
     with ZipFile(data, "w") as archive:
         for path, content in entries.items():
             archive.writestr(path, content)
+        if extra is not None:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Duplicate name:")
+                archive.writestr(extra, ARM)
     return data
 
 
@@ -43,11 +49,32 @@ class VerifyApkTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check_manifest(BADGING, "1.2.3", 1200)
 
-    def test_reject_missing_core_unexpected_abi_and_wrong_elf_machine(self):
-        for entries in ({}, {PACKAGED: ARM, "lib/x86/libfoo.so": ARM},
-                        {PACKAGED: ARM[:-2] + b"\x3e\x00"}):
-            with self.assertRaises(SystemExit):
-                packaged_digest(package(entries))
+    def test_same_packages_as_android_updater(self):
+        cases = Path(__file__).parent / "testdata/update_apk_cases.tsv"
+        rows = [row for row in cases.read_text(encoding="utf-8").splitlines()
+                if row and not row.startswith("#")]
+        self.assertTrue(rows)
+        for row in rows:
+            with self.subTest(row=row):
+                accepted, version, omit, extra, wrong_cpu = row.split("\t")
+                entries = LIBS.copy()
+                if omit != "-":
+                    del entries[f"lib/arm64-v8a/{omit}"]
+                if wrong_cpu == "yes":
+                    entries["lib/arm64-v8a/libapp.so"] = ARM[:-2] + b"\x3e\x00"
+                apk = package(entries, extra if extra != "-" else None)
+                try:
+                    check_manifest(BADGING.replace("1.2.3", version), version, 1)
+                    packaged_digest(apk)
+                except SystemExit as error:
+                    self.assertEqual(accepted, "no", str(error))
+                else:
+                    self.assertEqual(accepted, "yes")
+
+    def test_short_header_or_wrong_machine_in_core(self):
+        for body in (ARM[:-1], ARM[:-2] + b"\x3e\x00"):
+            with self.assertRaisesRegex(SystemExit, "Not an arm64"):
+                packaged_digest(package({**LIBS, PACKAGED: body}))
 
     def test_check_raw_and_reproducible_strip_only(self):
         raw = ARM + b"symbols"
@@ -55,7 +82,7 @@ class VerifyApkTest(unittest.TestCase):
             path = Path(tmp) / "libclash.so"
             path.write_bytes(raw)
             built = digest(path)
-            actual = packaged_digest(package({PACKAGED: raw}))
+            actual = packaged_digest(package({**LIBS, PACKAGED: raw}))
             self.assertEqual(check_core(path, built, actual, "strip"), "unchanged")
 
             def strip(args, check):
@@ -65,7 +92,7 @@ class VerifyApkTest(unittest.TestCase):
                 args[3].write_bytes(ARM)
 
             with patch("verify_release_apk.subprocess.run", side_effect=strip):
-                stripped = packaged_digest(package({PACKAGED: ARM}))
+                stripped = packaged_digest(package(LIBS))
                 self.assertIn("--strip-unneeded", check_core(path, built, stripped, "strip"))
                 with self.assertRaises(SystemExit):
                     check_core(path, built, "0" * 64, "strip")
