@@ -20,8 +20,12 @@ void validateUnifiedProfileCount(int count) {
 
 void validateUnifiedInputSize(List<UnifiedExportProfile> profiles) {
   validateUnifiedProfileCount(profiles.length);
+  validateUnifiedSourceSizes(profiles.map((p) => p.yaml.length));
+}
+
+void validateUnifiedSourceSizes(Iterable<int> sizes) {
   // Every profile is stored under both profiles/ and providers/.
-  _checkPayloadSize(profiles.expand((p) => [p.yaml.length, p.yaml.length]));
+  _checkPayloadSize(sizes.expand((size) => [size, size]));
 }
 
 void validateUnifiedOutputSize(

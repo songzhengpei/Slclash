@@ -4,9 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show Headers;
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:path/path.dart' as p;
 
@@ -158,15 +156,6 @@ extension ProfileExtension on Profile {
 
   String get updatingKey => 'profile_$id';
 
-  Future<Profile?> checkAndUpdateAndCopy() async {
-    final mFile = await _getFile();
-    final isExists = await mFile.exists();
-    if (isExists || url.isEmpty) {
-      return null;
-    }
-    return update();
-  }
-
   Future<File> _getFile() async {
     final path = await appPath.getProfilePath(id.toString());
     return File(path);
@@ -190,48 +179,6 @@ extension ProfileExtension on Profile {
       bytes: response.data ?? Uint8List(0),
       headers: response.headers,
     );
-  }
-
-  Future<Profile> update() async {
-    final response = await downloadSource();
-    return copyWith(
-      label: label.takeFirstValid([response.fallbackLabel, id.toString()]),
-      subscriptionInfo: response.subscriptionInfo,
-    ).saveFile(response.bytes);
-  }
-
-  Future<Profile> saveFile(Uint8List bytes) async {
-    final mFile = await _getFile();
-    final token = profileSourceMutationOwner.begin(id);
-    late final StagedProfileFile staged;
-    try {
-      staged = await stageProfileFile(
-        targetPath: mFile.path,
-        bytes: bytes,
-        validate: coreController.validateConfig,
-      );
-    } catch (_) {
-      if (!profileSourceMutationOwner.isCurrent(token)) {
-        throw const ProfileSourceMutationSuperseded();
-      }
-      rethrow;
-    }
-    try {
-      final outcome = await profileSourceMutationOwner.commit(
-        token,
-        staged.commit,
-      );
-      if (outcome == ProfileSourceMutationOutcome.superseded) {
-        throw const ProfileSourceMutationSuperseded();
-      }
-    } finally {
-      await staged.dispose();
-    }
-    return copyWith(lastUpdateDate: DateTime.now());
-  }
-
-  Future<Profile> saveFileWithPath(String path) async {
-    return saveFile(await File(path).readAsBytes());
   }
 }
 
@@ -319,6 +266,9 @@ final class StagedProfileFile {
 
   final File _staging;
   final String _targetPath;
+
+  String get stagingPath => _staging.path;
+  String get targetPath => _targetPath;
 
   Future<void> commit() => _staging.rename(_targetPath);
 

@@ -23,6 +23,14 @@ import 'l10n/l10n.dart';
 import 'models/models.dart';
 import 'providers/providers.dart';
 import 'services/backup/restore_service.dart';
+import 'services/profile_source_commit.dart';
+
+// A committed deletion can precede the preference write. Preserve explicit
+// non-selection and use the same database ordering as a live deletion.
+int? resolveStartupProfileId(int? selected, List<Profile> profiles) {
+  if (selected == null || profiles.getProfile(selected) != null) return selected;
+  return profiles.firstOrNull?.id;
+}
 
 class GlobalState {
   static GlobalState? _instance;
@@ -102,6 +110,7 @@ class GlobalState {
     final appStateOverrides = buildAppStateOverrides(appState);
     packageInfo = await PackageInfo.fromPlatform();
     StartupTrace.mark('package_info');
+    await recoverProfileSources(database, await appPath.homeDirPath);
     await RestoreService(
       database: database,
       paths: RestorePaths(
@@ -134,7 +143,13 @@ class GlobalState {
     );
     StartupTrace.mark('migration');
 
+    final profiles = await database.profilesDao.query().get();
+    StartupTrace.mark('database_profiles');
     final config = migratedConfig.copyWith(
+      currentProfileId: resolveStartupProfileId(
+        migratedConfig.currentProfileId,
+        profiles,
+      ),
       themeProps: normalizeThemeProps(migratedConfig.themeProps),
     );
     if (config != migratedConfig) {
@@ -145,9 +160,8 @@ class GlobalState {
     container = ProviderContainer(
       overrides: [...appStateOverrides, ...configOverrides],
     );
-    final profiles = await database.profilesDao.query().get();
-    StartupTrace.mark('database_profiles');
-    container.read(profilesProvider.notifier).setAndReorder(profiles);
+    // Seed the projection without writing the just-recovered rows back.
+    container.read(profilesProvider.notifier).resetFromRestore(profiles);
     await AppLocalizations.load(
       utils.getLocaleForString(config.appSettingProps.locale) ??
           WidgetsBinding.instance.platformDispatcher.locale,

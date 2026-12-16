@@ -30,6 +30,32 @@ final class ProfileSourceMutationOwner {
   Future<void> _restoreTail = Future<void>.value();
   Future<void> _newProfileTail = Future<void>.value();
 
+  // Advance even on a failed transaction. A materializer outside the gate
+  // might have observed a temporary file that was subsequently rolled back.
+  int _sourceRevision = 0;
+
+  /// Reserve all source gates at once, including IDs not yet discovered by
+  /// the DB query. Never acquire a nested gate or call the core from [read].
+  /// Unlike a restore, a snapshot does not supersede queued source updates.
+  Future<T> readAllCommitted<T>(Future<T> Function(int revision) read) async {
+    final release = Completer<void>();
+    final predecessors = {
+      _restoreTail,
+      _newProfileTail,
+      for (final state in _states.values) state.tail,
+    };
+    _restoreTail = _newProfileTail = release.future;
+    for (final state in _states.values) {
+      state.tail = release.future;
+    }
+    try {
+      await Future.wait(predecessors);
+      return await read(_sourceRevision);
+    } finally {
+      release.complete();
+    }
+  }
+
   _ProfileSourceMutationState _stateFor(int profileId) => _states.putIfAbsent(
     profileId,
     () => _ProfileSourceMutationState()..tail = _newProfileTail,
@@ -70,6 +96,7 @@ final class ProfileSourceMutationOwner {
       if (!isCurrent(token)) {
         return ProfileSourceMutationOutcome.superseded;
       }
+      ++_sourceRevision;
       await transaction();
       return ProfileSourceMutationOutcome.committed;
     } finally {
@@ -90,6 +117,7 @@ final class ProfileSourceMutationOwner {
     state.tail = release.future;
     await predecessor;
     try {
+      ++_sourceRevision;
       await transaction();
     } finally {
       release.complete();
@@ -117,6 +145,7 @@ final class ProfileSourceMutationOwner {
     }
     try {
       await Future.wait(predecessors);
+      ++_sourceRevision;
       await transaction();
       // In-flight requests issued against the old rows must not replace the
       // newly restored sources. A failed restore leaves queued requests valid.

@@ -135,6 +135,7 @@ class RestoreService {
     bool override,
     Set<int> observedIds,
   ) async {
+    await requireSettledProfileSources(p.dirname(paths.profilesDirectory));
     final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
     // Even a subscriptions-only restore owns the selected profile id.
     // Persist it before COMMIT, without exporting or resetting local options.

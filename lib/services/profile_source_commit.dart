@@ -1,13 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:fl_clash/common/constant.dart' show profilesDirectoryName;
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:path/path.dart' as p;
 
 import 'profile_source_mutation.dart';
+
+part 'profile_source_journal.dart';
 
 File profileOwnerFile(String home, int id) =>
     File(p.join(home, '.runtime-owners', '$id'));
@@ -18,16 +22,14 @@ Future<String> captureProfileOwner(String home, int id) =>
     profileSourceMutationOwner.readCommitted(id, () => _ensureOwner(home, id));
 
 Future<String> _ensureOwner(String home, int id) async {
+  await requireSettledProfileSource(home, id);
   final file = profileOwnerFile(home, id);
-  if (await file.exists()) {
+  await _directoryExists(file.parent);
+  if (await _fileExists(file)) {
     final value = await file.readAsString();
     if (RegExp(r'^[a-f0-9]{32}$').hasMatch(value)) return value;
   }
-  final random = Random.secure();
-  final value = List.generate(
-    16,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
+  final value = _randomToken();
   await file.parent.create(recursive: true);
   final stage = File('${file.path}.$value.tmp');
   try {
@@ -39,51 +41,28 @@ Future<String> _ensureOwner(String home, int id) async {
   return value;
 }
 
-/// Called inside the source gate after SQLite committed a replacement.
-/// A missing marker already fails closed. A fresh marker additionally allows
-/// native storage to reclaim the old snapshot without confusing an in-flight
-/// transaction with a completed deletion.
-Future<void> retireProfileOwner(String home, int id) async {
-  try {
-    await _ensureOwner(home, id);
-  } on FileSystemException {
-    // The next capture retries generation.
-  }
+String _randomToken() {
+  final random = Random.secure();
+  return List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
 }
 
-Future<void> deleteProfileAndOwner(Database db, String home, int id) async {
-  final marker = profileOwnerFile(home, id);
-  if (!await marker.exists()) {
-    await db.deleteProfileLifetime(id);
-    return;
-  }
-  final undo = await marker.parent.createTemp('.delete-');
-  final backup = File(p.join(undo.path, 'owner'));
-  var retain = false;
-  try {
-    await marker.rename(backup.path);
-    try {
-      await db.deleteProfileLifetime(id);
-    } catch (failure) {
-      try {
-        if (await marker.exists()) throw StateError('Profile owner changed');
-        await backup.rename(marker.path);
-      } catch (_) {
-        retain = true;
-        throw ProfileSourceRollbackFailure(failure, undo.path);
-      }
-      rethrow;
-    }
-    await retireProfileOwner(home, id);
-  } finally {
-    if (!retain) {
-      try {
-        await undo.delete(recursive: true);
-      } on FileSystemException {
-        // The authoritative row and marker already agree.
-      }
-    }
-  }
+Future<void> deleteProfileAndOwner(
+  Database db,
+  String home,
+  int id, {
+  void Function(String)? onProgress,
+}) async {
+  final journal = _ProfileSourceJournal(db, home, id);
+  await journal.run<void>(
+    nextDigest: null,
+    rotate: true,
+    update: () => db.deleteProfileLifetime(id),
+    staged: null,
+    onProgress: onProgress,
+  );
 }
 
 Future<void> invalidateProfileOwner(String home, int id) async {
@@ -111,22 +90,19 @@ Future<Profile> commitProfileSource({
   required Profile? original,
   required bool edit,
   ProfileSourceResponse? response,
+  void Function(String)? onProgress,
 }) async {
   final digest = sha256.convert(bytes);
   final home = target.parent.parent.path;
-  final marker = profileOwnerFile(home, input.id);
+  final journal = _ProfileSourceJournal(db, home, input.id);
+  if (!p.equals(target.path, journal.source.path)) throw _unsettled;
   final rotate = original == null || input.url != original.url;
-  final undo = await target.parent.createTemp('.source-');
-  final prior = File(p.join(undo.path, 'old'));
-  final priorOwner = File(p.join(undo.path, 'owner'));
-  var published = false;
-  var invalidated = false;
-  var retain = false;
-  late final Profile committed;
-  try {
-    if (await target.exists()) await target.copy(prior.path);
-    if (rotate && await marker.exists()) await marker.copy(priorOwner.path);
-    committed = await db.transaction(() async {
+  return journal.run<Profile>(
+    nextDigest: digest.toString(),
+    rotate: rotate,
+    staged: staged,
+    onProgress: onProgress,
+    update: () async {
       final raw = await (db.select(
         db.profiles,
       )..where((r) => r.id.equals(input.id))).getSingleOrNull();
@@ -186,46 +162,9 @@ Future<Profile> commitProfileSource({
                 );
         if (changed != 1) throw const ProfileSourceMutationSuperseded();
       }
-      if (rotate) {
-        await invalidateProfileOwner(home, input.id);
-        invalidated = true;
-      }
-      await staged.commit();
-      published = true;
       return merged;
-    });
-  } catch (failure) {
-    try {
-      if (published) {
-        // Never compensate over a different file written outside this gate.
-        if (await sha256.bind(target.openRead()).first != digest) {
-          throw StateError('Profile source changed during compensation');
-        }
-        if (await prior.exists()) {
-          await prior.rename(target.path);
-        } else {
-          await target.delete();
-        }
-      }
-      if (invalidated && await priorOwner.exists() && !await marker.exists()) {
-        await priorOwner.rename(marker.path);
-      }
-    } catch (_) {
-      retain = true;
-      throw ProfileSourceRollbackFailure(failure, undo.path);
-    }
-    rethrow;
-  } finally {
-    if (!retain) {
-      try {
-        await undo.delete(recursive: true);
-      } on FileSystemException {
-        // Temporary cleanup cannot change the result of SQLite COMMIT.
-      }
-    }
-  }
-  if (rotate) await retireProfileOwner(home, input.id);
-  return committed;
+    },
+  );
 }
 
 /// A form may predate a refresh or a selection change. Apply only fields
@@ -251,6 +190,7 @@ Future<void> commitConfirmedSelections({
   required Map<String, String> choices,
   required void Function(Map<String, String>) publish,
 }) => profileSourceMutationOwner.readCommitted(profileId, () async {
+  await requireSettledProfileSource(home, profileId);
   final marker = profileOwnerFile(home, profileId);
   if (!await marker.exists() || await marker.readAsString() != owner) return;
   final merged = await db.transaction(() async {

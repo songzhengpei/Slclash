@@ -6,7 +6,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken;
-import 'package:path/path.dart';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -32,10 +31,7 @@ import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/services/providers/provider_side_load.dart';
-import 'package:fl_clash/services/unified_backup_export/exporter.dart';
-import 'package:fl_clash/services/unified_backup_export/models.dart';
-import 'package:fl_clash/services/unified_backup_export/profile_materializer.dart';
-import 'package:fl_clash/services/unified_backup_export/validator.dart';
+import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
@@ -1896,16 +1892,17 @@ class SetupAction extends _$SetupAction {
     // Read bytes only after that source transaction (or its undo) completes.
     Future<Uint8List> loadCommittedSnapshot() =>
         profileSourceMutationOwner.readCommitted(profileId, () async {
+          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
           final profilePath = await appPath.getProfilePath(
             profileId.toString(),
           );
           return File(profilePath).readAsBytes();
         });
     Future<MihomoConfigMap> loadCommittedNormalized() =>
-        profileSourceMutationOwner.readCommitted(
-          profileId,
-          () => coreController.getConfig(profileId),
-        );
+        profileSourceMutationOwner.readCommitted(profileId, () async {
+          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
+          return coreController.getConfig(profileId);
+        });
 
     if (usesScript) {
       rawConfig = await resolveScriptSnapshotRuntimeBase(
@@ -2367,78 +2364,32 @@ class BackupAction extends _$BackupAction {
   @override
   void build() {}
 
+  // Restore releases the file gates before updating currentProfileIdProvider.
+  // Do not pair a newly restored source set with the old selected ID.
+  int _restores = 0;
+
   Future<String> backup() async {
-    final profiles = ref.read(profilesProvider);
-    validateUnifiedProfileCount(profiles.length);
-    final currentProfileId = ref.read(currentProfileIdProvider);
-    final profilesPath = await appPath.profilesPath;
-    final exportProfiles = <UnifiedExportProfile>[];
-    for (final profile in profiles) {
-      final file = File(join(profilesPath, '${profile.id}.yaml'));
-      if (!await file.exists()) {
-        throw StateError(
-          'Cannot create backup: profile ${profile.id} is missing its YAML file',
+    final bytes = await buildCommittedBackup(
+      db: database,
+      profilesDirectory: await appPath.profilesPath,
+      workerArchivePath: await appPath.workerUnifiedArchivePath,
+      readCurrentId: () {
+        if (_restores != 0) throw StateError('Backup restore in progress');
+        return ref.read(currentProfileIdProvider);
+      },
+      normalizeProviderContent: (bytes) async {
+        final ready = await ensureRestoreValidationCoreReady(
+          isConnected: coreController.isCompleted,
+          connectCore: ref.read(coreActionProvider.notifier).connectCore,
+          isCoreInitialized: () async => coreController.isInit,
+          initializeCore: () =>
+              coreController.init(ref.read(versionProvider)),
         );
-      }
-      final info = profile.subscriptionInfo;
-      final materializedYaml = await materializeProfileForUnifiedExport(
-        profileId: profile.id,
-        profileBytes: await file.readAsBytes(),
-        profilesDirectory: profilesPath,
-        normalizeProviderContent: (bytes) async {
-          final ready = await ensureRestoreValidationCoreReady(
-            isConnected: coreController.isCompleted,
-            connectCore: ref.read(coreActionProvider.notifier).connectCore,
-            isCoreInitialized: () async => coreController.isInit,
-            initializeCore: () =>
-                coreController.init(ref.read(versionProvider)),
-          );
-          if (!ready) {
-            throw StateError(
-              currentAppLocalizations.proxyCoreCannotReadProvider,
-            );
-          }
-          return coreController.normalizeProviderContent(bytes);
-        },
-      );
-      exportProfiles.add(
-        UnifiedExportProfile(
-          androidId: profile.id,
-          name: profile.realLabel,
-          sourceUrl: profile.url,
-          yaml: materializedYaml.yaml,
-          providerSourceYaml: materializedYaml.providerSourceYaml,
-          updated:
-              (profile.lastUpdateDate ?? DateTime.fromMillisecondsSinceEpoch(0))
-                  .millisecondsSinceEpoch ~/
-              1000,
-          autoUpdate: profile.realAutoUpdate,
-          updateIntervalMinutes: profile.autoUpdateDuration.inMinutes,
-          subscriptionInfo: info == null
-              ? null
-              : {
-                  'upload': info.upload,
-                  'download': info.download,
-                  'total': info.total,
-                  'expire': info.expire,
-                },
-          externalProvidersFlattened:
-              materializedYaml.externalProvidersFlattened,
-          localFile: profile.type == ProfileType.file,
-        ),
-      );
-    }
-    final importedArchiveFile = File(await appPath.workerUnifiedArchivePath);
-    final trustedArchive = await importedArchiveFile.exists()
-        ? await importedArchiveFile.readAsBytes()
-        : null;
-    final bytes = const UnifiedV1Exporter().build(
-      UnifiedExportInput(
-        profiles: exportProfiles,
-        currentAndroidId: currentProfileId,
-        trustedArchive: trustedArchive,
-        generatorVersion: '1.0.0',
-      ),
+        if (!ready) {
+          throw StateError(currentAppLocalizations.proxyCoreCannotReadProvider);
+        }
+        return coreController.normalizeProviderContent(bytes);
+      },
     );
     final target = File(await appPath.tempFilePath);
     await target.writeAsBytes(bytes, flush: true);
@@ -2446,6 +2397,15 @@ class BackupAction extends _$BackupAction {
   }
 
   Future<BackupRestoreOutcome> restore() async {
+    ++_restores;
+    try {
+      return await _restore();
+    } finally {
+      --_restores;
+    }
+  }
+
+  Future<BackupRestoreOutcome> _restore() async {
     final restoreWatch = Stopwatch()..start();
     final restoreStrategy = ref.read(
       appSettingProvider.select((state) => state.restoreStrategy),
@@ -3093,10 +3053,10 @@ class ProxiesAction extends _$ProxiesAction {
   Future<String?> _ownerFor(int profileId) async {
     try {
       final file = profileOwnerFile(await appPath.homeDirPath, profileId);
-      return await profileSourceMutationOwner.readCommitted(
-        profileId,
-        () async => await file.exists() ? await file.readAsString() : null,
-      );
+      return await profileSourceMutationOwner.readCommitted(profileId, () async {
+        await requireSettledProfileSource(await appPath.homeDirPath, profileId);
+        return await file.exists() ? await file.readAsString() : null;
+      });
     } catch (_) {
       return null;
     }
@@ -4553,15 +4513,10 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> clearEffect(int profileId) async {
-    final profilePath = await appPath.getProfilePath(profileId.toString());
+    // The source transaction has already retired the YAML and its owner.
     final providersDirPath = await appPath.getProvidersDirPath(
       profileId.toString(),
     );
-    final profileFile = File(profilePath);
-    final isExists = await profileFile.exists();
-    if (isExists) {
-      await profileFile.safeDelete(recursive: true);
-    }
     final message = await coreController.deleteFile(providersDirPath);
     if (message.isNotEmpty) {
       throw ProfileResourceCleanupException(message);
