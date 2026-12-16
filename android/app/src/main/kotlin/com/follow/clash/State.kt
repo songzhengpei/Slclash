@@ -9,6 +9,7 @@ import com.follow.clash.plugins.TilePlugin
 import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
+import com.follow.clash.service.models.notificationStopData
 import com.google.gson.Gson
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.atomic.AtomicLong
@@ -47,7 +48,7 @@ internal fun permissionIntentIsCurrent(expected: Long, pending: Long?, stopEpoch
     expected == stopEpoch && pending == expected
 
 internal enum class StopRequestAction {
-    CANCEL_PENDING_START,
+    CANCEL_AND_CHECK_RECOVERY,
     FULL_STOP,
     WAIT_FOR_TRANSITION,
 }
@@ -59,10 +60,19 @@ internal fun stopRequestActionForSessionState(
     SessionState.RUNNING, SessionState.PAUSED, SessionState.STARTING -> StopRequestAction.FULL_STOP
     SessionState.STOPPING -> if (errorCode != null) StopRequestAction.FULL_STOP
         else StopRequestAction.WAIT_FOR_TRANSITION
-    else -> StopRequestAction.CANCEL_PENDING_START
+    SessionState.STOPPED -> StopRequestAction.CANCEL_AND_CHECK_RECOVERY
+    else -> StopRequestAction.WAIT_FOR_TRANSITION
 }
 
-internal fun stopRequestAction(cached: SessionSnapshot, fresh: SessionSnapshot): StopRequestAction {
+internal fun stopRequestAction(
+    cached: SessionSnapshot,
+    fresh: SessionSnapshot,
+    notificationTarget: String? = null,
+): StopRequestAction {
+    if (notificationTarget != null) {
+        if (notificationTarget != fresh.notificationStopData()) return StopRequestAction.WAIT_FOR_TRANSITION
+        return stopRequestActionForSessionState(fresh.state, fresh.lastErrorCode)
+    }
     if (fresh.state != SessionState.STOPPED && cached.sessionId != 0L &&
         cached.sessionId != fresh.sessionId) return StopRequestAction.WAIT_FOR_TRANSITION
     return stopRequestActionForSessionState(fresh.state, fresh.lastErrorCode)
@@ -87,11 +97,12 @@ object State {
 
     val runLock = Mutex()
     private val stopEpoch = AtomicLong(0)
+    val currentStopEpoch: Long get() = stopEpoch.get()
     private var pendingStartEpoch: Long? = null
 
     var runTime: Long = 0
 
-    var sessionSnapshot: SessionSnapshot = SessionSnapshot.stopped()
+    @Volatile var sessionSnapshot: SessionSnapshot = SessionSnapshot.stopped()
 
     @get:Synchronized @set:Synchronized
     var sharedState: SharedState = SharedState()
@@ -114,21 +125,19 @@ object State {
         get() = flutterEngine?.plugin<TilePlugin>()
 
     suspend fun handleToggleAction() {
-        handleSyncState()
+        val expectedEpoch = currentStopEpoch
+        val observed = handleSyncState() ?: return
         Phase4Mark.emit(
             "vpn_action_requested",
             mapOf("action" to "toggle", "source" to "temp_activity", "run_state" to runStateFlow.value),
         )
-        var action: (suspend () -> Unit)?
-        runLock.withLock {
-            action = when (toggleCommandForSessionState(sessionSnapshot.state)) {
-                SessionCommand.STOP -> ::handleStopServiceAction
-                SessionCommand.SMART_RESUME -> ::handleSmartResumeAction
-                SessionCommand.START -> ::handleStartServiceAction
-                SessionCommand.NONE -> null
-            }
+        if (expectedEpoch != currentStopEpoch) return
+        when (toggleCommandForSessionState(observed.state)) {
+            SessionCommand.STOP -> handleStopServiceAction(observed)
+            SessionCommand.SMART_RESUME -> handleSmartResumeAction()
+            SessionCommand.START -> handleStartServiceAction(expectedEpoch)
+            SessionCommand.NONE -> Unit
         }
-        action?.invoke()
     }
 
     suspend fun handleSmartStopAction() {
@@ -207,7 +216,8 @@ object State {
         runStateFlow.tryEmit(runState)
     }
 
-    suspend fun handleStartServiceAction() {
+    suspend fun handleStartServiceAction(expectedEpoch: Long = currentStopEpoch) {
+        if (expectedEpoch != currentStopEpoch) return
         Service.bind()
         Service.clearTaskRemovalStop()
         Phase4Mark.emit(
@@ -217,23 +227,28 @@ object State {
         if (!reconcilePendingBeforeExplicitStart()) {
             return
         }
-        tilePlugin?.handleStart()
+        if (expectedEpoch != currentStopEpoch) return
+        tilePlugin?.handleStart(expectedEpoch)
         if (flutterEngine != null) {
             return
         }
-        startServiceWithPref()
+        startServiceWithPref(expectedEpoch)
     }
 
-    suspend fun handleStopServiceAction() {
-        handleSyncState()
+    suspend fun handleStopServiceAction(
+        observed: SessionSnapshot = sessionSnapshot,
+        notificationTarget: String? = null,
+    ) {
         Phase4Mark.emit(
             "vpn_action_requested",
             mapOf("action" to "stop", "source" to "android_action", "run_state" to runStateFlow.value),
         )
-        tilePlugin?.handleStop()
-        val stopped = stopServiceAndAwait()
-        if (flutterEngine != null) {
-            return
+        // Android owns this command. A delayed notification must never
+        // dispatch another stop against whichever session is running then.
+        val stopped = try {
+            stopServiceAndAwait(observed, notificationTarget)
+        } finally {
+            tilePlugin?.handleSync()
         }
         if (stopped) {
             GlobalState.application.showToast(sharedState.stopTip)
@@ -333,10 +348,11 @@ object State {
         }
     }
 
-    private fun startServiceWithPref() {
+    private fun startServiceWithPref(expectedEpoch: Long) {
         GlobalState.launch {
+            if (expectedEpoch != currentStopEpoch) return@launch
             sharedState = GlobalState.application.sharedState
-            setupAndStart()
+            setupAndStart(expectedEpoch)
         }
     }
 
@@ -350,8 +366,7 @@ object State {
         )
     }
 
-    private suspend fun setupAndStart() {
-        val expectedEpoch = stopEpoch.get()
+    private suspend fun setupAndStart(expectedEpoch: Long) {
         Service.bind()
         syncState()
         val initParams = mutableMapOf<String, Any>()
@@ -473,32 +488,33 @@ object State {
         }
     }
 
-    suspend fun stopServiceAndAwait(): Boolean {
-        val cached = sessionSnapshot
-        stopEpoch.incrementAndGet()
+    suspend fun stopServiceAndAwait(
+        cached: SessionSnapshot = sessionSnapshot,
+        notificationTarget: String? = null,
+    ): Boolean {
+        if (notificationTarget == null) stopEpoch.incrementAndGet()
         return runLock.withLock {
-            pendingStartEpoch = null
+            if (notificationTarget == null) pendingStartEpoch = null
             // A sticky recovery may be waiting for network while Flutter
             // still sees STOPPED. Only an explicit stop takes this path.
             Service.bind()
             val current = Service.getSessionSnapshot().getOrNull() ?: return@withLock false
             applySnapshot(current)
-            when (stopRequestAction(cached, current)) {
-                StopRequestAction.CANCEL_PENDING_START -> {
-                    // A Flutter Start can still be preparing Core/config or
-                    // waiting for VPN permission while the authoritative
-                    // native session remains STOPPED. Invalidating stopEpoch
-                    // above is sufficient; dispatching a remote full-stop here
-                    // would tear down the service underneath that cancelled
-                    // request and surface a spurious binder disconnect.
-                    return@withLock current.state == SessionState.STOPPED
+            when (stopRequestAction(cached, current, notificationTarget)) {
+                StopRequestAction.CANCEL_AND_CHECK_RECOVERY -> {
+                    // Zero only checks/revokes dormant recovery. It never
+                    // stops a listener or disconnects a preparing Core.
+                    if (current.sessionId != 0L) return@withLock false
                 }
                 StopRequestAction.WAIT_FOR_TRANSITION -> {
                     // Another generation owns this session, or the first
                     // stop is still active without a reported error.
                     return@withLock false
                 }
-                StopRequestAction.FULL_STOP -> Unit
+                StopRequestAction.FULL_STOP -> if (notificationTarget != null) {
+                    stopEpoch.incrementAndGet()
+                    pendingStartEpoch = null
+                }
             }
             try {
                 runStateFlow.tryEmit(RunState.PENDING)
@@ -514,7 +530,7 @@ object State {
                 if (result.success) {
                     applySnapshot(
                         Service.getSessionSnapshot().getOrNull()
-                            ?: SessionSnapshot.stopped()
+                            ?: SessionSnapshot.stopped(result.errorCode, result.message)
                     )
                 } else {
                     GlobalState.log("Stop failed: ${result.errorCode} ${result.message}")

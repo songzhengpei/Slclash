@@ -102,6 +102,25 @@ internal class SettingsGate {
 
     fun sessionChanged() { transitions.incrementAndGet() }
 
+    // A lost acknowledgement revokes publication, not responsibility for
+    // the installed runtime. Only the same physical session and exact Go
+    // revision may be isolated. A stop/revoke owns its own cleanup.
+    fun ownsRuntimeRepair(receipt: SettingsFence, snapshot: SessionSnapshot, blocked: Boolean): Boolean =
+        !blocked && revision == receipt.configRevision &&
+            receipt.sessionId > 0L && receipt.sessionId == snapshot.sessionId &&
+            receipt.state in setOf(SessionState.RUNNING, SessionState.PAUSED) &&
+            snapshot.state in setOf(SessionState.RUNNING, SessionState.PAUSED)
+
+    // Internal replay may follow a pause or a harmless intent change. It
+    // never renews the caller's authority and never crosses an incarnation.
+    fun replayFence(
+        receipt: SettingsFence, snapshot: SessionSnapshot, current: SettingsFence?, blocked: Boolean,
+    ): SettingsFence? = current?.takeIf {
+        !busy && ownsRuntimeRepair(receipt, snapshot, blocked) &&
+            it.configRevision == revision && it.sessionId == snapshot.sessionId &&
+            it.state == snapshot.state && it.epoch.substringBefore(':') == receipt.epoch.substringBefore(':')
+    }
+
     fun read(snapshot: SessionSnapshot, instance: String, intent: Long): SettingsFence? {
         if (busy) return null
         return SettingsFence(

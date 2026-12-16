@@ -67,6 +67,7 @@ private fun NetworkInfo.observeLink(properties: LinkProperties?) = observeLink(
 
 class NetworkObserveModule(private val service: Service) : Module() {
 
+    internal val controlPlane = PhysicalNetworkControlPlane()
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
     private val connectivity by lazy {
         service.getSystemService<ConnectivityManager>()
@@ -173,7 +174,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
             }
         }
         connectivity?.registerNetworkCallback(request, callback)
-        PhysicalNetworkControlPlane.setRefresher(::requestPhysicalNetworkRefresh)
+        controlPlane.setRefresher(::requestPhysicalNetworkRefresh)
         requestPhysicalNetworkRefresh(PhysicalNetworkUpdateReason.OBSERVER_REGISTERED)
     }
 
@@ -336,6 +337,8 @@ class NetworkObserveModule(private val service: Service) : Module() {
             reason = updateReason,
             validation = physicalPrimary?.value?.validation?.state ?: NetworkValidationState(),
             outboundNetworkId = nextPath?.networkId,
+            outboundAddresses = nextPath?.addresses.orEmpty(),
+            outboundValidation = nextPath?.validation,
         )
         // A callback can update generation while the snapshot is assembled.
         // Never publish that stale intermediate view.
@@ -378,7 +381,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
                 Phase4Mark.emit("core_update_dns", fields)
             }
         }
-        PhysicalNetworkControlPlane.publish(snapshot)
+        controlPlane.publish(snapshot)
         return snapshot
     }
 
@@ -389,7 +392,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
     }
 
     override suspend fun onUninstall() {
-        PhysicalNetworkControlPlane.setRefresher(null)
+        controlPlane.setRefresher(null)
         runCatching { connectivity?.unregisterNetworkCallback(callback) }
         generation.next()
         updates.cancel()

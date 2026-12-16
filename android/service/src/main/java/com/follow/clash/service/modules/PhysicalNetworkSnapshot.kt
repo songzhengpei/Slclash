@@ -26,7 +26,10 @@ data class PhysicalNetworkSnapshot(
     val timestamp: Long = System.currentTimeMillis(),
     val validation: NetworkValidationState = NetworkValidationState(),
     val outboundNetworkId: Long? = null,
+    val outboundAddresses: Set<String> = emptySet(),
+    val outboundValidation: NetworkValidationState? = null,
 ) {
+    // Only current, local IPv4 evidence can contribute to trusted LAN policy.
     val isKnown: Boolean get() = networkId != null && ipv4Addresses.isNotEmpty()
 }
 
@@ -74,29 +77,26 @@ internal fun physicalNetworkSelectionKey(
 )
 
 /**
- * Process-local fan-out for the single ConnectivityManager observer.
- * RemoteService owns both the observer and lifecycle consumer so Smart Pause
- * remains observable while the TUN/Core listener is paused. The last snapshot
- * is replayed after service recreation and then replaced by a system refresh.
+ * Owned by one service's observer, including while its TUN listener is paused.
+ * A new service starts without trust evidence. An old observer finishing
+ * asynchronously can neither publish to it nor unregister its refresher.
  */
-object PhysicalNetworkControlPlane {
-    @Volatile private var latest: PhysicalNetworkSnapshot? = null
+internal class PhysicalNetworkControlPlane {
     @Volatile private var consumer: ((PhysicalNetworkSnapshot) -> Unit)? = null
     @Volatile private var refresher:
         (suspend (PhysicalNetworkUpdateReason) -> PhysicalNetworkSnapshot?)? = null
 
     fun publish(snapshot: PhysicalNetworkSnapshot) {
-        latest = snapshot
         consumer?.invoke(snapshot)
     }
 
     fun attach(next: (PhysicalNetworkSnapshot) -> Unit) {
         consumer = next
-        latest?.let(next)
     }
 
     fun detach() {
         consumer = null
+        refresher = null
     }
 
     fun setRefresher(
@@ -107,5 +107,5 @@ object PhysicalNetworkControlPlane {
 
     suspend fun refresh(
         reason: PhysicalNetworkUpdateReason = PhysicalNetworkUpdateReason.EXPLICIT_REFRESH,
-    ): PhysicalNetworkSnapshot? = refresher?.invoke(reason) ?: latest
+    ): PhysicalNetworkSnapshot? = refresher?.invoke(reason)
 }

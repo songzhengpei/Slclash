@@ -59,6 +59,10 @@ class TempActivityManifestTest {
 
         assertTrue(quickIntentSource.contains("Components.TEMP_ACTIVITY.intent.apply"))
         assertTrue(tileSource.contains("QuickAction.TOGGLE.quickIntent"))
-        assertTrue(notificationSource.contains("QuickAction.STOP.quickIntent.toPendingIntent"))
+        assertTrue(notificationSource.contains("QuickAction.STOP.quickIntent.setData(Uri.parse(target))"))
+        assertTrue(notificationSource.contains("stop.toPendingIntent"))
+        val activity = File("src/main/kotlin/com/follow/clash/TempActivity.kt").readText()
+        assertTrue(activity.contains("intent.dataString?.let"))
+        assertTrue(activity.contains("handleStopServiceAction(notificationTarget = target)"))
     }
 }

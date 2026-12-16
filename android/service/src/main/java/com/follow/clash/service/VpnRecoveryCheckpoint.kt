@@ -293,6 +293,15 @@ internal class VpnRecoveryStore(
     fun peekValid() = read(cleanInvalid = false)
     fun readValid() = read(cleanInvalid = true)
 
+    // Only the admitted stop may inspect storage while reads are fenced.
+    fun definitelyEmpty(owner: RecoveryAccess.Generation): Boolean {
+        return gate.withStorage(owner, false) {
+            runCatching {
+                storage.checkpoint == null && storage.readGrant() == null && owner === gate.current
+            }.getOrDefault(false)
+        }
+    }
+
     private fun read(cleanInvalid: Boolean): VpnRecoveryCheckpoint? {
         val owner = gate.current
         if (!owner.readable) return null

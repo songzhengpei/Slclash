@@ -33,7 +33,6 @@ import com.follow.clash.service.models.getIpv4RouteAddress
 import com.follow.clash.service.models.getIpv6RouteAddress
 import com.follow.clash.service.modules.NetworkObserveModule
 import com.follow.clash.service.modules.NetworkConnectionRecoveryPolicy
-import com.follow.clash.service.modules.PhysicalNetworkControlPlane
 import com.follow.clash.service.modules.PhysicalNetworkSnapshot
 import com.follow.clash.service.modules.PhysicalNetworkUpdateReason
 import kotlinx.coroutines.CoroutineScope
@@ -229,7 +228,7 @@ class RemoteService : Service(), CoroutineScope {
                 updateForegroundAppObserver(it)
             }
         }
-        PhysicalNetworkControlPlane.attach(::onPhysicalNetworkSnapshot)
+        networkObserveModule.controlPlane.attach(::onPhysicalNetworkSnapshot)
         networkObserverJob = launch {
             runCatching { networkObserveModule.install() }
                 .onSuccess {
@@ -461,7 +460,7 @@ class RemoteService : Service(), CoroutineScope {
                 unknownRetryJob = null
                 unknownRetrySchedule.markExecuted()
             }
-            PhysicalNetworkControlPlane.refresh(
+            networkObserveModule.controlPlane.refresh(
                 PhysicalNetworkUpdateReason.UNKNOWN_RETRY,
             )
             requestSmartPauseEvaluation(PhysicalNetworkUpdateReason.UNKNOWN_RETRY.name)
@@ -1056,7 +1055,7 @@ class RemoteService : Service(), CoroutineScope {
                     persistRecoveryFailureLocked(recovery, failures)
             },
             refresh = { first ->
-                PhysicalNetworkControlPlane.refresh(
+                networkObserveModule.controlPlane.refresh(
                     if (first) PhysicalNetworkUpdateReason.PROCESS_RECOVERY
                     else PhysicalNetworkUpdateReason.UNKNOWN_RETRY,
                 )
@@ -1193,6 +1192,21 @@ class RemoteService : Service(), CoroutineScope {
     }
 
     private fun handleStopService(result: IOperationResultInterface, expected: Long? = null) {
+        if (expected == 0L) {
+            dispatchDormantStop(
+                lifecycle, GlobalState, runLock, recoveryStore,
+                ownsService = { State.settingsInstance == settingsInstance },
+                snapshot = { State.snapshot },
+                publish = { State.snapshot = it },
+                cancelRecovery = ::cancelRecoveryJobs,
+                begin = { owner ->
+                    VpnRecoveryWatchdog.cancel(this@RemoteService)
+                    recoveryStore.beginRevocation("explicit_stop", 0L, owner)
+                },
+                reply = { replyOperation(result, it) },
+            )
+            return
+        }
         val request = synchronized(lifecycle) {
             if (State.settingsInstance != settingsInstance ||
                 !matchesStopRequest(expected, exposedSnapshot().sessionId)) return@synchronized null
@@ -1566,11 +1580,12 @@ class RemoteService : Service(), CoroutineScope {
         checkSettings(request, deadline)
     }
 
+    private fun settingsBlocked() = VpnRecoveryStore.access.current.blocked ||
+        TaskRemovalStopStore.isRequested(this)
+
     private fun checkSettings(request: SettingsRequest, deadline: Long) {
         check(SystemClock.elapsedRealtime() < deadline)
-        val blocked = VpnRecoveryStore.access.current.blocked ||
-            TaskRemovalStopStore.isRequested(this)
-        check(settingsGate.permits(request, currentSettings(), blocked))
+        check(settingsGate.permits(request, currentSettings(), settingsBlocked()))
     }
 
     private val versions by lazy {
@@ -1640,17 +1655,52 @@ class RemoteService : Service(), CoroutineScope {
         }.getOrDefault(false)
     }
 
+    private suspend fun isolateUnconfirmedRuntime(receipt: SettingsFence) {
+        if (!settingsGate.ownsRuntimeRepair(receipt, State.snapshot, settingsBlocked())) return
+        settingsGate.isolateSelectionRuntime()
+        discardRuntime()
+        val result = stopPhysicalLocked()
+        // A stop or revoke may have taken ownership during the Binder call.
+        if (!settingsGate.ownsRuntimeRepair(receipt, State.snapshot, settingsBlocked())) return
+        clearRecoveryCheckpoint("unconfirmed_runtime")
+        val stopped = SessionSnapshot.stopped(ServiceErrorCode.INTERNAL_ERROR, "Runtime activation was not confirmed")
+        val next = State.cleanup.resolveLocked(
+            State.snapshot, delegateGeneration, delegate, result, CleanupReceipt(stopped),
+        )
+        if (result.success) State.options = null
+        // The originating Binder service can already be destroyed. Let the
+        // attached service publish the physical result and own cleanup retries.
+        val finish = State.onVpnRevoked
+        if (finish != null) finish(next)
+        else {
+            if (result.success) clearDelegate()
+            State.snapshot = next
+            if (!result.success) resumeCleanupLocked(detached = true)
+        }
+    }
+
+    // Binder may time out without a Go callback. Never release its ticket
+    // from a timer. Isolate only its physical session, after a short grace
+    // period for an already queued callback to start controlled replay.
+    private fun watchRuntimeCallback(receipt: SettingsFence, deadline: Long) = GlobalState.launch {
+        delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 5_000L)
+        runLock.withLock {
+            if (settingsGate.busy) isolateUnconfirmedRuntime(receipt)
+        }
+    }
+
     // Go may have installed a failed candidate, or publication may have
     // failed after activation. An explicit degraded runtime may also differ
     // from the last complete image. Replay only its same-owner checkpoint. Release
     // runLock while Go parses, but reserve a fresh gate revision so a competing
     // writer cannot be mistaken for this compensating operation.
-    private fun undoRuntimeCommit(
+    private suspend fun undoRuntimeCommit(
         request: SettingsRequest,
         candidate: RuntimeCandidate,
         deadline: Long,
         result: IOperationResultInterface,
         original: CandidateOutcome = CandidateOutcome("commit", "Runtime version was not committed", "failed"),
+        expired: Boolean = false,
     ) {
         settingsGate.isolateSelectionRuntime()
         checkSettings(request, deadline)
@@ -1663,11 +1713,16 @@ class RemoteService : Service(), CoroutineScope {
         }.getOrNull()
         discardRuntime()
         fun reply(fence: SettingsFence, restored: Boolean) {
+            if (expired) {
+                replySettings(result, null)
+                return
+            }
             val failure = original.copy(rollback = if (restored) "restored" else "failed")
             replySettings(result, fence, failure.message, failure)
         }
         if (previous == null) {
-            reply(request.expected, false)
+            isolateUnconfirmedRuntime(request.expected)
+            replySettings(result, null)
             return
         }
         val (image, staged) = previous
@@ -1676,6 +1731,7 @@ class RemoteService : Service(), CoroutineScope {
             checkSettings(request, deadline)
             val ticket = settingsGate.begin()
             val expected = request.expected.copy(configRevision = ticket)
+            val watchdog = watchRuntimeCallback(expected, deadline)
             val data = JsonObject().apply {
                 addProperty("stagedName", staged.name)
                 addProperty("expectedSha256", image.digest)
@@ -1686,16 +1742,20 @@ class RemoteService : Service(), CoroutineScope {
                     GlobalState.launch {
                         runLock.withLock {
                             if (!settingsGate.finish(ticket)) return@launch
+                            watchdog.cancel()
                             try {
                                 versions.requireSelected(image)
                                 val replay = candidateOutcome(raw, ticket)
-                                val operational = replay?.stage == "applied" &&
+                                val verified = replay?.stage == "applied" &&
                                     versions.baseline() == image.digest &&
-                                    delegate?.useService { it.isOperational() }?.getOrNull() == true
+                                    delegate?.useService { it.isOperational() }?.getOrNull() ==
+                                        (expected.state == SessionState.RUNNING)
                                 checkSettings(request.copy(expected = expected), deadline)
-                                val restored = settingsGate.confirmReplay(image, replay, operational)
+                                check(verified)
+                                val restored = settingsGate.confirmReplay(image, replay, verified)
                                 reply(expected, restored)
                             } catch (_: Exception) {
+                                isolateUnconfirmedRuntime(expected)
                                 replySettings(result, null)
                             } finally {
                                 staged.delete()
@@ -1705,6 +1765,8 @@ class RemoteService : Service(), CoroutineScope {
                 }
             } catch (error: Exception) {
                 settingsGate.finish(ticket)
+                watchdog.cancel()
+                isolateUnconfirmedRuntime(expected)
                 throw error
             }
         } catch (error: Exception) {
@@ -1763,6 +1825,7 @@ class RemoteService : Service(), CoroutineScope {
                 discardRuntime()
                 val ticket = settingsGate.begin()
                 val expected = request.expected.copy(configRevision = ticket)
+                val watchdog = watchRuntimeCallback(expected, deadline)
                 val data = JsonObject().apply {
                     addProperty("stagedName", staged.name)
                     addProperty("expectedSha256", image.digest)
@@ -1774,8 +1837,13 @@ class RemoteService : Service(), CoroutineScope {
                         GlobalState.launch {
                             runLock.withLock {
                                 if (!settingsGate.finish(ticket)) return@launch
+                                watchdog.cancel()
                                 val outcome = candidateOutcome(raw, ticket)
                                 try {
+                                    if (expected.sessionId != State.snapshot.sessionId) {
+                                        replySettings(result, null)
+                                        return@launch
+                                    }
                                     if (outcome == null || outcome.rollback == "failed") {
                                         settingsGate.isolateSelectionRuntime()
                                     }
@@ -1793,6 +1861,7 @@ class RemoteService : Service(), CoroutineScope {
                                         undoRuntimeCommit(owned, candidate, deadline, result, outcome)
                                         return@launch
                                     }
+                                    check(outcome.rollback != "failed" || expected.state == SessionState.STOPPED)
                                     if (outcome.stage == "applied") {
                                         val running = expected.state == SessionState.RUNNING
                                         if (running) {
@@ -1811,6 +1880,27 @@ class RemoteService : Service(), CoroutineScope {
                                     replySettings(result, expected, outcome.message, outcome)
                                 } catch (_: Exception) {
                                     discardRuntime()
+                                    if (outcome == null || outcome.stage == "applied" ||
+                                        outcome.rollback == "failed") {
+                                        val repair = settingsGate.replayFence(
+                                            expected, State.snapshot, currentSettings(), settingsBlocked(),
+                                        )
+                                        if (repair != null && !restoring()) {
+                                            // Use a new internal budget, not the stale caller's
+                                            // deadline. Only profile setup permits a paused replay.
+                                            try {
+                                                undoRuntimeCommit(
+                                                    request.copy(expected = repair, operation = "profileSetup"),
+                                                    RuntimeCandidate(image, staged, repair, false, base, fallback),
+                                                    SystemClock.elapsedRealtime() + 30_000L, result, expired = true,
+                                                )
+                                                return@launch
+                                            } catch (_: Exception) {
+                                                // No replay dispatched. Fail closed below.
+                                            }
+                                        }
+                                        isolateUnconfirmedRuntime(expected)
+                                    }
                                     replySettings(result, null)
                                 } finally {
                                     if (pendingRuntime?.staged != staged) staged.delete()
@@ -1821,6 +1911,8 @@ class RemoteService : Service(), CoroutineScope {
                     dispatched = true
                 } catch (failure: Exception) {
                     settingsGate.finish(ticket)
+                    watchdog.cancel()
+                    isolateUnconfirmedRuntime(expected)
                     throw failure
                 }
             }
@@ -2336,7 +2428,7 @@ class RemoteService : Service(), CoroutineScope {
             updateForegroundAppObserver()
             requestSmartPauseEvaluation(PhysicalNetworkUpdateReason.CONFIG_CHANGE.name)
             launch {
-                PhysicalNetworkControlPlane.refresh(
+                networkObserveModule.controlPlane.refresh(
                     PhysicalNetworkUpdateReason.CONFIG_CHANGE,
                 )
                 requestSmartPauseEvaluation(PhysicalNetworkUpdateReason.CONFIG_CHANGE.name)
@@ -2345,7 +2437,7 @@ class RemoteService : Service(), CoroutineScope {
 
         override fun reevaluateSmartPause(result: IResultInterface) {
             launch {
-                PhysicalNetworkControlPlane.refresh(
+                networkObserveModule.controlPlane.refresh(
                     PhysicalNetworkUpdateReason.APP_FOREGROUND,
                 )
                 val generation = requestSmartPauseEvaluation(
@@ -2434,7 +2526,7 @@ class RemoteService : Service(), CoroutineScope {
         if (State.onVpnRevoked === finishVpnRevocation) State.onVpnRevoked = null
         if (State.onDelegateDisconnected === disconnected) State.onDelegateDisconnected = null
         foregroundAppObserver.close()
-        PhysicalNetworkControlPlane.detach()
+        networkObserveModule.controlPlane.detach()
         resetAllPolicyRetries()
         policyExecutor.close()
         runBlocking {

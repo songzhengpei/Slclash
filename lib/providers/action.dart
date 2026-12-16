@@ -964,9 +964,11 @@ class SetupAction extends _$SetupAction {
     return applied;
   }
 
-  Future<bool> _handleStart() async {
+  Future<bool> _handleStart(int? stopEpoch) async {
     if (!ref.read(suspendProvider)) {
-      final started = await coreController.startListener();
+      final started = system.isAndroid
+          ? await service?.start(expectedStopEpoch: stopEpoch) ?? false
+          : await coreController.startListener();
       StartupTrace.mark(
         'vpn_listener_start',
         extras: {'success': started, 'source': 'setup_action'},
@@ -1348,7 +1350,9 @@ class SetupAction extends _$SetupAction {
     }
     commonPrint.log('init status');
     StartupTrace.mark('initStatus.begin');
+    final initStopEpoch = system.isAndroid ? await service?.stopEpoch() : null;
     if (system.isAndroid) {
+      if (initStopEpoch == null || !_lifecycle.isCurrent(initIntent)) return;
       if (!await _updateStartTime()) return;
       StartupTrace.mark('updateStartTime');
     }
@@ -1389,7 +1393,7 @@ class SetupAction extends _$SetupAction {
         StartupTrace.mark('core_init_failed');
       }
       if (!_lifecycle.isCurrent(initIntent)) return;
-      await updateStatus(true, isInit: true);
+      await updateStatus(true, isInit: true, expectedStopEpoch: initStopEpoch);
     } else {
       globalState.needInitStatus = false;
       ref.read(runTimeProvider.notifier).value = null;
@@ -1426,7 +1430,19 @@ class SetupAction extends _$SetupAction {
     }
   }
 
-  Future<void> updateStatus(bool isStart, {bool isInit = false}) async {
+  Future<void> updateStatus(
+    bool isStart, {
+    bool isInit = false,
+    int? expectedStopEpoch,
+  }) async {
+    // A delayed tile Start must not supersede a newer Dart intent.
+    if (expectedStopEpoch != null) {
+      final previous = _lifecycle.generation;
+      final current = await service?.stopEpoch();
+      if (current != expectedStopEpoch || !_lifecycle.isCurrent(previous)) {
+        return;
+      }
+    }
     final intent = isInit ? _lifecycle.generation : _lifecycle.begin();
     if (!isStart) {
       _runtimeConfigCommitOwner.beginRequest();
@@ -1434,16 +1450,29 @@ class SetupAction extends _$SetupAction {
       // permission request without waiting for that request to finish.
       await handleStop();
       return;
-    } else if (!isInit) {
-      await globalState.attach();
     }
+    // Fence preparation before attaching or joining the profile queue.
+    final stopEpoch = expectedStopEpoch ?? await service?.stopEpoch();
+    if ((system.isAndroid && stopEpoch == null) ||
+        !_lifecycle.isCurrent(intent)) {
+      return;
+    }
+    if (!isInit) await globalState.attach();
     if (!_lifecycle.isCurrent(intent)) return;
-    await _lifecycle.commit(intent, () =>
-        _updateStatusOwned(isStart, isInit: isInit, intent: intent));
+    await _lifecycle.commit(
+      intent,
+      () => _updateStatusOwned(
+        isStart,
+        isInit: isInit,
+        intent: intent,
+        stopEpoch: stopEpoch,
+      ),
+    );
   }
 
   Future<void> _updateStatusOwned(bool isStart, {
     required bool isInit, required int intent,
+    required int? stopEpoch,
   }) async {
     StartupTrace.mark(
       'vpn_action_requested',
@@ -1476,7 +1505,7 @@ class SetupAction extends _$SetupAction {
           allowProfileFallback: !isInit,
           preloadInvoke: () async {
             if (!_lifecycle.isCurrent(intent)) return;
-            started = await _handleStart();
+            started = await _handleStart(stopEpoch);
           },
         );
 
@@ -2713,6 +2742,11 @@ class CoreAction extends _$CoreAction {
   Future<bool> restartCore([bool start = false]) async {
     final setupAction = ref.read(setupActionProvider.notifier);
     final intent = setupAction.lifecycleGeneration;
+    final stopEpoch = system.isAndroid ? await service?.stopEpoch() : null;
+    if ((system.isAndroid && stopEpoch == null) ||
+        !setupAction.isCurrentLifecycle(intent)) {
+      return false;
+    }
     final isDisconnected =
         ref.read(coreStatusProvider) == CoreStatus.disconnected;
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
@@ -2725,7 +2759,7 @@ class CoreAction extends _$CoreAction {
     if (callerOwnsProfileActivation) {
       await ref
           .read(setupActionProvider.notifier)
-          .updateStatus(true, isInit: true);
+          .updateStatus(true, isInit: true, expectedStopEpoch: stopEpoch);
     } else {
       await ref.read(setupActionProvider.notifier).applyProfile(force: true);
     }

@@ -110,8 +110,13 @@ class VpnRecoveryCheckpointTest {
             check(store.save(checkpoint(), authorize = true))
         }
 
-        fun stop(timeout: Long = 2_000L, beforeRetry: suspend () -> Unit = {}) = RecoveryRevocation(
+        fun stop(
+            timeout: Long = 2_000L,
+            owner: RecoveryAccess.Generation = gate.invalidate(),
+            beforeRetry: suspend () -> Unit = {},
+        ) = RecoveryRevocation(
             access = gate,
+            owner = owner,
             clear = store::clear,
             report = { number, ok -> if (number == 5 && !ok) done.complete(Unit) },
             scope = scope,
@@ -122,6 +127,136 @@ class VpnRecoveryCheckpointTest {
 
         suspend fun finish(stop: RecoveryRevocation) =
             lifecycle.withLock { stop.finishLocked { confirmed = true; done.complete(Unit) } }
+
+        var snapshot = SessionSnapshot.stopped()
+        var revocations = 0
+
+        val service = ServiceLifecycle(gate)
+        val queued = QueuedRecovery()
+        var forceNonSticky = false
+
+        fun dispatch(ownsService: Boolean = true): CompletableDeferred<ServiceOperationResult> {
+            val reply = CompletableDeferred<ServiceOperationResult>()
+            dispatchDormantStop(
+                service, scope, lifecycle, store,
+                ownsService = { ownsService },
+                snapshot = { snapshot },
+                publish = { snapshot = it },
+                cancelRecovery = { forceNonSticky = true; queued.clear() },
+                begin = { owner ->
+                    revocations++
+                    stop(owner = owner)
+                },
+                reply = { reply.complete(it) },
+            )
+            return reply
+        }
+
+        suspend fun stopDormant() = dispatch().await()
+    }
+
+    @Test
+    fun binderAdmissionFencesRecoveryEvenWhenItsWorkerLosesTheMutexRace() = runBlocking {
+        val f = Fixture(this)
+        val prior = f.gate.current
+        val claim = RecoveryClaim(requireNotNull(f.store.readValid()))
+        f.queued.schedule(claim)
+        val result = f.dispatch()
+        // No yield since Binder dispatch. Take runLock before the stop worker.
+        f.lifecycle.withLock {
+            assertFalse(result.isCompleted)
+            assertEquals(0, f.revocations)
+            assertTrue(f.forceNonSticky)
+            assertFalse(f.service.allows(prior))
+            assertNull(f.store.readValid())
+            assertNull(f.store.peekValid())
+            assertEquals(WatchdogAction.CANCEL, f.store.watchdogAction())
+            assertEquals(SessionState.STOPPED, f.queued.expose(f.snapshot).state)
+            assertTrue(f.disk.clears.isEmpty())
+        }
+        val next = f.service.start()
+        assertFalse(f.service.accept(next))
+        assertTrue(result.await().success)
+        assertNull(f.disk.restart().readValid())
+        assertTrue(f.service.accept(next))
+        assertTrue(f.store.save(checkpoint().copy(sessionId = 99L), authorize = true))
+        assertEquals(99L, f.store.readValid()?.sessionId)
+    }
+
+    @Test
+    fun staleBinderCannotReserveAndEmptyStopDoesNotInvalidateAQueuedStart() = runBlocking {
+        val f = Fixture(this)
+        val prior = f.gate.current
+        assertFalse(f.dispatch(ownsService = false).await().success)
+        assertTrue(prior === f.gate.current)
+        assertFalse(f.forceNonSticky)
+        assertTrue(f.store.clear())
+        val result = f.dispatch()
+        val start = f.service.start()
+        assertFalse(f.service.accept(start))
+        assertTrue(result.await().success)
+        assertTrue(f.service.accept(start))
+        assertEquals(0, f.revocations)
+    }
+
+    @Test
+    fun explicitStopBeforeRecoveryQueuedBlocksEveryLateRecoverySource() = runBlocking {
+        val f = Fixture(this)
+        assertEquals(SessionState.STOPPED, QueuedRecovery().expose(f.snapshot).state)
+        assertEquals(checkpoint(), f.store.peekValid())
+        val result = f.stopDormant()
+        assertTrue(result.success)
+        assertNull(result.errorCode)
+        assertEquals(1, f.revocations)
+        assertNull(f.store.peekValid())
+        assertNull(f.store.readValid())
+        assertEquals(WatchdogAction.CANCEL, f.store.watchdogAction())
+        assertNull(f.disk.restart().readValid())
+        val service = ServiceLifecycle(f.gate)
+        assertTrue(service.accept(service.start()))
+        assertTrue(f.store.save(checkpoint().copy(sessionId = 999L), authorize = true))
+        assertEquals(999L, f.store.readValid()?.sessionId)
+    }
+
+    @Test
+    fun emptyStoreLeavesLocalPreparationAloneAndZeroIdNeverStopsReplacement() = runBlocking {
+        val f = Fixture(this)
+        assertTrue(f.store.clear())
+        val writes = f.disk.clears.size
+        assertTrue(f.stopDormant().success)
+        assertEquals(0, f.revocations)
+        assertFalse(f.gate.current.blocked)
+        assertEquals(writes, f.disk.clears.size)
+        assertTrue(f.store.save(checkpoint(), authorize = true))
+        for (state in listOf(SessionState.STARTING, SessionState.RUNNING, SessionState.PAUSED)) {
+            val active = SessionSnapshot(sessionId = 8L, state = state)
+            f.snapshot = active
+            assertFalse(f.stopDormant().success)
+            assertTrue(f.snapshot === active)
+        }
+        assertEquals(0, f.revocations)
+        assertEquals(checkpoint(), f.store.readValid())
+    }
+
+    @Test
+    fun dormantRemovalFailureIsQueryableUntilExplicitRetryConfirmsIt() = runBlocking {
+        val f = Fixture(this)
+        f.disk.failClears = Int.MAX_VALUE
+        f.disk.rejectDelete = true
+        val result = f.stopDormant()
+        withTimeout(2_000L) { f.done.await() }
+        assertTrue(result.success)
+        assertEquals(ServiceErrorCode.RECOVERY_REVOCATION_PENDING, result.errorCode)
+        assertEquals(SessionState.STOPPED, f.snapshot.state)
+        assertEquals(result.errorCode, f.snapshot.lastErrorCode)
+        assertNull(f.store.readValid())
+        f.disk.failClears = 0
+        f.disk.rejectDelete = false
+        val retry = f.stopDormant()
+        assertTrue(retry.success)
+        assertNull(retry.errorCode)
+        assertNull(f.snapshot.lastErrorCode)
+        assertNull(f.disk.restart().readValid())
     }
 
     @Test

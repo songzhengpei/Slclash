@@ -33,6 +33,29 @@ internal class ServiceLifecycle(private val access: RecoveryAccess) {
         return CompletableDeferred<Unit>().also { stopping = it }
     }
 
+    class DormantStop(
+        val version: Long,
+        val owner: RecoveryAccess.Generation,
+        val done: CompletableDeferred<Unit>,
+    )
+
+    // Caller owns this monitor and has checked STOPPED. Acquire the gate
+    // before launching any work, including disk inspection under runLock.
+    fun reserveDormantStop(): DormantStop {
+        val done = stopping()
+        return DormantStop(version, access.invalidate(), done)
+    }
+
+    fun owns(stop: DormantStop) = stop.owner === access.current
+
+    @Synchronized fun finishEmptyStop(stop: DormantStop): Boolean {
+        if (stop.owner !== access.current) return false
+        // A newer Start already captured this blocked owner. Let it open
+        // the gate itself after done, without replacing its token here.
+        if (version == stop.version) access.acceptStart(stop.owner)
+        return true
+    }
+
     // After the first physical stop begins, queued Start and smart commands
     // must observe its committed or restored session under runLock. Only an
     // actual shutdown can take over finalization from a settings replacement.

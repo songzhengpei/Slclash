@@ -2,10 +2,28 @@ package com.follow.clash
 
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.notificationStopData
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RunStateMappingTest {
+    @Test
+    fun delayedNotificationDoesNotTargetReplacementWithColdOrStaleAppCache() {
+        val a = SessionSnapshot(7L, SessionState.RUNNING, 420L)
+        val target = requireNotNull(a.notificationStopData())
+        val cold = SessionSnapshot.stopped()
+        for (b in listOf(a.copy(sessionId = 8L), a.copy(startedAt = 421L), cold)) {
+            assertEquals(false, target == b.notificationStopData())
+            for (cached in listOf(cold, a, b)) {
+                assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(cached, b, target))
+            }
+        }
+        val paused = a.copy(state = SessionState.PAUSED)
+        assertEquals(target, paused.notificationStopData())
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(cold, paused, target))
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(cold, a, target))
+    }
+
     @Test
     fun immediateSmartPauseStillAcknowledgesStart() {
         assertEquals(true, startAcknowledged(SessionState.RUNNING))
@@ -57,7 +75,7 @@ class RunStateMappingTest {
     @Test
     fun stopRequestCancelsPreparationAndWaitingRecoveryButDoesNotDuplicateStop() {
         assertEquals(
-            StopRequestAction.CANCEL_PENDING_START,
+            StopRequestAction.CANCEL_AND_CHECK_RECOVERY,
             stopRequestActionForSessionState(SessionState.STOPPED),
         )
         assertEquals(

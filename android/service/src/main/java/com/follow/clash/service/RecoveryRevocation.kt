@@ -88,8 +88,8 @@ internal class RecoveryRevocation(
     private val lifecycle: Mutex,
     private val confirmationTimeoutMillis: Long = 250L,
     private val wait: suspend (Long) -> Unit = { delay(it) },
+    private val owner: RecoveryAccess.Generation = access.invalidate(),
 ) {
-    private val owner = access.invalidate()
     val isCurrent get() = access.current === owner
 
     // Start the first erase immediately, in parallel with physical shutdown.
@@ -125,9 +125,79 @@ internal class RecoveryRevocation(
     }
 }
 
-internal fun VpnRecoveryStore.beginRevocation(reason: String, sessionId: Long) =
+// Synchronous Binder admission and asynchronous completion belong together.
+// Even if the worker never gets scheduled before the next sticky intent,
+// neither a newly read grant nor a read made before admission may run.
+internal fun dispatchDormantStop(
+    lifecycle: ServiceLifecycle,
+    scope: CoroutineScope,
+    runLock: Mutex,
+    store: VpnRecoveryStore,
+    ownsService: () -> Boolean,
+    snapshot: () -> SessionSnapshot,
+    publish: (SessionSnapshot) -> Unit,
+    cancelRecovery: () -> Unit,
+    begin: (RecoveryAccess.Generation) -> RecoveryRevocation,
+    reply: (ServiceOperationResult) -> Unit,
+) {
+    fun stale() = ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Stale stop")
+    val request = synchronized(lifecycle) {
+        val current = snapshot()
+        if (!ownsService() || current.state != SessionState.STOPPED || current.sessionId != 0L) {
+            return@synchronized null
+        }
+        lifecycle.reserveDormantStop().also { cancelRecovery() }
+    } ?: return reply(stale())
+    scope.launch {
+        val result = try {
+            runLock.withLock {
+                val stopped = snapshot()
+                if (!lifecycle.owns(request) || stopped.state != SessionState.STOPPED || stopped.sessionId != 0L) {
+                    return@withLock stale()
+                }
+                if (stopped.lastErrorCode != ServiceErrorCode.RECOVERY_REVOCATION_PENDING &&
+                    store.definitelyEmpty(request.owner)) {
+                    return@withLock if (lifecycle.finishEmptyStop(request)) ServiceOperationResult.success()
+                        else stale()
+                }
+                if (!lifecycle.owns(request)) return@withLock stale()
+                finishDormantStopLocked(stopped, snapshot, publish, begin(request.owner))
+            }
+        } finally {
+            request.done.complete(Unit)
+        }
+        reply(result)
+    }
+}
+
+private suspend fun finishDormantStopLocked(
+    stopped: SessionSnapshot,
+    snapshot: () -> SessionSnapshot,
+    publish: (SessionSnapshot) -> Unit,
+    revocation: RecoveryRevocation,
+): ServiceOperationResult {
+    val clean = if (stopped.lastErrorCode == ServiceErrorCode.RECOVERY_REVOCATION_PENDING) {
+        SessionSnapshot.stopped()
+    } else stopped
+    val pending = clean.withRevocation(false)
+    val confirmed = revocation.finishLocked {
+        if (snapshot() === pending) publish(clean)
+    }
+    if (!revocation.isCurrent || snapshot() !== stopped) {
+        return ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded stop")
+    }
+    publish(if (confirmed) clean else pending)
+    return ServiceOperationResult.success().withRevocation(confirmed)
+}
+
+internal fun VpnRecoveryStore.beginRevocation(
+    reason: String,
+    sessionId: Long,
+    owner: RecoveryAccess.Generation = VpnRecoveryStore.access.invalidate(),
+) =
     RecoveryRevocation(
         access = VpnRecoveryStore.access,
+        owner = owner,
         clear = ::clear,
         report = { attempt, cleared ->
             Phase4Mark.emit(

@@ -43,6 +43,56 @@ class SettingsFenceTest {
     }
 
     @Test
+    fun lateAppliedReceiptCanRepairWithoutReauthorizingTheOriginalRequest() {
+        val before = fence()
+        val ticket = gate.begin()
+        val receipt = before.copy(configRevision = ticket)
+        // A missing callback can authorize physical isolation, never concurrent replay.
+        assertTrue(gate.ownsRuntimeRepair(receipt, running, false))
+        assertNull(gate.replayFence(receipt, running, receipt, false))
+        assertTrue(gate.busy)
+        assertTrue(gate.finish(ticket))
+        assertEquals(receipt, gate.replayFence(receipt, running, fence(), false))
+
+        val newerIntent = gate.read(running, "remote-a", 2L)
+        val original = SettingsRequest(receipt, "updateConfig", "{}")
+        assertFalse(gate.permits(original, newerIntent, false))
+        assertEquals(newerIntent, gate.replayFence(receipt, running, newerIntent, false))
+        gate.sessionChanged()
+        val paused = SessionTransitions.paused(running)
+        val now = fence(paused)
+        assertFalse(gate.permits(original, now, false))
+        val repair = requireNotNull(gate.replayFence(receipt, paused, now, false))
+        assertEquals(now, repair)
+        assertTrue(gate.permits(SettingsRequest(repair, "profileSetup", "{}"), now, false))
+        val replay = gate.begin()
+        assertFalse(gate.ownsRuntimeRepair(receipt, paused, false))
+        assertFalse(gate.finish(ticket))
+        assertTrue(gate.finish(replay))
+        assertFalse(gate.ownsRuntimeRepair(receipt, paused, false))
+        assertNull(gate.replayFence(receipt, paused, fence(paused), false))
+    }
+
+    @Test
+    fun stopRevocationAndReplacementNeverInheritPhysicalRepairAuthority() {
+        val ticket = gate.begin()
+        assertTrue(gate.finish(ticket))
+        val receipt = fence()
+        for (other in listOf(
+            SessionSnapshot.stopped(), running.copy(state = SessionState.STOPPING),
+            running.copy(sessionId = 8L), running.copy(state = SessionState.STARTING),
+        )) {
+            assertFalse(gate.ownsRuntimeRepair(receipt, other, false))
+            assertNull(gate.replayFence(receipt, other, fence(other), false))
+        }
+        assertFalse(gate.ownsRuntimeRepair(receipt, running, true))
+        assertNull(gate.replayFence(receipt, running, receipt, true))
+        assertNull(gate.replayFence(receipt, running, null, false))
+        assertNull(gate.replayFence(receipt, running, gate.read(running, "remote-b", 1L), false))
+        assertFalse(gate.ownsRuntimeRepair(fence(SessionSnapshot.stopped()), running, false))
+    }
+
+    @Test
     fun startupCanPrepareProfileButCannotApplyRunningSettings() {
         val stopped = fence(SessionSnapshot.stopped())
         val request = SettingsRequest(stopped, "profileSetup", "{}")

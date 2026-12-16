@@ -82,8 +82,9 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             handleSyncState(call, result)
         }
 
+        "stopEpoch" -> result.success(State.currentStopEpoch)
         "start" -> {
-            handleStart(result)
+            handleStart(result, (call.arguments as? Number)?.toLong() ?: State.currentStopEpoch)
         }
         "freshSettingsFence" -> {
             launch { result.success(Service.settings("")) }
@@ -177,10 +178,10 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         result.success(true)
     }
 
-    private fun handleStart(result: MethodChannel.Result) {
+    private fun handleStart(result: MethodChannel.Result, expectedEpoch: Long) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "start", "source" to "flutter_ui"))
         launch {
-            val success = State.handleStartService()
+            val success = State.handleStartService(expectedEpoch)
             result.success(success)
         }
     }
@@ -194,7 +195,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun handleStop(result: MethodChannel.Result) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "stop", "source" to "flutter_ui"))
-        launch {
+        launch(start = CoroutineStart.UNDISPATCHED) {
             result.success(State.stopServiceAndAwait())
         }
     }
@@ -284,6 +285,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 "state" to snapshot.state,
                 "startedAt" to snapshot.startedAt,
                 "smartPaused" to snapshot.smartPaused,
+                "lastErrorCode" to snapshot.lastErrorCode,
             )
         )
     }

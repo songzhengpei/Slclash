@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_REMOVE
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -22,6 +23,7 @@ import com.follow.clash.service.R
 import com.follow.clash.service.State
 import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.getSpeedTrafficText
+import com.follow.clash.service.models.notificationStopData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,11 +43,13 @@ data class ExtendedNotificationParams(
     val stopText: String,
     val onlyStatisticsProxy: Boolean,
     val contentText: String,
+    val stopData: String?,
 )
 
 val NotificationParams.extended: ExtendedNotificationParams
     get() = ExtendedNotificationParams(
-        title, stopText, onlyStatisticsProxy, Core.getSpeedTrafficText(onlyStatisticsProxy)
+        title, stopText, onlyStatisticsProxy, Core.getSpeedTrafficText(onlyStatisticsProxy),
+        State.snapshot.notificationStopData(),
     )
 
 class NotificationModule(private val service: Service) : Module() {
@@ -156,9 +160,11 @@ class NotificationModule(private val service: Service) : Module() {
             setContentTitle(params.title)
             setContentText(params.contentText)
             clearActions()
-            addAction(
-                0, params.stopText, QuickAction.STOP.quickIntent.toPendingIntent
-            ).build()
+            params.stopData?.let { target ->
+                val stop = QuickAction.STOP.quickIntent.setData(Uri.parse(target))
+                addAction(0, params.stopText, stop.toPendingIntent)
+            }
+            build()
         }
 
         if (shouldStartForeground) {

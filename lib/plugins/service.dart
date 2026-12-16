@@ -181,8 +181,11 @@ class Service {
     }
   }
 
-  Future<bool> start() async {
-    return await methodChannel.invokeMethod<bool>('start') ?? false;
+  Future<int?> stopEpoch() => methodChannel.invokeMethod<int>('stopEpoch');
+
+  Future<bool> start({int? expectedStopEpoch}) async {
+    return await methodChannel.invokeMethod<bool>('start', expectedStopEpoch) ??
+        false;
   }
 
   Future<bool> clearTaskRemovalStop() async {
