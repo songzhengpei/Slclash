@@ -58,6 +58,10 @@ CONTRACTS = {
         "TestGuardedUpdateRejectsSupersededResponse/side_304",
         "TestGuardedUpdateRejectsSupersededResponse/same_200",
     )),
+    "https-redirect-guard.patch": ("component/http", (
+        "TestDownloadTrustAndRedirects",
+        "TestDownloadCrossOriginHeaders",
+    )),
 }
 
 

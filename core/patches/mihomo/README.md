@@ -16,6 +16,8 @@
 
 [`provider-commit-guard.patch`](provider-commit-guard.patch) lets SlClash check the provider generation after a manual download and before applying the response. A concurrent successful refresh or side load of the same provider also supersedes the pending response. Subscription and ETag updates wait for successful loading. A rejected update leaves the file, ETag, subscription information, timestamps, callbacks and retry state unchanged. Automatic pulls continue to use Mihomo's regular update path.
 
+[`https-redirect-guard.patch`](https-redirect-guard.patch) blocks redirects from HTTPS to less secure schemes for Mihomo downloads, including providers and Geo databases. On an origin change it drops incoming headers and the referrer, then uses the configured global user agent. Explicit HTTP sources and the existing ten-request limit remain supported.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

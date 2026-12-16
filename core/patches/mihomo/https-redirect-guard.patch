@@ -1,0 +1,166 @@
+diff --git a/component/http/http.go b/component/http/http.go
+--- a/component/http/http.go
++++ b/component/http/http.go
+@@ -3,4 +3,5 @@
+ import (
+ 	"context"
++	"errors"
+ 	"io"
+ 	"net"
+@@ -88,6 +89,36 @@
+ 	}
+ 
+-	client := http.Client{Transport: transport}
+-	return client.Do(req)
++	client := http.Client{Transport: transport, CheckRedirect: checkDownloadRedirect}
++	resp, err := client.Do(req)
++	// The HTTP client wraps CheckRedirect failures with the Location URL.
++	// Do not include a possibly signed target in the returned error.
++	if errors.Is(err, errDowngrade) {
++		return nil, errDowngrade
++	}
++	if errors.Is(err, errRedirectLimit) {
++		return nil, errRedirectLimit
++	}
++	return resp, err
++}
++
++var errDowngrade = errors.New("HTTPS download redirect requires HTTPS")
++var errRedirectLimit = errors.New("stopped after 10 redirects")
++
++func checkDownloadRedirect(req *http.Request, via []*http.Request) error {
++	if len(via) >= 10 {
++		return errRedirectLimit
++	}
++	// Each hop can re-copy the initial headers. Keep them only if the
++	// entire chain has remained on the same origin.
++	for _, previous := range via {
++		if previous.URL.Scheme == "https" && req.URL.Scheme != "https" {
++			return errDowngrade
++		}
++		if previous.URL.Scheme != req.URL.Scheme || !strings.EqualFold(previous.URL.Host, req.URL.Host) {
++			req.Header = make(http.Header)
++			req.Header.Set("User-Agent", UA())
++		}
++	}
++	return nil
+ }
+ 
+diff --git a/component/http/redirect_guard_test.go b/component/http/redirect_guard_test.go
+new file mode 100644
+--- /dev/null
++++ b/component/http/redirect_guard_test.go
+@@ -0,0 +1,113 @@
++package http
++
++import (
++	"context"
++	"errors"
++	"io"
++	stdhttp "net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/component/ca"
++)
++
++func downloadProbe(t *testing.T, target string) (string, error) {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++	headers := map[string][]string{
++		"Authorization": {"Bearer private"},
++		"Cookie":        {"session=private"},
++		"X-Provider":    {"private"},
++	}
++	resp, err := HttpRequest(ctx, target, "GET", headers, nil)
++	if err != nil {
++		return "", err
++	}
++	defer resp.Body.Close()
++	body, err := io.ReadAll(resp.Body)
++	return string(body), err
++}
++
++func TestDownloadTrustAndRedirects(t *testing.T) {
++	var plaintextHits, secureHits atomic.Int32
++	plain := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
++		plaintextHits.Add(1)
++		_, _ = io.WriteString(w, "plaintext")
++	}))
++	defer plain.Close()
++	secure := httptest.NewTLSServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
++		secureHits.Add(1)
++		switch r.URL.Path {
++		case "/downgrade":
++			stdhttp.Redirect(w, r, plain.URL+"/?private", 302)
++		case "/local":
++			stdhttp.Redirect(w, r, "/target", 307)
++		case "/target":
++			_, _ = io.WriteString(w, r.Header.Get("X-Provider"))
++		case "/cycle":
++			stdhttp.Redirect(w, r, "/cycle", 302)
++		default:
++			t.Errorf("unexpected request %s", r.URL.Path)
++		}
++	}))
++	defer secure.Close()
++	if _, err := downloadProbe(t, secure.URL+"/target"); err == nil || secureHits.Load() != 0 {
++		t.Fatal("accepted untrusted server")
++	}
++	if err := ca.AddCertificate(string(secure.Certificate().Raw)); err != nil {
++		t.Fatal(err)
++	}
++	defer ca.ResetCertificate()
++	if body, err := downloadProbe(t, secure.URL+"/local"); err != nil || body != "private" {
++		t.Fatal("same-origin HTTPS lost headers", body, err)
++	}
++	if body, err := downloadProbe(t, secure.URL+"/downgrade"); err != errDowngrade || body != "" || plaintextHits.Load() != 0 {
++		t.Fatal("insecure target or Location exposed", body, err)
++	}
++	if body, err := downloadProbe(t, plain.URL); err != nil || body != "plaintext" {
++		t.Fatal("explicit HTTP changed", body, err)
++	}
++	upgrade := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
++		stdhttp.Redirect(w, r, secure.URL+"/downgrade", 301)
++	}))
++	defer upgrade.Close()
++	if _, err := downloadProbe(t, upgrade.URL); !errors.Is(err, errDowngrade) || plaintextHits.Load() != 1 {
++		t.Fatal("downgrade after upgrade", err)
++	}
++	before := secureHits.Load()
++	if _, err := downloadProbe(t, secure.URL+"/cycle"); err != errRedirectLimit || secureHits.Load()-before != 10 {
++		t.Fatal("redirect limit changed", secureHits.Load()-before, err)
++	}
++}
++
++func TestDownloadCrossOriginHeaders(t *testing.T) {
++	destination := httptest.NewTLSServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
++		for _, name := range []string{"Authorization", "Cookie", "Referer", "X-Provider"} {
++			if r.Header.Get(name) != "" {
++				t.Errorf("forwarded %s to %s", name, r.URL.Path)
++			}
++		}
++		if r.URL.Path == "/next" {
++			stdhttp.Redirect(w, r, "/end", 302)
++			return
++		}
++		_, _ = io.WriteString(w, "accepted")
++	}))
++	defer destination.Close()
++	source := httptest.NewTLSServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
++		stdhttp.Redirect(w, r, destination.URL+"/next", 302)
++	}))
++	defer source.Close()
++	defer ca.ResetCertificate()
++	for _, s := range []*httptest.Server{destination, source} {
++		if err := ca.AddCertificate(string(s.Certificate().Raw)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if body, err := downloadProbe(t, source.URL+"/?private"); err != nil || body != "accepted" {
++		t.Fatal("secure cross-origin request failed", body, err)
++	}
++}

@@ -26,6 +26,7 @@ class MihomoPatcher {
       'dns-network-handover.patch',
       'mixed-listener-startup.patch',
       'provider-commit-guard.patch',
+      'https-redirect-guard.patch',
     ]) {
       _applyPatch(name);
     }

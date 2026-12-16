@@ -291,7 +291,7 @@ func newMediaCheckClient(parent context.Context, proxy C.Proxy, timeout time.Dur
 		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
+			if req.URL.Scheme != "https" || len(via) >= 3 {
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -592,15 +592,20 @@ func mediaGetLimited(ctx context.Context, client *http.Client, rawURL string, li
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// Never parse a refused redirect body as a probe result.
+		return "", fmt.Errorf("media redirect rejected (http %d)", resp.StatusCode)
+	}
+	// Only a complete success may supply region or availability evidence.
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("http %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return "", err
 	}
 	if int64(len(body)) > limit {
 		return string(body[:limit]), fmt.Errorf("response exceeds %d byte limit", limit)
-	}
-	if resp.StatusCode >= 500 {
-		return string(body), fmt.Errorf("http %d", resp.StatusCode)
 	}
 	return string(body), nil
 }
