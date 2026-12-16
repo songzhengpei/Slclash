@@ -100,10 +100,28 @@ func handleMediaCheck(paramsString string) string {
 	if err != nil {
 		return mediaCheckError(params.ProxyName, err).json()
 	}
-	return probeMediaProxy(params, proxy)
+	return probeMediaProxy(context.Background(), params, proxy)
 }
 
-func probeMediaProxy(params *MediaCheckParams, proxy C.Proxy) string {
+// A final process-wide bound also covers Dart timeouts, overlapping batches
+// and old callers. Each health worker starts at most three URLTests.
+const mediaWorkerLimit = 10
+
+var mediaWorkers = make(chan struct{}, mediaWorkerLimit)
+
+func probeMediaProxy(parent context.Context, params *MediaCheckParams, proxy C.Proxy) string {
+	select {
+	case mediaWorkers <- struct{}{}:
+		defer func() { <-mediaWorkers }()
+	default:
+		raw, _ := json.Marshal(map[string]string{
+			"batchId": params.BatchID, "name": params.ProxyName, "error": "probeBusy",
+		})
+		return string(raw)
+	}
+	if parent.Err() != nil {
+		return mediaUnavailable
+	}
 	timeout := time.Duration(params.Timeout) * time.Millisecond
 	if timeout <= 0 {
 		timeout = mediaCheckDefaultTimeout
@@ -111,6 +129,8 @@ func probeMediaProxy(params *MediaCheckParams, proxy C.Proxy) string {
 	if timeout > mediaCheckDefaultTimeout {
 		timeout = mediaCheckDefaultTimeout
 	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
 	mode := strings.ToLower(strings.TrimSpace(params.Mode))
 	if params.HealthOnly {
 		mode = "health"
@@ -139,27 +159,21 @@ func probeMediaProxy(params *MediaCheckParams, proxy C.Proxy) string {
 	}
 
 	if mode == "health" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.HTTPS = checkHTTPS(ctx, proxy)
-		cancel()
 		return result.withScore().json()
 	}
 
-	client := newMediaCheckClient(proxy, timeout)
-	defer client.CloseIdleConnections()
+	client, shutdown := newMediaCheckClient(ctx, proxy, timeout)
+	defer shutdown()
 
 	if mode == "gpt" || mode == "chatgpt" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.ChatGPT = checkChatGPT(ctx, client)
-		cancel()
 		result.Region = result.ChatGPT.Region
 		return result.withScore().json()
 	}
 
 	if mode == "youtube" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.YouTube = checkYouTube(ctx, client)
-		cancel()
 		result.Region = result.YouTube.Region
 		return result.withScore().json()
 	}
@@ -172,20 +186,14 @@ func probeMediaProxy(params *MediaCheckParams, proxy C.Proxy) string {
 
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		httpsResult = checkHTTPS(ctx, proxy)
 	}()
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		chatGPTResult = checkChatGPT(ctx, client)
 	}()
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		youTubeResult = checkYouTube(ctx, client)
 	}()
 
@@ -247,14 +255,28 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 	return nil, fmt.Errorf("proxy %q not found in profile", params.ProxyName)
 }
 
-func newMediaCheckClient(proxy C.Proxy, timeout time.Duration) *http.Client {
+func newMediaCheckClient(parent context.Context, proxy C.Proxy, timeout time.Duration) (*http.Client, func()) {
+	// net/http may detach a transport dial from the request lifetime for
+	// reuse. Also bind it to this probe, and don't release the worker until
+	// every admitted adapter dial has finished.
+	probe, stop := context.WithCancel(parent)
+	var dials sync.RWMutex
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			metadata, err := mediaURLToMetadata("https://" + address)
 			if err != nil {
 				return nil, err
 			}
-			return proxy.DialContext(ctx, &metadata)
+			dials.RLock()
+			defer dials.RUnlock()
+			if err := probe.Err(); err != nil {
+				return nil, err
+			}
+			dial, cancel := context.WithCancel(probe)
+			defer cancel()
+			detach := context.AfterFunc(ctx, cancel)
+			defer detach()
+			return proxy.DialContext(dial, &metadata)
 		},
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          12,
@@ -265,7 +287,7 @@ func newMediaCheckClient(proxy C.Proxy, timeout time.Duration) *http.Client {
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 
-	return &http.Client{
+	client := &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -274,6 +296,12 @@ func newMediaCheckClient(proxy C.Proxy, timeout time.Duration) *http.Client {
 			}
 			return nil
 		},
+	}
+	return client, func() {
+		stop()
+		dials.Lock()
+		dials.Unlock()
+		client.CloseIdleConnections()
 	}
 }
 

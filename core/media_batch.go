@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,12 @@ type mediaBatch struct {
 	providers map[string]mediaProvider
 	files     mediaFiles
 	idle      *time.Timer
+	ctx       context.Context
+	cancel    context.CancelFunc
+	// Admission, cancellation and the transition to drained all hold
+	// mediaBatches.Mutex. Network I/O and drain waits never hold it.
+	running int
+	drained chan struct{}
 }
 
 type mediaProvider struct {
@@ -71,6 +78,8 @@ func handleMediaBatch(p *MediaCheckParams) string {
 		if len(mediaBatches.byID) >= maxMediaBatches {
 			return mediaUnavailable
 		}
+		b.ctx, b.cancel = context.WithCancel(context.Background())
+		b.drained = make(chan struct{})
 		mediaBatches.byID[id] = b
 		b.idle = time.AfterFunc(mediaIdleLimit, func() { releaseMediaBatch(id) })
 		return mediaBatchReply(id, names)
@@ -78,9 +87,20 @@ func handleMediaBatch(p *MediaCheckParams) string {
 	if p.BatchID == "" || p.ProfilePath != "" || p.Digest != "" {
 		return mediaUnavailable
 	}
-	if p.BatchOp == "close" {
-		releaseMediaBatch(p.BatchID)
-		return mediaBatchReply(p.BatchID, nil)
+	if p.BatchOp == "close" || p.BatchOp == "cancel" {
+		done := stopMediaBatch(p.BatchID, p.BatchOp == "close")
+		drained := false
+		if done != nil {
+			timer := time.NewTimer(time.Second)
+			defer timer.Stop()
+			select {
+			case <-done:
+				drained = true
+			case <-timer.C:
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"batchId": p.BatchID, "drained": drained})
+		return string(raw)
 	}
 	b := lookupMediaBatch(p.BatchID)
 	if b == nil || !b.current(p.BatchOp == "verify") {
@@ -94,10 +114,26 @@ func handleMediaBatch(p *MediaCheckParams) string {
 	if p.BatchOp != "check" || proxy == nil {
 		return mediaUnavailable
 	}
-	// No global lock is held during network I/O.
-	result := probeMediaProxy(p, proxy)
+	mediaBatches.Lock()
+	if b.ctx.Err() != nil {
+		mediaBatches.Unlock()
+		return mediaUnavailable
+	}
+	b.running++
+	mediaBatches.Unlock()
+	defer b.finished()
+
+	result := probeMediaProxy(b.ctx, p, proxy)
+	// A manual cancel preserves the lease for one final verification of
+	// previously completed samples, but never publishes a cancelled probe.
+	if b.ctx.Err() != nil {
+		return mediaUnavailable
+	}
 	if !b.current(false) || lookupMediaBatch(p.BatchID) != b {
 		releaseMediaBatch(p.BatchID)
+		return mediaUnavailable
+	}
+	if b.ctx.Err() != nil {
 		return mediaUnavailable
 	}
 	return result
@@ -123,11 +159,35 @@ func lookupMediaBatch(id string) *mediaBatch {
 }
 
 func releaseMediaBatch(id string) {
+	stopMediaBatch(id, true)
+}
+
+func stopMediaBatch(id string, remove bool) <-chan struct{} {
 	mediaBatches.Lock()
 	defer mediaBatches.Unlock()
-	if b := mediaBatches.byID[id]; b != nil {
+	b := mediaBatches.byID[id]
+	if b == nil {
+		return nil
+	}
+	if remove {
 		delete(mediaBatches.byID, id)
 		b.idle.Stop()
+	}
+	if b.ctx.Err() == nil {
+		b.cancel()
+		if b.running == 0 {
+			close(b.drained)
+		}
+	}
+	return b.drained
+}
+
+func (b *mediaBatch) finished() {
+	mediaBatches.Lock()
+	defer mediaBatches.Unlock()
+	b.running--
+	if b.running == 0 && b.ctx.Err() != nil {
+		close(b.drained)
 	}
 }
 
