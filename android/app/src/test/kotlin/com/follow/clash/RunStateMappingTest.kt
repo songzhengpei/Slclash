@@ -1,5 +1,7 @@
 package com.follow.clash
 
+import com.follow.clash.service.models.ServiceErrorCode
+import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.notificationStopData
@@ -7,6 +9,34 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RunStateMappingTest {
+    @Test
+    fun listenerNoticeIsConditionalAndNeverDisclosesTheNativeMessage() {
+        val failure = ServiceOperationResult.failure(
+            ServiceErrorCode.PROXY_LISTENER_START_FAILED, "bind /private/path:12345",
+        )
+        for (message in listOf(failure.message, null, "")) {
+            val result = failure.copy(message = message)
+            assertEquals(
+                "代理监听尚未就绪。若无法连接，请检查代理端口是否被占用。",
+                startFailureNotice(result, true, "zh"),
+            )
+            assertEquals(
+                "Proxy listener not ready. If you can’t connect, check if the port is in use.",
+                startFailureNotice(result, true, "en"),
+            )
+        }
+        assertEquals(null, startFailureNotice(failure, false))
+        assertEquals(null, startFailureNotice(failure.copy(success = true), true))
+    }
+
+    @Test
+    fun unrelatedFailuresKeepTheirExistingNoticeWithoutInferringAPortConflict() {
+        val failure = ServiceOperationResult.failure(ServiceErrorCode.VPN_REVOKED)
+        assertEquals(null, startFailureNotice(failure, true))
+        assertEquals(null, startFailureNotice(failure.copy(message = ""), true))
+        assertEquals("VPN revoked", startFailureNotice(failure.copy(message = "VPN revoked"), true))
+    }
+
     @Test
     fun delayedNotificationDoesNotTargetReplacementWithColdOrStaleAppCache() {
         val a = SessionSnapshot(7L, SessionState.RUNNING, 420L)

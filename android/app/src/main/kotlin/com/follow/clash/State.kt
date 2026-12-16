@@ -7,11 +7,14 @@ import com.follow.clash.models.SharedState
 import com.follow.clash.plugins.AppPlugin
 import com.follow.clash.plugins.TilePlugin
 import com.follow.clash.service.models.NotificationParams
+import com.follow.clash.service.models.ServiceErrorCode
+import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.notificationStopData
 import com.google.gson.Gson
 import io.flutter.embedding.engine.FlutterEngine
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.delay
@@ -46,6 +49,23 @@ internal fun startAcknowledged(state: String): Boolean =
 
 internal fun permissionIntentIsCurrent(expected: Long, pending: Long?, stopEpoch: Long): Boolean =
     expected == stopEpoch && pending == expected
+
+internal fun startFailureNotice(
+    result: ServiceOperationResult,
+    current: Boolean,
+    language: String = Locale.getDefault().language,
+): String? {
+    if (result.errorCode != ServiceErrorCode.PROXY_LISTENER_START_FAILED) {
+        return result.message?.takeIf { it.isNotEmpty() }
+    }
+    if (result.success || !current) return null
+    // A confirmed profile may still be retried. Never expose a raw listener error.
+    return if (language == "zh") {
+        "代理监听尚未就绪。若无法连接，请检查代理端口是否被占用。"
+    } else {
+        "Proxy listener not ready. If you can’t connect, check if the port is in use."
+    }
+}
 
 internal enum class StopRequestAction {
     CANCEL_AND_CHECK_RECOVERY,
@@ -332,7 +352,7 @@ object State {
                 if (!permissionIntentIsCurrent(expectedEpoch, pendingStartEpoch, stopEpoch.get())) {
                     return@withLock false
                 }
-                startServiceLocked()
+                startServiceLocked(expectedEpoch)
             }
         } catch (e: Exception) {
             runLock.withLock {
@@ -409,7 +429,7 @@ object State {
         return handleStartService()
     }
 
-    private suspend fun startServiceLocked(): Boolean {
+    private suspend fun startServiceLocked(expectedEpoch: Long): Boolean {
         try {
             val options = sharedState.vpnOptions
             if (options == null) {
@@ -439,7 +459,7 @@ object State {
                 return false
             }
 
-            if (result.errorCode == com.follow.clash.service.models.ServiceErrorCode.SERVICE_DISCONNECTED) {
+            if (result.errorCode == ServiceErrorCode.SERVICE_DISCONNECTED) {
                 val snapshot = awaitStartSnapshot()
                 if (snapshot != null) {
                     applySnapshot(snapshot)
@@ -455,10 +475,11 @@ object State {
                 }
             }
 
-            GlobalState.log("Start failed: ${result.errorCode} ${result.message}")
-            result.message?.takeIf { it.isNotEmpty() }?.let {
-                GlobalState.application.showToast(it)
-            }
+            val notice = startFailureNotice(
+                result, permissionIntentIsCurrent(expectedEpoch, pendingStartEpoch, stopEpoch.get()),
+            )
+            GlobalState.log("Start failed: ${result.errorCode} ${notice.orEmpty()}")
+            notice?.let { GlobalState.application.showToast(it) }
 
             runTime = 0L
             runStateFlow.tryEmit(RunState.STOP)
