@@ -6,6 +6,7 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeCoreHandler extends CoreHandlerInterface {
@@ -43,7 +44,67 @@ class FakeCoreHandler extends CoreHandlerInterface {
   }
 }
 
+class _WatchedCore extends FakeCoreHandler {
+  _WatchedCore({super.invokeResult, this.dispatchError, this.readyError});
+
+  final Object? dispatchError;
+  final Object? readyError;
+
+  @override
+  bool get watchCoreInvocations => true;
+
+  @override
+  Completer get completer {
+    if (readyError == null) return super.completer;
+    return Completer<void>()..completeError(readyError!);
+  }
+
+  @override
+  Future<T?> invoke<T>({
+    required ActionMethod method,
+    dynamic data,
+    Duration? timeout,
+  }) {
+    if (dispatchError != null) throw dispatchError!;
+    return super.invoke<T>(method: method, data: data, timeout: timeout);
+  }
+}
+
 void main() {
+  test('debug invocation logs omit request, reply and both errors', () async {
+    final previous = debugPrint;
+    final lines = <String>[];
+    debugPrint = (message, {wrapWidth}) => lines.add(message ?? '');
+    addTearDown(() => debugPrint = previous);
+    const path = 'https://example.invalid/合成?token=SECRET-request';
+    const reply = 'SECRET-reply';
+    final error = StateError('SECRET-dispatch');
+    expect(await _WatchedCore(invokeResult: reply).validateConfig(path), reply);
+    expect(
+      await _WatchedCore().validateConfig(path),
+      CoreCommandOutcome.unconfirmed,
+    );
+    await expectLater(
+      _WatchedCore(dispatchError: error).validateConfig(path),
+      throwsA(same(error)),
+    );
+    final waiting = _WatchedCore(readyError: StateError('SECRET-ready'));
+    expect(await waiting.validateConfig(path), CoreCommandOutcome.unconfirmed);
+    expect(waiting.lastMethod, isNull);
+    expect(lines.join('\n'), isNot(contains('SECRET')));
+    final calls = lines
+        .where((l) => l.contains('Invoke validateConfig'))
+        .toList();
+    expect(calls, hasLength(4));
+    for (final action in ['returned', 'no_reply', 'exception', 'not_ready']) {
+      expect(
+        calls.where((l) => l.contains('result=$action ms=')),
+        hasLength(1),
+      );
+    }
+    expect(calls.take(3), everyElement(endsWith('utf16=${path.length}')));
+  });
+
   final provider = ExternalProvider(
     name: 'p',
     type: 'Proxy',

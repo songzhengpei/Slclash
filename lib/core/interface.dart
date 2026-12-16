@@ -6,6 +6,7 @@ import 'package:fl_clash/core/command_outcome.dart';
 import 'package:fl_clash/core/provider_payload.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, protected;
 
 mixin CoreInterface {
   Future<bool> init(InitParams params);
@@ -116,6 +117,9 @@ abstract class CoreHandlerInterface with CoreInterface {
 
   FutureOr<bool> destroy();
 
+  @protected
+  bool get watchCoreInvocations => watchExecution;
+
   bool _shouldLogInvoke(ActionMethod method) {
     return switch (method) {
       ActionMethod.sideLoadExternalProvider ||
@@ -139,10 +143,10 @@ abstract class CoreHandlerInterface with CoreInterface {
     final preWait = Stopwatch()..start();
     try {
       await completer.future.timeout(const Duration(seconds: 10));
-    } catch (e) {
+    } catch (_) {
       preWait.stop();
       commonPrint.log(
-        'Invoke pre ${method.name} timeout $e',
+        'Invoke ${method.name} result=not_ready ms=${preWait.elapsedMilliseconds}',
         logLevel: LogLevel.error,
       );
       CoreIpcTrace.noteNotReady(
@@ -152,22 +156,29 @@ abstract class CoreHandlerInterface with CoreInterface {
       return null;
     }
     if (isCurrent != null && !isCurrent()) return null;
-    final shouldLog = _shouldLogInvoke(method);
-    return await utils.handleWatch(
-      onStart: () {
-        if (shouldLog) {
-          commonPrint.log('Invoke ${method.name} ${DateTime.now()} $data');
-        }
-      },
-      function: () async {
-        return invoke<T>(method: method, data: data, timeout: timeout);
-      },
-      onEnd: (data, elapsedMilliseconds) {
-        if (shouldLog) {
-          commonPrint.log('Invoke ${method.name} ${elapsedMilliseconds}ms');
-        }
-      },
-    );
+    if (!kDebugMode || !watchCoreInvocations || !_shouldLogInvoke(method)) {
+      return invoke<T>(method: method, data: data, timeout: timeout);
+    }
+    // Only inspect the size of already encoded text. Never stringify arbitrary
+    // payloads, return values or exceptions, even in a debug build.
+    final units = data is String ? data.length : null;
+    final watch = Stopwatch()..start();
+    var outcome = 'exception';
+    try {
+      final value = await invoke<T>(
+        method: method,
+        data: data,
+        timeout: timeout,
+      );
+      outcome = value == null ? 'no_reply' : 'returned';
+      return value;
+    } finally {
+      watch.stop();
+      commonPrint.log(
+        'Invoke ${method.name} result=$outcome ms=${watch.elapsedMilliseconds}'
+        '${units == null ? '' : ' utf16=$units'}',
+      );
+    }
   }
 
   Future<T?> invoke<T>({
