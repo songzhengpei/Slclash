@@ -18,6 +18,13 @@
 
 入口：[订阅原文保全](../lib/services/mihomo_config/source_config.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart) · [设置应用队列](../lib/services/settings/settings_apply_queue.dart)
 
+## 订阅源与备份
+
+- [整份订阅下载](../lib/models/profile.dart)要求最终响应为 HTTP 200 且不含 `Content-Range`。不符合条件的响应即使正文是合法 YAML，也会在读取配额、暂存文件前被拒绝。其他下载入口保留各自的响应规则。
+- 新增、替换和删除订阅时，[源文件事务](../lib/services/profile_source_journal.dart)先在同卷保存撤销材料，再将提交凭据与订阅行写入同一 SQLite 事务。首次导入、改网址、删除及同 ID 重建都会更换来源标记，同网址刷新保留原标记。
+- 冷启动先恢复未结的源文件事务，再处理备份导入恢复。按凭据确认提交结果，未提交时恢复原文件和标记，已提交时核对新文件并完成标记更新。无法确认时保留材料并停止后续处理。原生最后成功运行版本另行管理。
+- [统一备份导出](../lib/services/unified_backup_export/source_snapshot.dart)在同一读取保护下取得已提交的订阅行、YAML、当前订阅 ID 和 Worker 归档。释放保护后再处理 Provider，打包前复核写入代次、订阅行和当前选择。遇到未结事务或快照变化时中止导出，等待重试。
+
 ## 下载与证书校验
 
 - [Dart 网络客户端](../lib/common/http.dart)沿用当前安全上下文的证书校验。默认路由对 `127.0.0.1` 直连，对其他目标在 VPN 运行且未暂停时使用本地混合端口，其他时候直连。内置公网 IP 和地区查询的远程接口仅使用 HTTPS。
