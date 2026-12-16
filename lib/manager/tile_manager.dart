@@ -5,11 +5,6 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-bool shouldHandleTileFullStop({
-  required bool isStart,
-  required bool isSmartStopped,
-}) => isStart || isSmartStopped;
-
 class TileManager extends ConsumerStatefulWidget {
   final Widget child;
 
@@ -27,24 +22,15 @@ class _TileContainerState extends ConsumerState<TileManager> with TileListener {
 
   bool get isStart => ref.read(isStartProvider);
 
-  bool get isSmartStopped => ref.read(isSmartStoppedProvider);
-
   @override
-  Future<void> onStart() async {
-    await ref.read(setupActionProvider.notifier).updateStatus(true);
+  Future<void> onStart(int stopEpoch) async {
+    await ref
+        .read(setupActionProvider.notifier)
+        .updateStatus(true, expectedStopEpoch: stopEpoch);
     if (isStart) {
       await app?.tip(currentAppLocalizations.startVpn);
     }
-    super.onStart();
-  }
-
-  @override
-  Future<void> onStop() async {
-    await ref.read(setupActionProvider.notifier).updateStatus(false);
-    if (!isStart && !isSmartStopped) {
-      await app?.tip(currentAppLocalizations.stopVpn);
-    }
-    super.onStop();
+    super.onStart(stopEpoch);
   }
 
   @override

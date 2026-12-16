@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'backup_format_detector.dart';
 import 'clash_verge_backup_parser.dart';
 import 'legacy_backup_parser.dart';
+import 'restore_associations.dart';
 import 'restore_bundle.dart';
 import 'restore_service.dart';
 import 'worker_v1_parser.dart';
@@ -27,7 +28,9 @@ class UnifiedBackupService {
     this.validateProfileYaml,
     this.readConfig,
     this.writeConfig,
+    this.compareAndSetConfig,
     this.onProgress,
+    this.prepareRestore,
   });
 
   final Database database;
@@ -35,7 +38,9 @@ class UnifiedBackupService {
   final ProfileYamlValidator? validateProfileYaml;
   final RestoreConfigReader? readConfig;
   final RestoreConfigWriter? writeConfig;
+  final RestoreConfigCompareAndSet? compareAndSetConfig;
   final RestoreProgressCallback? onProgress;
+  final Future<void> Function()? prepareRestore;
 
   Future<RestoreCommitResult> restoreBytes(
     Uint8List bytes, {
@@ -43,26 +48,35 @@ class UnifiedBackupService {
   }) async {
     final format = const BackupFormatDetector().detectBytes(bytes);
     onProgress?.call('format-detected:${format.name}', null);
-    final bundle = switch (format) {
+    final parsed = switch (format) {
       BackupFormat.workerUnifiedV1 => _workerBundle(
         const WorkerV1Parser().parse(bytes),
         bytes,
       ),
-      BackupFormat.clashVergeRev => await _clashVergeBundle(
+      BackupFormat.clashVergeRev => _clashVergeBundle(
         const ClashVergeBackupParser().parse(bytes),
-        override: override,
       ),
       _ => await _legacyBundle(const LegacyBackupParser().parseBytes(bytes)),
     };
-    onProgress?.call('archive-parsed', bundle.profiles.length);
-    return RestoreService(
+    final restorer = RestoreService(
       database: database,
       paths: paths,
       validateProfileYaml: validateProfileYaml,
       readConfig: readConfig,
       writeConfig: writeConfig,
+      compareAndSetConfig: compareAndSetConfig,
       onProgress: onProgress,
-    ).restore(bundle, override: override);
+      prepareRestore: prepareRestore,
+    );
+    await restorer.recoverPending();
+    final bundle = await planRestoreAssociations(
+      parsed,
+      database: database,
+      paths: paths,
+      override: override,
+    );
+    onProgress?.call('archive-parsed', bundle.profiles.length);
+    return restorer.restore(bundle, override: override);
   }
 
   RestoreBundle _workerBundle(WorkerV1Package package, Uint8List archiveBytes) {
@@ -251,6 +265,7 @@ class UnifiedBackupService {
           ? BackupSourceFormat.slclashProfilesV1
           : BackupSourceFormat.slclashLegacyV201,
       profiles: profiles,
+      scope: isV2 ? RestoreScope.all : RestoreScope.profilesOnly,
       scripts: scripts,
       rules: rules,
       links: links,
@@ -266,127 +281,17 @@ class UnifiedBackupService {
     );
   }
 
-  Future<RestoreBundle> _clashVergeBundle(
-    ClashVergeBackupPackage package, {
-    required bool override,
-  }) async {
-    final merged = await _mergeClashVergeProfiles(package, override: override);
+  RestoreBundle _clashVergeBundle(ClashVergeBackupPackage package) {
     return RestoreBundle(
       sourceFormat: BackupSourceFormat.clashVergeRev,
-      profiles: merged.profiles,
-      currentProfileId: merged.currentProfileId,
-      files: merged.files,
+      profiles: package.profiles,
+      currentProfileId: package.currentProfileId,
+      files: package.files,
       providerCachePolicy: ProviderCachePolicy.invalidateRestoredProfiles,
       scope: RestoreScope.profilesOnly,
-      // Verge carries no Worker capsule. Keep the existing trusted baseline so
-      // the V1 exporter can reuse identities by profile SHA and issue stable
-      // identities for genuinely new subscriptions.
+      // Verge has no Worker capsule. Keep the trusted export baseline.
       replaceWorkerUnifiedArchive: false,
     );
-  }
-
-  Future<
-    ({
-      List<Profile> profiles,
-      List<StagedRestoreFile> files,
-      int? currentProfileId,
-    })
-  >
-  _mergeClashVergeProfiles(
-    ClashVergeBackupPackage package, {
-    required bool override,
-  }) async {
-    final existing = await database.profilesDao.query().get();
-    final byId = {for (final profile in existing) profile.id: profile};
-    final byUrl = _uniqueProfilesByUrl(existing);
-    final claimedExistingIds = <int>{};
-    final remappedIds = <int, int>{};
-    var nextOrder =
-        existing
-            .map((profile) => profile.order ?? -1)
-            .fold<int>(
-              -1,
-              (highest, order) => order > highest ? order : highest,
-            ) +
-        1;
-    final profiles = package.profiles
-        .map((profile) {
-          final oldById = byId[profile.id];
-          final normalizedUrl = _normalizeSubscriptionUrl(profile.url);
-          final oldByUrl = oldById == null && normalizedUrl != null
-              ? byUrl[normalizedUrl]
-              : null;
-          final candidate = oldById ?? oldByUrl;
-          final old = candidate != null && claimedExistingIds.add(candidate.id)
-              ? candidate
-              : null;
-          if (old != null) {
-            remappedIds[profile.id] = old.id;
-            return profile.copyWith(
-              id: old.id,
-              currentGroupName: old.currentGroupName,
-              selectedMap: old.selectedMap,
-              computedSelectedMap: old.computedSelectedMap,
-              unfoldSet: old.unfoldSet,
-              overwriteType: old.overwriteType,
-              scriptId: old.scriptId,
-              order: override ? profile.order : old.order,
-            );
-          }
-          return override ? profile : profile.copyWith(order: nextOrder++);
-        })
-        .toList(growable: false);
-    final files = package.files
-        .map((file) {
-          final match = RegExp(
-            r'^profiles/(\d+)\.yaml$',
-          ).firstMatch(file.relativePath);
-          if (match == null) return file;
-          final oldId = int.parse(match.group(1)!);
-          final newId = remappedIds[oldId];
-          return newId == null || newId == oldId
-              ? file
-              : StagedRestoreFile(
-                  relativePath: 'profiles/$newId.yaml',
-                  bytes: file.bytes,
-                );
-        })
-        .toList(growable: false);
-    return (
-      profiles: profiles,
-      files: files,
-      currentProfileId: package.currentProfileId == null
-          ? null
-          : remappedIds[package.currentProfileId!] ?? package.currentProfileId,
-    );
-  }
-
-  Map<String, Profile> _uniqueProfilesByUrl(List<Profile> profiles) {
-    final grouped = <String, List<Profile>>{};
-    for (final profile in profiles) {
-      final url = _normalizeSubscriptionUrl(profile.url);
-      if (url == null) continue;
-      grouped.putIfAbsent(url, () => <Profile>[]).add(profile);
-    }
-    return {
-      for (final entry in grouped.entries)
-        if (entry.value.length == 1) entry.key: entry.value.single,
-    };
-  }
-
-  String? _normalizeSubscriptionUrl(String raw) {
-    final uri = Uri.tryParse(raw.trim());
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      return null;
-    }
-    final scheme = uri.scheme.toLowerCase();
-    return uri
-        .replace(scheme: scheme, host: uri.host.toLowerCase(), fragment: '')
-        .normalizePath()
-        .toString();
   }
 
   Future<RestoreBundle> _traditionalBundle(LegacyParsedPackage package) async {

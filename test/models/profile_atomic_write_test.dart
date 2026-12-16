@@ -135,12 +135,8 @@ void main() {
   });
 
   test(
-    'atomicReplaceProfileFile is the shared primitive behind saveFile '
-    'and saveFileWithPath',
+    'a validated replacement preserves the exact source bytes',
     () async {
-      // Profile.saveFile/saveFileWithPath delegate to this primitive with the
-      // Core validator; the host-side tests exercise the primitive directly
-      // with an injected validator since Core is unavailable here.
       final sourcePath = p.join(tempDir.path, 'source.yaml');
       await File(sourcePath).writeAsBytes(utf8Bytes('from: source\n'));
       final sourceBytes = await File(sourcePath).readAsBytes();

@@ -6,7 +6,6 @@ import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.RunTimeProbe
 import com.follow.clash.common.Phase4Mark
-import com.follow.clash.invokeMethodOnMainThread
 import com.follow.clash.models.SharedState
 import com.follow.clash.common.SessionPresence
 import com.follow.clash.service.models.SessionSnapshot
@@ -17,6 +16,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -27,56 +27,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.net.NetworkInterface
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-
-internal class PendingCoreInvocations {
-    private val nextId = AtomicLong(0)
-    private val completions = ConcurrentHashMap<Long, (String?) -> Unit>()
-
-    fun register(complete: (String?) -> Unit): (String?) -> Unit {
-        val id = nextId.incrementAndGet()
-        val completed = AtomicBoolean(false)
-        val terminal: (String?) -> Unit = terminal@{ value ->
-            if (!completed.compareAndSet(false, true)) return@terminal
-            completions.remove(id)
-            complete(value)
-        }
-        completions[id] = terminal
-        return terminal
-    }
-
-    fun failAll() {
-        completions.values.toList().forEach { it(null) }
-    }
-
-    internal fun size(): Int = completions.size
-}
-
-internal suspend fun forwardCoreInvocation(
-    invoke: suspend (((String?) -> Unit)) -> Result<Unit>,
-    complete: (String?) -> Unit,
-    pending: PendingCoreInvocations? = null,
-) {
-    val completeOnce: (String?) -> Unit = pending?.register(complete) ?: run {
-        val completed = AtomicBoolean(false)
-        val fallback: (String?) -> Unit = { value ->
-            if (completed.compareAndSet(false, true)) complete(value)
-        }
-        fallback
-    }
-    runCatching { invoke(completeOnce) }.fold(
-        onSuccess = { it.onFailure { completeOnce(null) } },
-        onFailure = { completeOnce(null) },
-    )
-}
+import kotlinx.coroutines.CoroutineStart
 
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
     private lateinit var flutterMethodChannel: MethodChannel
     private lateinit var applicationContext: Context
     private val pendingCoreInvocations = PendingCoreInvocations()
+    @Volatile private var disconnect: ((String) -> Unit)? = null
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = flutterPluginBinding.applicationContext
@@ -88,6 +46,13 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     override fun onDetachedFromEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
+        disconnect?.let { owner ->
+            disconnect = null
+            if (Service.onServiceDisconnected === owner) {
+                Service.onServiceDisconnected = null
+                launch { Service.setEventListener(null, null) }
+            }
+        }
         pendingCoreInvocations.failAll()
         flutterMethodChannel.setMethodCallHandler(null)
     }
@@ -117,18 +82,30 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             handleSyncState(call, result)
         }
 
+        "stopEpoch" -> result.success(State.currentStopEpoch)
         "start" -> {
-            handleStart(result)
+            handleStart(result, (call.arguments as? Number)?.toLong() ?: State.currentStopEpoch)
         }
-        "reconfigureSettings" -> {
-            val options = Gson().fromJson(call.argument<String>("options"),
-                com.follow.clash.service.models.VpnOptions::class.java)
-            val sessionId = call.argument<Number>("sessionId")!!.toLong()
+        "freshSettingsFence" -> {
+            launch { result.success(Service.settings("")) }
+            Unit
+        }
+        "conditionalSettingsWrite" -> {
+            val previous = State.sharedState
             launch {
-                val outcome = Service.reconfigureSettings(options, sessionId)
-                State.handleSyncState()
-                result.success(if (outcome.success) "" else
-                    outcome.message ?: "VPN settings application failed")
+                val outcome = runCatching {
+                    val raw = requireNotNull(call.arguments<String>())
+                    val request = JsonParser.parseString(raw).asJsonObject
+                    if (request.get("operation").asString == "sync") {
+                        val next = Gson().fromJson(request.get("data").asString, SharedState::class.java)
+                        // Synchronous AIDL reply, while the remote still owns
+                        // runLock. Never overwrite an intervening app sync.
+                        Service.settings(raw) { State.commitSharedState(previous, next) }
+                    } else {
+                        Service.settings(raw)
+                    }
+                }.getOrNull()
+                result.success(outcome)
             }
             Unit
         }
@@ -183,25 +160,28 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private fun handleInvokeAction(call: MethodCall, result: MethodChannel.Result) {
-        launch {
-            val data = call.arguments<String>()!!
+        val data = call.arguments as? String ?: return result.success(null)
+        // Register before the engine can detach, dispatch Binder work off main.
+        launch(start = CoroutineStart.UNDISPATCHED) {
             forwardCoreInvocation(
                 invoke = { callback -> Service.invokeAction(data, callback) },
                 complete = result::success,
                 pending = pendingCoreInvocations,
+                timeoutMs = coreDeadlineMillis(data),
             )
         }
     }
 
     private fun handleShutdown(result: MethodChannel.Result) {
+        pendingCoreInvocations.failAll()
         Service.unbind()
         result.success(true)
     }
 
-    private fun handleStart(result: MethodChannel.Result) {
+    private fun handleStart(result: MethodChannel.Result, expectedEpoch: Long) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "start", "source" to "flutter_ui"))
         launch {
-            val success = State.handleStartService()
+            val success = State.handleStartService(expectedEpoch)
             result.success(success)
         }
     }
@@ -215,28 +195,32 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun handleStop(result: MethodChannel.Result) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "stop", "source" to "flutter_ui"))
-        launch {
+        launch(start = CoroutineStart.UNDISPATCHED) {
             result.success(State.stopServiceAndAwait())
         }
     }
 
     val semaphore = Semaphore(10)
 
-    fun handleSendEvent(value: String?) {
+    private fun owns(owner: (String) -> Unit): Boolean =
+        disconnect === owner && Service.onServiceDisconnected === owner
+
+    private fun handleSendEvent(owner: (String) -> Unit, value: String?) {
         launch(Dispatchers.Main) {
             semaphore.withPermit {
-                flutterMethodChannel.invokeMethod("event", value)
+                if (owns(owner)) flutterMethodChannel.invokeMethod("event", value)
             }
         }
     }
 
-    private fun onServiceDisconnected(message: String) {
-        // AIDL callbacks already handed to the dead remote process will never
-        // arrive. Complete them now so Flutter can reconnect instead of waiting
-        // for each request's three-minute watchdog.
+    private fun onServiceDisconnected(owner: (String) -> Unit, message: String) {
+        if (!owns(owner)) return
         pendingCoreInvocations.failAll()
-        launch { State.handleSyncState() }
-        flutterMethodChannel.invokeMethodOnMainThread<Any>("crash", message)
+        launch(Dispatchers.Main) {
+            if (!owns(owner)) return@launch
+            launch(Dispatchers.Default) { State.handleSyncState() }
+            flutterMethodChannel.invokeMethod("crash", message)
+        }
     }
 
     private fun handleSyncState(call: MethodCall, result: MethodChannel.Result) {
@@ -250,18 +234,15 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
 
     fun handleInit(result: MethodChannel.Result) {
+        lateinit var owner: (String) -> Unit
+        owner = { message -> onServiceDisconnected(owner, message) }
+        disconnect = owner
+        Service.onServiceDisconnected = owner
         Service.bind()
         launch {
-            Service.setEventListener {
-                handleSendEvent(it)
-            }.onSuccess {
-                result.success("")
-            }.onFailure {
-                result.success(it.message)
-            }
-
+            val outcome = Service.setEventListener(owner) { handleSendEvent(owner, it) }
+            result.success(if (!owns(owner)) null else outcome.fold({ "" }, { it.message }))
         }
-        Service.onServiceDisconnected = ::onServiceDisconnected
     }
 
     private fun handleGetRunTime(result: MethodChannel.Result) {
@@ -304,6 +285,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 "state" to snapshot.state,
                 "startedAt" to snapshot.startedAt,
                 "smartPaused" to snapshot.smartPaused,
+                "lastErrorCode" to snapshot.lastErrorCode,
             )
         )
     }

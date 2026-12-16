@@ -1,9 +1,381 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:fl_clash/plugins/app.dart';
+import 'package:flutter/services.dart' show MethodCall;
 
 import 'package:fl_clash/common/update.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const _tag = 'v2.3.4';
+const _name = 'SlClash-$_tag-arm64-v8a.apk';
+const _base = 'https://github.com/songzhengpei/SlClash/releases';
+const _url = '$_base/download/$_tag/$_name';
+
+Map<String, dynamic> _asset() => {
+  'name': _name,
+  'browser_download_url': _url,
+  'state': 'uploaded',
+  'digest': 'sha256:${sha256.convert(utf8.encode('valid'))}',
+};
+
+Map<String, dynamic> _metadata() => {
+  'tag_name': _tag,
+  'html_url': '$_base/tag/$_tag',
+  'draft': false,
+  'prerelease': false,
+  'assets': [_asset()],
+  'body': '- canary',
+};
+
+class _Wire implements HttpClientAdapter {
+  Map<String, dynamic> metadata = _metadata();
+  int official = 200;
+  int mirror = 200;
+  final requests = <RequestOptions>[];
+  Future<String> Function(String)? transfer;
+  late final updates = AndroidUpdates(
+    stable: true,
+    client: Dio()..httpClientAdapter = this,
+  );
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final url = options.uri.toString();
+    if (url.endsWith(githubUpdateApiUrl)) {
+      return ResponseBody.fromString(
+        jsonEncode(metadata),
+        url == githubUpdateApiUrl ? official : mirror,
+        headers: {
+          'content-type': ['application/json'],
+        },
+      );
+    }
+    return ResponseBody.fromString(await transfer!(url), 200);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _RecordingClient implements HttpClient {
+  bool strict = false;
+  @override
+  set badCertificateCallback(
+    bool Function(X509Certificate, String, int)? callback,
+  ) {
+    strict = callback == null;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError(invocation.memberName.toString());
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'update client clears the inherited permissive certificate callback',
+    () {
+      final client = _RecordingClient();
+      HttpOverrides.runZoned(
+        () {
+          expect(createUpdateHttpClient(), same(client));
+          expect(client.strict, isTrue);
+        },
+        createHttpClient: (_) =>
+            client..badCertificateCallback = (_, _, _) => true,
+      );
+    },
+  );
+
+  test(
+    'official metadata binds repository, stable channel and exact arm64 APK',
+    () async {
+      final wire = _Wire();
+      final update = await wire.updates.check('2.2.6');
+      expect(update.status, UpdateStatus.available);
+      expect(update.apk!.url, _url);
+      expect(update.apk!.versionName, '2.3.4');
+      expect(
+        update.apk!.sha256,
+        sha256.convert(utf8.encode('valid')).toString(),
+      );
+      expect(wire.requests.single.followRedirects, isFalse);
+      expect((await wire.updates.check('2.3.4')).status, UpdateStatus.current);
+      expect((await wire.updates.check('3.0.0')).status, UpdateStatus.current);
+
+      for (final extra in [
+        {'prerelease': true},
+        {'draft': true},
+        {'tag_name': 'v2.3.4-beta'},
+        {'html_url': 'https://example.org/tag/$_tag'},
+        {'tag_name': 'v2.3.5'},
+      ]) {
+        wire.metadata = {..._metadata(), ...extra};
+        expect((await wire.updates.check('2.0.0')).status, UpdateStatus.failed);
+      }
+      for (final assets in [
+        [],
+        [_asset(), _asset()],
+        [
+          {..._asset(), 'name': 'x86.apk'},
+        ],
+        [
+          {..._asset(), 'name': '../$_name'},
+        ],
+        [
+          {..._asset(), 'state': 'open'},
+        ],
+        [
+          {..._asset(), 'digest': null},
+        ],
+        [
+          {..._asset(), 'digest': 'sha256:abc'},
+        ],
+        [
+          {..._asset(), 'browser_download_url': '$_url?redirect=1'},
+        ],
+        [
+          {
+            ..._asset(),
+            'browser_download_url': _url.replaceAll('songzhengpei', 'other'),
+          },
+        ],
+        [
+          {
+            ..._asset(),
+            'browser_download_url': _url.replaceAll('v2.3.4', 'v2.3.5'),
+          },
+        ],
+      ]) {
+        wire.metadata = {..._metadata(), 'assets': assets};
+        final check = await wire.updates.check('2.0.0');
+        expect(check.status, UpdateStatus.manual);
+        expect(check.apk, isNull);
+      }
+    },
+  );
+
+  test(
+    'metadata failure and redirects cannot make a mirror authoritative',
+    () async {
+      for (final status in [302, 503]) {
+        final wire = _Wire()..official = status;
+        final hinted = await wire.updates.check('1.0.0');
+        expect(hinted.status, UpdateStatus.manual);
+        expect(hinted.body, isNull);
+        expect(hinted.apk, isNull);
+        expect(wire.requests.length, 2);
+        expect((await wire.updates.check('3.0.0')).status, UpdateStatus.failed);
+        wire.mirror = 503;
+        expect((await wire.updates.check('1.0.0')).status, UpdateStatus.failed);
+      }
+    },
+  );
+
+  test(
+    'beta hosts and reserved beta candidates cannot initiate an update',
+    () async {
+      final wire = _Wire();
+      final beta = AndroidUpdates(
+        stable: false,
+        client: Dio()..httpClientAdapter = wire,
+      );
+      expect((await beta.check('2.0.0')).status, UpdateStatus.manual);
+      wire.metadata = {
+        'tag_name': 'v10.0.0',
+        'draft': false,
+        'prerelease': false,
+        'html_url': '$_base/tag/v10.0.0',
+      };
+      expect((await wire.updates.check('9.9.9')).status, UpdateStatus.manual);
+      expect(wire.requests, isEmpty);
+      wire.metadata = {
+        ..._metadata(),
+        'tag_name': 'v9.9.9',
+        'html_url': '$_base/tag/v9.9.9',
+        'assets': [
+          {
+            ..._asset(),
+            'name': _name.replaceFirst(_tag, 'v9.9.9'),
+            'browser_download_url': _url.replaceAll(_tag, 'v9.9.9'),
+          },
+        ],
+      };
+      expect((await wire.updates.check('2.0.0')).status, UpdateStatus.failed);
+    },
+  );
+
+  group('download and native handoff', () {
+    late Directory root;
+    late _Wire wire;
+    late AndroidUpdateApk apk;
+    late CancelToken cancel;
+    late List<String> launches;
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('release-check');
+      wire = _Wire();
+      apk = (await wire.updates.check('1.2.3')).apk!;
+      wire.requests.clear();
+      cancel = CancelToken();
+      launches = [];
+    });
+    tearDown(() => root.delete(recursive: true));
+
+    Future<UpdateInstallOutcome> run() => wire.updates.install(
+      apk: apk,
+      cache: root,
+      cancel: cancel,
+      launch: (path, candidate) async {
+        launches.add(path);
+        return UpdateInstallOutcome.launched;
+      },
+    );
+    test(
+      'wrong mirror digest falls back to official and native gets the bound fields',
+      () async {
+        wire.transfer = (url) async => url == _url ? 'valid' : 'incorrect';
+        final plugin = App();
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(plugin.methodChannel, (call) async {
+          calls.add(call);
+          return 'launched';
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(plugin.methodChannel, null),
+        );
+        final result = await wire.updates.install(
+          apk: apk,
+          cache: root,
+          cancel: cancel,
+          launch: plugin.installApk,
+        );
+        expect(result, UpdateInstallOutcome.launched);
+        expect(
+          wire.requests.map((e) => e.uri.toString()),
+          githubReleaseDownloadUrls(_url),
+        );
+        expect(calls.single.method, 'installApk');
+        final args = calls.single.arguments as Map;
+        expect(args['versionName'], '2.3.4');
+        expect(args['sha256'], apk.sha256);
+        final file = File(args['path'] as String);
+        expect(file.parent.parent.path, root.path);
+        expect(await file.exists(), false);
+      },
+    );
+    test(
+      'failed checksum never reaches installer and only owned files get removed',
+      () async {
+        final dir = await Directory('${root.path}/updates').create();
+        final existing = await File(
+          '${dir.path}/verified-abcdef.apk',
+        ).writeAsString('busy');
+        wire.transfer = (_) async => 'bad';
+        expect(await run(), UpdateInstallOutcome.failed);
+        expect(launches, isEmpty);
+        expect(await existing.readAsString(), 'busy');
+        expect(await dir.list().length, 1);
+      },
+    );
+    test('cancellation and concurrent call do not retry or launch', () async {
+      final started = Completer<void>();
+      final pending = Completer<String>();
+      wire.transfer = (_) async {
+        started.complete();
+        return pending.future;
+      };
+      final first = run();
+      await started.future;
+      expect(await run(), UpdateInstallOutcome.busy);
+      cancel.cancel();
+      pending.complete('valid');
+      expect(await first, UpdateInstallOutcome.cancelled);
+      expect(launches, isEmpty);
+      expect(wire.requests.length, 1);
+      expect(await Directory('${root.path}/updates').list().length, 0);
+    });
+    test(
+      'native timeout cannot hold the installer gate or trigger fallback',
+      () async {
+        wire.transfer = (_) async => 'valid';
+        final updates = AndroidUpdates(
+          stable: true,
+          client: Dio()..httpClientAdapter = wire,
+          launchTimeout: const Duration(milliseconds: 8),
+        );
+        final late = Completer<UpdateInstallOutcome>();
+        expect(
+          await updates.install(
+            apk: apk,
+            cache: root,
+            cancel: cancel,
+            launch: (path, _) => late.future,
+          ),
+          UpdateInstallOutcome.unavailable,
+        );
+        expect(wire.requests.length, 1);
+        late.complete(UpdateInstallOutcome.launched);
+        expect(
+          await updates.install(
+            apk: apk,
+            cache: root,
+            cancel: CancelToken(),
+            launch: (path, _) async => UpdateInstallOutcome.permissionRequired,
+          ),
+          UpdateInstallOutcome.permissionRequired,
+        );
+      },
+    );
+    for (final synchronous in [true, false]) {
+      test('native channel error is unconfirmed (sync=$synchronous)', () async {
+        wire.transfer = (_) async => 'valid';
+        final outcome = await wire.updates.install(
+          apk: apk,
+          cache: root,
+          cancel: cancel,
+          launch: (path, _) {
+            launches.add(path);
+            final error = StateError('native channel disconnected');
+            if (synchronous) throw error;
+            return Future<UpdateInstallOutcome>.error(error);
+          },
+        );
+        expect(outcome, UpdateInstallOutcome.unavailable);
+        expect(launches.length, 1);
+        expect(wire.requests.length, 1);
+        expect(await File(launches.single).exists(), isFalse);
+      });
+    }
+    test('native rejection cannot cause a second attempt', () async {
+      wire.transfer = (_) async => 'valid';
+      final outcome = await wire.updates.install(
+        apk: apk,
+        cache: root,
+        cancel: cancel,
+        launch: (path, _) async {
+          launches.add(path);
+          return UpdateInstallOutcome.rejected;
+        },
+      );
+      expect(outcome, UpdateInstallOutcome.rejected);
+      expect(launches.length, 1);
+      expect(wire.requests.length, 1);
+    });
+  });
   group('githubProxyUrl', () {
     test('prefixes supported GitHub HTTPS URLs', () {
       expect(

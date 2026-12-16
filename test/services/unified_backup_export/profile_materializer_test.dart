@@ -9,6 +9,45 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 void main() {
+  test('HTTP export cannot fall back to pre-restore cache or path', () async {
+    final home = await Directory.systemTemp.createTemp('restore-export-');
+    addTearDown(() => home.delete(recursive: true));
+    final profiles = p.join(home.path, 'profiles');
+    const url = 'https://provider.invalid/sub';
+    final base = p.join(profiles, 'providers', '7');
+    const generation = '1234567890abcdef1234567890abcdef';
+    final marker = File(p.join(home.path, '.provider-generations', '7'));
+    await marker.parent.create(recursive: true);
+    await marker.writeAsString(generation);
+    final old = File(p.join(base, 'proxies', url.toMd5()));
+    await old.parent.create(recursive: true);
+    await old.writeAsString('proxies: [{name: stale}]');
+    final next = File(p.join(base, generation, 'proxies', url.toMd5()));
+    Future<String> read() async {
+      final result = await materializeProfileForUnifiedExport(
+        profileId: 7,
+        profilesDirectory: profiles,
+        profileBytes: Uint8List.fromList(utf8.encode('''
+proxy-providers:
+  remote:
+    type: http
+    url: $url
+    path: 'providers/7/proxies/${url.toMd5()}'
+''')),
+      );
+      return utf8.decode(result.providerSourceYaml);
+    }
+
+    await expectLater(read(), throwsFormatException);
+    await next.parent.create(recursive: true);
+    await next.writeAsString('proxies: [{name: fresh}]');
+    final yaml = await read();
+    expect(yaml, contains('fresh'));
+    expect(yaml, isNot(contains('stale')));
+    await old.delete();
+    expect(await read(), yaml);
+  });
+
   test('returns an inline profile unchanged', () async {
     final bytes = Uint8List.fromList(
       utf8.encode('proxies:\n  - {name: inline, type: ss}\n'),

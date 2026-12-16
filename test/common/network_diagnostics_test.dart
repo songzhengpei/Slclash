@@ -55,6 +55,7 @@ class _FakeCapture extends CoreRouteCapture {
 
 DiagnosticsHttpGet _scriptedHttp(
   List<Uri> uris, {
+  int evidenceStatus = 200,
   String youtubeIp = '8.8.8.8',
   String chatgptBody = 'ip=1.1.1.1\nloc=SG\ncolo=SIN\n',
 }) {
@@ -85,23 +86,24 @@ DiagnosticsHttpGet _scriptedHttp(
     } else if (s.contains('cdn-cgi/trace')) {
       res = DiagnosticsHttpResponse(
         headerMs: 96,
-        statusCode: 200,
+        statusCode: evidenceStatus,
         body: chatgptBody,
         method: 'GET',
       );
     } else if (s.contains('report_mapping')) {
       res = DiagnosticsHttpResponse(
         headerMs: 10,
-        statusCode: 200,
+        statusCode: evidenceStatus,
         body: '$youtubeIp => google AS15169',
         method: 'GET',
       );
-    } else if (s.contains('ip-api.com/json/')) {
+    } else if (uri.host == 'ipapi.co') {
+      expect(uri.scheme, 'https');
       expect(s.contains(youtubeIp), isTrue);
       res = const DiagnosticsHttpResponse(
         headerMs: 5,
         statusCode: 200,
-        body: '{"status":"success","countryCode":"US","query":"8.8.8.8"}',
+        body: '{"country_code":"US","ip":"8.8.8.8"}',
         method: 'GET',
       );
     } else {
@@ -176,11 +178,12 @@ void main() {
           DiagnosticsOnHeaders? onHeaders,
         }) async {
           hits.add(uri);
-          if (uri.host == 'ip-api.com') {
+          if (uri.host == 'ipapi.co') {
+            expect(uri.scheme, 'https');
             return const DiagnosticsHttpResponse(
               headerMs: 3,
               statusCode: 200,
-              body: '{"status":"success","countryCode":"HK"}',
+              body: '{"country_code":"HK"}',
             );
           }
           fail('must not continue after first valid country');
@@ -194,6 +197,47 @@ void main() {
       expect(info?.countryCode, 'HK');
       expect(hits.single.toString(), contains('9.9.9.9'));
     });
+
+    test(
+      'does not trust a redirect body and falls back only to HTTPS',
+      () async {
+        final hits = <Uri>[];
+        final geo = ExplicitIpGeoLookup(
+          httpGet:
+              ({
+                required Uri uri,
+                required Duration timeout,
+                int? mixedPort,
+                Map<String, String> headers = const {},
+                bool readBody = false,
+                DiagnosticsOnHeaders? onHeaders,
+              }) async {
+                hits.add(uri);
+                return uri.host == 'ipapi.co'
+                    ? const DiagnosticsHttpResponse(
+                        headerMs: 2,
+                        statusCode: 302,
+                        body: '{"country_code":"CN"}',
+                      )
+                    : const DiagnosticsHttpResponse(
+                        headerMs: 3,
+                        statusCode: 200,
+                        body: '{"country":"JP"}',
+                      );
+              },
+        );
+        final info = await geo.lookupCountryForIp(
+          '9.9.9.9',
+          generation: 1,
+          currentGeneration: () => 1,
+        );
+        expect(info?.countryCode, 'JP');
+        expect(hits.map((url) => url.toString()), [
+          'https://ipapi.co/9.9.9.9/json',
+          'https://ipinfo.io/9.9.9.9/json',
+        ]);
+      },
+    );
 
     test('cancels when generation becomes stale', () async {
       final geo = ExplicitIpGeoLookup(
@@ -317,6 +361,37 @@ void main() {
       expect(session.store.states['YouTube']!.latencyMs, 74);
       expect(session.store.states['ChatGPT']!.latencyMs, 96);
     });
+
+    for (final status in [302, 403]) {
+      test('HTTP $status keeps latency but cannot supply region or mapping', () async {
+        final uris = <Uri>[];
+        var lookups = 0;
+        final session = NetworkDiagnosticsSession(
+          httpGet: _scriptedHttp(uris, evidenceStatus: status),
+          capture: () => _FakeCapture(),
+          coreCountryLookup: (_) async {
+            lookups++;
+            return null;
+          },
+        );
+        await session.refresh(
+          mixedPort: null,
+          routeChange: false,
+          reason: 'invalid_evidence',
+        );
+        expect(session.store.states['ChatGPT']!.latencyMs, 96);
+        expect(session.store.states['YouTube']!.latencyMs, 74);
+        for (final target in ['ChatGPT', 'YouTube']) {
+          final state = session.store.states[target]!;
+          expect(state.countryCode, isNull);
+          expect(state.egressIp, isNull);
+          expect(state.countrySource, NetworkDiagnosticCountrySource.unknown);
+        }
+        expect(uris.any((uri) => uri.path.contains('report_mapping')), isTrue);
+        expect(lookups, 0);
+        expect(uris.where((uri) => uri.path.contains('8.8.8.8')), isEmpty);
+      });
+    }
 
     test('Core OFF does not reuse a global country as target country', () async {
       final session = NetworkDiagnosticsSession(

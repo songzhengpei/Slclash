@@ -18,7 +18,6 @@ import (
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/hub"
-	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -35,36 +34,26 @@ import (
 )
 
 var (
-	currentConfig          *config.Config
-	currentProxyGroupNames []string
-	version                = 0
-	isRunning              = false
-	defaultTestURL         = constant.DefaultTestURL
-	runLock                sync.Mutex
-	mBatch, _              = batch.New[bool](context.Background(), batch.WithConcurrencyNum[bool](50))
-	debugError             = false
+	currentConfig  *config.Config
+	currentGroups  groupManifest
+	version        = 0
+	isRunning      = false
+	defaultTestURL = constant.DefaultTestURL
+	runLock        sync.Mutex
+	mBatch, _      = batch.New[bool](context.Background(), batch.WithConcurrencyNum[bool](50))
+	debugError     = false
 )
 
-func getExternalProvidersRaw() map[string]cp.Provider {
-	eps := make(map[string]cp.Provider)
-	for n, p := range tunnel.Providers() {
-		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
-		}
-	}
-	for n, p := range tunnel.RuleProviders() {
-		if p.VehicleType() != cp.Compatible {
-			eps[n] = p
-		}
-	}
-	return eps
-}
+var externalProviders = providerbridge.NewRegistry(&runLock, func() providerbridge.Sources {
+	return providerbridge.Sources{Proxies: tunnel.Providers(), Rules: tunnel.RuleProviders()}
+}, invalidateProxiesCacheLocked)
 
 func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	switch p.(type) {
 	case *provider.ProxySetProvider:
 		psp := p.(*provider.ProxySetProvider)
 		return &ExternalProvider{
+			Generation:       externalProviders.GenerationLocked(),
 			Name:             psp.Name(),
 			Type:             psp.Type().String(),
 			VehicleType:      psp.VehicleType().String(),
@@ -76,6 +65,7 @@ func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	case *rp.RuleSetProvider:
 		rsp := p.(*rp.RuleSetProvider)
 		return &ExternalProvider{
+			Generation:  externalProviders.GenerationLocked(),
 			Name:        rsp.Name(),
 			Type:        rsp.Type().String(),
 			VehicleType: rsp.VehicleType().String(),
@@ -86,10 +76,6 @@ func toExternalProvider(p cp.Provider) (*ExternalProvider, error) {
 	default:
 		return nil, errors.New("not external provider")
 	}
-}
-
-func sideUpdateExternalProvider(p cp.Provider, bytes []byte) error {
-	return providerbridge.SideUpdateExternalProvider(p, bytes)
 }
 
 func updateListeners() error {
@@ -184,6 +170,13 @@ func readFile(path string) ([]byte, error) {
 func updateConfig(params *UpdateParams) error {
 	runLock.Lock()
 	defer runLock.Unlock()
+	// The legacy update endpoint does not carry a matching document.
+	activeConfigSHA = ""
+	return updateConfigLocked(params)
+}
+
+func updateConfigLocked(params *UpdateParams) error {
+	advanceSelectionEpoch()
 	general := currentConfig.General
 	if params.AllowLan != nil {
 		general.AllowLan = *params.AllowLan
@@ -313,45 +306,72 @@ func applyConfig(params *SetupParams) error {
 }
 
 func applyConfigLocked(params *SetupParams) error {
-	var err error
+	path := filepath.Join(constant.Path.HomeDir(), "config.yaml")
+	buf, err := readFile(path)
+	if err != nil {
+		return err
+	}
+	if len(buf) == 0 {
+		return fmt.Errorf("configuration file %s is empty", path)
+	}
+	next, groups, err := prepareDocument(buf)
+	if err != nil {
+		return err
+	}
+	return installDocumentLocked(next, groups, params, documentSHA(buf))
+}
+
+type groupManifest struct {
+	names                   []string
+	explicitFallbackMembers map[string]bool
+}
+
+func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
+	var groups groupManifest
+	raw, err := config.UnmarshalRawConfig(buf)
+	if err != nil {
+		return nil, groups, err
+	}
+	if raw.DNS.Enable && raw.DNS.Listen != "" {
+		if err := validateDNSListen(raw.DNS.Listen); err != nil {
+			return nil, groups, err
+		}
+	}
+	// ParseRawConfig sorts groups in place. Preserve the user's order first.
+	groups.names = make([]string, 0, len(raw.ProxyGroup))
+	groups.explicitFallbackMembers = make(map[string]bool)
+	for _, mapping := range raw.ProxyGroup {
+		if name, _ := mapping["name"].(string); name != "" {
+			groups.names = append(groups.names, name)
+			if hasExplicitFallbackMember(mapping) {
+				groups.explicitFallbackMembers[name] = true
+			}
+		}
+	}
+	next, err := config.ParseRawConfig(raw)
+	return next, groups, err
+}
+
+func installDocumentLocked(next *config.Config, groups groupManifest, params *SetupParams, digest string) error {
+	advanceSelectionEpoch()
+	// Never inherit permission to persist from a previous runtime, even
+	// with identical YAML. Dependency verification grants it explicitly.
+	selectionTemporaryOnly = true
 	defaultTestURL = params.TestURL
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL
 	}
-	configPath := filepath.Join(constant.Path.HomeDir(), "config.yaml")
-	if err := validateConfigFile(configPath); err != nil {
-		return err
-	}
-	nextConfig, err := executor.ParseWithPath(configPath)
-	if err != nil {
-		return err
-	}
-	currentConfig = nextConfig
-	currentProxyGroupNames = getRawProxyGroupNames(configPath)
+	currentConfig, currentGroups = next, groups
+	activeConfigSHA = ""
 	hub.ApplyConfig(currentConfig)
+	externalProviders.AdvanceLocked(true)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)
-	return updateListeners()
-}
-
-func getRawProxyGroupNames(path string) []string {
-	buf, err := readFile(path)
-	if err != nil {
-		return nil
+	if err := updateListeners(); err != nil {
+		return err
 	}
-	rawConfig, err := config.UnmarshalRawConfig(buf)
-	if err != nil {
-		return nil
-	}
-	names := make([]string, 0, len(rawConfig.ProxyGroup))
-	for _, mapping := range rawConfig.ProxyGroup {
-		name, ok := mapping["name"].(string)
-		if !ok || name == "" {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
+	activeConfigSHA = digest
+	return nil
 }
 
 func getProxySetSubscriptionInfo(psp *provider.ProxySetProvider) *provider.SubscriptionInfo {

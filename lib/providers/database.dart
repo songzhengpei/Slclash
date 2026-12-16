@@ -10,6 +10,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'settings_apply.dart';
 import 'package:fl_clash/services/profile_order.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 
 part 'generated/database.g.dart';
 
@@ -66,30 +67,58 @@ class Profiles extends _$Profiles {
     state = state.where((profile) => profile.id != id).toList();
   }
 
+  // The transaction already committed the row. Do not enqueue a second write.
+  void applyCommittedSource(Profile profile) {
+    state = state.copyAndPut(profile, (item) => item.id == profile.id);
+  }
+
+  void applyCommittedSelection(int id, Map<String, String> selectedMap) {
+    final current = state.getProfile(id);
+    if (current == null) return;
+    final next = current.copyWith(selectedMap: selectedMap);
+    if (next != current) state = state.copyAndPut(next, (item) => item.id == id);
+  }
+
   void put(Profile profile) {
     final previous = List<Profile>.from(state);
     final current = previous.where((item) => item.id == profile.id).firstOrNull;
+    if (current == null || current.url != profile.url) return;
     final newProfile = previous.optimizeLabel(
-      current == null ? profile : profile.copyWith(order: current.order),
+      profile.copyWith(
+        order: current.order,
+        selectedMap: current.selectedMap,
+        subscriptionInfo: current.subscriptionInfo,
+        lastUpdateDate: current.lastUpdateDate,
+      ),
     );
-    state = previous.copyAndPut(newProfile, (item) => item.id == newProfile.id);
+    if (newProfile == current) return;
+    final next = previous.copyAndPut(
+      newProfile,
+      (item) => item.id == newProfile.id,
+    );
+    state = next;
     unawaited(
       withRollback(
         snapshot: previous,
-        action: () => database.profiles.put(newProfile.toCompanion()),
-        rollback: (v) => state = v,
+        action: () => writeProfileMetadata(database, current, newProfile),
+        rollback: (v) {
+          if (identical(state, next)) state = v;
+        },
       ),
     );
   }
 
   void del(int id) {
     final previous = List<Profile>.from(state);
-    state = previous.where((e) => e.id != id).toList();
+    final next = previous.where((e) => e.id != id).toList();
+    state = next;
     unawaited(
       withRollback(
         snapshot: previous,
         action: () => database.profiles.remove((t) => t.id.equals(id)),
-        rollback: (v) => state = v,
+        rollback: (v) {
+          if (identical(state, next)) state = v;
+        },
       ),
     );
   }
@@ -97,28 +126,20 @@ class Profiles extends _$Profiles {
   void updateProfile(int profileId, Profile Function(Profile profile) builder) {
     final index = state.indexWhere((element) => element.id == profileId);
     if (index == -1) return;
-    final newProfile = builder(state[index]).copyWith(order: state[index].order);
-    final previous = List<Profile>.from(state);
-    final next = List<Profile>.from(previous);
-    next[index] = newProfile;
-    state = next;
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.profiles.put(newProfile.toCompanion()),
-        rollback: (v) => state = v,
-      ),
-    );
+    put(builder(state[index]));
   }
 
   void setAndReorder(List<Profile> profiles) {
     final previous = List<Profile>.from(state);
-    state = List<Profile>.from(profiles);
+    final next = List<Profile>.from(profiles);
+    state = next;
     unawaited(
       withRollback(
         snapshot: previous,
         action: () => database.profilesDao.setAll(profiles),
-        rollback: (v) => state = v,
+        rollback: (v) {
+          if (identical(state, next)) state = v;
+        },
       ),
     );
   }

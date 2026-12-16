@@ -417,10 +417,10 @@ extension _R39Controls on _MediaCheckControlCard {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  mode == _MediaCheckFilter.chatGPT
+                  mode == _MediaCheckFilter.youTubeCN
                       ? Localizations.localeOf(context).languageCode == 'zh'
-                            ? '解锁节点'
-                            : 'Unlocked nodes'
+                            ? '确认送中'
+                            : 'Confirmed CN'
                       : mode.subtitle(context),
                   textAlign: TextAlign.center,
                   style: type.detailLabel.copyWith(color: surge.textSecondary),

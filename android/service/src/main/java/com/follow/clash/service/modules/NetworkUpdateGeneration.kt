@@ -7,6 +7,11 @@ internal class NetworkUpdateGeneration {
 
     fun next(): Long = value.incrementAndGet()
 
+    // Callbacks and explicit refreshes run on different threads. Publishing
+    // tickets in allocation order keeps the last mutation from being lost.
+    @Synchronized
+    fun enqueue(send: (Long) -> Boolean): Boolean = send(next())
+
     fun isCurrent(generation: Long): Boolean = generation == value.get()
 }
 

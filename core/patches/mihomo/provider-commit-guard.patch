@@ -1,0 +1,699 @@
+diff --git a/adapter/provider/provider.go b/adapter/provider/provider.go
+index fa7d56bc..3abb8e20 100644
+--- a/adapter/provider/provider.go
++++ b/adapter/provider/provider.go
+@@ -7,6 +7,7 @@
+ 	"runtime"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/adapter"
+@@ -124,7 +125,7 @@
+ type proxySetProvider struct {
+ 	baseProvider
+ 	*resource.Fetcher[[]C.Proxy]
+-	subscriptionInfo *SubscriptionInfo
++	subscriptionInfo atomic.Pointer[SubscriptionInfo]
+ }
+ 
+ func (pp *proxySetProvider) MarshalJSON() ([]byte, error) {
+@@ -136,7 +137,7 @@
+ 		TestUrl:          pp.healthCheck.url,
+ 		ExpectedStatus:   pp.healthCheck.expectedStatus.String(),
+ 		UpdatedAt:        pp.UpdatedAt(),
+-		SubscriptionInfo: pp.subscriptionInfo,
++		SubscriptionInfo: pp.subscriptionInfo.Load(),
+ 	})
+ }
+ 
+@@ -158,7 +159,7 @@
+ 		return err
+ 	}
+ 	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
+-		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
++		pp.subscriptionInfo.Store(NewSubscriptionInfo(subscriptionInfo))
+ 	}
+ 	pp.closeAllConnections()
+ 	return nil
+@@ -211,7 +212,7 @@
+ 		httpVehicle.SetInRead(func(resp *http.Response) {
+ 			if subscriptionInfo := resp.Header.Get("subscription-userinfo"); subscriptionInfo != "" {
+ 				cachefile.Cache().SetSubscriptionInfo(name, subscriptionInfo)
+-				pd.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
++				pd.subscriptionInfo.Store(NewSubscriptionInfo(subscriptionInfo))
+ 			}
+ 		})
+ 	}
+diff --git a/component/http/http.go b/component/http/http.go
+index af6ffeaa..0c2365d8 100644
+--- a/component/http/http.go
++++ b/component/http/http.go
+@@ -9,6 +9,7 @@
+ 	"strings"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/dialer"
+ 	C "github.com/metacubex/mihomo/constant"
+@@ -18,15 +19,15 @@
+ )
+ 
+ var (
+-	ua string
++	ua atomic.TypedValue[string]
+ )
+ 
+ func UA() string {
+-	return ua
++	return ua.Load()
+ }
+ 
+ func SetUA(UA string) {
+-	ua = UA
++	ua.Store(UA)
+ }
+ 
+ func HttpRequest(ctx context.Context, url, method string, header map[string][]string, body io.Reader, options ...Option) (*http.Response, error) {
+diff --git a/component/resource/fetcher.go b/component/resource/fetcher.go
+index 464af2e7..647bfa4e 100644
+--- a/component/resource/fetcher.go
++++ b/component/resource/fetcher.go
+@@ -2,12 +2,14 @@
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"io"
+ 	"io/fs"
+ 	"os"
+ 	"sync"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/slowdown"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+@@ -19,6 +21,15 @@
+ 
+ type Parser[V any] func([]byte) (V, error)
+ type BundleFile func() (fs.File, error)
++
++var errUpdateSuperseded = errors.New("provider updated during download")
++
++// Advance even for a successful refresh of identical bytes. A hash alone
++// cannot distinguish a later 304 or a change followed by a reversion.
++type fetchRevision struct {
++	hash       utils.HashType
++	generation uint64
++}
+ 
+ type Fetcher[V any] struct {
+ 	ctx          context.Context
+@@ -27,8 +38,8 @@
+ 	name         string
+ 	vehicle      P.Vehicle
+ 	bundleFile   BundleFile
+-	updatedAt    time.Time
+-	hash         utils.HashType
++	updatedAt    atomic.TypedValue[time.Time]
++	revision     atomic.TypedValue[fetchRevision]
+ 	parser       Parser[V]
+ 	interval     time.Duration
+ 	onUpdate     func(V)
+@@ -50,7 +61,7 @@
+ }
+ 
+ func (f *Fetcher[V]) UpdatedAt() time.Time {
+-	return f.updatedAt
++	return f.updatedAt.Load()
+ }
+ 
+ func (f *Fetcher[V]) Initial() (V, error) {
+@@ -59,7 +70,7 @@
+ 		buf, err := os.ReadFile(f.vehicle.Path())
+ 		modTime := stat.ModTime()
+ 		contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), false)
+-		f.updatedAt = modTime // reset updatedAt to file's modTime
++		f.updatedAt.Store(modTime) // reset updatedAt to file's modTime
+ 
+ 		if err == nil {
+ 			err = f.startPullLoop(time.Since(modTime) > f.interval)
+@@ -81,7 +92,7 @@
+ 				modTime = stat.ModTime()
+ 			}
+ 			contents, _, err := f.loadBuf(buf, utils.MakeHash(buf), true)
+-			f.updatedAt = modTime // reset updatedAt to file's modTime
++			f.updatedAt.Store(modTime) // reset updatedAt to file's modTime
+ 
+ 			if err == nil {
+ 				log.Infoln("[Provider] %s extract successful from bundle file", f.Name())
+@@ -114,7 +125,7 @@
+ }
+ 
+ func (f *Fetcher[V]) Update() (V, bool, error) {
+-	buf, hash, err := f.vehicle.Read(f.ctx, f.hash)
++	buf, hash, err := f.vehicle.Read(f.ctx, f.revision.Load().hash)
+ 	if err != nil {
+ 		f.backoff.AddAttempt() // add a failed attempt to backoff
+ 		return lo.Empty[V](), false, err
+@@ -122,6 +133,44 @@
+ 	return f.loadBuf(buf, hash, f.vehicle.Type() != P.File)
+ }
+ 
++// UpdateGuarded downloads without holding the caller's lock. commit must either
++// run apply synchronously once or reject the update without invoking it.
++func (f *Fetcher[V]) UpdateGuarded(commit func(apply func() error) error) error {
++	before := f.revision.Load()
++	var buf []byte
++	var hash utils.HashType
++	var err error
++	var metadata []func()
++	if h, ok := f.vehicle.(*HTTPVehicle); ok {
++		buf, hash, err = h.read(f.ctx, before.hash, func(publish func()) {
++			metadata = append(metadata, publish)
++		})
++	} else {
++		buf, hash, err = f.vehicle.Read(f.ctx, before.hash)
++	}
++
++	// Never enter commit with loadBufMutex held. Reload can take these
++	// locks in the opposite order while replacing a provider.
++	return commit(func() error {
++		f.loadBufMutex.Lock()
++		defer f.loadBufMutex.Unlock()
++		if f.revision.Load().generation != before.generation {
++			return errUpdateSuperseded
++		}
++		if err != nil {
++			f.backoff.AddAttempt()
++			return err
++		}
++		if _, _, loadErr := f.loadBufLocked(buf, hash, f.vehicle.Type() != P.File); loadErr != nil {
++			return loadErr
++		}
++		for _, publish := range metadata {
++			publish()
++		}
++		return nil
++	})
++}
++
+ func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
+ 	return f.loadBuf(buf, utils.MakeHash(buf), true)
+ }
+@@ -130,17 +179,24 @@
+ 	f.loadBufMutex.Lock()
+ 	defer f.loadBufMutex.Unlock()
+ 
++	return f.loadBufLocked(buf, hash, updateFile)
++}
++
++func (f *Fetcher[V]) loadBufLocked(buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
+ 	now := time.Now()
+-	if f.hash.Equal(hash) {
++	current := f.revision.Load()
++	next := fetchRevision{hash: hash, generation: current.generation + 1}
++	if current.hash.Equal(hash) {
+ 		if updateFile {
+ 			_ = os.Chtimes(f.vehicle.Path(), now, now)
+ 		}
+-		f.updatedAt = now
++		f.updatedAt.Store(now)
++		f.revision.Store(next)
+ 		f.backoff.Reset() // no error, reset backoff
+ 		return lo.Empty[V](), true, nil
+ 	}
+ 
+-	if buf == nil { // f.hash has been changed between f.vehicle.Read but should not happen (cause by concurrent)
++	if buf == nil { // Another update changed the hash during an ordinary conditional read.
+ 		return lo.Empty[V](), true, nil
+ 	}
+ 
+@@ -156,8 +212,8 @@
+ 			return lo.Empty[V](), false, err
+ 		}
+ 	}
+-	f.updatedAt = now
+-	f.hash = hash
++	f.updatedAt.Store(now)
++	f.revision.Store(next)
+ 
+ 	if f.onUpdate != nil {
+ 		f.onUpdate(contents)
+@@ -175,7 +231,7 @@
+ }
+ 
+ func (f *Fetcher[V]) pullLoop(forceUpdate bool) {
+-	initialInterval := f.interval - time.Since(f.updatedAt)
++	initialInterval := f.interval - time.Since(f.UpdatedAt())
+ 	if initialInterval > f.interval {
+ 		initialInterval = f.interval
+ 	}
+diff --git a/component/resource/vehicle.go b/component/resource/vehicle.go
+index 86fb3948..44e054d5 100644
+--- a/component/resource/vehicle.go
++++ b/component/resource/vehicle.go
+@@ -6,6 +6,7 @@
+ 	"io"
+ 	"os"
+ 	"path/filepath"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+@@ -23,16 +24,14 @@
+ 	dirMode  os.FileMode = 0o755
+ )
+ 
+-var (
+-	etag = false
+-)
++var etag atomic.Bool
+ 
+ func ETag() bool {
+-	return etag
++	return etag.Load()
+ }
+ 
+ func SetETag(b bool) {
+-	etag = b
++	etag.Store(b)
+ }
+ 
+ func safeWrite(path string, buf []byte) error {
+@@ -120,11 +119,17 @@
+ }
+ 
+ func (h *HTTPVehicle) Read(ctx context.Context, oldHash utils.HashType) (buf []byte, hash utils.HashType, err error) {
++	return h.read(ctx, oldHash, func(publish func()) { publish() })
++}
++
++// Ordinary reads publish immediately. Guarded reads queue the header hook
++// and cache write locally until the owner accepts this response.
++func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish func(func())) (buf []byte, hash utils.HashType, err error) {
+ 	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+ 	defer cancel()
+ 	header := h.header
+ 	setIfNoneMatch := false
+-	if etag && oldHash.IsValid() {
++	if ETag() && oldHash.IsValid() {
+ 		etagWithHash := cachefile.Cache().GetETagWithHash(h.url)
+ 		if oldHash.Equal(etagWithHash.Hash) && etagWithHash.ETag != "" {
+ 			if header == nil {
+@@ -143,7 +148,7 @@
+ 	defer resp.Body.Close()
+ 
+ 	if h.inRead != nil {
+-		h.inRead(resp)
++		publish(func() { h.inRead(resp) })
+ 	}
+ 
+ 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+@@ -162,11 +167,13 @@
+ 		return
+ 	}
+ 	hash = utils.MakeHash(buf)
+-	if etag {
+-		cachefile.Cache().SetETagWithHash(h.url, cachefile.EtagWithHash{
+-			Hash: hash,
+-			ETag: resp.Header.Get("ETag"),
+-			Time: time.Now(),
++	if ETag() {
++		publish(func() {
++			cachefile.Cache().SetETagWithHash(h.url, cachefile.EtagWithHash{
++				Hash: hash,
++				ETag: resp.Header.Get("ETag"),
++				Time: time.Now(),
++			})
+ 		})
+ 	}
+ 	return
+diff --git a/listener/inner/tcp.go b/listener/inner/tcp.go
+index 95753fe9..aaa4da4d 100644
+--- a/listener/inner/tcp.go
++++ b/listener/inner/tcp.go
+@@ -4,18 +4,19 @@
+ 	"errors"
+ 	"net"
+ 
++	"github.com/metacubex/mihomo/common/atomic"
+ 	N "github.com/metacubex/mihomo/common/net"
+ 	C "github.com/metacubex/mihomo/constant"
+ )
+ 
+-var tunnel C.Tunnel
++var tunnel atomic.TypedValue[C.Tunnel]
+ 
+ func New(t C.Tunnel) {
+-	tunnel = t
++	tunnel.Store(t)
+ }
+ 
+ func GetTunnel() C.Tunnel {
+-	return tunnel
++	return tunnel.Load()
+ }
+ 
+ func HandleTcp(tunnel C.Tunnel, address string, proxy string) (conn net.Conn, err error) {
+diff --git a/component/resource/guarded_update_test.go b/component/resource/guarded_update_test.go
+new file mode 100644
+index 00000000..c4a20864
+--- /dev/null
++++ b/component/resource/guarded_update_test.go
+@@ -0,0 +1,333 @@
++package resource
++
++import (
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/common/utils"
++	mihomoHttp "github.com/metacubex/mihomo/component/http"
++	"github.com/metacubex/mihomo/component/profile/cachefile"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/listener/inner"
++
++	metahttp "github.com/metacubex/http"
++)
++
++// cachefile.Cache is process-wide, including when go test uses -count.
++func TestMain(m *testing.M) {
++	dir, err := os.MkdirTemp("", "resource-test")
++	if err != nil {
++		panic(err)
++	}
++	defer os.RemoveAll(dir)
++	C.SetHomeDir(dir)
++	cache := cachefile.Cache()
++	if cache.DB == nil {
++		panic("cannot open test cache")
++	}
++	defer cache.Close()
++	m.Run()
++}
++
++func parseString(buf []byte) (string, error) { return string(buf), nil }
++
++func TestGuardedUpdateDefersHTTPState(t *testing.T) {
++	defer SetETag(ETag())
++	SetETag(true)
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("If-None-Match") == `"v1"` {
++			w.Header().Set("subscription-userinfo", "total=2")
++			w.WriteHeader(http.StatusNotModified)
++			return
++		}
++		w.Header().Set("subscription-userinfo", "total=1")
++		w.Header().Set("ETag", `"v1"`)
++		w.Write([]byte("new"))
++	}))
++	defer server.Close()
++	path := filepath.Join(t.TempDir(), "provider")
++	v := NewHTTPVehicle(server.URL, path, "", nil, DefaultHttpTimeout, 0)
++	if err := v.Write([]byte("old")); err != nil {
++		t.Fatal(err)
++	}
++	var applying bool
++	var subscription, content string
++	var hooks, updates int
++	v.SetInRead(func(resp *metahttp.Response) {
++		if !applying {
++			t.Fatal("subscription hook outside apply")
++		}
++		hooks++
++		subscription = resp.Header.Get("subscription-userinfo")
++	})
++	f := NewFetcher("test", 0, v, nil, parseString, func(value string) {
++		if !applying {
++			t.Fatal("provider callback outside apply")
++		}
++		updates++
++		content = value
++	})
++	defer f.Close()
++	f.backoff.AddAttempt()
++	stale := errors.New("stale")
++	reject := func(func() error) error { return stale }
++	checkFile := func(want string) {
++		t.Helper()
++		if b, err := os.ReadFile(path); err != nil || string(b) != want {
++			t.Fatalf("file = %q, %v, want %q", b, err, want)
++		}
++	}
++	if err := f.UpdateGuarded(reject); err != stale {
++		t.Fatalf("rejection = %v", err)
++	}
++	checkFile("old")
++	cache := cachefile.Cache()
++	if hooks != 0 || updates != 0 || !f.UpdatedAt().IsZero() || f.revision.Load().hash.IsValid() ||
++		cache.GetETagWithHash(server.URL).Hash.IsValid() || f.backoff.Attempt() != 1 {
++		t.Fatal("rejected download changed provider state")
++	}
++
++	accept := func(apply func() error) error {
++		if !f.loadBufMutex.TryLock() {
++			t.Fatal("commit entered with loadBufMutex held")
++		}
++		f.loadBufMutex.Unlock()
++		applying = true
++		defer func() { applying = false }()
++		return apply()
++	}
++	if err := f.UpdateGuarded(accept); err != nil {
++		t.Fatal(err)
++	}
++	checkFile("new")
++	tag := cache.GetETagWithHash(server.URL)
++	if tag.ETag != `"v1"` || !tag.Hash.Equal(utils.MakeHash([]byte("new"))) ||
++		content != "new" || subscription != "total=1" || hooks != 1 || updates != 1 ||
++		f.UpdatedAt().IsZero() || f.backoff.Attempt() != 0 {
++		t.Fatal("accepted download did not publish all provider state")
++	}
++
++	// A rejected 304 must not touch the file or refresh subscription data.
++	before := f.UpdatedAt()
++	stamp := time.Unix(1000000000, 0)
++	if err := os.Chtimes(path, stamp, stamp); err != nil {
++		t.Fatal(err)
++	}
++	if err := f.UpdateGuarded(reject); err != stale {
++		t.Fatalf("304 rejection = %v", err)
++	}
++	info, err := os.Stat(path)
++	if err != nil || !info.ModTime().Equal(stamp) || !f.UpdatedAt().Equal(before) || hooks != 1 {
++		t.Fatal("rejected 304 changed file or subscription state")
++	}
++	if err := f.UpdateGuarded(accept); err != nil || hooks != 2 || subscription != "total=2" || updates != 1 {
++		t.Fatalf("accepted 304 did not refresh only metadata: %v", err)
++	}
++}
++
++func TestGuardedUpdateDownloadsOutsideCommit(t *testing.T) {
++	started := make(chan struct{})
++	release := make(chan struct{})
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		close(started)
++		<-release
++		w.Write([]byte("late"))
++	}))
++	defer server.Close()
++	v := NewHTTPVehicle(server.URL, filepath.Join(t.TempDir(), "provider"), "", nil, DefaultHttpTimeout, 0)
++	f := NewFetcher("test", 0, v, nil, parseString, nil)
++	defer f.Close()
++	committed := make(chan struct{})
++	done := make(chan error, 1)
++	stale := errors.New("stale")
++	go func() {
++		done <- f.UpdateGuarded(func(func() error) error {
++			close(committed)
++			return stale
++		})
++	}()
++	select {
++	case <-started:
++	case <-committed:
++		close(release)
++		t.Fatal("commit before download")
++	case <-time.After(5 * time.Second):
++		close(release)
++		t.Fatal("request did not start")
++	}
++	select {
++	case <-committed:
++		close(release)
++		t.Fatal("commit entered during download")
++	default:
++	}
++	if !f.loadBufMutex.TryLock() {
++		close(release)
++		t.Fatal("download blocked another provider update")
++	}
++	f.loadBufMutex.Unlock()
++	_, _, err := f.SideUpdate([]byte("current"))
++	close(release)
++	if got := <-done; got != stale || err != nil || !f.revision.Load().hash.Equal(utils.MakeHash([]byte("current"))) {
++		t.Fatalf("late download displaced current state: %v, %v", got, err)
++	}
++}
++
++func TestGuardedUpdateProtectsReadFailureBackoff(t *testing.T) {
++	v := NewFileVehicle(filepath.Join(t.TempDir(), "missing"))
++	f := NewFetcher("test", 0, v, nil, parseString, nil)
++	defer f.Close()
++	stale := errors.New("stale")
++	if err := f.UpdateGuarded(func(func() error) error { return stale }); err != stale || f.backoff.Attempt() != 0 {
++		t.Fatalf("stale read failure affected retries: %v", err)
++	}
++	if err := f.UpdateGuarded(func(apply func() error) error { return apply() }); !os.IsNotExist(err) || f.backoff.Attempt() != 1 {
++		t.Fatalf("active read failure did not schedule retry: %v", err)
++	}
++}
++
++func TestProviderDownloadSettingsDuringReload(t *testing.T) {
++	defer SetETag(ETag())
++	defer mihomoHttp.SetUA(mihomoHttp.UA())
++	defer inner.New(inner.GetTunnel())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		for i := 0; i < 100; i++ {
++			SetETag(i%2 == 0)
++			mihomoHttp.SetUA("client")
++			inner.New(nil)
++		}
++	}()
++	for i := 0; i < 100; i++ {
++		ETag()
++		mihomoHttp.UA()
++		inner.GetTunnel()
++	}
++	<-done
++	if ETag() || mihomoHttp.UA() != "client" || inner.GetTunnel() != nil {
++		t.Fatal("unexpected settings after reload")
++	}
++}
++
++func applyUpdate(apply func() error) error { return apply() }
++
++func TestGuardedUpdateFailedResponse(t *testing.T) {
++	defer SetETag(ETag())
++	SetETag(true)
++	for _, failure := range []string{"http_500", "parse", "write"} {
++		t.Run(failure, func(t *testing.T) {
++			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				w.Header().Set("ETag", "bad")
++				w.Header().Set("subscription-userinfo", "total=999")
++				if failure == "http_500" {
++					w.WriteHeader(http.StatusInternalServerError)
++				}
++				w.Write([]byte("new"))
++			}))
++			defer server.Close()
++			path := t.TempDir() // writing to the directory itself must fail
++			if failure != "write" {
++				path = filepath.Join(path, "provider")
++			}
++			v := NewHTTPVehicle(server.URL, path, "", nil, DefaultHttpTimeout, 0)
++			v.SetInRead(func(*metahttp.Response) { t.Error("published failed subscription") })
++			parser := func(buf []byte) (string, error) {
++				if failure == "parse" {
++					return "", errors.New("invalid provider")
++				}
++				return string(buf), nil
++			}
++			f := NewFetcher("test", 0, v, nil, parser, func(string) { t.Error("published failed content") })
++			defer f.Close()
++			cache := cachefile.Cache()
++			cache.SetETagWithHash(server.URL, cachefile.EtagWithHash{ETag: "original"})
++			if err := f.UpdateGuarded(applyUpdate); err == nil {
++				t.Fatal("failed response accepted")
++			}
++			if cache.GetETagWithHash(server.URL).ETag != "original" || !f.UpdatedAt().IsZero() || f.revision.Load().generation != 0 {
++				t.Fatal("failed response changed metadata")
++			}
++		})
++	}
++}
++
++func TestGuardedUpdateRejectsSupersededResponse(t *testing.T) {
++	defer SetETag(ETag())
++	SetETag(true)
++	for _, mode := range []string{"auto_200", "side_304", "same_200"} {
++		t.Run(mode, func(t *testing.T) {
++			started, release := make(chan struct{}), make(chan struct{})
++			var first atomic.Bool
++			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				if first.CompareAndSwap(false, true) {
++					close(started)
++					<-release
++					if r.Header.Get("If-None-Match") != "initial" {
++						t.Error("expected conditional request")
++					}
++					w.Header().Set("subscription-userinfo", "stale")
++					if mode == "side_304" {
++						w.WriteHeader(http.StatusNotModified)
++						return
++					}
++					w.Header().Set("ETag", "late")
++					w.Write([]byte("late"))
++					return
++				}
++				w.Header().Set("subscription-userinfo", "current")
++				w.Header().Set("ETag", "current")
++				w.Write([]byte("current"))
++			}))
++			defer server.Close()
++			path := filepath.Join(t.TempDir(), "provider")
++			v := NewHTTPVehicle(server.URL, path, "", nil, DefaultHttpTimeout, 0)
++			var subscription, content string
++			v.SetInRead(func(r *metahttp.Response) { subscription = r.Header.Get("subscription-userinfo") })
++			f := NewFetcher("test", 0, v, nil, parseString, func(s string) { content = s })
++			defer f.Close()
++			if _, _, err := f.SideUpdate([]byte("initial")); err != nil {
++				t.Fatal(err)
++			}
++			cache := cachefile.Cache()
++			cache.SetETagWithHash(server.URL, cachefile.EtagWithHash{Hash: f.revision.Load().hash, ETag: "initial"})
++			done := make(chan error, 1)
++			go func() { done <- f.UpdateGuarded(applyUpdate) }()
++			select {
++			case <-started:
++			case err := <-done:
++				close(release)
++				t.Fatalf("request failed before download: %v", err)
++			case <-time.After(5 * time.Second):
++				close(release)
++				t.Fatal("request did not start")
++			}
++			var err error
++			switch mode {
++			case "auto_200":
++				_, _, err = f.Update()
++			case "side_304":
++				_, _, err = f.SideUpdate([]byte("current"))
++			case "same_200":
++				_, _, err = f.SideUpdate([]byte("initial"))
++			}
++			before, sub, want, tag := f.UpdatedAt(), subscription, content, cache.GetETagWithHash(server.URL)
++			f.backoff.AddAttempt()
++			close(release)
++			if got := <-done; err != nil || got != errUpdateSuperseded {
++				t.Fatalf("intervening update = %v, stale response = %v", err, got)
++			}
++			data, err := os.ReadFile(path)
++			if err != nil || string(data) != want || content != want || subscription != sub || !f.UpdatedAt().Equal(before) ||
++				f.backoff.Attempt() != 1 || cache.GetETagWithHash(server.URL) != tag {
++				t.Fatal("late response overwrote a newer revision")
++			}
++		})
++	}
++}

@@ -20,14 +20,10 @@ class BackupFormatDetector {
 
   BackupFormat detectBytes(Uint8List bytes) {
     final zip = const SafeZipReader().read(bytes);
-    return detectFiles(
-      zip.files.map(
-        (name, content) => MapEntry(name, Uint8List.fromList(content)),
-      ),
-    );
+    return detectFiles(zip.files);
   }
 
-  BackupFormat detectFiles(Map<String, Uint8List> files) {
+  BackupFormat detectFiles(Map<String, List<int>> files) {
     if (files.containsKey('manifest.json')) {
       return BackupFormat.workerUnifiedV1;
     }
@@ -85,7 +81,7 @@ class BackupFormatDetector {
 }
 
 Map<String, dynamic> _readJsonObject(
-  Map<String, Uint8List> files,
+  Map<String, List<int>> files,
   String name,
 ) {
   final content = files[name];

@@ -6,9 +6,18 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:flutter/foundation.dart' show immutable, kDebugMode;
+import 'package:fl_clash/services/profile_source_commit.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
+import 'package:flutter/foundation.dart'
+    show immutable, kDebugMode, protected, visibleForTesting;
+import 'package:intl/intl.dart' show Intl;
+
+part 'media_check_reply.dart';
+part 'media_check_source.dart';
+part 'media_check_store.dart';
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -43,17 +52,23 @@ bool _isBadOrSlowHealthSample(MediaHealthSample sample) {
 // ── MediaCheckObserveSettings ──────────────────────────────────────────────
 
 class MediaCheckObserveSettings {
+  static const defaultIntervalMinutes = 60;
+
+  static int normalizeInterval(Object? value) =>
+      value is int && intervalOptions.contains(value)
+      ? value
+      : defaultIntervalMinutes;
+
   const MediaCheckObserveSettings({
     this.enabled = false,
-    this.intervalMinutes = 60,
+    this.intervalMinutes = defaultIntervalMinutes,
     this.lastRunAt = 0,
   });
 
   factory MediaCheckObserveSettings.fromJson(Map<String, dynamic> json) {
-    final interval = json['interval-minutes'] as int? ?? 60;
     return MediaCheckObserveSettings(
       enabled: json['enabled'] as bool? ?? false,
-      intervalMinutes: intervalOptions.contains(interval) ? interval : 60,
+      intervalMinutes: normalizeInterval(json['interval-minutes']),
       lastRunAt: json['last-run-at'] as int? ?? 0,
     );
   }
@@ -95,26 +110,6 @@ class MediaCheckObserveSettings {
       'interval-minutes': intervalMinutes,
       'last-run-at': lastRunAt,
     };
-  }
-}
-
-// ── MediaCheckCacheStore ───────────────────────────────────────────────────
-
-class MediaCheckCacheStore {
-  Future<MediaCheckCache> load() async {
-    final raw = await preferences.getString(mediaCheckCacheKey);
-    if (raw == null || raw.isEmpty) return const MediaCheckCache(entries: {});
-    try {
-      return MediaCheckCache.fromJson(
-        json.decode(raw) as Map<String, dynamic>,
-      ).purgeExpired();
-    } catch (_) {
-      return const MediaCheckCache(entries: {});
-    }
-  }
-
-  Future<void> save(MediaCheckCache cache) async {
-    await preferences.setString(mediaCheckCacheKey, json.encode(cache));
   }
 }
 
@@ -250,6 +245,7 @@ class MediaCheckCacheEntry {
   const MediaCheckCacheEntry({
     required this.key,
     required this.profileId,
+    this.profileOwner,
     required this.profileLabel,
     required this.proxyName,
     required this.samples,
@@ -265,6 +261,9 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: json['key'] as String? ?? '',
       profileId: json['profile-id'] as int? ?? 0,
+      profileOwner: json['profile-owner'] is String
+          ? json['profile-owner'] as String
+          : null,
       profileLabel: json['profile-label'] as String? ?? '',
       proxyName: json['proxy-name'] as String? ?? '',
       lastResult: json['last-result'] == null
@@ -294,6 +293,7 @@ class MediaCheckCacheEntry {
 
   final String key;
   final int profileId;
+  final String? profileOwner;
   final String profileLabel;
   final String proxyName;
   final MediaCheckResult? lastResult;
@@ -305,6 +305,7 @@ class MediaCheckCacheEntry {
   final String observeLastReason;
 
   MediaCheckCacheEntry addModeResult(MediaCheckResult result, String mode) {
+    final latest = math.max(result.checkedAt, lastResult?.checkedAt ?? 0);
     final merged = switch (mode) {
       'gpt' => (lastResult ?? result).copyWith(
         chatGPT: result.chatGPT,
@@ -312,7 +313,7 @@ class MediaCheckCacheEntry {
           result.chatGPT.region,
           lastResult?.region ?? '',
         ),
-        checkedAt: result.checkedAt,
+        checkedAt: latest,
       ),
       'youtube' => (lastResult ?? result).copyWith(
         youTube: result.youTube,
@@ -320,7 +321,7 @@ class MediaCheckCacheEntry {
           result.youTube.region,
           lastResult?.region ?? '',
         ),
-        checkedAt: result.checkedAt,
+        checkedAt: latest,
       ),
       _ => result,
     };
@@ -337,11 +338,33 @@ class MediaCheckCacheEntry {
       green: result.https.isGreen,
       chatGPT: lastResult?.chatGPT.isChatGPTAvailable ?? false,
     );
+    // Manual and scheduled health batches may commit in reverse probe order.
+    // Preserve both samples and calculate streaks as of the newest probe.
+    if (samples.isNotEmpty && samples.last.checkedAt > sample.checkedAt) {
+      final ordered = List.of(samples);
+      final index = ordered.indexWhere((s) => s.checkedAt > sample.checkedAt);
+      ordered.insert(index, sample);
+      var replay = copyWith(
+        samples: const [],
+        observeBadStreak: 0,
+        observeSlowStreak: 0,
+        observeLastReason: '',
+        observeCooldownUntil: 0,
+      );
+      for (final item in ordered) {
+        replay = replay._addSample(
+          sample: item,
+          lastResult: lastResult ?? result,
+          mode: 'health',
+        );
+      }
+      return replay;
+    }
     final nextLastResult = lastResult == null
         ? result
         : lastResult!.copyWith(
             https: result.https,
-            checkedAt: result.checkedAt,
+            checkedAt: math.max(lastResult!.checkedAt, result.checkedAt),
           );
     return _addSample(
       sample: sample,
@@ -408,6 +431,7 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: key,
       profileId: profileId,
+      profileOwner: profileOwner,
       profileLabel: profileLabel,
       proxyName: proxyName,
       lastResult: lastResult,
@@ -466,9 +490,11 @@ class MediaCheckCacheEntry {
       nextResult = switch (mode) {
         'gpt' => nextResult.copyWith(
           chatGPT: const MediaCheckItem(status: 'skipped'),
+          region: nextResult.youTube.region,
         ),
         'youtube' => nextResult.copyWith(
           youTube: const MediaCheckItem(status: 'skipped'),
+          region: nextResult.chatGPT.region,
         ),
         'health' => nextResult.copyWith(
           https: const MediaHTTPSResult(delay: -1, success: 0, total: 0),
@@ -502,6 +528,7 @@ class MediaCheckCacheEntry {
     return MediaCheckCacheEntry(
       key: key,
       profileId: profileId,
+      profileOwner: profileOwner,
       profileLabel: profileLabel,
       proxyName: proxyName,
       lastResult: lastResult ?? this.lastResult,
@@ -526,6 +553,7 @@ class MediaCheckCacheEntry {
     return {
       'key': key,
       'profile-id': profileId,
+      'profile-owner': ?profileOwner,
       'profile-label': profileLabel,
       'proxy-name': proxyName,
       'last-result': lastResult?.toJson(),
@@ -791,6 +819,13 @@ class MediaCheckResult {
 
 // ── MediaCheckItem ─────────────────────────────────────────────────────────
 
+enum YouTubePremiumEvidence {
+  unavailableMarker,
+  pageMarker,
+  regionEstimate,
+  unknown,
+}
+
 class MediaCheckItem {
   const MediaCheckItem({
     required this.status,
@@ -816,8 +851,10 @@ class MediaCheckItem {
   final bool? premiumAvailable;
   final String error;
 
+  /// Trace and region ranking only. Account access is not tested.
   bool get isChatGPTAvailable => status == 'clean';
 
+  /// Legacy candidate group for sorting and TTL only. Never count it as CN.
   bool get isYouTubeCN =>
       status == 'cn_confirmed' ||
       status == 'cn_inferred' ||
@@ -825,9 +862,54 @@ class MediaCheckItem {
       region.toUpperCase() == 'CN' ||
       evidence == 'google-cn';
 
+  // Go also emits CN + cn_confirmed for a mention of www.google.cn in the
+  // absence of a country field. Preserve the wire sample but separate this hint.
+  String? get observedYouTubeRegion {
+    final code = region.trim().toUpperCase();
+    if (code.isEmpty) return null;
+    if (code == 'CN' && (evidence == 'google-cn' || status == 'cn_inferred')) {
+      return null;
+    }
+    return code;
+  }
+
+  bool get isYouTubeCNConfirmed =>
+      status == 'cn_confirmed' && observedYouTubeRegion == 'CN';
+
+  bool get isYouTubeCNInferred =>
+      observedYouTubeRegion == null &&
+      (status == 'cn_inferred' ||
+          (status == 'cn_confirmed' && evidence == 'google-cn'));
+
+  /// Timeout and transport failure leave reachability unconfirmed.
+  bool get hasYouTubePageResponse => switch (status) {
+    'available' || 'unavailable' || 'cn_confirmed' || 'unknown' => true,
+    _ => false,
+  };
+
+  YouTubePremiumEvidence get youTubePremiumEvidence {
+    if (status == 'unavailable') {
+      return YouTubePremiumEvidence.unavailableMarker;
+    }
+    if (status == 'available' && evidence == 'page-marker') {
+      return YouTubePremiumEvidence.pageMarker;
+    }
+    if ((status == 'available' || status == 'cn_confirmed') &&
+        observedYouTubeRegion != null &&
+        premiumAvailable != null) {
+      return YouTubePremiumEvidence.regionEstimate;
+    }
+    return YouTubePremiumEvidence.unknown;
+  }
+
+  String _withRegion(String label) {
+    final observed = observedYouTubeRegion;
+    return observed == null ? label : '$label ($observed)';
+  }
+
   String get chatGPTCompactLabel {
     if (status == 'clean') {
-      return region.isEmpty ? '解锁' : '解锁($region)';
+      return region.isEmpty ? '未知' : '地区 $region';
     }
     return switch (status) {
       'blocked' => '阻断',
@@ -838,13 +920,27 @@ class MediaCheckItem {
     };
   }
 
+  String _youtubePositiveLabel(String country, String unknown, String marker) {
+    if (youTubePremiumEvidence == YouTubePremiumEvidence.pageMarker) {
+      return marker;
+    }
+    final observed = observedYouTubeRegion;
+    if (observed == null || observed == 'CN') return unknown;
+    return '$country $observed';
+  }
+
   String get youtubeCompactLabel {
     return switch (status) {
-      'cn_confirmed' => '送中',
-      'cn_inferred' => '疑似送中',
-      'unavailable' => '送中',
-      'available' => region.isEmpty ? '解锁' : '解锁($region)',
-      'unknown' || 'failed' || 'timeout' => '超时',
+      'cn_confirmed' || 'cn_inferred' =>
+        isYouTubeCNConfirmed
+            ? '送中'
+            : isYouTubeCNInferred
+            ? '疑似送中'
+            : _withRegion('未知'),
+      'unavailable' => _withRegion('Premium 不可用'),
+      'available' => _youtubePositiveLabel('地区', '未知', 'Premium 页面标记'),
+      'unknown' => '未知',
+      'failed' || 'timeout' => '超时',
       'skipped' => 'N/A',
       _ => '超时',
     };
@@ -852,7 +948,7 @@ class MediaCheckItem {
 
   String localizedChatGPTCompactLabel(AppLocalizations l10n) {
     if (status == 'clean') {
-      return region.isEmpty ? l10n.unlocked : l10n.unlockedWithRegion(region);
+      return region.isEmpty ? l10n.unknown : '${l10n.country} $region';
     }
     return switch (status) {
       'blocked' || 'disallowed_isp' || 'unsupported' => l10n.blocked,
@@ -863,10 +959,21 @@ class MediaCheckItem {
 
   String localizedYoutubeCompactLabel(AppLocalizations l10n) {
     return switch (status) {
-      'cn_confirmed' || 'unavailable' => l10n.routedToChina,
-      'cn_inferred' => l10n.possiblyRoutedToChina,
-      'available' =>
-        region.isEmpty ? l10n.unlocked : l10n.unlockedWithRegion(region),
+      'cn_confirmed' || 'cn_inferred' =>
+        isYouTubeCNConfirmed
+            ? l10n.routedToChina
+            : isYouTubeCNInferred
+            ? l10n.possiblyRoutedToChina
+            : _withRegion(l10n.unknown),
+      'unavailable' => _withRegion('Premium ${l10n.unavailable}'),
+      'available' => _youtubePositiveLabel(
+        l10n.country,
+        l10n.unknown,
+        Intl.getCurrentLocale().startsWith('zh')
+            ? 'Premium 页面标记'
+            : 'Premium page marker',
+      ),
+      'unknown' => l10n.unknown,
       'skipped' => 'N/A',
       _ => l10n.timedOut,
     };

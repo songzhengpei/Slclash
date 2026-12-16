@@ -34,27 +34,51 @@ private data class NetworkUpdateRequest(
     val mutation: (() -> Unit)? = null,
 )
 
-private data class NetworkInfo(
-    @Volatile var losingMs: Long = 0,
-    @Volatile var dnsList: List<InetAddress> = emptyList(),
-    @Volatile var ipv4List: List<String> = emptyList(),
-    @Volatile var outboundAddresses: Set<String> = emptySet(),
-    val validation: NetworkValidationTracker = NetworkValidationTracker(),
-) {
+// One instance per network lifetime, accessed only by the observer's queue.
+internal class NetworkInfo {
+    var losingMs = 0L
+    var dnsList: List<InetAddress>? = null
+        private set
+    var ipv4List: List<String> = emptyList()
+        private set
+    var outboundAddresses: Set<String> = emptySet()
+        private set
+    val validation = NetworkValidationTracker()
+
     fun isAvailable(): Boolean = losingMs < System.currentTimeMillis()
+
+    fun observeLink(servers: List<InetAddress>?, addresses: List<InetAddress>) {
+        // A null refresh can supersede the publication of a queued callback.
+        // Keep its last confirmed DNS (even an empty list) and outbound path.
+        // IPv4 trust always requires current evidence.
+        ipv4List = addresses.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
+        if (servers == null) return
+        dnsList = servers.toList()
+        outboundAddresses = addresses.mapNotNull {
+            it.takeUnless(InetAddress::isLinkLocalAddress)?.hostAddress
+        }.toSet()
+    }
 }
+
+private fun NetworkInfo.observeLink(properties: LinkProperties?) = observeLink(
+    properties?.dnsServers,
+    properties?.linkAddresses.orEmpty().map { it.address },
+)
 
 class NetworkObserveModule(private val service: Service) : Module() {
 
+    internal val controlPlane = PhysicalNetworkControlPlane()
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
     private val connectivity by lazy {
         service.getSystemService<ConnectivityManager>()
     }
-    private var preDnsList = listOf<String>()
-    private val outboundPath = OutboundNetworkPathTracker()
+    private val dnsUpdates = NetworkDnsUpdates()
     @Volatile private var coreDnsUpdatesEnabled = false
     private val generation = NetworkUpdateGeneration()
-    private val updates = Channel<NetworkUpdateRequest>(Channel.UNLIMITED)
+    private val updates = Channel<NetworkUpdateRequest>(
+        Channel.UNLIMITED,
+        onUndeliveredElement = { it.completion?.complete(null) },
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var updateJob: Job? = null
     private val refreshWaiters = mutableListOf<CompletableDeferred<PhysicalNetworkSnapshot?>>()
@@ -97,6 +121,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
             )
             enqueueNetworkUpdate(PhysicalNetworkUpdateReason.NETWORK_LOST) {
                 networkInfos.remove(network)
+                dnsUpdates.lost(network.networkHandle)
             }
             setUnderlyingNetworks(network)
             super.onLost(network)
@@ -112,13 +137,9 @@ class NetworkObserveModule(private val service: Service) : Module() {
                 ),
             )
             enqueueNetworkUpdate(PhysicalNetworkUpdateReason.NETWORK_LINK_PROPERTIES_CHANGED) {
-                networkInfos.getOrPut(network, ::NetworkInfo).apply {
-                    dnsList = linkProperties.dnsServers
-                    ipv4List = linkProperties.linkAddresses.mapNotNull {
-                        (it.address as? Inet4Address)?.hostAddress
-                    }
-                    outboundAddresses = linkProperties.outboundAddresses()
-                }
+                // Only availability or a fresh system inventory can add a
+                // network. A late callback after onLost cannot reselect it.
+                networkInfos[network]?.observeLink(linkProperties)
             }
             setUnderlyingNetworks(network)
             super.onLinkPropertiesChanged(network, linkProperties)
@@ -132,7 +153,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
             val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val captivePortal = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
             enqueueNetworkUpdate(PhysicalNetworkUpdateReason.NETWORK_CAPABILITIES_CHANGED) {
-                networkInfos.getOrPut(network, ::NetworkInfo).validation.update(validated, captivePortal)
+                networkInfos[network]?.validation?.update(validated, captivePortal)
             }
             super.onCapabilitiesChanged(network, capabilities)
         }
@@ -153,25 +174,36 @@ class NetworkObserveModule(private val service: Service) : Module() {
             }
         }
         connectivity?.registerNetworkCallback(request, callback)
-        PhysicalNetworkControlPlane.setRefresher(::requestPhysicalNetworkRefresh)
+        controlPlane.setRefresher(::requestPhysicalNetworkRefresh)
         requestPhysicalNetworkRefresh(PhysicalNetworkUpdateReason.OBSERVER_REGISTERED)
     }
 
     private fun refreshNetworkInfosFromSystem() {
         val manager = connectivity ?: return
         val current = ConcurrentHashMap<Network, NetworkInfo>()
-        manager.allNetworks.forEach { network ->
-            val capabilities = manager.getNetworkCapabilities(network) ?: return@forEach
-            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return@forEach
+        val inventory = manager.allNetworks.toSet()
+        for (network in networkInfos.keys) {
+            if (network !in inventory) dnsUpdates.lost(network.networkHandle)
+        }
+        inventory.forEach { network ->
+            val capabilities = manager.getNetworkCapabilities(network)
+            if (capabilities == null) {
+                // No eligibility until capabilities return. Retain evidence
+                // for this same, still enumerated network only.
+                networkInfos[network]?.let { info ->
+                    info.observeLink(null)
+                    current[network] = info
+                }
+                return@forEach
+            }
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                dnsUpdates.lost(network.networkHandle)
+                return@forEach
+            }
             val properties = manager.getLinkProperties(network)
             // Keep validation history across explicit refreshes (including app foreground).
             current[network] = (networkInfos[network] ?: NetworkInfo()).apply {
-                losingMs = 0
-                dnsList = properties?.dnsServers.orEmpty()
-                ipv4List = properties?.linkAddresses.orEmpty().mapNotNull {
-                    (it.address as? Inet4Address)?.hostAddress
-                }
-                outboundAddresses = properties?.outboundAddresses().orEmpty()
+                observeLink(properties)
                 validation.update(
                     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
                     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
@@ -186,16 +218,17 @@ class NetworkObserveModule(private val service: Service) : Module() {
         reason: PhysicalNetworkUpdateReason,
     ): PhysicalNetworkSnapshot? {
         val completion = CompletableDeferred<PhysicalNetworkSnapshot?>()
-        val eventGeneration = generation.next()
-        updates.send(
-            NetworkUpdateRequest(
-                eventGeneration,
-                reason,
-                refreshFromSystem = true,
-                completion = completion,
-            )
-        )
-        return completion.await()
+        val accepted = generation.enqueue { eventGeneration ->
+            updates.trySend(
+                NetworkUpdateRequest(
+                    eventGeneration,
+                    reason,
+                    refreshFromSystem = true,
+                    completion = completion,
+                )
+            ).isSuccess
+        }
+        return if (accepted) completion.await() else null
     }
 
     private fun enqueueNetworkUpdate(
@@ -203,13 +236,11 @@ class NetworkObserveModule(private val service: Service) : Module() {
         mutation: (() -> Unit)? = null,
     ) {
         Phase4Mark.emit("network_update_enqueued", mapOf("reason" to reason.name))
-        updates.trySend(
-            NetworkUpdateRequest(
-                generation.next(),
-                reason,
-                mutation = mutation,
-            )
-        )
+        generation.enqueue { eventGeneration ->
+            updates.trySend(
+                NetworkUpdateRequest(eventGeneration, reason, mutation = mutation)
+            ).isSuccess
+        }
     }
 
     fun setCoreDnsUpdatesEnabled(enabled: Boolean) {
@@ -217,9 +248,8 @@ class NetworkObserveModule(private val service: Service) : Module() {
             if (coreDnsUpdatesEnabled == enabled) return@enqueueNetworkUpdate
             coreDnsUpdatesEnabled = enabled
             if (!enabled) {
-                outboundPath.update(null)
-                Core.updateDNS("".takeIf { preDnsList.isNotEmpty() }, networkChanged = true)
-                preDnsList = emptyList()
+                val change = dnsUpdates.deactivate()
+                Core.updateDNS(change.servers, change.networkChanged)
                 Phase4Mark.emit(
                     "core_update_dns",
                     mapOf("dns_count" to 0, "reason" to "runtime_inactive"),
@@ -293,20 +323,22 @@ class NetworkObserveModule(private val service: Service) : Module() {
             networkInfos.entries.firstOrNull { it.key.networkHandle == nextPath.networkId }
         } else {
             networkInfos.asSequence()
-                .filter { isDnsEligible(it.key) }
-                .minByOrNull { networkToInt(it) }
+                .filter { it.value.isAvailable() && isDnsEligible(it.key) }
+                .minWithOrNull(compareBy(::networkToInt).thenBy { it.key.networkHandle })
         }
-        val dnsList = dnsPrimary?.value?.dnsList.orEmpty().map { it.asSocketAddressText(53) }
+        val dnsList = dnsPrimary?.value?.dnsList?.map { it.asSocketAddressText(53) }
         val transport = physicalPrimary?.key?.let(::networkTransport) ?: "other"
         val snapshot = PhysicalNetworkSnapshot(
             generation = eventGeneration,
             networkId = physicalPrimary?.key?.networkHandle,
             transport = transport,
             ipv4Addresses = physicalPrimary?.value?.ipv4List ?: emptyList(),
-            dnsServers = dnsList,
+            dnsServers = dnsList.orEmpty(),
             reason = updateReason,
             validation = physicalPrimary?.value?.validation?.state ?: NetworkValidationState(),
             outboundNetworkId = nextPath?.networkId,
+            outboundAddresses = nextPath?.addresses.orEmpty(),
+            outboundValidation = nextPath?.validation,
         )
         // A callback can update generation while the snapshot is assembled.
         // Never publish that stale intermediate view.
@@ -335,18 +367,21 @@ class NetworkObserveModule(private val service: Service) : Module() {
                 mapOf("reason" to "runtime_inactive"),
             )
         } else {
-            val networkChanged = outboundPath.update(nextPath)
-            val newDns = normalizeDnsServers(dnsList).takeIf { it.isNotEmpty() && it != preDnsList }
-            if (newDns != null || networkChanged) {
+            val change = dnsUpdates.update(nextPath, dnsPrimary?.key?.networkHandle, dnsList)
+            if (change != null) {
                 // Retire pooled sessions before the asynchronous connection cleanup.
-                Core.updateDNS(newDns?.joinToString(","), networkChanged)
-                if (newDns != null) preDnsList = newDns
-                val fields = mapOf("dns_count" to preDnsList.size, "path_changed" to networkChanged)
+                Core.updateDNS(change.servers, change.networkChanged)
+                val fields = mapOf(
+                    "dns_count" to dnsUpdates.serverCount,
+                    "dns_known" to (dnsList != null),
+                    "dns_replaced" to (change.servers != null),
+                    "path_changed" to change.networkChanged,
+                )
                 Phase4Mark.emit("network_update_applied", fields)
                 Phase4Mark.emit("core_update_dns", fields)
             }
         }
-        PhysicalNetworkControlPlane.publish(snapshot)
+        controlPlane.publish(snapshot)
         return snapshot
     }
 
@@ -357,29 +392,24 @@ class NetworkObserveModule(private val service: Service) : Module() {
     }
 
     override suspend fun onUninstall() {
-        PhysicalNetworkControlPlane.setRefresher(null)
+        controlPlane.setRefresher(null)
         runCatching { connectivity?.unregisterNetworkCallback(callback) }
         generation.next()
-        updates.close()
+        updates.cancel()
         updateJob?.cancelAndJoin()
         updateJob = null
         refreshWaiters.forEach { it.cancel() }
         refreshWaiters.clear()
         scope.cancel()
         networkInfos.clear()
-        if (coreDnsUpdatesEnabled || preDnsList.isNotEmpty()) {
-            Core.updateDNS("".takeIf { preDnsList.isNotEmpty() }, networkChanged = true)
+        if (coreDnsUpdatesEnabled) {
+            val change = dnsUpdates.deactivate()
+            Core.updateDNS(change.servers, change.networkChanged)
             Phase4Mark.emit("core_update_dns", mapOf("dns_count" to 0, "reason" to "uninstall"))
         }
-        outboundPath.update(null)
         coreDnsUpdatesEnabled = false
-        preDnsList = emptyList()
     }
 }
-
-private fun LinkProperties.outboundAddresses(): Set<String> = linkAddresses
-    .mapNotNull { it.address.takeUnless(InetAddress::isLinkLocalAddress)?.hostAddress }
-    .toSet()
 
 fun InetAddress.asSocketAddressText(port: Int): String {
     return when (this) {

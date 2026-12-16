@@ -15,7 +15,7 @@ flutter test test/mihomo/runtime_config_regression_test.dart
 flutter test test/mihomo/source_config_preservation_test.dart
 flutter test test/mihomo/runtime_config_ownership_test.dart
 flutter test test/models/profile_atomic_write_test.dart
-flutter test test/core/controller_test.dart
+flutter test test/core/controller_test.dart test/core/command_outcome_test.dart
 flutter test test/mihomo/structural_config_diff_test.dart
 flutter test test/mihomo/script_source_preservation_test.dart
 flutter test test/mihomo/e2e_compatibility_test.dart
@@ -26,13 +26,11 @@ go mod tidy
 git diff --exit-code go.mod go.sum
 cd ..
 
-# The wrapper is Android-specific and cannot be tested as a Linux
-# executable. Test the patched Mihomo package here; the arm64 build
-# below validates the complete wrapper and native library.
+# The non-cgo wrapper supports host tests. The arm64 build exercises native integration.
+bash scripts/mihomo_regression.sh
 (cd core/Clash.Meta && go test ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)
-(cd core && go test ./providerbridge ./configfixture)
 
 flutter build apk --debug --target-platform android-arm64 \
   --dart-define=MIHOMO_VERSION="$LATEST_TAG"

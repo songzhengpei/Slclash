@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/provider_cache.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -166,8 +167,8 @@ class AppPath {
     String type,
     String url,
   ) async {
-    final directory = await profilesPath;
-    return join(directory, 'providers', id, type, url.toMd5());
+    final cache = await ProviderCache.read(await profilesPath, int.parse(id));
+    return cache.file(type, url.toMd5());
   }
 
   Future<String> get tempPath async {

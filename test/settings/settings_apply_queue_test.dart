@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:fake_async/fake_async.dart';
+import 'package:fl_clash/common/preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
@@ -7,6 +8,89 @@ import 'package:fl_clash/services/settings/settings_runtime.dart';
 
 void main() {
   const initial = Config(currentProfileId: 1, themeProps: defaultThemeProps);
+  for (final boundary in ['apply', 'editor', 'persistence']) {
+    test(
+      'A to B to A invalidates delayed $boundary and old acknowledgements',
+      () {
+        fakeAsync((clock) {
+          var config = initial;
+          final gate = Completer<void>();
+          final events = <String>[];
+          final phases = <SettingsApplyPhase>[];
+          final queue = SettingsApplyQueue(
+            baseline: initial,
+            read: () => config,
+            canApply: () => true,
+            apply: (_, _, _) async {
+              events.add('apply');
+              if (boundary == 'apply') await gate.future;
+              throw StateError('old attempt');
+            },
+            restorePreferences: (_) async {
+              events.add('persist');
+              if (boundary == 'persistence') await gate.future;
+            },
+            onStatus: (s) => phases.add(s.phase),
+          );
+          void change(Config next) {
+            final old = config;
+            config = next;
+            queue.change(old, config);
+          }
+
+          change(initial.copyWith.patchClashConfig.dns(preferH3: true));
+          queue.savedEdit(() async {
+            events.add('first');
+          });
+          queue.savedEdit(() async {
+            events.add('second');
+            if (boundary == 'editor') await gate.future;
+          });
+          clock.elapse(const Duration(seconds: 1));
+          expect(queue.busy, isTrue);
+          queue.acknowledged(config, savedRevision: settingsSavedEditRevision);
+          change(config.copyWith(currentProfileId: 2));
+          change(initial);
+          final previousEvents = List.of(events);
+          final previousPhases = List.of(phases);
+          gate.complete();
+          clock.flushMicrotasks();
+          clock.elapse(const Duration(seconds: 3));
+          expect(events, previousEvents);
+          expect(phases, previousPhases);
+          expect(phases.last, SettingsApplyPhase.idle);
+          expect(queue.busy, isFalse);
+          queue.dispose();
+        });
+      },
+    );
+  }
+
+  test('a rejected preference write reports compensation failure', () {
+    fakeAsync((clock) {
+      final statuses = <SettingsApplyStatus>[];
+      late final SettingsApplyQueue queue;
+      queue = SettingsApplyQueue(
+        baseline: initial,
+        read: () => initial,
+        canApply: () => true,
+        apply: (_, _, _) async {
+          queue.acknowledged(initial);
+          throw const SettingsApplyFailure('apply error');
+        },
+        restorePreferences: (_) => requireConfigSave(Future.value(false)),
+        onStatus: statuses.add,
+      );
+      queue.savedEdit(() async {});
+      clock.elapse(const Duration(seconds: 1));
+      clock.flushMicrotasks();
+      expect(statuses.last.phase, SettingsApplyPhase.failed);
+      expect(statuses.last.error, contains('preference restore failed'));
+      expect(statuses.last.error, contains('not acknowledged'));
+      queue.dispose();
+    });
+  });
+
   for (final running in [false, true]) {
     test('profile switch is silent while running=$running', () {
       fakeAsync((clock) {

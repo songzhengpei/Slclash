@@ -12,7 +12,7 @@ part of '../health_observation.dart';
 ///
 /// Runs independently of widget lifecycle, page visibility, and VPN state.
 /// Uses a one-shot timer scheduled to the next eligible observation time.
-/// Actual observation interval is user-configured (default 10 min).
+/// The default observation interval is one hour.
 ///
 /// **nextEligibleAt policy (fix: not advanced before execution)**
 /// - Successful observation: advance by full [intervalMinutes].
@@ -32,7 +32,7 @@ final healthObservationSchedulerProvider =
 ///
 /// Runs independently of widget lifecycle, page visibility, and VPN state.
 /// Uses a one-shot timer scheduled to the next eligible observation time.
-/// Actual observation interval is user-configured (default 10 min).
+/// The default observation interval is one hour.
 ///
 /// **nextEligibleAt policy (fix: not advanced before execution)**
 /// - Successful observation: advance by full [intervalMinutes].
@@ -53,7 +53,7 @@ final class HealthObservationSchedulerProvider
   ///
   /// Runs independently of widget lifecycle, page visibility, and VPN state.
   /// Uses a one-shot timer scheduled to the next eligible observation time.
-  /// Actual observation interval is user-configured (default 10 min).
+  /// The default observation interval is one hour.
   ///
   /// **nextEligibleAt policy (fix: not advanced before execution)**
   /// - Successful observation: advance by full [intervalMinutes].
@@ -94,13 +94,13 @@ final class HealthObservationSchedulerProvider
 }
 
 String _$healthObservationSchedulerHash() =>
-    r'662435b3f5661b54401e83a74d83801bf34570e5';
+    r'392d6e508c079ce975a07212d115f0f2e171a66f';
 
 /// App-level health observation scheduler.
 ///
 /// Runs independently of widget lifecycle, page visibility, and VPN state.
 /// Uses a one-shot timer scheduled to the next eligible observation time.
-/// Actual observation interval is user-configured (default 10 min).
+/// The default observation interval is one hour.
 ///
 /// **nextEligibleAt policy (fix: not advanced before execution)**
 /// - Successful observation: advance by full [intervalMinutes].

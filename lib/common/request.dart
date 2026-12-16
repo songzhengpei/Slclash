@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/redirect_adapter.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/state.dart';
@@ -17,160 +18,84 @@ class Request {
   String? userAgent;
 
   Request() {
-    dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}));
-    _clashDio = Dio();
-    _clashDio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () {
-        final client = HttpClient();
-        client.findProxy = (Uri uri) {
-          client.userAgent = globalState.ua;
-          return FlClashHttpOverrides.handleFindProxy(uri);
-        };
-        return client;
-      },
-    );
+    dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}))
+      ..httpClientAdapter = RedirectAdapter(IOHttpClientAdapter());
+    _clashDio = Dio()
+      ..httpClientAdapter = RedirectAdapter(
+        IOHttpClientAdapter(
+          createHttpClient: () =>
+              HttpClient()..findProxy = FlClashHttpOverrides.handleFindProxy,
+        ),
+      );
   }
 
-  Future<Response<Uint8List>> getFileResponseForUrl(String url) async {
+  Future<Response<T>> _download<T>(
+    String url,
+    ResponseType type, {
+    Map<String, String> headers = const {},
+    bool image = false,
+  }) async {
     try {
-      return await _clashDio.get<Uint8List>(
+      return await (image ? dio : _clashDio).get<T>(
         url,
-        options: Options(responseType: ResponseType.bytes),
+        options: Options(
+          responseType: type,
+          headers: {
+            if (!image)
+              HttpHeaders.userAgentHeader: userAgent ?? globalState.ua,
+            ...headers,
+          },
+        ),
       );
     } catch (e) {
-      if (e is DioException) {
-        commonPrint.log(
-          'network-download:error type=${e.type.name} '
-          'status=${e.response?.statusCode ?? '-'}',
-          logLevel: LogLevel.warning,
-        );
-        if (e.type == DioExceptionType.unknown) {
-          throw currentAppLocalizations.unknownNetworkError;
-        } else if (e.type == DioExceptionType.badResponse) {
-          throw currentAppLocalizations.networkException;
-        }
-        rethrow;
-      }
+      // The original exception may include the full URI or a response body.
+      // Keep those out of both this log and the caller's failure reporting.
       commonPrint.log(
-        'network-download:error type=${e.runtimeType}',
+        'network-download:error ${_failureSummary(e)}',
         logLevel: LogLevel.warning,
       );
-      throw currentAppLocalizations.unknownNetworkError;
+      throw currentAppLocalizations.networkException;
     }
   }
+
+  String _failureSummary(Object error) => error is DioException
+      ? 'type=${error.type.name} status=${error.response?.statusCode ?? '-'}'
+      : 'type=${error.runtimeType}';
+
+  Future<Response<Uint8List>> getFileResponseForUrl(String url) =>
+      _download<Uint8List>(url, ResponseType.bytes);
 
   Future<Response<Uint8List>> getFileResponseForUrlWithHeaders(
     String url,
     Map<String, String> headers,
-  ) async {
-    return _clashDio.get<Uint8List>(
-      url,
-      options: Options(responseType: ResponseType.bytes, headers: headers),
-    );
-  }
+  ) => _download<Uint8List>(url, ResponseType.bytes, headers: headers);
 
-  Future<Response<String>> getTextResponseForUrl(String url) async {
-    final response = await _clashDio.get<String>(
-      url,
-      options: Options(responseType: ResponseType.plain),
-    );
-    return response;
-  }
+  Future<Response<String>> getTextResponseForUrl(String url) =>
+      _download<String>(url, ResponseType.plain);
 
   Future<MemoryImage?> getImage(String url) async {
     if (url.isEmpty) return null;
-    final response = await dio.get<Uint8List>(
+    final response = await _download<Uint8List>(
       url,
-      options: Options(responseType: ResponseType.bytes),
+      ResponseType.bytes,
+      image: true,
     );
     final data = response.data;
     if (data == null) return null;
     return MemoryImage(data);
   }
 
-  Future<Map<String, dynamic>?> checkForUpdate() async {
-    final mirrorUrl = githubProxyUrl(githubUpdateApiUrl);
-    final sources = <({Dio client, String url, String route})>[
-      (client: _clashDio, url: githubUpdateApiUrl, route: 'official'),
-      if (mirrorUrl != null) (client: dio, url: mirrorUrl, route: 'gh-proxy'),
-    ];
-    for (final source in sources) {
-      try {
-        final response = await source.client.get<Map<String, dynamic>>(
-          source.url,
-          options: Options(
-            responseType: ResponseType.json,
-            sendTimeout: const Duration(seconds: 8),
-            receiveTimeout: const Duration(seconds: 8),
-          ),
-        );
-        final data = response.data;
-        if (response.statusCode != HttpStatus.ok || data == null) {
-          continue;
-        }
-        commonPrint.log(
-          'checkForUpdate succeeded route=${source.route}',
-          logLevel: LogLevel.info,
-        );
-        final remoteVersion = data['tag_name']?.toString();
-        if (remoteVersion == null || remoteVersion.isEmpty) return null;
-        final version = globalState.packageInfo.version;
-        final hasUpdate =
-            utils.compareVersions(remoteVersion.replaceAll('v', ''), version) >
-            0;
-        if (!hasUpdate) return null;
-        return data;
-      } catch (_) {
-        commonPrint.log(
-          'checkForUpdate failed route=${source.route}',
-          logLevel: LogLevel.warning,
-        );
-      }
-    }
-    return null;
-  }
+  late final updates = AndroidUpdates(stable: !globalState.isPre);
 
-  Future<void> downloadUpdate({
-    required String officialUrl,
-    required String savePath,
-    required String expectedSha256,
-    ProgressCallback? onReceiveProgress,
-  }) async {
-    final urls = githubReleaseDownloadUrls(officialUrl);
-    Object? lastError;
-    for (final url in urls) {
-      final mirrored = url.startsWith(githubProxyPrefix);
-      try {
-        final file = File(savePath);
-        if (file.existsSync()) file.deleteSync();
-        await (mirrored ? dio : _clashDio).download(
-          url,
-          savePath,
-          onReceiveProgress: onReceiveProgress,
-          options: Options(
-            sendTimeout: const Duration(seconds: 8),
-            receiveTimeout: const Duration(seconds: 30),
-          ),
-        );
-        if (!await fileMatchesSha256(savePath, expectedSha256)) {
-          throw StateError('APK integrity verification failed');
-        }
-        commonPrint.log(
-          'update-download:succeeded route=${mirrored ? 'gh-proxy' : 'official'}',
-          logLevel: LogLevel.info,
-        );
-        return;
-      } catch (error) {
-        lastError = error;
-        final file = File(savePath);
-        if (file.existsSync()) file.deleteSync();
-        commonPrint.log(
-          'update-download:failed route=${mirrored ? 'gh-proxy' : 'official'}',
-          logLevel: LogLevel.warning,
-        );
-      }
-    }
-    throw lastError ?? StateError('No update download URL is available');
+  Future<UpdateCheck> checkForUpdate() async {
+    final result = await updates.check(globalState.packageInfo.version);
+    commonPrint.log(
+      'update-check:${result.status.name}',
+      logLevel: result.status == UpdateStatus.failed
+          ? LogLevel.warning
+          : LogLevel.info,
+    );
+    return result;
   }
 
   final Map<String, IpInfo Function(Map<String, dynamic>)> _ipInfoSources = {
@@ -178,7 +103,6 @@ class Request {
     'https://api.myip.com': IpInfo.fromMyIpJson,
     'https://ipapi.co/json': IpInfo.fromIpApiCoJson,
     'https://ident.me/json': IpInfo.fromIdentMeJson,
-    'http://ip-api.com/json': IpInfo.fromIpAPIJson,
     'https://api.ip.sb/geoip': IpInfo.fromIpSbJson,
     'https://ipinfo.io/json': IpInfo.fromIpInfoIoJson,
   };
@@ -217,7 +141,10 @@ class Request {
               completer.complete(Result.error('cancelled'));
               return;
             }
-            commonPrint.log('checkIp error $e', logLevel: LogLevel.warning);
+            commonPrint.log(
+              'checkIp error ${_failureSummary(e)}',
+              logLevel: LogLevel.warning,
+            );
             handleFailRes();
           });
       return completer.future;

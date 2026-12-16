@@ -1,0 +1,34 @@
+//go:build cgo
+
+package main
+
+import (
+	"strings"
+	"sync"
+
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/dns"
+	anytlsSession "github.com/metacubex/mihomo/transport/anytls/session"
+)
+
+var dnsUpdateLock sync.Mutex
+
+// A nil JNI payload leaves the system servers untouched. A non-nil empty
+// string removes them. Install the list before exposing the next generation.
+func handleUpdateDns(value *string, networkChanged bool) {
+	dnsUpdateLock.Lock()
+	defer dnsUpdateLock.Unlock()
+	if value != nil {
+		var servers []string
+		if *value != "" {
+			servers = strings.Split(*value, ",")
+		}
+		dns.UpdateSystemDNS(servers)
+	}
+	if networkChanged {
+		dialer.AdvanceNetworkGeneration()
+		anytlsSession.InvalidateOutboundSessions()
+	} else if value != nil {
+		dns.FlushCacheWithDefaultResolver()
+	}
+}

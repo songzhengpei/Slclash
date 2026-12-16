@@ -6,9 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 abstract mixin class TileListener {
-  FutureOr<void> onStart() {}
-
-  FutureOr<void> onStop() {}
+  FutureOr<void> onStart(int stopEpoch) {}
 
   FutureOr<void> onSmartStop() {}
 
@@ -36,10 +34,9 @@ class Tile {
     for (final TileListener listener in _listeners) {
       switch (call.method) {
         case 'start':
-          await listener.onStart();
-          break;
-        case 'stop':
-          await listener.onStop();
+          if (call.arguments case final int epoch) {
+            await listener.onStart(epoch);
+          }
           break;
         case 'smartStop':
           await listener.onSmartStop();
@@ -47,6 +44,8 @@ class Tile {
         case 'smartResume':
           await listener.onSmartResume();
           break;
+        // A late stop from an older sender must never target a newer VPN.
+        case 'stop':
         case 'sync':
           await listener.onSync();
           break;

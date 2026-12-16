@@ -104,7 +104,8 @@ Future<void> _mount(
   preferences.sharedPreferencesCompleter = Completer<SharedPreferences?>()
     ..complete(prefs);
   addTearDown(() => preferences.sharedPreferencesCompleter = previous);
-  await MediaCheckCacheStore().save(cache);
+  final store = MediaCheckCacheStore.isolated();
+  await store.save(cache);
   await tester.binding.setSurfaceSize(Size(width, 854));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final text = buildSlclashTextTheme();
@@ -135,6 +136,7 @@ Future<void> _mount(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
             child: ProfileMediaCheckView(
+              testCacheStore: store,
               profiles: const [_profile],
               initialProfile: _profile,
               renewal: true,
@@ -156,7 +158,7 @@ void main() {
   testWidgets('empty mode hints match the available action', (tester) async {
     await _mount(tester);
     expect(find.text('尚未检测 GPT'), findsOneWidget);
-    expect(find.text('解锁节点'), findsOneWidget);
+    expect(find.text('已识别地区'), findsOneWidget);
     expect(find.byType(SurgeCard), findsOneWidget);
     await tester.tap(find.text('YouTube').first);
     await tester.pumpAndSettle();
@@ -188,12 +190,12 @@ void main() {
     await _mount(tester, cache: _cache(_names));
     expect(find.text(_profile.label), findsOneWidget);
     expect(find.text('GPT 检测结果'), findsOneWidget);
-    expect(find.text('解锁节点'), findsOneWidget);
+    expect(find.text('已识别地区'), findsOneWidget);
     expect(find.text('SG'), findsOneWidget);
     final expired = find.text('已过期');
     expect(expired, findsOneWidget);
     final staleStatus = find
-        .text('解锁')
+        .text('已识别')
         .evaluate()
         .map((e) => e.widget as Text)
         .where(
@@ -206,7 +208,7 @@ void main() {
       tester.widget<Text>(expired).style!.color,
       StaticThemeSpec.grayBlackLight.colors.textSecondary,
     );
-    expect(find.text('解锁'), findsNWidgets(4));
+    expect(find.text('已识别'), findsNWidgets(4));
     expect(find.textContaining('上次 '), findsOneWidget);
     await tester.tap(find.byTooltip('清除GPT检测缓存'));
     await tester.pumpAndSettle();
@@ -248,7 +250,7 @@ void main() {
     expect(find.text('香港'), findsOneWidget);
     expect(tester.getCenter(find.text('HK')).dx, closeTo(axis, 1));
     expect(find.text('GL 字段'), findsNothing);
-    expect(find.text('Premium'), findsOneWidget);
+    expect(find.text('Premium'), findsNothing);
     expect(find.text('GL', findRichText: true), findsNothing);
     await tester.longPress(find.text('香港'));
     await tester.pump(const Duration(milliseconds: 200));
@@ -256,7 +258,8 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(find.text('格陵兰'), findsNothing);
     expect(find.textContaining('SG'), findsNothing);
-    expect(find.text('解锁'), findsOneWidget);
+    expect(find.text('已识别'), findsOneWidget);
+    expect(find.text('解锁'), findsNothing);
   });
 
   testWidgets('YouTube unavailable, timeout and unknown are distinct from CN', (

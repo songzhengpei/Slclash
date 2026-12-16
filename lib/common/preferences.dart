@@ -6,6 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'constant.dart';
 
+Future<void> requireConfigSave(Future<bool> result) async {
+  if (!await result) {
+    throw StateError('Settings persistence was not acknowledged');
+  }
+}
+
 class Preferences {
   static Preferences? _instance;
   Completer<SharedPreferences?> sharedPreferencesCompleter = Completer();
@@ -78,6 +84,34 @@ class Preferences {
       return null;
     }
     return Config.fromJson(configMap);
+  }
+
+  // Restore needs to distinguish a first install from an unreadable backup
+  // of the local settings. Do not silently treat a decode error as absence.
+  Future<Config?> getRestoreConfig() async {
+    final preferences = await sharedPreferencesCompleter.future;
+    if (preferences == null) throw StateError('Preferences unavailable');
+    return _readRestoreConfig(preferences);
+  }
+
+  Config? _readRestoreConfig(SharedPreferences preferences) {
+    final raw = preferences.getString(configKey);
+    if (raw == null) return null;
+    return Config.fromJson(json.decode(raw) as Map<String, dynamic>);
+  }
+
+  // SharedPreferences changes its cache synchronously. Keep comparison and
+  // mutation in one turn so intervening settings edits win over rollback.
+  Future<bool?> compareAndSetRestoreConfig(
+    Config? expected,
+    Config? next,
+  ) async {
+    final preferences = await sharedPreferencesCompleter.future;
+    if (preferences == null) throw StateError('Preferences unavailable');
+    if (_readRestoreConfig(preferences) != expected) return null;
+    return next == null
+        ? preferences.remove(configKey)
+        : preferences.setString(configKey, json.encode(next));
   }
 
   Future<bool> saveConfig(Config config) async {

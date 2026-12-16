@@ -26,5 +26,6 @@ interface IRemoteInterface {
     boolean isSmartStopped();
     void updateSmartPauseConfig(boolean enabled, in List<String> trustedNetworks, boolean closeConnections, in List<String> triggerApplications);
     void reevaluateSmartPause(in IResultInterface result);
-    void reconfigureSettings(in VpnOptions options, long expectedSessionId, in IOperationResultInterface result);
+    void settings(in String request, long deadline, in IOperationResultInterface result);
+    void stopSession(long expectedSessionId, in IOperationResultInterface result);
 }

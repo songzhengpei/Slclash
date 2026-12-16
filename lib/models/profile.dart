@@ -2,10 +2,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show Headers;
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:path/path.dart' as p;
 
@@ -24,20 +23,43 @@ abstract class SubscriptionInfo with _$SubscriptionInfo {
   factory SubscriptionInfo.fromJson(Map<String, Object?> json) =>
       _$SubscriptionInfoFromJson(json);
 
-  factory SubscriptionInfo.formHString(String? info) {
-    if (info == null) return const SubscriptionInfo();
-    final list = info.split(';');
-    final Map<String, int?> map = {};
-    for (final i in list) {
-      final keyValue = i.trim().split('=');
-      map[keyValue[0]] = int.tryParse(keyValue[1]);
+  factory SubscriptionInfo.formHString(String? info) =>
+      fromHeaderValues(info == null ? null : [info]) ??
+      const SubscriptionInfo();
+
+  /// An absent or entirely invalid header means unknown, unlike explicit zero.
+  /// Partial reports keep the existing zero defaults for unreported counters.
+  static SubscriptionInfo? fromHeaderValues(Iterable<String>? values) {
+    if (values == null) return null;
+    final fields = <String, int>{};
+    final separator = RegExp('[;,]');
+    final decimal = RegExp(r'^[0-9]+$');
+    for (final line in values) {
+      // Dio may expose separate lines or a combined field value.
+      for (final part in line.split(separator)) {
+        final equals = part.indexOf('=');
+        if (equals < 1) continue;
+        final key = part.substring(0, equals).trim().toLowerCase();
+        if (!const {'upload', 'download', 'total', 'expire'}.contains(key)) {
+          continue;
+        }
+        final raw = part.substring(equals + 1).trim();
+        if (!decimal.hasMatch(raw)) continue;
+        final value = int.tryParse(raw);
+        if (value == null) continue;
+        // Expiry is converted to DateTime from seconds by consumers.
+        if (key == 'expire' && value > 8640000000000) continue;
+        // Keep the last valid value, never erase one with a malformed duplicate.
+        fields[key] = value;
+      }
     }
-    return SubscriptionInfo(
-      upload: map['upload'] ?? 0,
-      download: map['download'] ?? 0,
-      total: map['total'] ?? 0,
-      expire: map['expire'] ?? 0,
-    );
+    // The two counters are added as signed 64-bit integers on Android.
+    if ((fields['upload'] ?? 0) >
+        0x7fffffffffffffff - (fields['download'] ?? 0)) {
+      fields.remove('upload');
+      fields.remove('download');
+    }
+    return fields.isEmpty ? null : SubscriptionInfo.fromJson(fields);
   }
 }
 
@@ -134,15 +156,6 @@ extension ProfileExtension on Profile {
 
   String get updatingKey => 'profile_$id';
 
-  Future<Profile?> checkAndUpdateAndCopy() async {
-    final mFile = await _getFile();
-    final isExists = await mFile.exists();
-    if (isExists || url.isEmpty) {
-      return null;
-    }
-    return update();
-  }
-
   Future<File> _getFile() async {
     final path = await appPath.getProfilePath(id.toString());
     return File(path);
@@ -156,55 +169,16 @@ extension ProfileExtension on Profile {
 
   Future<ProfileSourceResponse> downloadSource() async {
     final response = await request.getFileResponseForUrl(url);
-    final disposition = response.headers.value('content-disposition');
-    final userinfo = response.headers.value('subscription-userinfo');
-    return ProfileSourceResponse(
-      bytes: response.data ?? Uint8List.fromList([]),
-      subscriptionInfo: SubscriptionInfo.formHString(userinfo),
-      fallbackLabel: utils.getFileNameForDisposition(disposition),
+    // A partial response can end on a valid YAML boundary. Reject it before
+    // either the file or the subscription metadata reaches a commit path.
+    if (response.statusCode != HttpStatus.ok ||
+        response.headers[HttpHeaders.contentRangeHeader] != null) {
+      throw currentAppLocalizations.networkException;
+    }
+    return ProfileSourceResponse.fromDownload(
+      bytes: response.data ?? Uint8List(0),
+      headers: response.headers,
     );
-  }
-
-  Future<Profile> update() async {
-    final response = await downloadSource();
-    return copyWith(
-      label: label.takeFirstValid([response.fallbackLabel, id.toString()]),
-      subscriptionInfo: response.subscriptionInfo,
-    ).saveFile(response.bytes);
-  }
-
-  Future<Profile> saveFile(Uint8List bytes) async {
-    final mFile = await _getFile();
-    final token = profileSourceMutationOwner.begin(id);
-    late final StagedProfileFile staged;
-    try {
-      staged = await stageProfileFile(
-        targetPath: mFile.path,
-        bytes: bytes,
-        validate: coreController.validateConfig,
-      );
-    } catch (_) {
-      if (!profileSourceMutationOwner.isCurrent(token)) {
-        throw const ProfileSourceMutationSuperseded();
-      }
-      rethrow;
-    }
-    try {
-      final outcome = await profileSourceMutationOwner.commit(
-        token,
-        staged.commit,
-      );
-      if (outcome == ProfileSourceMutationOutcome.superseded) {
-        throw const ProfileSourceMutationSuperseded();
-      }
-    } finally {
-      await staged.dispose();
-    }
-    return copyWith(lastUpdateDate: DateTime.now());
-  }
-
-  Future<Profile> saveFileWithPath(String path) async {
-    return saveFile(await File(path).readAsBytes());
   }
 }
 
@@ -215,8 +189,38 @@ final class ProfileSourceResponse {
     required this.fallbackLabel,
   });
 
+  factory ProfileSourceResponse.fromDownload({
+    required Uint8List bytes,
+    required Headers headers,
+  }) {
+    // Optional metadata must not block validation of the downloaded bytes.
+    // Headers.value throws on repeated fields. Do not inherit old counters
+    // here, as a profile URL may have changed before this request began.
+    return ProfileSourceResponse(
+      bytes: bytes,
+      subscriptionInfo: SubscriptionInfo.fromHeaderValues(
+        headers['subscription-userinfo'],
+      ),
+      fallbackLabel: _fallbackLabel(
+        headers['content-disposition']?.firstOrNull,
+      ),
+    );
+  }
+
+  static String? _fallbackLabel(String? disposition) {
+    try {
+      return utils.getFileNameForDisposition(disposition);
+    } on HttpException {
+      return null;
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
   final Uint8List bytes;
-  final SubscriptionInfo subscriptionInfo;
+  final SubscriptionInfo? subscriptionInfo;
   final String? fallbackLabel;
 }
 
@@ -229,6 +233,18 @@ bool isProfileSourceIdentityCurrent(
   required int profileId,
   required String sourceUrl,
 }) => latest != null && latest.id == profileId && latest.url == sourceUrl;
+
+/// URL edits publish a copied profile before downloading its new source.
+/// A failed download must not leave the previous source's quota behind.
+Profile prepareProfileForPut(Profile? current, Profile incoming) {
+  if (current == null) return incoming;
+  return incoming.copyWith(
+    order: current.order,
+    subscriptionInfo: current.url == incoming.url
+        ? incoming.subscriptionInfo
+        : null,
+  );
+}
 
 Profile mergeRemoteProfileResponse(
   Profile latest,
@@ -250,6 +266,9 @@ final class StagedProfileFile {
 
   final File _staging;
   final String _targetPath;
+
+  String get stagingPath => _staging.path;
+  String get targetPath => _targetPath;
 
   Future<void> commit() => _staging.rename(_targetPath);
 

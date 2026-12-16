@@ -9,6 +9,28 @@ class ForegroundAppConditionTest {
     private val selected = setOf("app.a", "app.b")
     private fun ForegroundAppCondition.visit(name: String, at: Long) = resumed(name, at, selected, at)
 
+    @Test fun publishNewHoldOnceEvenIfDepartureAndReturnArriveTogether() {
+        val publication = ForegroundAppPublication()
+        val condition = ForegroundAppCondition()
+        fun poll(now: Long) = publication.changed(condition.matches(selected, now), condition)
+
+        assertFalse(poll(1))
+        condition.visit("app.a", 100)
+        assertTrue(poll(100))
+        condition.visit("other", 200)
+        condition.visit("app.b", 30_199)
+        assertFalse(poll(30_199))
+        condition.visit("other", 30_200)
+        condition.visit("app.b", 60_201)
+        assertTrue(poll(60_201))
+        repeat(10) { assertFalse(poll(60_202L + it)) }
+        condition.visit("other", 61_000)
+        assertTrue(poll(91_000))
+        assertFalse(poll(91_001))
+        publication.reset()
+        assertFalse(poll(91_002))
+    }
+
     @Test fun pollingSlowsOnlyAfterPauseIsConfirmedWithSelectedForeground() {
         val condition = ForegroundAppCondition()
         assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = false))

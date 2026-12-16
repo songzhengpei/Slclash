@@ -3,9 +3,89 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+@immutable
+class SettingsFence {
+  const SettingsFence({
+    required this.sessionId,
+    required this.state,
+    required this.epoch,
+    required this.configRevision,
+    this.listenerFailureRevision,
+  });
+
+  final int sessionId;
+  final String state;
+  final String epoch;
+  final String configRevision;
+  // Advisory detail on a fresh read. Native checks the full fence again.
+  final String? listenerFailureRevision;
+
+  static SettingsFence? _decode(
+    dynamic raw, {
+    String? listenerFailureRevision,
+  }) {
+    if (raw case {
+      'sessionId': final int id,
+      'state': final String state,
+      'epoch': final String epoch,
+      'configRevision': final String revision,
+    }) {
+      if (state.isEmpty || epoch.isEmpty || revision.isEmpty) return null;
+      return SettingsFence(
+        sessionId: id,
+        state: state,
+        epoch: epoch,
+        configRevision: revision,
+        listenerFailureRevision: listenerFailureRevision,
+      );
+    }
+    return null;
+  }
+
+  Map<String, Object> toJson() => {
+    'sessionId': sessionId,
+    'state': state,
+    'epoch': epoch,
+    'configRevision': configRevision,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is SettingsFence &&
+      sessionId == other.sessionId &&
+      state == other.state &&
+      epoch == other.epoch &&
+      configRevision == other.configRevision;
+
+  @override
+  int get hashCode => Object.hash(sessionId, state, epoch, configRevision);
+}
+
+class SettingsWriteResult {
+  const SettingsWriteResult({
+    required this.message,
+    this.fence,
+    this.stage,
+    this.rollback,
+    this.degraded = false,
+    this.sequenceFloor,
+    this.operationId,
+    this.selection,
+  });
+  final bool degraded;
+  final int? sequenceFloor;
+  final String? operationId;
+  final String? selection;
+  final String? stage;
+  final String? rollback;
+  final SettingsFence? fence;
+  final String message;
+}
 
 abstract mixin class ServiceListener {
   void onServiceEvent(CoreEvent event) {}
@@ -49,20 +129,63 @@ class Service {
     });
   }
 
-  Future<ActionResult?> invokeAction(Action action) async {
-    final data = await methodChannel.invokeMethod<String>(
-      'invokeAction',
-      json.encode(action),
-    );
-    if (data == null) {
-      return null;
-    }
-    final dataJson = await data.commonToJSON<dynamic>();
-    return ActionResult.fromJson(dataJson);
+  Future<ActionResult?> invokeAction(Action action, {Duration? timeout}) {
+    final budget =
+        timeout ??
+        switch (action.method) {
+          ActionMethod.getTraffic ||
+          ActionMethod.getTotalTraffic ||
+          ActionMethod.getTrafficSnapshot ||
+          ActionMethod.getMemory ||
+          ActionMethod.asyncTestDelay => const Duration(seconds: 6),
+          ActionMethod.mediaCheck => const Duration(seconds: 15),
+          ActionMethod.materializeProfileSnapshot => const Duration(
+            seconds: 30,
+          ),
+          _ => const Duration(minutes: 3),
+        };
+    if (budget <= Duration.zero) return Future.value();
+    final ms = budget.inMilliseconds.clamp(1, 180000).toInt();
+    return _dispatchAction(
+      action,
+      ms,
+    ).timeout(Duration(milliseconds: ms), onTimeout: () => null);
   }
 
-  Future<bool> start() async {
-    return await methodChannel.invokeMethod<bool>('start') ?? false;
+  Future<ActionResult?> _dispatchAction(Action action, int ms) async {
+    // Keep a single JSON string for older plugins and the core. Android reads
+    // only this prefix, without parsing a potentially large nested request.
+    final request = json.encode({'timeout-ms': ms, ...action.toJson()});
+    try {
+      final data = await methodChannel.invokeMethod<String>(
+        'invokeAction',
+        request,
+      );
+      if (data == null || data.isEmpty) return null;
+      final raw = await data.commonToJSON<Map<String, dynamic>>();
+      if (raw['id'] != action.id ||
+          raw['method'] != action.method.name ||
+          (raw['code'] != 0 && raw['code'] != -1) ||
+          (raw['code'] == -1 && raw['data'] == null)) {
+        return null;
+      }
+      return ActionResult.fromJson(raw);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<int?> stopEpoch() => methodChannel.invokeMethod<int>('stopEpoch');
+
+  Future<bool> start({int? expectedStopEpoch}) async {
+    return await methodChannel.invokeMethod<bool>('start', expectedStopEpoch) ??
+        false;
   }
 
   Future<bool> clearTaskRemovalStop() async {
@@ -74,12 +197,96 @@ class Service {
     return await methodChannel.invokeMethod<bool>('stop') ?? false;
   }
 
-  Future<String> reconfigureSettings(VpnOptions options, int sessionId) async {
-    return await methodChannel.invokeMethod<String>('reconfigureSettings', {
-          'options': json.encode(options),
-          'sessionId': sessionId,
-        }) ??
-        'VPN settings application was not acknowledged';
+  /// Bypass the launch-time snapshot cache. An absent remote is unknown.
+  Future<SettingsFence?> freshSettingsFence() async {
+    try {
+      final payload = await methodChannel
+          .invokeMethod<String>('freshSettingsFence')
+          .timeout(const Duration(seconds: 4));
+      if (payload == null) return null;
+      final reply = jsonDecode(payload);
+      return SettingsFence._decode(
+        reply['fence'],
+        listenerFailureRevision: reply['listenerFailureRevision'] as String?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The journal already exists. Native serializes this handoff with startup
+  /// and returns a fresh revision, invalidating all earlier configuration work.
+  Future<void> prepareRestore() async {
+    const failure = 'Backup restore could not acquire the native session';
+    final before = await freshSettingsFence();
+    if (before == null) throw StateError(failure);
+    final receipt = await conditionalSettingsWrite(
+      before,
+      'prepareRestore',
+      before.configRevision,
+    ).timeout(const Duration(seconds: 8));
+    final after = receipt.fence;
+    if (receipt.stage != 'restorePrepared' ||
+        receipt.operationId != before.configRevision ||
+        receipt.message.isNotEmpty ||
+        after == null ||
+        after.sessionId != before.sessionId ||
+        after.state != before.state ||
+        after.configRevision == before.configRevision ||
+        after != await freshSettingsFence()) {
+      throw StateError(failure);
+    }
+  }
+
+  Future<SettingsWriteResult> conditionalSettingsWrite(
+    SettingsFence expected,
+    String operation,
+    String data, {
+    String? stagedName,
+    String? expectedSha256,
+    String? currentSha256,
+    int? profileId,
+    String? profileOwner,
+    String? setupData,
+  }) async {
+    const unknown = SettingsWriteResult(
+      message: 'Settings change was not confirmed',
+    );
+    try {
+      final payload = await methodChannel
+          .invokeMethod<String>(
+            'conditionalSettingsWrite',
+            jsonEncode({
+              'expected': expected,
+              'operation': operation,
+              'data': data,
+              'stagedName': ?stagedName,
+              'expectedSha256': ?expectedSha256,
+              'currentSha256': ?currentSha256,
+              'profileId': ?profileId,
+              'profileOwner': ?profileOwner,
+              'setupData': ?setupData,
+            }),
+          )
+          .timeout(const Duration(seconds: 185));
+      if (payload == null) return unknown;
+      final reply = jsonDecode(payload);
+      final fence = SettingsFence._decode(reply['fence']);
+      final message = reply['message'];
+      if (fence == null || message is! String) return unknown;
+      return SettingsWriteResult(
+        message: message,
+        fence: fence,
+        stage: reply['stage'] as String?,
+        rollback: reply['rollback'] as String?,
+        degraded: reply['degraded'] as bool? ?? false,
+        sequenceFloor: reply['sequenceFloor'] as int?,
+        operationId: reply['operationId'] as String?,
+        selection: reply['selection'] as String?,
+      );
+    } catch (_) {
+      return unknown;
+    }
   }
 
   Future<String?> init() async {

@@ -113,8 +113,8 @@ class _R39EmptyResultCard extends StatelessWidget {
       _MediaCheckFilter.chatGPT => (
         zh ? '尚未检测 GPT' : 'GPT not checked yet',
         zh
-            ? '点「$start」查看可用节点和解锁地区'
-            : 'Tap $start to see available nodes and regions.',
+            ? '点「$start」查看节点的出口地区'
+            : 'Tap $start to check node exit regions.',
       ),
       _MediaCheckFilter.youTubeCN => (
         zh ? '尚未检测 YouTube' : 'YouTube not checked yet',
@@ -257,7 +257,12 @@ class _R39ResultRow extends StatelessWidget {
     final isYoutube = filter == _MediaCheckFilter.youTubeCN;
     final item = isYoutube ? result?.youTube : result?.chatGPT;
     final https = result?.https;
-    final code = isHealth ? '' : item?.region.trim().toUpperCase() ?? '';
+    final code = isHealth
+        ? ''
+        : isYoutube
+        ? item?.observedYouTubeRegion ?? ''
+        : item?.region.trim().toUpperCase() ?? '';
+    final premium = isYoutube ? item?.youTubePremiumEvidence : null;
     final region = mediaRegionName(code, locale);
     final history = isHealth && health.sampleCount > 0;
     final center = history
@@ -283,10 +288,18 @@ class _R39ResultRow extends StatelessWidget {
               ? '${https.delay} ms'
               : https?.compactLabel ?? ''
         : switch (item?.status) {
-            'clean' || 'available' => strings.unlocked,
+            'clean' when !isYoutube && code.isNotEmpty =>
+              zh ? '已识别' : 'Detected',
+            'available' when premium == YouTubePremiumEvidence.pageMarker =>
+              zh ? '页面标记' : 'Page marker',
+            'available' when isYoutube && code.isNotEmpty && code != 'CN' =>
+              zh ? '已识别' : 'Detected',
             'blocked' || 'disallowed_isp' || 'unsupported' => strings.blocked,
-            'cn_confirmed' => strings.routedToChina,
-            'cn_inferred' => strings.possiblyRoutedToChina,
+            'cn_confirmed' when item?.isYouTubeCNConfirmed == true =>
+              strings.routedToChina,
+            'cn_confirmed' || 'cn_inferred'
+                when item?.isYouTubeCNInferred == true =>
+              strings.possiblyRoutedToChina,
             'unavailable' => strings.unavailable,
             'timeout' => strings.timedOut,
             'failed' => zh ? '检测失败' : 'Failed',
@@ -303,8 +316,8 @@ class _R39ResultRow extends StatelessWidget {
       if (row.running && status.isNotEmpty) status,
       if (row.expired) strings.expired,
       if (isHealth && https != null) 'HTTPS',
-      if (isYoutube &&
-          (item?.status == 'available' || item?.status == 'unavailable'))
+      if (premium == YouTubePremiumEvidence.pageMarker ||
+          premium == YouTubePremiumEvidence.unavailableMarker)
         'Premium',
     ].join(' · ');
     final extra = [

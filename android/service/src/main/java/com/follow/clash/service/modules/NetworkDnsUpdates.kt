@@ -1,0 +1,56 @@
+package com.follow.clash.service.modules
+
+/** JNI distinguishes null (don't replace) from "" (replace with no servers). */
+internal data class NetworkDnsUpdate(val servers: String?, val networkChanged: Boolean)
+
+/** Owned by the observer queue. The DNS source may differ from the trusted LAN. */
+internal class NetworkDnsUpdates {
+    private val pathTracker = OutboundNetworkPathTracker()
+    private var pathId: Long? = null
+    private var owner: Long? = null
+    private var ownerLost = false
+    private var pathLost = false
+    private var applied: List<String>? = null
+    val serverCount get() = applied?.size ?: 0
+
+    // Record disappearance even when this callback's publication is coalesced
+    // with another available/link-properties callback for the same handle.
+    fun lost(networkId: Long) {
+        if (networkId == owner) ownerLost = true
+        if (networkId == pathId) pathLost = true
+    }
+
+    fun update(
+        path: OutboundNetworkPath?,
+        sourceId: Long?,
+        servers: List<String>?,
+    ): NetworkDnsUpdate? {
+        val changed = pathTracker.update(path) || pathLost
+        pathId = path?.networkId
+        pathLost = false
+        // Missing LinkProperties is not an empty server list. Only retire
+        // previously installed servers on positive evidence of source loss.
+        val known = servers?.let(::normalizeDnsServers)
+        val next = known ?: if (ownerLost) emptyList() else null
+        val replacement = next?.takeIf { it != applied }?.joinToString(",")
+        if (next != null) {
+            applied = next
+            // Even identical DNS addresses now belong to the new network.
+            owner = sourceId.takeIf { next.isNotEmpty() }
+        }
+        ownerLost = false
+        if (replacement == null && !changed) return null
+        return NetworkDnsUpdate(replacement, changed)
+    }
+
+    fun deactivate(): NetworkDnsUpdate {
+        val clear = "".takeIf { serverCount > 0 }
+        applied = null
+        owner = null
+        ownerLost = false
+        pathTracker.update(null)
+        pathId = null
+        pathLost = false
+        return NetworkDnsUpdate(clear, networkChanged = true)
+    }
+}

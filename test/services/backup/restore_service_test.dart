@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,8 @@ import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -20,6 +23,20 @@ void main() {
     autoUpdateDuration: const Duration(hours: 24),
     scriptId: scriptId,
   );
+
+  RestoreBundle incoming(int id, {bool settings = false}) => RestoreBundle(
+    sourceFormat: BackupSourceFormat.slclashProfilesV2,
+    profiles: [profile(id)],
+    config: settings ? const Config(themeProps: defaultThemeProps) : null,
+    files: [
+      StagedRestoreFile(
+        relativePath: 'profiles/$id.yaml',
+        bytes: Uint8List.fromList('incoming'.codeUnits),
+      ),
+    ],
+  );
+
+  File source(int id) => File(p.join(paths.profilesDirectory, '$id.yaml'));
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('restore-service-test-');
@@ -76,6 +93,7 @@ void main() {
   });
 
   test('commits profile and invalidates its provider cache', () async {
+    final priorOwner = await captureProfileOwner(temp.path, 1);
     final provider = File(p.join(paths.providersDirectory, '1', 'cache.yaml'));
     await provider.parent.create(recursive: true);
     await provider.writeAsString('stale');
@@ -109,12 +127,28 @@ void main() {
       await File(p.join(paths.profilesDirectory, '1.yaml')).readAsString(),
       'proxies: []',
     );
-    expect(await provider.parent.exists(), false);
+    // An already-running provider may still use this path. The next setup
+    // must instead address a new, previously empty cache generation.
+    expect(await provider.readAsString(), 'stale');
+    expect(
+      await File(p.join(temp.path, '.provider-generations', '1')).readAsString(),
+      matches(RegExp(r'^[0-9a-f]{32}$')),
+    );
+    expect(
+      await profileOwnerFile(temp.path, 1).readAsString(),
+      isNot(priorOwner),
+    );
     expect(stages, [
       'validated:1',
+      'journal-ready:1',
       'database-restored:1',
+      'old-moved:0',
+      'new-installed:0',
+      'new-installed:1',
+      'new-installed:2',
       'files-committed:1',
       'archive-committed:1',
+      'sqlite-committed:1',
       'committed:1',
     ]);
   });
@@ -146,7 +180,11 @@ void main() {
     );
 
     expect(await db.proxyGroupsSnapshotsDao.getSnapshot(9), isNull);
-    expect(await orphan.parent.exists(), false);
+    expect(await orphan.readAsString(), 'stale');
+    expect(
+      await File(p.join(temp.path, '.provider-generations', '9')).readAsString(),
+      matches(RegExp(r'^[0-9a-f]{32}$')),
+    );
   });
 
   test('filesystem failure rolls back database and replaced files', () async {
@@ -155,8 +193,7 @@ void main() {
     final oldFile = File(p.join(paths.profilesDirectory, '1.yaml'));
     await oldFile.parent.create(recursive: true);
     await oldFile.writeAsString('old');
-    // A regular file where the scripts directory must be forces failure after
-    // the profile file has already been switched.
+    // A blocker in the scripts path must be rejected before the swap.
     await File(paths.scriptsDirectory).writeAsString('blocker');
     final script = Script(
       id: 9,
@@ -361,4 +398,200 @@ void main() {
     expect(storedConfig?.davProps, localDav);
     expect(storedConfig?.overrideDns, true);
   });
+  test('failed restore snapshots an active refresh after it drains', () async {
+    final owner = ProfileSourceMutationOwner();
+    await db.restore([profile(1)], [], [], [], []);
+    await source(1).parent.create(recursive: true);
+    await source(1).writeAsString('A');
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final refresh = owner.commit(owner.begin(1), () async {
+      entered.complete();
+      await release.future;
+      await db.restore([profile(1).copyWith(label: 'B')], [], [], [], []);
+      await source(1).writeAsString('B');
+    });
+    await entered.future;
+    final validated = Completer<void>();
+    final restore = RestoreService(
+      database: db,
+      paths: paths,
+      sourceMutationOwner: owner,
+      onProgress: (stage, _) {
+        if (stage == 'validated') validated.complete();
+        if (stage == 'files-committed') throw StateError('rollback');
+      },
+    ).restore(incoming(1));
+    await validated.future;
+    release.complete();
+    await refresh;
+    await expectLater(restore, throwsStateError);
+    expect((await db.profilesDao.query().get()).single.label, 'B');
+    expect(await source(1).readAsString(), 'B');
+  });
+
+  test('overwrite cannot remove an id added during validation', () async {
+    await db.restore([profile(1)], [], [], [], []);
+    final service = RestoreService(
+      database: db,
+      paths: paths,
+      validateProfileYaml: (_, _) async {
+        await db.restore([profile(3)], [], [], [], []);
+        await source(3).parent.create(recursive: true);
+        await source(3).writeAsString('new');
+      },
+    );
+    await expectLater(
+      service.restore(incoming(2)),
+      throwsA(isA<RestoreValidationException>()),
+    );
+    expect((await db.profilesDao.query().get()).map((p) => p.id), [1, 3]);
+    expect(await source(3).readAsString(), 'new');
+    expect(await source(2).exists(), isFalse);
+  });
+
+  test(
+    'deferred SQLite COMMIT failure compensates before queued writes',
+    () async {
+      await db.restore([profile(1)], [], [], [], []);
+      await source(1).parent.create(recursive: true);
+      await source(1).writeAsString('old');
+      final priorOwner = await captureProfileOwner(temp.path, 1);
+      // The trigger succeeds inside the transaction. The missing parent is
+      // checked only at COMMIT, after files and preferences have been replaced.
+      await db.customStatement('PRAGMA foreign_keys = ON');
+      await db.customStatement(
+        'CREATE TABLE restore_fk (ref INTEGER REFERENCES profiles(id) '
+        'DEFERRABLE INITIALLY DEFERRED)',
+      );
+      await db.customStatement(
+        'CREATE TRIGGER fail_commit AFTER INSERT ON profiles WHEN NEW.id = 2 '
+        'BEGIN INSERT INTO restore_fk VALUES (999); END',
+      );
+      final owner = ProfileSourceMutationOwner();
+      const old = Config(themeProps: defaultThemeProps, currentProfileId: 1);
+      final writes = <int?>[];
+      final order = <String>[];
+      late Future<ProfileSourceMutationOutcome> queued;
+      final service = RestoreService(
+        database: db,
+        paths: paths,
+        sourceMutationOwner: owner,
+        readConfig: () async => old,
+        writeConfig: (config) async {
+          writes.add(config.currentProfileId);
+          if (writes.length == 1) {
+            order.add('applied');
+            queued = owner.commit(owner.begin(1), () async {
+              order.add('queued');
+              expect(await source(1).readAsString(), 'old');
+              expect(
+                await profileOwnerFile(temp.path, 1).readAsString(),
+                priorOwner,
+              );
+              await source(1).writeAsString('newer');
+            });
+          } else {
+            await Future<void>.delayed(Duration.zero);
+            order.add('compensated');
+          }
+          return true;
+        },
+      );
+      await expectLater(
+        service.restore(incoming(2, settings: true)),
+        throwsA(predicate<Object>((e) => e.toString().contains('FOREIGN KEY'))),
+      );
+      expect(await queued, ProfileSourceMutationOutcome.committed);
+      expect(writes, [2, 1]);
+      expect(order, ['applied', 'compensated', 'queued']);
+      expect((await db.profilesDao.query().get()).single.id, 1);
+      expect(await source(1).readAsString(), 'newer');
+      expect(await source(2).exists(), isFalse);
+    },
+  );
+
+  test(
+    'first-install write that throws after mutation clears only its key',
+    () async {
+      Config? stored;
+      var clears = 0;
+      var fail = true;
+      final service = RestoreService(
+        database: db,
+        paths: paths,
+        readConfig: () async => stored,
+        compareAndSetConfig: (expected, value) async {
+          if (stored != expected) return null;
+          stored = value;
+          if (value == null) {
+            clears++;
+          } else if (fail) {
+            throw StateError('disk');
+          }
+          return true;
+        },
+      );
+      await expectLater(
+        service.restore(incoming(2, settings: true)),
+        throwsStateError,
+      );
+      expect(stored, isNull);
+      expect(await source(2).exists(), isFalse);
+      fail = false;
+      await service.restore(incoming(2, settings: true));
+      expect(stored?.currentProfileId, 2);
+      expect(clears, 1);
+    },
+  );
+
+  test('an intervening preference edit survives rollback', () async {
+    const newer = Config(themeProps: defaultThemeProps, currentProfileId: 7);
+    Config? stored = const Config(themeProps: defaultThemeProps);
+    final service = RestoreService(
+      database: db,
+      paths: paths,
+      readConfig: () async => stored,
+      compareAndSetConfig: (expected, value) async {
+        if (stored != expected) return null;
+        stored = newer;
+        return false;
+      },
+    );
+    await expectLater(
+      service.restore(incoming(1, settings: true)),
+      throwsA(isA<RestoreValidationException>()),
+    );
+    expect(stored, newer);
+    expect(await db.profilesDao.query().get(), isEmpty);
+  });
+
+  test(
+    'a failed compensation is reported and never retried outside the gate',
+    () async {
+      var attempts = 0;
+      final service = RestoreService(
+        database: db,
+        paths: paths,
+        readConfig: () async => const Config(themeProps: defaultThemeProps),
+        writeConfig: (_) async {
+          attempts++;
+          return false;
+        },
+      );
+      await expectLater(
+        service.restore(incoming(1, settings: true)),
+        throwsA(
+          isA<RestoreRollbackException>().having(
+            (e) => e.incomplete,
+            'incomplete',
+            ['settings'],
+          ),
+        ),
+      );
+      expect(attempts, 2);
+      expect(await source(1).exists(), isFalse);
+      expect(await db.profilesDao.query().get(), isEmpty);
+    },
+  );
 }

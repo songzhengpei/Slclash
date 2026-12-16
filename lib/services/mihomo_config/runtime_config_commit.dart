@@ -30,6 +30,9 @@ final class RuntimeConfigCommitOwner {
 
   int beginRequest() => ++_latestGeneration;
 
+  // A settings edit follows the profile request without superseding it.
+  int get currentGeneration => _latestGeneration;
+
   bool isLatest(int generation) => generation == _latestGeneration;
 
   Future<RuntimeConfigCommitOutcome> commit({

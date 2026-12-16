@@ -60,6 +60,7 @@ var chatGPTSupportedRegions = map[string]struct{}{
 }
 
 type MediaCheckResult struct {
+	BatchID   string           `json:"batchId,omitempty"`
 	Name      string           `json:"name"`
 	ChatGPT   MediaCheckItem   `json:"chatgpt"`
 	YouTube   MediaCheckItem   `json:"youtube"`
@@ -92,6 +93,35 @@ func handleMediaCheck(paramsString string) string {
 		return mediaCheckError("", err).json()
 	}
 
+	if params.BatchOp != "" || params.BatchID != "" || params.Digest != "" {
+		return handleMediaBatch(params)
+	}
+	proxy, err := getMediaCheckProxy(params)
+	if err != nil {
+		return mediaCheckError(params.ProxyName, err).json()
+	}
+	return probeMediaProxy(context.Background(), params, proxy)
+}
+
+// A final process-wide bound also covers Dart timeouts, overlapping batches
+// and old callers. Each health worker starts at most three URLTests.
+const mediaWorkerLimit = 10
+
+var mediaWorkers = make(chan struct{}, mediaWorkerLimit)
+
+func probeMediaProxy(parent context.Context, params *MediaCheckParams, proxy C.Proxy) string {
+	select {
+	case mediaWorkers <- struct{}{}:
+		defer func() { <-mediaWorkers }()
+	default:
+		raw, _ := json.Marshal(map[string]string{
+			"batchId": params.BatchID, "name": params.ProxyName, "error": "probeBusy",
+		})
+		return string(raw)
+	}
+	if parent.Err() != nil {
+		return mediaUnavailable
+	}
 	timeout := time.Duration(params.Timeout) * time.Millisecond
 	if timeout <= 0 {
 		timeout = mediaCheckDefaultTimeout
@@ -99,6 +129,8 @@ func handleMediaCheck(paramsString string) string {
 	if timeout > mediaCheckDefaultTimeout {
 		timeout = mediaCheckDefaultTimeout
 	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
 	mode := strings.ToLower(strings.TrimSpace(params.Mode))
 	if params.HealthOnly {
 		mode = "health"
@@ -109,6 +141,7 @@ func handleMediaCheck(paramsString string) string {
 
 	result := MediaCheckResult{
 		Name:      params.ProxyName,
+		BatchID:   params.BatchID,
 		CheckedAt: time.Now().UnixMilli(),
 		ChatGPT:   MediaCheckItem{Status: "failed"},
 		YouTube:   MediaCheckItem{Status: "failed"},
@@ -125,38 +158,22 @@ func handleMediaCheck(paramsString string) string {
 		result.HTTPS = MediaHTTPSResult{Delay: -1, Total: 0}
 	}
 
-	proxy, err := getMediaCheckProxy(params)
-	if err != nil {
-		result.Error = err.Error()
-		return result.withScore().json()
-	}
-	if proxy == nil {
-		result.Error = "proxy not found"
-		return result.withScore().json()
-	}
-
 	if mode == "health" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.HTTPS = checkHTTPS(ctx, proxy)
-		cancel()
 		return result.withScore().json()
 	}
 
-	client := newMediaCheckClient(proxy, timeout)
-	defer client.CloseIdleConnections()
+	client, shutdown := newMediaCheckClient(ctx, proxy, timeout)
+	defer shutdown()
 
 	if mode == "gpt" || mode == "chatgpt" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.ChatGPT = checkChatGPT(ctx, client)
-		cancel()
 		result.Region = result.ChatGPT.Region
 		return result.withScore().json()
 	}
 
 	if mode == "youtube" {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		result.YouTube = checkYouTube(ctx, client)
-		cancel()
 		result.Region = result.YouTube.Region
 		return result.withScore().json()
 	}
@@ -169,20 +186,14 @@ func handleMediaCheck(paramsString string) string {
 
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		httpsResult = checkHTTPS(ctx, proxy)
 	}()
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		chatGPTResult = checkChatGPT(ctx, client)
 	}()
 	go func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		youTubeResult = checkYouTube(ctx, client)
 	}()
 
@@ -197,6 +208,8 @@ func handleMediaCheck(paramsString string) string {
 
 func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 	if params.ProfilePath == "" {
+		runLock.Lock()
+		defer runLock.Unlock()
 		proxy := tunnel.Proxies()[params.ProxyName]
 		if proxy == nil {
 			for _, p := range tunnel.Providers() {
@@ -230,27 +243,40 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 		if !ok || name != params.ProxyName {
 			continue
 		}
-		return adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(tunnel.Tunnel))
-	}
-	// Fallback: search tunnel.Providers() for proxy-provider proxies
-	for _, p := range tunnel.Providers() {
-		for _, pp := range p.Proxies() {
-			if pp.Name() == params.ProxyName {
-				return pp, nil
-			}
+		if !isolatedMediaAdapter(mapping) {
+			return nil, errors.New("runtime-only adapter")
 		}
+		p, err := adapter.ParseProxy(mapping)
+		if err == nil && p.ProxyInfo().DialerProxy != "" {
+			return nil, errors.New("offline dialer dependency unavailable")
+		}
+		return p, err
 	}
 	return nil, fmt.Errorf("proxy %q not found in profile", params.ProxyName)
 }
 
-func newMediaCheckClient(proxy C.Proxy, timeout time.Duration) *http.Client {
+func newMediaCheckClient(parent context.Context, proxy C.Proxy, timeout time.Duration) (*http.Client, func()) {
+	// net/http may detach a transport dial from the request lifetime for
+	// reuse. Also bind it to this probe, and don't release the worker until
+	// every admitted adapter dial has finished.
+	probe, stop := context.WithCancel(parent)
+	var dials sync.RWMutex
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			metadata, err := mediaURLToMetadata("https://" + address)
 			if err != nil {
 				return nil, err
 			}
-			return proxy.DialContext(ctx, &metadata)
+			dials.RLock()
+			defer dials.RUnlock()
+			if err := probe.Err(); err != nil {
+				return nil, err
+			}
+			dial, cancel := context.WithCancel(probe)
+			defer cancel()
+			detach := context.AfterFunc(ctx, cancel)
+			defer detach()
+			return proxy.DialContext(dial, &metadata)
 		},
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          12,
@@ -261,15 +287,21 @@ func newMediaCheckClient(proxy C.Proxy, timeout time.Duration) *http.Client {
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 
-	return &http.Client{
+	client := &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
+			if req.URL.Scheme != "https" || len(via) >= 3 {
 				return http.ErrUseLastResponse
 			}
 			return nil
 		},
+	}
+	return client, func() {
+		stop()
+		dials.Lock()
+		dials.Unlock()
+		client.CloseIdleConnections()
 	}
 }
 
@@ -486,6 +518,9 @@ func isYouTubePremiumAvailable(bodyLower string) bool {
 }
 
 func checkHTTPS(ctx context.Context, proxy C.Proxy) MediaHTTPSResult {
+	// URLTest writes alive/history on its receiver. Share the actual outbound,
+	// never the automatic group's latency history or selection inputs.
+	proxy = adapter.NewProxy(proxy.Adapter())
 	expectedStatus, err := utils.NewUnsignedRanges[uint16]("")
 	if err != nil {
 		return MediaHTTPSResult{Delay: -1, Total: 3, Error: err.Error()}
@@ -557,15 +592,20 @@ func mediaGetLimited(ctx context.Context, client *http.Client, rawURL string, li
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// Never parse a refused redirect body as a probe result.
+		return "", fmt.Errorf("media redirect rejected (http %d)", resp.StatusCode)
+	}
+	// Only a complete success may supply region or availability evidence.
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("http %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return "", err
 	}
 	if int64(len(body)) > limit {
 		return string(body[:limit]), fmt.Errorf("response exceeds %d byte limit", limit)
-	}
-	if resp.StatusCode >= 500 {
-		return string(body), fmt.Errorf("http %d", resp.StatusCode)
 	}
 	return string(body), nil
 }

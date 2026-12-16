@@ -348,9 +348,7 @@ void main() {
 }
 
 class _DelayedCancelIpAdapter implements HttpClientAdapter {
-  static const _sourceCount = 7;
-
-  int _requestCount = 0;
+  CancelToken? _firstBatch;
 
   @override
   Future<ResponseBody> fetch(
@@ -358,9 +356,8 @@ class _DelayedCancelIpAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) {
-    _requestCount++;
-    final batch = ((_requestCount - 1) ~/ _sourceCount) + 1;
-    if (batch == 1) {
+    _firstBatch ??= options.cancelToken!;
+    if (identical(options.cancelToken, _firstBatch)) {
       final completer = Completer<ResponseBody>();
       cancelFuture?.then((_) {
         Timer(const Duration(milliseconds: 500), () {

@@ -84,7 +84,7 @@ class SafeZipReader {
             'ZIP entry size does not match its content',
           );
         }
-        files[name] = List<int>.unmodifiable(content);
+        files[name] = Uint8List.fromList(content).asUnmodifiableView();
       } on BackupFormatException {
         rethrow;
       } catch (_) {

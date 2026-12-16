@@ -1,5 +1,11 @@
 package com.follow.clash.service.modules
 
+import com.follow.clash.service.PausedResumeSource
+import com.follow.clash.service.SmartPauseConfig
+import com.follow.clash.service.SmartPausePhysicalNetwork
+import com.follow.clash.service.classifySmartPauseNetwork
+import com.follow.clash.service.manualResumeTrusted
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -238,6 +244,112 @@ class NetworkConnectionRecoveryTest {
         val next = network(id = 2, validation = tracker.state)
         assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(next))
         assertNull(policy.observe(next))
+    }
+
+    private fun ipv6(id: Long) = network(id, emptyList(), outboundNetworkId = id)
+        .copy(outboundAddresses = setOf("2001:db8::$id"))
+
+    @Test
+    fun ipv6HandoversCleanUpOnceWithoutClaimingIpv4Trust() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        val trusted = network()
+        val config = SmartPauseConfig(true, trusted.ipv4Addresses)
+        assertTrue(manualResumeTrusted(PausedResumeSource.USER, trusted, config))
+        assertNull(policy.observe(trusted))
+        for (next in listOf(ipv6(2), ipv6(3))) {
+            assertFalse(next.isKnown)
+            assertEquals(SmartPausePhysicalNetwork.UNKNOWN,
+                classifySmartPauseNetwork(next, config.trustedNetworks))
+            assertFalse(manualResumeTrusted(PausedResumeSource.USER, next, config))
+            assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(next))
+            assertNull(policy.observe(next))
+        }
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(trusted))
+        assertNull(policy.observe(trusted))
+    }
+
+    @Test
+    fun unknownHandleWaitsForConfirmedIpv6AndRecoveryIsConsumedOnce() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        val unknown = network(2, emptyList())
+        val path = ipv6(2)
+        assertNull(policy.observe(unknown))
+        assertNull(policy.observe(path))
+        assertNull(policy.observe(unknown))
+        assertNull(policy.observe(null))
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_RESTORED, policy.observe(path))
+        assertNull(policy.observe(path))
+        val renewed = path.copy(outboundAddresses = setOf("2001:db8::4"))
+        assertEquals(NetworkConnectionRecoveryReason.ADDRESS_CHANGED, policy.observe(renewed))
+        assertNull(policy.observe(renewed))
+    }
+
+    @Test
+    fun fixedLocalWifiDoesNotHideAnIpv6OutboundRecovery() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        val tracker = NetworkValidationTracker()
+        val wifiWithCellular = network(outboundNetworkId = 2)
+            .copy(outboundAddresses = ipv6(2).outboundAddresses)
+        tracker.update(validated = true, captivePortal = false)
+        assertNull(policy.observe(wifiWithCellular.copy(outboundValidation = tracker.state)))
+        tracker.update(validated = false, captivePortal = false)
+        tracker.update(validated = true, captivePortal = false)
+        val recovered = wifiWithCellular.copy(outboundValidation = tracker.state)
+        assertEquals(NetworkConnectionRecoveryReason.VALIDATION_RESTORED, policy.observe(recovered))
+        assertNull(policy.observe(recovered))
+    }
+
+    @Test
+    fun localOnlyWifiSurvivingAnOutboundGapDoesNotHideTheNextCellularPath() {
+        val policy = NetworkConnectionRecoveryPolicy()
+        val lan = network()
+        val first = lan.copy(outboundNetworkId = 2, outboundAddresses = ipv6(2).outboundAddresses)
+        val next = lan.copy(outboundNetworkId = 3, outboundAddresses = ipv6(3).outboundAddresses)
+        assertNull(policy.observe(first))
+        repeat(2) { assertNull(policy.observe(lan)) }
+        assertEquals(NetworkConnectionRecoveryReason.NETWORK_CHANGED, policy.observe(next))
+        assertNull(policy.observe(next))
+    }
+
+    @Test
+    fun disabledOrInactiveIpv6HandoverIsNotReplayed() {
+        for ((enabled, active) in listOf(false to true, true to false)) {
+            val policy = NetworkConnectionRecoveryPolicy()
+            assertNull(policy.observe(ipv6(2)))
+            assertNull(policy.observe(ipv6(3), closeConnections = enabled, sessionActive = active))
+            assertNull(policy.observe(ipv6(3)))
+        }
+    }
+
+    @Test
+    fun recreatedServiceDoesNotReplayTrustOrAcceptLatePublications() = runBlocking {
+        val old = PhysicalNetworkControlPlane()
+        val trusted = network()
+        var received: PhysicalNetworkSnapshot? = null
+        old.attach { received = it }
+        old.setRefresher { trusted }
+        old.publish(trusted)
+        assertEquals(trusted, received)
+        old.detach()
+        received = null
+        assertNull(old.refresh())
+        val current = PhysicalNetworkControlPlane()
+        current.attach { received = it }
+        assertNull(current.refresh())
+        val fresh = network(2, listOf("192.168.1.2"))
+        current.setRefresher { fresh }
+        old.publish(trusted)
+        old.setRefresher(null)
+        assertNull(received)
+        assertEquals(fresh, current.refresh())
+        current.publish(fresh)
+        assertEquals(fresh, received)
+        assertEquals(SmartPausePhysicalNetwork.UNTRUSTED_WIFI,
+            classifySmartPauseNetwork(received, trusted.ipv4Addresses))
+        current.detach()
+        received = null
+        current.attach { received = it }
+        assertNull(received)
     }
 
     @Test

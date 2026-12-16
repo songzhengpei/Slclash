@@ -49,7 +49,7 @@ class AboutView extends StatelessWidget {
   }
 
   Future<void> _checkUpdate(BuildContext context) async {
-    final data = await globalState.safeRun<Map<String, dynamic>?>(
+    final data = await globalState.safeRun<UpdateCheck>(
       request.checkForUpdate,
       title: context.appLocalizations.checkUpdate,
     );

@@ -19,12 +19,8 @@ class TilePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         channel.setMethodCallHandler(null)
     }
 
-    fun handleStart() {
-        channel.invokeMethodOnMainThread<Any>("start", null)
-    }
-
-    fun handleStop() {
-        channel.invokeMethodOnMainThread<Any>("stop", null)
+    fun handleStart(stopEpoch: Long) {
+        channel.invokeMethodOnMainThread<Any>("start", stopEpoch)
     }
 
     fun handleSmartStop() {

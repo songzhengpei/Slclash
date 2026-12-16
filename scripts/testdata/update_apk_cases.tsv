@@ -1,0 +1,17 @@
+# accept	version	omit	extra-entry	wrong-machine
+yes	2.10.1	-	-	no
+yes	10.0.0	-	lib/arm64-v8a/libextra.so	no
+yes	2.10.1	-	lib/arm64-v8a/	no
+yes	2.10.1	-	assets/other.dat	no
+no	9.9.9	-	-	no
+no	3.2.999999999999	-	-	no
+no	2.10.1	libclash.so	-	no
+no	2.10.1	libcore.so	-	no
+no	2.10.1	libflutter.so	-	no
+no	2.10.1	libapp.so	-	no
+no	2.10.1	-	lib/x86/libother.so	no
+no	2.10.1	-	lib/arm64-v8a/path/libother.so	no
+no	2.10.1	-	lib/arm64-v8a/README	no
+no	2.10.1	-	lib/arm64-v8a/libapp.so	no
+no	2.10.1	-	lib/arm64-v8a/libclash.so	no
+no	2.10.1	-	-	yes

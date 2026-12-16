@@ -1,8 +1,12 @@
 package com.follow.clash
 
+import android.os.SystemClock
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.ServiceDelegate
 import com.follow.clash.common.formatString
+import com.follow.clash.plugins.CoreInvocation
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.follow.clash.common.intent
 import com.follow.clash.service.IAckInterface
 import com.follow.clash.service.ICallbackInterface
@@ -16,12 +20,35 @@ import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.VpnOptions
+import com.google.gson.JsonParser
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal fun completedCorePayload(chunks: List<ByteArray>): String? =
     chunks.formatString().ifEmpty { null }
+
+// Binder delivery may be successful even when sync was rejected. Preserve
+// the rejection receipt so Dart can conditionally compensate with its fence.
+internal fun acknowledgeSettingsResult(
+    result: ServiceOperationResult,
+    commit: () -> Boolean,
+): ServiceOperationResult {
+    if (!result.success) return result
+    val confirmed = runCatching {
+        val receipt = JsonParser.parseString(result.message).asJsonObject
+        val message = receipt.get("message").asJsonPrimitive
+        require(message.isString)
+        if (message.asString.isNotEmpty()) return result
+        val fence = receipt.get("fence").asJsonObject
+        require(fence.get("state").asString == "RUNNING" && fence.get("sessionId").asLong > 0L)
+        require(fence.get("epoch").asString.isNotBlank() && fence.get("configRevision").asString.isNotBlank())
+        commit()
+    }.getOrDefault(false)
+    return if (confirmed) result else ServiceOperationResult.failure(
+        ServiceErrorCode.INTERNAL_ERROR, "Settings sync superseded",
+    )
+}
 
 object Service {
     private val delegate by lazy {
@@ -32,7 +59,8 @@ object Service {
         }
     }
 
-    var onServiceDisconnected: ((String) -> Unit)? = null
+    private val eventBinding = Mutex()
+    @Volatile var onServiceDisconnected: ((String) -> Unit)? = null
 
     private fun handleServiceDisconnected(message: String) {
         onServiceDisconnected?.let {
@@ -50,23 +78,14 @@ object Service {
         delegate.unbind()
     }
 
-    suspend fun invokeAction(data: String, cb: ((result: String?) -> Unit)?): Result<Unit> {
-        val res = mutableListOf<ByteArray>()
+    internal suspend fun invokeAction(data: String, call: CoreInvocation): Result<Unit> {
         return delegate.useService {
-            it.invokeAction(
-                data, object : ICallbackInterface.Stub() {
-                    override fun onResult(
-                        result: ByteArray?, isSuccess: Boolean, ack: IAckInterface?
-                    ) {
-                        res.add(result ?: byteArrayOf())
-                        ack?.onAck()
-                        if (isSuccess) {
-                            cb?.let { cb ->
-                                cb(completedCorePayload(res))
-                            }
-                        }
-                    }
-                })
+            if (call.done.isCompleted) return@useService
+            it.invokeAction(data, object : ICallbackInterface.Stub() {
+                override fun onResult(result: ByteArray?, isSuccess: Boolean, ack: IAckInterface?) {
+                    call.receive(result, isSuccess) { ack?.onAck() }
+                }
+            })
         }
     }
 
@@ -83,31 +102,22 @@ object Service {
         }
     }
 
+    // Serialise actual listener replacement across engine detach/rebind. An
+    // old queued unbind cannot clear a newer owner's event stream.
     suspend fun setEventListener(
-        cb: ((result: String?) -> Unit)?
-    ): Result<Unit> {
-        val results = HashMap<String, MutableList<ByteArray>>()
-        return delegate.useService {
-            it.setEventListener(
-                when (cb != null) {
-                    true -> object : IEventInterface.Stub() {
-                        override fun onEvent(
-                            id: String, data: ByteArray?, isSuccess: Boolean, ack: IAckInterface?
-                        ) {
-                            if (results[id] == null) {
-                                results[id] = mutableListOf()
-                            }
-                            results[id]?.add(data ?: byteArrayOf())
-                            ack?.onAck()
-                            if (isSuccess) {
-                                cb(results[id]?.formatString())
-                                results.remove(id)
-                            }
-                        }
-                    }
-
-                    false -> null
-                })
+        owner: ((String) -> Unit)?,
+        cb: ((result: String?) -> Unit)?,
+    ): Result<Unit> = eventBinding.withLock {
+        if (owner !== onServiceDisconnected) return@withLock Result.success(Unit)
+        delegate.useService { remote ->
+            if (owner !== onServiceDisconnected) return@useService
+            val chunks = EventChunks(GlobalState)
+            remote.setEventListener(if (cb == null) null else object : IEventInterface.Stub() {
+                override fun onEvent(id: String, data: ByteArray?, isSuccess: Boolean, ack: IAckInterface?) {
+                    if (owner !== onServiceDisconnected) return
+                    chunks.receive(id, data, isSuccess) { ack?.onAck() }?.let(cb)
+                }
+            })
         }
     }
 
@@ -141,16 +151,20 @@ object Service {
     }
 
     private suspend fun awaitOperationResult(
+        onAcknowledged: (() -> Boolean)? = null,
         block: (IOperationResultInterface) -> Unit
     ): ServiceOperationResult = suspendCancellableCoroutine { continuation ->
         val callback = object : IOperationResultInterface.Stub() {
             override fun onResult(result: ServiceOperationResult?) {
                 if (continuation.isActive) {
                     continuation.resume(
-                        result ?: ServiceOperationResult.failure(
-                            ServiceErrorCode.INTERNAL_ERROR,
-                            "Empty service result",
-                        )
+                        when {
+                            result == null -> ServiceOperationResult.failure(
+                                ServiceErrorCode.INTERNAL_ERROR, "Empty service result",
+                            )
+                            onAcknowledged != null -> acknowledgeSettingsResult(result, onAcknowledged)
+                            else -> result
+                        }
                     )
                 }
             }
@@ -171,23 +185,23 @@ object Service {
             ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
         }
     }
-    suspend fun stopService(): ServiceOperationResult {
+    suspend fun stopService(expectedSessionId: Long): ServiceOperationResult {
         return delegate.useService(timeoutMillis = 12_000L) {
             awaitOperationResult { callback ->
-                it.stopService(callback)
+                it.stopSession(expectedSessionId, callback)
             }
         }.getOrElse {
             ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
         }
     }
-    suspend fun reconfigureSettings(options: VpnOptions, sessionId: Long): ServiceOperationResult {
-        return delegate.useService(timeoutMillis = 30_000L) {
-            awaitOperationResult { callback ->
-                it.reconfigureSettings(options, sessionId, callback)
+    suspend fun settings(request: String, onAcknowledged: (() -> Boolean)? = null): String? {
+        val timeout = if (request.isEmpty()) 3_000L else 180_000L
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        return delegate.useService(timeoutMillis = timeout) {
+            awaitOperationResult(onAcknowledged) { callback ->
+                it.settings(request, deadline, callback)
             }
-        }.getOrElse {
-            ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, it.message)
-        }
+        }.getOrNull()?.takeIf { it.success }?.message
     }
     suspend fun clearTaskRemovalStop(): Boolean {
         return delegate.useService {

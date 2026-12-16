@@ -7,6 +7,7 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
+import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 
@@ -33,6 +34,77 @@ void main() {
   });
 
   group('runtime projection scheduling', () {
+    for (final alwaysSuperseded in [false, true]) {
+      test('readiness discards superseded lists and '
+          '${alwaysSuperseded ? 'times out' : 'retries'}', () async {
+        final reads = ProviderCardReads();
+        final published = <String>[];
+        var attempts = 0;
+        var request = 0;
+        final result = await ProviderReadinessService<String, int>()
+            .ensureCurrentProfileReady(
+              targetProfileId: 1,
+              currentProfileId: () => 1,
+              readProviderDefinitions: () async =>
+                  (external: true, proxy: true),
+              ensureCoreReady: () async => true,
+              applyProfileForDisplay: () async =>
+                  fail('An obsolete projection must not reapply the profile'),
+              syncProviders: () async {
+                request = reads.begin();
+                attempts++;
+                return [attempts == 1 ? 'A' : 'B'];
+              },
+              isProxyProvider: (_) => true,
+              readGroups: () async {
+                // The same profile reloads while readiness awaits groups.
+                if (attempts == 1 || alwaysSuperseded) {
+                  reads.begin();
+                  published.add('reload B');
+                }
+                return [1];
+              },
+              groupsAreValid: (groups) => groups.isNotEmpty,
+              commitReady: (providers, _) async {
+                reads.requireLatest(request);
+                published.add(providers.single);
+              },
+              timeout: alwaysSuperseded
+                  ? const Duration(milliseconds: 100)
+                  : const Duration(seconds: 2),
+            );
+        if (alwaysSuperseded) {
+          expect(result.status, ProviderReadinessStatus.timeout);
+          expect(result.error, isA<StateError>());
+          // A timer can wake before the stopwatch deadline and allow a retry.
+          expect(attempts, greaterThanOrEqualTo(1));
+          expect(published, List.filled(attempts, 'reload B'));
+        } else {
+          expect(result.status, ProviderReadinessStatus.ready);
+          expect(attempts, 2);
+          expect(published, ['reload B', 'B']);
+        }
+      });
+    }
+
+    test('an older list cannot overwrite a newer readiness read', () async {
+      final reads = ProviderCardReads();
+      final blocked = Completer<List<String>>();
+      final request = reads.begin();
+      final published = <String>[];
+      final result = fetchAndPublishRuntimeProjection<List<String>>(
+        targetProfileId: 1,
+        currentProfileId: () => reads.latest == request ? 1 : null,
+        fetch: () => blocked.future,
+        publish: published.addAll,
+      );
+      reads.begin();
+      published.add('fresh');
+      blocked.complete(['old']);
+      expect(await result, isFalse);
+      expect(published, ['fresh']);
+    });
+
     test('production schedules preheat only after setup commit returns', () {
       final source = File('lib/providers/action.dart').readAsStringSync();
       final start = source.indexOf(
@@ -282,6 +354,29 @@ void main() {
         expect(publications, 0);
       },
     );
+
+    test('side-load rejects invalid UTF-8 without replacing the file', () async {
+      final dir = await Directory.systemTemp.createTemp('provider-import-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/rules.yaml');
+      await file.writeAsString('old', flush: true);
+
+      final error = await _ActiveProxiesAction().sideLoadProvider(
+        identity: const RuntimeProfileIdentity(profileId: 1, epoch: 0),
+        provider: ExternalProvider(
+          name: 'rules',
+          type: 'Rule',
+          vehicleType: 'File',
+          count: 1,
+          updateAt: DateTime.utc(2026),
+          path: file.path,
+        ),
+        bytes: const [0xff, 0],
+      );
+
+      expect(error, isNotEmpty);
+      expect(await File(file.path).readAsString(), 'old');
+    });
 
     test(
       'side-load captured before picker cannot dispatch after switch',
@@ -1235,7 +1330,7 @@ proxies:
       expect(container.read(profilesProvider).getProfile(captured.id), latest);
     });
 
-    test('keeps edited profile data when remote update fails', () async {
+    test('failed URL edit keeps the last received source metadata', () async {
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
@@ -1262,10 +1357,14 @@ proxies:
       );
 
       final profile = container.read(profilesProvider).getProfile(original.id);
-      expect(profile?.label, edited.label);
-      expect(profile?.url, edited.url);
+      expect(profile, original);
     });
   });
+}
+
+class _ActiveProxiesAction extends ProxiesAction {
+  @override
+  bool isRuntimeIdentityActive(RuntimeProfileIdentity identity) => true;
 }
 
 class _TestProfiles extends Profiles {

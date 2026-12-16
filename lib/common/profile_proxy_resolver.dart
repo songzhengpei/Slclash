@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -289,6 +290,7 @@ List<Proxy> getLeafProxiesFromGroups(List<Group> groups) {
 /// 3. 按 name 去重（主配置优先）
 /// 4. 过滤内置节点（DIRECT/REJECT/GLOBAL 等）和代理组类型节点
 Future<List<Proxy>> resolveProfileProxies(int profileId) async {
+  final cache = await ProviderCache.read(await appPath.profilesPath, profileId);
   final configMap = await coreController.getConfig(profileId);
 
   // ── 1. 解析主配置 proxies ─────────────────────────────────────────────
@@ -318,15 +320,9 @@ Future<List<Proxy>> resolveProfileProxies(int profileId) async {
     // 构造缓存文件候选路径
     final cachePaths = <String>[];
     if (providerUrl != null) {
-      cachePaths.add(
-        await appPath.getProvidersFilePath(
-          '$profileId',
-          'proxies',
-          providerUrl,
-        ),
-      );
+      cachePaths.add(cache.file('proxies', providerUrl.toMd5()));
     }
-    if (providerPathCfg != null) {
+    if (providerPathCfg != null && cache.allowConfiguredPath(provider['type'])) {
       // file 类型或处理后的 path
       cachePaths.add(
         p.isAbsolute(providerPathCfg)

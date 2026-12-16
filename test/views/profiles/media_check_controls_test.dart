@@ -177,7 +177,8 @@ void main() {
           'chatgpt': {'status': 'clean', 'region': 'JP'},
           'youtube': {'status': 'skipped'},
         });
-        await MediaCheckCacheStore().save(
+        final store = MediaCheckCacheStore.isolated();
+        await store.save(
           const MediaCheckCache(entries: {}).addResult(
             key: '1::JP01',
             profileId: 1,
@@ -213,6 +214,7 @@ void main() {
                   context,
                 ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
                 child: ProfileMediaCheckView(
+                  testCacheStore: store,
                   renewal: true,
                   profiles: const [
                     profile,
@@ -269,7 +271,7 @@ void main() {
         expect(loads, 2);
         expect(find.text('2 Nodes  ·  Cache 1'), findsOneWidget);
         expect(find.text('GPT results'), findsOneWidget);
-        expect(find.text('Unlocked nodes'), findsOneWidget);
+        expect(find.text('Region found'), findsOneWidget);
         expect(progress, findsNothing);
         expect(tester.getSize(run).height, greaterThanOrEqualTo(48));
         expect(tester.getSize(mode('youtube')), tester.getSize(mode('gpt')));
@@ -299,10 +301,10 @@ void main() {
         await tester.tapAt(track.center);
         await tester.pumpAndSettle();
         expect(tester.widget<SurgeSwitch>(toggle).value, isFalse);
-        expect(find.text('Every 10 min'), findsOneWidget);
+        expect(find.text('Every 1 hr'), findsOneWidget);
         await tester.tap(interval);
         await tester.pumpAndSettle();
-        expect(find.text('Every 2 min'), findsOneWidget);
+        expect(find.text('Every 2 hr'), findsOneWidget);
         expect(tester.widget<SurgeSwitch>(toggle).value, isFalse);
         final switchTarget = find.ancestor(
           of: toggle,
@@ -349,12 +351,12 @@ void main() {
         expect(progress, findsNothing);
         expect(find.text('Checking'), findsNothing);
         expect(find.text('2 Nodes  ·  Cache 0'), findsOneWidget);
-        expect((await MediaCheckCacheStore().load()).entries.length, 1);
+        expect((await store.load()).entries.length, 1);
         await tester.binding.setSurfaceSize(const Size(320, 854));
         await tester.pumpWidget(host(large: true));
         await tester.pumpAndSettle();
         expect(find.text('健康'), findsOneWidget);
-        expect(find.text('间隔 2 分钟'), findsOneWidget);
+        expect(find.text('间隔 2 小时'), findsOneWidget);
         expect(tester.widget<Slider>(slider).onChanged, isNotNull);
         await tester.tap(find.text('Daily'));
         await tester.pumpAndSettle();

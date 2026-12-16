@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -104,15 +105,9 @@ Future<VM2<String, String>> _makeRealProfileTask(
   final addedRules = data.addedRules;
   final appendSystemDns = data.appendSystemDns;
   final defaultUA = data.defaultUA;
-  String getProvidersFilePathInner(String type, String url) {
-    return join(
-      profilesPath,
-      'providers',
-      profileId.toString(),
-      type,
-      url.toMd5(),
-    );
-  }
+  final cache = await ProviderCache.read(profilesPath, profileId);
+  String getProvidersFilePathInner(String type, String url) =>
+      cache.file(type, url.toMd5());
 
   rawConfig['external-controller'] = realPatchConfig.externalController.value;
   rawConfig['external-ui'] = '';
@@ -300,35 +295,40 @@ Future<List<String>> _shakingProfileTask(
   final scriptIds = data.b;
   final token = data.c;
   BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-  final profilesDir = Directory(await appPath.profilesPath);
-  final scriptsDir = Directory(await appPath.scriptsDirPath);
-  final providersDir = Directory(await appPath.getProvidersRootPath());
-  final List<String> targets = [];
-  void scanDirectory(
-    Directory dir,
-    Iterable<int> baseNames, {
-    bool skipProvidersFolder = false,
-  }) {
-    if (!dir.existsSync()) return;
-    final entities = dir.listSync(recursive: false, followLinks: false);
+  return profileCacheCleanupTargets(
+    home: await appPath.homeDirPath,
+    profileIds: profileIds,
+    scriptIds: scriptIds,
+  );
+}
 
-    for (final entity in entities) {
-      if (entity is File) {
-        final id = basenameWithoutExtension(entity.path);
-        if (!baseNames.contains(int.tryParse(id))) {
-          targets.add(entity.path);
-        }
-      } else if (skipProvidersFolder && entity is Directory) {
-        if (basename(entity.path) == 'providers') {
-          continue;
-        }
-      }
+// The ID lists can be stale by the time the worker runs. Source files and
+// their staging materials belong only to source commits and recovery.
+List<String> profileCacheCleanupTargets({
+  required String home,
+  required Iterable<int> profileIds,
+  required Iterable<int> scriptIds,
+}) {
+  final targets = <String>[];
+  bool isDirectory(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) ==
+      FileSystemEntityType.directory;
+
+  void scan(String path, Iterable<int> ids) {
+    if (!isDirectory(path)) return;
+    for (final entity in Directory(path).listSync(followLinks: false)) {
+      if (entity is! File) continue;
+      final id = int.tryParse(basenameWithoutExtension(entity.path));
+      if (!ids.contains(id)) targets.add(entity.path);
     }
   }
 
-  scanDirectory(profilesDir, profileIds, skipProvidersFolder: true);
-  scanDirectory(providersDir, profileIds);
-  scanDirectory(scriptsDir, scriptIds);
+  if (!isDirectory(home)) return targets;
+  final profiles = join(home, profilesDirectoryName);
+  if (isDirectory(profiles)) {
+    scan(join(profiles, 'providers'), profileIds);
+  }
+  scan(join(home, 'scripts'), scriptIds);
   return targets;
 }
 

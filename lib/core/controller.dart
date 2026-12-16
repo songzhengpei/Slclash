@@ -218,9 +218,12 @@ class CoreController {
     await _interface.resetConnections();
   }
 
-  Future<List<ExternalProvider>> getExternalProviders() async {
+  Future<List<ExternalProvider>> getExternalProviders({
+    bool requireResponse = false,
+  }) async {
     final externalProvidersRawString = await _interface.getExternalProviders();
     if (externalProvidersRawString.isEmpty) {
+      if (requireResponse) throw StateError('Provider list unavailable');
       return [];
     }
     final externalProviders =
@@ -246,18 +249,27 @@ class CoreController {
     return _interface.updateGeoData(params);
   }
 
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  ) {
+    return _interface.updateGeoDataIfCurrent(params, isCurrent);
+  }
+
+  static const staleProviderMessage = CoreHandlerInterface.staleProviderMessage;
+
   Future<String> sideLoadExternalProvider({
-    required String providerName,
+    required ExternalProvider provider,
     required String data,
   }) {
     return _interface.sideLoadExternalProvider(
-      providerName: providerName,
+      provider: provider,
       data: data,
     );
   }
 
-  Future<String> updateExternalProvider({required String providerName}) async {
-    return _interface.updateExternalProvider(providerName);
+  Future<String> updateExternalProvider(ExternalProvider provider) {
+    return _interface.updateExternalProvider(provider);
   }
 
   Future<bool> startListener() async {
@@ -282,13 +294,23 @@ class CoreController {
     int? profileId,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   }) async {
     final profilePath = profileId == null
         ? null
         : await appPath.getProfilePath(profileId.toString());
+    // A background task may lose its runtime identity while awaiting the path.
+    if (isCurrent != null && !isCurrent()) return '';
     return _interface.mediaCheck(
       proxyName,
       profilePath: profilePath,
+      batchOp: batchOp,
+      isCurrent: isCurrent,
+      batchId: batchId,
+      digest: digest,
       healthOnly: healthOnly,
       mode: mode,
     );

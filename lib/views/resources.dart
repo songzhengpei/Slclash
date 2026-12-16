@@ -1,10 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
@@ -17,23 +18,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' hide context;
 
-const _resourceAutoUpdateModeKey = 'resource_auto_update_mode';
-const _resourceAutoUpdateLastRunKey = 'resource_auto_update_last_run';
-
 enum ResourceAutoUpdateMode {
   off,
   daily,
   everyThreeDays,
   everySevenDays;
-
-  int get intervalDays {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => 0,
-      ResourceAutoUpdateMode.daily => 1,
-      ResourceAutoUpdateMode.everyThreeDays => 3,
-      ResourceAutoUpdateMode.everySevenDays => 7,
-    };
-  }
 
   String title(BuildContext context) {
     return switch (this) {
@@ -141,40 +130,34 @@ class ResourcesView extends ConsumerStatefulWidget {
 }
 
 class _ResourcesViewState extends ConsumerState<ResourcesView> {
-  final _updatingItems = ValueNotifier<Set<String>>({});
-  var _autoUpdateMode = ResourceAutoUpdateMode.everySevenDays;
-  var _autoChecked = false;
+  final _updatingItems = resourceUpdates.updating;
+  ResourceAutoUpdateMode get _autoUpdateMode =>
+      ResourceAutoUpdateMode.fromName(resourceUpdates.mode.value);
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _migrateGeoXUrls());
-    _loadAutoUpdateMode();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _runAutoUpdateIfNeeded(),
-    );
+    resourceUpdates.mode.addListener(_modeChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _migrateGeoXUrls();
+      resourceUpdates.checkOnOpen(() => mounted);
+    });
   }
 
   @override
   void dispose() {
-    _updatingItems.dispose();
+    resourceUpdates.mode.removeListener(_modeChanged);
     super.dispose();
   }
 
-  Future<void> _loadAutoUpdateMode() async {
-    final modeName = await preferences.getString(_resourceAutoUpdateModeKey);
-    if (!mounted) return;
-    setState(() {
-      _autoUpdateMode = ResourceAutoUpdateMode.fromName(modeName);
-    });
-  }
+  void _modeChanged() => setState(() {});
 
   Future<void> _setAutoUpdateMode(ResourceAutoUpdateMode mode) async {
-    await preferences.setString(_resourceAutoUpdateModeKey, mode.name);
-    if (!mounted) return;
-    setState(() {
-      _autoUpdateMode = mode;
-    });
+    await globalState.safeRun<void>(
+      () => resourceUpdates.setMode(mode.name),
+      silence: false,
+    );
   }
 
   void _migrateGeoXUrls() {
@@ -194,62 +177,15 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
     });
   }
 
-  bool _shouldRunAutoUpdate(int? lastRun) {
-    if (_autoUpdateMode == ResourceAutoUpdateMode.off) return false;
-    if (lastRun == null || lastRun <= 0) return true;
-    final last = DateTime.fromMillisecondsSinceEpoch(lastRun);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final lastDay = DateTime(last.year, last.month, last.day);
-    return today.difference(lastDay).inDays >= _autoUpdateMode.intervalDays;
-  }
+  Future<void> _handleUpdateItem(GeoItem item) => _manualUpdate(item.key);
 
-  Future<void> _runAutoUpdateIfNeeded() async {
-    if (_autoChecked) return;
-    _autoChecked = true;
-    final modeName = await preferences.getString(_resourceAutoUpdateModeKey);
-    final mode = ResourceAutoUpdateMode.fromName(modeName);
-    final lastRun = await preferences.getInt(_resourceAutoUpdateLastRunKey);
-    if (!mounted || mode == ResourceAutoUpdateMode.off) return;
-    setState(() {
-      _autoUpdateMode = mode;
-    });
-    if (!_shouldRunAutoUpdate(lastRun)) return;
-    await _handleUpdateAll(silence: true);
-    await preferences.setInt(
-      _resourceAutoUpdateLastRunKey,
-      DateTime.now().millisecondsSinceEpoch,
+  Future<void> _handleUpdateAll() => _manualUpdate();
+
+  Future<void> _manualUpdate([String? key]) async {
+    await globalState.safeRun<void>(
+      () => resourceUpdates.manual(() => mounted, key: key),
+      silence: false,
     );
-  }
-
-  Future<void> _updateItem(GeoItem item) async {
-    _updatingItems.value = {..._updatingItems.value, item.key};
-    try {
-      final message = await coreController.updateGeoData(
-        UpdateGeoDataParams(geoName: item.fileName, geoType: item.label),
-      );
-      if (message.isNotEmpty) throw message;
-    } finally {
-      final next = Set<String>.from(_updatingItems.value)..remove(item.key);
-      _updatingItems.value = next;
-    }
-  }
-
-  Future<void> _handleUpdateItem(GeoItem item) async {
-    await globalState.safeRun<void>(() async {
-      await _updateItem(item);
-    }, silence: false);
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _handleUpdateAll({bool silence = false}) async {
-    if (_updatingItems.value.isNotEmpty) return;
-    await globalState.safeRun<void>(() async {
-      for (final item in _geoItems) {
-        await _updateItem(item);
-      }
-    }, silence: silence);
-    if (mounted) setState(() {});
   }
 
   void _showAutoUpdateSheet() {
@@ -268,12 +204,11 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
               ? ResourceSchedulePicker(
                   value: _autoUpdateMode,
                   onChanged: _setAutoUpdateMode,
+                  readMode: () => _autoUpdateMode,
                 )
               : _ResourceAutoUpdateSheet(
                   value: _autoUpdateMode,
-                  onChanged: (mode) async {
-                    await _setAutoUpdateMode(mode);
-                  },
+                  onChanged: _setAutoUpdateMode,
                 ),
         );
       },
@@ -652,7 +587,7 @@ class _ResourceAutoUpdateSheet extends StatefulWidget {
   });
 
   final ResourceAutoUpdateMode value;
-  final ValueChanged<ResourceAutoUpdateMode> onChanged;
+  final Future<void> Function(ResourceAutoUpdateMode) onChanged;
 
   @override
   State<_ResourceAutoUpdateSheet> createState() =>
@@ -661,6 +596,16 @@ class _ResourceAutoUpdateSheet extends StatefulWidget {
 
 class _ResourceAutoUpdateSheetState extends State<_ResourceAutoUpdateSheet> {
   late var _value = widget.value;
+  var _selection = 0;
+
+  Future<void> _select(ResourceAutoUpdateMode mode) async {
+    final selection = ++_selection;
+    setState(() => _value = mode);
+    await widget.onChanged(mode);
+    if (!mounted || selection != _selection) return;
+    final saved = ResourceAutoUpdateMode.fromName(resourceUpdates.mode.value);
+    if (_value != saved) setState(() => _value = saved);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -705,12 +650,7 @@ class _ResourceAutoUpdateSheetState extends State<_ResourceAutoUpdateSheet> {
                     title: mode.title(context),
                     subtitle: mode.subtitle(context),
                     selected: mode == _value,
-                    onTap: () {
-                      setState(() {
-                        _value = mode;
-                      });
-                      widget.onChanged(mode);
-                    },
+                    onTap: () => _select(mode),
                   ),
               ],
             ),
@@ -1051,15 +991,27 @@ class ResourceSchedulePicker extends StatefulWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.readMode,
   });
   final ResourceAutoUpdateMode value;
-  final ValueChanged<ResourceAutoUpdateMode> onChanged;
+  final FutureOr<void> Function(ResourceAutoUpdateMode) onChanged;
+  final ResourceAutoUpdateMode Function()? readMode;
   @override
   State<ResourceSchedulePicker> createState() => _ResourceSchedulePickerState();
 }
 
 class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
   late var _value = widget.value;
+  var _selection = 0;
+
+  Future<void> _select(ResourceAutoUpdateMode mode) async {
+    final selection = ++_selection;
+    setState(() => _value = mode);
+    await widget.onChanged(mode);
+    if (!mounted || selection != _selection) return;
+    final saved = widget.readMode?.call() ?? mode;
+    if (_value != saved) setState(() => _value = saved);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1089,10 +1041,7 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
         child: SurgePressable(
           scaleFeedback: false,
           borderRadius: radius,
-          onTap: () {
-            setState(() => _value = mode);
-            widget.onChanged(mode);
-          },
+          onTap: () => _select(mode),
           child: Container(
             alignment: Alignment.center,
             constraints: const BoxConstraints(minHeight: 44),

@@ -26,12 +26,57 @@ final class _ProfileSourceMutationState {
 final class ProfileSourceMutationOwner {
   final Map<int, _ProfileSourceMutationState> _states = {};
 
-  _ProfileSourceMutationState _stateFor(int profileId) =>
-      _states.putIfAbsent(profileId, _ProfileSourceMutationState.new);
+  // Restores share the archive and preferences even for disjoint source ids.
+  Future<void> _restoreTail = Future<void>.value();
+  Future<void> _newProfileTail = Future<void>.value();
+
+  // Advance even on a failed transaction. A materializer outside the gate
+  // might have observed a temporary file that was subsequently rolled back.
+  int _sourceRevision = 0;
+
+  /// Reserve all source gates at once, including IDs not yet discovered by
+  /// the DB query. Never acquire a nested gate or call the core from [read].
+  /// Unlike a restore, a snapshot does not supersede queued source updates.
+  Future<T> readAllCommitted<T>(Future<T> Function(int revision) read) async {
+    final release = Completer<void>();
+    final predecessors = {
+      _restoreTail,
+      _newProfileTail,
+      for (final state in _states.values) state.tail,
+    };
+    _restoreTail = _newProfileTail = release.future;
+    for (final state in _states.values) {
+      state.tail = release.future;
+    }
+    try {
+      await Future.wait(predecessors);
+      return await read(_sourceRevision);
+    } finally {
+      release.complete();
+    }
+  }
+
+  _ProfileSourceMutationState _stateFor(int profileId) => _states.putIfAbsent(
+    profileId,
+    () => _ProfileSourceMutationState()..tail = _newProfileTail,
+  );
 
   ProfileSourceMutationToken begin(int profileId) {
     final state = _stateFor(profileId);
     return ProfileSourceMutationToken._(profileId, ++state.generation, state);
+  }
+
+  Future<T> readCommitted<T>(int id, Future<T> Function() read) async {
+    final state = _stateFor(id);
+    final predecessor = state.tail;
+    final release = Completer<void>();
+    state.tail = release.future;
+    await predecessor;
+    try {
+      return await read();
+    } finally {
+      release.complete();
+    }
   }
 
   bool isCurrent(ProfileSourceMutationToken token) =>
@@ -51,6 +96,7 @@ final class ProfileSourceMutationOwner {
       if (!isCurrent(token)) {
         return ProfileSourceMutationOutcome.superseded;
       }
+      ++_sourceRevision;
       await transaction();
       return ProfileSourceMutationOutcome.committed;
     } finally {
@@ -71,6 +117,7 @@ final class ProfileSourceMutationOwner {
     state.tail = release.future;
     await predecessor;
     try {
+      ++_sourceRevision;
       await transaction();
     } finally {
       release.complete();
@@ -81,27 +128,32 @@ final class ProfileSourceMutationOwner {
   /// transaction. Generations are invalidated before waiting on active commits.
   Future<void> invalidateAndCommitAll(
     Iterable<int> profileIds,
-    Future<void> Function() transaction,
-  ) async {
-    final states = profileIds.toSet().map(_stateFor).toList();
+    Future<void> Function() transaction, {
+    bool replaceAll = false,
+  }) async {
+    // Install one fence synchronously, including ids first seen while waiting.
+    // Never acquire another profile gate from inside the transaction.
+    final ids = {...profileIds, if (replaceAll) ..._states.keys};
+    final states = ids.map(_stateFor).toList();
+    final release = Completer<void>();
+    final predecessors = {_restoreTail, for (final state in states) state.tail};
+    _restoreTail = release.future;
+    if (replaceAll) _newProfileTail = release.future;
     for (final state in states) {
       ++state.generation;
-    }
-    final predecessors = <Future<void>>[];
-    final releases = <Completer<void>>[];
-    for (final state in states) {
-      predecessors.add(state.tail);
-      final release = Completer<void>();
-      releases.add(release);
       state.tail = release.future;
     }
-    await Future.wait(predecessors);
     try {
+      await Future.wait(predecessors);
+      ++_sourceRevision;
       await transaction();
-    } finally {
-      for (final release in releases) {
-        release.complete();
+      // In-flight requests issued against the old rows must not replace the
+      // newly restored sources. A failed restore leaves queued requests valid.
+      for (final state in states) {
+        ++state.generation;
       }
+    } finally {
+      release.complete();
     }
   }
 }

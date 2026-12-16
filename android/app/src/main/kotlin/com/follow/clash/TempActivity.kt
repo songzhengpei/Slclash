@@ -6,6 +6,7 @@ import com.follow.clash.common.QuickAction
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.common.action
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -24,14 +25,19 @@ class TempActivity : Activity(),
         )
         when (intent.action) {
             QuickAction.START.action -> {
+                val epoch = State.currentStopEpoch
                 launch {
-                    State.handleStartServiceAction()
+                    State.handleStartServiceAction(epoch)
                 }
             }
 
             QuickAction.STOP.action -> {
-                launch {
-                    State.handleStopServiceAction()
+                // Only notification Stop uses this action. Never reinterpret
+                // a legacy or malformed notification as a global Stop.
+                intent.dataString?.let { target ->
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        State.handleStopServiceAction(notificationTarget = target)
+                    }
                 }
             }
 

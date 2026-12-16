@@ -77,13 +77,22 @@ internal class NetworkValidationTracker {
 /** Consumes path changes once; repeated capabilities/foreground notifications are harmless. */
 internal class NetworkConnectionRecoveryPolicy {
     private data class Path(
-        val networkId: Long?,
+        val networkId: Long,
         val addresses: Set<String>,
-        val validationRevision: Long,
-        val outboundNetworkId: Long?,
-    )
+        val validation: NetworkValidationState,
+    ) {
+        fun changeFrom(old: Path?): NetworkConnectionRecoveryReason? = when {
+            old == null -> null
+            networkId != old.networkId -> NetworkConnectionRecoveryReason.NETWORK_CHANGED
+            addresses != old.addresses -> NetworkConnectionRecoveryReason.ADDRESS_CHANGED
+            validation.recoveryRevision > old.validation.recoveryRevision &&
+                validation.validated && !validation.captivePortal -> validation.recoveryReason
+            else -> null
+        }
+    }
 
-    private var previous: Path? = null
+    private var local: Path? = null
+    private var outbound: Path? = null
     private var connectivityGap = false
 
     fun observe(
@@ -91,38 +100,42 @@ internal class NetworkConnectionRecoveryPolicy {
         closeConnections: Boolean,
         sessionActive: Boolean,
     ): NetworkConnectionRecoveryReason? {
-        if (network?.isKnown != true) {
-            if (previous != null) connectivityGap = true
+        // The physical LAN can differ from the selected Internet network.
+        // Only the latter has a confirmed non-link-local route on IPv6-only
+        // links. An Android handle without either kind of evidence is unknown.
+        val nextLocal = network?.networkId?.takeIf { network.isKnown }?.let {
+            Path(it, network.ipv4Addresses.toSet(), network.validation)
+        }
+        val nextOutbound = network?.outboundNetworkId?.let {
+            Path(it, network.outboundAddresses, network.outboundValidation ?: NetworkValidationState())
+        }
+        if (nextLocal == null && nextOutbound == null) {
+            if (local != null || outbound != null) connectivityGap = true
             return null
         }
-        val current = Path(
-            network.networkId,
-            network.ipv4Addresses.toSet(),
-            network.validation.recoveryRevision,
-            network.outboundNetworkId,
-        )
-        val old = previous
-        val reason = when {
-            old == null -> null
-            old.networkId != current.networkId -> NetworkConnectionRecoveryReason.NETWORK_CHANGED
-            old.outboundNetworkId != null && current.outboundNetworkId != null &&
-                old.outboundNetworkId != current.outboundNetworkId ->
-                NetworkConnectionRecoveryReason.NETWORK_CHANGED
-            old.addresses != current.addresses -> NetworkConnectionRecoveryReason.ADDRESS_CHANGED
-            current.validationRevision > old.validationRevision &&
-                network.validation.validated && !network.validation.captivePortal ->
-                network.validation.recoveryReason
-            connectivityGap -> NetworkConnectionRecoveryReason.NETWORK_RESTORED
-            else -> null
+        // Compare like evidence whenever possible. Also catch a handover
+        // directly between a local-only LAN and an IPv6-only outbound path.
+        val localChange = nextLocal?.changeFrom(local ?: outbound.takeIf { nextOutbound == null })
+        if (nextOutbound == null && outbound != null && local != null && localChange == null) {
+            // A local-only Wi-Fi may outlive both cellular paths. Keep the
+            // previous outbound identity until a replacement is confirmed.
+            local = nextLocal
+            connectivityGap = true
+            return null
         }
-        previous = current
+        val reason = nextOutbound?.changeFrom(outbound ?: local.takeIf { nextLocal == null })
+            ?: localChange
+            ?: NetworkConnectionRecoveryReason.NETWORK_RESTORED.takeIf { connectivityGap }
+        local = nextLocal
+        outbound = nextOutbound
         connectivityGap = false
         // Consume changes while disabled/inactive too, so enabling does not disconnect healthy traffic.
         return reason.takeIf { closeConnections && sessionActive }
     }
 
     fun reset() {
-        previous = null
+        local = null
+        outbound = null
         connectivityGap = false
     }
 }

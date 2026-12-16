@@ -30,7 +30,7 @@ flutter build apk --debug --target-platform android-arm64
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
-Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 流量统计补丁](../core/patches/mihomo/README.md)。
+Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 补丁](../core/patches/mihomo/README.md)。
 
 默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
 
@@ -53,6 +53,8 @@ go -C core/Clash.Meta test ./tunnel/statistic
 
 内核升级 CI 的完整检查顺序见 [validate_mihomo_core.sh](../scripts/validate_mihomo_core.sh)。
 
+升级 Mihomo 时，用[补丁行为测试](../scripts/check_mihomo_patch_contracts.py)复核下载跳转。移除 `https-redirect-guard.patch` 前，先在未应用该补丁的上游版本验证合法 HTTPS 跳转、拒绝降级和跨源凭据隔离，再同步调整补丁清单与测试登记。
+
 ## 发布
 
 - Beta 从 `beta` 手动触发，标签为 `YYYY.MM.DD-beta`，产出 GitHub prerelease。工作流按 Go 源码、子模块提交和工具链缓存原生构建产物。
@@ -63,5 +65,14 @@ go -C core/Clash.Meta test ./tunnel/statistic
 gh workflow run slclash-android-beta.yml --ref beta -f tag="YYYY.MM.DD-beta"
 gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
 ```
+
+### 正式版核验与重试
+
+正式版只接受当前 `main` 的提交。手动触发时可通过 `changelog` 提供更新日志，条目用换行或 `|` 分隔。工作流会先将日志变更提交到 `main`，再锁定最终提交做回归、构建和成品核验，全部通过才创建缺失的标签。
+
+- 已提交日志后构建失败，从当前 `main` 重新发起一次手动运行，保留原版本号，不必重复填写已提交的日志。旧运行绑定的是写入日志前的提交。
+- 仅当原标签仍指向当前 `main` 的同一提交且没有对应 Release 时，才允许用原标签重试。工作流不移动已有标签，也不覆盖已发布版本。若旧标签与当前 `main` 不同，旧运行会被拦截，请核对变更后使用新版本号。
+- 打标签和发布前都要成功查询 Release 列表。查询失败先恢复网络或仓库权限，再按上述条件重试。
+- 成品签名默认与本次签名密钥库中指定别名的证书核对。要独立固定发布身份，可将已知可信的发布证书 SHA-256 指纹填入仓库 Actions 变量 `RELEASE_CERT_SHA256`，接受有无冒号的十六进制值。未配置时仅验证与本次签名材料一致。工作流摘要同时记录提交、证书、APK、打包前与包内内核摘要，以及是否匹配 NDK 去符号结果。
 
 来源：[Beta 工作流](../.github/workflows/slclash-android-beta.yml) · [正式版工作流](../.github/workflows/slclash-android-release.yml)

@@ -1,10 +1,29 @@
 package com.follow.clash
 
 import com.follow.clash.service.models.SessionState
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.notificationStopData
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RunStateMappingTest {
+    @Test
+    fun delayedNotificationDoesNotTargetReplacementWithColdOrStaleAppCache() {
+        val a = SessionSnapshot(7L, SessionState.RUNNING, 420L)
+        val target = requireNotNull(a.notificationStopData())
+        val cold = SessionSnapshot.stopped()
+        for (b in listOf(a.copy(sessionId = 8L), a.copy(startedAt = 421L), cold)) {
+            assertEquals(false, target == b.notificationStopData())
+            for (cached in listOf(cold, a, b)) {
+                assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(cached, b, target))
+            }
+        }
+        val paused = a.copy(state = SessionState.PAUSED)
+        assertEquals(target, paused.notificationStopData())
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(cold, paused, target))
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(cold, a, target))
+    }
+
     @Test
     fun immediateSmartPauseStillAcknowledgesStart() {
         assertEquals(true, startAcknowledged(SessionState.RUNNING))
@@ -43,22 +62,24 @@ class RunStateMappingTest {
     }
 
     @Test
-    fun fullStopAllowsRunningAndPausedOnly() {
-        assertEquals(true, canFullStopSession(SessionState.RUNNING))
-        assertEquals(true, canFullStopSession(SessionState.PAUSED))
-        assertEquals(false, canFullStopSession(SessionState.STARTING))
-        assertEquals(false, canFullStopSession(SessionState.STOPPING))
-        assertEquals(false, canFullStopSession(SessionState.STOPPED))
+    fun explicitStopCanCancelRecoveryAndRetryOnlyFailedCleanupForCurrentSession() {
+        val starting = SessionSnapshot(7, SessionState.STARTING)
+        val stopping = starting.copy(state = SessionState.STOPPING)
+        val failed = stopping.copy(lastErrorCode = "timeout")
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(SessionSnapshot.stopped(), starting))
+        assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(starting, stopping))
+        assertEquals(StopRequestAction.FULL_STOP, stopRequestAction(starting, failed))
+        assertEquals(StopRequestAction.WAIT_FOR_TRANSITION, stopRequestAction(failed, starting.copy(sessionId = 8)))
     }
 
     @Test
-    fun stopRequestCancelsPreparationWithoutDestroyingActiveTransitions() {
+    fun stopRequestCancelsPreparationAndWaitingRecoveryButDoesNotDuplicateStop() {
         assertEquals(
-            StopRequestAction.CANCEL_PENDING_START,
+            StopRequestAction.CANCEL_AND_CHECK_RECOVERY,
             stopRequestActionForSessionState(SessionState.STOPPED),
         )
         assertEquals(
-            StopRequestAction.WAIT_FOR_TRANSITION,
+            StopRequestAction.FULL_STOP,
             stopRequestActionForSessionState(SessionState.STARTING),
         )
         assertEquals(

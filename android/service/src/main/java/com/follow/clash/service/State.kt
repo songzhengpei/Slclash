@@ -9,6 +9,8 @@ import com.follow.clash.common.SessionPresence
 import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.VpnOptions
 import com.follow.clash.service.models.SessionSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 
@@ -19,12 +21,26 @@ object State {
     )
 
     val runLock = Mutex()
+    @Volatile internal var recoveryClaim: RecoveryClaim? = null
+    internal val cleanup = PhysicalCleanup(runLock)
+    internal var delegateGeneration = 0L
+    internal val settingsGate = SettingsGate()
+    @Volatile internal var settingsInstance: String? = null
+    internal val lifecycle = ServiceLifecycle(VpnRecoveryStore.access)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val presenceDispatcher = Dispatchers.IO.limitedParallelism(1)
     @Volatile
     var onVpnRevoked: ((SessionSnapshot) -> Unit)? = null
+    @Volatile
+    internal var onDelegateDisconnected: ((Long, String) -> Unit)? = null
     @Volatile
     var snapshot: SessionSnapshot = SessionSnapshot.stopped()
         set(value) {
             val previous = field
+            if (recoveryClaim?.starting !== value) recoveryClaim = null
+            if (previous.state != value.state || previous.sessionId != value.sessionId) {
+                settingsGate.sessionChanged()
+            }
             field = value
             Phase4Mark.emit(
                 "vpn_state_transition",
@@ -39,19 +55,24 @@ object State {
                 ),
             )
             val app = runCatching { GlobalState.application }.getOrNull() ?: return
-            runCatching {
-                SessionPresence.sync(
-                    context = app,
-                    pid = Process.myPid(),
-                    state = value.state,
-                    sessionId = value.sessionId,
-                    startedAt = value.startedAt,
-                    smartPaused = value.smartPaused,
-                )
+            // The same-UID presence file is advisory. Keep the Binder snapshot
+            // synchronous, but never put disk I/O ahead of physical shutdown.
+            GlobalState.launch(presenceDispatcher) {
+                if (snapshot !== value) return@launch
+                runCatching {
+                    SessionPresence.sync(
+                        context = app,
+                        pid = Process.myPid(),
+                        state = value.state,
+                        sessionId = value.sessionId,
+                        startedAt = value.startedAt,
+                        smartPaused = value.smartPaused,
+                    )
+                }
             }
         }
 
-    var delegate: ServiceDelegate<IBaseService>? = null
+    @Volatile var delegate: ServiceDelegate<IBaseService>? = null
 
     var intent: Intent? = null
 }

@@ -35,6 +35,13 @@ data class SessionSnapshot(
     }
 }
 
+// PendingIntent identity includes Intent.data, but ignores extras. Keep both
+// values stable across pause/resume and sticky recovery of the same session.
+fun SessionSnapshot.notificationStopData(): String? =
+    if (sessionId > 0L && state != SessionState.STOPPED) {
+        "slclash-stop://session/$sessionId/$startedAt"
+    } else null
+
 object SessionTransitions {
     fun starting(sessionId: Long, startedAt: Long) = SessionSnapshot(
         sessionId = sessionId,

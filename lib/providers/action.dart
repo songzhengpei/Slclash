@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:crypto/crypto.dart';
-import 'package:path/path.dart';
+import 'package:dio/dio.dart' show CancelToken;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -17,20 +17,22 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
+import 'package:fl_clash/services/selection_commit.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/services/overview_traffic_timing.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/services/settings/settings_commit.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
 import 'package:fl_clash/services/backup/backup_file_guard.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
-import 'package:fl_clash/services/unified_backup_export/exporter.dart';
-import 'package:fl_clash/services/unified_backup_export/models.dart';
-import 'package:fl_clash/services/unified_backup_export/profile_materializer.dart';
+import 'package:fl_clash/services/providers/provider_side_load.dart';
+import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
@@ -120,6 +122,20 @@ final class RuntimeConfigPostUpdateContext {
   final Profile? targetProfile;
 
   int? get targetProfileId => targetProfile?.id;
+}
+
+// Settings can replace providers without changing the active profile. Check
+// the same read again after loading groups, before publishing either result.
+@visibleForTesting
+final class ProviderCardReads {
+  int _latest = 0;
+
+  int get latest => _latest;
+  int begin() => ++_latest;
+
+  void requireLatest(int request) {
+    if (request != _latest) throw StateError('Provider read superseded');
+  }
 }
 
 @visibleForTesting
@@ -465,132 +481,132 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> autoCheckUpdate() async {
-    if (!ref.read(appSettingProvider).autoCheckUpdate) return;
+    if (globalState.isPre || !ref.read(appSettingProvider).autoCheckUpdate) return;
     final res = await request.checkForUpdate();
-    checkUpdateResultHandle(data: res);
+    await checkUpdateResultHandle(data: res);
   }
 
+  bool _showingUpdate = false;
+
   Future<void> checkUpdateResultHandle({
-    Map<String, dynamic>? data,
+    UpdateCheck? data,
     bool isUser = false,
   }) async {
-    if (data != null) {
-      final tagName = data['tag_name'];
-      final body = data['body'];
-      final submits = utils.parseReleaseBody(body);
+    if (_showingUpdate) return;
+    _showingUpdate = true;
+    try {
+      final status = data?.status ?? UpdateStatus.failed;
+      if (status == UpdateStatus.manual && !isUser) return;
+      if (globalState.isPre || (status == UpdateStatus.manual && data!.tag.isEmpty)) {
+        if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
+        return;
+      }
+      if (data == null ||
+          status == UpdateStatus.current ||
+          status == UpdateStatus.failed) {
+        if (isUser) {
+          await globalState.showCommonDialog<void>(
+            child: _UpdateStatusDialog(
+              title: currentAppLocalizations.checkUpdate,
+              message: status == UpdateStatus.current
+                  ? currentAppLocalizations.checkUpdateError
+                  : currentAppLocalizations.networkException,
+              icon: SurgeIcons.verified,
+            ),
+          );
+        }
+        return;
+      }
       final res = await globalState.showCommonDialog<bool>(
         child: _UpdateAvailableDialog(
-          tagName: tagName?.toString() ?? '',
-          submits: submits,
+          tagName: data.tag,
+          submits: utils.parseReleaseBody(data.body),
           cancelText: isUser
               ? currentAppLocalizations.cancel
               : currentAppLocalizations.noLongerRemind,
         ),
       );
       if (res == true) {
-        await _downloadAndInstallUpdate(data);
+        final apk = data.apk;
+        if (apk == null) {
+          await launchUrl(Uri.parse(officialReleasesPage));
+          return;
+        }
+        await _downloadAndInstallUpdate(apk);
       } else if (!isUser && res == false) {
         ref
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(autoCheckUpdate: false));
       }
-    } else if (isUser) {
-      globalState.showCommonDialog<void>(
-        child: _UpdateStatusDialog(
-          title: currentAppLocalizations.checkUpdate,
-          message: currentAppLocalizations.checkUpdateError,
-          icon: SurgeIcons.verified,
-        ),
-      );
+    } finally {
+      _showingUpdate = false;
     }
   }
 
-  Map<String, dynamic>? _resolveAndroidApkAsset(Map<String, dynamic> data) {
-    final assets = data['assets'];
-    if (assets is! List) return null;
-    final apkAssets = assets.whereType<Map<String, dynamic>>().where((asset) {
-      final name = asset['name']?.toString().toLowerCase() ?? '';
-      final url = asset['browser_download_url']?.toString() ?? '';
-      return name.endsWith('.apk') && url.isNotEmpty;
-    }).toList();
-    if (apkAssets.isEmpty) return null;
-    return apkAssets.firstWhere(
-      (asset) =>
-          asset['name']?.toString().toLowerCase().contains('arm64-v8a') == true,
-      orElse: () => apkAssets.first,
-    );
-  }
-
-  Future<void> _downloadAndInstallUpdate(Map<String, dynamic> data) async {
-    final asset = _resolveAndroidApkAsset(data);
-    if (asset == null) {
-      launchUrl(Uri.parse('https://github.com/$repository/releases/latest'));
-      return;
-    }
-
-    final url = asset['browser_download_url']?.toString();
-    final name = asset['name']?.toString() ?? 'SlClash-update.apk';
-    final expectedSha256 = githubAssetSha256(asset['digest']);
-    if (url == null || url.isEmpty || expectedSha256 == null) {
-      launchUrl(Uri.parse('https://github.com/$repository/releases/latest'));
-      return;
-    }
-
+  Future<void> _downloadAndInstallUpdate(AndroidUpdateApk apk) async {
+    final context = globalState.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
     final progress = ValueNotifier<double?>(0);
-    final dialogContext = globalState.navigatorKey.currentContext!;
-    var dialogClosed = false;
-    void closeProgressDialog() {
-      if (dialogClosed || !dialogContext.mounted) return;
-      dialogClosed = true;
-      Navigator.of(dialogContext).pop();
-    }
-
-    unawaited(
-      globalState.showCommonDialog<void>(
-        context: dialogContext,
-        dismissible: false,
-        child: _UpdateDownloadProgressDialog(progress: progress),
+    final cancel = CancelToken();
+    ModalRoute<void>? progressRoute;
+    var finished = false;
+    final dialog = globalState.showCommonDialog<void>(
+      context: context,
+      dismissible: false,
+      child: Builder(
+        builder: (context) {
+          progressRoute = ModalRoute.of<void>(context);
+          return _UpdateDownloadProgressDialog(progress: progress);
+        },
       ),
-    );
-
-    await globalState.safeRun<void>(
-      () async {
-        final cacheDir = await appPath.cacheDir.future;
-        final updateDir = Directory(p.join(cacheDir.path, 'updates'));
-        if (!updateDir.existsSync()) {
-          updateDir.createSync(recursive: true);
-        }
-        for (final file in updateDir.listSync()) {
-          if (file is File && file.path.endsWith('.apk')) {
-            file.deleteSync();
+    ).whenComplete(() {
+      if (!finished) cancel.cancel();
+    });
+    UpdateInstallOutcome outcome;
+    try {
+      outcome = await request.updates.install(
+        apk: apk,
+        cache: await appPath.cacheDir.future.timeout(const Duration(seconds: 10)),
+        cancel: cancel,
+        onReceiveProgress: (received, total) {
+          if (cancel.isCancelled || finished) return;
+          progress.value = total > 0 ? (received / total).clamp(0, 1) : null;
+        },
+        launch: (path, candidate) async {
+          if (!context.mounted || cancel.isCancelled) {
+            return UpdateInstallOutcome.cancelled;
           }
-        }
-
-        final apkPath = p.join(updateDir.path, name);
-        await request.downloadUpdate(
-          officialUrl: url,
-          savePath: apkPath,
-          expectedSha256: expectedSha256,
-          onReceiveProgress: (received, total) {
-            if (total > 0) {
-              progress.value = (received / total).clamp(0, 1);
-            } else {
-              progress.value = null;
-            }
-          },
-        );
-        progress.value = 1;
-        closeProgressDialog();
-        final installed = await app?.installApk(apkPath) ?? false;
-        if (!installed) {
-          throw currentAppLocalizations.allowUnknownAppInstall;
-        }
-      },
-      title: currentAppLocalizations.download,
-      silence: false,
-    );
-    closeProgressDialog();
-    progress.dispose();
+          progress.value = 1;
+          return await app?.installApk(path, candidate) ??
+              UpdateInstallOutcome.unavailable;
+        },
+      );
+    } catch (_) {
+      outcome = UpdateInstallOutcome.unavailable;
+    } finally {
+      finished = true;
+      if (progressRoute == null) await WidgetsBinding.instance.endOfFrame;
+      final route = progressRoute;
+      if (route != null && route.isActive) {
+        route.navigator?.removeRoute(route);
+      }
+      await dialog;
+      progress.dispose();
+    }
+    commonPrint.log('update-install:${outcome.name}', logLevel: LogLevel.info);
+    switch (outcome) {
+      case UpdateInstallOutcome.launched:
+      case UpdateInstallOutcome.cancelled:
+      case UpdateInstallOutcome.busy:
+        return;
+      case UpdateInstallOutcome.permissionRequired:
+        globalState.showNotifier(currentAppLocalizations.allowUnknownAppInstall);
+      case UpdateInstallOutcome.unavailable:
+        return;
+      case UpdateInstallOutcome.rejected:
+      case UpdateInstallOutcome.failed:
+        await launchUrl(Uri.parse(officialReleasesPage));
+    }
   }
 }
 
@@ -933,7 +949,7 @@ class SetupAction extends _$SetupAction {
   }
 
   SetupParams get _setupParams {
-    final selectedMap = ref.read(selectedMapProvider);
+    final selectedMap = ref.read(currentProfileProvider)?.selectedMap ?? const <String, String>{};
     final testUrl = ref.read(
       appSettingProvider.select((state) => state.testUrl),
     );
@@ -949,9 +965,11 @@ class SetupAction extends _$SetupAction {
     return applied;
   }
 
-  Future<bool> _handleStart() async {
+  Future<bool> _handleStart(int? stopEpoch) async {
     if (!ref.read(suspendProvider)) {
-      final started = await coreController.startListener();
+      final started = system.isAndroid
+          ? await service?.start(expectedStopEpoch: stopEpoch) ?? false
+          : await coreController.startListener();
       StartupTrace.mark(
         'vpn_listener_start',
         extras: {'success': started, 'source': 'setup_action'},
@@ -1333,7 +1351,9 @@ class SetupAction extends _$SetupAction {
     }
     commonPrint.log('init status');
     StartupTrace.mark('initStatus.begin');
+    final initStopEpoch = system.isAndroid ? await service?.stopEpoch() : null;
     if (system.isAndroid) {
+      if (initStopEpoch == null || !_lifecycle.isCurrent(initIntent)) return;
       if (!await _updateStartTime()) return;
       StartupTrace.mark('updateStartTime');
     }
@@ -1374,7 +1394,7 @@ class SetupAction extends _$SetupAction {
         StartupTrace.mark('core_init_failed');
       }
       if (!_lifecycle.isCurrent(initIntent)) return;
-      await updateStatus(true, isInit: true);
+      await updateStatus(true, isInit: true, expectedStopEpoch: initStopEpoch);
     } else {
       globalState.needInitStatus = false;
       ref.read(runTimeProvider.notifier).value = null;
@@ -1411,7 +1431,19 @@ class SetupAction extends _$SetupAction {
     }
   }
 
-  Future<void> updateStatus(bool isStart, {bool isInit = false}) async {
+  Future<void> updateStatus(
+    bool isStart, {
+    bool isInit = false,
+    int? expectedStopEpoch,
+  }) async {
+    // A delayed tile Start must not supersede a newer Dart intent.
+    if (expectedStopEpoch != null) {
+      final previous = _lifecycle.generation;
+      final current = await service?.stopEpoch();
+      if (current != expectedStopEpoch || !_lifecycle.isCurrent(previous)) {
+        return;
+      }
+    }
     final intent = isInit ? _lifecycle.generation : _lifecycle.begin();
     if (!isStart) {
       _runtimeConfigCommitOwner.beginRequest();
@@ -1419,16 +1451,29 @@ class SetupAction extends _$SetupAction {
       // permission request without waiting for that request to finish.
       await handleStop();
       return;
-    } else if (!isInit) {
-      await globalState.attach();
     }
+    // Fence preparation before attaching or joining the profile queue.
+    final stopEpoch = expectedStopEpoch ?? await service?.stopEpoch();
+    if ((system.isAndroid && stopEpoch == null) ||
+        !_lifecycle.isCurrent(intent)) {
+      return;
+    }
+    if (!isInit) await globalState.attach();
     if (!_lifecycle.isCurrent(intent)) return;
-    await _lifecycle.commit(intent, () =>
-        _updateStatusOwned(isStart, isInit: isInit, intent: intent));
+    await _lifecycle.commit(
+      intent,
+      () => _updateStatusOwned(
+        isStart,
+        isInit: isInit,
+        intent: intent,
+        stopEpoch: stopEpoch,
+      ),
+    );
   }
 
   Future<void> _updateStatusOwned(bool isStart, {
     required bool isInit, required int intent,
+    required int? stopEpoch,
   }) async {
     StartupTrace.mark(
       'vpn_action_requested',
@@ -1458,9 +1503,10 @@ class SetupAction extends _$SetupAction {
         final outcome = await _applyProfileOutcome(
           force: true,
           silence: policy.silence,
+          allowProfileFallback: !isInit,
           preloadInvoke: () async {
             if (!_lifecycle.isCurrent(intent)) return;
-            started = await _handleStart();
+            started = await _handleStart(stopEpoch);
           },
         );
 
@@ -1597,6 +1643,7 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<SetupConfigOutcome> _applyProfileOutcome({
+    bool allowProfileFallback = false,
     bool silence = false,
     bool force = false,
     FutureOr<void> Function()? preloadInvoke,
@@ -1606,6 +1653,7 @@ class SetupAction extends _$SetupAction {
     final outcome = await _setupConfig(
       force: force,
       silence: silence,
+      allowProfileFallback: allowProfileFallback,
       preloadInvoke: preloadInvoke,
       onUpdated: (context) async {
         final targetProfileId = context.targetProfileId;
@@ -1618,17 +1666,7 @@ class SetupAction extends _$SetupAction {
         await proxiesAction.updateGroups(commitContext: context);
         if (!proxiesAction.isRuntimeIdentityActive(runtimeIdentity)) return;
         StartupTrace.mark('applyProfile.groups');
-        final published = await fetchAndPublishRuntimeProjection(
-          targetProfileId: targetProfileId,
-          currentProfileId: () =>
-              proxiesAction.isRuntimeIdentityActive(runtimeIdentity)
-              ? runtimeIdentity.profileId
-              : null,
-          fetch: coreController.getExternalProviders,
-          publish: (providers) {
-            ref.read(providersProvider.notifier).value = providers;
-          },
-        );
+        final published = await proxiesAction._reloadProviderCards(runtimeIdentity);
         if (published) StartupTrace.mark('syncProviders');
       },
     );
@@ -1655,16 +1693,35 @@ class SetupAction extends _$SetupAction {
     required SettingsApplyKind kind,
     required bool Function() isLatest,
   }) async {
-    final generation = _runtimeConfigCommitOwner.beginRequest();
     final lifecycle = lifecycleGeneration;
     final profileId = candidate.currentProfileId;
-    bool active() => ref.read(currentProfileIdProvider) == profileId &&
+    final proxies = ref.read(proxiesActionProvider.notifier);
+    final identity = proxies.captureRuntimeProfileIdentity();
+    if (profileId == null || identity == null || identity.profileId != profileId) {
+      throw const SettingsApplyCancelled();
+    }
+    bool active() => proxies.isRuntimeIdentityCurrent(identity) &&
         isCurrentLifecycle(lifecycle) &&
         !ref.read(isSmartStoppedProvider);
-    if (profileId == null || !active() || !ref.read(isStartProvider)) {
+    if (!active() || !isLatest() || !ref.read(isStartProvider)) {
+      throw const SettingsApplyCancelled();
+    }
+    final generation = captureSettingsGeneration(
+      _runtimeConfigCommitOwner,
+      settingsRuntimeRecord.value,
+      profileId,
+      activated: proxies.isRuntimeIdentityActive(identity),
+    );
+    final channel = service;
+    final initial = await channel?.freshSettingsFence();
+    if (channel == null || initial == null || initial.state != 'RUNNING') {
       throw const SettingsApplyCancelled();
     }
     final savedRevision = settingsSavedEditRevision;
+    final profileOwner = await captureProfileOwner(
+      await appPath.homeDirPath,
+      profileId,
+    );
     final setupState = await ref.read(setupStateProvider(profileId).future);
     final routes = settingsRouteAddresses(candidate);
     for (final route in routes) {
@@ -1677,104 +1734,71 @@ class SetupAction extends _$SetupAction {
       settingsSnapshot: candidate,
     );
     final validation = await coreController.validateConfigWithData(materialized.a);
-    if (validation.isNotEmpty) throw SettingsApplyFailure(validation);
-    final snapshot = await service?.getSessionSnapshot();
-    if (!active() || !isLatest() || !ref.read(isStartProvider) ||
-        (system.isAndroid && snapshot?['state'] != 'RUNNING')) {
+    if (!active() || !isLatest() || !ref.read(isStartProvider)) {
       throw const SettingsApplyCancelled();
     }
-    final sessionId = snapshot?['sessionId'] as int? ?? 0;
+    if (validation.isNotEmpty) throw SettingsApplyFailure(validation);
     final result = await _runtimeConfigCommitOwner.commit(
       generation: generation,
       transaction: (_) async {
+        final previous = settingsRuntimeRecord.value;
+        if (previous != null && previous.config.currentProfileId != profileId) {
+          throw const SettingsApplyCancelled();
+        }
+        final configFile = File(await appPath.configFilePath);
         if (!active() || !isLatest() || !ref.read(isStartProvider)) {
           throw const SettingsApplyCancelled();
         }
-        final previous = settingsRuntimeRecord.value;
-        if (previous == null || previous.config.currentProfileId != profileId) {
-          throw const SettingsApplyFailure('No acknowledged runtime configuration');
-        }
-        final configFile = File(await appPath.configFilePath);
-        var touched = false;
-        var nativeApplied = false;
+        var providersReplaced = false;
         try {
-          if (!active()) throw const SettingsApplyCancelled();
-          touched = true;
-          await configFile.safeWriteAsString(materialized.a);
-          String message;
-          if (kind == SettingsApplyKind.hot) {
-            final patch = candidate.patchClashConfig;
-            message = await coreController.updateConfig(UpdateParams(
-              tun: patch.tun.getRealTun(candidate.networkProps.routeMode).copyWith(enable: false),
-              allowLan: patch.allowLan,
-              findProcessMode: patch.findProcessMode,
-              mode: patch.mode,
-              logLevel: patch.logLevel,
-              ipv6: patch.ipv6,
-              tcpConcurrent: patch.tcpConcurrent,
-              externalController: patch.externalController,
-              unifiedDelay: patch.unifiedDelay,
-              mixedPort: patch.mixedPort,
-            ));
-          } else {
-            message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
-          }
-          if (message.isNotEmpty) throw StateError(message);
-          if (!active()) throw const SettingsApplyCancelled();
-          if (system.isAndroid) {
-            final native = await service!.getSessionSnapshot();
-            if (native['state'] != 'RUNNING' || native['sessionId'] != sessionId) {
-              throw const SettingsApplyCancelled();
-            }
-            if (kind == SettingsApplyKind.vpn) {
-              final error = await service!.reconfigureSettings(settingsVpnOptions(candidate), sessionId);
-              if (error.isNotEmpty) throw StateError(error);
-              nativeApplied = true;
-            }
-            final confirmed = await service!.getSessionSnapshot();
-            if (!active() || confirmed['state'] != 'RUNNING' || confirmed['sessionId'] != sessionId) {
-              throw const SettingsApplyCancelled();
-            }
-            final sync = await service!.syncState(ref.read(sharedStateProvider).copyWith(
-              vpnOptions: settingsVpnOptions(candidate),
-            ));
-            if (sync != '') throw StateError(sync ?? 'Settings sync not acknowledged');
-          }
-          globalState.lastConfigMd5 = materialized.b;
-          settingsRuntimeRecord.value = SettingsRuntimeRecord(candidate, materialized.a, savedEditRevision: savedRevision);
+          await commitRunningSettings(
+            channel: channel,
+            initial: initial,
+            previous: previous,
+            profileOwner: profileOwner,
+            kind: kind,
+            candidate: candidate,
+            materialized: materialized.a,
+            configFile: configFile,
+            setupData: jsonEncode(_setupParams),
+            syncData: (config) => jsonEncode(
+              ref.read(sharedStateProvider).copyWith(
+                vpnOptions: settingsVpnOptions(config),
+              ),
+            ),
+            active: () => active() && ref.read(isStartProvider),
+            invalidateDigest: () => globalState.lastConfigMd5 = null,
+            invalidateBaseline: () => settingsRuntimeRecord.value = null,
+            replacedProviders: () => providersReplaced = true,
+            acknowledge: (config, yaml, revision) {
+              globalState.lastConfigMd5 = yaml.toMd5();
+              settingsRuntimeRecord.value = SettingsRuntimeRecord(
+                config,
+                yaml,
+                configRevision: revision,
+                profileOwner: profileOwner,
+                savedEditRevision: identical(config, candidate)
+                    ? savedRevision
+                    : previous?.savedEditRevision ?? 0,
+              );
+            },
+          );
           ref.read(checkIpNumProvider.notifier).add();
           NetworkDiagnosticsRevision.bump(reason: 'settings_applied');
-        } catch (error) {
-          Object? restoreError;
-          if (touched) {
-            try {
-              // Restoring the core does not start/resume the VPN. Even when a
-              // newer stop wins, avoid leaving a failed YAML on disk.
-              await configFile.safeWriteAsString(previous.yaml);
-              final message = await coreController.setupConfig(params: _setupParams, setupState: setupState);
-              if (message.isNotEmpty) throw StateError(message);
-              globalState.lastConfigMd5 = previous.yaml.toMd5();
-              if (system.isAndroid) {
-                final native = await service!.getSessionSnapshot();
-                if (active() && native['state'] == 'RUNNING' && native['sessionId'] == sessionId) {
-                  if (nativeApplied) {
-                    final error = await service!.reconfigureSettings(settingsVpnOptions(previous.config), sessionId);
-                    if (error.isNotEmpty) throw StateError(error);
-                  }
-                  await service!.syncState(ref.read(sharedStateProvider).copyWith(
-                    vpnOptions: settingsVpnOptions(previous.config),
-                  ));
-                } else if (error is! SettingsApplyCancelled) {
-                  throw StateError('VPN did not recover its running session');
-                }
-              }
-            } catch (failure) {
-              restoreError = failure;
+          if (previous == null && active()) {
+            await proxies.activateRuntimeIdentity(identity);
+          }
+        } catch (_) {
+          await reconcileNativeSession();
+          rethrow;
+        } finally {
+          if (providersReplaced && active()) {
+            final proxies = ref.read(proxiesActionProvider.notifier);
+            final identity = proxies.captureRuntimeProfileIdentity();
+            if (identity != null && identity.profileId == profileId) {
+              await proxies._reloadProviderCards(identity);
             }
           }
-          if (system.isAndroid) await reconcileNativeSession();
-          if (error is SettingsApplyCancelled && restoreError == null) rethrow;
-          throw SettingsApplyFailure(error, restoreError: restoreError);
         }
       },
     );
@@ -1894,17 +1918,28 @@ class SetupAction extends _$SetupAction {
       }
     }
 
-    if (usesScript) {
-      rawConfig = await resolveScriptSnapshotRuntimeBase(
-        loadSnapshot: () async {
+    // A staged rename is visible while SQLite COMMIT is still fallible.
+    // Read bytes only after that source transaction (or its undo) completes.
+    Future<Uint8List> loadCommittedSnapshot() =>
+        profileSourceMutationOwner.readCommitted(profileId, () async {
+          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
           final profilePath = await appPath.getProfilePath(
             profileId.toString(),
           );
           return File(profilePath).readAsBytes();
-        },
+        });
+    Future<MihomoConfigMap> loadCommittedNormalized() =>
+        profileSourceMutationOwner.readCommitted(profileId, () async {
+          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
+          return coreController.getConfig(profileId);
+        });
+
+    if (usesScript) {
+      rawConfig = await resolveScriptSnapshotRuntimeBase(
+        loadSnapshot: loadCommittedSnapshot,
         normalizeSnapshot: normalizeSnapshot,
         fallbackNormalized: () async {
-          final configMap = await coreController.getConfig(profileId);
+          final configMap = await loadCommittedNormalized();
           return scriptContent?.isNotEmpty == true
               ? await handleEvaluate(scriptContent!, configMap)
               : configMap;
@@ -1931,14 +1966,9 @@ class SetupAction extends _$SetupAction {
       // Any failure falls back to the normalized-only path without mixing
       // snapshots.
       rawConfig = await resolveSnapshotRuntimeBase(
-        loadSnapshot: () async {
-          final profilePath = await appPath.getProfilePath(
-            profileId.toString(),
-          );
-          return File(profilePath).readAsBytes();
-        },
+        loadSnapshot: loadCommittedSnapshot,
         normalizeSnapshot: normalizeSnapshot,
-        fallbackNormalized: () => coreController.getConfig(profileId),
+        fallbackNormalized: loadCommittedNormalized,
         onPreservationFailure: (error, _) {
           commonPrint.log(
             'source snapshot preservation failed for profileId=$profileId: '
@@ -2002,6 +2032,7 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<SetupConfigOutcome> _setupConfig({
+    bool allowProfileFallback = false,
     bool force = false,
     bool silence = false,
     FutureOr<void> Function()? preloadInvoke,
@@ -2010,6 +2041,7 @@ class SetupAction extends _$SetupAction {
     bool requestAdmin = true,
     RuntimeConfigPostUpdateContext? inheritedContext,
   }) async {
+    final lifecycle = lifecycleGeneration;
     final isExternalRequest = inheritedContext == null;
     final requestGeneration =
         inheritedContext?.lease.generation ??
@@ -2036,12 +2068,15 @@ class SetupAction extends _$SetupAction {
         profile = ref.read(profilesProvider).getProfile(profile.id);
       }
       commonPrint.log('setup ===> ${profile?.id}');
+      final profileOwner = profile == null
+          ? null
+          : await captureProfileOwner(await appPath.homeDirPath, profile.id);
       final desiredSettings = ref.read(configProvider);
       final acknowledgedSettings = settingsRuntimeRecord.value;
       // Background/profile refreshes use the last successful settings while
       // the settings queue owns an uncommitted edit. Explicit starts use the
       // saved preferences. This also preserves the one-second quiet period.
-      final settingsSnapshot = preloadInvoke == null &&
+      var settingsSnapshot = preloadInvoke == null &&
               ref.read(isStartProvider) && acknowledgedSettings != null
           ? acknowledgedSettings.config.copyWith(
               currentProfileId: desiredSettings.currentProfileId,
@@ -2078,8 +2113,8 @@ class SetupAction extends _$SetupAction {
         settingsSnapshot: settingsSnapshot,
       );
       StartupTrace.mark('getProfile');
-      final yamlString = vm2.a;
-      final yamlMd5 = vm2.b;
+      var yamlString = vm2.a;
+      var yamlMd5 = vm2.b;
       final configFilePath = await appPath.configFilePath;
       var outcome = SetupConfigOutcome.failed;
       await globalState.loadingRun(
@@ -2088,8 +2123,9 @@ class SetupAction extends _$SetupAction {
             RuntimeConfigCommitLease activeLease,
           ) async {
             Future<bool> acknowledgeRuntimeActivation(
-              SetupConfigOutcome confirmedOutcome,
-            ) {
+              SetupConfigOutcome confirmedOutcome, {
+              bool degraded = false,
+            }) {
               if (!setupOutcomeConfirmsRuntimeActivation(confirmedOutcome)) {
                 return Future.value(false);
               }
@@ -2101,26 +2137,170 @@ class SetupAction extends _$SetupAction {
               if (frozenRuntimeIdentity == null) return Future.value(false);
               return proxiesAction.activateRuntimeIdentity(
                 frozenRuntimeIdentity,
+                degraded: degraded,
               );
             }
 
-            if (yamlMd5 == globalState.lastConfigMd5 && force == false) {
+            // A settings write may have finished while a delayed profile
+            // reload was materializing outside the lease. Do not undo it.
+            final current = settingsRuntimeRecord.value;
+            if (preloadInvoke == null &&
+                ref.read(isStartProvider) &&
+                current != null &&
+                !identical(current, acknowledgedSettings)) {
+              settingsSnapshot = current.config.copyWith(
+                currentProfileId: desiredSettings.currentProfileId,
+              );
+              final updated = await getProfile(
+                setupState: setupState,
+                patchConfig: settingsSnapshot.patchClashConfig.copyWith.tun(
+                  enable: realTunEnable,
+                ),
+                settingsSnapshot: settingsSnapshot,
+              );
+              yamlString = updated.a;
+              yamlMd5 = updated.b;
+            }
+            final failure = profileSetupFailure(setupState.profileId, yamlString);
+            if (failure != null) {
+              outcome = failure;
+              return;
+            }
+            final channel = service;
+            final remote = await channel?.freshSettingsFence();
+            if (!force &&
+                preloadInvoke == null &&
+                canSkipProfileSetup(
+                  record: current,
+                  remote: remote,
+                  profileId: setupState.profileId,
+                  profileOwner: profileOwner,
+                  materialized: yamlString,
+                  acknowledgedDigest: globalState.lastConfigMd5,
+                  digest: yamlMd5,
+                )) {
               if (!await acknowledgeRuntimeActivation(
                 SetupConfigOutcome.unchanged,
               )) {
                 outcome = SetupConfigOutcome.superseded;
                 return;
               }
-              settingsRuntimeRecord.value = SettingsRuntimeRecord(settingsSnapshot, yamlString, savedEditRevision: savedRevision);
+              settingsRuntimeRecord.value = SettingsRuntimeRecord(
+                settingsSnapshot,
+                yamlString,
+                configRevision: remote?.configRevision,
+                profileOwner: profileOwner,
+                savedEditRevision: savedRevision,
+              );
               outcome = SetupConfigOutcome.unchanged;
               return;
             }
-            await File(configFilePath).safeWriteAsString(yamlString);
-            final message = await coreController.setupConfig(
-              setupState: setupState,
-              params: _setupParams,
-              preloadInvoke: preloadInvoke,
-            );
+            globalState.lastConfigMd5 = null;
+            final String message;
+            String? confirmedRevision;
+            var recovered = false;
+            var degraded = false;
+            if (system.isAndroid) {
+              final profileId = setupState.profileId;
+              if (remote == null ||
+                  channel == null ||
+                  profileId == null ||
+                  profileOwner == null ||
+                  profileId != profile?.id) {
+                throw StateError('Runtime configuration ownership unavailable');
+              }
+              final setupData = jsonEncode(_setupParams);
+              var result = await writeRuntimeYaml(
+                channel: channel,
+                profileId: profileId,
+                profileOwner: profileOwner,
+                setupData: setupData,
+                expected: remote,
+                operation: 'profileSetup',
+                data: setupData,
+                materialized: yamlString,
+                configFile: File(configFilePath),
+              );
+              bool mayStart() =>
+                  allowProfileFallback &&
+                  isCurrentLifecycle(lifecycle) &&
+                  _runtimeConfigCommitOwner.isLatest(requestGeneration) &&
+                  frozenRuntimeIdentity != null &&
+                  proxiesAction.isRuntimeIdentityCurrent(frozenRuntimeIdentity);
+              if (result.message.isNotEmpty && preloadInvoke != null) {
+                final fallback = await retryConfirmedProfile(
+                  channel: channel,
+                  rejected: result,
+                  initial: remote,
+                  profileId: profileId,
+                  profileOwner: profileOwner,
+                  mayStart: mayStart,
+                );
+                if (fallback != null) {
+                  StartupTrace.mark(
+                    'profile_fallback',
+                    extras: {'stage': result.stage},
+                  );
+                  recovered = true;
+                  result = fallback;
+                }
+              }
+              message = result.message;
+              degraded = result.degraded;
+              if (message.isEmpty) {
+                final applied = result.fence;
+                if (result.stage != 'applied' ||
+                    applied == null ||
+                    applied.configRevision.isEmpty ||
+                    applied.configRevision == remote.configRevision) {
+                  throw StateError('Profile application was not acknowledged');
+                }
+                await preloadInvoke?.call();
+                // Preloading may transition STOPPED to RUNNING. A revision
+                // issued by this exact setup must survive that transition.
+                var after = await channel.freshSettingsFence();
+                var expectedRevision = applied.configRevision;
+                if (!recovered &&
+                    preloadInvoke != null &&
+                    after?.state == 'STOPPED') {
+                  final fallback = await retryListenerFailure(
+                    channel: channel,
+                    applied: applied,
+                    after: after,
+                    profileId: profileId,
+                    profileOwner: profileOwner,
+                    mayStart: mayStart,
+                  );
+                  if (fallback != null) {
+                    recovered = true;
+                    degraded = fallback.degraded;
+                    expectedRevision = fallback.fence!.configRevision;
+                    StartupTrace.mark(
+                      'profile_fallback',
+                      extras: {'stage': 'listeners'},
+                    );
+                    await preloadInvoke();
+                    after = await channel.freshSettingsFence();
+                  }
+                }
+                if (preloadInvoke != null && after?.state != 'RUNNING') {
+                  outcome = SetupConfigOutcome.failed;
+                  return;
+                }
+                if (after?.configRevision != expectedRevision) {
+                  outcome = SetupConfigOutcome.superseded;
+                  return;
+                }
+                confirmedRevision = expectedRevision;
+              }
+            } else {
+              await File(configFilePath).safeWriteAsString(yamlString);
+              message = await coreController.setupConfig(
+                setupState: setupState,
+                params: _setupParams,
+                preloadInvoke: preloadInvoke,
+              );
+            }
             StartupTrace.mark('setupConfig');
 
             if (message.isNotEmpty) {
@@ -2138,14 +2318,26 @@ class SetupAction extends _$SetupAction {
               throw message;
             }
 
-            globalState.lastConfigMd5 = yamlMd5;
             if (!await acknowledgeRuntimeActivation(
               SetupConfigOutcome.applied,
+              degraded: degraded,
             )) {
               outcome = SetupConfigOutcome.superseded;
               return;
             }
-            settingsRuntimeRecord.value = SettingsRuntimeRecord(settingsSnapshot, yamlString, savedEditRevision: savedRevision);
+            // A replay or empty-fallback can run with a different document
+            // on disk. Neither is a safe baseline for future hot updates.
+            final uncertain = recovered || degraded;
+            globalState.lastConfigMd5 = uncertain ? null : yamlMd5;
+            settingsRuntimeRecord.value = uncertain
+                ? null
+                : SettingsRuntimeRecord(
+                    settingsSnapshot,
+                    yamlString,
+                    configRevision: confirmedRevision,
+                    profileOwner: profileOwner,
+                    savedEditRevision: savedRevision,
+                  );
             ref.read(checkIpNumProvider.notifier).add();
             NetworkDiagnosticsRevision.bump(reason: 'profile_apply');
             await onUpdated?.call(
@@ -2202,77 +2394,32 @@ class BackupAction extends _$BackupAction {
   @override
   void build() {}
 
+  // Restore releases the file gates before updating currentProfileIdProvider.
+  // Do not pair a newly restored source set with the old selected ID.
+  int _restores = 0;
+
   Future<String> backup() async {
-    final profiles = ref.read(profilesProvider);
-    final currentProfileId = ref.read(currentProfileIdProvider);
-    final profilesPath = await appPath.profilesPath;
-    final exportProfiles = <UnifiedExportProfile>[];
-    for (final profile in profiles) {
-      final file = File(join(profilesPath, '${profile.id}.yaml'));
-      if (!await file.exists()) {
-        throw StateError(
-          'Cannot create backup: profile ${profile.id} is missing its YAML file',
+    final bytes = await buildCommittedBackup(
+      db: database,
+      profilesDirectory: await appPath.profilesPath,
+      workerArchivePath: await appPath.workerUnifiedArchivePath,
+      readCurrentId: () {
+        if (_restores != 0) throw StateError('Backup restore in progress');
+        return ref.read(currentProfileIdProvider);
+      },
+      normalizeProviderContent: (bytes) async {
+        final ready = await ensureRestoreValidationCoreReady(
+          isConnected: coreController.isCompleted,
+          connectCore: ref.read(coreActionProvider.notifier).connectCore,
+          isCoreInitialized: () async => coreController.isInit,
+          initializeCore: () =>
+              coreController.init(ref.read(versionProvider)),
         );
-      }
-      final info = profile.subscriptionInfo;
-      final materializedYaml = await materializeProfileForUnifiedExport(
-        profileId: profile.id,
-        profileBytes: await file.readAsBytes(),
-        profilesDirectory: profilesPath,
-        normalizeProviderContent: (bytes) async {
-          final ready = await ensureRestoreValidationCoreReady(
-            isConnected: coreController.isCompleted,
-            connectCore: ref.read(coreActionProvider.notifier).connectCore,
-            isCoreInitialized: () async => coreController.isInit,
-            initializeCore: () =>
-                coreController.init(ref.read(versionProvider)),
-          );
-          if (!ready) {
-            throw StateError(
-              currentAppLocalizations.proxyCoreCannotReadProvider,
-            );
-          }
-          return coreController.normalizeProviderContent(bytes);
-        },
-      );
-      exportProfiles.add(
-        UnifiedExportProfile(
-          androidId: profile.id,
-          name: profile.realLabel,
-          sourceUrl: profile.url,
-          yaml: materializedYaml.yaml,
-          providerSourceYaml: materializedYaml.providerSourceYaml,
-          updated:
-              (profile.lastUpdateDate ?? DateTime.fromMillisecondsSinceEpoch(0))
-                  .millisecondsSinceEpoch ~/
-              1000,
-          autoUpdate: profile.realAutoUpdate,
-          updateIntervalMinutes: profile.autoUpdateDuration.inMinutes,
-          subscriptionInfo: info == null
-              ? null
-              : {
-                  'upload': info.upload,
-                  'download': info.download,
-                  'total': info.total,
-                  'expire': info.expire,
-                },
-          externalProvidersFlattened:
-              materializedYaml.externalProvidersFlattened,
-          localFile: profile.type == ProfileType.file,
-        ),
-      );
-    }
-    final importedArchiveFile = File(await appPath.workerUnifiedArchivePath);
-    final trustedArchive = await importedArchiveFile.exists()
-        ? await importedArchiveFile.readAsBytes()
-        : null;
-    final bytes = const UnifiedV1Exporter().build(
-      UnifiedExportInput(
-        profiles: exportProfiles,
-        currentAndroidId: currentProfileId,
-        trustedArchive: trustedArchive,
-        generatorVersion: '1.0.0',
-      ),
+        if (!ready) {
+          throw StateError(currentAppLocalizations.proxyCoreCannotReadProvider);
+        }
+        return coreController.normalizeProviderContent(bytes);
+      },
     );
     final target = File(await appPath.tempFilePath);
     await target.writeAsBytes(bytes, flush: true);
@@ -2280,6 +2427,15 @@ class BackupAction extends _$BackupAction {
   }
 
   Future<BackupRestoreOutcome> restore() async {
+    ++_restores;
+    try {
+      return await _restore();
+    } finally {
+      --_restores;
+    }
+  }
+
+  Future<BackupRestoreOutcome> _restore() async {
     final restoreWatch = Stopwatch()..start();
     final restoreStrategy = ref.read(
       appSettingProvider.select((state) => state.restoreStrategy),
@@ -2326,7 +2482,13 @@ class BackupAction extends _$BackupAction {
               await temporary.safeDelete();
             }
           },
-          readConfig: preferences.getConfig,
+          prepareRestore: () async {
+            final channel = service;
+            if (channel == null) throw StateError('Native service unavailable');
+            await channel.prepareRestore();
+          },
+          readConfig: preferences.getRestoreConfig,
+          compareAndSetConfig: preferences.compareAndSetRestoreConfig,
           writeConfig: preferences.saveConfig,
           onProgress: (stage, profileCount) {
             commonPrint.log(
@@ -2581,6 +2743,11 @@ class CoreAction extends _$CoreAction {
   Future<bool> restartCore([bool start = false]) async {
     final setupAction = ref.read(setupActionProvider.notifier);
     final intent = setupAction.lifecycleGeneration;
+    final stopEpoch = system.isAndroid ? await service?.stopEpoch() : null;
+    if ((system.isAndroid && stopEpoch == null) ||
+        !setupAction.isCurrentLifecycle(intent)) {
+      return false;
+    }
     final isDisconnected =
         ref.read(coreStatusProvider) == CoreStatus.disconnected;
     ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
@@ -2593,7 +2760,7 @@ class CoreAction extends _$CoreAction {
     if (callerOwnsProfileActivation) {
       await ref
           .read(setupActionProvider.notifier)
-          .updateStatus(true, isInit: true);
+          .updateStatus(true, isInit: true, expectedStopEpoch: stopEpoch);
     } else {
       await ref.read(setupActionProvider.notifier).applyProfile(force: true);
     }
@@ -2640,7 +2807,7 @@ class SystemAction extends _$SystemAction {
     });
     try {
       await Future.wait([
-        if (needSave) preferences.saveConfig(ref.read(configProvider)),
+        if (needSave) ref.read(storeActionProvider.notifier)._persistConfig(),
         if (proxy != null) proxy!.stopProxy(),
       ]);
       await coreController.destroy();
@@ -2716,10 +2883,20 @@ class StoreAction extends _$StoreAction {
     }
   }
 
+  Future<void> _persistConfig() async {
+    try {
+      await requireConfigSave(preferences.saveConfig(ref.read(configProvider)));
+    } catch (_) {
+      StartupTrace.mark('settings_persist_failed');
+      commonPrint.log(
+        'Settings persistence failed',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+
   void savePreferencesDebounce() {
-    debouncer.call(FunctionTag.savePreferences, () async {
-      await preferences.saveConfig(ref.read(configProvider));
-    });
+    debouncer.call(FunctionTag.savePreferences, _persistConfig);
   }
 
   Future handleClear() async {
@@ -2784,7 +2961,7 @@ class ThemeAction extends _$ThemeAction {
 class ProxiesAction extends _$ProxiesAction {
   final Map<RuntimeProfileIdentity, Future<void>> _runningUpdateGroups = {};
   final Set<RuntimeProfileIdentity> _dirtyUpdateGroups = {};
-  final ProxySelectionSession _selectionTxn = ProxySelectionSession();
+  final _attempts = <String, SelectionAttempt>{};
   final PendingProxySelections _pendingSelections = PendingProxySelections();
   final RuntimeProviderProjectionSingleflight<ExternalProvider>
   _providerProjection = RuntimeProviderProjectionSingleflight();
@@ -2820,13 +2997,17 @@ class ProxiesAction extends _$ProxiesAction {
     });
   }
 
-  void _advanceRuntimeProfile(int? profileId) {
-    if (_runtimeProfileId == profileId) return;
-    for (final selection in _pendingSelections.clear()) {
-      _selectionTxn.complete(
-        _selectionKey(selection.identity, selection.groupName),
-      );
+  void _advanceRuntimeProfile(int? profileId, {bool sourceChanged = false}) {
+    if (_runtimeProfileId == profileId && !sourceChanged) return;
+    if (sourceChanged) {
+      ref.read(groupsOwnerProfileIdProvider.notifier).set(null);
+      ref.invalidate(computedSelectedCacheProvider);
     }
+    _pendingSelections.clear();
+    _attempts.clear();
+    ref.read(selectionPreviewProvider.notifier).clear();
+    ref.read(runtimeSelectionsProvider.notifier).replace(null);
+    ref.read(unmirroredSelectionsProvider.notifier).clear();
     _runtimeProfileId = profileId;
     _runtimeEpoch++;
     _activeRuntimeIdentity = null;
@@ -2870,15 +3051,28 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   Future<bool> activateRuntimeIdentity(
-    RuntimeProfileIdentity identity,
-  ) async {
+    RuntimeProfileIdentity identity, {
+    bool degraded = false,
+  }) async {
     if (!isRuntimeIdentityCurrent(identity)) return false;
     _activeRuntimeIdentity = identity;
+    ref.read(runtimeSelectionsProvider.notifier).replace(degraded ? const {} : null);
+    ref.read(unmirroredSelectionsProvider.notifier).clear();
+    // Expire orphaned previews even if the new snapshot is unavailable.
+    for (final group in ref.read(selectionPreviewProvider).keys) {
+      if (!_attempts.containsKey(group)) {
+        ref.read(selectionPreviewProvider.notifier).clear(group);
+      }
+    }
+    // Both callers hold the config lease. Reconcile before replaying taps
+    // queued while this profile was still activating.
+    await _restoreSelections(identity);
+    if (!isRuntimeIdentityActive(identity)) return false;
     final pending = _pendingSelections.takeForActivation(identity);
     for (final selection in pending) {
       if (!isRuntimeIdentityActive(identity)) return false;
       try {
-        await _dispatchSelection(selection);
+        await _dispatchSelection(selection, insideLease: true);
       } catch (error) {
         commonPrint.log(
           'runtime-selection:activation-replay-failed '
@@ -2891,8 +3085,66 @@ class ProxiesAction extends _$ProxiesAction {
     return isRuntimeIdentityActive(identity);
   }
 
-  Object _selectionKey(RuntimeProfileIdentity identity, String groupName) =>
-      (identity, groupName);
+  Future<String?> _ownerFor(int profileId) async {
+    try {
+      final file = profileOwnerFile(await appPath.homeDirPath, profileId);
+      return await profileSourceMutationOwner.readCommitted(profileId, () async {
+        await requireSettledProfileSource(await appPath.homeDirPath, profileId);
+        return await file.exists() ? await file.readAsString() : null;
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _mirrorSelections(
+    RuntimeProfileIdentity identity,
+    String owner,
+    Map<String, String> choices,
+  ) async {
+    if (choices.isEmpty) return;
+    await commitConfirmedSelections(
+      db: database,
+      home: await appPath.homeDirPath,
+      profileId: identity.profileId,
+      owner: owner,
+      choices: choices,
+      publish: (selected) => ref.read(profilesProvider.notifier)
+          .applyCommittedSelection(identity.profileId, selected),
+    );
+  }
+
+  Future<void> _restoreSelections(RuntimeProfileIdentity identity) async {
+    final channel = service;
+    if (channel == null) return;
+    try {
+      final owner = await _ownerFor(identity.profileId);
+      final expected = await channel.freshSettingsFence();
+      if (owner == null || expected == null || !isRuntimeIdentityActive(identity)) return;
+      final confirmed = await readConfirmedSelections(
+        channel: channel,
+        profileId: identity.profileId,
+        owner: owner,
+        expected: expected,
+        runtimeConfirmed: (choices) {
+          if (isRuntimeIdentityActive(identity)) {
+            ref.read(runtimeSelectionsProvider.notifier).replace(choices);
+          }
+        },
+      );
+      if (confirmed == null || !isRuntimeIdentityActive(identity)) return;
+      try {
+        await _mirrorSelections(identity, owner, confirmed);
+      } catch (_) {
+        if (isRuntimeIdentityActive(identity)) {
+          confirmed.forEach(ref.read(unmirroredSelectionsProvider.notifier).show);
+        }
+        rethrow;
+      }
+    } catch (_) {
+      commonPrint.log('Selection mirror unavailable', logLevel: LogLevel.warning);
+    }
+  }
 
   Future<ProviderReadinessResult> ensureCurrentProfileReady({
     bool forceApply = false,
@@ -2900,6 +3152,7 @@ class ProxiesAction extends _$ProxiesAction {
   }) async {
     final profileId = ref.read(currentProfileIdProvider);
     final identity = captureRuntimeProfileIdentity();
+    var cardRead = _providerReads.latest;
     ref.read(proxyGroupsSnapshotProvider.notifier).refreshing();
     if (profileId != null && !coreController.isCompleted) {
       final connected = await ref
@@ -2942,7 +3195,11 @@ class ProxiesAction extends _$ProxiesAction {
         if (identity == null || !isRuntimeIdentityActive(identity)) {
           throw StateError('Runtime profile is not active');
         }
-        final providers = await coreController.getExternalProviders();
+        cardRead = _providerReads.begin();
+        final providers = await coreController.getExternalProviders(
+          requireResponse: true,
+        );
+        _providerReads.requireLatest(cardRead);
         if (!isRuntimeIdentityActive(identity)) {
           throw StateError('Runtime profile activation changed');
         }
@@ -2951,8 +3208,11 @@ class ProxiesAction extends _$ProxiesAction {
       isProxyProvider: (provider) => provider.type.toLowerCase() == 'proxy',
       readGroups: () => _readRuntimeGroups(identity),
       groupsAreValid: _isSnapshotWritableGroups,
-      commitReady: (providers, groups) =>
-          _commitReady(identity, providers, groups),
+      commitReady: (providers, groups) {
+        // The readiness service retries a superseded pair within its timeout.
+        _providerReads.requireLatest(cardRead);
+        return _commitReady(identity, providers, groups);
+      },
       forceApply:
           forceApply || identity == null || !isRuntimeIdentityActive(identity),
       timeout: timeout,
@@ -2962,6 +3222,8 @@ class ProxiesAction extends _$ProxiesAction {
       case ProviderReadinessStatus.ready:
         break;
       case ProviderReadinessStatus.noProviders:
+        if (cardRead != _providerReads.latest) break;
+        _providerReads.begin();
         ref.read(providersProvider.notifier).clear();
         await updateGroups();
         break;
@@ -3003,9 +3265,8 @@ class ProxiesAction extends _$ProxiesAction {
     final testUrl = ref.read(
       appSettingProvider.select((state) => state.testUrl),
     );
-    final selectedMap = ref.read(
-      currentProfileProvider.select((state) => state?.selectedMap ?? {}),
-    );
+    final selectedMap = ref.read(runtimeSelectionsProvider) ??
+        ref.read(currentProfileProvider)?.selectedMap ?? const <String, String>{};
     final groups = await coreController.getProxiesGroups(
       selectedMap: selectedMap,
       sortType: sortType,
@@ -3035,7 +3296,7 @@ class ProxiesAction extends _$ProxiesAction {
     ref.read(lastGroupsRefreshAtProvider.notifier).update();
     ref.read(proxyGroupsSnapshotProvider.notifier).fresh();
     final profile = _findProfileById(profileId);
-    if (profile != null) {
+    if (profile != null && ref.read(runtimeSelectionsProvider) == null) {
       await _putProxyGroupsSnapshot(profile: profile, groups: groups);
     }
     if (isRuntimeIdentityActive(identity)) {
@@ -3050,14 +3311,15 @@ class ProxiesAction extends _$ProxiesAction {
     RuntimeProfileIdentity identity,
     String groupName,
   ) {
-    final profile = _findProfileById(identity.profileId);
-    _selectionTxn.captureBaseline(
-      _selectionKey(identity, groupName),
-      profile?.selectedMap[groupName],
-    );
+    // The profile itself is now the durable baseline. Start a new preview
+    // only when the tap still belongs to the displayed profile.
+    if (isRuntimeIdentityCurrent(identity)) {
+      ref.read(selectionPreviewProvider.notifier).clear(groupName);
+    }
   }
 
   void _syncComputedSelectedMap(List<Group> groups) {
+    if (ref.read(runtimeSelectionsProvider) != null) return;
     final base = ref.read(currentProfileProvider)?.computedSelectedMap ?? {};
     final map = ref
         .read(computedSelectedCacheProvider.notifier)
@@ -3129,17 +3391,20 @@ class ProxiesAction extends _$ProxiesAction {
       unfix: unfix,
       gen: gen,
     );
+    if (!isRuntimeIdentityCurrent(identity)) return;
+    final attempt = SelectionAttempt(
+      profileId: identity.profileId,
+      group: groupName,
+      choice: proxyName,
+      owner: _ownerFor(identity.profileId),
+      fence: isRuntimeIdentityActive(identity) ? service?.freshSettingsFence() : null,
+    );
+    _attempts[groupName] = attempt;
     _pendingSelections.remember(selection);
     debouncer.call(
       proxySelectionDebounceTag(groupName, identity),
       (PendingProxySelection selection) async {
-        final identity = selection.identity;
-        final selectionKey = _selectionKey(identity, selection.groupName);
-        if (!isRuntimeIdentityCurrent(identity)) {
-          _pendingSelections.takeForDispatch(selection);
-          _selectionTxn.complete(selectionKey);
-          return;
-        }
+        if (!identical(_attempts[groupName], attempt)) return;
         if (!isRuntimeIdentityActive(identity)) return;
         final latest = _pendingSelections.takeForDispatch(selection);
         if (latest == null) return;
@@ -3149,31 +3414,84 @@ class ProxiesAction extends _$ProxiesAction {
     );
   }
 
-  Future<void> _dispatchSelection(PendingProxySelection selection) async {
+  Future<void> _dispatchSelection(
+    PendingProxySelection selection, {
+    bool insideLease = false,
+  }) async {
     final identity = selection.identity;
-    if (!isRuntimeIdentityActive(identity)) return;
-    ProxyTrace.noteSelectDispatch(
-      gen: selection.gen,
-      group: selection.groupName,
-      proxy: selection.proxyName,
+    final group = selection.groupName;
+    final attempt = _attempts[group];
+    if (attempt == null || !isRuntimeIdentityActive(identity)) return;
+    bool current() => isRuntimeIdentityActive(identity);
+    bool latest() => identical(_attempts[group], attempt);
+    final channel = service;
+    SelectionOutcome outcome = (state: SelectionState.expired, message: '');
+    Future<void> apply() async {
+      if (!current() || !latest() || channel == null) return;
+      ProxyTrace.noteSelectDispatch(
+        gen: selection.gen,
+        group: group,
+        proxy: attempt.choice,
+      );
+      outcome = await submitSelection(
+        attempt: attempt,
+        channel: channel,
+        current: current,
+        latest: latest,
+        confirmed: (owner, choice) async {
+          await _mirrorSelections(identity, owner, {group: choice});
+          if (current()) {
+            ref.read(unmirroredSelectionsProvider.notifier).clear(group);
+          }
+        },
+        runtimeConfirmed: (choice) => ref
+            .read(runtimeSelectionsProvider.notifier)
+            .show(group, choice),
+        unmirrored: (choice) {
+          ref.read(unmirroredSelectionsProvider.notifier).show(group, choice);
+          commonPrint.log('Selection mirror unavailable', logLevel: LogLevel.warning);
+        },
+      );
+    }
+
+    try {
+      if (insideLease) {
+        await apply();
+      } else {
+        final gate = ref.read(setupActionProvider.notifier)._runtimeConfigCommitOwner;
+        await gate.commit(
+          generation: gate.currentGeneration,
+          transaction: (_) => apply(),
+        );
+      }
+    } catch (_) {
+      outcome = (state: SelectionState.unconfirmed, message: '');
+    }
+    final finished = ref.read(selectionPreviewProvider.notifier).finish(
+      group,
+      current: current(),
+      latest: latest(),
     );
-    if (selection.unfix) {
-      await unfixProxy(
-        identity: identity,
-        groupName: selection.groupName,
-        gen: selection.gen,
-      );
+    if (!finished) return;
+    _attempts.remove(group);
+    final selected = outcome.state == SelectionState.selected;
+    final result = selected ? '' : outcome.message.isEmpty
+        ? CoreCommandOutcome.unconfirmed
+        : outcome.message;
+    ProxyTrace.noteSelectCoreAck(gen: selection.gen, group: group, result: result);
+    updateGroupsDebounce(expectedProfileId: identity.profileId);
+    if (!selected) {
+      if (outcome.state != SelectionState.expired) globalState.showNotifier(result);
+      return;
+    }
+    if (ref.read(appSettingProvider).closeConnections) {
+      await coreController.closeConnections();
     } else {
-      await changeProxy(
-        identity: identity,
-        groupName: selection.groupName,
-        proxyName: selection.proxyName,
-        gen: selection.gen,
-      );
+      await coreController.resetConnections();
     }
-    if (isRuntimeIdentityActive(identity)) {
-      updateGroupsDebounce(expectedProfileId: identity.profileId);
-    }
+    if (!current()) return;
+    ref.read(checkIpNumProvider.notifier).add();
+    NetworkDiagnosticsRevision.bump(reason: 'selection_success');
   }
 
   Future<String?> _computeProfileFingerprint(Profile? profile) async {
@@ -3376,7 +3694,9 @@ class ProxiesAction extends _$ProxiesAction {
     RuntimeConfigPostUpdateContext? commitContext,
   }) async {
     final profileId = targetProfile.id;
-    final selectedMap = Map<String, String>.from(targetProfile.selectedMap);
+    final selectedMap = Map<String, String>.from(
+      ref.read(runtimeSelectionsProvider) ?? targetProfile.selectedMap,
+    );
     bool targetIsCurrent() => isRuntimeIdentityActive(identity);
     final watch = Stopwatch()..start();
 
@@ -3543,8 +3863,10 @@ class ProxiesAction extends _$ProxiesAction {
       ref.read(proxyGroupsSnapshotProvider.notifier).fresh();
       ref.read(lastGroupsRefreshAtProvider.notifier).update();
 
-      // Save snapshot
-      await _putProxyGroupsSnapshot(profile: targetProfile, groups: groups);
+      // A degraded document must not replace the complete profile's cache.
+      if (ref.read(runtimeSelectionsProvider) == null) {
+        await _putProxyGroupsSnapshot(profile: targetProfile, groups: groups);
+      }
 
       if (!targetIsCurrent()) return;
       _syncComputedSelectedMap(groups);
@@ -3760,131 +4082,53 @@ class ProxiesAction extends _$ProxiesAction {
     return true;
   }
 
-  Future<void> changeProxy({
-    required RuntimeProfileIdentity identity,
-    required String groupName,
-    required String proxyName,
-    int gen = 0,
-  }) async {
-    final selectionKey = _selectionKey(identity, groupName);
-    final previous = _selectionTxn.peek(selectionKey);
-    final mutation = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () async => coreController.changeProxy(
-        ChangeProxyParams(groupName: groupName, proxyName: proxyName),
-      ),
-    );
-    if (!mutation.current) {
-      _selectionTxn.complete(selectionKey);
-      return;
-    }
-    final result = mutation.value!;
-    ProxyTrace.noteSelectCoreAck(gen: gen, group: groupName, result: result);
-    await _finishSelection(
-      groupName: groupName,
-      identity: identity,
-      failedIntent: proxyName,
-      previousIntent: previous,
-      result: result,
-    );
-  }
+  final _providerReads = ProviderCardReads();
 
-  Future<void> unfixProxy({
-    required RuntimeProfileIdentity identity,
-    required String groupName,
-    int gen = 0,
-  }) async {
-    final selectionKey = _selectionKey(identity, groupName);
-    final previous = _selectionTxn.peek(selectionKey);
-    final mutation = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () async =>
-          coreController.unfixProxy(UnfixProxyParams(groupName: groupName)),
-    );
-    if (!mutation.current) {
-      _selectionTxn.complete(selectionKey);
-      return;
-    }
-    final result = mutation.value!;
-    ProxyTrace.noteSelectCoreAck(gen: gen, group: groupName, result: result);
-    await _finishSelection(
-      groupName: groupName,
-      identity: identity,
-      failedIntent: '',
-      previousIntent: previous,
-      result: result,
-    );
-  }
-
-  Future<void> _finishSelection({
-    required RuntimeProfileIdentity identity,
-    required String groupName,
-    required String failedIntent,
-    required String? previousIntent,
-    required String result,
-  }) async {
-    final selectionKey = _selectionKey(identity, groupName);
-    if (!isRuntimeIdentityActive(identity)) {
-      _selectionTxn.complete(selectionKey);
-      return;
-    }
-    final targetProfile = _findProfileById(identity.profileId);
-    if (targetProfile == null) {
-      _selectionTxn.complete(selectionKey);
-      return;
-    }
-    if (isCoreSelectionSuccess(result)) {
-      final currentIntent = targetProfile.selectedMap[groupName];
-      _selectionTxn.commitWithNewerIntent(
-        groupName: selectionKey,
-        committedValue: failedIntent,
-        currentIntent: currentIntent,
+  // A settings reload can replace all providers without changing profile ID.
+  // Never retry a rejected write against a freshly fetched card.
+  Future<bool> _reloadProviderCards(RuntimeProfileIdentity identity) async {
+    if (!isRuntimeIdentityActive(identity)) return false;
+    final request = _providerReads.begin();
+    try {
+      return await fetchAndPublishRuntimeProjection(
+        targetProfileId: identity.profileId,
+        currentProfileId: () =>
+            request == _providerReads.latest && isRuntimeIdentityActive(identity)
+            ? identity.profileId
+            : null,
+        fetch: () => coreController.getExternalProviders(requireResponse: true),
+        publish: (cards) {
+          ref.read(providersProvider.notifier).value = cards;
+        },
       );
-      if (!isRuntimeIdentityActive(identity)) return;
-      if (ref.read(appSettingProvider).closeConnections) {
-        await coreController.closeConnections();
-      } else {
-        await coreController.resetConnections();
-      }
-      if (!isRuntimeIdentityActive(identity)) return;
-      ref.read(checkIpNumProvider.notifier).add();
-      NetworkDiagnosticsRevision.bump(reason: 'selection_success');
-      return;
+    } catch (_) {
+      // A failed projection must not roll back a confirmed configuration.
+      commonPrint.log('Provider list unavailable', logLevel: LogLevel.warning);
+      return false;
     }
-    final currentIntent = targetProfile.selectedMap[groupName];
-    final rollback = shouldRollbackOptimisticIntent(
-      currentIntent: currentIntent,
-      failedIntent: failedIntent,
-    );
-    if (rollback) {
-      ref
-          .read(profilesActionProvider.notifier)
-          .restoreSelectedMapEntryForProfile(
-            identity.profileId,
-            groupName,
-            failedIntent: failedIntent,
-            previousIntent: previousIntent,
-          );
-    }
-    _selectionTxn.completeUnlessNewerIntent(
-      groupName: selectionKey,
-      newerIntentPending: !rollback && currentIntent != failedIntent,
-    );
-    globalState.showNotifier(result);
   }
 
   Future<ExternalProvider?> refreshExternalProviderProjection(
     RuntimeProfileIdentity identity,
     String providerName,
   ) {
+    final cardRead = _providerReads.latest;
     return _providerProjection.refresh(
       identity: identity,
       providerName: providerName,
-      isActive: isRuntimeIdentityActive,
+      isActive: (target) =>
+          cardRead == _providerReads.latest && isRuntimeIdentityActive(target),
       fetch: () => coreController.getExternalProvider(providerName),
       publish: (provider) {
+        if (provider == null ||
+            !ref.read(providersProvider).any(
+              (p) =>
+                  p.name == provider.name &&
+                  p.type == provider.type &&
+                  p.generation == provider.generation,
+            )) {
+          return;
+        }
         ref.read(providersProvider.notifier).setProvider(provider);
       },
     );
@@ -3908,11 +4152,13 @@ class ProxiesAction extends _$ProxiesAction {
       final update = await runRuntimeMutationIfCurrent(
         identity: targetIdentity,
         isCurrent: isRuntimeIdentityActive,
-        mutation: () =>
-            coreController.updateExternalProvider(providerName: provider.name),
+        mutation: () => coreController.updateExternalProvider(provider),
       );
       if (!update.current) return null;
       final message = update.value!;
+      if (message == CoreController.staleProviderMessage) {
+        await _reloadProviderCards(targetIdentity);
+      }
       if (message.isNotEmpty) return message;
       await refreshExternalProviderProjection(targetIdentity, provider.name);
       if (!isRuntimeIdentityActive(targetIdentity)) return null;
@@ -3929,33 +4175,23 @@ class ProxiesAction extends _$ProxiesAction {
     required RuntimeProfileIdentity identity,
     required ExternalProvider provider,
     required List<int> bytes,
-  }) async {
-    if (!isRuntimeIdentityActive(identity)) return null;
-    final path = provider.path;
-    if (path == null) return 'Provider path is unavailable';
-
-    final fileWrite = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () => File(path).safeWriteAsBytes(bytes),
+  }) {
+    return importProviderText(
+      path: provider.path,
+      bytes: bytes,
+      isCurrent: () => isRuntimeIdentityActive(identity),
+      submit: (data) async {
+        final message = await coreController.sideLoadExternalProvider(
+          provider: provider,
+          data: data,
+        );
+        if (message == CoreController.staleProviderMessage) {
+          await _reloadProviderCards(identity);
+        }
+        return message;
+      },
+      refresh: () => refreshExternalProviderProjection(identity, provider.name),
     );
-    if (!fileWrite.current) return null;
-
-    final sideLoad = await runRuntimeMutationIfCurrent(
-      identity: identity,
-      isCurrent: isRuntimeIdentityActive,
-      mutation: () => coreController.sideLoadExternalProvider(
-        providerName: provider.name,
-        data: utf8.decode(bytes),
-      ),
-    );
-    if (!sideLoad.current) return null;
-    final message = sideLoad.value!;
-    if (message.isNotEmpty) return message;
-
-    await refreshExternalProviderProjection(identity, provider.name);
-    if (!isRuntimeIdentityActive(identity)) return null;
-    return '';
   }
 }
 
@@ -3978,38 +4214,9 @@ class ProfilesAction extends _$ProfilesAction {
     String groupName,
     String proxyName,
   ) {
-    final targetProfile = ref.read(profilesProvider).getProfile(profileId);
-    if (targetProfile != null &&
-        targetProfile.selectedMap[groupName] != proxyName) {
-      final selectedMap = Map<String, String>.from(targetProfile.selectedMap)
-        ..[groupName] = proxyName;
-      ref
-          .read(profilesProvider.notifier)
-          .put(targetProfile.copyWith(selectedMap: selectedMap));
+    if (ref.read(currentProfileIdProvider) == profileId) {
+      ref.read(selectionPreviewProvider.notifier).show(groupName, proxyName);
     }
-  }
-
-  /// Restores [groupName] after a failed Core write. Null [value] removes the key.
-  void restoreSelectedMapEntryForProfile(
-    int profileId,
-    String groupName, {
-    required String failedIntent,
-    required String? previousIntent,
-  }) {
-    final targetProfile = ref.read(profilesProvider).getProfile(profileId);
-    if (targetProfile == null ||
-        targetProfile.selectedMap[groupName] != failedIntent) {
-      return;
-    }
-    final selectedMap = Map<String, String>.from(targetProfile.selectedMap);
-    if (previousIntent == null) {
-      selectedMap.remove(groupName);
-    } else {
-      selectedMap[groupName] = previousIntent;
-    }
-    ref
-        .read(profilesProvider.notifier)
-        .put(targetProfile.copyWith(selectedMap: selectedMap));
   }
 
   void updateCurrentComputedSelectedMap(
@@ -4031,7 +4238,9 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> deleteProfile(int id) async {
     await profileSourceMutationOwner.invalidateAndCommit(id, () async {
       await runAuthoritativeProfileDelete(
-        commitDatabaseDelete: () => database.deleteProfileLifetime(id),
+        commitDatabaseDelete: () async {
+          await deleteProfileAndOwner(database, await appPath.homeDirPath, id);
+        },
         applyCommittedProjection: () {
           ref.read(profilesProvider.notifier).applyCommittedDelete(id);
         },
@@ -4068,12 +4277,30 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   void putProfile(Profile profile) {
-    ref.read(profilesProvider.notifier).put(profile);
+    final existing = ref.read(profilesProvider).getProfile(profile.id);
+    final updated = applyProfileForm(existing, profile);
+    if (updated == null) return;
+    ref.read(profilesProvider.notifier).put(updated);
+    _selectFirst(updated);
+  }
+
+  void _selectFirst(Profile profile) {
     if (ref.read(currentProfileIdProvider) != null) return;
     ref
         .read(proxiesActionProvider.notifier)
         .beginRuntimeProfileTransition(profile.id);
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
+  }
+
+  void _publishSource(Profile original, Profile committed) {
+    if (original.url != committed.url &&
+        ref.read(currentProfileIdProvider) == committed.id) {
+      // Invalidate outstanding selections and computed-group reads before
+      // publishing a different source under the same numeric profile ID.
+      ref.read(proxiesActionProvider.notifier)
+          ._advanceRuntimeProfile(committed.id, sourceChanged: true);
+    }
+    ref.read(profilesProvider.notifier).applyCommittedSource(committed);
   }
 
   Future<void> updateProfiles() async {
@@ -4090,13 +4317,13 @@ class ProfilesAction extends _$ProfilesAction {
     bool applyAfterCommit = true,
   }) async {
     final token = profileSourceMutationOwner.begin(profile.id);
-    final sourceUrl = profile.url;
+    final original = ref.read(profilesProvider).getProfile(profile.id);
+    if (original == null || (!publishInput && original.url != profile.url)) {
+      return ProfileSourceMutationOutcome.superseded;
+    }
     try {
       if (showLoading) {
         ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = true;
-      }
-      if (publishInput) {
-        ref.read(profilesProvider.notifier).put(profile);
       }
       late final ProfileSourceResponse response;
       try {
@@ -4129,17 +4356,21 @@ class ProfilesAction extends _$ProfilesAction {
           if (!isProfileSourceIdentityCurrent(
             latest,
             profileId: profile.id,
-            sourceUrl: sourceUrl,
+            sourceUrl: original.url,
           )) {
             throw const ProfileSourceMutationSuperseded();
           }
-          await staged.commit();
-          committedProfile = mergeRemoteProfileResponse(
-            latest!,
-            response,
-            updatedAt: DateTime.now(),
+          committedProfile = await commitProfileSource(
+            db: database,
+            target: File(profilePath),
+            staged: staged,
+            bytes: response.bytes,
+            input: profile,
+            original: original,
+            edit: publishInput,
+            response: response,
           );
-          ref.read(profilesProvider.notifier).put(committedProfile!);
+          _publishSource(original, committedProfile!);
         });
       } on ProfileSourceMutationSuperseded {
         outcome = ProfileSourceMutationOutcome.superseded;
@@ -4171,7 +4402,8 @@ class ProfilesAction extends _$ProfilesAction {
     Uint8List bytes,
   ) async {
     final token = profileSourceMutationOwner.begin(profile.id);
-    ref.read(profilesProvider.notifier).put(profile);
+    final original = ref.read(profilesProvider).getProfile(profile.id);
+    if (original == null) return ProfileSourceMutationOutcome.superseded;
     final profilePath = await appPath.getProfilePath(profile.id.toString());
     late final StagedProfileFile staged;
     try {
@@ -4189,16 +4421,56 @@ class ProfilesAction extends _$ProfilesAction {
     try {
       return await profileSourceMutationOwner.commit(token, () async {
         final latest = ref.read(profilesProvider).getProfile(profile.id);
-        if (latest == null) {
+        if (latest == null || latest.url != original.url) {
           throw const ProfileSourceMutationSuperseded();
         }
-        await staged.commit();
-        ref
-            .read(profilesProvider.notifier)
-            .put(latest.copyWith(lastUpdateDate: DateTime.now()));
+        final committed = await commitProfileSource(
+          db: database,
+          target: File(profilePath),
+          staged: staged,
+          bytes: bytes,
+          input: profile,
+          original: original,
+          edit: true,
+        );
+        _publishSource(original, committed);
       });
     } on ProfileSourceMutationSuperseded {
       return ProfileSourceMutationOutcome.superseded;
+    } finally {
+      await staged.dispose();
+    }
+  }
+
+  Future<Profile> _addSource(Profile profile, {Uint8List? fileData}) async {
+    final token = profileSourceMutationOwner.begin(profile.id);
+    final response = fileData == null ? await profile.downloadSource() : null;
+    final bytes = fileData ?? response!.bytes;
+    final path = await appPath.getProfilePath(profile.id.toString());
+    final staged = await stageProfileFile(
+      targetPath: path,
+      bytes: bytes,
+      validate: _validateSource,
+    );
+    try {
+      late final Profile added;
+      final outcome = await profileSourceMutationOwner.commit(token, () async {
+        added = await commitProfileSource(
+          db: database,
+          target: File(path),
+          staged: staged,
+          bytes: bytes,
+          input: profile,
+          original: null,
+          edit: true,
+          response: response,
+        );
+        ref.read(profilesProvider.notifier).applyCommittedSource(added);
+      });
+      if (outcome != ProfileSourceMutationOutcome.committed) {
+        throw const ProfileSourceMutationSuperseded();
+      }
+      return added;
     } finally {
       await staged.dispose();
     }
@@ -4213,14 +4485,15 @@ class ProfilesAction extends _$ProfilesAction {
     final profile = await globalState.loadingRun(
       tag: LoadingTag.profiles,
       () async {
-        return _withSourceCore(
-          () => Profile.normal(label: platformFile?.name).saveFile(bytes),
+        return _addSource(
+          Profile.normal(label: platformFile?.name),
+          fileData: bytes,
         );
       },
       title: currentAppLocalizations.addProfile,
     );
     if (profile != null) {
-      putProfile(profile);
+      _selectFirst(profile);
     }
   }
 
@@ -4248,12 +4521,12 @@ class ProfilesAction extends _$ProfilesAction {
               autoUpdate: autoUpdate,
               autoUpdateDuration: autoUpdateDuration,
             );
-        return _withSourceCore(profile.update);
+        return _addSource(profile);
       },
       title: currentAppLocalizations.addProfile,
     );
     if (profile != null) {
-      putProfile(profile);
+      _selectFirst(profile);
     }
   }
 
@@ -4275,15 +4548,10 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> clearEffect(int profileId) async {
-    final profilePath = await appPath.getProfilePath(profileId.toString());
+    // The source transaction has already retired the YAML and its owner.
     final providersDirPath = await appPath.getProvidersDirPath(
       profileId.toString(),
     );
-    final profileFile = File(profilePath);
-    final isExists = await profileFile.exists();
-    if (isExists) {
-      await profileFile.safeDelete(recursive: true);
-    }
     final message = await coreController.deleteFile(providersDirPath);
     if (message.isNotEmpty) {
       throw ProfileResourceCleanupException(message);

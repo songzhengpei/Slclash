@@ -1,10 +1,8 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class Utils {
@@ -245,22 +243,6 @@ class Utils {
       return addresses.first.address;
     }
     return '';
-  }
-
-  FutureOr<T> handleWatch<T>({
-    required Function function,
-    required void Function() onStart,
-    required void Function(T data, int elapsedMilliseconds) onEnd,
-  }) async {
-    if (kDebugMode && watchExecution) {
-      onStart();
-      final stopwatch = Stopwatch()..start();
-      final res = await function();
-      stopwatch.stop();
-      onEnd(res, stopwatch.elapsedMilliseconds);
-      return res;
-    }
-    return await function();
   }
 }
 

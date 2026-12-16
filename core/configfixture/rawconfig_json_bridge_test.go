@@ -22,6 +22,7 @@ tun:
   enable: true
   auto-detect-interface: true
   dns-mode: native
+  mtu: 1380
 experimental:
   quic-go-disable-gso: true
   quic-go-disable-ecn: true
@@ -53,6 +54,9 @@ rules:
 	}
 	if _, ok := tun["AutoDetectInterface"]; ok {
 		t.Fatal("json bridge: Go field name AutoDetectInterface leaked into JSON")
+	}
+	if tun["mtu"] != float64(1380) {
+		t.Fatal("json bridge: tun.mtu must preserve the configured packet size")
 	}
 	if tun["dns-mode"] != "native" {
 		t.Fatal("json bridge: tun.dns-mode must preserve the configured DNS mode")

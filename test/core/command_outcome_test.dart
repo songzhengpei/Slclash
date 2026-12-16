@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fl_clash/core/command_outcome.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeCoreHandler extends CoreHandlerInterface {
@@ -13,6 +15,7 @@ class FakeCoreHandler extends CoreHandlerInterface {
   String? invokeResult;
   Duration? lastTimeout;
   ActionMethod? lastMethod;
+  dynamic lastData;
 
   final Completer<bool> _completer = Completer<bool>()..complete(true);
 
@@ -35,12 +38,113 @@ class FakeCoreHandler extends CoreHandlerInterface {
     Duration? timeout,
   }) async {
     lastMethod = method;
+    lastData = data;
     lastTimeout = timeout;
     return invokeResult as T?;
   }
 }
 
+class _WatchedCore extends FakeCoreHandler {
+  _WatchedCore({super.invokeResult, this.dispatchError, this.readyError});
+
+  final Object? dispatchError;
+  final Object? readyError;
+
+  @override
+  bool get watchCoreInvocations => true;
+
+  @override
+  Completer get completer {
+    if (readyError == null) return super.completer;
+    return Completer<void>()..completeError(readyError!);
+  }
+
+  @override
+  Future<T?> invoke<T>({
+    required ActionMethod method,
+    dynamic data,
+    Duration? timeout,
+  }) {
+    if (dispatchError != null) throw dispatchError!;
+    return super.invoke<T>(method: method, data: data, timeout: timeout);
+  }
+}
+
 void main() {
+  test('debug invocation logs omit request, reply and both errors', () async {
+    final previous = debugPrint;
+    final lines = <String>[];
+    debugPrint = (message, {wrapWidth}) => lines.add(message ?? '');
+    addTearDown(() => debugPrint = previous);
+    const path = 'https://example.invalid/合成?token=SECRET-request';
+    const reply = 'SECRET-reply';
+    final error = StateError('SECRET-dispatch');
+    expect(await _WatchedCore(invokeResult: reply).validateConfig(path), reply);
+    expect(
+      await _WatchedCore().validateConfig(path),
+      CoreCommandOutcome.unconfirmed,
+    );
+    await expectLater(
+      _WatchedCore(dispatchError: error).validateConfig(path),
+      throwsA(same(error)),
+    );
+    final waiting = _WatchedCore(readyError: StateError('SECRET-ready'));
+    expect(await waiting.validateConfig(path), CoreCommandOutcome.unconfirmed);
+    expect(waiting.lastMethod, isNull);
+    expect(lines.join('\n'), isNot(contains('SECRET')));
+    final calls = lines
+        .where((l) => l.contains('Invoke validateConfig'))
+        .toList();
+    expect(calls, hasLength(4));
+    for (final action in ['returned', 'no_reply', 'exception', 'not_ready']) {
+      expect(
+        calls.where((l) => l.contains('result=$action ms=')),
+        hasLength(1),
+      );
+    }
+    expect(calls.take(3), everyElement(endsWith('utf16=${path.length}')));
+  });
+
+  final provider = ExternalProvider(
+    name: 'p',
+    type: 'Proxy',
+    generation: 'activation-A',
+    count: 1,
+    vehicleType: 'HTTP',
+    updateAt: DateTime.utc(2026),
+  );
+
+  test('provider commands carry the original card identity', () async {
+    final core = FakeCoreHandler(invokeResult: '');
+    final controller = CoreController.test(core);
+    final card = ExternalProvider.fromJson(provider.toJson());
+    final target = {
+      'providerName': 'p',
+      'type': 'Proxy',
+      'generation': 'activation-A',
+    };
+    expect(await controller.updateExternalProvider(card), '');
+    expect(core.lastMethod, ActionMethod.updateExternalProvider);
+    expect(jsonDecode(core.lastData as String), target);
+    expect(
+      await controller.sideLoadExternalProvider(provider: card, data: 'x'),
+      '',
+    );
+    expect(core.lastMethod, ActionMethod.sideLoadExternalProvider);
+    expect(jsonDecode(core.lastData as String), {...target, 'data': 'x'});
+  });
+
+  test('legacy provider cards are readable but cannot submit a write', () async {
+    final core = FakeCoreHandler(invokeResult: '');
+    final card = ExternalProvider.fromJson(provider.toJson()..remove('generation'));
+    expect(card.generation, isNull);
+    expect(await core.updateExternalProvider(card), isNotEmpty);
+    expect(
+      await core.sideLoadExternalProvider(provider: card, data: 'x'),
+      isNotEmpty,
+    );
+    expect(core.lastMethod, isNull);
+  });
   const setupParams = SetupParams(selectedMap: {}, testUrl: 'http://x.com');
   const setupState = SetupState(
     profileId: null,
@@ -125,10 +229,10 @@ void main() {
       expected,
     );
     expect(
-      await core.sideLoadExternalProvider(providerName: 'p', data: 'x'),
+      await core.sideLoadExternalProvider(provider: provider, data: 'x'),
       expected,
     );
-    expect(await core.updateExternalProvider('p'), expected);
+    expect(await core.updateExternalProvider(provider), expected);
     expect(await core.deleteFile('/tmp/x'), expected);
     expect(expected, isNotEmpty);
     expect(CoreCommandOutcome.isConfirmedSuccess(expected), isFalse);

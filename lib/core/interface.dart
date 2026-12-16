@@ -3,8 +3,10 @@ import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/core/provider_payload.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, protected;
 
 mixin CoreInterface {
   Future<bool> init(InitParams params);
@@ -29,6 +31,10 @@ mixin CoreInterface {
     Duration? timeout,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   });
 
   Future<String> updateConfig(UpdateParams updateParams);
@@ -65,12 +71,17 @@ mixin CoreInterface {
 
   Future<String> updateGeoData(UpdateGeoDataParams params);
 
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  );
+
   Future<String> sideLoadExternalProvider({
-    required String providerName,
+    required ExternalProvider provider,
     required String data,
   });
 
-  Future<String> updateExternalProvider(String providerName);
+  Future<String> updateExternalProvider(ExternalProvider provider);
 
   FutureOr<String> getTraffic(bool onlyStatisticsProxy);
 
@@ -106,8 +117,14 @@ abstract class CoreHandlerInterface with CoreInterface {
 
   FutureOr<bool> destroy();
 
+  @protected
+  bool get watchCoreInvocations => watchExecution;
+
   bool _shouldLogInvoke(ActionMethod method) {
     return switch (method) {
+      ActionMethod.sideLoadExternalProvider ||
+      ActionMethod.normalizeProviderContent ||
+      ActionMethod.mediaCheck ||
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
       ActionMethod.getTrafficSnapshot ||
@@ -121,14 +138,15 @@ abstract class CoreHandlerInterface with CoreInterface {
     required ActionMethod method,
     dynamic data,
     Duration? timeout,
+    bool Function()? isCurrent,
   }) async {
     final preWait = Stopwatch()..start();
     try {
       await completer.future.timeout(const Duration(seconds: 10));
-    } catch (e) {
+    } catch (_) {
       preWait.stop();
       commonPrint.log(
-        'Invoke pre ${method.name} timeout $e',
+        'Invoke ${method.name} result=not_ready ms=${preWait.elapsedMilliseconds}',
         logLevel: LogLevel.error,
       );
       CoreIpcTrace.noteNotReady(
@@ -137,22 +155,30 @@ abstract class CoreHandlerInterface with CoreInterface {
       );
       return null;
     }
-    final shouldLog = _shouldLogInvoke(method);
-    return await utils.handleWatch(
-      onStart: () {
-        if (shouldLog) {
-          commonPrint.log('Invoke ${method.name} ${DateTime.now()} $data');
-        }
-      },
-      function: () async {
-        return invoke<T>(method: method, data: data, timeout: timeout);
-      },
-      onEnd: (data, elapsedMilliseconds) {
-        if (shouldLog) {
-          commonPrint.log('Invoke ${method.name} ${elapsedMilliseconds}ms');
-        }
-      },
-    );
+    if (isCurrent != null && !isCurrent()) return null;
+    if (!kDebugMode || !watchCoreInvocations || !_shouldLogInvoke(method)) {
+      return invoke<T>(method: method, data: data, timeout: timeout);
+    }
+    // Only inspect the size of already encoded text. Never stringify arbitrary
+    // payloads, return values or exceptions, even in a debug build.
+    final units = data is String ? data.length : null;
+    final watch = Stopwatch()..start();
+    var outcome = 'exception';
+    try {
+      final value = await invoke<T>(
+        method: method,
+        data: data,
+        timeout: timeout,
+      );
+      outcome = value == null ? 'no_reply' : 'returned';
+      return value;
+    } finally {
+      watch.stop();
+      commonPrint.log(
+        'Invoke ${method.name} result=$outcome ms=${watch.elapsedMilliseconds}'
+        '${units == null ? '' : ' utf16=$units'}',
+      );
+    }
   }
 
   Future<T?> invoke<T>({
@@ -274,10 +300,19 @@ abstract class CoreHandlerInterface with CoreInterface {
   Future<List<Map<String, dynamic>>> normalizeProviderContent(
     List<int> bytes,
   ) async {
-    final data = await _invoke<List<dynamic>>(
-      method: ActionMethod.normalizeProviderContent,
-      data: base64Encode(bytes),
-    );
+    if (bytes.length > providerPayloadLimit) {
+      throw const FormatException('Provider exceeds the 20 MiB limit');
+    }
+    const method = ActionMethod.normalizeProviderContent;
+    Future<List<dynamic>?> send(String wire) =>
+        _invoke<List<dynamic>>(method: method, data: wire);
+    final data = bytes.length <= (providerInlineUnits - 2) ~/ 4 * 3
+        ? await send(base64Encode(bytes))
+        : await withProviderFile(
+            header: {'method': method.name},
+            content: bytes,
+            invoke: send,
+          );
     return data
             ?.whereType<Map>()
             .map((item) => Map<String, dynamic>.from(item))
@@ -324,24 +359,69 @@ abstract class CoreHandlerInterface with CoreInterface {
     );
   }
 
+  /// Null means cancelled before dispatch. Once admitted, even a lost reply
+  /// is a real attempt. Do not discard the outcome if the page later closes.
   @override
-  Future<String> sideLoadExternalProvider({
-    required String providerName,
-    required String data,
-  }) async {
-    return _invokeCommandString(
-      method: ActionMethod.sideLoadExternalProvider,
-      data: json.encode({'providerName': providerName, 'data': data}),
+  Future<String?> updateGeoDataIfCurrent(
+    UpdateGeoDataParams params,
+    bool Function() isCurrent,
+  ) async {
+    bool? admitted;
+    final raw = await _invoke<String>(
+      method: ActionMethod.updateGeoData,
+      data: json.encode(params),
+      isCurrent: () => admitted = isCurrent(),
     );
+    // If readiness itself timed out, the admission guard did not run.
+    if (!(admitted ?? isCurrent())) return null;
+    return CoreCommandOutcome.fromInvoke(raw);
+  }
+
+  static const staleProviderMessage = 'external provider changed during update';
+
+  Future<String> _writeProvider(
+    ActionMethod method,
+    ExternalProvider provider, {
+    String? data,
+  }) async {
+    if (provider.generation?.isNotEmpty != true) return staleProviderMessage;
+    final target = {
+      'providerName': provider.name,
+      'type': provider.type,
+      'generation': provider.generation!,
+    };
+    Future<String> send(String wire) =>
+        _invokeCommandString(method: method, data: wire);
+    if (data == null) return send(jsonEncode(target));
+    if (data.length > providerPayloadLimit) {
+      return 'Provider exceeds the 20 MiB limit';
+    }
+    if (data.length <= providerInlineUnits) {
+      final wire = jsonEncode({...target, 'data': data});
+      if (canInlineProvider(wire)) return send(wire);
+    }
+    try {
+      return await withProviderFile(
+        header: {'method': method.name, ...target},
+        content: data,
+        invoke: send,
+      );
+    } on FormatException {
+      return 'Invalid provider payload or size (20 MiB limit)';
+    } catch (_) {
+      return CoreCommandOutcome.unconfirmed;
+    }
   }
 
   @override
-  Future<String> updateExternalProvider(String providerName) async {
-    return _invokeCommandString(
-      method: ActionMethod.updateExternalProvider,
-      data: providerName,
-    );
-  }
+  Future<String> sideLoadExternalProvider({
+    required ExternalProvider provider,
+    required String data,
+  }) => _writeProvider(ActionMethod.sideLoadExternalProvider, provider, data: data);
+
+  @override
+  Future<String> updateExternalProvider(ExternalProvider provider) =>
+      _writeProvider(ActionMethod.updateExternalProvider, provider);
 
   @override
   Future<String> getConnections() async {
@@ -454,11 +534,18 @@ abstract class CoreHandlerInterface with CoreInterface {
     Duration? timeout,
     bool healthOnly = false,
     String mode = 'full',
+    String? batchOp,
+    String? batchId,
+    String? digest,
+    bool Function()? isCurrent,
   }) async {
     final requestTimeout = timeout ?? Duration(seconds: healthOnly ? 12 : 15);
     final mediaCheckParams = {
       'proxy-name': proxyName,
       'profile-path': ?profilePath,
+      'batchOp': ?batchOp,
+      'batchId': ?batchId,
+      'digest': ?digest,
       'timeout': requestTimeout.inMilliseconds,
       'health-only': healthOnly,
       'mode': mode,
@@ -466,6 +553,7 @@ abstract class CoreHandlerInterface with CoreInterface {
     return await _invoke<String>(
           method: ActionMethod.mediaCheck,
           data: json.encode(mediaCheckParams),
+          isCurrent: isCurrent,
           timeout: requestTimeout,
         ) ??
         '';

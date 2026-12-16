@@ -1,12 +1,12 @@
 package main
 
 import (
+	"core/providerbridge"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"runtime"
 	"syscall"
-	"unsafe"
 )
 
 type Action struct {
@@ -22,7 +22,7 @@ type ActionResult struct {
 	Code      int         `json:"code"`
 	Message   string      `json:"message,omitempty"`
 	PortInUse bool        `json:"portInUse,omitempty"`
-	callback  unsafe.Pointer
+	callback  func(ActionResult)
 }
 
 func (result ActionResult) Json() ([]byte, error) {
@@ -74,6 +74,14 @@ func handleAction(action *Action, result ActionResult) {
 		data := []byte(action.Data.(string))
 		result.success(handleUpdateConfig(data))
 		return
+	case "selectionCommit":
+		request, _ := action.Data.(string)
+		result.success(handleSelection(request))
+		return
+	case "applyCandidate":
+		request, _ := action.Data.(string)
+		result.success(handleApplyCandidate(request))
+		return
 	case setupConfigMethod:
 		data := []byte(action.Data.(string))
 		result.success(handleSetupConfig(data))
@@ -92,7 +100,7 @@ func handleAction(action *Action, result ActionResult) {
 		return
 	case normalizeProviderContentMethod:
 		data := action.Data.(string)
-		proxies, err := handleNormalizeProviderContent(data)
+		proxies, err := normalizeProviderRequest(data)
 		if err != nil {
 			result.error(err.Error())
 			return
@@ -179,25 +187,33 @@ func handleAction(action *Action, result ActionResult) {
 			result.success(value)
 		})
 		return
-	case updateExternalProviderMethod:
-		providerName := action.Data.(string)
-		handleUpdateExternalProvider(providerName, func(value string) {
-			result.success(value)
-		})
-		return
-	case sideLoadExternalProviderMethod:
-		paramsString := action.Data.(string)
-		var params = map[string]string{}
-		err := json.Unmarshal([]byte(paramsString), &params)
-		if err != nil {
-			result.success(err.Error())
-			return
+	case updateExternalProviderMethod, sideLoadExternalProviderMethod:
+		var params struct {
+			providerbridge.Target
+			Data *string         `json:"data"`
+			File *providerTicket `json:"providerFile"`
 		}
-		providerName := params["providerName"]
-		data := params["data"]
-		handleSideLoadExternalProvider(providerName, []byte(data), func(value string) {
-			result.success(value)
-		})
+		raw, ok := action.Data.(string)
+		if !ok || json.Unmarshal([]byte(raw), &params) != nil {
+			result.success("external provider identity required")
+		} else if params.File != nil {
+			if action.Method != sideLoadExternalProviderMethod || params.Data != nil || params.Target != (providerbridge.Target{}) {
+				result.success("invalid provider file request")
+				return
+			}
+			target, payload, err := consumeProviderFile(*params.File, action.Method)
+			if err != nil {
+				result.success(err.Error())
+				return
+			}
+			result.success(providerUpdateResult(externalProviders.SideLoad(target, payload)))
+		} else if action.Method == updateExternalProviderMethod {
+			result.success(providerUpdateResult(externalProviders.Update(params.Target)))
+		} else if params.Data == nil || *params.Data == "" {
+			result.success("external provider content required")
+		} else {
+			result.success(providerUpdateResult(externalProviders.SideLoad(params.Target, []byte(*params.Data))))
+		}
 		return
 	case startLogMethod:
 		handleStartLog()

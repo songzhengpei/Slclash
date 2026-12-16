@@ -8,23 +8,19 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.os.UserManager
-import android.util.Log
 import androidx.core.content.getSystemService
 import com.follow.clash.common.AccessControlMode
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.common.TaskRemovalStopStore
 import com.follow.clash.core.Core
+import com.follow.clash.service.models.AndroidTunPlan
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.VpnOptions
-import com.follow.clash.service.models.getIpv4RouteAddress
-import com.follow.clash.service.models.getIpv6RouteAddress
-import com.follow.clash.service.models.toCIDR
 import com.follow.clash.service.models.shouldAttachVpnHttpProxy
-import com.follow.clash.service.models.tunDnsHijackServers
 import com.follow.clash.service.modules.NotificationModule
 import com.follow.clash.service.modules.SuspendModule
 import com.follow.clash.service.modules.moduleLoader
@@ -50,6 +46,13 @@ internal fun shouldStopRevokedSession(
     revokedSessionId != 0L &&
         current.sessionId == revokedSessionId &&
         current.state != SessionState.STOPPED
+
+internal fun ownsRevokedSession(
+    service: IBaseService,
+    bound: IBaseService?,
+    sessionId: Long,
+    current: SessionSnapshot,
+): Boolean = bound === service && shouldStopRevokedSession(sessionId, current)
 
 class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
 
@@ -86,6 +89,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         val taskRemovalStopRequested = TaskRemovalStopStore.isRequested(this)
         if (taskRemovalStopRequested) {
             VpnRecoveryStore(this).clear()
+        }
+        if (!taskRemovalStopRequested && restorePending(filesDir)) {
+            if (!tunEstablished && !SessionState.keepsRemoteService(State.snapshot.state)) stopSelfResult(startId)
+            return START_NOT_STICKY
         }
         val checkpoint = if (taskRemovalStopRequested) {
             null
@@ -157,26 +164,48 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         super.onDestroy()
     }
 
+    private fun ownsSession(sessionId: Long) = ownsRevokedSession(
+        this, State.delegate?.serviceState?.value?.first, sessionId, State.snapshot,
+    )
+
     override fun onRevoke() {
-        // Android has already deactivated our interface. Publish that fact
-        // synchronously so a later explicit Start cannot reuse a stale
-        // RUNNING session while shutdown is still being dispatched.
+        // Android has already deactivated this interface. Check the physical
+        // instance before invalidating any process-wide recovery state.
         tunEstablished = false
+        val (sessionId, done, revocation) = synchronized(State.lifecycle) {
+            val id = State.snapshot.sessionId
+            if (!ownsSession(id) || VpnRecoveryStore.access.current.blocked) null
+            else Triple(id, State.lifecycle.stopping(), VpnRecoveryStore(this).beginRevocation("vpn_revoked", id))
+        } ?: return super.onRevoke()
         Phase4Mark.emit("vpn_revoked")
-        val revokedSessionId = State.snapshot.sessionId
-        VpnRecoveryStore(this).clear()
         GlobalState.launch {
-            State.runLock.withLock {
-                if (shouldStopRevokedSession(revokedSessionId, State.snapshot)) {
-                    shutdown("vpn_revoked")
+            try {
+                State.runLock.withLock {
+                    if (!revocation.isCurrent) return@withLock
+                    VpnRecoveryWatchdog.cancel(this@VpnService)
+                    val active = ownsSession(sessionId)
                     val stopped = SessionSnapshot.stopped(
                         ServiceErrorCode.VPN_REVOKED,
                         "VPN ownership was revoked by Android",
                     )
-                    val finishRevocation = State.onVpnRevoked
-                    if (finishRevocation != null) finishRevocation(stopped)
-                    else State.snapshot = stopped
+                    val receipt = CleanupReceipt(stopped)
+                    val result = if (active) physicalStop { shutdown("vpn_revoked") }
+                        else ServiceOperationResult.success()
+                    receipt.confirmed = revocation.finishLocked {
+                        receipt.confirmed = true
+                        if (State.snapshot == stopped.withRevocation(false)) State.snapshot = stopped
+                    }
+                    if (active && revocation.isCurrent) {
+                        val snapshot = State.cleanup.resolveLocked(
+                            State.snapshot, State.delegateGeneration, State.delegate, result, receipt,
+                        )
+                        val finishRevocation = State.onVpnRevoked
+                        if (finishRevocation != null) finishRevocation(snapshot)
+                        else State.snapshot = snapshot
+                    }
                 }
+            } finally {
+                done.complete(Unit)
             }
         }
         super.onRevoke()
@@ -244,19 +273,6 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         return getPackageNameForUid(nextUid)
     }
 
-    val VpnOptions.address
-        get(): String = buildString {
-            append(IPV4_ADDRESS)
-            if (ipv6) {
-                append(",")
-                append(IPV6_ADDRESS)
-            }
-        }
-
-    val VpnOptions.dns
-        get(): String = tunDnsHijackServers(ipv6)
-
-
     override fun onLowMemory() {
         Core.forceGC()
         super.onLowMemory()
@@ -280,27 +296,12 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             "vpn_tun_observed",
             mapOf("phase" to "establish_begin", "tun_present" to false),
         )
+        val plan = AndroidTunPlan(options)
         val fd = with(Builder()) {
-            val cidr = IPV4_ADDRESS.toCIDR()
-            addAddress(cidr.address, cidr.prefixLength)
-            Log.d(
-                "addAddress", "address: ${cidr.address} prefixLength:${cidr.prefixLength}"
-            )
-            val routes4 = options.getIpv4RouteAddress()
-            if (routes4.isEmpty()) addRoute(NET_ANY, 0)
-            else routes4.forEach { addRoute(it.address, it.prefixLength) }
-            if (options.ipv6) {
-                val address6 = IPV6_ADDRESS.toCIDR()
-                addAddress(address6.address, address6.prefixLength)
-                val routes6 = options.getIpv6RouteAddress()
-                if (routes6.isEmpty()) addRoute(NET_ANY6, 0)
-                else routes6.forEach { addRoute(it.address, it.prefixLength) }
-            }
-            addDnsServer(DNS)
-            if (options.ipv6) {
-                addDnsServer(DNS6)
-            }
-            setMtu(9000)
+            plan.addresses.forEach { addAddress(it.address, it.prefixLength) }
+            plan.routes.forEach { addRoute(it.address, it.prefixLength) }
+            plan.dnsServers.forEach { addDnsServer(it) }
+            setMtu(plan.mtu)
             options.accessControlProps.let { accessControl ->
                 if (accessControl.enable) {
                     when (accessControl.mode) {
@@ -355,6 +356,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                 )
             }
             Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "builder_establish_begin"))
+            check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
             establish()?.detachFd()
                 ?: throw NullPointerException("Establish VPN rejected by system")
         }
@@ -362,14 +364,14 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             "vpn_tun_observed",
             mapOf("phase" to "establish_complete", "fd_valid" to (fd >= 0)),
         )
-        GlobalState.log("TUN dns hijack ${options.dns}")
+        GlobalState.log("TUN dns hijack ${plan.dns}")
         val started = Core.startTun(
             fd,
             protectSocket = this::protect,
             resolverProcess = this::resolverProcess,
-            options.stack,
-            options.address,
-            options.dns
+            plan.stack,
+            plan.address,
+            plan.dns
         )
         Phase4Mark.emit(
             "vpn_tun_observed",
@@ -382,6 +384,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                 "Native TUN listener failed to start",
             )
         }
+        check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
         tunEstablished = true
         Phase4Mark.emit(
             "vpn_tun_observed",
@@ -542,15 +545,6 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         clearResolverCache()
         shutdownComplete = true
         if (stopService) stopSelf()
-    }
-
-    companion object {
-        private const val IPV4_ADDRESS = "172.19.0.1/30"
-        private const val IPV6_ADDRESS = "fdfe:dcba:9876::1/126"
-        private const val DNS = "172.19.0.2"
-        private const val DNS6 = "fdfe:dcba:9876::2"
-        private const val NET_ANY = "0.0.0.0"
-        private const val NET_ANY6 = "::"
     }
 }
 

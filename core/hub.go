@@ -35,7 +35,6 @@ import (
 
 var (
 	isInit                = false
-	externalProviders     = map[string]cp.Provider{}
 	logSubscriber         observable.Subscription[log.Event]
 	proxiesCache          ProxiesData
 	proxiesCacheRawCount  int
@@ -67,6 +66,7 @@ func initClashLocked(paramsString string) bool {
 	}
 	version = params.Version
 	constant.SetHomeDir(params.HomeDir)
+	go sweepProviderFiles(params.HomeDir, time.Now())
 	isInit = true
 	return isInit
 }
@@ -121,6 +121,8 @@ func handleShutdown() bool {
 	isRunning = false
 	stopListeners()
 	executor.Shutdown()
+	activeConfigSHA = ""
+	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
 	handleForceGC()
 	isInit = false
@@ -243,12 +245,6 @@ func snapshotProviderCacheVersions(providers map[string]cp.ProxyProvider) map[st
 		}
 	}
 	return versions
-}
-
-func invalidateProxiesCache() {
-	runLock.Lock()
-	defer runLock.Unlock()
-	invalidateProxiesCacheLocked()
 }
 
 func invalidateProxiesCacheLocked() {
@@ -428,8 +424,8 @@ func getProxyNameList() []string {
 		return nil
 	}
 
-	if len(currentProxyGroupNames) > 0 {
-		return append([]string{}, currentProxyGroupNames...)
+	if len(currentGroups.names) > 0 {
+		return append([]string{}, currentGroups.names...)
 	}
 
 	names := make([]string, 0, len(currentConfig.Proxies))
@@ -495,9 +491,9 @@ func handleCloseConnection(connectionId string) bool {
 func handleGetExternalProviders() string {
 	runLock.Lock()
 	defer runLock.Unlock()
-	externalProviders = getExternalProvidersRaw()
-	eps := make([]ExternalProvider, 0)
-	for _, p := range externalProviders {
+	providers := externalProviders.SourcesLocked().All()
+	eps := make([]ExternalProvider, 0, len(providers))
+	for _, p := range providers {
 		externalProvider, err := toExternalProvider(p)
 		if err != nil {
 			continue
@@ -505,6 +501,9 @@ func handleGetExternalProviders() string {
 		eps = append(eps, *externalProvider)
 	}
 	slices.SortFunc(eps, func(a, b ExternalProvider) int {
+		if a.Name == b.Name {
+			return cmp.Compare(a.Type, b.Type)
+		}
 		return cmp.Compare(a.Name, b.Name)
 	})
 	data, err := json.Marshal(eps)
@@ -517,8 +516,8 @@ func handleGetExternalProviders() string {
 func handleGetExternalProvider(externalProviderName string) string {
 	runLock.Lock()
 	defer runLock.Unlock()
-	externalProvider, exist := externalProviders[externalProviderName]
-	if !exist {
+	externalProvider, err := externalProviders.SourcesLocked().Resolve(externalProviderName)
+	if err != nil {
 		return ""
 	}
 	e, err := toExternalProvider(externalProvider)
@@ -565,40 +564,11 @@ func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) 
 	}()
 }
 
-func handleUpdateExternalProvider(providerName string, fn func(value string)) {
-	go func() {
-		externalProvider, exist := externalProviders[providerName]
-		if !exist {
-			fn("external provider is not exist")
-			return
-		}
-		err := externalProvider.Update()
-		if err != nil {
-			fn(err.Error())
-			return
-		}
-		invalidateProxiesCache()
-		fn("")
-	}()
-}
-
-func handleSideLoadExternalProvider(providerName string, data []byte, fn func(value string)) {
-	go func() {
-		runLock.Lock()
-		defer runLock.Unlock()
-		externalProvider, exist := externalProviders[providerName]
-		if !exist {
-			fn("external provider is not exist")
-			return
-		}
-		err := sideUpdateExternalProvider(externalProvider, data)
-		if err != nil {
-			fn(err.Error())
-			return
-		}
-		invalidateProxiesCacheLocked()
-		fn("")
-	}()
+func providerUpdateResult(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func handleSuspend(suspended bool) bool {
@@ -873,8 +843,12 @@ func handleNormalizeProviderContent(encoded string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return normalizeProviderContent(buf)
+}
+
+func normalizeProviderContent(buf []byte) ([]map[string]any, error) {
 	schema := &providerContentSchema{}
-	if err = yaml.Unmarshal(buf, schema); err != nil || schema.Proxies == nil {
+	if err := yaml.Unmarshal(buf, schema); err != nil || schema.Proxies == nil {
 		proxies, convertErr := convert.ConvertsV2Ray(buf)
 		if convertErr != nil {
 			if err != nil {
@@ -899,5 +873,30 @@ func handleQuickSetup(initParams, setupParams string) string {
 	if !initClashLocked(initParams) {
 		return "init failed"
 	}
-	return setupConfigLocked([]byte(setupParams))
+	// A confirmed document can lose its provider cache between launches.
+	// Keep initialization, provider materialization and readiness under the
+	// same lock, before the native service is allowed to start listeners.
+	params := defaultSetupParams()
+	request := struct {
+		*SetupParams
+		DegradedTicket string `json:"slclash-degraded-ticket"`
+	}{SetupParams: params}
+	if err := json.Unmarshal([]byte(setupParams), &request); err != nil {
+		return err.Error()
+	}
+	if err := applyConfigLocked(params); err != nil {
+		return err.Error()
+	}
+	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap)
+	if err != nil {
+		activeConfigSHA = ""
+		return err.Error()
+	}
+	// Android opts in with a one-use ticket on the wire only. Legacy callers
+	// still receive empty success, even when using an explicit empty fallback.
+	selectionTemporaryOnly = degraded
+	if degraded && request.DegradedTicket != "" {
+		return "slclash-degraded:" + request.DegradedTicket
+	}
+	return ""
 }

@@ -61,6 +61,9 @@ type TestDelayParams struct {
 }
 
 type MediaCheckParams struct {
+	BatchOp     string `json:"batchOp,omitempty"`
+	BatchID     string `json:"batchId,omitempty"`
+	Digest      string `json:"digest,omitempty"`
 	ProxyName   string `json:"proxy-name"`
 	ProfilePath string `json:"profile-path"`
 	Timeout     int64  `json:"timeout"`
@@ -69,6 +72,7 @@ type MediaCheckParams struct {
 }
 
 type ExternalProvider struct {
+	Generation       string                     `json:"generation"`
 	Name             string                     `json:"name"`
 	Type             string                     `json:"type"`
 	VehicleType      string                     `json:"vehicle-type"`
@@ -84,44 +88,44 @@ type ProxiesData struct {
 }
 
 const (
-	messageMethod                  Method = "message"
-	initClashMethod                Method = "initClash"
-	getIsInitMethod                Method = "getIsInit"
-	forceGcMethod                  Method = "forceGc"
-	shutdownMethod                 Method = "shutdown"
-	validateConfigMethod           Method = "validateConfig"
-	updateConfigMethod             Method = "updateConfig"
-	getProxiesMethod               Method = "getProxies"
+	messageMethod                    Method = "message"
+	initClashMethod                  Method = "initClash"
+	getIsInitMethod                  Method = "getIsInit"
+	forceGcMethod                    Method = "forceGc"
+	shutdownMethod                   Method = "shutdown"
+	validateConfigMethod             Method = "validateConfig"
+	updateConfigMethod               Method = "updateConfig"
+	getProxiesMethod                 Method = "getProxies"
 	materializeProfileSnapshotMethod Method = "materializeProfileSnapshot"
-	normalizeProviderContentMethod Method = "normalizeProviderContent"
-	changeProxyMethod              Method = "changeProxy"
-	unfixProxyMethod               Method = "unfixProxy"
-	getTrafficMethod               Method = "getTraffic"
-	getTotalTrafficMethod          Method = "getTotalTraffic"
-	getTrafficSnapshotMethod       Method = "getTrafficSnapshot"
-	resetTrafficMethod             Method = "resetTraffic"
-	asyncTestDelayMethod           Method = "asyncTestDelay"
-	mediaCheckMethod               Method = "mediaCheck"
-	getConnectionsMethod           Method = "getConnections"
-	closeConnectionsMethod         Method = "closeConnections"
-	resetConnectionsMethod         Method = "resetConnections"
-	closeConnectionMethod          Method = "closeConnection"
-	getExternalProvidersMethod     Method = "getExternalProviders"
-	getExternalProviderMethod      Method = "getExternalProvider"
-	getCountryCodeMethod           Method = "getCountryCode"
-	getMemoryMethod                Method = "getMemory"
-	updateGeoDataMethod            Method = "updateGeoData"
-	updateExternalProviderMethod   Method = "updateExternalProvider"
-	sideLoadExternalProviderMethod Method = "sideLoadExternalProvider"
-	startLogMethod                 Method = "startLog"
-	stopLogMethod                  Method = "stopLog"
-	startListenerMethod            Method = "startListener"
-	stopListenerMethod             Method = "stopListener"
-	updateDnsMethod                Method = "updateDns"
-	crashMethod                    Method = "crash"
-	setupConfigMethod              Method = "setupConfig"
-	getConfigMethod                Method = "getConfig"
-	deleteFile                     Method = "deleteFile"
+	normalizeProviderContentMethod   Method = "normalizeProviderContent"
+	changeProxyMethod                Method = "changeProxy"
+	unfixProxyMethod                 Method = "unfixProxy"
+	getTrafficMethod                 Method = "getTraffic"
+	getTotalTrafficMethod            Method = "getTotalTraffic"
+	getTrafficSnapshotMethod         Method = "getTrafficSnapshot"
+	resetTrafficMethod               Method = "resetTraffic"
+	asyncTestDelayMethod             Method = "asyncTestDelay"
+	mediaCheckMethod                 Method = "mediaCheck"
+	getConnectionsMethod             Method = "getConnections"
+	closeConnectionsMethod           Method = "closeConnections"
+	resetConnectionsMethod           Method = "resetConnections"
+	closeConnectionMethod            Method = "closeConnection"
+	getExternalProvidersMethod       Method = "getExternalProviders"
+	getExternalProviderMethod        Method = "getExternalProvider"
+	getCountryCodeMethod             Method = "getCountryCode"
+	getMemoryMethod                  Method = "getMemory"
+	updateGeoDataMethod              Method = "updateGeoData"
+	updateExternalProviderMethod     Method = "updateExternalProvider"
+	sideLoadExternalProviderMethod   Method = "sideLoadExternalProvider"
+	startLogMethod                   Method = "startLog"
+	stopLogMethod                    Method = "stopLog"
+	startListenerMethod              Method = "startListener"
+	stopListenerMethod               Method = "stopListener"
+	updateDnsMethod                  Method = "updateDns"
+	crashMethod                      Method = "crash"
+	setupConfigMethod                Method = "setupConfig"
+	getConfigMethod                  Method = "getConfig"
+	deleteFile                       Method = "deleteFile"
 )
 
 type Method string
