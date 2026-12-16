@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:path/path.dart';
 
 import 'package:fl_clash/common/common.dart';
@@ -483,132 +484,132 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> autoCheckUpdate() async {
-    if (!ref.read(appSettingProvider).autoCheckUpdate) return;
+    if (globalState.isPre || !ref.read(appSettingProvider).autoCheckUpdate) return;
     final res = await request.checkForUpdate();
-    checkUpdateResultHandle(data: res);
+    await checkUpdateResultHandle(data: res);
   }
 
+  bool _showingUpdate = false;
+
   Future<void> checkUpdateResultHandle({
-    Map<String, dynamic>? data,
+    UpdateCheck? data,
     bool isUser = false,
   }) async {
-    if (data != null) {
-      final tagName = data['tag_name'];
-      final body = data['body'];
-      final submits = utils.parseReleaseBody(body);
+    if (_showingUpdate) return;
+    _showingUpdate = true;
+    try {
+      final status = data?.status ?? UpdateStatus.failed;
+      if (status == UpdateStatus.manual && !isUser) return;
+      if (globalState.isPre || (status == UpdateStatus.manual && data!.tag.isEmpty)) {
+        if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
+        return;
+      }
+      if (data == null ||
+          status == UpdateStatus.current ||
+          status == UpdateStatus.failed) {
+        if (isUser) {
+          await globalState.showCommonDialog<void>(
+            child: _UpdateStatusDialog(
+              title: currentAppLocalizations.checkUpdate,
+              message: status == UpdateStatus.current
+                  ? currentAppLocalizations.checkUpdateError
+                  : currentAppLocalizations.networkException,
+              icon: SurgeIcons.verified,
+            ),
+          );
+        }
+        return;
+      }
       final res = await globalState.showCommonDialog<bool>(
         child: _UpdateAvailableDialog(
-          tagName: tagName?.toString() ?? '',
-          submits: submits,
+          tagName: data.tag,
+          submits: utils.parseReleaseBody(data.body),
           cancelText: isUser
               ? currentAppLocalizations.cancel
               : currentAppLocalizations.noLongerRemind,
         ),
       );
       if (res == true) {
-        await _downloadAndInstallUpdate(data);
+        final apk = data.apk;
+        if (apk == null) {
+          await launchUrl(Uri.parse(officialReleasesPage));
+          return;
+        }
+        await _downloadAndInstallUpdate(apk);
       } else if (!isUser && res == false) {
         ref
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(autoCheckUpdate: false));
       }
-    } else if (isUser) {
-      globalState.showCommonDialog<void>(
-        child: _UpdateStatusDialog(
-          title: currentAppLocalizations.checkUpdate,
-          message: currentAppLocalizations.checkUpdateError,
-          icon: SurgeIcons.verified,
-        ),
-      );
+    } finally {
+      _showingUpdate = false;
     }
   }
 
-  Map<String, dynamic>? _resolveAndroidApkAsset(Map<String, dynamic> data) {
-    final assets = data['assets'];
-    if (assets is! List) return null;
-    final apkAssets = assets.whereType<Map<String, dynamic>>().where((asset) {
-      final name = asset['name']?.toString().toLowerCase() ?? '';
-      final url = asset['browser_download_url']?.toString() ?? '';
-      return name.endsWith('.apk') && url.isNotEmpty;
-    }).toList();
-    if (apkAssets.isEmpty) return null;
-    return apkAssets.firstWhere(
-      (asset) =>
-          asset['name']?.toString().toLowerCase().contains('arm64-v8a') == true,
-      orElse: () => apkAssets.first,
-    );
-  }
-
-  Future<void> _downloadAndInstallUpdate(Map<String, dynamic> data) async {
-    final asset = _resolveAndroidApkAsset(data);
-    if (asset == null) {
-      launchUrl(Uri.parse('https://github.com/$repository/releases/latest'));
-      return;
-    }
-
-    final url = asset['browser_download_url']?.toString();
-    final name = asset['name']?.toString() ?? 'SlClash-update.apk';
-    final expectedSha256 = githubAssetSha256(asset['digest']);
-    if (url == null || url.isEmpty || expectedSha256 == null) {
-      launchUrl(Uri.parse('https://github.com/$repository/releases/latest'));
-      return;
-    }
-
+  Future<void> _downloadAndInstallUpdate(AndroidUpdateApk apk) async {
+    final context = globalState.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
     final progress = ValueNotifier<double?>(0);
-    final dialogContext = globalState.navigatorKey.currentContext!;
-    var dialogClosed = false;
-    void closeProgressDialog() {
-      if (dialogClosed || !dialogContext.mounted) return;
-      dialogClosed = true;
-      Navigator.of(dialogContext).pop();
-    }
-
-    unawaited(
-      globalState.showCommonDialog<void>(
-        context: dialogContext,
-        dismissible: false,
-        child: _UpdateDownloadProgressDialog(progress: progress),
+    final cancel = CancelToken();
+    ModalRoute<void>? progressRoute;
+    var finished = false;
+    final dialog = globalState.showCommonDialog<void>(
+      context: context,
+      dismissible: false,
+      child: Builder(
+        builder: (context) {
+          progressRoute = ModalRoute.of<void>(context);
+          return _UpdateDownloadProgressDialog(progress: progress);
+        },
       ),
-    );
-
-    await globalState.safeRun<void>(
-      () async {
-        final cacheDir = await appPath.cacheDir.future;
-        final updateDir = Directory(p.join(cacheDir.path, 'updates'));
-        if (!updateDir.existsSync()) {
-          updateDir.createSync(recursive: true);
-        }
-        for (final file in updateDir.listSync()) {
-          if (file is File && file.path.endsWith('.apk')) {
-            file.deleteSync();
+    ).whenComplete(() {
+      if (!finished) cancel.cancel();
+    });
+    UpdateInstallOutcome outcome;
+    try {
+      outcome = await request.updates.install(
+        apk: apk,
+        cache: await appPath.cacheDir.future.timeout(const Duration(seconds: 10)),
+        cancel: cancel,
+        onReceiveProgress: (received, total) {
+          if (cancel.isCancelled || finished) return;
+          progress.value = total > 0 ? (received / total).clamp(0, 1) : null;
+        },
+        launch: (path, candidate) async {
+          if (!context.mounted || cancel.isCancelled) {
+            return UpdateInstallOutcome.cancelled;
           }
-        }
-
-        final apkPath = p.join(updateDir.path, name);
-        await request.downloadUpdate(
-          officialUrl: url,
-          savePath: apkPath,
-          expectedSha256: expectedSha256,
-          onReceiveProgress: (received, total) {
-            if (total > 0) {
-              progress.value = (received / total).clamp(0, 1);
-            } else {
-              progress.value = null;
-            }
-          },
-        );
-        progress.value = 1;
-        closeProgressDialog();
-        final installed = await app?.installApk(apkPath) ?? false;
-        if (!installed) {
-          throw currentAppLocalizations.allowUnknownAppInstall;
-        }
-      },
-      title: currentAppLocalizations.download,
-      silence: false,
-    );
-    closeProgressDialog();
-    progress.dispose();
+          progress.value = 1;
+          return await app?.installApk(path, candidate) ??
+              UpdateInstallOutcome.unavailable;
+        },
+      );
+    } catch (_) {
+      outcome = UpdateInstallOutcome.unavailable;
+    } finally {
+      finished = true;
+      if (progressRoute == null) await WidgetsBinding.instance.endOfFrame;
+      final route = progressRoute;
+      if (route != null && route.isActive) {
+        route.navigator?.removeRoute(route);
+      }
+      await dialog;
+      progress.dispose();
+    }
+    commonPrint.log('update-install:${outcome.name}', logLevel: LogLevel.info);
+    switch (outcome) {
+      case UpdateInstallOutcome.launched:
+      case UpdateInstallOutcome.cancelled:
+      case UpdateInstallOutcome.busy:
+        return;
+      case UpdateInstallOutcome.permissionRequired:
+        globalState.showNotifier(currentAppLocalizations.allowUnknownAppInstall);
+      case UpdateInstallOutcome.unavailable:
+        return;
+      case UpdateInstallOutcome.rejected:
+      case UpdateInstallOutcome.failed:
+        await launchUrl(Uri.parse(officialReleasesPage));
+    }
   }
 }
 

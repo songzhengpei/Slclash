@@ -66,11 +66,21 @@ class App {
         false;
   }
 
-  Future<bool> installApk(String path) async {
-    return await methodChannel.invokeMethod<bool>('installApk', {
-          'path': path,
-        }) ??
-        false;
+  Future<UpdateInstallOutcome> installApk(
+    String path,
+    AndroidUpdateApk apk,
+  ) async {
+    final outcome = await methodChannel.invokeMethod<String>('installApk', {
+      'path': path,
+      'sha256': apk.sha256,
+      'versionName': apk.versionName,
+    });
+    return switch (outcome) {
+      'launched' => UpdateInstallOutcome.launched,
+      'permissionRequired' => UpdateInstallOutcome.permissionRequired,
+      'rejected' => UpdateInstallOutcome.rejected,
+      _ => UpdateInstallOutcome.unavailable,
+    };
   }
 
   Future<ImageProvider?> getPackageIcon(String packageName) async {
