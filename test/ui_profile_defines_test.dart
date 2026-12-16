@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/common/ui_renewal.dart';
+import 'package:fl_clash/views/proxies/header_lab.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -44,8 +49,21 @@ void main() {
     'SLCLASH_R53': true,
   };
 
+  test('debug stays on the original UI even with beta build defines', () {
+    expect(betaUiRelease, isFalse);
+    expect(uiRenewalEnabled, isFalse);
+    expect(useR49, isFalse);
+    expect(useR53, isFalse);
+    expect(navFinishEnabled, isFalse);
+    expect(sheetFinishEnabled, isFalse);
+    expect(headerMaterialEnabled, isFalse);
+    expect(navLabEnabled, isFalse);
+    expect(sheetLabEnabled, isFalse);
+    expect(headerLabEnabled, isFalse);
+  });
+
   test(
-    'Profile builds retain the approved dashboard, navigation and proxy UI',
+    'Profile and beta builds retain the approved dashboard, navigation and proxy UI',
     () {
       final defines =
           jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;

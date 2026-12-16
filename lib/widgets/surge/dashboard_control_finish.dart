@@ -1,7 +1,8 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 
 const bool dashboardFinishEnabled =
-    kProfileMode && bool.fromEnvironment('SL_HERO_CONTROLS');
+    uiRenewalEnabled && bool.fromEnvironment('SL_HERO_CONTROLS');
 
 enum DashboardControlFinish { original, satin, glass }
 

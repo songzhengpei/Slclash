@@ -1,7 +1,8 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 
 const bool navShapeEnabled =
-    kProfileMode && bool.fromEnvironment('SL_NAV_SHAPE');
+    uiRenewalEnabled && bool.fromEnvironment('SL_NAV_SHAPE');
 
 enum NavShape { original, floating, dock, integrated, base, beacon }
 

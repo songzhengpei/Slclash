@@ -5,16 +5,18 @@ import 'dart:ui' show FramePhase, FrameTiming;
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'surge_nav_shape.dart';
 import 'surge_sheet_lab.dart';
 
-const bool navLabEnabled =
+const bool navFinishEnabled =
     navShapeEnabled ||
-    sheetLabEnabled ||
-    (kProfileMode && bool.fromEnvironment('SL_NAV_LAB'));
+    sheetFinishEnabled ||
+    (uiRenewalEnabled && bool.fromEnvironment('SL_NAV_LAB'));
+const bool navLabEnabled = kProfileMode && navFinishEnabled;
 
 enum NavFinish { original, fade, frost, gaussian, glass, lens }
 

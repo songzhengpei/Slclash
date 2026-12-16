@@ -1,11 +1,11 @@
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
 
-const useR51 = kProfileMode && bool.fromEnvironment('SLCLASH_R51');
+const useR51 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R51');
 
 class OverwriteGlass extends InheritedWidget {
   const OverwriteGlass({super.key, required this.close, required super.child});

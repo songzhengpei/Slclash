@@ -4,10 +4,10 @@ import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
-const useR45 = kProfileMode && bool.fromEnvironment('SLCLASH_R45');
+const useR45 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R45');
 
 class ActivityEmpty extends StatelessWidget {
   const ActivityEmpty({

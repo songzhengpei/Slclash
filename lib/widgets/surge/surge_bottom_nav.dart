@@ -82,7 +82,10 @@ class SurgeBottomNav extends StatelessWidget {
     if (navLabEnabled) {
       return SurgeNavLab(childBuilder: _buildBar);
     }
-    return _buildBar(context, NavFinish.original);
+    return _buildBar(
+      context,
+      navFinishEnabled ? NavFinish.glass : NavFinish.original,
+    );
   }
 
   @visibleForTesting

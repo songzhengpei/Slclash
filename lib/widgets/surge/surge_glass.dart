@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 
 /// Shared background treatment for surfaces using the 04 material.
 abstract final class SurgeGlass {
   static const bool enabled =
-      kProfileMode && bool.fromEnvironment('SLCLASH_GLASS_04');
+      uiRenewalEnabled && bool.fromEnvironment('SLCLASH_GLASS_04');
 
   static double tint(bool dark) => dark ? .52 : .44;
   static double controlTint(bool dark) => dark ? .45 : .46;

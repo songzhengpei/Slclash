@@ -1,11 +1,11 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
 const bool heroIdentityEnabled =
-    kProfileMode && bool.fromEnvironment('SL_HERO_IDENTITY');
+    uiRenewalEnabled && bool.fromEnvironment('SL_HERO_IDENTITY');
 
 enum HeroIdentity { original, route, orbit, fork }
 
@@ -35,6 +35,7 @@ class HeroIdentityLab extends StatelessWidget {
     if (!heroIdentityEnabled && !dashboardFinishEnabled) {
       return builder(context, HeroIdentity.original);
     }
+    if (betaUiRelease) return builder(context, _identity.value);
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onLongPress: () => _choose(context),

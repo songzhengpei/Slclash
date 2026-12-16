@@ -1,4 +1,5 @@
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -9,15 +10,15 @@ const String _rawDashboardSurface = String.fromEnvironment(
 );
 
 /// Test-only override for exercising surface variants inside `flutter test`,
-/// where [kProfileMode] is false. Ignored in profile and release builds.
+/// where [uiRenewalEnabled] is false. Ignored in profile and release builds.
 @visibleForTesting
 DashboardSurfaceVariant? debugDashboardSurfaceVariantOverride;
 
 /// Resolves the active dashboard surface variant from dart-define and build
-/// mode. Only `matte` and `ambient` take effect, and only in profile mode.
+/// mode. Only `matte` and `ambient` take effect, in Profile or beta release builds.
 DashboardSurfaceVariant resolveDashboardSurfaceVariant({
   String rawValue = _rawDashboardSurface,
-  bool isProfileMode = kProfileMode,
+  bool isProfileMode = uiRenewalEnabled,
 }) {
   if (!isProfileMode) {
     return DashboardSurfaceVariant.control;

@@ -1,9 +1,9 @@
 import 'package:fl_clash/views/tool_detail.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
-const useR46 = kProfileMode && bool.fromEnvironment('SLCLASH_R46');
+const useR46 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R46');
 
 class AdvancedEmpty extends StatelessWidget {
   const AdvancedEmpty({super.key, required this.symbol, required this.label});

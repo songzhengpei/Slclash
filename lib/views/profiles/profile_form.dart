@@ -2,12 +2,12 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
 import 'url_import_decoration.dart';
 
-const bool useR38 = kProfileMode && bool.fromEnvironment('SLCLASH_R38');
+const bool useR38 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R38');
 
 // The interval field can disappear before its controller is disposed.
 Duration profileUpdateDuration({

@@ -4,11 +4,11 @@ import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const bool useR42 = kProfileMode && bool.fromEnvironment('SLCLASH_R42');
+const bool useR42 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R42');
 
 // Scope the readiness check to this visit and profile. In particular, don't
 // restart the check when connecting changes coreStatusProvider.

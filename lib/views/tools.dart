@@ -14,7 +14,7 @@ import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/views/hotkey.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -30,7 +30,7 @@ import 'tools_shortcuts.dart';
 
 part 'tools_settings.dart';
 
-const bool useR40 = kProfileMode && bool.fromEnvironment('SLCLASH_R40');
+const bool useR40 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R40');
 
 class ToolsView extends ConsumerStatefulWidget {
   const ToolsView({super.key, this.renewal = useR40});

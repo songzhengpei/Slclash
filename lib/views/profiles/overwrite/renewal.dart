@@ -6,11 +6,11 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'custom/widgets.dart';
 
-const bool useR47 = kProfileMode && bool.fromEnvironment('SLCLASH_R47');
+const bool useR47 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R47');
 
 String overwriteCopy(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;

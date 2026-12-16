@@ -5,7 +5,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -37,7 +37,7 @@ class SmartAutoStopApplicationsItem extends ConsumerWidget {
 class SmartPauseApplicationsPage extends ConsumerStatefulWidget {
   const SmartPauseApplicationsPage({
     super.key,
-    this.renewal = kProfileMode && const bool.fromEnvironment('SLCLASH_R41'),
+    this.renewal = uiRenewalEnabled && const bool.fromEnvironment('SLCLASH_R41'),
   });
 
   final bool renewal;

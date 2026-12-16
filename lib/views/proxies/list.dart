@@ -144,7 +144,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
       ? ProxyColumnScrollController()
       : ScrollController();
   double? _returnOffset;
-  final _labPosition = headerLabEnabled
+  final _labPosition = headerMaterialEnabled
       ? ValueNotifier<HeaderPosition?>(null)
       : null;
   final _labelPlaybackCoordinator = ProxyLabelPlaybackCoordinator();
@@ -272,7 +272,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
   }
 
   void _adjustHeader([double? anchor]) {
-    if (headerLabEnabled) {
+    if (headerMaterialEnabled) {
       _labPosition!.value = _controller.hasClients
           ? pinnedHeaderPosition(
               _headerOffset,
@@ -879,7 +879,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
                 child: LayoutBuilder(
                   builder: (_, container) {
                     containerHeight = container.maxHeight;
-                    if (headerLabEnabled) {
+                    if (headerMaterialEnabled) {
                       return _labHeader(
                         ref,
                         state.groups,

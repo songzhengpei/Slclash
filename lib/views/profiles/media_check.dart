@@ -12,6 +12,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,7 +23,7 @@ part 'media_check_art.dart';
 part 'media_check_results.dart';
 part 'media_check_controls.dart';
 
-const bool useR39 = kProfileMode && bool.fromEnvironment('SLCLASH_R39');
+const bool useR39 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R39');
 
 int _regionPriority(String region) {
   if (region.toUpperCase() == 'SG') return 2;

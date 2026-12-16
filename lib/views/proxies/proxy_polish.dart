@@ -1,22 +1,22 @@
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 
 const bool proxyPolishEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R28');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R28');
 
 const bool proxyHierarchyEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R29');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R29');
 
 const bool proxyDetailEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R30');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R30');
 
 const bool proxyDensityEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R31');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R31');
 
 const bool proxyRefinementEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R32');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R32');
 
 const bool proxyToolbarEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R33');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R33');
 
 const bool proxySheetsEnabled =
-    kProfileMode && bool.fromEnvironment('SLCLASH_R34');
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R34');

@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 part 'sl_icon_network.dart';
 part 'sl_icon_detail.dart';
 
-const useR49 = kProfileMode && bool.fromEnvironment('SLCLASH_R49');
+const useR49 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R49');
 
 typedef _Glyph = bool Function(Canvas, IconData, Color, Color?, Brightness);
 
@@ -57,7 +57,9 @@ class SlIcon extends Icon {
   @override
   Widget build(BuildContext context) {
     final glyph = icon;
-    if (!renewal || kReleaseMode || glyph == null) return super.build(context);
+    if (!renewal || (kReleaseMode && !useR49) || glyph == null) {
+      return super.build(context);
+    }
     final draw = _resolve(glyph);
     if (draw == null) return super.build(context);
     final theme = IconTheme.of(context);

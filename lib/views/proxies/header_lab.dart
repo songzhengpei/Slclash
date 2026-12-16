@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show FramePhase, PlatformDispatcher;
 
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -8,8 +9,9 @@ import 'package:flutter/scheduler.dart';
 import 'common.dart';
 import 'header_material.dart';
 
-bool get headerLabEnabled =>
-    kProfileMode && const bool.fromEnvironment('SLCLASH_M02');
+const bool headerMaterialEnabled =
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_M02');
+const bool headerLabEnabled = kProfileMode && headerMaterialEnabled;
 
 final headerMaterialChoice = ValueNotifier<HeaderMaterial>(
   HeaderMaterial.clear,

@@ -1,7 +1,9 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 
-const bool sheetLabEnabled =
-    kProfileMode && bool.fromEnvironment('SL_SHEET_LAB');
+const bool sheetFinishEnabled =
+    uiRenewalEnabled && bool.fromEnvironment('SL_SHEET_LAB');
+const bool sheetLabEnabled = kProfileMode && sheetFinishEnabled;
 
 enum SheetFinish { original, matte, glass, balanced, full, layered }
 
@@ -9,7 +11,7 @@ enum SheetFinish { original, matte, glass, balanced, full, layered }
 SheetFinish _finish = SheetFinish.layered;
 
 SheetFinish get currentSheetFinish =>
-    sheetLabEnabled ? _finish : SheetFinish.original;
+    sheetFinishEnabled ? _finish : SheetFinish.original;
 
 void selectSheetFinish(SheetFinish finish) {
   if (sheetLabEnabled) _finish = finish;

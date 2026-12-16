@@ -8,7 +8,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -17,7 +17,7 @@ import 'network_trigger_preview.dart';
 
 part 'network_settings.dart';
 
-const bool useR41 = kProfileMode && bool.fromEnvironment('SLCLASH_R41');
+const bool useR41 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R41');
 
 class VPNItem extends ConsumerWidget {
   const VPNItem({super.key});

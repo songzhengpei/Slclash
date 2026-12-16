@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
 const heroContrast = HeroContrast(
-  profile: kProfileMode,
+  profile: uiRenewalEnabled,
   variant: String.fromEnvironment('SL_HERO_CONTRAST'),
 );
 

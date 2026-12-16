@@ -66,6 +66,12 @@ gh workflow run slclash-android-beta.yml --ref beta -f tag="YYYY.MM.DD-beta"
 gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
 ```
 
+### Beta 覆盖安装核验
+
+Beta 使用 Flutter 3.44.1 构建带定版界面的 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，避免提示更新到较早的正式版。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
+
+需要从指定正式版升级时，用 `adb shell pm path com.slclash.app` 定位已安装的 base.apk，拉取后用 `apksigner verify --print-certs` 和 `aapt2 dump badging` 读取签名证书 SHA-256 与版本码。将两者分别作为 `-f expected_cert_sha256=...` 和 `-f installed_version_code=...` 追加到上面的 Beta 命令。CI 要求签名匹配且新版本码更高，检查通过并上传构建产物后才创建新标签。已存在的标签不会被改写。发布后下载附件，复核签名、包名、版本码与架构。
+
 ### 正式版核验与重试
 
 正式版只接受当前 `main` 的提交。手动触发时可通过 `changelog` 提供更新日志，条目用换行或 `|` 分隔。工作流会先将日志变更提交到 `main`，再锁定最终提交做回归、构建和成品核验，全部通过才创建缺失的标签。

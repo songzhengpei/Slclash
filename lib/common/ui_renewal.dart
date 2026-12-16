@@ -1,3 +1,9 @@
 import 'package:flutter/foundation.dart';
 
-const bool useR53 = kProfileMode && bool.fromEnvironment('SLCLASH_R53');
+// Visual flags also apply to beta release builds. Experiment controls stay
+// profile-only, even when beta receives the same set of UI defines.
+const bool betaUiRelease =
+    kReleaseMode && String.fromEnvironment('APP_ENV') == 'beta';
+const bool uiRenewalEnabled = kProfileMode || betaUiRelease;
+
+const bool useR53 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R53');

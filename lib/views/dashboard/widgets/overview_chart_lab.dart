@@ -1,5 +1,6 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -54,12 +55,15 @@ class OverviewChartLab extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onLongPress: () => _choose(context),
-    child: ValueListenableBuilder<OverviewChartStyle>(
-      valueListenable: _style,
-      builder: (_, style, _) => builder(style),
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (betaUiRelease) return builder(OverviewChartStyle.filled);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () => _choose(context),
+      child: ValueListenableBuilder<OverviewChartStyle>(
+        valueListenable: _style,
+        builder: (_, style, _) => builder(style),
+      ),
+    );
+  }
 }

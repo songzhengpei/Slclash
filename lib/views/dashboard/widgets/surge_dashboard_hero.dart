@@ -18,14 +18,12 @@ import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart' show kProfileMode;
+import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const _heroFillDuration = SurgeMotion.heroFill;
-const _heroControlsEnabled =
-    kProfileMode && bool.fromEnvironment('SL_HERO_CONTROLS');
 const _statusLightPulseDuration = SurgeMotion.statusLightPulse;
 
 bool heroOutboundFillActive({
@@ -1246,7 +1244,7 @@ class _ModeSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return SurgeSlidingSegmentedControl<Mode>(
-      dashboardStyle: _heroControlsEnabled,
+      dashboardStyle: dashboardFinishEnabled,
       value: value,
       onChanged: onChanged,
       items: [
@@ -1301,7 +1299,7 @@ class _HeroProxySelectorBar extends ConsumerWidget {
         : null;
 
     return SurgeDualSelectBar(
-      dashboardStyle: _heroControlsEnabled,
+      dashboardStyle: dashboardFinishEnabled,
       firstSemanticLabel: context.appLocalizations.proxyGroup,
       secondSemanticLabel: context.appLocalizations.nodes,
       firstLabel: selectedGroupName.isEmpty ? '-' : selectedGroupName,

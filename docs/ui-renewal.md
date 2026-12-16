@@ -1,13 +1,19 @@
 # SlClash 界面交付与评审
 
-M05 已由用户确认定版。Android Profile 的视觉基线包括 04 轻透磨砂、按区域调整的遮色、底栏与模式滑片的局部折射，以及未启动时按可见内容居中的三站检测。发布路径仍需单独收敛。继续前先看同一部手机上的当前界面、用户最近意见与组件代码。归档里的旧候选只用于解释取舍。若本机存在 `docs/_scratch/ui-renewal/README.md`，同时核对最近一轮记录。
+M05 已由用户确认定版。Android Profile 的视觉基线包括 04 轻透磨砂、按区域调整的遮色、底栏与模式滑片的局部折射，以及未启动时按可见内容居中的三站检测。Beta 与 Profile 使用同一组定版参数，正式版仍保留独立的发布路径。继续前先看同一部手机上的当前界面、用户最近意见与组件代码。归档里的旧候选只用于解释取舍。若本机存在 `docs/_scratch/ui-renewal/README.md`，同时核对最近一轮记录。
+
+## Beta 交付
+
+[Beta 工作流](../.github/workflows/slclash-android-beta.yml) 使用 release 模式，传入 `APP_ENV=beta` 和 [统一参数](../tool/ui_profile.json)。[界面开关](../lib/common/ui_renewal.dart)只放行 Profile 和指定的 Beta 构建，每项功能仍由对应参数决定。保留定版外观，候选切换、长按实验入口和实验帧记录仅在 Profile 核对。不要把测试包的包名后缀或调试签名带进 Beta。
+
+发布前按[开发与发布](development.md)核对当前正式版与目标包的签名和版本码。发布后下载预发布附件核对。正式版迁移另行审查实验代码、工具链版本及稳定版默认值。
 
 ## 构建定版 Profile
 
 使用[统一参数](../tool/ui_profile.json)构建，将下方版本码替换为高于手机当前 Profile 的值。新增实验参数可以单独追加，保留整个参数文件。
 
 ```powershell
-flutter build apk --profile --target-platform android-arm64 --build-number=1793167308 --dart-define-from-file=tool/ui_profile.json --dart-define=SLCLASH_UI_BUILD=1793167308
+flutter build apk --profile --target-platform android-arm64 --build-number=1793167311 --dart-define-from-file=tool/ui_profile.json --dart-define=SLCLASH_UI_BUILD=1793167311
 ```
 
 覆盖前复核包名、签名和 VPN 状态。安装后直接进入改动区域。仅变更仪表盘、构建参数或做集成验收时再查未启动仪表盘的双细线、居中统计环、横排三站延迟和统计范围。范围文字随设置显示「仅统计代理」或「含直连流量」。缺少 `SL_OVERVIEW_CHART` 会使以上区域整体回退。
