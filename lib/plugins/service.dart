@@ -14,14 +14,17 @@ class SettingsFence {
     required this.state,
     required this.epoch,
     required this.configRevision,
+    this.listenerFailureRevision,
   });
 
   final int sessionId;
   final String state;
   final String epoch;
   final String configRevision;
+  // Advisory detail on a fresh read. Native checks the full fence again.
+  final String? listenerFailureRevision;
 
-  static SettingsFence? _decode(dynamic raw) {
+  static SettingsFence? _decode(dynamic raw, {String? listenerFailureRevision}) {
     if (raw case {
       'sessionId': final int id,
       'state': final String state,
@@ -34,6 +37,7 @@ class SettingsFence {
         state: state,
         epoch: epoch,
         configRevision: revision,
+        listenerFailureRevision: listenerFailureRevision,
       );
     }
     return null;
@@ -59,7 +63,16 @@ class SettingsFence {
 }
 
 class SettingsWriteResult {
-  const SettingsWriteResult({required this.message, this.fence});
+  const SettingsWriteResult({
+    required this.message,
+    this.fence,
+    this.stage,
+    this.rollback,
+    this.degraded = false,
+  });
+  final bool degraded;
+  final String? stage;
+  final String? rollback;
   final SettingsFence? fence;
   final String message;
 }
@@ -139,7 +152,10 @@ class Service {
           .timeout(const Duration(seconds: 4));
       if (payload == null) return null;
       final reply = jsonDecode(payload);
-      return SettingsFence._decode(reply['fence']);
+      return SettingsFence._decode(
+        reply['fence'],
+        listenerFailureRevision: reply['listenerFailureRevision'] as String?,
+      );
     } catch (_) {
       return null;
     }
@@ -152,6 +168,9 @@ class Service {
     String? stagedName,
     String? expectedSha256,
     String? currentSha256,
+    int? profileId,
+    String? profileOwner,
+    String? setupData,
   }) async {
     const unknown = SettingsWriteResult(
       message: 'Settings change was not confirmed',
@@ -165,6 +184,9 @@ class Service {
             'stagedName': ?stagedName,
             'expectedSha256': ?expectedSha256,
             'currentSha256': ?currentSha256,
+            'profileId': ?profileId,
+            'profileOwner': ?profileOwner,
+            'setupData': ?setupData,
           }))
           .timeout(const Duration(seconds: 185));
       if (payload == null) return unknown;
@@ -172,7 +194,13 @@ class Service {
       final fence = SettingsFence._decode(reply['fence']);
       final message = reply['message'];
       if (fence == null || message is! String) return unknown;
-      return SettingsWriteResult(message: message, fence: fence);
+      return SettingsWriteResult(
+        message: message,
+        fence: fence,
+        stage: reply['stage'] as String?,
+        rollback: reply['rollback'] as String?,
+        degraded: reply['degraded'] as bool? ?? false,
+      );
     } catch (_) {
       return unknown;
     }

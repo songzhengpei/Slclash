@@ -100,8 +100,17 @@ class SettingsFenceTest {
         val fields = setOf("sessionId", "state", "epoch", "configRevision")
         assertEquals(fields, decoded.getAsJsonObject("expected").keySet())
         val response = JsonParser.parseString(json.toJson(SettingsReceipt(token, ""))).asJsonObject
-        assertEquals(setOf("fence", "message"), response.keySet())
+        assertEquals(setOf("fence", "message", "degraded"), response.keySet())
         assertEquals(fields, response.getAsJsonObject("fence").keySet())
+        assertTrue(response.getAsJsonPrimitive("degraded").isBoolean)
+        assertFalse(response.get("degraded").asBoolean)
+        val applied = SettingsReceipt(token, "", "applied", "none", degraded = true)
+        val degraded = JsonParser.parseString(json.toJson(applied)).asJsonObject
+        assertEquals(setOf("fence", "message", "stage", "rollback", "degraded"), degraded.keySet())
+        assertTrue(degraded.getAsJsonPrimitive("degraded").isBoolean)
+        assertTrue(degraded.get("degraded").asBoolean)
+        assertEquals("applied", degraded.get("stage").asString)
+        assertEquals("none", degraded.get("rollback").asString)
     }
 
     @Test

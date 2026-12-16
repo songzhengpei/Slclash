@@ -28,10 +28,20 @@ internal data class SettingsRequest(
     val stagedName: String? = null,
     val expectedSha256: String? = null,
     val currentSha256: String? = null,
+    val profileId: Long? = null,
+    val profileOwner: String? = null,
+    val setupData: String? = null,
 )
 
 @Keep
-internal data class SettingsReceipt(val fence: SettingsFence?, val message: String)
+internal data class SettingsReceipt(
+    val fence: SettingsFence?,
+    val message: String,
+    val stage: String? = null,
+    val rollback: String? = null,
+    val listenerFailureRevision: String? = null,
+    val degraded: Boolean = false,
+)
 
 // All reads and mutations except sessionChanged() run under State.runLock.
 // Retain a pending Go operation across RemoteService recreation in the same
@@ -54,6 +64,7 @@ internal class SettingsGate {
 
     fun permits(request: SettingsRequest, current: SettingsFence?, blocked: Boolean): Boolean {
         if (busy || current == null || request.expected != current) return false
+        if (request.operation == "profileFallback") return current.state == SessionState.STOPPED
         if (request.operation == "profileSetup" && current.state == SessionState.STOPPED) return true
         if (blocked || current.sessionId <= 0L) return false
         return current.state == SessionState.RUNNING ||
@@ -89,7 +100,11 @@ internal fun verifiedSettingsCandidate(root: File, request: SettingsRequest): Fi
 }
 
 internal fun verifySettingsDigest(file: File, digest: String) {
-    require(file.canonicalFile == file && file.isFile && file.length() > 0)
+    require(file.length() > 0 && settingsDigest(file) == digest)
+}
+
+internal fun settingsDigest(file: File): String {
+    require(file.canonicalFile == file && file.isFile)
     val sha = MessageDigest.getInstance("SHA-256")
     file.inputStream().buffered().use { input ->
         val buffer = ByteArray(64 * 1024)
@@ -99,7 +114,7 @@ internal fun verifySettingsDigest(file: File, digest: String) {
             sha.update(buffer, 0, read)
         }
     }
-    require(sha.digest().joinToString("") { "%02x".format(it) } == digest)
+    return sha.digest().joinToString("") { "%02x".format(it) }
 }
 
 internal fun isCoreConfigMutation(payload: String): Boolean = runCatching {
@@ -108,7 +123,7 @@ internal fun isCoreConfigMutation(payload: String): Boolean = runCatching {
         while (reader.hasNext()) {
             if (reader.nextName() == "method") {
                 return@use when (reader.nextString()) {
-                    "setupConfig", "updateConfig", "shutdown", "initClash" -> true
+                    "setupConfig", "applyCandidate", "updateConfig", "shutdown", "initClash" -> true
                     else -> false
                 }
             }

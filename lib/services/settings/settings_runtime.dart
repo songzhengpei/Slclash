@@ -8,9 +8,11 @@ class SettingsRuntimeRecord {
     this.yaml, {
     this.savedEditRevision = 0,
     this.configRevision,
+    this.profileOwner,
   });
   final int savedEditRevision;
   final String? configRevision;
+  final String? profileOwner;
   final Config config;
   final String yaml;
 }

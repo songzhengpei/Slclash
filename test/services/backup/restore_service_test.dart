@@ -7,6 +7,7 @@ import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -92,6 +93,7 @@ void main() {
   });
 
   test('commits profile and invalidates its provider cache', () async {
+    final priorOwner = await captureProfileOwner(temp.path, 1);
     final provider = File(p.join(paths.providersDirectory, '1', 'cache.yaml'));
     await provider.parent.create(recursive: true);
     await provider.writeAsString('stale');
@@ -126,6 +128,10 @@ void main() {
       'proxies: []',
     );
     expect(await provider.parent.exists(), false);
+    expect(
+      await profileOwnerFile(temp.path, 1).readAsString(),
+      isNot(priorOwner),
+    );
     expect(stages, [
       'validated:1',
       'database-restored:1',
@@ -435,6 +441,7 @@ void main() {
       await db.restore([profile(1)], [], [], [], []);
       await source(1).parent.create(recursive: true);
       await source(1).writeAsString('old');
+      final priorOwner = await captureProfileOwner(temp.path, 1);
       // The trigger succeeds inside the transaction. The missing parent is
       // checked only at COMMIT, after files and preferences have been replaced.
       await db.customStatement('PRAGMA foreign_keys = ON');
@@ -463,6 +470,10 @@ void main() {
             queued = owner.commit(owner.begin(1), () async {
               order.add('queued');
               expect(await source(1).readAsString(), 'old');
+              expect(
+                await profileOwnerFile(temp.path, 1).readAsString(),
+                priorOwner,
+              );
               await source(1).writeAsString('newer');
             });
           } else {

@@ -96,6 +96,7 @@ bool canSkipProfileSetup({
   required int? profileId,
   required String materialized,
   required String? acknowledgedDigest,
+  String? profileOwner,
   required String digest,
 }) =>
     profileSetupFailure(profileId, materialized) == null &&
@@ -103,6 +104,7 @@ bool canSkipProfileSetup({
     remote.configRevision.isNotEmpty &&
     record != null &&
     record.configRevision == remote.configRevision &&
+    record.profileOwner == profileOwner &&
     record.config.currentProfileId == profileId &&
     record.yaml == materialized &&
     digest == acknowledgedDigest;
@@ -119,6 +121,9 @@ Future<SettingsWriteResult> writeRuntimeYaml({
   required String materialized,
   required File configFile,
   String? expectedCurrent,
+  required int profileId,
+  required String profileOwner,
+  required String setupData,
 }) async {
   final random = Random.secure();
   final id = List.generate(
@@ -134,6 +139,9 @@ Future<SettingsWriteResult> writeRuntimeYaml({
       expected,
       operation,
       data,
+      profileId: profileId,
+      profileOwner: profileOwner,
+      setupData: setupData,
       stagedName: name,
       expectedSha256: sha256.convert(bytes).toString(),
       currentSha256: expectedCurrent == null ? null : _sha(expectedCurrent),
@@ -148,12 +156,122 @@ Future<SettingsWriteResult> writeRuntimeYaml({
   }
 }
 
+bool retainedPrevious(SettingsWriteResult result) =>
+    const {
+      'input',
+      'parse',
+      'dependencies',
+      'listeners',
+    }.contains(result.stage) &&
+    (result.rollback == 'none' || result.rollback == 'restored');
+
+/// A failed automatic update must never cause a start. Even for a user start,
+/// use exactly the stopped receipt from the rejected operation, never a fresh
+/// token obtained from a later session.
+Future<SettingsWriteResult?> retryConfirmedProfile({
+  required Service channel,
+  required SettingsWriteResult rejected,
+  required SettingsFence initial,
+  required int profileId,
+  required String profileOwner,
+  required bool Function() mayStart,
+}) async {
+  final fence = rejected.fence;
+  // A cold start has no live core to restore. A failed runtime rollback
+  // permits one full replay of the independently confirmed stopped image.
+  final coldFailure =
+      rejected.rollback == 'failed' &&
+      const {
+        'input',
+        'parse',
+        'dependencies',
+        'listeners',
+      }.contains(rejected.stage);
+  if ((!retainedPrevious(rejected) && !coldFailure) ||
+      rejected.message.isEmpty ||
+      initial.state != 'STOPPED' ||
+      fence == null ||
+      fence.state != 'STOPPED' ||
+      initial.sessionId != fence.sessionId ||
+      initial.epoch != fence.epoch ||
+      fence.configRevision.isEmpty ||
+      initial.configRevision == fence.configRevision ||
+      !mayStart()) {
+    return null;
+  }
+  return _replayStoppedProfile(
+    channel,
+    fence,
+    profileId,
+    profileOwner,
+    mayStart,
+  );
+}
+
+/// Only a failed physical listener for this exact startup may authorize a
+/// second start. A normal stop, superseded revision, or failed replay cannot.
+Future<SettingsWriteResult?> retryListenerFailure({
+  required Service channel,
+  required SettingsFence applied,
+  required SettingsFence? after,
+  required int profileId,
+  required String profileOwner,
+  required bool Function() mayStart,
+}) async {
+  if (applied.state != 'STOPPED' ||
+      after == null ||
+      after.state != 'STOPPED' ||
+      applied.configRevision.isEmpty ||
+      after.configRevision != applied.configRevision ||
+      after.listenerFailureRevision != applied.configRevision ||
+      !mayStart()) {
+    return null;
+  }
+  return _replayStoppedProfile(
+    channel,
+    after,
+    profileId,
+    profileOwner,
+    mayStart,
+  );
+}
+
+Future<SettingsWriteResult?> _replayStoppedProfile(
+  Service channel,
+  SettingsFence fence,
+  int profileId,
+  String profileOwner,
+  bool Function() mayStart,
+) async {
+  final recovered = await channel.conditionalSettingsWrite(
+    fence,
+    'profileFallback',
+    '{}',
+    profileId: profileId,
+    profileOwner: profileOwner,
+  );
+  final after = recovered.fence;
+  if (!mayStart() ||
+      after == null ||
+      recovered.message.isNotEmpty ||
+      recovered.stage != 'applied' ||
+      after.state != 'STOPPED' ||
+      after.sessionId != fence.sessionId ||
+      after.epoch != fence.epoch ||
+      after.configRevision.isEmpty ||
+      after.configRevision == fence.configRevision) {
+    return null;
+  }
+  return recovered;
+}
+
 /// Runs inside the shared RuntimeConfigCommitOwner lease. A fresh read is
 /// evidence about the service, never permission to adopt a different writer's
 /// revision. Only the result of our last write can advance that permission.
 Future<void> commitRunningSettings({
   required Service channel,
   required SettingsFence initial,
+  required String profileOwner,
   required SettingsRuntimeRecord? previous,
   required SettingsApplyKind kind,
   required Config candidate,
@@ -163,6 +281,7 @@ Future<void> commitRunningSettings({
   required String Function(Config) syncData,
   required bool Function() active,
   required void Function() invalidateDigest,
+  required void Function() invalidateBaseline,
   required void Function() replacedProviders,
   required void Function(Config, String, String) acknowledge,
 }) async {
@@ -178,7 +297,9 @@ Future<void> commitRunningSettings({
 
   // A fresh request may replace an uncertain runtime in full, but it may
   // never use an older record as a rollback image for a different revision.
-  final baseline = previous?.configRevision == initial.configRevision
+  final baseline =
+      previous?.configRevision == initial.configRevision &&
+          previous?.profileOwner == profileOwner
       ? previous
       : null;
   final delta = baseline != null && kind == SettingsApplyKind.hot
@@ -186,6 +307,19 @@ Future<void> commitRunningSettings({
       : null;
   SettingsFence? owner = initial;
   var reconfigured = false;
+  var coreRetainedPrevious = false;
+  var degraded = false;
+
+  void publish(Config config, String yaml) {
+    // An explicit empty-fallback can be running while the service keeps
+    // another, fully usable YAML on disk. Never use it for a hot delta.
+    if (degraded) {
+      invalidateBaseline();
+      return;
+    }
+    acknowledge(config, yaml, owner!.configRevision);
+  }
+
   Future<void> write(
     String operation,
     String data, {
@@ -205,6 +339,9 @@ Future<void> commitRunningSettings({
             materialized: document,
             configFile: configFile,
             expectedCurrent: expectedCurrent,
+            profileId: candidate.currentProfileId!,
+            profileOwner: profileOwner,
+            setupData: setupData,
           )
         : await channel.conditionalSettingsWrite(expected, operation, data);
     final next = result.fence;
@@ -218,7 +355,20 @@ Future<void> commitRunningSettings({
       throw const SettingsApplyCancelled();
     }
     owner = next;
+    if (document != null && result.stage != 'applied') {
+      if (!retainedPrevious(result)) {
+        owner = null;
+        throw const SettingsApplyCancelled();
+      }
+      coreRetainedPrevious = true;
+      throw StateError('Candidate ${result.stage}: ${result.message}');
+    }
     if (result.message.isNotEmpty) throw StateError(result.message);
+    if (document != null) {
+      degraded = result.degraded;
+    } else if (operation == 'sync') {
+      degraded = degraded || result.degraded;
+    }
   }
 
   Future<void> confirm() async {
@@ -246,29 +396,34 @@ Future<void> commitRunningSettings({
     }
     await write('sync', syncData(candidate));
     await confirm();
-    acknowledge(candidate, materialized, owner!.configRevision);
+    publish(candidate, materialized);
   } catch (error) {
     if (owner == null || baseline == null || !active()) {
       throw const SettingsApplyCancelled();
     }
     try {
       await confirm();
-      replacedProviders();
-      await write(
-        'setupConfig',
-        setupData,
-        document: baseline.yaml,
-        expectedCurrent: materialized,
-      );
-      if (reconfigured) {
+      if (coreRetainedPrevious) {
+        acknowledge(baseline.config, baseline.yaml, owner!.configRevision);
+      } else {
+        replacedProviders();
         await write(
-          'reconfigure',
-          jsonEncode(settingsVpnOptions(baseline.config)),
+          'setupConfig',
+          setupData,
+          document: baseline.yaml,
+          // The service still owns pending B until sync promotes it.
+          expectedCurrent: materialized,
         );
+        if (reconfigured) {
+          await write(
+            'reconfigure',
+            jsonEncode(settingsVpnOptions(baseline.config)),
+          );
+        }
+        await write('sync', syncData(baseline.config));
+        await confirm();
+        publish(baseline.config, baseline.yaml);
       }
-      await write('sync', syncData(baseline.config));
-      await confirm();
-      acknowledge(baseline.config, baseline.yaml, owner!.configRevision);
     } on SettingsApplyCancelled {
       throw const SettingsApplyCancelled();
     } catch (restoreError) {

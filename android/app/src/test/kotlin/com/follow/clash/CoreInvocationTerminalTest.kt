@@ -2,12 +2,29 @@ package com.follow.clash
 
 import com.follow.clash.plugins.PendingCoreInvocations
 import com.follow.clash.plugins.forwardCoreInvocation
+import com.follow.clash.service.models.ServiceOperationResult
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class CoreInvocationTerminalTest {
+    @Test
+    fun onlyConfirmedSettingsSuccessCommitsSharedState() {
+        val fence = """{"state":"RUNNING","sessionId":7,"epoch":"e","configRevision":"r"}"""
+        val ok = ServiceOperationResult(true, message = """{"fence":$fence,"message":""}""")
+        val rejected = ok.copy(message = """{"fence":$fence,"message":"publish failed"}""")
+        var commits = 0
+        fun commit(): Boolean { commits++; return true }
+        assertEquals(rejected, acknowledgeSettingsResult(rejected, ::commit))
+        assertEquals(false, acknowledgeSettingsResult(ok.copy(message = "{}"), ::commit).success)
+        assertEquals(false, acknowledgeSettingsResult(ok.copy(success = false), ::commit).success)
+        assertEquals(0, commits)
+        assertEquals(ok, acknowledgeSettingsResult(ok, ::commit))
+        assertEquals(1, commits)
+        assertEquals(false, acknowledgeSettingsResult(ok) { false }.success)
+    }
+
     @Test
     fun binderFailureCompletesImmediatelyWithNull() = runBlocking {
         val completions = mutableListOf<String?>()

@@ -6,6 +6,7 @@ import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:path/path.dart' as p;
 
 import 'backup_config.dart';
@@ -131,6 +132,7 @@ class RestoreService {
     }
     var configAttempted = false;
     _FileSnapshot? snapshot;
+    final retired = <int>{};
     try {
       await database.transaction(() async {
         final oldProfiles = await database.profilesDao.query().get();
@@ -186,6 +188,13 @@ class RestoreService {
         snapshot = await _FileSnapshot.capture(
           _touchedPaths(bundle, profileIds, oldProfiles, oldScripts, override),
         );
+        final home = p.dirname(paths.profilesDirectory);
+        for (final id in affected) {
+          if (await profileOwnerFile(home, id).exists()) {
+            await invalidateProfileOwner(home, id);
+            retired.add(id);
+          }
+        }
         await _commitFiles(
           bundle,
           override: override,
@@ -246,6 +255,9 @@ class RestoreService {
       }
       rethrow;
     }
+    for (final id in retired) {
+      await retireProfileOwner(p.dirname(paths.profilesDirectory), id);
+    }
     return restoredConfig;
   }
 
@@ -259,6 +271,11 @@ class RestoreService {
     final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
     return <String>{
       ...bundle.files.map((e) => _targetFor(e.relativePath)),
+      for (final id in {
+        ...profileIds,
+        if (override) ...oldProfiles.map((p) => p.id),
+      })
+        profileOwnerFile(p.dirname(paths.profilesDirectory), id).path,
       if (bundle.replaceWorkerUnifiedArchive &&
           paths.workerUnifiedArchivePath != null)
         paths.workerUnifiedArchivePath!,

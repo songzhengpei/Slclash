@@ -40,6 +40,19 @@ final class ProfileSourceMutationOwner {
     return ProfileSourceMutationToken._(profileId, ++state.generation, state);
   }
 
+  Future<T> readCommitted<T>(int id, Future<T> Function() read) async {
+    final state = _stateFor(id);
+    final predecessor = state.tail;
+    final release = Completer<void>();
+    state.tail = release.future;
+    await predecessor;
+    try {
+      return await read();
+    } finally {
+      release.complete();
+    }
+  }
+
   bool isCurrent(ProfileSourceMutationToken token) =>
       identical(_states[token.profileId], token._state) &&
       token.generation == token._state.generation;

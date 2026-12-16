@@ -35,11 +35,13 @@ SettingsFence stamp({
   int id = 1,
   String epoch = 'e0',
   String state = 'RUNNING',
+  String? listenerFailureRevision,
 }) => SettingsFence(
   sessionId: id,
   state: state,
   epoch: epoch,
   configRevision: revision,
+  listenerFailureRevision: listenerFailureRevision,
 );
 
 class _Service extends Fake implements Service {
@@ -51,6 +53,12 @@ class _Service extends Fake implements Service {
   Future<void> Function(String operation)? beforeReturn;
   bool lostReply = false;
   bool failSync = false;
+  bool failReconfigure = false;
+  String? pending;
+  String? rejectStage;
+  String? rollback;
+  String? stableAtPrepare;
+  bool degraded = false;
 
   @override
   Future<SettingsFence?> freshSettingsFence() async => current;
@@ -63,6 +71,9 @@ class _Service extends Fake implements Service {
     String? stagedName,
     String? expectedSha256,
     String? currentSha256,
+    int? profileId,
+    String? profileOwner,
+    String? setupData,
   }) async {
     calls.add(operation);
     const rejected = SettingsWriteResult(message: 'unconfirmed');
@@ -74,30 +85,63 @@ class _Service extends Fake implements Service {
       final staged = File(p.join(file.parent.path, stagedName));
       final bytes = await staged.readAsBytes();
       expect(sha256.convert(bytes).toString(), expectedSha256);
+      expect(profileId, 1);
+      expect(profileOwner, 'owner');
+      expect(setupData, '{}');
+      final stable = await file.readAsString();
       if (currentSha256 != null &&
-          currentSha256 !=
-              sha256.convert(await file.readAsBytes()).toString()) {
+          (currentSha256 !=
+                  sha256.convert(utf8.encode(pending ?? stable)).toString() ||
+              (pending != null && stableAtPrepare != stable))) {
         return rejected;
       }
-      await file.writeAsBytes(bytes);
+      current = stamp(revision: 'r$count', epoch: expected.epoch);
+      if (rejectStage != null) {
+        return SettingsWriteResult(
+          fence: current,
+          message: 'candidate rejected',
+          stage: rejectStage,
+          rollback: rollback,
+        );
+      }
+      pending = utf8.decode(bytes);
+      stableAtPrepare = stable;
       if (operation == 'updateConfig') {
         expect(jsonDecode(data), {'mode': 'global'});
         runtime = document('A', mode: 'global');
       } else {
         runtime = utf8.decode(bytes);
       }
-      current = stamp(revision: 'r$count', epoch: expected.epoch);
+    } else if (operation == 'profileFallback') {
+      if (profileOwner != 'owner' || profileId != 1) return rejected;
+      current = stamp(revision: 'restored', state: 'STOPPED');
     } else if (operation == 'reconfigure') {
       current = stamp(revision: expected.configRevision, epoch: 'e$count');
-    } else if (operation == 'sync' && failSync) {
-      failSync = false;
-      result = 'failed';
+      if (failReconfigure) {
+        failReconfigure = false;
+        result = 'reconfigure failed';
+      }
+    } else if (operation == 'sync') {
+      if (failSync) {
+        failSync = false;
+        result = 'failed';
+      } else {
+        if (!degraded) await file.writeAsString(pending!);
+        pending = null;
+      }
     }
     final receipt = current;
     await beforeReturn?.call(operation);
     return lostReply
         ? rejected
-        : SettingsWriteResult(message: result, fence: receipt);
+        : SettingsWriteResult(
+            message: result,
+            degraded: degraded,
+            fence: receipt,
+            stage: stagedName != null || operation == 'profileFallback'
+                ? 'applied'
+                : null,
+          );
   }
 }
 
@@ -108,6 +152,7 @@ void main() {
   late SettingsRuntimeRecord baseline;
   SettingsRuntimeRecord? confirmed;
   var invalidated = false;
+  var baselineInvalidated = false;
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('settings-commit-');
     file = File(p.join(directory.path, 'config.yaml'));
@@ -117,40 +162,49 @@ void main() {
       base,
       channel.runtime,
       configRevision: 'r0',
+      profileOwner: 'owner',
     );
     confirmed = null;
     invalidated = false;
+    baselineInvalidated = false;
   });
   tearDown(() async {
     expect(directory.listSync().map((entry) => entry.path), [file.path]);
     await directory.delete(recursive: true);
   });
 
-  Future<void> apply({String group = 'A', SettingsFence? initial}) =>
-      commitRunningSettings(
-        channel: channel,
-        initial: initial ?? stamp(),
-        previous: baseline,
-        kind: SettingsApplyKind.hot,
-        candidate: changed,
-        materialized: document(group, mode: 'global'),
-        configFile: file,
-        setupData: '{}',
-        syncData: (_) => '{}',
-        active: () => true,
-        invalidateDigest: () => invalidated = true,
-        replacedProviders: () {},
-        acknowledge: (config, text, revision) {
-          confirmed = SettingsRuntimeRecord(
-            config,
-            text,
-            configRevision: revision,
-          );
-        },
+  Future<void> apply({
+    String group = 'A',
+    SettingsFence? initial,
+    SettingsApplyKind kind = SettingsApplyKind.hot,
+  }) => commitRunningSettings(
+    channel: channel,
+    initial: initial ?? stamp(),
+    profileOwner: 'owner',
+    previous: baselineInvalidated ? null : baseline,
+    kind: kind,
+    candidate: changed,
+    materialized: document(group, mode: 'global'),
+    configFile: file,
+    setupData: '{}',
+    syncData: (_) => '{}',
+    active: () => true,
+    invalidateDigest: () => invalidated = true,
+    invalidateBaseline: () => baselineInvalidated = true,
+    replacedProviders: () {},
+    acknowledge: (config, text, revision) {
+      confirmed = SettingsRuntimeRecord(
+        config,
+        text,
+        configRevision: revision,
+        profileOwner: 'owner',
       );
+    },
+  );
 
   bool skip(String text, SettingsFence? remote) => canSkipProfileSetup(
     record: confirmed,
+    profileOwner: 'owner',
     remote: remote,
     profileId: 1,
     materialized: text,
@@ -247,6 +301,23 @@ void main() {
     expect(skip(document('B'), channel.current), isFalse);
   });
 
+  test(
+    'degraded B keeps A on disk and forces full reload on next edit',
+    () async {
+      channel.degraded = true;
+      await apply(group: 'B');
+      expect(channel.runtime, document('B', mode: 'global'));
+      expect(await file.readAsString(), baseline.yaml);
+      expect(confirmed, isNull);
+      expect(baselineInvalidated, isTrue);
+      expect(skip(channel.runtime, channel.current), isFalse);
+      channel.degraded = false;
+      await apply(initial: channel.current);
+      expect(channel.calls.skip(2), ['setupConfig', 'reconfigure', 'sync']);
+      expect(confirmed!.yaml, channel.runtime);
+    },
+  );
+
   test('new group and rule before delayed reload require full setup', () async {
     final reached = Completer<void>();
     final complete = Completer<void>();
@@ -257,6 +328,7 @@ void main() {
     };
     final running = apply(group: 'B');
     await reached.future;
+    expect(await file.readAsString(), baseline.yaml);
     expect(invalidated, isTrue);
     expect(confirmed, isNull);
     complete.complete();
@@ -305,6 +377,152 @@ void main() {
       expect(confirmed, isNull);
     });
   }
+
+  for (final stage in ['parse', 'dependencies', 'listeners']) {
+    test(
+      'verified $stage rejection preserves A without reapplying it',
+      () async {
+        channel.rejectStage = stage;
+        channel.rollback = stage == 'listeners' ? 'restored' : 'none';
+        await expectLater(
+          apply(group: 'B'),
+          throwsA(isA<SettingsApplyFailure>()),
+        );
+        expect(channel.calls, ['setupConfig']);
+        expect(confirmed!.yaml, baseline.yaml);
+        expect(confirmed!.configRevision, 'r1');
+        expect(skip(document('B', mode: 'global'), channel.current), isFalse);
+        expect(await file.readAsString(), baseline.yaml);
+      },
+    );
+  }
+
+  test('unverified rollback cannot certify either document', () async {
+    channel.rejectStage = 'listeners';
+    channel.rollback = 'failed';
+    await expectLater(
+      apply(group: 'B'),
+      throwsA(isA<SettingsApplyCancelled>()),
+    );
+    expect(channel.calls, ['setupConfig']);
+    expect(confirmed, isNull);
+    expect(await file.readAsString(), baseline.yaml);
+  });
+
+  test(
+    'explicit fallback is restricted to the rejected stopped receipt and source',
+    () async {
+      final stopped = stamp(state: 'STOPPED');
+      final rejected = stamp(state: 'STOPPED', revision: 'rejected');
+      channel.current = rejected;
+      Future<SettingsWriteResult?> retry({
+        bool current = true,
+        String owner = 'owner',
+        int id = 1,
+        SettingsFence? start,
+        String rollback = 'none',
+        String stage = 'parse',
+      }) => retryConfirmedProfile(
+        channel: channel,
+        rejected: SettingsWriteResult(
+          message: 'invalid target',
+          stage: stage,
+          rollback: rollback,
+          fence: rejected,
+        ),
+        initial: start ?? stopped,
+        profileId: id,
+        profileOwner: owner,
+        mayStart: () => current,
+      );
+      expect(await retry(current: false), isNull);
+      expect(await retry(start: stamp()), isNull);
+      expect(
+        await retry(
+          start: stamp(state: 'STOPPED', epoch: 'different'),
+        ),
+        isNull,
+      );
+      expect(await retry(rollback: 'failed', stage: 'commit'), isNull);
+      expect(
+        await retry(rollback: 'failed', stage: 'dependencies', start: stamp()),
+        isNull,
+      );
+      expect(await retry(start: rejected), isNull);
+      expect(channel.calls, isEmpty);
+      expect(await retry(owner: 'new-url'), isNull);
+      expect(await retry(id: 2), isNull);
+      expect((await retry())?.fence?.configRevision, 'restored');
+      channel.current = rejected;
+      expect(
+        (await retry(
+          rollback: 'failed',
+          stage: 'dependencies',
+        ))?.fence?.configRevision,
+        'restored',
+      );
+      expect(channel.calls, List.filled(4, 'profileFallback'));
+      expect(await file.readAsString(), baseline.yaml);
+    },
+  );
+
+  test(
+    'only a listener failure bound to this explicit startup permits replay',
+    () async {
+      final stopped = stamp(state: 'STOPPED');
+      final receipt = stamp(state: 'STOPPED', listenerFailureRevision: 'r0');
+      channel.current = receipt;
+      Future<SettingsWriteResult?> retry(
+        SettingsFence after, {
+        bool current = true,
+      }) => retryListenerFailure(
+        channel: channel,
+        applied: stopped,
+        after: after,
+        profileId: 1,
+        profileOwner: 'owner',
+        mayStart: () => current,
+      );
+      expect(await retry(stopped), isNull);
+      expect(
+        await retry(stamp(state: 'STOPPED', listenerFailureRevision: 'old')),
+        isNull,
+      );
+      expect(
+        await retry(
+          stamp(
+            state: 'STOPPED',
+            revision: 'new',
+            listenerFailureRevision: 'r0',
+          ),
+        ),
+        isNull,
+      );
+      expect(await retry(stamp(listenerFailureRevision: 'r0')), isNull);
+      expect(await retry(receipt, current: false), isNull);
+      expect(channel.calls, isEmpty);
+      expect((await retry(receipt))?.fence?.configRevision, 'restored');
+      expect(channel.calls, ['profileFallback']);
+    },
+  );
+
+  test('reconfigure failure compensates pending B before sync', () async {
+    channel.failReconfigure = true;
+    await expectLater(
+      apply(kind: SettingsApplyKind.vpn),
+      throwsA(isA<SettingsApplyFailure>()),
+    );
+    expect(channel.calls, [
+      'setupConfig',
+      'reconfigure',
+      'setupConfig',
+      'sync',
+    ]);
+    expect(channel.pending, isNull);
+    expect(confirmed!.yaml, baseline.yaml);
+    expect(channel.runtime, baseline.yaml);
+    expect(await file.readAsString(), baseline.yaml);
+  });
 
   test('owned compensation restores YAML and advances its revision', () async {
     channel.failSync = true;

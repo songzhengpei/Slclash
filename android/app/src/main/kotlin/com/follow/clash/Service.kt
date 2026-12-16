@@ -17,12 +17,35 @@ import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.VpnOptions
+import com.google.gson.JsonParser
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal fun completedCorePayload(chunks: List<ByteArray>): String? =
     chunks.formatString().ifEmpty { null }
+
+// Binder delivery may be successful even when sync was rejected. Preserve
+// the rejection receipt so Dart can conditionally compensate with its fence.
+internal fun acknowledgeSettingsResult(
+    result: ServiceOperationResult,
+    commit: () -> Boolean,
+): ServiceOperationResult {
+    if (!result.success) return result
+    val confirmed = runCatching {
+        val receipt = JsonParser.parseString(result.message).asJsonObject
+        val message = receipt.get("message").asJsonPrimitive
+        require(message.isString)
+        if (message.asString.isNotEmpty()) return result
+        val fence = receipt.get("fence").asJsonObject
+        require(fence.get("state").asString == "RUNNING" && fence.get("sessionId").asLong > 0L)
+        require(fence.get("epoch").asString.isNotBlank() && fence.get("configRevision").asString.isNotBlank())
+        commit()
+    }.getOrDefault(false)
+    return if (confirmed) result else ServiceOperationResult.failure(
+        ServiceErrorCode.INTERNAL_ERROR, "Settings sync superseded",
+    )
+}
 
 object Service {
     private val delegate by lazy {
@@ -153,10 +176,7 @@ object Service {
                             result == null -> ServiceOperationResult.failure(
                                 ServiceErrorCode.INTERNAL_ERROR, "Empty service result",
                             )
-                            result.success && onAcknowledged?.invoke() == false ->
-                                ServiceOperationResult.failure(
-                                    ServiceErrorCode.INTERNAL_ERROR, "Settings sync superseded",
-                                )
+                            onAcknowledged != null -> acknowledgeSettingsResult(result, onAcknowledged)
                             else -> result
                         }
                     )

@@ -350,6 +350,16 @@ object State {
         val initParams = mutableMapOf<String, Any>()
         initParams["home-dir"] = GlobalState.application.filesDir.path
         initParams["version"] = android.os.Build.VERSION.SDK_INT
+        // Notification/tile starts have no Dart owner. Never infer the
+        // requested subscription from the most recent global YAML.
+        runCatching {
+            val preferences = GlobalState.application.getSharedPreferences(
+                "FlutterSharedPreferences", android.content.Context.MODE_PRIVATE,
+            )
+            com.google.gson.JsonParser.parseString(
+                preferences.getString("flutter.config", null),
+            ).asJsonObject.get("currentProfileId").asLong
+        }.getOrNull()?.let { initParams["profile-id"] = it }
         val initParamsString = Gson().toJson(initParams)
         val setupParamsString = Gson().toJson(sharedState.setupParams)
         val setupResult = Service.quickSetup(

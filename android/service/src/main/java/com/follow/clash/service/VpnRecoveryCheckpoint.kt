@@ -19,6 +19,7 @@ internal const val VPN_RECOVERY_MAX_FAILURES = 3
 internal data class QuickSetupPayload(
     val initParamsJson: String,
     val setupParamsJson: String,
+    val runtimeVersion: String? = null,
 )
 
 internal data class VpnRecoveryCheckpoint(
@@ -105,6 +106,7 @@ internal object VpnRecoveryCheckpointCodec {
         addProperty("state", checkpoint.state)
         addProperty("initParamsJson", checkpoint.setup.initParamsJson)
         addProperty("setupParamsJson", checkpoint.setup.setupParamsJson)
+        checkpoint.setup.runtimeVersion?.let { addProperty("runtimeVersion", it) }
         addProperty("recoveryFailures", checkpoint.recoveryFailures)
         addProperty("updatedAt", checkpoint.updatedAt)
         addProperty("applicationPauseActive", checkpoint.applicationPauseActive)
@@ -124,6 +126,7 @@ internal object VpnRecoveryCheckpointCodec {
             setup = QuickSetupPayload(
                 initParamsJson = root.requiredString("initParamsJson"),
                 setupParamsJson = root.requiredString("setupParamsJson"),
+                runtimeVersion = root.get("runtimeVersion")?.asString,
             ),
             options = options,
             recoveryFailures = root.requiredInt("recoveryFailures"),
