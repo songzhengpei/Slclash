@@ -167,6 +167,30 @@ class Service {
     }
   }
 
+  /// The journal already exists. Native serializes this handoff with startup
+  /// and returns a fresh revision, invalidating all earlier configuration work.
+  Future<void> prepareRestore() async {
+    const failure = 'Backup restore could not acquire the native session';
+    final before = await freshSettingsFence();
+    if (before == null) throw StateError(failure);
+    final receipt = await conditionalSettingsWrite(
+      before,
+      'prepareRestore',
+      before.configRevision,
+    ).timeout(const Duration(seconds: 8));
+    final after = receipt.fence;
+    if (receipt.stage != 'restorePrepared' ||
+        receipt.operationId != before.configRevision ||
+        receipt.message.isNotEmpty ||
+        after == null ||
+        after.sessionId != before.sessionId ||
+        after.state != before.state ||
+        after.configRevision == before.configRevision ||
+        after != await freshSettingsFence()) {
+      throw StateError(failure);
+    }
+  }
+
   Future<SettingsWriteResult> conditionalSettingsWrite(
     SettingsFence expected,
     String operation,

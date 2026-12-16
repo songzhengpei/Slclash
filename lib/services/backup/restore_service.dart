@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart';
+import 'package:drift/drift.dart' show Variable;
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
@@ -10,6 +14,8 @@ import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:path/path.dart' as p;
 
 import 'backup_config.dart';
+
+part 'restore_journal.dart';
 
 typedef ProfileYamlValidator =
     Future<void> Function(int profileId, Uint8List bytes);
@@ -51,6 +57,7 @@ class RestoreService {
   final RestoreConfigWriter? writeConfig;
   final RestoreConfigCompareAndSet? compareAndSetConfig;
   final RestoreProgressCallback? onProgress;
+  final Future<void> Function()? prepareRestore;
   final ProfileSourceMutationOwner? sourceMutationOwner;
 
   const RestoreService({
@@ -61,13 +68,30 @@ class RestoreService {
     this.writeConfig,
     this.compareAndSetConfig,
     this.onProgress,
+    this.prepareRestore,
     this.sourceMutationOwner,
   });
+
+  /// Run before preferences, migrations and core setup during cold startup.
+  /// A failed rollback is retried under all source gates, never by a delayed
+  /// callback racing newer writes.
+  Future<void> recoverPending() async {
+    final journal = _RestoreJournal(this);
+    if (await _RestoreJournal._type(journal.pending.path) ==
+            FileSystemEntityType.notFound &&
+        await _RestoreJournal._type(journal.obsolete.path) ==
+            FileSystemEntityType.notFound) {
+      return;
+    }
+    await (sourceMutationOwner ?? profileSourceMutationOwner)
+        .invalidateAndCommitAll(const [], journal.recover, replaceAll: true);
+  }
 
   Future<RestoreCommitResult> restore(
     RestoreBundle bundle, {
     bool override = true,
   }) async {
+    await recoverPending();
     // Preflight is not a rollback snapshot. A new id appearing during
     // validation is not part of the user's overwrite selection.
     final observed =
@@ -100,7 +124,7 @@ class RestoreService {
     return RestoreCommitResult(
       currentProfileId: selected,
       restoredProfileIds: profileIds,
-      config: restoredConfig,
+      config: bundle.config == null ? null : restoredConfig,
     );
   }
 
@@ -112,15 +136,22 @@ class RestoreService {
     Set<int> observedIds,
   ) async {
     final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
-    final previousConfig = bundle.config == null
+    // Even a subscriptions-only restore owns the selected profile id.
+    // Persist it before COMMIT, without exporting or resetting local options.
+    final selectionOnly = bundle.config == null &&
+        readConfig != null && compareAndSetConfig != null;
+    final previousConfig = bundle.config == null && !selectionOnly
         ? null
         : await readConfig?.call();
-    final restoredConfig = bundle.config == null
-        ? null
-        : preserveLocalBackupSecrets(
-            bundle.config!.copyWith(currentProfileId: selected),
-            previousConfig,
-          );
+    final restoredConfig = selectionOnly
+        ? (previousConfig ?? Config.realFromJson(null))
+            .copyWith(currentProfileId: selected)
+        : bundle.config == null
+            ? null
+            : preserveLocalBackupSecrets(
+                bundle.config!.copyWith(currentProfileId: selected),
+                previousConfig,
+              );
     final writer = writeConfig;
     final compareAndSet = compareAndSetConfig;
     final persist = writer != null || compareAndSet != null;
@@ -131,12 +162,23 @@ class RestoreService {
       throw const RestoreValidationException('cannot snapshot local settings');
     }
     var configAttempted = false;
-    _FileSnapshot? snapshot;
-    final retired = <int>{};
+    final oldProfiles = await database.profilesDao.query().get();
+    final oldScripts = await database.scriptsDao.query().get();
+    final journal = _RestoreJournal(this);
+    await journal.prepare(
+      _targets(bundle, profileIds, oldProfiles, oldScripts, override),
+      previousConfig,
+      persist ? restoredConfig : null,
+    );
     try {
+      onProgress?.call('journal-ready', bundle.profiles.length);
       await database.transaction(() async {
-        final oldProfiles = await database.profilesDao.query().get();
-        final oldScripts = await database.scriptsDao.query().get();
+        if (!const ListEquality<Profile>().equals(
+              oldProfiles, await database.profilesDao.query().get()) ||
+            !const ListEquality<Script>().equals(
+              oldScripts, await database.scriptsDao.query().get())) {
+          throw const RestoreValidationException('local data changed during restore');
+        }
         final currentIds = oldProfiles.map((row) => row.id).toSet();
         final affected = {
           ...profileIds,
@@ -155,6 +197,7 @@ class RestoreService {
             'profiles changed during restore',
           );
         }
+        await bundle.verifyLocalAssociations?.call();
         if (profilesOnly) {
           final scripts = oldScripts.map((row) => row.id).toSet();
           if (bundle.profiles.any(
@@ -185,34 +228,19 @@ class RestoreService {
           );
         }
         onProgress?.call('database-restored', bundle.profiles.length);
-        snapshot = await _FileSnapshot.capture(
-          _touchedPaths(bundle, profileIds, oldProfiles, oldScripts, override),
-        );
-        final home = p.dirname(paths.profilesDirectory);
-        for (final id in affected) {
-          if (await profileOwnerFile(home, id).exists()) {
-            await invalidateProfileOwner(home, id);
-            retired.add(id);
-          }
-        }
-        await _commitFiles(
-          bundle,
-          override: override,
-          oldProfiles: oldProfiles,
-          oldScripts: oldScripts,
-          replaceScripts: !profilesOnly,
-        );
+        await journal.install();
         onProgress?.call('files-committed', bundle.profiles.length);
-        await _commitWorkerArchive(bundle);
         onProgress?.call('archive-committed', bundle.profiles.length);
         if (restoredConfig != null && persist) {
           // A failed write can still have changed the preferences cache.
+          await journal.settings.create(exclusive: true);
           configAttempted = true;
           final applied = compareAndSet != null
               ? await compareAndSet(previousConfig, restoredConfig)
               : await writer!(restoredConfig);
           if (applied == null) {
             configAttempted = false;
+            await journal.settings.delete();
             throw const RestoreValidationException(
               'local settings changed during restore',
             );
@@ -222,29 +250,32 @@ class RestoreService {
               'failed to persist backup settings',
             );
           }
+          onProgress?.call('settings-applied', bundle.profiles.length);
         }
+        await journal.recordCommit();
       });
     } catch (failure) {
       // The transaction future includes SQLite COMMIT. Keep the source gates
       // until both compensations have been attempted exactly once.
+      // If COMMIT succeeded but the transaction future lost its reply,
+      // SQLite wins. An unreadable receipt leaves both versions intact.
+      if (await journal.committed()) {
+        await journal.finishCommitted();
+        return restoredConfig;
+      }
       final incomplete = <String>[];
       try {
-        await snapshot?.restore();
+        await journal.rollbackFiles();
       } catch (_) {
         incomplete.add('files');
       }
       if (configAttempted) {
         try {
-          if (compareAndSet != null) {
-            final ok = await compareAndSet(restoredConfig, previousConfig);
-            // An intervening edit owns the value and must survive rollback.
-            if (ok == false) incomplete.add('settings');
+          await journal.settings.rename(journal.compensating.path);
+          if (!await _undoSettings(restoredConfig, previousConfig)) {
+            incomplete.add('settings');
           } else {
-            final current = await readConfig!();
-            if ((current == restoredConfig || current == previousConfig) &&
-                !await writer!(previousConfig!)) {
-              incomplete.add('settings');
-            }
+            await journal.compensating.delete();
           }
         } catch (_) {
           incomplete.add('settings');
@@ -253,46 +284,58 @@ class RestoreService {
       if (incomplete.isNotEmpty) {
         throw RestoreRollbackException(failure, incomplete);
       }
+      await journal.finish();
       rethrow;
     }
-    for (final id in retired) {
-      await retireProfileOwner(p.dirname(paths.profilesDirectory), id);
-    }
+    onProgress?.call('sqlite-committed', bundle.profiles.length);
+    await journal.finishCommitted();
     return restoredConfig;
   }
 
-  Set<String> _touchedPaths(
+  Future<bool> _undoSettings(Config? expected, Config? previous) async {
+    final compareAndSet = compareAndSetConfig;
+    if (compareAndSet != null) {
+      // A later edit owns the value and must survive rollback.
+      return await compareAndSet(expected, previous) != false;
+    }
+    final current = await readConfig!();
+    if (current != expected && current != previous) return true;
+    return writeConfig!(previous!);
+  }
+
+  Map<String, List<int>?> _targets(
     RestoreBundle bundle,
     Set<int> profileIds,
     List<Profile> oldProfiles,
     List<Script> oldScripts,
     bool override,
   ) {
-    final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
-    return <String>{
-      ...bundle.files.map((e) => _targetFor(e.relativePath)),
-      for (final id in {
-        ...profileIds,
-        if (override) ...oldProfiles.map((p) => p.id),
-      })
-        profileOwnerFile(p.dirname(paths.profilesDirectory), id).path,
-      if (bundle.replaceWorkerUnifiedArchive &&
-          paths.workerUnifiedArchivePath != null)
-        paths.workerUnifiedArchivePath!,
+    final affected = {
+      ...profileIds,
+      if (override) ...oldProfiles.map((row) => row.id),
+    };
+    final targets = <String, List<int>?>{
+      for (final id in affected) 'owner:$id': null,
       if (bundle.providerCachePolicy ==
           ProviderCachePolicy.invalidateRestoredProfiles)
-        ...profileIds.map((id) => p.join(paths.providersDirectory, '$id')),
+        for (final id in affected)
+          'provider:$id': utf8.encode(_RestoreJournal._nonce()),
       if (override)
-        ...oldProfiles.map(
-          (e) => p.join(paths.profilesDirectory, '${e.id}.yaml'),
-        ),
-      if (override && !profilesOnly)
-        ...oldScripts.map((e) => p.join(paths.scriptsDirectory, '${e.id}.js')),
-      if (override &&
-          bundle.providerCachePolicy ==
-              ProviderCachePolicy.invalidateRestoredProfiles)
-        ...oldProfiles.map((e) => p.join(paths.providersDirectory, '${e.id}')),
+        for (final row in oldProfiles) 'profile:${row.id}': null,
+      if (override && bundle.scope == RestoreScope.all)
+        for (final row in oldScripts) 'script:${row.id}': null,
+      if (bundle.replaceWorkerUnifiedArchive &&
+          paths.workerUnifiedArchivePath != null)
+        'archive': bundle.workerUnifiedArchive,
     };
+    for (final file in bundle.files) {
+      // _validate already matched this path against the exact row set.
+      final path = file.relativePath;
+      final id = p.posix.basenameWithoutExtension(path);
+      targets[path.startsWith('scripts/') ? 'script:$id' : 'profile:$id'] =
+          file.bytes;
+    }
+    return targets;
   }
 
   Future<void> _validate(RestoreBundle bundle) async {
@@ -407,144 +450,6 @@ class RestoreService {
     for (final value in values) {
       if (!seen.add(value)) {
         throw RestoreValidationException('duplicate $label: $value');
-      }
-    }
-  }
-
-  String _targetFor(String relativePath) {
-    final normalized = p.posix.normalize(relativePath.replaceAll('\\', '/'));
-    if (normalized.startsWith('/') ||
-        normalized == '..' ||
-        normalized.startsWith('../')) {
-      throw RestoreValidationException('unsafe restore path: $relativePath');
-    }
-    final segments = p.posix.split(normalized);
-    if (segments.length != 2 ||
-        (segments.first != 'profiles' && segments.first != 'scripts')) {
-      throw RestoreValidationException(
-        'unsupported restore path: $relativePath',
-      );
-    }
-    final root = segments.first == 'profiles'
-        ? paths.profilesDirectory
-        : paths.scriptsDirectory;
-    return p.join(root, segments.last);
-  }
-
-  Future<void> _commitFiles(
-    RestoreBundle bundle, {
-    required bool override,
-    required List<Profile> oldProfiles,
-    required List<Script> oldScripts,
-    required bool replaceScripts,
-  }) async {
-    if (override) {
-      final wantedProfiles = bundle.profiles.map((e) => e.id).toSet();
-      final wantedScripts = bundle.scripts.map((e) => e.id).toSet();
-      for (final profile in oldProfiles) {
-        if (!wantedProfiles.contains(profile.id)) {
-          await File(
-            p.join(paths.profilesDirectory, '${profile.id}.yaml'),
-          ).deleteIfExists();
-        }
-      }
-      if (replaceScripts) {
-        for (final script in oldScripts) {
-          if (!wantedScripts.contains(script.id)) {
-            await File(
-              p.join(paths.scriptsDirectory, '${script.id}.js'),
-            ).deleteIfExists();
-          }
-        }
-      }
-    }
-    for (final staged in bundle.files) {
-      final target = File(_targetFor(staged.relativePath));
-      await target.parent.create(recursive: true);
-      final temporary = File('${target.path}.restore-tmp');
-      await temporary.writeAsBytes(staged.bytes, flush: true);
-      await target.deleteIfExists();
-      await temporary.rename(target.path);
-    }
-    if (bundle.providerCachePolicy ==
-        ProviderCachePolicy.invalidateRestoredProfiles) {
-      final invalidatedIds = <int>{
-        ...bundle.profiles.map((e) => e.id),
-        if (override) ...oldProfiles.map((e) => e.id),
-      };
-      for (final profileId in invalidatedIds) {
-        final dir = Directory(p.join(paths.providersDirectory, '$profileId'));
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
-    }
-  }
-
-  Future<void> _commitWorkerArchive(RestoreBundle bundle) async {
-    if (!bundle.replaceWorkerUnifiedArchive) return;
-    final archivePath = paths.workerUnifiedArchivePath;
-    if (archivePath == null) return;
-    final target = File(archivePath);
-    final bytes = bundle.workerUnifiedArchive;
-    if (bytes == null) {
-      await target.deleteIfExists();
-      return;
-    }
-    await target.parent.create(recursive: true);
-    final temporary = File('${target.path}.restore-tmp');
-    await temporary.writeAsBytes(bytes, flush: true);
-    await target.deleteIfExists();
-    await temporary.rename(target.path);
-  }
-}
-
-extension on File {
-  Future<void> deleteIfExists() async {
-    if (await exists()) await delete();
-  }
-}
-
-class _FileSnapshot {
-  final Map<String, Uint8List> files;
-  final Set<String> absentRoots;
-  final Set<String> roots;
-
-  const _FileSnapshot(this.files, this.absentRoots, this.roots);
-
-  static Future<_FileSnapshot> capture(Set<String> paths) async {
-    final files = <String, Uint8List>{};
-    final absent = <String>{};
-    for (final path in paths) {
-      final type = await FileSystemEntity.type(path);
-      if (type == FileSystemEntityType.notFound) {
-        absent.add(path);
-      } else if (type == FileSystemEntityType.file) {
-        files[path] = await File(path).readAsBytes();
-      } else if (type == FileSystemEntityType.directory) {
-        await for (final entity in Directory(path).list(recursive: true)) {
-          if (entity is File) files[entity.path] = await entity.readAsBytes();
-        }
-      }
-    }
-    return _FileSnapshot(files, absent, paths);
-  }
-
-  Future<void> restore() async {
-    for (final root in roots) {
-      final type = await FileSystemEntity.type(root);
-      if (type == FileSystemEntityType.file) await File(root).delete();
-      if (type == FileSystemEntityType.directory) {
-        await Directory(root).delete(recursive: true);
-      }
-    }
-    for (final entry in files.entries) {
-      final file = File(entry.key);
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(entry.value, flush: true);
-    }
-    // Kept explicitly as documentation of roots that must remain absent.
-    for (final path in absentRoots) {
-      if (await FileSystemEntity.type(path) == FileSystemEntityType.file) {
-        await File(path).delete();
       }
     }
   }

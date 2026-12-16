@@ -127,16 +127,28 @@ void main() {
       await File(p.join(paths.profilesDirectory, '1.yaml')).readAsString(),
       'proxies: []',
     );
-    expect(await provider.parent.exists(), false);
+    // An already-running provider may still use this path. The next setup
+    // must instead address a new, previously empty cache generation.
+    expect(await provider.readAsString(), 'stale');
+    expect(
+      await File(p.join(temp.path, '.provider-generations', '1')).readAsString(),
+      matches(RegExp(r'^[0-9a-f]{32}$')),
+    );
     expect(
       await profileOwnerFile(temp.path, 1).readAsString(),
       isNot(priorOwner),
     );
     expect(stages, [
       'validated:1',
+      'journal-ready:1',
       'database-restored:1',
+      'old-moved:0',
+      'new-installed:0',
+      'new-installed:1',
+      'new-installed:2',
       'files-committed:1',
       'archive-committed:1',
+      'sqlite-committed:1',
       'committed:1',
     ]);
   });
@@ -168,7 +180,11 @@ void main() {
     );
 
     expect(await db.proxyGroupsSnapshotsDao.getSnapshot(9), isNull);
-    expect(await orphan.parent.exists(), false);
+    expect(await orphan.readAsString(), 'stale');
+    expect(
+      await File(p.join(temp.path, '.provider-generations', '9')).readAsString(),
+      matches(RegExp(r'^[0-9a-f]{32}$')),
+    );
   });
 
   test('filesystem failure rolls back database and replaced files', () async {
@@ -177,8 +193,7 @@ void main() {
     final oldFile = File(p.join(paths.profilesDirectory, '1.yaml'));
     await oldFile.parent.create(recursive: true);
     await oldFile.writeAsString('old');
-    // A regular file where the scripts directory must be forces failure after
-    // the profile file has already been switched.
+    // A blocker in the scripts path must be rejected before the swap.
     await File(paths.scriptsDirectory).writeAsString('blocker');
     final script = Script(
       id: 9,

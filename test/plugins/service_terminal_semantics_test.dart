@@ -61,6 +61,50 @@ void main() {
     configRevision: 'config-a',
   );
 
+  test('restore requires a correlated receipt and fresh native revision', () async {
+    var stage = 'restorePrepared';
+    var revision = 'B';
+    var latest = 'B';
+    late int reads;
+    late int writes;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'freshSettingsFence') {
+            return jsonEncode({
+              'fence': {
+                ...fence.toJson(),
+                if (reads++ != 0) 'configRevision': latest,
+              },
+            });
+          }
+          writes++;
+          final request = jsonDecode(call.arguments as String);
+          expect(request['operation'], 'prepareRestore');
+          expect(request['data'], fence.configRevision);
+          return jsonEncode({
+            'fence': {...fence.toJson(), 'configRevision': revision},
+            'message': '',
+            'stage': stage,
+            'operationId': request['data'],
+          });
+        });
+    Future<void> prepare() async {
+      reads = 0;
+      writes = 0;
+      await service.prepareRestore();
+      expect(writes, 1);
+    }
+
+    await prepare();
+    latest = 'C';
+    await expectLater(prepare(), throwsStateError);
+    latest = revision = fence.configRevision;
+    await expectLater(prepare(), throwsStateError);
+    latest = revision = 'B';
+    stage = 'unconfirmed';
+    await expectLater(prepare(), throwsStateError);
+  });
+
   group('confirmed proxy selection', () {
     late SettingsFence active;
     late List<String> calls;

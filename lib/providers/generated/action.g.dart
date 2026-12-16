@@ -142,7 +142,7 @@ final class BackupActionProvider extends $NotifierProvider<BackupAction, void> {
   }
 }
 
-String _$backupActionHash() => r'f2c13cabba07f08ace2418fdbfe74c1eb51e557e';
+String _$backupActionHash() => r'300c83ca8238ae704bdce27e73f55173b317b24a';
 
 abstract class _$BackupAction extends $Notifier<void> {
   void build();

@@ -2491,6 +2491,11 @@ class BackupAction extends _$BackupAction {
               await temporary.safeDelete();
             }
           },
+          prepareRestore: () async {
+            final channel = service;
+            if (channel == null) throw StateError('Native service unavailable');
+            await channel.prepareRestore();
+          },
           readConfig: preferences.getRestoreConfig,
           compareAndSetConfig: preferences.compareAndSetRestoreConfig,
           writeConfig: preferences.saveConfig,

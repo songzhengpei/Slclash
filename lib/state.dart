@@ -22,6 +22,7 @@ import 'enum/enum.dart';
 import 'l10n/l10n.dart';
 import 'models/models.dart';
 import 'providers/providers.dart';
+import 'services/backup/restore_service.dart';
 
 class GlobalState {
   static GlobalState? _instance;
@@ -101,6 +102,16 @@ class GlobalState {
     final appStateOverrides = buildAppStateOverrides(appState);
     packageInfo = await PackageInfo.fromPlatform();
     StartupTrace.mark('package_info');
+    await RestoreService(
+      database: database,
+      paths: RestorePaths(
+        profilesDirectory: await appPath.profilesPath,
+        scriptsDirectory: await appPath.scriptsDirPath,
+        workerUnifiedArchivePath: await appPath.workerUnifiedArchivePath,
+      ),
+      readConfig: preferences.getRestoreConfig,
+      compareAndSetConfig: preferences.compareAndSetRestoreConfig,
+    ).recoverPending();
     final configMap = await preferences.getConfigMap();
     StartupTrace.mark('preferences');
     final migratedConfig = await migration.migrationIfNeeded(
