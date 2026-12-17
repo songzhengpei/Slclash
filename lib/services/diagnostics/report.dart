@@ -9,7 +9,9 @@ class DiagnosticReport {
     DiagnosticSnapshot snapshot, {
     required this.hours,
     required bool zh,
+    DiagnosticBuild source = DiagnosticBuild.current,
   }) {
+    fileName = 'SlClash-${source.label}-${snapshot.build}-${hours}h.txt';
     final now = snapshot.nowMs;
     const hour = Duration.millisecondsPerHour;
     final window = ((now + hour - 1) ~/ hour - hours) * hour;
@@ -121,7 +123,7 @@ class DiagnosticReport {
     ];
     final remote = stats[DiagnosticEvent.remoteConfirmed];
     heading = [
-      'SlClash Beta $version (${snapshot.build})',
+      'SlClash ${source.label} $version (${snapshot.build})',
       if (!snapshot.enabled)
         zh ? '未开启记录' : 'Recording off'
       else ...[
@@ -189,6 +191,7 @@ class DiagnosticReport {
   }
 
   final int hours;
+  late final String fileName;
   late final String heading;
   late String note;
   late final String attention;

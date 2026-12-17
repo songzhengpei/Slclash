@@ -89,6 +89,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, ['read']);
     expect(find.textContaining('未开启记录'), findsOneWidget);
+    expect(find.textContaining('仅记录当前 Beta 包的活动'), findsOneWidget);
+    expect(find.textContaining('SlClash Beta '), findsOneWidget);
     expect(find.text('导出体检摘要'), findsNothing);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();

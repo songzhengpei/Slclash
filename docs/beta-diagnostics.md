@@ -1,6 +1,13 @@
-# Beta 运行体检 V4
+# Beta 与 Profile 运行体检 V4
 
-仅 Android arm64 的 **Beta 发布包**提供。需同时满足 release 构建、明确传入 `--dart-define=APP_ENV=beta`、运行时包名为 `com.slclash.app`。正式渠道、debug、profile 和带 `.dev` 后缀的开发包均不参与。真机验收待安排。
+Android arm64 上以下两个构建可使用运行体检。
+
+| 构建 | 条件 |
+| --- | --- |
+| Beta 发布包 | release 构建，明确传入 `--dart-define=APP_ENV=beta`，包名为 `com.slclash.app` |
+| 标准 Profile | profile 构建，包名为 `com.slclash.app.profile`，无需指定发布渠道 |
+
+正式渠道、debug、QA17 和带 `.dev` 后缀的开发包均不参与。Beta 和 Profile 各自保存开关和记录，互不读取或清空。开启说明、报告标题与导出文件名均标注来源。两个包同时安装时，以实际运行代理的包为准，不能用另一个包的体检报告推断当前代理的健康状况。
 
 ## 日常使用
 
@@ -55,4 +62,4 @@ flutter test test/services/diagnostics test/common/beta_lookup_test.dart test/vi
 .\gradlew.bat :common:testDebugUnitTest --tests com.follow.clash.common.BetaDiagnosticsTest --tests com.follow.clash.common.VpnDiagnosticSignalsTest
 ```
 
-**待真机验证**　获准后只用 Beta 发布包，短时核对开关、两进程同步、出口查询、导出和清空。在安排好的启停验证中检查手动重开不会误报。同一构建下对照未进日志页、进入、筛选、滚动、离开时的 Android 资源提示。首周第 1、3、7 天观察记录缺口、反复恢复及额外开销。
+**真机验证**　分别核对标准 Profile 和 Beta 发布包的标识、开关、两进程同步、出口查询、导出和清空。核对报告来源时无需切换现用代理。在安排好的启停验证中检查手动重开不会误报。同一构建下对照未进日志页、进入、筛选、滚动、离开时的 Android 资源提示。首周第 1、3、7 天观察记录缺口、反复恢复及额外开销，两个包分别统计。

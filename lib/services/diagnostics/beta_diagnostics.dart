@@ -6,6 +6,16 @@ import 'package:fl_clash/state.dart' show globalState;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+enum DiagnosticBuild {
+  beta('Beta'),
+  profile('Profile');
+
+  const DiagnosticBuild(this.label);
+  final String label;
+
+  static const current = kProfileMode ? profile : beta;
+}
+
 // Shared vocabulary for the app and the Android diagnostic store.
 enum DiagnosticEvent {
   ipSuccess,
@@ -443,9 +453,15 @@ abstract final class BetaDiagnostics {
   }
 
   @visibleForTesting
-  static bool matchesPackage(String Function() readPackage) {
+  static bool matchesPackage(
+    String Function() readPackage, {
+    required bool profile,
+    required bool release,
+    required String environment,
+  }) {
+    if (profile == release || (release && environment != 'beta')) return false;
     try {
-      return readPackage() == packageName;
+      return readPackage() == (profile ? '$packageName.profile' : packageName);
     } catch (_) {
       // PackageInfo is initialized during startup. Retry on the next event.
       return false;
@@ -453,10 +469,12 @@ abstract final class BetaDiagnostics {
   }
 
   static bool get available {
-    var result =
-        kReleaseMode &&
-        const String.fromEnvironment('APP_ENV') == 'beta' &&
-        matchesPackage(() => globalState.packageInfo.packageName);
+    var result = matchesPackage(
+      () => globalState.packageInfo.packageName,
+      profile: kProfileMode,
+      release: kReleaseMode,
+      environment: const String.fromEnvironment('APP_ENV'),
+    );
     assert(() {
       result = _override ?? result;
       return true;
@@ -591,7 +609,7 @@ abstract final class BetaDiagnostics {
     String method, [
     bool? value,
   ]) async {
-    if (!available) throw StateError('Beta diagnostics unavailable');
+    if (!available) throw StateError('Diagnostics unavailable');
     final changing = method != 'read';
     if (changing) {
       _clearInterval();

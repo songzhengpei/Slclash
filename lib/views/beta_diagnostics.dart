@@ -125,7 +125,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
       if (!fresh.enabled) return;
       final report = DiagnosticReport(fresh, hours: _hours, zh: zh);
       final path = await picker.saveFile(
-        'SlClash-Beta-${fresh.build}-${_hours}h.txt',
+        report.fileName,
         utf8.encode(report.toText()),
       );
       if (path != null) message = zh ? '已导出体检摘要' : 'Summary exported';
@@ -198,8 +198,8 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
       children: [
         SurgeSection(
           footer: zh
-              ? '仅在本机统计分类、次数、时段、耗时、进程退出类型和内存区间，最多保留 7 天、1 MB。不会上传，也不记录网址、IP、节点名称或原始日志。关闭时清空记录。'
-              : 'Local categories, counts, timing, process exit types and memory ranges. Up to 7 days or 1 MB. No uploads, URLs, IPs, node names or raw logs. Turning off erases records.',
+              ? '仅记录当前 ${DiagnosticBuild.current.label} 包的活动。在本机统计分类、次数、时段、耗时、进程退出类型和内存区间，最多保留 7 天、1 MB。不会上传，也不记录网址、IP、节点名称或原始日志。关闭时清空记录。'
+              : 'Only this ${DiagnosticBuild.current.label} app records local categories, counts, timing, process exit types and memory ranges. Up to 7 days or 1 MB. No uploads, URLs, IPs, node names or raw logs. Turning off erases records.',
           children: [
             SurgeListTile(
               title: zh ? '本地运行记录' : 'Record locally',

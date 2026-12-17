@@ -104,6 +104,7 @@ android {
         }
 
         getByName("profile") {
+            buildConfigField("boolean", "BETA_DIAGNOSTICS", (!isolatedProfile).toString())
             applicationIdSuffix = if (isolatedProfile) ".qa17.profile" else ".profile"
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false

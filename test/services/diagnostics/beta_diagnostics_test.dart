@@ -210,17 +210,60 @@ void main() {
     },
   );
 
-  test('release identity excludes developer builds and early startup', () {
+  test('only the matching Beta release and standard Profile can record', () {
     late String id;
-    bool matches() => BetaDiagnostics.matchesPackage(() => id);
+    bool matches({
+      bool profile = false,
+      bool release = true,
+      String environment = 'beta',
+    }) => BetaDiagnostics.matchesPackage(
+      () => id,
+      profile: profile,
+      release: release,
+      environment: environment,
+    );
+    bool standardProfile() =>
+        matches(profile: true, release: false, environment: '');
     expect(matches(), isFalse);
-    id = 'com.slclash.app.dev';
-    expect(matches(), isFalse);
+    expect(standardProfile(), isFalse);
+    for (final suffix in ['dev', 'qa17.profile', 'profile.dev']) {
+      id = 'com.slclash.app.$suffix';
+      expect(matches(), isFalse);
+      expect(standardProfile(), isFalse);
+    }
     id = 'com.slclash.app.profile';
+    expect(standardProfile(), isTrue);
+    expect(matches(profile: true, release: false), isTrue);
     expect(matches(), isFalse);
+    expect(matches(release: false), isFalse);
     id = 'com.slclash.app';
     expect(matches(), isTrue);
+    expect(matches(environment: 'stable'), isFalse);
+    expect(matches(environment: ''), isFalse);
+    expect(matches(release: false), isFalse);
+    expect(standardProfile(), isFalse);
   });
+
+  test(
+    'summary and export label distinguish builds with identical versions',
+    () async {
+      final snapshot = await BetaDiagnostics.read();
+      for (final source in DiagnosticBuild.values) {
+        final report = DiagnosticReport(
+          snapshot,
+          hours: 24,
+          zh: true,
+          source: source,
+        );
+        final label = source == DiagnosticBuild.profile ? 'Profile' : 'Beta';
+        expect(
+          report.toText(),
+          startsWith('SlClash $label 9.9.9 (1797422032)'),
+        );
+        expect(report.fileName, 'SlClash-$label-1797422032-24h.txt');
+      }
+    },
+  );
 
   test(
     'degraded configuration is distinct from a confirmed rollback',
