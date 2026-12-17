@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import com.follow.clash.common.TaskRemovalStopStore
+import com.follow.clash.common.BetaDiagnostics
 
 internal fun nextWatchdogTriggerAt(now: Long, deadlineMillis: Long): Long = now + deadlineMillis
 
@@ -49,7 +50,7 @@ internal object VpnRecoveryWatchdog {
                 pendingIntent,
             )
         }
-    }.isSuccess
+    }.isSuccess.also { BetaDiagnostics.signal("recovery_alarm", it) }
 
     fun cancel(context: Context) {
         runCatching {

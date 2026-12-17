@@ -26,7 +26,12 @@ class SettingsApplyCancelled implements Exception {
 }
 
 class SettingsApplyFailure implements Exception {
-  const SettingsApplyFailure(this.cause, {this.restoreError});
+  const SettingsApplyFailure(
+    this.cause, {
+    this.restoreError,
+    this.previousConfirmed = false,
+  });
+  final bool previousConfirmed;
   final Object cause;
   final Object? restoreError;
   @override

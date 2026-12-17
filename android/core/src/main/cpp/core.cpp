@@ -193,6 +193,47 @@ static void call_invoke_interface_result_impl(void *invoke_interface, const char
     env->DeleteLocalRef(j_data);
 }
 
+#ifdef SLCLASH_PROVIDER_OBSERVER
+static JavaVM *pull_vm;
+static jclass pull_class;
+static jmethodID pull_method;
+
+// This path is optional. An unavailable VM, failed thread attachment or
+// diagnostic exception must never abort a scheduled provider refresh.
+static long long observe_provider_pull(long long generation, int outcome) {
+    JNIEnv *env = nullptr;
+    const auto status = pull_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (pull_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+    } else if (status != JNI_OK || env->ExceptionCheck()) {
+        return 0;
+    }
+    jlong token = env->CallStaticLongMethod(pull_class, pull_method,
+                                             static_cast<jlong>(generation),
+                                             static_cast<jint>(outcome));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        token = 0;
+    }
+    if (status == JNI_EDETACHED) pull_vm->DetachCurrentThread();
+    return token;
+}
+
+static void setup_provider_observer(JavaVM *vm, JNIEnv *env) {
+    const auto cls = env->FindClass("com/follow/clash/ProviderPullDiagnostics");
+    if (cls == nullptr || env->ExceptionCheck()) return;
+    const auto enabled = env->GetStaticMethodID(cls, "available", "()Z");
+    if (enabled == nullptr || env->ExceptionCheck()) return;
+    if (env->CallStaticBooleanMethod(cls, enabled) != JNI_TRUE || env->ExceptionCheck()) return;
+    pull_method = env->GetStaticMethodID(cls, "pull", "(JI)J");
+    if (pull_method == nullptr || env->ExceptionCheck()) return;
+    pull_class = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
+    if (pull_class == nullptr || env->ExceptionCheck()) return;
+    pull_vm = vm;
+    register_provider_observer(&observe_provider_pull);
+}
+#endif
+
 extern "C"
 JNIEXPORT jint JNICALL
 JNI_OnLoad(JavaVM *vm, void *) {
@@ -227,6 +268,11 @@ JNI_OnLoad(JavaVM *vm, void *) {
     result_func = &call_invoke_interface_result_impl;
     release_object_func = &release_jni_object_impl;
     free_string_func = &free_string_impl;
+
+#ifdef SLCLASH_PROVIDER_OBSERVER
+    setup_provider_observer(vm, env);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+#endif
 
     return JNI_VERSION_1_6;
 }

@@ -7,6 +7,9 @@ internal data class NetworkDnsUpdate(val servers: String?, val networkChanged: B
 internal class NetworkDnsUpdates {
     private val pathTracker = OutboundNetworkPathTracker()
     private var pathId: Long? = null
+    // Exclude initial activation. A path restored after loss still counts.
+    var hadActivePath: Boolean = false
+        private set
     private var owner: Long? = null
     private var ownerLost = false
     private var pathLost = false
@@ -27,6 +30,7 @@ internal class NetworkDnsUpdates {
     ): NetworkDnsUpdate? {
         val changed = pathTracker.update(path) || pathLost
         pathId = path?.networkId
+        if (path != null) hadActivePath = true
         pathLost = false
         // Missing LinkProperties is not an empty server list. Only retire
         // previously installed servers on positive evidence of source loss.
@@ -50,6 +54,7 @@ internal class NetworkDnsUpdates {
         ownerLost = false
         pathTracker.update(null)
         pathId = null
+        hadActivePath = false
         pathLost = false
         return NetworkDnsUpdate(clear, networkChanged = true)
     }

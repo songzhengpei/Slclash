@@ -257,6 +257,24 @@ class SmartPausePolicyTest {
     }
 
     @Test
+    fun diagnosticObservesFinalUnknownDecisionWithoutRequiringAnotherRetry() {
+        val retries = BoundedRetrySchedule(longArrayOf(500L))
+        fun observed(network: SmartPausePhysicalNetwork, current: String, expiredProof: Boolean = false): Boolean {
+            val exhausted = retries.nextDelay() == null
+            val action = smartPauseActionFor(current, desired(current, network, exhausted))
+            return unknownRetryFallback(enabled, network, exhausted, action, false, expiredProof)
+        }
+        assertFalse(observed(SmartPausePhysicalNetwork.UNKNOWN, SessionState.PAUSED))
+        retries.markExecuted()
+        assertTrue(observed(SmartPausePhysicalNetwork.UNKNOWN, SessionState.PAUSED))
+        assertFalse(observed(SmartPausePhysicalNetwork.CELLULAR, SessionState.PAUSED))
+        assertFalse(observed(SmartPausePhysicalNetwork.UNKNOWN, SessionState.RUNNING))
+        assertTrue(observed(SmartPausePhysicalNetwork.UNKNOWN, SessionState.RUNNING, expiredProof = true))
+        assertFalse(unknownRetryFallback(enabled.copy(enabled = false), SmartPausePhysicalNetwork.UNKNOWN,
+            true, SmartPauseAction.START, false, false))
+    }
+
+    @Test
     fun repeatedUnknownFailsSafeToRunning() {
         val desired = desired(
             current = SessionState.PAUSED,

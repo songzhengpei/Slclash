@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -13,6 +15,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 
 void main() {
+  test('provider write receipts are independent of group readiness', () {
+    DiagnosticEvent? receipt(String? message, {bool importing = false}) =>
+        providerWriteOutcome(message, importing: importing, stale: 'stale');
+    expect(receipt(null), isNull);
+    expect(receipt('stale', importing: true), isNull);
+    expect(receipt(''), DiagnosticEvent.providerRefreshed);
+    expect(receipt('failed'), DiagnosticEvent.providerRefreshFailed);
+    expect(receipt(CoreCommandOutcome.unconfirmed), DiagnosticEvent.providerRefreshUnknown);
+    expect(receipt('', importing: true), DiagnosticEvent.providerImported);
+    expect(receipt('invalid', importing: true), DiagnosticEvent.providerImportFailed);
+    expect(receipt(providerFileUnconfirmed, importing: true), DiagnosticEvent.providerImportUnknown);
+  });
+
   group('runtime activation authority', () {
     for (final recovered in [false, true]) {
       test('empty configuration takes precedence, recovered=$recovered', () {
@@ -1322,6 +1337,9 @@ proxies:
     });
 
     test('refresh-only failure never publishes captured metadata', () async {
+      final events = <DiagnosticEvent>[];
+      BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+      addTearDown(() => BetaDiagnostics.observerForTesting = null);
       final captured = Profile.normal(label: 'old label', url: 'bad-url');
       final latest = captured.copyWith(
         label: 'newest label',
@@ -1342,11 +1360,19 @@ proxies:
             .updateProfile(captured, publishInput: false),
         throwsA(anything),
       );
+      expect(events, [
+        DiagnosticEvent.profileManual,
+        DiagnosticEvent.profileDownloadFailed,
+        DiagnosticEvent.profileFailed,
+      ]);
 
       expect(container.read(profilesProvider).getProfile(captured.id), latest);
     });
 
     test('failed URL edit keeps the last received source metadata', () async {
+      final events = <DiagnosticEvent>[];
+      BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+      addTearDown(() => BetaDiagnostics.observerForTesting = null);
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
@@ -1371,6 +1397,11 @@ proxies:
             .updateProfile(edited, publishInput: true),
         throwsA(anything),
       );
+      expect(events, [
+        DiagnosticEvent.profileEdit,
+        DiagnosticEvent.profileDownloadFailed,
+        DiagnosticEvent.profileFailed,
+      ]);
 
       final profile = container.read(profilesProvider).getProfile(original.id);
       expect(profile, original);

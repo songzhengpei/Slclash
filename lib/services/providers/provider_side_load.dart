@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+const providerFileUnconfirmed =
+    'Provider accepted but file contents not confirmed';
+
 /// Only Mihomo may write the destination, after parsing the submitted text.
 /// A stale operation returns null. Only an empty message confirms success.
 Future<String?> importProviderText({
@@ -39,7 +42,7 @@ Future<String?> importProviderText({
   if (!isCurrent()) return null;
   await refresh();
   if (!isCurrent()) return null;
-  return persisted ? '' : 'Provider accepted but file contents not confirmed';
+  return persisted ? '' : providerFileUnconfirmed;
 }
 
 Future<bool> _matchesFile(String path, List<int> bytes) async {

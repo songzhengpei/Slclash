@@ -73,6 +73,20 @@ internal fun classifySmartPauseNetwork(
     }
 }
 
+// Diagnostic only. The last UNKNOWN decision no longer requests a retry:
+// it may start a paused session or retire an unproven manual override.
+internal fun unknownRetryFallback(
+    config: SmartPauseConfig,
+    network: SmartPausePhysicalNetwork,
+    exhausted: Boolean,
+    action: SmartPauseAction,
+    applicationMatched: Boolean,
+    manualProofExpired: Boolean,
+): Boolean = exhausted && config.enabled && config.trustedNetworks.isNotEmpty() &&
+    network == SmartPausePhysicalNetwork.UNKNOWN &&
+    (manualProofExpired || (action == SmartPauseAction.START &&
+        !(config.triggerApplications.isNotEmpty() && applicationMatched)))
+
 internal fun smartPauseActionFor(
     currentState: String,
     desiredState: SmartPauseDesiredState,

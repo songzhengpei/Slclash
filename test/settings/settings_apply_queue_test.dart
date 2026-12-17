@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:fl_clash/common/preferences.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
@@ -66,7 +67,44 @@ void main() {
     );
   }
 
+  for (final (error, expected) in [
+    (const SettingsApplyFailure('invalid'), DiagnosticEvent.settingsRejected),
+    (
+      const SettingsApplyFailure('retained', previousConfirmed: true),
+      DiagnosticEvent.settingsRolledBack,
+    ),
+    (
+      const SettingsApplyFailure('failed', restoreError: 'error'),
+      DiagnosticEvent.settingsRollbackFailed,
+    ),
+    (const SettingsApplyCancelled(), DiagnosticEvent.settingsDeferred),
+  ]) {
+    test('records only one settings outcome for $expected', () {
+      final events = <DiagnosticEvent>[];
+      BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+      addTearDown(() => BetaDiagnostics.observerForTesting = null);
+      fakeAsync((clock) {
+        final queue = SettingsApplyQueue(
+          baseline: initial,
+          read: () => initial,
+          canApply: () => true,
+          apply: (_, _, _) async => throw error,
+          restorePreferences: (_) async {},
+          onStatus: (_) {},
+        );
+        queue.savedEdit(() async {});
+        clock.elapse(const Duration(seconds: 1));
+        clock.flushMicrotasks();
+        queue.dispose();
+      });
+      expect(events, [expected]);
+    });
+  }
+
   test('a rejected preference write reports compensation failure', () {
+    final events = <DiagnosticEvent>[];
+    BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+    addTearDown(() => BetaDiagnostics.observerForTesting = null);
     fakeAsync((clock) {
       final statuses = <SettingsApplyStatus>[];
       late final SettingsApplyQueue queue;
@@ -87,6 +125,52 @@ void main() {
       expect(statuses.last.phase, SettingsApplyPhase.failed);
       expect(statuses.last.error, contains('preference restore failed'));
       expect(statuses.last.error, contains('not acknowledged'));
+      expect(events, [
+        DiagnosticEvent.preferenceRestoreFailed,
+        DiagnosticEvent.settingsRejected,
+      ]);
+      queue.dispose();
+    });
+  });
+
+  test('stopped edits defer once per revision and retain replay outcomes', () {
+    final events = <DiagnosticEvent>[];
+    BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+    addTearDown(() => BetaDiagnostics.observerForTesting = null);
+    fakeAsync((clock) {
+      var config = initial;
+      var running = false;
+      final queue = SettingsApplyQueue(
+        baseline: initial,
+        read: () => config,
+        canApply: () => running,
+        apply: (_, _, _) async {},
+        restorePreferences: (_) async {},
+        onStatus: (_) {},
+      );
+      void change(Config next) {
+        final old = config;
+        config = next;
+        queue.change(old, next);
+      }
+
+      change(initial.copyWith(currentProfileId: 2));
+      queue.sessionChanged();
+      expect(events, isEmpty);
+      change(config.copyWith.patchClashConfig.dns(preferH3: true));
+      queue.sessionChanged();
+      queue.sessionChanged();
+      expect(events, [DiagnosticEvent.settingsDeferred]);
+      change(config.copyWith.patchClashConfig(allowLan: true));
+      queue.sessionChanged();
+      running = true;
+      queue.sessionChanged();
+      clock.elapse(const Duration(seconds: 2));
+      expect(events, [
+        DiagnosticEvent.settingsDeferred,
+        DiagnosticEvent.settingsDeferred,
+        DiagnosticEvent.settingsApplied,
+      ]);
       queue.dispose();
     });
   });
@@ -321,8 +405,9 @@ void main() {
         canApply: () => true,
         apply: (_, _, _) async {
           calls++;
-          if (calls == 1)
+          if (calls == 1) {
             throw const SettingsApplyFailure('failed', restoreError: 'offline');
+          }
         },
         restorePreferences: (_) async {},
         onStatus: (s) => phases.add(s.phase),
@@ -381,25 +466,36 @@ void main() {
       });
     },
   );
-  test('explicit start acknowledges saved edits without a duplicate reload', () {
-    fakeAsync((clock) {
-      var running = false; var calls = 0;
-      final queue = SettingsApplyQueue(baseline: initial, read: () => initial,
-        canApply: () => running, apply: (_, _, _) async { calls++; },
-        restorePreferences: (_) async {}, onStatus: (_) {});
-      queue.savedEdit(() async {});
-      final fence = settingsSavedEditRevision;
-      running = true;
-      queue.acknowledged(initial, savedRevision: fence);
-      queue.sessionChanged();
-      clock.elapse(const Duration(seconds: 2));
-      expect(calls, 0);
-      queue.savedEdit(() async {});
-      queue.acknowledged(initial, savedRevision: fence);
-      clock.elapse(const Duration(seconds: 1)); clock.flushMicrotasks();
-      expect(calls, 1);
-      queue.dispose();
-    });
-  });
-
+  test(
+    'explicit start acknowledges saved edits without a duplicate reload',
+    () {
+      fakeAsync((clock) {
+        var running = false;
+        var calls = 0;
+        final queue = SettingsApplyQueue(
+          baseline: initial,
+          read: () => initial,
+          canApply: () => running,
+          apply: (_, _, _) async {
+            calls++;
+          },
+          restorePreferences: (_) async {},
+          onStatus: (_) {},
+        );
+        queue.savedEdit(() async {});
+        final fence = settingsSavedEditRevision;
+        running = true;
+        queue.acknowledged(initial, savedRevision: fence);
+        queue.sessionChanged();
+        clock.elapse(const Duration(seconds: 2));
+        expect(calls, 0);
+        queue.savedEdit(() async {});
+        queue.acknowledged(initial, savedRevision: fence);
+        clock.elapse(const Duration(seconds: 1));
+        clock.flushMicrotasks();
+        expect(calls, 1);
+        queue.dispose();
+      });
+    },
+  );
 }

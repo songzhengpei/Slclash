@@ -37,6 +37,7 @@ object State {
     var snapshot: SessionSnapshot = SessionSnapshot.stopped()
         set(value) {
             val previous = field
+            val recoveryOwned = recoveryClaim?.starting === previous
             if (recoveryClaim?.starting !== value) recoveryClaim = null
             if (previous.state != value.state || previous.sessionId != value.sessionId) {
                 settingsGate.sessionChanged()
@@ -46,6 +47,7 @@ object State {
                 "vpn_state_transition",
                 mapOf(
                     "layer" to "remote_session",
+                    "recovery_owner" to recoveryOwned,
                     "old_state" to previous.state,
                     "new_state" to value.state,
                     "session_id" to value.sessionId,

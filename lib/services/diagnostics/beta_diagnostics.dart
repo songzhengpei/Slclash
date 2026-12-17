@@ -49,6 +49,72 @@ enum DiagnosticEvent {
   probeFinished,
   probeFailed,
   probeCancelled,
+  providerRefreshed,
+  providerRefreshFailed,
+  providerImported,
+  providerImportFailed,
+  providerRefreshUnknown,
+  providerImportUnknown,
+  selectionMirrorFailed,
+  providerStreak,
+  providerRecovered,
+  profileAutomatic,
+  profileManual,
+  profileUrlImport,
+  profileFileImport,
+  profileEdit,
+  profileDownloadFailed,
+  profileValidationFailed,
+  profileWriteFailed,
+  profileApplied,
+  profileApplyFailed,
+  profileStreak,
+  profileRecovered,
+  settingsApplied,
+  settingsRejected,
+  settingsRolledBack,
+  settingsRollbackFailed,
+  settingsDeferred,
+  preferenceRestoreFailed,
+  backupSaved,
+  backupSaveFailed,
+  backupSaveCancelled,
+  backupSaveUnknown,
+  backupUploaded,
+  backupUploadFailed,
+  restoreRead,
+  restoreReadFailed,
+  restoreDownloaded,
+  restoreDownloadFailed,
+  resourceUnconfirmed,
+  probeHealth,
+  probeGpt,
+  probeYoutube,
+  probeAutomatic,
+  probeManual,
+  probePreparationFailed,
+  probeNoSamples,
+  probeNonePassed,
+  probeCacheReadFailed,
+  probeCacheWriteFailed,
+  probeHealthAttempted,
+  probeHealthValid,
+  probeHealthPassed,
+  probeGptAttempted,
+  probeGptValid,
+  probeGptPassed,
+  probeYoutubeAttempted,
+  probeYoutubeValid,
+  probeYoutubePassed,
+  coreTransportUnknown,
+  coreRejected,
+  coreParseFailed,
+  coreConnectFailed,
+  coreInitFailed,
+  appFrameworkError,
+  appReady,
+  appInitFailed,
+  appPreferenceCorrupt,
   vpnStarted,
   vpnStartFailed,
   vpnStopped,
@@ -78,6 +144,27 @@ enum DiagnosticEvent {
   remoteMemory,
   vpnRecoveryCancelledByStop,
   vpnUnexpectedRestart,
+  vpnServiceLost,
+  vpnStateMismatch,
+  vpnStartRejected,
+  vpnCommandUnknown,
+  recoveryProtectionLost,
+  recoveryProtectionRestored,
+  networkChanged,
+  smartRetryExhausted,
+  manualResumeSaveFailed,
+  providerAutoSuccess,
+  providerAutoFailed,
+  remoteExitCrash,
+  remoteExitAnr,
+  remoteExitLowMemory,
+  remoteExitRequested,
+  remoteExitUnknown,
+  remoteConfirmed,
+  remoteCoverageGap,
+  diagnosticWrite,
+  diagnosticQueue,
+  diagnosticWriteFailed,
 }
 
 enum DiagnosticOperation {
@@ -90,6 +177,16 @@ enum DiagnosticOperation {
   provider,
   resource,
   probe,
+  providerRefresh,
+  providerImport,
+  settings,
+  backupSave,
+  backupUpload,
+  restoreRead,
+  restoreDownload,
+  healthProbe,
+  gptProbe,
+  youtubeProbe,
   core,
 }
 
@@ -99,6 +196,27 @@ class DiagnosticScope {
 
   final int _generation;
 
+  void record(DiagnosticEvent event, {int? durationMs}) {
+    if (_generation == BetaDiagnostics._generation) {
+      BetaDiagnostics.record(event, durationMs: durationMs);
+    }
+  }
+
+  // Count the first signal in each 10-second burst without a timer. Preserve
+  // the caller's opt-in interval even when an old request returns after clear.
+  void recordIncident(DiagnosticEvent event) {
+    if (_generation != BetaDiagnostics._generation ||
+        !BetaDiagnostics.available) {
+      return;
+    }
+    final watch = BetaDiagnostics._bursts.putIfAbsent(event, Stopwatch.new);
+    if (watch.isRunning && watch.elapsedMilliseconds < 10000) return;
+    watch
+      ..reset()
+      ..start();
+    BetaDiagnostics.record(event);
+  }
+
   DiagnosticTicket begin(DiagnosticOperation operation) =>
       _generation == BetaDiagnostics._generation
       ? BetaDiagnostics.begin(operation)
@@ -107,7 +225,9 @@ class DiagnosticScope {
 
 /// Scoped to one opt-in interval. Never retain a raw payload or subscriber id.
 class DiagnosticTicket {
-  DiagnosticTicket._(this._generation, this._start);
+  DiagnosticTicket._(this._generation, this._start, [this._series]);
+
+  final _Series? _series;
 
   final int _generation;
   final Map<String, Object>? _start;
@@ -119,14 +239,34 @@ class DiagnosticTicket {
     if (_current) BetaDiagnostics.recordSource(sourceIndex);
   }
 
-  void record(DiagnosticEvent event, {int? durationMs}) {
-    if (_current) BetaDiagnostics.record(event, durationMs: durationMs);
+  void record(DiagnosticEvent event, {int? durationMs, int count = 1}) {
+    if (_current) {
+      BetaDiagnostics.record(event, durationMs: durationMs, count: count);
+    }
   }
 
   void finish(DiagnosticEvent event, {int? durationMs}) {
     if (!_current) return;
-    record(event, durationMs: durationMs);
-    cancel();
+    final start = _start;
+    if (start == null) {
+      _closed = true;
+      BetaDiagnostics.record(event, durationMs: durationMs);
+      return;
+    }
+    if (event.index >= DiagnosticEvent.vpnStarted.index) {
+      cancel();
+      return;
+    }
+    _closed = true;
+    final ms = BetaDiagnostics._observe(event, durationMs);
+    BetaDiagnostics._reserved--;
+    // Send the terminal result and close its ticket in the same reserved slot.
+    BetaDiagnostics._dispatch('finish', {
+      ...start,
+      'event': event.name,
+      'durationMs': ?ms,
+    });
+    _series?.end(event);
   }
 
   void cancel() {
@@ -136,8 +276,75 @@ class DiagnosticTicket {
     if (start == null) return;
     BetaDiagnostics._reserved--;
     BetaDiagnostics._dispatch('end', start);
+    _series?.end(null);
   }
 }
+
+// One active context per operation. Overlaps, unknown outcomes and gaps
+// invalidate the chain. No context token ever crosses the platform channel.
+class _Series {
+  _Series(this._profile);
+
+  final bool _profile;
+  int _active = 0;
+  Object? _context;
+  int _failures = 0;
+  final _elapsed = Stopwatch();
+
+  void reset() {
+    _context = null;
+    _failures = 0;
+    _elapsed.stop();
+  }
+
+  void begin(Object? context) {
+    _active++;
+    if (_active != 1 || context == null) {
+      reset();
+      return;
+    }
+    if (_context != context) reset();
+    _context = context;
+  }
+
+  void end(DiagnosticEvent? outcome) {
+    _active--;
+    if (_context == null) return;
+    final failure = _profile
+        ? DiagnosticEvent.profileFailed
+        : DiagnosticEvent.providerRefreshFailed;
+    final success = _profile
+        ? DiagnosticEvent.profileUpdated
+        : DiagnosticEvent.providerRefreshed;
+    if (outcome == failure) {
+      if (_failures++ == 0) {
+        _elapsed
+          ..reset()
+          ..start();
+      }
+      if (_failures >= 2) {
+        BetaDiagnostics.record(
+          _profile
+              ? DiagnosticEvent.profileStreak
+              : DiagnosticEvent.providerStreak,
+          count: _failures.clamp(2, 1000000).toInt(),
+        );
+      }
+      return;
+    }
+    if (_failures != 0 && outcome == success) {
+      BetaDiagnostics.record(
+        _profile
+            ? DiagnosticEvent.profileRecovered
+            : DiagnosticEvent.providerRecovered,
+        durationMs: _elapsed.elapsedMilliseconds,
+      );
+    }
+    reset();
+  }
+}
+
+typedef DiagnosticTask = ({int count, int maxMs});
 
 class DiagnosticRow {
   const DiagnosticRow({
@@ -148,6 +355,7 @@ class DiagnosticRow {
     required this.lastMs,
     required this.maxMs,
     this.peakMb = -1,
+    this.tasks = const {},
   });
 
   final DiagnosticEvent event;
@@ -157,6 +365,7 @@ class DiagnosticRow {
   final int lastMs;
   final int maxMs;
   final int peakMb;
+  final Map<DiagnosticOperation, DiagnosticTask> tasks;
 }
 
 class DiagnosticSnapshot {
@@ -169,6 +378,7 @@ class DiagnosticSnapshot {
     required this.lost,
     required this.rows,
     this.exitHistoryAvailable = false,
+    this.unconfirmed = 0,
   });
 
   final bool enabled;
@@ -179,6 +389,7 @@ class DiagnosticSnapshot {
   final int lost;
   final List<DiagnosticRow> rows;
   final bool exitHistoryAvailable;
+  final int unconfirmed;
 }
 
 abstract final class BetaDiagnostics {
@@ -188,6 +399,30 @@ abstract final class BetaDiagnostics {
   static int _reserved = 0;
   static int _nextTicket = Random().nextInt(1 << 30) << 31;
   static int _lost = 0;
+  static int _unconfirmed = 0;
+  static final _series = <DiagnosticOperation, _Series>{};
+  static final _bursts = <DiagnosticEvent, Stopwatch>{};
+
+  static void _clearInterval() {
+    _generation++;
+    _reserved = 0;
+    _series.clear();
+    _bursts.clear();
+    _lost = 0;
+    _unconfirmed = 0;
+  }
+
+  static void _discontinuity({bool uncertain = false}) {
+    if (uncertain) {
+      _unconfirmed++;
+    } else {
+      _lost++;
+    }
+    for (final series in _series.values) {
+      series.reset();
+    }
+  }
+
   static int _generation = 0;
   // The native store owns consent across process restarts. A null value lets
   // it reject events until we have received our first explicit on/off state.
@@ -201,9 +436,7 @@ abstract final class BetaDiagnostics {
   static set overrideAvailableForTesting(bool? value) {
     assert(() {
       _override = value;
-      _generation++;
-      _reserved = 0;
-      _lost = 0;
+      _clearInterval();
       _enabled = null;
       return true;
     }());
@@ -234,7 +467,10 @@ abstract final class BetaDiagnostics {
   static DiagnosticScope scope() =>
       DiagnosticScope._(_enabled == false ? -1 : _generation);
 
-  static DiagnosticTicket begin(DiagnosticOperation operation) {
+  static DiagnosticTicket begin(
+    DiagnosticOperation operation, {
+    Object? contextKey,
+  }) {
     if (_enabled == false) return DiagnosticTicket._(-1, null);
     if (!available || operation == DiagnosticOperation.core) {
       return DiagnosticTicket._(_generation, null);
@@ -242,16 +478,26 @@ abstract final class BetaDiagnostics {
     // One reserve per accepted start guarantees room for its closing message.
     // Keep at least half the slots available for outcomes even on lost tickets.
     if (_pending + _reserved > 30 || _reserved >= 16) {
-      _lost++;
+      _discontinuity();
       return DiagnosticTicket._(_generation, null);
     }
     final start = <String, Object>{
       'operation': operation.name,
       'ticket': ++_nextTicket,
     };
+    _Series? series;
+    if (_enabled == true &&
+        (operation == DiagnosticOperation.profile ||
+            operation == DiagnosticOperation.providerRefresh)) {
+      series = _series.putIfAbsent(
+        operation,
+        () => _Series(operation == DiagnosticOperation.profile),
+      );
+      series.begin(contextKey);
+    }
     _reserved++;
     _dispatch('begin', start);
-    return DiagnosticTicket._(_generation, start);
+    return DiagnosticTicket._(_generation, start, series);
   }
 
   static void recordSource(int sourceIndex) {
@@ -261,8 +507,7 @@ abstract final class BetaDiagnostics {
     );
   }
 
-  static void record(DiagnosticEvent event, {int? durationMs}) {
-    if (event.index >= DiagnosticEvent.vpnStarted.index) return;
+  static int? _observe(DiagnosticEvent event, int? durationMs) {
     final ms = durationMs == null || durationMs < 0
         ? null
         : durationMs.clamp(0, 0x7fffffff);
@@ -270,12 +515,41 @@ abstract final class BetaDiagnostics {
       observerForTesting?.call(event, ms);
       return true;
     }());
-    if (!available || _enabled == false) return;
-    if (_pending + _reserved >= 32) {
-      _lost++;
+    return ms;
+  }
+
+  static const _bulk = {
+    DiagnosticEvent.providerStreak,
+    DiagnosticEvent.profileStreak,
+    DiagnosticEvent.probeHealthAttempted,
+    DiagnosticEvent.probeHealthValid,
+    DiagnosticEvent.probeHealthPassed,
+    DiagnosticEvent.probeGptAttempted,
+    DiagnosticEvent.probeGptValid,
+    DiagnosticEvent.probeGptPassed,
+    DiagnosticEvent.probeYoutubeAttempted,
+    DiagnosticEvent.probeYoutubeValid,
+    DiagnosticEvent.probeYoutubePassed,
+  };
+
+  static void record(DiagnosticEvent event, {int? durationMs, int count = 1}) {
+    if (event.index >= DiagnosticEvent.vpnStarted.index ||
+        count < 1 ||
+        count > 1000000 ||
+        (count != 1 && !_bulk.contains(event))) {
       return;
     }
-    _dispatch('record', {'event': event.name, 'durationMs': ?ms});
+    final ms = _observe(event, durationMs);
+    if (!available || _enabled == false) return;
+    if (_pending + _reserved >= 32) {
+      _discontinuity();
+      return;
+    }
+    _dispatch('record', {
+      'event': event.name,
+      'durationMs': ?ms,
+      if (count != 1) 'count': count,
+    });
   }
 
   static void _dispatch(String method, Map<String, Object> data) {
@@ -296,14 +570,15 @@ abstract final class BetaDiagnostics {
           .timeout(_deadline);
       // Null means the native queue is still initializing. Do not mistake it
       // for an opt-out, or let stale acknowledgements override a new choice.
-      if (generation == _generation && consent == false && _enabled == null) {
-        _enabled = false;
-        _generation++;
-        _reserved = 0;
-        _lost = 0;
+      if (generation != _generation) return;
+      if (consent == null) {
+        _discontinuity(uncertain: true);
+      } else if (_enabled == null) {
+        _enabled = consent;
+        if (!consent) _clearInterval();
       }
     } catch (_) {
-      if (generation == _generation) _lost++;
+      if (generation == _generation) _discontinuity(uncertain: true);
     }
   }
 
@@ -319,8 +594,7 @@ abstract final class BetaDiagnostics {
     if (!available) throw StateError('Beta diagnostics unavailable');
     final changing = method != 'read';
     if (changing) {
-      _generation++;
-      _reserved = 0;
+      _clearInterval();
       _enabled = false;
     }
     final generation = _generation;
@@ -329,7 +603,7 @@ abstract final class BetaDiagnostics {
         .timeout(_deadline);
     if (generation != _generation) throw StateError('Outdated result');
     final result = _decode(raw, changing ? 0 : _lost);
-    if (changing || !result.enabled) _lost = 0;
+    if (!result.enabled) _clearInterval();
     _enabled = result.enabled;
     return result;
   }
@@ -406,6 +680,40 @@ abstract final class BetaDiagnostics {
           !seen.add((time, event))) {
         throw invalid;
       }
+      final tasks = <DiagnosticOperation, DiagnosticTask>{};
+      final detail = item['tasks'];
+      if (detail != null) {
+        if ((event != DiagnosticEvent.operationPending &&
+                event != DiagnosticEvent.operationInterrupted) ||
+            detail is! Map ||
+            detail.length > DiagnosticOperation.values.length - 1) {
+          throw invalid;
+        }
+        final operations = DiagnosticOperation.values.asNameMap();
+        var sum = 0;
+        for (final entry in detail.entries) {
+          final operation = operations[entry.key];
+          final data = entry.value;
+          if (operation == null ||
+              operation == DiagnosticOperation.core ||
+              data is! Map) {
+            throw invalid;
+          }
+          final n = data['count'];
+          final wait = data['maxMs'];
+          if (n is! int ||
+              n < 1 ||
+              n > count ||
+              wait is! int ||
+              !durationBins.contains(wait) ||
+              (event == DiagnosticEvent.operationInterrupted && wait != -1)) {
+            throw invalid;
+          }
+          sum += n;
+          tasks[operation] = (count: n, maxMs: wait);
+        }
+        if (sum > count) throw invalid;
+      }
       rows.add(
         DiagnosticRow(
           event: event,
@@ -415,6 +723,7 @@ abstract final class BetaDiagnostics {
           lastMs: last,
           maxMs: max,
           peakMb: peak,
+          tasks: Map.unmodifiable(tasks),
         ),
       );
     }
@@ -427,6 +736,7 @@ abstract final class BetaDiagnostics {
       lost: enabled ? dropped + lost : 0,
       rows: List.unmodifiable(rows),
       exitHistoryAvailable: history,
+      unconfirmed: enabled ? _unconfirmed : 0,
     );
   }
 

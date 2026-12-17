@@ -559,16 +559,21 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 val args = call.arguments as? Map<*, *>
                 val event = args?.get("event") as? String
                 if (event != null) runCatching {
-                    BetaDiagnostics.record(event, (args["durationMs"] as? Number)?.toLong())
+                    val count = args["count"] ?: 1
+                    if (count is Int || count is Long) {
+                        BetaDiagnostics.record(event, (args["durationMs"] as? Number)?.toLong(), (count as Number).toLong())
+                    }
                 }
                 result.success(BetaDiagnostics.collectionEnabled())
             }
-            "begin", "end" -> {
+            "begin", "end", "finish" -> {
                 val args = call.arguments as? Map<*, *>
                 val operation = args?.get("operation") as? String
                 val ticket = args?.get("ticket")
                 if (operation != null && (ticket is Long || ticket is Int)) runCatching {
-                    BetaDiagnostics.boundary(operation, (ticket as Number).toLong(), call.method == "begin")
+                    val event = if (call.method == "finish") args["event"] as? String ?: return@runCatching else null
+                    BetaDiagnostics.boundary(operation, (ticket as Number).toLong(), call.method == "begin",
+                        event, (args["durationMs"] as? Number)?.toLong())
                 }
                 result.success(BetaDiagnostics.collectionEnabled())
             }

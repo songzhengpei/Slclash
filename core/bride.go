@@ -4,7 +4,23 @@ package main
 
 //#include "bride.h"
 import "C"
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/metacubex/mihomo/component/resource"
+)
+
+func init() {
+	resource.SetAutomaticPullObserver(func() int64 {
+		return int64(C.provider_pull(0, -1))
+	}, func(generation int64, success bool) {
+		var outcome C.int
+		if success {
+			outcome = 1
+		}
+		C.provider_pull(C.longlong(generation), outcome)
+	})
+}
 
 func protect(callback unsafe.Pointer, fd int) bool {
 	return C.protect(callback, C.int(fd)) != 0

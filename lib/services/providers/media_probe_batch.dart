@@ -239,149 +239,224 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   required Future<bool> Function() verify,
   required int revision,
   required MediaProbeStats stats,
+  ProbeDiagnostics? diagnostics,
   bool observe = false,
   void Function()? onProgress,
   Completer<void>? stop,
   void Function(String)? onStart,
   void Function(String, MediaCheckResult?)? onFinish,
-}) => _trackProbe(stop, () async {
-  const changed = (success: false, skipReason: 'profileChanged');
-  if (!isCurrent() || (source != null && source.profileId != profileId)) {
-    return changed;
-  }
-  final eligible = proxyNames.toSet();
-  if (eligible.isEmpty) return (success: false, skipReason: 'noProxies');
-  if (observe) {
-    try {
-      final cache = await cacheStore
-          .readLatest(source: source)
-          .timeout(const Duration(seconds: 15));
-      eligible.removeWhere(
-        (name) =>
-            cache.entries['$profileId::$name']?.isObservationCoolingDown() ??
-            false,
-      );
-    } catch (_) {
-      return (success: false, skipReason: 'cacheReadFailed');
+}) => _trackProbe(
+  diagnostics ?? ProbeDiagnostics(mode, automatic: observe),
+  stats,
+  stop,
+  () async {
+    const changed = (success: false, skipReason: 'profileChanged');
+    if (!isCurrent() || (source != null && source.profileId != profileId)) {
+      return changed;
     }
-    if (!isCurrent()) return changed;
-    if (eligible.isEmpty) return (success: false, skipReason: 'allCoolingDown');
-  }
-  final workers = await readWorkerCount(
-    eligible.length,
-  ).timeout(const Duration(seconds: 15));
-  if (source != null && !await source.isCurrent()) return changed;
-  if (!isCurrent()) return changed;
-  if (workers <= 0) return (success: false, skipReason: 'observationPaused');
-
-  final samples = <MediaCheckResult>[];
-  final pending = Queue.of(eligible);
-  bool active() => isCurrent() && !(stop?.isCompleted ?? false);
-  Future<void> worker() async {
-    // One stop subscription per worker, independent of subscription size.
-    Completer<String>? interrupted;
-    Completer<bool>? queued;
-    stop?.future.then((_) {
-      final waiter = queued;
-      if (waiter != null) _ProbeBudget.withdraw(waiter, observe);
-      interrupted?.complete('');
-    });
-    while (active() && pending.isNotEmpty) {
-      final waiter = queued = _ProbeBudget.acquire(observe);
-      if (waiter != null && !await waiter.future) return;
-      queued = null;
+    final eligible = proxyNames.toSet();
+    if (eligible.isEmpty) return (success: false, skipReason: 'noProxies');
+    if (observe) {
       try {
-        if (!active() || pending.isEmpty) return;
-        final name = pending.removeFirst();
-        stats.attempted++;
-        onStart?.call(name);
-        MediaCheckResult? result;
-        try {
-          final request = check(name);
-          if (stop != null) interrupted = Completer<String>();
-          final raw =
-              await (interrupted == null
-                      ? request
-                      : Future.any([request, interrupted.future]))
-                  .timeout(const Duration(seconds: 15));
-          if (!active()) return;
-          final reply = classifyMediaCheckReply(raw, name, mode);
-          if (reply.kind == MediaReplyKind.unavailable) stats.unavailable++;
-          result = reply.result?.copyWith(
-            profileId: profileId,
-            profileLabel: profileLabel,
-          );
-          if (result != null) {
-            samples.add(result);
-            stats.valid++;
-            if (reply.kind == MediaReplyKind.success) stats.successful++;
-          }
-        } catch (_) {
-          // Transport and malformed replies cannot count against a node.
-        } finally {
-          interrupted = null;
-          if (active()) {
-            onProgress?.call();
-            onFinish?.call(name, result);
-          }
-        }
-      } finally {
-        _ProbeBudget.release();
+        final cache = await cacheStore
+            .readLatest(source: source)
+            .timeout(const Duration(seconds: 15));
+        eligible.removeWhere(
+          (name) =>
+              cache.entries['$profileId::$name']?.isObservationCoolingDown() ??
+              false,
+        );
+      } catch (_) {
+        return (success: false, skipReason: 'cacheReadFailed');
+      }
+      if (!isCurrent()) return changed;
+      if (eligible.isEmpty) {
+        return (success: false, skipReason: 'allCoolingDown');
       }
     }
+    final workers = await readWorkerCount(
+      eligible.length,
+    ).timeout(const Duration(seconds: 15));
+    if (source != null && !await source.isCurrent()) return changed;
+    if (!isCurrent()) return changed;
+    if (workers <= 0) return (success: false, skipReason: 'observationPaused');
+
+    final samples = <MediaCheckResult>[];
+    final pending = Queue.of(eligible);
+    bool active() => isCurrent() && !(stop?.isCompleted ?? false);
+    Future<void> worker() async {
+      // One stop subscription per worker, independent of subscription size.
+      Completer<String>? interrupted;
+      Completer<bool>? queued;
+      stop?.future.then((_) {
+        final waiter = queued;
+        if (waiter != null) _ProbeBudget.withdraw(waiter, observe);
+        interrupted?.complete('');
+      });
+      while (active() && pending.isNotEmpty) {
+        final waiter = queued = _ProbeBudget.acquire(observe);
+        if (waiter != null && !await waiter.future) return;
+        queued = null;
+        try {
+          if (!active() || pending.isEmpty) return;
+          final name = pending.removeFirst();
+          stats.attempted++;
+          onStart?.call(name);
+          MediaCheckResult? result;
+          try {
+            final request = check(name);
+            if (stop != null) interrupted = Completer<String>();
+            final raw =
+                await (interrupted == null
+                        ? request
+                        : Future.any([request, interrupted.future]))
+                    .timeout(const Duration(seconds: 15));
+            if (!active()) return;
+            final reply = classifyMediaCheckReply(raw, name, mode);
+            if (reply.kind == MediaReplyKind.unavailable) stats.unavailable++;
+            result = reply.result?.copyWith(
+              profileId: profileId,
+              profileLabel: profileLabel,
+            );
+            if (result != null) {
+              samples.add(result);
+              stats.valid++;
+              if (reply.kind == MediaReplyKind.success) stats.successful++;
+            }
+          } catch (_) {
+            // Transport and malformed replies cannot count against a node.
+          } finally {
+            interrupted = null;
+            if (active()) {
+              onProgress?.call();
+              onFinish?.call(name, result);
+            }
+          }
+        } finally {
+          _ProbeBudget.release();
+        }
+      }
+    }
+
+    final all = Future.wait(
+      List.generate(
+        workers.clamp(1, eligible.length.clamp(1, _ProbeBudget.limit)),
+        (_) => worker(),
+      ),
+    );
+    if (stop == null) {
+      await all;
+    } else {
+      await Future.any<void>([all.then((_) {}), stop.future]);
+    }
+    if (!isCurrent()) return changed;
+    if (samples.isEmpty) return (success: false, skipReason: 'noValidSamples');
+    var stale = false;
+    var expired = false;
+    try {
+      stats.saved = await cacheStore
+          .commit(
+            source: source,
+            revision: revision,
+            mode: mode,
+            results: samples,
+            verify: () async {
+              stale = !await verify();
+              return !stale;
+            },
+            isCurrent: () => !expired && isCurrent(),
+          )
+          .timeout(
+            const Duration(seconds: 30),
+            onTimeout: () {
+              expired = true;
+              return false;
+            },
+          );
+    } catch (_) {
+      stats.saved = false;
+    }
+    if (stale || !isCurrent()) return changed;
+    if (stats.saved != true) {
+      return (success: false, skipReason: 'cacheWriteFailed');
+    }
+    return (success: stats.successful > 0, skipReason: null);
+  },
+);
+
+/// One ticket spans preparation and dispatch. Listing a profile, cancelling
+/// during preparation and observation policy skips never imply a failed test.
+class ProbeDiagnostics {
+  ProbeDiagnostics(this.mode, {required this.automatic})
+    : _ticket = BetaDiagnostics.begin(switch (mode) {
+        'health' => DiagnosticOperation.healthProbe,
+        'gpt' => DiagnosticOperation.gptProbe,
+        'youtube' => DiagnosticOperation.youtubeProbe,
+        _ => DiagnosticOperation.probe,
+      });
+
+  final String mode;
+  final bool automatic;
+  final DiagnosticTicket _ticket;
+  final _watch = Stopwatch()..start();
+
+  void cancel() => _ticket.cancel();
+
+  void preparationFailed() {
+    _ticket.record(DiagnosticEvent.probePreparationFailed);
+    _finish(DiagnosticEvent.probeFailed);
   }
 
-  final all = Future.wait(
-    List.generate(
-      workers.clamp(1, eligible.length.clamp(1, _ProbeBudget.limit)),
-      (_) => worker(),
-    ),
-  );
-  if (stop == null) {
-    await all;
-  } else {
-    await Future.any<void>([all.then((_) {}), stop.future]);
+  void _finish(DiagnosticEvent event) {
+    final kind = switch (mode) {
+      'health' => DiagnosticEvent.probeHealth,
+      'gpt' => DiagnosticEvent.probeGpt,
+      'youtube' => DiagnosticEvent.probeYoutube,
+      _ => null,
+    };
+    if (kind != null) _ticket.record(kind);
+    _ticket.record(
+      automatic ? DiagnosticEvent.probeAutomatic : DiagnosticEvent.probeManual,
+    );
+    _ticket.finish(event, durationMs: _watch.elapsedMilliseconds);
   }
-  if (!isCurrent()) return changed;
-  if (samples.isEmpty) return (success: false, skipReason: 'noValidSamples');
-  var stale = false;
-  var expired = false;
-  try {
-    stats.saved = await cacheStore
-        .commit(
-          source: source,
-          revision: revision,
-          mode: mode,
-          results: samples,
-          verify: () async {
-            stale = !await verify();
-            return !stale;
-          },
-          isCurrent: () => !expired && isCurrent(),
-        )
-        .timeout(
-          const Duration(seconds: 30),
-          onTimeout: () {
-            expired = true;
-            return false;
-          },
-        );
-  } catch (_) {
-    stats.saved = false;
+
+  void _samples(int attempted, int valid, int successful) {
+    final counters = switch (mode) {
+      'health' => (
+        DiagnosticEvent.probeHealthAttempted,
+        DiagnosticEvent.probeHealthValid,
+        DiagnosticEvent.probeHealthPassed,
+      ),
+      'gpt' => (
+        DiagnosticEvent.probeGptAttempted,
+        DiagnosticEvent.probeGptValid,
+        DiagnosticEvent.probeGptPassed,
+      ),
+      'youtube' => (
+        DiagnosticEvent.probeYoutubeAttempted,
+        DiagnosticEvent.probeYoutubeValid,
+        DiagnosticEvent.probeYoutubePassed,
+      ),
+      _ => null,
+    };
+    if (counters == null) return;
+    if (attempted > 0) _ticket.record(counters.$1, count: attempted);
+    if (valid > 0) _ticket.record(counters.$2, count: valid);
+    if (successful > 0) _ticket.record(counters.$3, count: successful);
+    if (valid > 0 && successful == 0) {
+      _ticket.record(DiagnosticEvent.probeNonePassed);
+    }
   }
-  if (stale || !isCurrent()) return changed;
-  if (stats.saved != true) {
-    return (success: false, skipReason: 'cacheWriteFailed');
-  }
-  return (success: stats.successful > 0, skipReason: null);
-});
+}
 
 Future<MediaProbeOutcome> _trackProbe(
+  ProbeDiagnostics diagnostics,
+  MediaProbeStats stats,
   Completer<void>? stop,
   Future<MediaProbeOutcome> Function() run,
 ) async {
-  final operation = BetaDiagnostics.begin(DiagnosticOperation.probe);
-  final watch = Stopwatch()..start();
+  final start = (stats.attempted, stats.valid, stats.successful);
   DiagnosticEvent? event = DiagnosticEvent.probeFailed;
   try {
     final outcome = await run();
@@ -393,12 +468,33 @@ Future<MediaProbeOutcome> _trackProbe(
       null => DiagnosticEvent.probeFinished,
       _ => DiagnosticEvent.probeFailed,
     };
+    if (event != null && event != DiagnosticEvent.probeCancelled) {
+      final reason = switch (outcome.skipReason) {
+        'noValidSamples' => DiagnosticEvent.probeNoSamples,
+        'cacheReadFailed' => DiagnosticEvent.probeCacheReadFailed,
+        'cacheWriteFailed' => DiagnosticEvent.probeCacheWriteFailed,
+        _ => null,
+      };
+      if (reason != null) diagnostics._ticket.record(reason);
+      diagnostics._samples(
+        stats.attempted - start.$1,
+        stats.valid - start.$2,
+        stats.successful - start.$3,
+      );
+    }
     return outcome;
+  } catch (_) {
+    if (stop?.isCompleted == true) {
+      event = DiagnosticEvent.probeCancelled;
+    } else if (stats.attempted == start.$1) {
+      diagnostics._ticket.record(DiagnosticEvent.probePreparationFailed);
+    }
+    rethrow;
   } finally {
     if (event == null) {
-      operation.cancel();
+      diagnostics.cancel();
     } else {
-      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+      diagnostics._finish(event);
     }
   }
 }

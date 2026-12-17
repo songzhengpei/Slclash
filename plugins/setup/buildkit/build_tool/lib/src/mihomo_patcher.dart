@@ -27,6 +27,7 @@ class MihomoPatcher {
       'mixed-listener-startup.patch',
       'provider-commit-guard.patch',
       'https-redirect-guard.patch',
+      'provider-observation.patch',
     ]) {
       _applyPatch(name);
     }

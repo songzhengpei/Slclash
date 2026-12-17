@@ -314,6 +314,7 @@ class BetaDiagnosticsTest {
         }
         clock += 167 * HOUR
         disk.append(Batch(gen, items, 1))
+        assertTrue(DiagnosticEvent.entries.size * 169 <= MAX_ROWS)
         assertEquals(items.size, disk.query().rows.size)
         assertTrue(File(folder, "summary").length() * 2 < 1_000_000)
         clock += 168 * HOUR
@@ -374,7 +375,7 @@ class BetaDiagnosticsTest {
         assertTrue(disk.query().rows.isEmpty())
         session.queue.offer(ip, at = clock)
         session.queue.flush()
-        assertEquals(1, disk.query().rows.single()["count"])
+        assertEquals(1, disk.query().rows.single { it["event"] == ip.name }["count"])
     }
 
     @Test
@@ -389,7 +390,7 @@ class BetaDiagnosticsTest {
         session.refresh()
         session.queue.offer(ip, at = clock)
         session.queue.flush()
-        assertEquals(1, disk.query().rows.single()["count"])
+        assertEquals(1, disk.query().rows.single { it["event"] == ip.name }["count"])
         disk.query(enable = false)
         session.queue.offer(ip, at = clock)
         session.queue.flush()
@@ -414,6 +415,7 @@ class BetaDiagnosticsTest {
             assertEquals("operationPending", row["event"])
             assertEquals(1, row["count"])
             assertFalse(row.toString().contains(ticket.number.toString()))
+            assertEquals(mapOf("ip" to mapOf("count" to 1, "maxMs" to 300_000)), row["tasks"])
         }
         disk.append(Batch(generation, listOf(Observation(ip, clock)), 0, listOf(begin.copy(begin = false))))
         assertEquals("ipPartial", disk.query().rows.single()["event"])
@@ -437,6 +439,7 @@ class BetaDiagnosticsTest {
             fresh.refresh(coldStart = true)
             val row = store().query().rows.single()
             assertEquals("operationInterrupted", row["event"])
+            assertEquals(mapOf("profile" to mapOf("count" to 1, "maxMs" to -1)), row["tasks"])
             assertEquals(1, row["count"])
         }
     }
@@ -505,7 +508,7 @@ class BetaDiagnosticsTest {
         runtime.query(true, false) { null }
         runtime.queue.offer(ip, at = clock)
         runtime.queue.flush()
-        assertEquals(ip.name, disk.query().rows.single()["event"])
+        assertEquals(ip.name, disk.query().rows.single { it["event"] == ip.name }["event"])
     }
 
     @Test
@@ -526,5 +529,178 @@ class BetaDiagnosticsTest {
         assertFails { disk.query() }
         disk.query(enable = false)
         assertEquals(0L, disk.generation())
+    }
+    @Test
+    fun admittedTaskKeepsItsResultAndEndTogetherEvenWithFullSourceQueue() {
+        val disk = store()
+        val queue = DiagnosticQueue({}, disk::append)
+        queue.switchTo(disk.query(enable = true).generation)
+        val starts = (1L..16L).map { Boundary(Ticket(Operation.profile, it), true, clock) }
+        starts.forEach(queue::boundary)
+        queue.flush()
+        clock += 61_000
+        assertEquals(16, disk.query().rows.single()["count"])
+        repeat(260) { queue.offer(DiagnosticEvent.ipSourceNetwork, at = clock) }
+        starts.forEach {
+            val finish = it.copy(begin = false, at = clock, result = Observation(DiagnosticEvent.profileFailed, clock))
+            queue.boundary(finish)
+            queue.boundary(finish)
+        }
+        queue.flush()
+        val saved = disk.query()
+        assertEquals(4, saved.report["lost"])
+        assertEquals(16, saved.rows.single { it["event"] == "profileFailed" }["count"])
+        assertFalse(saved.rows.any { it["event"] == "operationPending" })
+        disk.generation(newMainProcess = true)
+        assertFalse(disk.query().rows.any { it["event"] == "operationInterrupted" })
+    }
+
+    @Test
+    fun endCannotRepopulateClearedRecordsAndAutoProviderChecksGeneration() {
+        val batches = mutableListOf<Batch>()
+        val queue = DiagnosticQueue({}, { batches.add(it) })
+        queue.switchTo(4L)
+        val start = Boundary(Ticket(Operation.providerRefresh, 9L), true, clock)
+        queue.boundary(start)
+        queue.switchTo(5L)
+        queue.boundary(start.copy(begin = false, result = Observation(ip, clock)))
+        queue.recordNative(4L, "providerAutoSuccess")
+        queue.recordNative(0L, "providerAutoSuccess")
+        queue.recordNative(5L, "exitCrash")
+        queue.flush()
+        assertTrue(batches.isEmpty())
+        queue.recordNative(5L, "providerAutoFailed")
+        queue.flush()
+        assertEquals(DiagnosticEvent.providerAutoFailed, batches.single().items.single().event)
+    }
+
+    @Test
+    fun missedOptInIsVisibleWithoutReplayingTheUnverifiedEvent() {
+        val main = store()
+        val service = DiagnosticRuntime(store(), {}, remote = true)
+        service.refresh(coldStart = true)
+        main.query(enable = true)
+        assertTrue(service.mark("vpn_revoked", emptyMap()))
+        assertTrue(service.shouldRefresh(1L))
+        service.refresh(missedSignal = true)
+        service.queue.flush()
+        val rows = main.query().rows
+        assertTrue(rows.any { it["event"] == "remoteCoverageGap" })
+        assertTrue(rows.any { it["event"] == "remoteConfirmed" })
+        assertFalse(rows.any { it["event"] == "vpnRevoked" })
+        main.query(clear = true)
+        assertTrue(main.query().rows.isEmpty())
+        service.refresh(onDemand = true)
+        assertTrue(main.query().rows.any { it["event"] == "remoteConfirmed" })
+        main.query(enable = false)
+        service.refresh(onDemand = true)
+        assertTrue(main.query().rows.isEmpty())
+    }
+
+    @Test
+    fun onDemandFlushExposesRemoteWriteLossAndReportsNoOldResult() {
+        val disk = store()
+        disk.query(enable = true)
+        val remote = DiagnosticRuntime(store(), {}, remote = true)
+        remote.refresh(coldStart = true)
+        failRename = true
+        remote.queue.offer(ip, at = clock)
+        remote.queue.flush()
+        failRename = false
+        remote.refresh(onDemand = true)
+        val state = disk.query()
+        assertEquals(1, state.report["lost"])
+        assertEquals(1, state.rows.single { it["event"] == "diagnosticWriteFailed" }["count"])
+        assertFalse(state.rows.any { it["event"] == ip.name })
+        remote.queue.offer(ip, at = clock)
+        clock += 800
+        remote.queue.flush()
+        val rows = disk.query().rows
+        val written = rows.single { it["event"] == "diagnosticWrite" }
+        assertEquals(2, written["count"])
+        assertTrue((written["maxMs"] as Int) > 0)
+        assertEquals(1000, rows.single { it["event"] == "diagnosticQueue" }["maxMs"])
+    }
+
+    @Test
+    fun retryTerminalAfterAtomicFailureClosesPersistedStartExactlyOnce() {
+        val disk = store()
+        val calls = mutableListOf<Runnable>()
+        val session = DiagnosticRuntime(disk, { calls.add(it) }, remote = false)
+        session.query(true, false) { null }
+        val begin = Boundary(Ticket(Operation.backup, 81L), true, clock)
+        val cancel = Boundary(Ticket(Operation.profile, 82L), true, clock)
+        session.queue.boundary(begin)
+        session.queue.boundary(cancel)
+        calls.removeAt(0).run()
+        clock += 61_000
+        assertEquals(2, disk.query().rows.single { it["event"] == "operationPending" }["count"])
+        failRename = true
+        val end = begin.copy(begin = false, at = clock, result = Observation(DiagnosticEvent.backupFailed, clock))
+        session.queue.boundary(end)
+        session.queue.boundary(cancel.copy(begin = false, at = clock))
+        calls.removeAt(0).run()
+        assertTrue(calls.isEmpty())
+        assertEquals(0, session.queue.pendingLosses())
+        assertEquals(2, session.queue.pendingRetry()?.boundaries?.size)
+        session.queue.boundary(end)
+        failRename = false
+        repeat(2) { session.query(null, false) { null } }
+        assertNull(session.queue.pendingRetry())
+        val restarted = store()
+        restarted.generation(newMainProcess = true)
+        val report = restarted.query()
+        assertEquals(0, report.report["lost"])
+        assertEquals(1, report.rows.single { it["event"] == "backupFailed" }["count"])
+        assertEquals(1, report.rows.single { it["event"] == "diagnosticWriteFailed" }["count"])
+        assertFalse(report.rows.any { it["event"] in listOf("operationPending", "operationInterrupted") })
+    }
+
+    @Test
+    fun failedTerminalsStayBoundedAndNeverLeakAcrossClearOrDisable() {
+        val session = DiagnosticRuntime(store(), {}, remote = false)
+        for (clear in listOf(true, false)) {
+            session.query(true, false) { null }
+            failRename = true
+            repeat(300) {
+                val start = Boundary(Ticket(Operation.backup, it + 1L), true, clock)
+                session.queue.boundary(start)
+                session.queue.boundary(start.copy(begin = false, result = Observation(ip, clock)))
+            }
+            clock += 61_000
+            repeat(2) {
+                val view = session.query(null, false) { null }
+                assertEquals(512, session.queue.pendingRetry()?.boundaries?.size)
+                assertEquals(44, view["lost"])
+                assertFalse(view["rows"].toString().contains("operationPending"))
+            }
+            failRename = false
+            session.query(if (clear) null else false, clear) { null }
+            session.queue.flush()
+            assertNull(session.queue.pendingRetry())
+            assertTrue(store().query().rows.isEmpty())
+        }
+    }
+
+    @Test
+    fun exitHistorySeparatesProcessSidesAndStreaksUseMaxRatherThanSum() {
+        val disk = store()
+        val gen = disk.query(enable = true).generation
+        clock += 500
+        disk.append(Batch(gen, listOf(
+            Observation(DiagnosticEvent.profileStreak, clock, count = 4),
+            Observation(DiagnosticEvent.profileStreak, clock, count = 2),
+            Observation(DiagnosticEvent.probeGptPassed, clock, count = 30),
+            Observation(DiagnosticEvent.probeGptPassed, clock, count = 2),
+        ), 0))
+        repeat(2) {
+            val rows = store().query {
+                listOf(Observation(DiagnosticEvent.exitCrash, clock), Observation(remoteExit(DiagnosticEvent.exitCrash), clock))
+            }.rows
+            assertEquals(1, rows.single { it["event"] == "exitCrash" }["count"])
+            assertEquals(1, rows.single { it["event"] == "remoteExitCrash" }["count"])
+            assertEquals(4, rows.single { it["event"] == "profileStreak" }["count"])
+            assertEquals(32, rows.single { it["event"] == "probeGptPassed" }["count"])
+        }
     }
 }

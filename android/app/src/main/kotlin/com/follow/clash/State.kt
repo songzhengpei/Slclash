@@ -3,6 +3,7 @@ package com.follow.clash
 import android.net.VpnService
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
+import com.follow.clash.common.BetaDiagnostics
 import com.follow.clash.models.SharedState
 import com.follow.clash.plugins.AppPlugin
 import com.follow.clash.plugins.TilePlugin
@@ -449,7 +450,7 @@ object State {
                 ),
             )
             if (result.success && result.runTime > 0L) {
-                val snapshot = awaitStartSnapshot()
+                val snapshot = awaitStartSnapshot(expectedEpoch)
                 if (snapshot != null) {
                     applySnapshot(snapshot)
                     return startAcknowledged(snapshot.state)
@@ -460,7 +461,7 @@ object State {
             }
 
             if (result.errorCode == ServiceErrorCode.SERVICE_DISCONNECTED) {
-                val snapshot = awaitStartSnapshot()
+                val snapshot = awaitStartSnapshot(expectedEpoch)
                 if (snapshot != null) {
                     applySnapshot(snapshot)
                     when (snapshot.state) {
@@ -485,21 +486,28 @@ object State {
             runStateFlow.tryEmit(RunState.STOP)
             return false
         } catch (e: Exception) {
+            if (expectedEpoch == stopEpoch.get() && e !is kotlinx.coroutines.CancellationException) {
+                BetaDiagnostics.signal("command_readback_unknown")
+            }
             GlobalState.log("Start state reconciliation failed: ${e.message}")
             runStateFlow.tryEmit(RunState.PENDING)
             return false
         }
     }
 
-    private suspend fun awaitStartSnapshot(): SessionSnapshot? {
+    private suspend fun awaitStartSnapshot(expectedEpoch: Long): SessionSnapshot? {
         repeat(4) { attempt ->
             Service.getSessionSnapshot().getOrNull()?.let { snapshot ->
                 if (snapshot.state != SessionState.STARTING || attempt == 3) {
+                    if (snapshot.state == SessionState.STARTING && expectedEpoch == stopEpoch.get()) {
+                        BetaDiagnostics.signal("command_readback_unknown")
+                    }
                     return snapshot
                 }
             }
             delay(750L)
         }
+        if (expectedEpoch == stopEpoch.get()) BetaDiagnostics.signal("command_readback_unknown")
         return null
     }
 
@@ -555,7 +563,10 @@ object State {
                     )
                 } else {
                     GlobalState.log("Stop failed: ${result.errorCode} ${result.message}")
-                    Service.getSessionSnapshot().onSuccess(::applySnapshot)
+                    val readback = Service.getSessionSnapshot().onSuccess(::applySnapshot)
+                    if (result.errorCode == ServiceErrorCode.SERVICE_DISCONNECTED &&
+                        (readback.isFailure || readback.getOrNull()?.state == SessionState.STOPPING)
+                    ) BetaDiagnostics.signal("command_readback_unknown")
                 }
                 result.success && sessionSnapshot.state == SessionState.STOPPED
             } finally {

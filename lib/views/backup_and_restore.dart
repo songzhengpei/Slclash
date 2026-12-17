@@ -11,6 +11,8 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/services/backup/backup_file_guard.dart';
+import 'package:fl_clash/services/backup/backup_transfer.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/fade_box.dart';
 import 'package:fl_clash/widgets/dialog.dart';
@@ -155,13 +157,16 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final appLocalizations = context.appLocalizations;
     final res = await globalState.loadingRun<bool>(
       () async {
+        final scope = BetaDiagnostics.scope();
         final path = await globalState.container
             .read(backupActionProvider.notifier)
             .backup();
         if (path.isEmpty) {
           return false;
         }
-        return _client!.backup(path);
+        return observeBackupTransfer(
+          scope, BackupTransfer.upload, () => _client!.backup(path),
+        );
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.backup,
@@ -205,10 +210,13 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
 
     final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
       () async {
-        await _client!.restoreFile(selected);
+        final scope = BetaDiagnostics.scope();
+        await observeBackupTransfer(
+          scope, BackupTransfer.download, () => _client!.restoreFile(selected),
+        );
         return globalState.container
             .read(backupActionProvider.notifier)
-            .restore();
+            .restore(scope: scope);
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.restore,
@@ -220,18 +228,17 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final appLocalizations = context.appLocalizations;
     final res = await globalState.loadingRun<bool>(
       () async {
+        final scope = BetaDiagnostics.scope();
         final path = await globalState.container
             .read(backupActionProvider.notifier)
             .backup();
         if (path.isEmpty) {
           return false;
         }
-        final value = await picker.saveFileWithPath(
-          utils.getBackupFileName(),
-          path,
+        return observeBackupSave(
+          scope,
+          () => picker.saveFileWithPath(utils.getBackupFileName(), path),
         );
-        if (value == null) return false;
-        return true;
       },
       title: appLocalizations.backup,
       tag: LoadingTag.backup_restore,
@@ -257,11 +264,15 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     if (confirmed != true || !mounted) return;
     final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
       () async {
-        await validateBackupArchiveFile(File(path));
-        await File(path).safeCopy(await appPath.backupFilePath);
+        final scope = BetaDiagnostics.scope();
+        await observeBackupTransfer(scope, BackupTransfer.read, () async {
+          await validateBackupArchiveFile(File(path));
+          await File(path).safeCopy(await appPath.backupFilePath);
+          return true;
+        });
         return globalState.container
             .read(backupActionProvider.notifier)
-            .restore();
+            .restore(scope: scope);
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.restore,

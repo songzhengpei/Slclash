@@ -179,6 +179,7 @@ class HealthObservationRun {
   final void Function() _onStall;
   final _stop = Completer<void>();
   final stats = MediaProbeStats();
+  final diagnostics = ProbeDiagnostics('health', automatic: true);
   Timer? _watchdog;
   MediaProbeBatch? _batch;
   bool get cancelled => _stop.isCompleted;
@@ -202,6 +203,7 @@ class HealthObservationRun {
     if (cancelled) return;
     _watchdog?.cancel();
     _stop.complete();
+    diagnostics.cancel();
     final batch = _batch;
     _batch = null;
     if (batch != null) unawaited(batch.close());
@@ -236,6 +238,7 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   stats: stats ?? MediaProbeStats(),
   revision: revision ?? cacheStore.revision,
   observe: true,
+  diagnostics: run?.diagnostics,
   stop: run?._stop,
   onProgress: run?.progress,
 );
@@ -482,6 +485,9 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
     try {
       final outcome = await observe(run);
       if (!_ownsAttempt(run)) return;
+      if (outcome.skipReason == 'selectionUnavailable') {
+        run.diagnostics.preparationFailed();
+      }
       _completeObservation(
         success: outcome.success,
         skipReason: outcome.skipReason,
@@ -489,6 +495,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       );
     } catch (e, s) {
       if (!_ownsAttempt(run)) return;
+      run.diagnostics.preparationFailed();
       commonPrint.log(
         'health observation fatal: $e\n$s',
         logLevel: LogLevel.warning,
@@ -598,7 +605,10 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       runtimeYaml: settingsRuntimeRecord.value?.yaml,
       isCurrent: isCurrent,
     ).timeout(_setupTimeout);
-    if (batch == null) return skip('targetUnavailable');
+    if (batch == null) {
+      if (isCurrent() && _ownsAttempt(run)) run.diagnostics.preparationFailed();
+      return skip('targetUnavailable');
+    }
     run.attach(batch);
     return runHealthObservationBatch(
       source: source,

@@ -1,0 +1,230 @@
+diff --git a/component/resource/fetcher.go b/component/resource/fetcher.go
+--- a/component/resource/fetcher.go
++++ b/component/resource/fetcher.go
+@@ -238,7 +238,7 @@
+ 
+ 	if forceUpdate {
+ 		log.Warnln("[Provider] %s not updated for a long time, force refresh", f.Name())
+-		f.updateWithLog()
++		f.automaticPull()
+ 	}
+ 	if attempt := f.backoff.Attempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
+ 		if duration := f.backoff.ForAttempt(attempt); duration < initialInterval {
+@@ -251,7 +251,7 @@
+ 	for {
+ 		select {
+ 		case <-timer.C:
+-			f.updateWithLog()
++			f.automaticPull()
+ 			interval := f.interval
+ 			if attempt := f.backoff.Attempt(); attempt > 0 { // f.Update() was failed, decrease the interval from backoff to achieve fast retry
+ 				if duration := f.backoff.ForAttempt(attempt); duration < interval {
+@@ -289,20 +289,20 @@
+ 	f.updateWithLog()
+ }
+ 
+-func (f *Fetcher[V]) updateWithLog() {
++func (f *Fetcher[V]) updateWithLog() (bool, error) {
+ 	_, same, err := f.Update()
+ 	if err != nil {
+ 		log.Errorln("[Provider] %s pull error: %s", f.Name(), err.Error())
+-		return
++		return false, err
+ 	}
+ 
+ 	if same {
+ 		log.Debugln("[Provider] %s's content doesn't change", f.Name())
+-		return
++		return true, nil
+ 	}
+ 
+ 	log.Infoln("[Provider] %s's content update", f.Name())
+-	return
++	return false, nil
+ }
+ 
+ func NewFetcher[V any](name string, interval time.Duration, vehicle P.Vehicle, bundleFile BundleFile, parser Parser[V], onUpdate func(V)) *Fetcher[V] {
+diff --git a/component/resource/pull_observer.go b/component/resource/pull_observer.go
+new file mode 100644
+--- /dev/null
++++ b/component/resource/pull_observer.go
+@@ -0,0 +1,48 @@
++package resource
++
++import "sync/atomic"
++
++// A receipt contains only the opt-in generation and the outcome. Do not
++// expose the fetcher, response, error, paths, names or timestamps to observers.
++type pullObserver struct {
++	begin  func() int64
++	finish func(int64, bool)
++}
++
++var automaticPullObserver atomic.Pointer[pullObserver]
++
++func SetAutomaticPullObserver(begin func() int64, finish func(int64, bool)) {
++	if begin == nil || finish == nil {
++		automaticPullObserver.Store(nil)
++		return
++	}
++	automaticPullObserver.Store(&pullObserver{begin, finish})
++}
++
++func (f *Fetcher[V]) automaticPull() {
++	observer := automaticPullObserver.Load()
++	if observer == nil {
++		f.updateWithLog()
++		return
++	}
++	token := observer.begin()
++	if token == 0 {
++		f.updateWithLog()
++		return
++	}
++	before := f.revision.Load()
++	same, err := f.updateWithLog()
++	after := f.revision.Load()
++	expected := before.generation
++	if err == nil {
++		// A stale 304 can return same without advancing the revision. A
++		// concurrent replacement may account for the entire increment.
++		if same && !before.hash.Equal(after.hash) {
++			return
++		}
++		expected++
++	}
++	if f.ctx.Err() == nil && after.generation == expected && automaticPullObserver.Load() == observer {
++		observer.finish(token, err == nil)
++	}
++}
+diff --git a/component/resource/pull_observer_test.go b/component/resource/pull_observer_test.go
+new file mode 100644
+--- /dev/null
++++ b/component/resource/pull_observer_test.go
+@@ -0,0 +1,126 @@
++package resource
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/common/utils"
++	P "github.com/metacubex/mihomo/constant/provider"
++)
++
++type pullTestVehicle struct {
++	P.Vehicle
++	read func() error
++}
++
++func (v pullTestVehicle) Read(context.Context, utils.HashType) ([]byte, utils.HashType, error) {
++	buf := []byte("payload")
++	return buf, utils.MakeHash(buf), v.read()
++}
++
++func (v pullTestVehicle) Type() P.VehicleType { return P.HTTP }
++func (v pullTestVehicle) Write([]byte) error { return nil }
++func (v pullTestVehicle) Path() string       { return "" }
++
++func TestAutomaticPullObservation(t *testing.T) {
++	defer SetAutomaticPullObserver(nil, nil)
++	token := int64(0)
++	var receipts []bool
++	var entries int
++	SetAutomaticPullObserver(func() int64 {
++		entries++
++		return token
++	}, func(got int64, success bool) {
++		if got != -17 {
++			t.Fatal("invalid generation")
++		}
++		receipts = append(receipts, success)
++	})
++	var err error
++	vehicle := pullTestVehicle{read: func() error { return err }}
++	f := NewFetcher("test", time.Hour, vehicle, nil, parseString, nil)
++	defer f.Close()
++	f.Update()
++	f.updateCallback("ignored")
++	if entries != 0 {
++		t.Fatal("manual or local activity counted")
++	}
++	f.automaticPull()
++	if len(receipts) != 0 {
++		t.Fatal("recorded without consent")
++	}
++	token = -17
++	err = errors.New("transport")
++	f.automaticPull()
++	if f.backoff.Attempt() == 0 {
++		t.Fatal("lost retry state")
++	}
++	err = nil
++	f.automaticPull()
++	if len(receipts) != 2 || receipts[0] || !receipts[1] || f.backoff.Attempt() != 0 {
++		t.Fatalf("unexpected automatic receipts %v", receipts)
++	}
++}
++
++func TestAutomaticPullDropsStaleReceipt(t *testing.T) {
++	defer SetAutomaticPullObserver(nil, nil)
++	SetAutomaticPullObserver(func() int64 { return 1 }, func(int64, bool) {
++		t.Fatal("receipt from stale or closed fetcher")
++	})
++	var f *Fetcher[string]
++	closing := false
++	vehicle := pullTestVehicle{read: func() error {
++		if closing {
++			f.Close()
++		} else {
++			f.SideUpdate([]byte("newer"))
++		}
++		return errors.New("obsolete")
++	}}
++	f = NewFetcher("test", time.Hour, vehicle, nil, parseString, nil)
++	f.automaticPull()
++	closing = true
++	f.automaticPull()
++}
++
++type conditionalPullVehicle struct {
++	pullTestVehicle
++}
++
++func (v conditionalPullVehicle) Read(_ context.Context, oldHash utils.HashType) ([]byte, utils.HashType, error) {
++	return nil, oldHash, v.read()
++}
++
++func TestAutomaticPullConditionalReceipt(t *testing.T) {
++	defer SetAutomaticPullObserver(nil, nil)
++	var receipts []bool
++	SetAutomaticPullObserver(func() int64 { return 1 }, func(_ int64, success bool) {
++		receipts = append(receipts, success)
++	})
++	var f *Fetcher[string]
++	replace := false
++	vehicle := conditionalPullVehicle{pullTestVehicle{read: func() error {
++		if replace {
++			if _, _, err := f.SideUpdate([]byte("replacement")); err != nil {
++				t.Fatal(err)
++			}
++		}
++		return nil
++	}}}
++	f = NewFetcher("test", time.Hour, vehicle, nil, parseString, nil)
++	defer f.Close()
++	if _, _, err := f.SideUpdate([]byte("original")); err != nil {
++		t.Fatal(err)
++	}
++	f.automaticPull()
++	if len(receipts) != 1 || !receipts[0] {
++		t.Fatalf("missing unchanged receipt: %v", receipts)
++	}
++	replace = true
++	f.automaticPull()
++	if len(receipts) != 1 || !f.revision.Load().hash.Equal(utils.MakeHash([]byte("replacement"))) {
++		t.Fatalf("superseded 304 published a receipt or changed active data: %v", receipts)
++	}
++}

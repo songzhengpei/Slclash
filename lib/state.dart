@@ -25,6 +25,7 @@ import 'l10n/l10n.dart';
 import 'models/models.dart';
 import 'providers/providers.dart';
 import 'services/backup/restore_service.dart';
+import 'services/diagnostics/beta_diagnostics.dart';
 import 'services/profile_source_commit.dart';
 
 // A committed deletion can precede the preference write. Preserve explicit
@@ -432,11 +433,23 @@ class GlobalState {
     }
     final running = _attachFuture;
     if (running != null) return running;
-    final future = (_initializeOverride ?? _initApp)();
-    _attachFuture = future;
+    final diagnostics = BetaDiagnostics.scope();
+    final elapsed = Stopwatch()..start();
     try {
+      final future = (_initializeOverride ?? _initApp)();
+      _attachFuture = future;
       await future;
       isAttach = true;
+      diagnostics.record(
+        DiagnosticEvent.appReady,
+        durationMs: elapsed.elapsedMilliseconds,
+      );
+    } catch (_) {
+      diagnostics.record(
+        DiagnosticEvent.appInitFailed,
+        durationMs: elapsed.elapsedMilliseconds,
+      );
+      rethrow;
     } finally {
       _attachFuture = null;
     }
@@ -444,6 +457,7 @@ class GlobalState {
 
   Future<void> _initApp() async {
     FlutterError.onError = (details) {
+      BetaDiagnostics.scope().recordIncident(DiagnosticEvent.appFrameworkError);
       commonPrint.log(
         'exception: ${details.exception} stack: ${details.stack}',
         logLevel: LogLevel.warning,
@@ -467,6 +481,7 @@ class GlobalState {
 
   Future<void> _handleFailedPreference() async {
     if (await preferences.isInit) return;
+    BetaDiagnostics.record(DiagnosticEvent.appPreferenceCorrupt);
     final res = await showMessage(
       title: currentAppLocalizations.tip,
       danger: true,

@@ -534,6 +534,8 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       _currentRunDone = 0;
       _currentRunTotal = _targets.length;
     });
+    final diagnostics = ProbeDiagnostics(runMode.cacheKey, automatic: false);
+    var preparing = true;
     try {
       MediaProbeBatch? fixture;
       assert(() {
@@ -555,7 +557,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         // Disposal stops dispatch and callbacks via stop, but must not cancel
         // the final queued owner check and write of completed samples.
       );
-      if (batch == null) return;
+      if (batch == null) {
+        if (current() && !stop.isCompleted) diagnostics.preparationFailed();
+        return;
+      }
+      preparing = false;
       try {
         if (!current() || stop.isCompleted || !batch.current) return;
         if (fixture == null && batch.source?.matches(_source) != true) {
@@ -585,6 +591,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         });
         final stats = MediaProbeStats();
         final outcome = await runMediaProbeBatch(
+          diagnostics: diagnostics,
           source: batch.source,
           profileId: profile.id,
           profileLabel: profile.realLabel,
@@ -633,7 +640,11 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       } finally {
         await batch.close();
       }
+    } catch (_) {
+      if (preparing && current() && !stop.isCompleted) diagnostics.preparationFailed();
+      rethrow;
     } finally {
+      diagnostics.cancel();
       if (current()) {
         final latest = await _cacheStore.load(source: _source);
         if (current()) {

@@ -94,7 +94,7 @@ final class HealthObservationSchedulerProvider
 }
 
 String _$healthObservationSchedulerHash() =>
-    r'392d6e508c079ce975a07212d115f0f2e171a66f';
+    r'816dcd69fcd7b5eb29c87d2259ef3b8110342b7e';
 
 /// App-level health observation scheduler.
 ///

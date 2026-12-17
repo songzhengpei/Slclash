@@ -74,7 +74,7 @@ object VpnProcessRecovery {
         val dispatched = startVpnService(app)
         Phase4Mark.emit(
             "vpn_process_recovery_request",
-            mapOf("reason" to reason, "dispatched" to dispatched),
+            mapOf("reason" to reason, "eligible" to true, "dispatched" to dispatched),
         )
         GlobalState.log("VPN process recovery requested reason=$reason dispatched=$dispatched")
         return dispatched

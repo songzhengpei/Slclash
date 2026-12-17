@@ -23,18 +23,24 @@ internal class DiagnosticQueue(
     private val schedule: (Runnable) -> Unit,
     private val append: (Batch) -> Unit,
 ) {
-    private var generation = 0L
+    @Volatile private var generation = 0L
+    private val reserved = mutableSetOf<Ticket>()
+    private var failedWrites = 0
     private val events = ArrayList<Observation>()
     private val boundaries = ArrayList<Boundary>()
     private var lost = 0
     private var scheduled = false
     private val stops = ExplicitStopObserver()
+    private val protection = ProtectionObserver()
 
     @Synchronized
     fun switchTo(next: Long) {
         if (generation == next) return
         generation = next
         stops.reset()
+        protection.reset()
+        reserved.clear()
+        failedWrites = 0
         events.clear()
         boundaries.clear()
         lost = 0
@@ -42,7 +48,10 @@ internal class DiagnosticQueue(
 
     @Synchronized
     fun mark(remote: Boolean, name: String, fields: Map<String, Any?>): Boolean {
-        val kind = DiagnosticEvent.fromMark(name, fields)
+        // The protection observer must also see transitions which produce
+        // their own event, especially STOPPING or STARTING -> STOPPED.
+        val guard = if (generation != 0L) protection.observe(name, fields) else null
+        val kind = DiagnosticEvent.fromMark(name, fields) ?: guard
         if (generation != 0L && remote && stops.unexpectedRestart(name, fields)) {
             offer(DiagnosticEvent.vpnUnexpectedRestart)
         }
@@ -51,10 +60,10 @@ internal class DiagnosticQueue(
     }
 
     @Synchronized
-    fun offer(event: DiagnosticEvent, duration: Int = -1, at: Long = System.currentTimeMillis()) {
+    fun offer(event: DiagnosticEvent, duration: Int = -1, at: Long = System.currentTimeMillis(), count: Int = 1) {
         if (generation == 0L) return
         if (events.size < 256) {
-            events.add(Observation(event, at, duration))
+            events.add(Observation(event, at, duration, count))
         } else if (lost < Int.MAX_VALUE) {
             lost++
         }
@@ -64,12 +73,36 @@ internal class DiagnosticQueue(
     @Synchronized
     fun boundary(change: Boundary) {
         if (generation == 0L) return
-        if (boundaries.size < 512) {
-            boundaries.add(change)
-        } else if (lost < Int.MAX_VALUE) {
-            lost++
+        // Only begin can consume capacity. Each admitted task reserves its
+        // final message until it is consumed, including across batch flushes.
+        if (change.begin) {
+            if (change.ticket in reserved || boundaries.any { it.ticket == change.ticket }) return
+            if (boundaries.size + reserved.size > 510 || reserved.size >= 128) {
+                if (lost < Int.MAX_VALUE) lost++
+                wake()
+                return
+            }
+            reserved.add(change.ticket)
+        } else if (!reserved.remove(change.ticket)) {
+            // Duplicate, stale or refused begin. Never create a new outcome
+            // after the consent generation changed.
+            return
         }
+        boundaries.add(change)
         wake()
+    }
+
+    fun captureGeneration(): Long = generation
+
+    @Synchronized
+    fun recordNative(expected: Long, event: String) {
+        if (expected == 0L || expected != generation) return
+        val kind = when (event) {
+            "providerAutoSuccess" -> DiagnosticEvent.providerAutoSuccess
+            "providerAutoFailed" -> DiagnosticEvent.providerAutoFailed
+            else -> return
+        }
+        offer(kind)
     }
 
     private fun wake() {
@@ -86,18 +119,27 @@ internal class DiagnosticQueue(
     fun flush() {
         val batch = synchronized(this) {
             if (events.isEmpty() && boundaries.isEmpty() && lost == 0) return
-            Batch(generation, events.toList(), lost, boundaries.toList()).also {
+            Batch(generation, events.toList(), lost, boundaries.toList(), failedWrites).also {
+                failedWrites = 0
                 events.clear()
-                boundaries.clear()
+                // Leave the prefix charged against the 512-slot limit until
+                // atomic replacement succeeds. Producers can append but never
+                // displace earlier starts or uncommitted final outcomes.
                 lost = 0
             }
         }
         try {
             append(batch)
+            synchronized(this) {
+                if (generation == batch.generation) boundaries.subList(0, batch.boundaries.size).clear()
+            }
         } catch (_: Exception) {
             synchronized(this) {
                 if (generation == batch.generation) {
-                    lost = (lost.toLong() + batch.lost + batch.items.size + batch.boundaries.size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    failedWrites = (failedWrites.toLong() + batch.failedWrites + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    // The next existing flush or read retries boundaries in
+                    // order. Only non-retryable detail messages were lost.
+                    lost = (lost.toLong() + batch.lost + batch.items.size).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 }
             }
         }
@@ -105,6 +147,10 @@ internal class DiagnosticQueue(
 
     @Synchronized
     fun pendingLosses(): Int = lost
+
+    @Synchronized
+    fun pendingRetry(): Batch? = if (failedWrites == 0) null else
+        Batch(generation, emptyList(), 0, boundaries.toList(), failedWrites)
 
     @Synchronized
     fun isEnabled(): Boolean = generation != 0L
@@ -130,14 +176,33 @@ internal class DiagnosticRuntime(
         return Observation(if (remote) DiagnosticEvent.remoteMemory else DiagnosticEvent.mainMemory, now, band)
     }
 
-    val queue = DiagnosticQueue(schedule) { disk.append(it, ::sample) }
+    private var writeGeneration = 0L
+    private var previousWrite = -1
+    val queue = DiagnosticQueue(schedule) { batch ->
+        val start = System.nanoTime()
+        val last = if (batch.generation == writeGeneration) previousWrite else -1
+        disk.append(batch.copy(previousWrite = last, remote = remote), ::sample)
+        writeGeneration = batch.generation
+        previousWrite = durationBand((System.nanoTime() - start) / 1_000_000)
+    }
     private val nextCheck = AtomicLong(0L)
 
     fun mark(name: String, fields: Map<String, Any?>) = queue.mark(remote, name, fields)
 
-    fun refresh(coldStart: Boolean = false) = queue.switchTo(
-        runCatching { disk.generation(newMainProcess = coldStart && !remote) }.getOrDefault(0L),
-    )
+    fun refresh(coldStart: Boolean = false, missedSignal: Boolean = false, onDemand: Boolean = false) {
+        val previous = queue.captureGeneration()
+        val current = runCatching { disk.generation(newMainProcess = coldStart && !remote) }.getOrDefault(0L)
+        queue.switchTo(current)
+        if (!remote || current == 0L) return
+        // No pre-consent mark is replayed. Only record that the first event
+        // could not be verified because the update arrived late.
+        if (previous != current && !coldStart) {
+            nextSample = 0L
+            if (missedSignal || onDemand) queue.offer(DiagnosticEvent.remoteCoverageGap, at = disk.timestamp())
+            else queue.offer(DiagnosticEvent.remoteConfirmed, at = disk.timestamp())
+        }
+        if (onDemand) queue.flush()
+    }
 
     // Fallback for missed change broadcasts. Check only on actual service
     // activity and never start a timer or perform I/O on the observer thread.
@@ -152,7 +217,7 @@ internal class DiagnosticRuntime(
         history: () -> List<Observation>?,
     ): Map<String, Any> {
         if (!clear && enabled != false) queue.flush()
-        val snapshot = disk.query(enabled, clear, history)
+        val snapshot = disk.query(enabled, clear, retry = queue.pendingRetry(), history = history)
         queue.switchTo(snapshot.generation)
         if (clear || enabled == false) nextSample = 0L
         val missed = queue.pendingLosses()
@@ -161,6 +226,21 @@ internal class DiagnosticRuntime(
         return snapshot.report + ("lost" to total.toInt())
     }
 }
+
+internal fun remoteExit(event: DiagnosticEvent) = when (event) {
+    DiagnosticEvent.exitCrash -> DiagnosticEvent.remoteExitCrash
+    DiagnosticEvent.exitAnr -> DiagnosticEvent.remoteExitAnr
+    DiagnosticEvent.exitLowMemory -> DiagnosticEvent.remoteExitLowMemory
+    DiagnosticEvent.exitRequested -> DiagnosticEvent.remoteExitRequested
+    else -> DiagnosticEvent.remoteExitUnknown
+}
+
+private val countedKinds = setOf(
+    DiagnosticEvent.profileStreak, DiagnosticEvent.providerStreak,
+    DiagnosticEvent.probeHealthAttempted, DiagnosticEvent.probeHealthValid, DiagnosticEvent.probeHealthPassed,
+    DiagnosticEvent.probeGptAttempted, DiagnosticEvent.probeGptValid, DiagnosticEvent.probeGptPassed,
+    DiagnosticEvent.probeYoutubeAttempted, DiagnosticEvent.probeYoutubeValid, DiagnosticEvent.probeYoutubePassed,
+)
 
 object BetaDiagnostics {
     private val worker by lazy {
@@ -209,7 +289,8 @@ object BetaDiagnostics {
     private fun listenForConsent(app: Application, session: DiagnosticRuntime) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                worker.execute { session.refresh() }
+                val onDemand = intent?.getBooleanExtra("read", false) == true
+                worker.execute { session.refresh(onDemand = onDemand) }
             }
         }
         ContextCompat.registerReceiver(app, receiver, IntentFilter(action(app)), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -218,20 +299,34 @@ object BetaDiagnostics {
     internal fun mark(name: String, fields: Map<String, Any?>) {
         val session = runtime ?: return
         if (session.mark(name, fields) && session.shouldRefresh(SystemClock.elapsedRealtime())) {
-            worker.execute { session.refresh() }
+            worker.execute { session.refresh(missedSignal = true) }
         }
     }
 
-    fun boundary(operation: String, ticket: Long, begin: Boolean) {
-        if (ticket <= 0 || operation.length > 16) return
-        val action = Operation.entries.singleOrNull { it.name == operation } ?: return
-        runtime?.queue?.boundary(Boundary(Ticket(action, ticket), begin, System.currentTimeMillis()))
+    /** Observation only. No logging, exception propagation or service calls. */
+    fun signal(name: String, result: Boolean? = null) {
+        runCatching { mark(name, if (result == null) emptyMap() else mapOf("result" to result)) }
     }
 
-    fun record(event: String, durationMs: Long?) {
+    fun captureGeneration(): Long = runtime?.queue?.captureGeneration() ?: 0L
+
+    fun recordNative(generation: Long, event: String) {
+        runtime?.queue?.recordNative(generation, event)
+    }
+
+    fun boundary(operation: String, ticket: Long, begin: Boolean, event: String? = null, durationMs: Long? = null) {
+        if (ticket <= 0 || operation.length > 16) return
+        val action = Operation.entries.singleOrNull { it.name == operation } ?: return
+        val at = System.currentTimeMillis()
+        val outcome = event?.let { Observation(DiagnosticEvent.fromDart(it) ?: return, at, durationBand(durationMs)) }
+        runtime?.queue?.boundary(Boundary(Ticket(action, ticket), begin, at, outcome))
+    }
+
+    fun record(event: String, durationMs: Long?, count: Long = 1) {
         val pending = runtime?.queue ?: return
         val kind = DiagnosticEvent.fromDart(event) ?: return
-        pending.offer(kind, durationBand(durationMs))
+        if (count !in 1L..1_000_000L || count != 1L && kind !in countedKinds) return
+        pending.offer(kind, durationBand(durationMs), count = count.toInt())
     }
 
     fun query(
@@ -243,8 +338,13 @@ object BetaDiagnostics {
         worker.execute {
             val result = runCatching {
                 val report = checkNotNull(runtime).query(enabled, clear) { exits(app) }
-                if (clear || enabled != null) {
-                    runCatching { app.sendBroadcast(Intent(action(app)).setPackage(app.packageName)) }
+                if (clear || enabled != null || report["enabled"] == true) {
+                    // Only an already-running remote receiver can answer.
+                    // Do not bind, wake a service or block this snapshot.
+                    runCatching {
+                        app.sendBroadcast(Intent(action(app)).setPackage(app.packageName)
+                            .putExtra("read", !clear && enabled == null))
+                    }
                 }
                 report
             }.getOrNull()
@@ -268,7 +368,7 @@ object BetaDiagnostics {
                 ApplicationExitInfo.REASON_PACKAGE_UPDATED -> return@mapNotNull null
                 else -> DiagnosticEvent.exitUnknown
             }
-            Observation(kind, info.timestamp)
+            Observation(if (info.processName == pkg) kind else remoteExit(kind), info.timestamp)
         }
     }
 }

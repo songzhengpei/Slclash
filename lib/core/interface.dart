@@ -221,11 +221,18 @@ abstract class CoreHandlerInterface with CoreInterface {
 
   @override
   Future<bool> init(InitParams params) async {
-    return await _invoke<bool>(
-          method: ActionMethod.initClash,
-          data: json.encode(params),
-        ) ??
-        false;
+    final diagnostics = BetaDiagnostics.scope();
+    var initialized = false;
+    try {
+      initialized = await _invoke<bool>(
+            method: ActionMethod.initClash,
+            data: json.encode(params),
+          ) ??
+          false;
+      return initialized;
+    } finally {
+      if (!initialized) diagnostics.record(DiagnosticEvent.coreInitFailed);
+    }
   }
 
   @override

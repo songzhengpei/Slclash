@@ -173,12 +173,16 @@ class ResourceUpdatePlan {
           // reply is an unconfirmed attempt and still needs a cooldown.
           if (message == null) break;
           if (message.isNotEmpty) failure = _category(message);
-          result = failure == null
-              ? DiagnosticEvent.resourceSuccess
-              : DiagnosticEvent.resourceFailed;
+          result = switch (failure) {
+            null => DiagnosticEvent.resourceSuccess,
+            'unconfirmed' => DiagnosticEvent.resourceUnconfirmed,
+            _ => DiagnosticEvent.resourceFailed,
+          };
         } catch (error) {
-          result = DiagnosticEvent.resourceFailed;
           failure = _category(error);
+          result = failure == 'unconfirmed'
+              ? DiagnosticEvent.resourceUnconfirmed
+              : DiagnosticEvent.resourceFailed;
         } finally {
           if (result == null) {
             operation.cancel();

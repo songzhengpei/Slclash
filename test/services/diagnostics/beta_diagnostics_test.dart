@@ -50,7 +50,9 @@ void main() {
     };
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      if (['record', 'begin', 'end'].contains(call.method)) return null;
+      if (['record', 'begin', 'end', 'finish'].contains(call.method)) {
+        return true;
+      }
       return state;
     });
   });
@@ -149,13 +151,12 @@ void main() {
       lookup.recordSource(1);
       lookup.cancel();
       await Future<void>.delayed(Duration.zero);
-      expect(calls.map((call) => call.method), [
-        'begin',
-        'record',
-        'record',
-        'end',
-      ]);
-      expect(calls.first.arguments, calls.last.arguments);
+      expect(calls.map((call) => call.method), ['begin', 'record', 'finish']);
+      expect(calls.last.arguments, {
+        ...Map<Object?, Object?>.from(calls.first.arguments as Map),
+        'event': 'ipPartial',
+        'durationMs': 1153,
+      });
       expect(calls.first.arguments['operation'], 'ip');
       expect(calls.first.arguments['ticket'], greaterThan(0));
 
@@ -205,7 +206,7 @@ void main() {
           .begin(DiagnosticOperation.resource)
           .finish(DiagnosticEvent.resourceSuccess);
       await Future<void>.delayed(Duration.zero);
-      expect(calls.map((call) => call.method), ['begin', 'record', 'end']);
+      expect(calls.map((call) => call.method), ['begin', 'finish']);
     },
   );
 
@@ -382,6 +383,246 @@ void main() {
       expect(report.toText(), contains('撤销恢复权限待确认'));
       expect(report.toText(), contains('监听失败尝试（含重试）'));
       expect(report.heading, contains('按小时汇总'));
+    },
+  );
+
+  test(
+    '16 blocked starts retain 16 reserved terminal results even under detail pressure',
+    () async {
+      final gate = Completer<void>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'read') return state;
+        calls.add(call);
+        await gate.future;
+        return true;
+      });
+      try {
+        final tickets = List.generate(
+          16,
+          (_) => BetaDiagnostics.begin(DiagnosticOperation.ip),
+        );
+        tickets.first.recordSource(0);
+        for (final ticket in tickets) {
+          ticket.finish(DiagnosticEvent.ipFailed);
+          ticket.finish(DiagnosticEvent.ipSuccess);
+        }
+        expect(calls.map((c) => c.method), [
+          ...List.filled(16, 'begin'),
+          ...List.filled(16, 'finish'),
+        ]);
+        final starts = calls
+            .take(16)
+            .map((c) => c.arguments['ticket'])
+            .toList();
+        expect(starts.toSet(), hasLength(16));
+        expect(calls.skip(16).map((c) => c.arguments['ticket']), starts);
+        expect(
+          calls.skip(16).every((c) => c.arguments['event'] == 'ipFailed'),
+          isTrue,
+        );
+        expect((await BetaDiagnostics.read()).lost, 1);
+      } finally {
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+      }
+    },
+  );
+
+  test('unknown acknowledgements do not claim confirmed losses', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'record' ? null : state,
+    );
+    BetaDiagnostics.record(DiagnosticEvent.coreTransportUnknown);
+    await Future<void>.delayed(Duration.zero);
+    final snapshot = await BetaDiagnostics.read();
+    expect(snapshot.lost, 0);
+    expect(snapshot.unconfirmed, 1);
+    expect(
+      DiagnosticReport(snapshot, hours: 24, zh: true).heading,
+      contains('记录回执未确认'),
+    );
+    expect((await BetaDiagnostics.clear()).unconfirmed, 0);
+  });
+
+  test(
+    'only aggregate event types can transmit bounded positive counts',
+    () async {
+      BetaDiagnostics.record(DiagnosticEvent.probeHealthAttempted, count: 117);
+      BetaDiagnostics.record(DiagnosticEvent.probeGptValid, count: 0);
+      BetaDiagnostics.record(
+        DiagnosticEvent.probeYoutubePassed,
+        count: 1000001,
+      );
+      BetaDiagnostics.record(DiagnosticEvent.providerRefreshed, count: 2);
+      BetaDiagnostics.record(DiagnosticEvent.remoteConfirmed);
+      BetaDiagnostics.begin(
+        DiagnosticOperation.profile,
+      ).finish(DiagnosticEvent.remoteExitCrash);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((c) => c.method), ['record', 'begin', 'end']);
+      expect(calls.first.arguments, {
+        'event': 'probeHealthAttempted',
+        'count': 117,
+      });
+    },
+  );
+
+  test(
+    'task breakdown is closed, grouped and independent of unattributed history',
+    () async {
+      final item = row(DiagnosticEvent.operationPending, count: 3)
+        ..['tasks'] = {
+          'backupSave': {'count': 1, 'maxMs': 300000},
+          'providerRefresh': {'count': 2, 'maxMs': 0x7fffffff},
+        };
+      state['rows'] = [
+        item,
+        row(DiagnosticEvent.operationInterrupted)
+          ..['tasks'] = {
+            'profile': {'count': 1, 'maxMs': -1},
+          },
+        row(DiagnosticEvent.operationInterrupted, ago: 1),
+      ];
+      final report = DiagnosticReport(
+        await BetaDiagnostics.read(),
+        hours: 24,
+        zh: true,
+      );
+      expect(report.toText(), contains('备份保存 × 1（最长等待 60000–300000 ms）'));
+      expect(report.toText(), contains('手动刷新来源 × 2（最长等待 > 300 s）'));
+      expect(report.toText(), contains('重启时发现操作未结束 × 2'));
+      expect(report.toText(), contains('订阅更新 × 1'));
+      for (final invalid in [
+        {
+          'private.example': {'count': 1, 'maxMs': 100},
+        },
+        {
+          'core': {'count': 1, 'maxMs': 100},
+        },
+        {
+          'restore': {'count': 4, 'maxMs': 100},
+        },
+        {
+          'restore': {'count': 1, 'maxMs': 17},
+        },
+      ]) {
+        item['tasks'] = invalid;
+        await expectLater(BetaDiagnostics.read(), throwsFormatException);
+      }
+      item['event'] = 'ipSuccess';
+      item['tasks'] = {
+        'profile': {'count': 1, 'maxMs': -1},
+      };
+      await expectLater(BetaDiagnostics.read(), throwsFormatException);
+    },
+  );
+
+  test(
+    'VPN confirmations are historical and exits are attributed separately',
+    () async {
+      state['rows'] = [
+        row(DiagnosticEvent.remoteConfirmed, ago: 25),
+        row(DiagnosticEvent.exitCrash),
+        row(DiagnosticEvent.remoteExitCrash, count: 2),
+        row(DiagnosticEvent.remoteCoverageGap),
+        row(DiagnosticEvent.diagnosticWriteFailed),
+      ];
+      final snapshot = await BetaDiagnostics.read();
+      final daily = DiagnosticReport(snapshot, hours: 24, zh: true);
+      expect(daily.heading, contains('未见代理进程确认'));
+      expect(daily.toText(), contains('主程序崩溃 × 1'));
+      expect(daily.toText(), contains('代理进程崩溃 × 2'));
+      expect(
+        daily.sections.firstWhere((s) => s.title == '体检记录状态').attention,
+        isTrue,
+      );
+      final weekly = DiagnosticReport(snapshot, hours: 168, zh: true);
+      expect(weekly.heading, contains('不代表当前仍在运行'));
+      expect(weekly.heading, contains('最多 64 条'));
+    },
+  );
+
+  test(
+    'a series requires one source, non-overlap and explicit results',
+    () async {
+      await BetaDiagnostics.read();
+      const key = 'private.example';
+      DiagnosticTicket begin([Object? context = key]) => BetaDiagnostics.begin(
+        DiagnosticOperation.providerRefresh,
+        contextKey: context,
+      );
+      void fail() => begin().finish(DiagnosticEvent.providerRefreshFailed);
+      void success() => begin().finish(DiagnosticEvent.providerRefreshed);
+      fail();
+      success();
+      fail();
+      fail();
+      fail();
+      success();
+      await Future<void>.delayed(Duration.zero);
+      Iterable<MethodCall> summaries() =>
+          calls.where((c) => c.method == 'record');
+      expect(summaries().map((c) => c.arguments['event']), [
+        'providerRecovered',
+        'providerStreak',
+        'providerStreak',
+        'providerRecovered',
+      ]);
+      expect(summaries().elementAt(1).arguments['count'], 2);
+      expect(summaries().elementAt(2).arguments['count'], 3);
+      expect(summaries().last.arguments['durationMs'], greaterThanOrEqualTo(0));
+      expect(calls.toString(), isNot(contains(key)));
+      calls.clear();
+      fail();
+      begin('other').finish(DiagnosticEvent.providerRefreshed);
+      fail();
+      begin().cancel();
+      success();
+      fail();
+      begin().finish(DiagnosticEvent.providerRefreshUnknown);
+      success();
+      await Future<void>.delayed(Duration.zero);
+      final stale = begin();
+      fail();
+      stale.finish(DiagnosticEvent.providerRefreshFailed);
+      success();
+      fail();
+      await BetaDiagnostics.clear();
+      success();
+      await Future<void>.delayed(Duration.zero);
+      expect(summaries(), isEmpty);
+    },
+  );
+
+  test(
+    'terminal totals exclude unconfirmed actions and runs use peak across hours',
+    () async {
+      state['rows'] = [
+        row(DiagnosticEvent.providerReady),
+        row(DiagnosticEvent.providerRefreshFailed),
+        row(DiagnosticEvent.providerRefreshUnknown, count: 7),
+        row(DiagnosticEvent.providerRefreshed, count: 2),
+        row(DiagnosticEvent.providerAutoFailed, count: 5),
+        row(DiagnosticEvent.profileStreak, count: 2),
+        row(DiagnosticEvent.profileStreak, count: 3, ago: 1),
+        row(DiagnosticEvent.backupCreated),
+        row(DiagnosticEvent.backupSaveFailed),
+        row(DiagnosticEvent.resourceSuccess),
+        row(DiagnosticEvent.resourceUnconfirmed),
+      ];
+      final report = DiagnosticReport(
+        await BetaDiagnostics.read(),
+        hours: 24,
+        zh: true,
+      );
+      expect(report.toText(), contains('来源已就绪 × 1 / 1'));
+      expect(report.toText(), contains('手动刷新来源失败 × 1 / 3'));
+      expect(report.toText(), contains('手动刷新来源成功 × 2 / 3'));
+      expect(report.toText(), contains('连续更新失败 最长 3 次'));
+      expect(report.toText(), contains('已生成备份包 × 1 / 1'));
+      expect(report.toText(), contains('备份保存失败 × 1 / 1'));
+      expect(report.toText(), contains('资源更新成功 × 1 / 1'));
     },
   );
 }

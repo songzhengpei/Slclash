@@ -307,17 +307,70 @@ void main() {
     },
   );
 
-  test('count one outcome per dispatched probe batch, not one per node', () async {
+  test(
+    'count one outcome per dispatched probe batch, not one per node',
+    () async {
+      final events = <DiagnosticEvent>[];
+      BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+      addTearDown(() => BetaDiagnostics.observerForTesting = null);
+      await run(check: (_) async => '', verify: () async => true);
+      await run(
+        check: (name) async => _health(name),
+        verify: () async => false,
+      );
+      await run(check: (name) async => _health(name), verify: () async => true);
+      expect(
+        events.where(
+          (event) => {
+            DiagnosticEvent.probeFailed,
+            DiagnosticEvent.probeCancelled,
+            DiagnosticEvent.probeFinished,
+          }.contains(event),
+        ),
+        [
+          DiagnosticEvent.probeFailed,
+          DiagnosticEvent.probeCancelled,
+          DiagnosticEvent.probeFinished,
+        ],
+      );
+      expect(
+        events.where((e) => e == DiagnosticEvent.probeNoSamples),
+        hasLength(1),
+      );
+      expect(
+        events.where((e) => e == DiagnosticEvent.probeHealthValid),
+        hasLength(1),
+      );
+      expect(
+        events.where((e) => e == DiagnosticEvent.probeHealthPassed),
+        hasLength(1),
+      );
+      expect(events, isNot(contains(DiagnosticEvent.probeNonePassed)));
+    },
+  );
+
+  test('preparation failure, mode, skip and cancellation are separate', () {
     final events = <DiagnosticEvent>[];
     BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
     addTearDown(() => BetaDiagnostics.observerForTesting = null);
-    await run(check: (_) async => '', verify: () async => true);
-    await run(check: (name) async => _health(name), verify: () async => false);
-    await run(check: (name) async => _health(name), verify: () async => true);
+    ProbeDiagnostics('gpt', automatic: false)
+      ..preparationFailed()
+      ..cancel();
+    ProbeDiagnostics('youtube', automatic: false)
+      ..cancel()
+      ..preparationFailed();
+    ProbeDiagnostics('health', automatic: true)
+      ..preparationFailed()
+      ..cancel();
     expect(events, [
+      DiagnosticEvent.probePreparationFailed,
+      DiagnosticEvent.probeGpt,
+      DiagnosticEvent.probeManual,
       DiagnosticEvent.probeFailed,
-      DiagnosticEvent.probeCancelled,
-      DiagnosticEvent.probeFinished,
+      DiagnosticEvent.probePreparationFailed,
+      DiagnosticEvent.probeHealth,
+      DiagnosticEvent.probeAutomatic,
+      DiagnosticEvent.probeFailed,
     ]);
   });
 

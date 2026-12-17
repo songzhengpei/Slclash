@@ -62,6 +62,11 @@ CONTRACTS = {
         "TestDownloadTrustAndRedirects",
         "TestDownloadCrossOriginHeaders",
     )),
+    "provider-observation.patch": ("component/resource", (
+        "TestAutomaticPullObservation",
+        "TestAutomaticPullDropsStaleReceipt",
+        "TestAutomaticPullConditionalReceipt",
+    )),
 }
 
 

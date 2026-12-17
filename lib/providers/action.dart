@@ -52,6 +52,37 @@ part 'generated/action.g.dart';
 /// Updated every 1s. Separate from [trafficsProvider] (chart data, 2-3s).
 final currentSpeedNotifier = ValueNotifier<Traffic>(const Traffic());
 
+// Weak, identity-based tokens. Replacing an object breaks the diagnostic
+// sequence rather than joining different sources with matching labels.
+final _sourceTokens = Expando<Object>();
+Object? _sourceToken(Object source) {
+  if (!BetaDiagnostics.available) return null;
+  return _sourceTokens[source] ??= Object();
+}
+
+/// A provider's existing groups may still be ready after a failed refresh.
+/// Keep this command's receipt independent of readiness and UI refresh.
+DiagnosticEvent? providerWriteOutcome(
+  String? message, {
+  required bool importing,
+  required String stale,
+}) {
+  if (message == null || message == stale) return null;
+  if (message == CoreCommandOutcome.unconfirmed || message == providerFileUnconfirmed) {
+    return importing
+        ? DiagnosticEvent.providerImportUnknown
+        : DiagnosticEvent.providerRefreshUnknown;
+  }
+  if (message.isEmpty) {
+    return importing
+        ? DiagnosticEvent.providerImported
+        : DiagnosticEvent.providerRefreshed;
+  }
+  return importing
+      ? DiagnosticEvent.providerImportFailed
+      : DiagnosticEvent.providerRefreshFailed;
+}
+
 @visibleForTesting
 DiagnosticEvent appliedConfigDiagnostic({
   required bool recovered,
@@ -1618,9 +1649,17 @@ class SetupAction extends _$SetupAction {
     ref.read(checkIpNumProvider.notifier).add();
   }
 
-  void applyProfileDebounce({bool silence = false, bool force = false}) {
+  void applyProfileDebounce({
+    bool silence = false,
+    bool force = false,
+    void Function(Profile?, DiagnosticEvent)? onSourceApplied,
+  }) {
     debouncer.call(FunctionTag.applyProfile, (silence, force) {
-      applyProfile(silence: silence, force: force);
+      _applyProfileOutcome(
+        silence: silence,
+        force: force,
+        onSourceApplied: onSourceApplied,
+      );
     }, args: [silence, force]);
   }
 
@@ -1656,6 +1695,7 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<SetupConfigOutcome> _applyProfileOutcome({
+    void Function(Profile?, DiagnosticEvent)? onSourceApplied,
     bool allowProfileFallback = false,
     bool silence = false,
     bool force = false,
@@ -1664,6 +1704,7 @@ class SetupAction extends _$SetupAction {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     final runtimeIdentity = proxiesAction.captureRuntimeProfileIdentity();
     final outcome = await _setupConfig(
+      onSourceApplied: onSourceApplied,
       force: force,
       silence: silence,
       allowProfileFallback: allowProfileFallback,
@@ -2045,6 +2086,7 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<SetupConfigOutcome> _setupConfig({
+    void Function(Profile?, DiagnosticEvent)? onSourceApplied,
     bool allowProfileFallback = false,
     bool force = false,
     bool silence = false,
@@ -2071,16 +2113,19 @@ class SetupAction extends _$SetupAction {
         : null;
     final watch = Stopwatch()..start();
     late DiagnosticEvent appliedEvent;
+    var appliedSource = frozenTargetProfile;
     void recordOutcome(SetupConfigOutcome outcome) {
       // A nested continuation shares the outer operation. Skips and
       // superseded requests did not apply a new configuration.
       if (operation == null) return;
       if (outcome == SetupConfigOutcome.failed) {
+        onSourceApplied?.call(appliedSource, DiagnosticEvent.configFailed);
         operation.finish(
           DiagnosticEvent.configFailed,
           durationMs: watch.elapsedMilliseconds,
         );
       } else if (outcome == SetupConfigOutcome.applied) {
+        onSourceApplied?.call(appliedSource, appliedEvent);
         operation.finish(
           appliedEvent,
           durationMs: watch.elapsedMilliseconds,
@@ -2101,8 +2146,10 @@ class SetupAction extends _$SetupAction {
               profile,
               publishInput: false,
               applyAfterCommit: false,
+              automatic: true,
             );
         profile = ref.read(profilesProvider).getProfile(profile.id);
+        appliedSource = profile;
       }
       commonPrint.log('setup ===> ${profile?.id}');
       final profileOwner = profile == null
@@ -2450,7 +2497,7 @@ class BackupAction extends _$BackupAction {
     var event = DiagnosticEvent.backupFailed;
     try {
       final path = await _createArchive();
-      event = DiagnosticEvent.backupCreated;
+      if (path.isNotEmpty) event = DiagnosticEvent.backupCreated;
       return path;
     } finally {
       operation.finish(event, durationMs: watch.elapsedMilliseconds);
@@ -2506,9 +2553,9 @@ class BackupAction extends _$BackupAction {
     return target.path;
   }
 
-  Future<BackupRestoreOutcome> restore() async {
+  Future<BackupRestoreOutcome> restore({DiagnosticScope? scope}) async {
     ++_restores;
-    final operation = BetaDiagnostics.begin(DiagnosticOperation.restore);
+    final operation = (scope ?? BetaDiagnostics.scope()).begin(DiagnosticOperation.restore);
     final watch = Stopwatch()..start();
     var event = DiagnosticEvent.restoreFailed;
     try {
@@ -2769,20 +2816,30 @@ class CoreAction extends _$CoreAction {
     Duration minDelay = const Duration(milliseconds: 300),
   }) async {
     final watch = Stopwatch()..start();
+    final scope = BetaDiagnostics.scope();
     commonPrint.log('core-connect:start');
     ref.read(coreStatusProvider.notifier).value = CoreStatus.connecting;
     late final String message;
-    final preload = coreController.preload().then((value) {
-      message = value;
-      StartupTrace.mark('preload');
-      return value;
-    });
-    if (minDelay <= Duration.zero) {
-      await preload;
-    } else {
-      await Future.wait([preload, Future.delayed(minDelay)]);
+    try {
+      final preload = coreController.preload().then((value) {
+        message = value;
+        StartupTrace.mark('preload');
+        return value;
+      });
+      if (minDelay <= Duration.zero) {
+        await preload;
+      } else {
+        await Future.wait([preload, Future.delayed(minDelay)]);
+      }
+    } catch (_) {
+      scope.record(DiagnosticEvent.coreConnectFailed,
+          durationMs: watch.elapsedMilliseconds);
+      rethrow;
     }
     if (message.isNotEmpty) {
+      scope.record(message == CoreCommandOutcome.unconfirmed
+          ? DiagnosticEvent.coreTransportUnknown : DiagnosticEvent.coreConnectFailed,
+          durationMs: watch.elapsedMilliseconds);
       ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
       final hasSession = ref
           .read(setupActionProvider.notifier)
@@ -3549,6 +3606,7 @@ class ProxiesAction extends _$ProxiesAction {
             .read(runtimeSelectionsProvider.notifier)
             .show(group, choice),
         unmirrored: (choice) {
+          operation.record(DiagnosticEvent.selectionMirrorFailed);
           ref.read(unmirroredSelectionsProvider.notifier).show(group, choice);
           commonPrint.log('Selection mirror unavailable', logLevel: LogLevel.warning);
         },
@@ -4265,6 +4323,13 @@ class ProxiesAction extends _$ProxiesAction {
       return null;
     }
     final loadingKey = provider.updatingKey;
+    final token = provider.generation?.isNotEmpty == true ? _sourceToken(provider) : null;
+    final operation = BetaDiagnostics.begin(
+      DiagnosticOperation.providerRefresh,
+      contextKey: token == null ? null : (targetIdentity.epoch, token),
+    );
+    final watch = Stopwatch()..start();
+    DiagnosticEvent? result = DiagnosticEvent.providerRefreshUnknown;
     try {
       if (showLoading) {
         _runtimeLoadingProviderKeys.add(loadingKey);
@@ -4275,8 +4340,16 @@ class ProxiesAction extends _$ProxiesAction {
         isCurrent: isRuntimeIdentityActive,
         mutation: () => coreController.updateExternalProvider(provider),
       );
-      if (!update.current) return null;
+      if (!update.current) {
+        result = null;
+        return null;
+      }
       final message = update.value!;
+      result = providerWriteOutcome(
+        message,
+        importing: false,
+        stale: CoreController.staleProviderMessage,
+      );
       if (message == CoreController.staleProviderMessage) {
         await _reloadProviderCards(targetIdentity);
       }
@@ -4285,6 +4358,11 @@ class ProxiesAction extends _$ProxiesAction {
       if (!isRuntimeIdentityActive(targetIdentity)) return null;
       return '';
     } finally {
+      if (result == null) {
+        operation.cancel();
+      } else {
+        operation.finish(result, durationMs: watch.elapsedMilliseconds);
+      }
       if (showLoading && isRuntimeIdentityActive(targetIdentity)) {
         _runtimeLoadingProviderKeys.remove(loadingKey);
         ref.read(isUpdatingProvider(loadingKey).notifier).value = false;
@@ -4296,23 +4374,69 @@ class ProxiesAction extends _$ProxiesAction {
     required RuntimeProfileIdentity identity,
     required ExternalProvider provider,
     required List<int> bytes,
-  }) {
-    return importProviderText(
-      path: provider.path,
-      bytes: bytes,
-      isCurrent: () => isRuntimeIdentityActive(identity),
-      submit: (data) async {
-        final message = await coreController.sideLoadExternalProvider(
-          provider: provider,
-          data: data,
+  }) async {
+    if (!isRuntimeIdentityActive(identity)) return null;
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.providerImport);
+    final watch = Stopwatch()..start();
+    DiagnosticEvent? result = DiagnosticEvent.providerImportUnknown;
+    try {
+      final receipt = await importProviderText(
+        path: provider.path,
+        bytes: bytes,
+        isCurrent: () => isRuntimeIdentityActive(identity),
+        submit: (data) async {
+          final message = await coreController.sideLoadExternalProvider(
+            provider: provider,
+            data: data,
+          );
+          if (message == CoreController.staleProviderMessage) {
+            await _reloadProviderCards(identity);
+          }
+          return message;
+        },
+        refresh: () => refreshExternalProviderProjection(identity, provider.name),
+      );
+      result = providerWriteOutcome(
+        receipt,
+        importing: true,
+        stale: CoreController.staleProviderMessage,
+      );
+      return receipt;
+    } finally {
+      if (result == null) {
+        operation.cancel();
+      } else {
+        operation.finish(result, durationMs: watch.elapsedMilliseconds);
+      }
+    }
+  }
+}
+
+class _ProfileTrace {
+  _ProfileTrace(this.origin, {Profile? source})
+      : _operation = BetaDiagnostics.begin(
+          DiagnosticOperation.profile,
+          contextKey: source == null ? null : _sourceToken(source),
         );
-        if (message == CoreController.staleProviderMessage) {
-          await _reloadProviderCards(identity);
-        }
-        return message;
-      },
-      refresh: () => refreshExternalProviderProjection(identity, provider.name),
-    );
+
+  final DiagnosticTicket _operation;
+  final DiagnosticEvent origin;
+  final _watch = Stopwatch()..start();
+  DiagnosticEvent failure = DiagnosticEvent.profileDownloadFailed;
+
+  Future<String> Function(String) validate(Future<String> Function(String) check) {
+    return (path) async {
+      failure = DiagnosticEvent.profileValidationFailed;
+      final message = await check(path);
+      if (message.isEmpty) failure = DiagnosticEvent.profileWriteFailed;
+      return message;
+    };
+  }
+
+  void finish(DiagnosticEvent result) {
+    _operation.record(origin);
+    if (result == DiagnosticEvent.profileFailed) _operation.record(failure);
+    _operation.finish(result, durationMs: _watch.elapsedMilliseconds);
   }
 }
 
@@ -4389,7 +4513,7 @@ class ProfilesAction extends _$ProfilesAction {
     await runAutoProfileRefreshLoop(
       capturedProfiles: ref.read(profilesProvider),
       refresh: (profile) async {
-        await updateProfile(profile, publishInput: false);
+        await updateProfile(profile, publishInput: false, automatic: true);
       },
       onError: (error) {
         commonPrint.log(error.toString(), logLevel: LogLevel.warning);
@@ -4436,14 +4560,19 @@ class ProfilesAction extends _$ProfilesAction {
     bool showLoading = false,
     required bool publishInput,
     bool applyAfterCommit = true,
+    bool automatic = false,
   }) async {
     final token = profileSourceMutationOwner.begin(profile.id);
     final original = ref.read(profilesProvider).getProfile(profile.id);
     if (original == null || (!publishInput && original.url != profile.url)) {
       return ProfileSourceMutationOutcome.superseded;
     }
-    final operation = BetaDiagnostics.begin(DiagnosticOperation.profile);
-    final watch = Stopwatch()..start();
+    final trace = _ProfileTrace(
+      publishInput ? DiagnosticEvent.profileEdit :
+          automatic ? DiagnosticEvent.profileAutomatic : DiagnosticEvent.profileManual,
+      source: publishInput ? null : original,
+    );
+    final scope = BetaDiagnostics.scope();
     var event = DiagnosticEvent.profileCancelled;
     try {
       if (showLoading) {
@@ -4458,13 +4587,14 @@ class ProfilesAction extends _$ProfilesAction {
         }
         rethrow;
       }
+      trace.failure = DiagnosticEvent.profileWriteFailed;
       final profilePath = await appPath.getProfilePath(profile.id.toString());
       late final StagedProfileFile staged;
       try {
         staged = await stageProfileFile(
           targetPath: profilePath,
           bytes: response.bytes,
-          validate: _validateSource,
+          validate: trace.validate(_validateSource),
         );
       } catch (_) {
         if (!profileSourceMutationOwner.isCurrent(token)) {
@@ -4516,14 +4646,26 @@ class ProfilesAction extends _$ProfilesAction {
       if (newProfile.id == ref.read(currentProfileIdProvider)) {
         ref
             .read(setupActionProvider.notifier)
-            .applyProfileDebounce(silence: true);
+            .applyProfileDebounce(
+              silence: true,
+              onSourceApplied: (source, result) {
+                // Superseded, skipped and non-current subscriptions do not
+                // prove that this download was applied.
+                if (!identical(source, newProfile)) return;
+                scope.record(result == DiagnosticEvent.configApplied
+                    ? DiagnosticEvent.profileApplied
+                    : DiagnosticEvent.profileApplyFailed);
+              },
+            );
       }
       return outcome;
     } catch (_) {
-      event = DiagnosticEvent.profileFailed;
+      event = profileSourceMutationOwner.isCurrent(token)
+          ? DiagnosticEvent.profileFailed
+          : DiagnosticEvent.profileCancelled;
       rethrow;
     } finally {
-      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+      trace.finish(event);
       ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = false;
     }
   }
@@ -4535,13 +4677,30 @@ class ProfilesAction extends _$ProfilesAction {
     final token = profileSourceMutationOwner.begin(profile.id);
     final original = ref.read(profilesProvider).getProfile(profile.id);
     if (original == null) return ProfileSourceMutationOutcome.superseded;
+    final trace = _ProfileTrace(DiagnosticEvent.profileEdit);
+    trace.failure = DiagnosticEvent.profileWriteFailed;
+    var result = DiagnosticEvent.profileFailed;
+    try {
+      final outcome = await _replaceSource(profile, bytes, token, original, trace);
+      result = outcome == ProfileSourceMutationOutcome.committed
+          ? DiagnosticEvent.profileUpdated : DiagnosticEvent.profileCancelled;
+      return outcome;
+    } finally {
+      trace.finish(result);
+    }
+  }
+
+  Future<ProfileSourceMutationOutcome> _replaceSource(
+    Profile profile, Uint8List bytes, ProfileSourceMutationToken token,
+    Profile original, _ProfileTrace trace,
+  ) async {
     final profilePath = await appPath.getProfilePath(profile.id.toString());
     late final StagedProfileFile staged;
     try {
       staged = await stageProfileFile(
         targetPath: profilePath,
         bytes: bytes,
-        validate: _validateSource,
+        validate: trace.validate(_validateSource),
       );
     } catch (_) {
       if (!profileSourceMutationOwner.isCurrent(token)) {
@@ -4575,13 +4734,33 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<Profile> _addSource(Profile profile, {Uint8List? fileData}) async {
     final token = profileSourceMutationOwner.begin(profile.id);
+    final trace = _ProfileTrace(fileData == null
+        ? DiagnosticEvent.profileUrlImport : DiagnosticEvent.profileFileImport);
+    var result = DiagnosticEvent.profileFailed;
+    try {
+      final added = await _commitAdded(profile, token, trace, fileData);
+      result = DiagnosticEvent.profileUpdated;
+      return added;
+    } on ProfileSourceMutationSuperseded {
+      result = DiagnosticEvent.profileCancelled;
+      rethrow;
+    } finally {
+      trace.finish(result);
+    }
+  }
+
+  Future<Profile> _commitAdded(
+    Profile profile, ProfileSourceMutationToken token, _ProfileTrace trace,
+    Uint8List? fileData,
+  ) async {
     final response = fileData == null ? await profile.downloadSource() : null;
+    trace.failure = DiagnosticEvent.profileWriteFailed;
     final bytes = fileData ?? response!.bytes;
     final path = await appPath.getProfilePath(profile.id.toString());
     final staged = await stageProfileFile(
       targetPath: path,
       bytes: bytes,
-      validate: _validateSource,
+      validate: trace.validate(_validateSource),
     );
     try {
       late final Profile added;

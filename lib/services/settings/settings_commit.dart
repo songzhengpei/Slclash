@@ -429,6 +429,6 @@ Future<void> commitRunningSettings({
     } catch (restoreError) {
       throw SettingsApplyFailure(error, restoreError: restoreError);
     }
-    throw SettingsApplyFailure(error);
+    throw SettingsApplyFailure(error, previousConfirmed: true);
   }
 }

@@ -18,6 +18,8 @@
 
 [`https-redirect-guard.patch`](https-redirect-guard.patch) blocks redirects from HTTPS to less secure schemes for Mihomo downloads, including providers and Geo databases. On an origin change it drops incoming headers and the referrer, then uses the configured global user agent. Explicit HTTP sources and the existing ten-request limit remain supported.
 
+[`provider-observation.patch`](provider-observation.patch) gives the Android Beta process a receipt for each scheduled proxy or rule provider refresh attempt, including retries. Only the consent generation and success flag cross the bridge. Manual updates, initial reads, filesystem callbacks and superseded attempts are excluded. This patch follows the provider commit guard.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

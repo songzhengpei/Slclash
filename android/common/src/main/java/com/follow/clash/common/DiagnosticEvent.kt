@@ -4,22 +4,38 @@ package com.follow.clash.common
 // caller-supplied string is ever put into the writer queue or serialized.
 @androidx.annotation.Keep
 internal enum class DiagnosticEvent {
-    ipSuccess, ipPartial, ipFailed, ipCancelled, ipTimeout,
-    ipSource1, ipSource2, ipSource3, ipSource4, ipSource5, ipSource6,
-    ipSourceTimeout, ipSourceNetwork, ipSourceInvalid, ipSourceUnknown,
-    coreNotReady, providerReady, providerFailed, providerTimeout,
+    ipSuccess, ipPartial, ipFailed, ipCancelled, ipTimeout, ipSource1, ipSource2, ipSource3,
+    ipSource4, ipSource5, ipSource6, ipSourceTimeout, ipSourceNetwork, ipSourceInvalid,
+    ipSourceUnknown, coreNotReady, providerReady, providerFailed, providerTimeout,
     providerUnavailable, providerCancelled, selectionApplied, selectionFailed,
-    selectionUnconfirmed, profileUpdated, profileFailed, profileCancelled,
-    configApplied, configFailed, configFallback, configDegraded, backupCreated, backupFailed,
-    restoreSuccess, restoreFailed, restorePartial, resourceSuccess, resourceFailed,
-    probeFinished, probeFailed, probeCancelled,
-
-    vpnStarted, vpnStartFailed, vpnStopped, vpnStopFailed, vpnRevoked,
-    vpnPermissionDenied, vpnRecovered, vpnRecoveryFailed, vpnRecoveryRetry,
-    smartPaused, smartResumed, smartTransitionFailed, handoverCleaned,
-    handoverFailed, coreListenerFailed, exitCrash, exitAnr, exitLowMemory,
-    exitRequested, exitUnknown, mainStarted, remoteStarted, vpnRevokePending, operationInterrupted, operationPending,
-    mainMemory, remoteMemory, vpnRecoveryCancelledByStop, vpnUnexpectedRestart;
+    selectionUnconfirmed, profileUpdated, profileFailed, profileCancelled, configApplied,
+    configFailed, configFallback, configDegraded, backupCreated, backupFailed, restoreSuccess,
+    restoreFailed, restorePartial, resourceSuccess, resourceFailed, probeFinished, probeFailed,
+    probeCancelled, providerRefreshed, providerRefreshFailed, providerImported,
+    providerImportFailed, providerRefreshUnknown, providerImportUnknown, selectionMirrorFailed,
+    providerStreak, providerRecovered, profileAutomatic, profileManual, profileUrlImport,
+    profileFileImport, profileEdit, profileDownloadFailed, profileValidationFailed,
+    profileWriteFailed, profileApplied, profileApplyFailed, profileStreak, profileRecovered,
+    settingsApplied, settingsRejected, settingsRolledBack, settingsRollbackFailed,
+    settingsDeferred, preferenceRestoreFailed, backupSaved, backupSaveFailed, backupSaveCancelled,
+    backupSaveUnknown, backupUploaded, backupUploadFailed, restoreRead, restoreReadFailed,
+    restoreDownloaded, restoreDownloadFailed, resourceUnconfirmed, probeHealth, probeGpt,
+    probeYoutube, probeAutomatic, probeManual, probePreparationFailed, probeNoSamples,
+    probeNonePassed, probeCacheReadFailed, probeCacheWriteFailed, probeHealthAttempted,
+    probeHealthValid, probeHealthPassed, probeGptAttempted, probeGptValid, probeGptPassed,
+    probeYoutubeAttempted, probeYoutubeValid, probeYoutubePassed, coreTransportUnknown,
+    coreRejected, coreParseFailed, coreConnectFailed, coreInitFailed, appFrameworkError, appReady,
+    appInitFailed, appPreferenceCorrupt, vpnStarted, vpnStartFailed, vpnStopped, vpnStopFailed,
+    vpnRevoked, vpnPermissionDenied, vpnRecovered, vpnRecoveryFailed, vpnRecoveryRetry,
+    smartPaused, smartResumed, smartTransitionFailed, handoverCleaned, handoverFailed,
+    coreListenerFailed, exitCrash, exitAnr, exitLowMemory, exitRequested, exitUnknown,
+    mainStarted, remoteStarted, vpnRevokePending, operationInterrupted, operationPending,
+    mainMemory, remoteMemory, vpnRecoveryCancelledByStop, vpnUnexpectedRestart, vpnServiceLost,
+    vpnStateMismatch, vpnStartRejected, vpnCommandUnknown, recoveryProtectionLost,
+    recoveryProtectionRestored, networkChanged, smartRetryExhausted, manualResumeSaveFailed,
+    providerAutoSuccess, providerAutoFailed, remoteExitCrash, remoteExitAnr, remoteExitLowMemory,
+    remoteExitRequested, remoteExitUnknown, remoteConfirmed, remoteCoverageGap, diagnosticWrite,
+    diagnosticQueue, diagnosticWriteFailed;
 
     val memory: Boolean get() = this == mainMemory || this == remoteMemory
 
@@ -34,11 +50,22 @@ internal enum class DiagnosticEvent {
                 val error = fields["error_code"]
                 when {
                     fields["layer"] != "remote_session" || from == to || error == "VPN_REVOKED" -> null
+                    from == "STARTING" && fields["recovery_owner"] == true -> null
                     from == "STARTING" && to == "RUNNING" -> vpnStarted
                     from == "STARTING" && to == "STOPPED" && error != null -> vpnStartFailed
                     from == "STOPPING" && to == "STOPPED" -> vpnStopped
                     else -> null
                 }
+            }
+            // Service admission and final readback are authoritative. Never
+            // infer these outcomes from a stale disconnect or early callback.
+            "session_service_lost" -> vpnServiceLost
+            "session_not_operational" -> vpnStateMismatch
+            "start_configuration_rejected" -> vpnStartRejected
+            "command_readback_unknown" -> vpnCommandUnknown
+            "smart_pause_override_save" -> manualResumeSaveFailed.takeIf { fields["result"] == false }
+            "network_update_applied" -> networkChanged.takeIf {
+                fields["path_changed"] == true && fields["replaced_path"] == true
             }
             "vpn_revoked" -> vpnRevoked
             "vpn_recovery_cancelled_by_stop" -> vpnRecoveryCancelledByStop
@@ -72,6 +99,59 @@ internal enum class DiagnosticEvent {
             }
             else -> null
         }
+    }
+}
+
+// Coalesce repeated failures of each protection. Do not declare recovery
+// until the last observed failed component has reported success. Lifetime
+// is one process, consent generation and active session, never disk-backed.
+internal class ProtectionObserver {
+    private enum class Guard { CHECKPOINT, ANCHOR, ALARM, DISPATCH }
+    private val failed = mutableSetOf<Guard>()
+    private var exhausted = false
+    private var unknownExhausted = false
+
+    fun reset() {
+        failed.clear()
+        exhausted = false
+        unknownExhausted = false
+    }
+
+    fun observe(name: String, fields: Map<String, Any?>): DiagnosticEvent? {
+        val guard = when (name) {
+            "vpn_state_transition" -> {
+                if (fields["layer"] == "remote_session" && fields["new_state"] == "STOPPED") reset()
+                return null
+            }
+            "smart_pause_retry" -> {
+                if (fields["kind"] == "unknown") unknownExhausted = false else exhausted = false
+                return null
+            }
+            "smart_unknown_exhausted" -> {
+                if (unknownExhausted) return null
+                unknownExhausted = true
+                return DiagnosticEvent.smartRetryExhausted
+            }
+            "smart_retry_exhausted" -> {
+                if (exhausted) return null
+                exhausted = true
+                return DiagnosticEvent.smartRetryExhausted
+            }
+            "vpn_recovery_checkpoint" -> if (fields["operation"] == "save") Guard.CHECKPOINT else return null
+            "vpn_recovery_anchor" -> if (fields["operation"] == "arm") Guard.ANCHOR else return null
+            "recovery_alarm" -> Guard.ALARM
+            "vpn_process_recovery_request" -> if (fields["eligible"] == true) Guard.DISPATCH else return null
+            else -> return null
+        }
+        val ok = (if (guard == Guard.DISPATCH) fields["dispatched"] else fields["result"]) as? Boolean
+            ?: return null
+        return if (!ok) {
+            val first = failed.isEmpty()
+            failed.add(guard)
+            if (first) DiagnosticEvent.recoveryProtectionLost else null
+        } else if (failed.remove(guard) && failed.isEmpty()) {
+            DiagnosticEvent.recoveryProtectionRestored
+        } else null
     }
 }
 

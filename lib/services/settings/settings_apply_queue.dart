@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'settings_contract.dart';
 import 'settings_runtime.dart';
 import '../mihomo_config/structural_config_diff.dart';
@@ -36,6 +37,8 @@ class SettingsApplyQueue {
   int? _pendingSavedRevision;
   Timer? _timer;
   int _revision = 0;
+  int? _deferredRevision;
+  DiagnosticScope? _editScope;
   int _context = 0;
   bool _busy = false;
   bool _disposed = false;
@@ -58,6 +61,7 @@ class SettingsApplyQueue {
     if (_disposed) return;
     _savedEdits[++settingsSavedEditRevision] = rollback;
     _revision++;
+    _editScope = BetaDiagnostics.scope();
     _schedule();
   }
 
@@ -93,6 +97,7 @@ class SettingsApplyQueue {
       _invalidateContext();
       _forceRecovery = false;
       _revision++;
+      _editScope = null;
       _baseline = _baseline.copyWith(currentProfileId: next.currentProfileId);
       _savedEdits.clear();
       // CoreManager owns immediate profile application and its feedback.
@@ -100,7 +105,8 @@ class SettingsApplyQueue {
       onStatus(const SettingsApplyStatus(SettingsApplyPhase.idle));
       return;
     }
-    if (_restoring || settingsApplyKind(previous, next) == SettingsApplyKind.none) {
+    if (_restoring ||
+        settingsApplyKind(previous, next) == SettingsApplyKind.none) {
       return;
     }
     if (_busy) {
@@ -109,14 +115,25 @@ class SettingsApplyQueue {
       );
     }
     _revision++;
+    _editScope = BetaDiagnostics.scope();
     _schedule();
+  }
+
+  // Rebinding and replaying the same saved edit can publish deferred
+  // several times. A profile switch alone never represents an edit.
+  void _deferred() {
+    if (_deferredRevision != _revision) {
+      _deferredRevision = _revision;
+      _editScope?.record(DiagnosticEvent.settingsDeferred);
+    }
+    onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
   }
 
   void sessionChanged() {
     if (!canApply()) {
       _invalidateContext();
       if (_kind(read()) != SettingsApplyKind.none) {
-        onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
+        _deferred();
       }
     } else if (!_busy && _kind(read()) != SettingsApplyKind.none) {
       _schedule();
@@ -127,6 +144,7 @@ class SettingsApplyQueue {
   void retry() {
     _forceRecovery = true;
     _revision++;
+    _editScope = BetaDiagnostics.scope();
     _schedule();
   }
 
@@ -135,7 +153,7 @@ class SettingsApplyQueue {
     final kind = _kind(read());
     if (kind == SettingsApplyKind.none) return;
     if (!canApply()) {
-      onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
+      _deferred();
       return;
     }
     onStatus(
@@ -173,6 +191,11 @@ class SettingsApplyQueue {
         reconnect: kind == SettingsApplyKind.vpn,
       ),
     );
+    final operation = (_editScope ?? BetaDiagnostics.scope()).begin(
+      DiagnosticOperation.settings,
+    );
+    final watch = Stopwatch()..start();
+    DiagnosticEvent? result;
     try {
       await apply(
         attempt,
@@ -180,7 +203,10 @@ class SettingsApplyQueue {
         () => valid() && revision == _revision && canApply(),
       );
       if (valid()) {
-        _savedEdits.removeWhere((revision, _) => savedEdits.containsKey(revision));
+        result = DiagnosticEvent.settingsApplied;
+        _savedEdits.removeWhere(
+          (revision, _) => savedEdits.containsKey(revision),
+        );
         _baseline = attempt;
         _forceRecovery = false;
         if (revision == _revision) {
@@ -189,10 +215,21 @@ class SettingsApplyQueue {
       }
     } on SettingsApplyCancelled {
       if (valid()) {
+        if (_deferredRevision != revision) {
+          result = DiagnosticEvent.settingsDeferred;
+          if (_revision == revision) _deferredRevision = revision;
+        }
         onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
       }
     } catch (error) {
       if (valid()) {
+        result = switch (error) {
+          SettingsApplyFailure(restoreError: != null) =>
+            DiagnosticEvent.settingsRollbackFailed,
+          SettingsApplyFailure(previousConfirmed: true) =>
+            DiagnosticEvent.settingsRolledBack,
+          _ => DiagnosticEvent.settingsRejected,
+        };
         // The runtime may have re-acknowledged A as part of compensating B.
         // That does not acknowledge the preference rollback below. Replaying
         // it in finally would overwrite a persistence failure with idle.
@@ -225,6 +262,7 @@ class SettingsApplyQueue {
           if (!valid()) return;
         } catch (restoreError) {
           if (!valid()) return;
+          operation.record(DiagnosticEvent.preferenceRestoreFailed);
           onStatus(
             SettingsApplyStatus(
               SettingsApplyPhase.failed,
@@ -240,6 +278,11 @@ class SettingsApplyQueue {
         );
       }
     } finally {
+      if (result == null || _disposed || context != _context) {
+        operation.cancel();
+      } else {
+        operation.finish(result, durationMs: watch.elapsedMilliseconds);
+      }
       _busy = false;
       final acknowledgement = _pendingAcknowledgement;
       final savedRevision = _pendingSavedRevision;

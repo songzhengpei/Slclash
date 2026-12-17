@@ -129,7 +129,11 @@ class Service {
     });
   }
 
-  Future<ActionResult?> invokeAction(Action action, {Duration? timeout}) {
+  Future<ActionResult?> invokeAction(
+    Action action, {
+    Duration? timeout,
+    VoidCallback? onMalformedReply,
+  }) {
     final budget =
         timeout ??
         switch (action.method) {
@@ -149,10 +153,15 @@ class Service {
     return _dispatchAction(
       action,
       ms,
+      onMalformedReply,
     ).timeout(Duration(milliseconds: ms), onTimeout: () => null);
   }
 
-  Future<ActionResult?> _dispatchAction(Action action, int ms) async {
+  Future<ActionResult?> _dispatchAction(
+    Action action,
+    int ms,
+    VoidCallback? onMalformedReply,
+  ) async {
     // Keep a single JSON string for older plugins and the core. Android reads
     // only this prefix, without parsing a potentially large nested request.
     final request = json.encode({'timeout-ms': ms, ...action.toJson()});
@@ -164,15 +173,21 @@ class Service {
       if (data == null || data.isEmpty) return null;
       final raw = await data.commonToJSON<Map<String, dynamic>>();
       if (raw['id'] != action.id ||
-          raw['method'] != action.method.name ||
-          (raw['code'] != 0 && raw['code'] != -1) ||
+          raw['method'] != action.method.name) {
+        // Well-formed but unrelated replies do not confirm this command.
+        return null;
+      }
+      if ((raw['code'] != 0 && raw['code'] != -1) ||
           (raw['code'] == -1 && raw['data'] == null)) {
+        onMalformedReply?.call();
         return null;
       }
       return ActionResult.fromJson(raw);
     } on FormatException {
+      onMalformedReply?.call();
       return null;
     } on TypeError {
+      onMalformedReply?.call();
       return null;
     } on PlatformException {
       return null;

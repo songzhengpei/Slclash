@@ -12,6 +12,7 @@ import java.io.File
 import com.follow.clash.common.BroadcastAction
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
+import com.follow.clash.common.BetaDiagnostics
 import com.follow.clash.common.ServiceDelegate
 import com.follow.clash.common.TaskRemovalStopStore
 import com.follow.clash.common.chunkedForAidl
@@ -320,6 +321,7 @@ class RemoteService : Service(), CoroutineScope {
         val restoring = recovering || (restoreManualResume && current.state == SessionState.RUNNING)
         val checkingLive = current.state == SessionState.RUNNING && previousOverride && savedManualResume != null
         var witnessed: ManualResumeStamp? = null
+        var manualProofExpired = false
         if (restoring || checkingLive) {
             val proof = if (recovering) recovery?.checkpoint?.manualResume else savedManualResume
             val setup = recovery?.checkpoint?.setup ?: activeSetupPayload ?: recoveryStore.peekValid()?.setup
@@ -334,6 +336,7 @@ class RemoteService : Service(), CoroutineScope {
                 return null
             }
             restoreManualResume = false
+            manualProofExpired = proof?.wifi != null && decision == ResumeContinuity.UNPROVEN
             if (proof != null && (restoring || decision == ResumeContinuity.UNPROVEN)) Phase4Mark.emit(
                 "smart_pause_override_recovery",
                 mapOf("result" to decision.name.lowercase()),
@@ -348,6 +351,9 @@ class RemoteService : Service(), CoroutineScope {
             applicationMatched = latestApplicationMatched,
         )
         val action = smartPauseActionFor(current.state, desired, recovering)
+        if (unknownRetryFallback(policyConfig, networkState, unknownExhausted, action,
+                latestApplicationMatched, manualProofExpired)
+        ) BetaDiagnostics.signal("smart_unknown_exhausted")
         if (current.state == SessionState.RUNNING && action == SmartPauseAction.NO_ACTION && savedManualResume != null) {
             updateManualResumeEvidence(current, witnessed.takeIf { smartPausePolicy.manualOverride })
         }
@@ -461,7 +467,10 @@ class RemoteService : Service(), CoroutineScope {
     @Synchronized
     private fun scheduleUnknownRetry() {
         if (unknownRetryJob?.isActive == true) return
-        val retryDelay = unknownRetrySchedule.nextDelay() ?: return
+        val retryDelay = unknownRetrySchedule.nextDelay() ?: run {
+            BetaDiagnostics.signal("smart_unknown_exhausted")
+            return
+        }
         val attempt = unknownRetrySchedule.executedAttempts + 1
         Phase4Mark.emit("smart_pause_retry", mapOf("kind" to "unknown", "attempt" to attempt, "delay_ms" to retryDelay))
         unknownRetryJob = launch {
@@ -480,7 +489,10 @@ class RemoteService : Service(), CoroutineScope {
     @Synchronized
     private fun scheduleTransitionRetry() {
         if (transitionRetryJob?.isActive == true) return
-        val retryDelay = transitionRetrySchedule.nextDelay() ?: return
+        val retryDelay = transitionRetrySchedule.nextDelay() ?: run {
+            BetaDiagnostics.signal("smart_retry_exhausted")
+            return
+        }
         val attempt = transitionRetrySchedule.executedAttempts + 1
         val epoch = retryEpoch.get()
         Phase4Mark.emit("smart_pause_retry", mapOf("kind" to "transition", "attempt" to attempt, "delay_ms" to retryDelay))
@@ -1339,6 +1351,9 @@ class RemoteService : Service(), CoroutineScope {
                 // not overwrite the replacement session that is now RUNNING.
                 if (State.settingsInstance != settingsInstance ||
                     !isCurrentDelegateGeneration(generation, delegateGeneration)) return@withLock
+                if (State.snapshot.state == SessionState.RUNNING || State.snapshot.state == SessionState.PAUSED) {
+                    BetaDiagnostics.signal("session_service_lost")
+                }
                 clearRecoveryCheckpoint("physical_service_disconnected")
                 val receipt = State.cleanup.receiptLocked() ?: CleanupReceipt(disconnectedSessionSnapshot(message))
                 clearDelegate()
@@ -1393,6 +1408,7 @@ class RemoteService : Service(), CoroutineScope {
                     // Start itself accounts for exactly one intent transition.
                     val prior = settingsGate.read(current, settingsInstance, start.version - 1)
                     if (State.settingsInstance != settingsInstance || receipt == null || receipt != prior) {
+                        if (State.settingsInstance == settingsInstance) BetaDiagnostics.signal("start_configuration_rejected")
                         replyOperation(result, ServiceOperationResult.failure(
                             ServiceErrorCode.INTERNAL_ERROR, "Configuration setup expired",
                         ))
@@ -1400,6 +1416,7 @@ class RemoteService : Service(), CoroutineScope {
                     }
                 }
                 if (!mayActivateRuntime()) {
+                    BetaDiagnostics.signal("start_configuration_rejected")
                     replyOperation(result, ServiceOperationResult.failure(
                         ServiceErrorCode.INTERNAL_ERROR, "Configuration was replaced",
                     ))
@@ -1430,6 +1447,7 @@ class RemoteService : Service(), CoroutineScope {
                     // process and its RUNNING snapshot remain alive. Discard
                     // that stale session so this explicit Start establishes a
                     // new interface and reclaims Android VPN ownership.
+                    BetaDiagnostics.signal("session_not_operational")
                     GlobalState.log("Discard stale RUNNING session without an operational service")
                     val stopped = stopPhysicalLocked()
                     if (!stopped.success) {
@@ -2385,6 +2403,7 @@ class RemoteService : Service(), CoroutineScope {
                             return@withLock
                         }
                         if (current.state == SessionState.RUNNING && !operational) {
+                            BetaDiagnostics.signal("session_not_operational")
                             rollbackStart(ServiceErrorCode.SERVICE_DISCONNECTED, "RUNNING session is not operational")
                         }
                         Phase4Mark.emit(

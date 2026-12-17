@@ -93,7 +93,7 @@ void main() {
     await f.plan.setMode('daily');
     await f.run();
     expect(methods, [
-      for (final _ in _all) ...['begin', 'record', 'end'],
+      for (final _ in _all) ...['begin', 'finish'],
     ]);
     methods.clear();
     await f.run();
@@ -140,11 +140,11 @@ void main() {
     );
     expect(events, [
       DiagnosticEvent.resourceSuccess,
-      DiagnosticEvent.resourceFailed,
+      DiagnosticEvent.resourceUnconfirmed,
       DiagnosticEvent.resourceFailed,
     ]);
     expect(methods, [
-      for (var i = 0; i < 3; i++) ...['begin', 'record', 'end'],
+      for (var i = 0; i < 3; i++) ...['begin', 'finish'],
       'begin',
       'end',
     ]);

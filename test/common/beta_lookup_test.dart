@@ -147,7 +147,7 @@ void main() {
       }
       expect((await fresh).data, isNotNull);
       expect(events, [DiagnosticEvent.ipSuccess]);
-      expect(calls.map((c) => c.method), ['begin', 'record', 'end']);
+      expect(calls.map((c) => c.method), ['begin', 'finish']);
     });
   }
 

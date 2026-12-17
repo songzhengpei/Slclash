@@ -1,4 +1,16 @@
 #include "bride.h"
+#include <stdatomic.h>
+
+static _Atomic(provider_observer) pull_observer;
+
+void register_provider_observer(provider_observer observer) {
+    atomic_store(&pull_observer, observer);
+}
+
+long long provider_pull(long long generation, int outcome) {
+    provider_observer observer = atomic_load(&pull_observer);
+    return observer == NULL ? 0 : observer(generation, outcome);
+}
 
 void (*release_object_func)(void *obj);
 

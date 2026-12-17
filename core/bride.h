@@ -6,6 +6,11 @@
 extern "C" {
 #endif
 
+#define SLCLASH_PROVIDER_OBSERVER 1
+typedef long long (*provider_observer)(long long generation, int outcome);
+extern void register_provider_observer(provider_observer observer);
+extern long long provider_pull(long long generation, int outcome);
+
 extern void (*release_object_func)(void *obj);
 
 extern void (*free_string_func)(char *data);

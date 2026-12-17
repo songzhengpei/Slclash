@@ -5,6 +5,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/core.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 
 import 'package:fl_clash/core/command_outcome.dart';
@@ -43,6 +44,24 @@ Future<String> runCorePreloadHandshake({
   }
   markConnected();
   return '';
+}
+
+// A missing or explicitly unconfirmed reply says nothing about whether a
+// mutation took effect. Never pass the request or its response to diagnostics.
+DiagnosticEvent? coreReplyIncident(
+  ActionResult? result, {
+  bool malformed = false,
+}) {
+  if (malformed) return DiagnosticEvent.coreParseFailed;
+  if (result == null) return DiagnosticEvent.coreTransportUnknown;
+  if (result.code != ResultType.error) return null;
+  final data = result.data;
+  if (data is String &&
+      (data == CoreCommandOutcome.unconfirmed ||
+          data.startsWith('unconfirmed:'))) {
+    return DiagnosticEvent.coreTransportUnknown;
+  }
+  return DiagnosticEvent.coreRejected;
 }
 
 class CoreLib extends CoreHandlerInterface {
@@ -113,10 +132,23 @@ class CoreLib extends CoreHandlerInterface {
       id: id,
       method: method.name,
       body: () async {
-        final result = await service?.invokeAction(
-          Action(id: id, method: method, data: data),
-          timeout: timeout,
-        );
+        final diagnostics = BetaDiagnostics.scope();
+        final ActionResult? result;
+        // Only the observed terminal result emits an incident. A late reply
+        // after the deadline can still set this flag but cannot emit again.
+        var malformed = false;
+        try {
+          result = await service?.invokeAction(
+            Action(id: id, method: method, data: data),
+            timeout: timeout,
+            onMalformedReply: () => malformed = true,
+          );
+        } catch (_) {
+          diagnostics.recordIncident(DiagnosticEvent.coreTransportUnknown);
+          rethrow;
+        }
+        final incident = coreReplyIncident(result, malformed: malformed);
+        if (incident != null) diagnostics.recordIncident(incident);
         if (result == null) {
           CoreIpcTrace.classify(id, 'transport_null_or_timeout');
           return null;
@@ -129,6 +161,9 @@ class CoreLib extends CoreHandlerInterface {
         try {
           return await parasResult<T>(result);
         } catch (_) {
+          if (incident == null) {
+            diagnostics.recordIncident(DiagnosticEvent.coreParseFailed);
+          }
           CoreIpcTrace.classify(id, 'parse_error');
           rethrow;
         }

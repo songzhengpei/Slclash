@@ -367,6 +367,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
                 mapOf("reason" to "runtime_inactive"),
             )
         } else {
+            val replacingPath = dnsUpdates.hadActivePath && nextPath != null
             val change = dnsUpdates.update(nextPath, dnsPrimary?.key?.networkHandle, dnsList)
             if (change != null) {
                 // Retire pooled sessions before the asynchronous connection cleanup.
@@ -376,6 +377,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
                     "dns_known" to (dnsList != null),
                     "dns_replaced" to (change.servers != null),
                     "path_changed" to change.networkChanged,
+                    "replaced_path" to replacingPath,
                 )
                 Phase4Mark.emit("network_update_applied", fields)
                 Phase4Mark.emit("core_update_dns", fields)
