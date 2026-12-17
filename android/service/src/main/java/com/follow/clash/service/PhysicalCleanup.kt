@@ -1,5 +1,6 @@
 package com.follow.clash.service
 
+import com.follow.clash.common.Phase4Mark
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withContext
 internal class CleanupReceipt(val stopped: SessionSnapshot = SessionSnapshot.stopped()) {
     var confirmed = true
     var attempts = 0
+    var exhaustionReported = false
 
     fun snapshot() = stopped.withRevocation(confirmed)
 }
@@ -45,6 +47,7 @@ internal suspend fun physicalStop(operation: suspend () -> ServiceOperationResul
 // over the remaining attempts, but cannot run a second stop while one is live.
 internal class PhysicalCleanup(
     private val lock: Mutex,
+    private val onExhausted: () -> Unit = { Phase4Mark.emit("vpn_stop_cleanup_exhausted") },
     private val wait: suspend (Long) -> Unit = { delay(it) },
 ) {
     private class Ticket(val target: CleanupTarget, val receipt: CleanupReceipt) {
@@ -90,6 +93,15 @@ internal class PhysicalCleanup(
             finish(ticket.receipt.snapshot())
             return
         }
+        // A service handoff may have occurred during the final physical stop.
+        // Count only after the current owner confirms its last attempt failed.
+        fun reportExhaustion() {
+            if (ticket.receipt.attempts == delays.size && !ticket.receipt.exhaustionReported) {
+                ticket.receipt.exhaustionReported = true
+                runCatching { onExhausted() }
+            }
+        }
+        reportExhaustion()
         worker = scope.launch {
             while (ticket.receipt.attempts < delays.size) {
                 wait(delays[ticket.receipt.attempts])
@@ -106,6 +118,7 @@ internal class PhysicalCleanup(
                         finish(ticket.receipt.snapshot())
                         return@launch
                     }
+                    reportExhaustion()
                 }
             }
             // Keep STOPPING and its original error. A new explicit stop

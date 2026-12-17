@@ -6,6 +6,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/database.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,21 @@ import 'package:riverpod/riverpod.dart';
 
 void main() {
   group('runtime activation authority', () {
+    for (final recovered in [false, true]) {
+      test('empty configuration takes precedence, recovered=$recovered', () {
+        expect(
+          appliedConfigDiagnostic(recovered: recovered, degraded: true),
+          DiagnosticEvent.configDegraded,
+        );
+        expect(
+          appliedConfigDiagnostic(recovered: recovered, degraded: false),
+          recovered
+              ? DiagnosticEvent.configFallback
+              : DiagnosticEvent.configApplied,
+        );
+      });
+    }
+
     test('applied and unchanged are the only confirming setup outcomes', () {
       expect(
         setupOutcomeConfirmsRuntimeActivation(SetupConfigOutcome.applied),

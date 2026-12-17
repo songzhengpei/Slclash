@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 
 const _modeKey = 'resource_auto_update_mode';
 const _historyKey = 'resource_update_history_v1';
@@ -144,6 +145,8 @@ class ResourceUpdatePlan {
       throw ArgumentError('Unknown resource');
     }
     _busy = true;
+    // Freeze consent for the batch without marking queued resources pending.
+    final scope = BetaDiagnostics.scope();
     final generation = _generation;
     bool allowed() => active() && (!automatic || generation == _generation);
     try {
@@ -161,14 +164,27 @@ class ResourceUpdatePlan {
         final now = _now();
         if (automatic && !record.due(now, days)) continue;
         String? failure;
+        final watch = Stopwatch()..start();
+        final operation = scope.begin(DiagnosticOperation.resource);
+        DiagnosticEvent? result;
         try {
           final message = await update(key, allowed);
           // Only a cancellation before dispatch returns null. A lost core
           // reply is an unconfirmed attempt and still needs a cooldown.
           if (message == null) break;
           if (message.isNotEmpty) failure = _category(message);
+          result = failure == null
+              ? DiagnosticEvent.resourceSuccess
+              : DiagnosticEvent.resourceFailed;
         } catch (error) {
+          result = DiagnosticEvent.resourceFailed;
           failure = _category(error);
+        } finally {
+          if (result == null) {
+            operation.cancel();
+          } else {
+            operation.finish(result, durationMs: watch.elapsedMilliseconds);
+          }
         }
         attempts++;
         record.finish(now, _now(), failure);

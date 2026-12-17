@@ -1,0 +1,289 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show Locale;
+
+import 'package:dio/dio.dart';
+import 'package:fl_clash/common/request.dart';
+import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/models/common.dart';
+import 'package:fl_clash/models/profile.dart';
+import 'package:fl_clash/providers/action.dart';
+import 'package:fl_clash/providers/database.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:riverpod/riverpod.dart';
+
+class _LookupAdapter implements HttpClientAdapter {
+  final calls = <Completer<ResponseBody>>[];
+  var _dispatched = Completer<void>();
+
+  Future<void> waitForCalls(int count) async {
+    while (calls.length < count) {
+      await _dispatched.future.timeout(const Duration(seconds: 3));
+    }
+    expect(calls, hasLength(count));
+  }
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    final call = Completer<ResponseBody>();
+    calls.add(call);
+    _dispatched.complete();
+    _dispatched = Completer<void>();
+    // Simulate a transport that keeps delivering after a cancellation.
+    return call.future;
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  void reply(int index, {bool valid = true}) {
+    calls[index].complete(
+      ResponseBody.fromString(
+        valid
+            ? '{"ip":"192.0.2.11","country":"US","country_code":"US","cc":"US"}'
+            : '{"untrusted":"https://secret.invalid/token"}',
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      ),
+    );
+  }
+}
+
+class _SubscriptionClient extends Fake implements HttpClient {
+  final dispatched = Completer<Uri>();
+  final response = Completer<HttpClientRequest>();
+
+  @override
+  set findProxy(String Function(Uri)? proxy) {}
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    dispatched.complete(url);
+    return response.future;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final events = <DiagnosticEvent>[];
+  late _LookupAdapter adapter;
+  late Request api;
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+  setUp(() {
+    events.clear();
+    BetaDiagnostics.observerForTesting = (event, ms) => events.add(event);
+    adapter = _LookupAdapter();
+    api = Request()..dio.httpClientAdapter = adapter;
+  });
+
+  tearDown(() {
+    BetaDiagnostics.observerForTesting = null;
+    api.dio.close(force: true);
+  });
+
+  List<MethodCall> captureChannel() {
+    const channel = MethodChannel('slclash/beta_diagnostics');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    BetaDiagnostics.overrideAvailableForTesting = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method != 'clear' && call.method != 'setEnabled') return null;
+      final enabled = call.method == 'clear' || call.arguments == true;
+      return {
+        'version': '9.9.9',
+        'build': 10,
+        'enabled': enabled,
+        'nowMs': 1000,
+        'sinceMs': enabled ? 1000 : 0,
+        'lost': 0,
+        'rows': [],
+      };
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      BetaDiagnostics.overrideAvailableForTesting = null;
+    });
+    return calls;
+  }
+
+  for (final reset in ['clear', 'disable-enable']) {
+    test('$reset suppresses late source and lookup results', () async {
+      final calls = captureChannel();
+      final pending = api.checkIp();
+      await adapter.waitForCalls(6);
+      expect(calls.single.method, 'begin');
+      if (reset == 'clear') {
+        await BetaDiagnostics.clear();
+      } else {
+        await BetaDiagnostics.setEnabled(false);
+        await BetaDiagnostics.setEnabled(true);
+      }
+      calls.clear();
+      for (var i = 0; i < 6; i++) {
+        adapter.reply(i, valid: false);
+      }
+      expect((await pending).data, isNull);
+      await flush();
+      expect(events, isEmpty);
+      expect(calls, isEmpty);
+      final fresh = api.checkIp();
+      await adapter.waitForCalls(12);
+      for (var i = 6; i < 12; i++) {
+        adapter.reply(i);
+      }
+      expect((await fresh).data, isNotNull);
+      expect(events, [DiagnosticEvent.ipSuccess]);
+      expect(calls.map((c) => c.method), ['begin', 'record', 'end']);
+    });
+  }
+
+  test(
+    'clear suppresses pending subscription failure without hiding it',
+    () async {
+      final calls = captureChannel();
+      await AppLocalizations.load(const Locale('en'));
+      final agent = request.userAgent;
+      request.userAgent = 'test';
+      addTearDown(() => request.userAgent = agent);
+      final client = _SubscriptionClient();
+      final profile = Profile.normal(
+        label: 'test',
+        url: 'https://test.invalid/file',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWithBuild((_, _) => [profile]),
+        ],
+      );
+      addTearDown(container.dispose);
+      final refresh = HttpOverrides.runZoned(
+        () => container
+            .read(profilesActionProvider.notifier)
+            .updateProfile(profile, publishInput: false),
+        createHttpClient: (_) => client,
+      );
+      final rejected = expectLater(
+        refresh,
+        throwsA(AppLocalizations.current.networkException),
+      );
+      final uri = await client.dispatched.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(uri.toString(), profile.url);
+      await BetaDiagnostics.clear();
+      client.response.completeError(const SocketException('simulated failure'));
+      await rejected;
+      expect(calls.map((c) => c.method), ['begin', 'clear']);
+      expect(events, isEmpty);
+    },
+  );
+
+  test(
+    'two successful rounds with four source failures and late replies',
+    () async {
+      for (final failures in [3, 1]) {
+        final offset = adapter.calls.length;
+        final pending = api.checkIp();
+        await adapter.waitForCalls(offset + 6);
+        for (var index = 0; index < failures; index++) {
+          adapter.reply(offset + index, valid: false);
+        }
+        await flush();
+        adapter.reply(offset + failures);
+        final result = await pending;
+        expect(result.data?.countryCode, 'US');
+        for (var index = failures + 1; index < 6; index++) {
+          adapter.reply(offset + index, valid: false);
+        }
+        await flush();
+      }
+      expect(events, [
+        DiagnosticEvent.ipSource1,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipSource2,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipSource3,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipPartial,
+        DiagnosticEvent.ipSource1,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipPartial,
+      ]);
+    },
+  );
+
+  test('first reply wins, no error from cancelling the losers', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(6);
+    for (var index = 0; index < 6; index++) {
+      adapter.reply(index);
+    }
+    expect((await pending).data, isNotNull);
+    await flush();
+    expect(events, [DiagnosticEvent.ipSuccess]);
+  });
+
+  test('cancellation before dispatch sends no requests', () async {
+    final token = CancelToken()..cancel();
+    expect((await api.checkIp(cancelToken: token)).isError, isTrue);
+    expect(adapter.calls, isEmpty);
+    expect(events, [DiagnosticEvent.ipCancelled]);
+  });
+
+  test(
+    'caller cancellation ends the round and ignores late failures',
+    () async {
+      final token = CancelToken();
+      final pending = api.checkIp(cancelToken: token);
+      await adapter.waitForCalls(6);
+      token.cancel();
+      for (var index = 0; index < 6; index++) {
+        adapter.reply(index, valid: false);
+      }
+      expect((await pending).isError, isTrue);
+      await flush();
+      expect(events, [DiagnosticEvent.ipCancelled]);
+    },
+  );
+
+  for (final timeout in [false, true]) {
+    test('all sources fail once, timeout=$timeout', () async {
+      final pending = api.checkIp();
+      await adapter.waitForCalls(6);
+      for (var index = 0; index < 6; index++) {
+        if (timeout) {
+          adapter.calls[index].completeError(
+            DioException(
+              requestOptions: RequestOptions(path: '/private'),
+              type: DioExceptionType.receiveTimeout,
+            ),
+          );
+        } else {
+          adapter.reply(index, valid: false);
+        }
+      }
+      final result = await pending;
+      expect(result.data, isNull);
+      expect(result.isSuccess, isTrue); // Existing empty-result contract.
+      expect(events, hasLength(13));
+      expect(
+        events.last,
+        timeout ? DiagnosticEvent.ipTimeout : DiagnosticEvent.ipFailed,
+      );
+    });
+  }
+}

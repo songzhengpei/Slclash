@@ -31,6 +31,35 @@ class CheckpointRecoveryLoopTest {
     )
 
     @Test
+    fun earlyTerminalFailureBelongsOnlyToTheStillAuthorizedClaim() = runBlocking {
+        val claim = RecoveryClaim(checkpoint)
+        val replacement = RecoveryClaim(checkpoint)
+        for ((snapshot, authorized) in listOf(
+            claim.starting to true, claim.starting to false, replacement.starting to true,
+        )) {
+            val trace = mutableListOf<String>()
+            CheckpointRecoveryLoop(Mutex(), longArrayOf(500), { 0 }).run(
+                priorFailures = 0,
+                stepLocked = { _, _ -> RecoveryStep.FAILED },
+                retryLocked = {
+                    claim.reportTerminalFailure(snapshot, { authorized }) {
+                        trace.add("terminal")
+                        error("diagnostics must not affect cleanup")
+                    }
+                    trace.add("stop")
+                    false
+                },
+                refresh = {},
+                report = { attempt, step -> trace.add("$attempt:$step") },
+            )
+            val expected = if (snapshot === claim.starting && authorized) {
+                listOf("1:FAILED", "terminal", "stop")
+            } else listOf("1:FAILED", "stop")
+            assertEquals(expected, trace)
+        }
+    }
+
+    @Test
     fun queuedRecoveryIsStoppableBeforeTheFirstStepAndOldCompletionCannotHideReplacement() {
         val old = RecoveryClaim(checkpoint)
         val next = RecoveryClaim(checkpoint)

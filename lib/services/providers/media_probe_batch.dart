@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fl_clash/common/media_check_data.dart';
 import 'package:fl_clash/common/perf_trace.dart';
 import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 
 /// A core-issued capability for an exact set of proxy instances. The profile
 /// ID stays local for accounting. Only an offline open receives a file path.
@@ -243,7 +244,7 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   Completer<void>? stop,
   void Function(String)? onStart,
   void Function(String, MediaCheckResult?)? onFinish,
-}) async {
+}) => _trackProbe(stop, () async {
   const changed = (success: false, skipReason: 'profileChanged');
   if (!isCurrent() || (source != null && source.profileId != profileId)) {
     return changed;
@@ -373,4 +374,31 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
     return (success: false, skipReason: 'cacheWriteFailed');
   }
   return (success: stats.successful > 0, skipReason: null);
+});
+
+Future<MediaProbeOutcome> _trackProbe(
+  Completer<void>? stop,
+  Future<MediaProbeOutcome> Function() run,
+) async {
+  final operation = BetaDiagnostics.begin(DiagnosticOperation.probe);
+  final watch = Stopwatch()..start();
+  DiagnosticEvent? event = DiagnosticEvent.probeFailed;
+  try {
+    final outcome = await run();
+    // Completion confirms valid samples were saved, even if no node passed.
+    event = switch (outcome.skipReason) {
+      'noProxies' || 'allCoolingDown' || 'observationPaused' => null,
+      'profileChanged' => DiagnosticEvent.probeCancelled,
+      _ when stop?.isCompleted == true => DiagnosticEvent.probeCancelled,
+      null => DiagnosticEvent.probeFinished,
+      _ => DiagnosticEvent.probeFailed,
+    };
+    return outcome;
+  } finally {
+    if (event == null) {
+      operation.cancel();
+    } else {
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+    }
+  }
 }

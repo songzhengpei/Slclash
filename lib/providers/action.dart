@@ -16,6 +16,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
 import 'package:fl_clash/services/selection_commit.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
@@ -50,6 +51,18 @@ part 'generated/action.g.dart';
 /// Real-time traffic speed for speed text display.
 /// Updated every 1s. Separate from [trafficsProvider] (chart data, 2-3s).
 final currentSpeedNotifier = ValueNotifier<Traffic>(const Traffic());
+
+@visibleForTesting
+DiagnosticEvent appliedConfigDiagnostic({
+  required bool recovered,
+  required bool degraded,
+}) {
+  // A replay may itself have fallen back to a temporary empty configuration.
+  if (degraded) return DiagnosticEvent.configDegraded;
+  return recovered
+      ? DiagnosticEvent.configFallback
+      : DiagnosticEvent.configApplied;
+}
 
 @visibleForTesting
 Future<void> runAutoProfileRefreshLoop({
@@ -2053,6 +2066,30 @@ class SetupAction extends _$SetupAction {
         frozenTargetProfile?.id == ref.read(currentProfileIdProvider)
         ? proxiesAction.captureRuntimeProfileIdentity()
         : null;
+    final operation = isExternalRequest
+        ? BetaDiagnostics.begin(DiagnosticOperation.config)
+        : null;
+    final watch = Stopwatch()..start();
+    late DiagnosticEvent appliedEvent;
+    void recordOutcome(SetupConfigOutcome outcome) {
+      // A nested continuation shares the outer operation. Skips and
+      // superseded requests did not apply a new configuration.
+      if (operation == null) return;
+      if (outcome == SetupConfigOutcome.failed) {
+        operation.finish(
+          DiagnosticEvent.configFailed,
+          durationMs: watch.elapsedMilliseconds,
+        );
+      } else if (outcome == SetupConfigOutcome.applied) {
+        operation.finish(
+          appliedEvent,
+          durationMs: watch.elapsedMilliseconds,
+        );
+      } else {
+        operation.cancel();
+      }
+    }
+
     try {
       var profile = frozenTargetProfile;
       if (profile != null &&
@@ -2090,10 +2127,12 @@ class SetupAction extends _$SetupAction {
       if (requestAdmin) {
         final res = await _requestAdmin(patchConfig.tun.enable);
         if (res.isError) {
-          return !isExternalRequest ||
+          final outcome = !isExternalRequest ||
                   _runtimeConfigCommitOwner.isLatest(requestGeneration)
               ? SetupConfigOutcome.failed
               : SetupConfigOutcome.superseded;
+          recordOutcome(outcome);
+          return outcome;
         }
         realTunEnable = ref.read(realTunEnableProvider);
       } else {
@@ -2346,6 +2385,10 @@ class SetupAction extends _$SetupAction {
                 targetProfile: profile,
               ),
             );
+            appliedEvent = appliedConfigDiagnostic(
+              recovered: recovered,
+              degraded: degraded,
+            );
             outcome = SetupConfigOutcome.applied;
             StartupTrace.mark('applyProfile');
           }
@@ -2374,16 +2417,19 @@ class SetupAction extends _$SetupAction {
         silence: true,
         tag: !silence ? LoadingTag.proxies : null,
       );
+      recordOutcome(outcome);
       return outcome;
     } catch (error, stackTrace) {
       if (isExternalRequest &&
           !_runtimeConfigCommitOwner.isLatest(requestGeneration)) {
+        operation?.cancel();
         commonPrint.log(
           'setupConfig superseded during materialization: '
           'generation=$requestGeneration, error=$error',
         );
         return SetupConfigOutcome.superseded;
       }
+      recordOutcome(SetupConfigOutcome.failed);
       Error.throwWithStackTrace(error, stackTrace);
     }
   }
@@ -2399,6 +2445,19 @@ class BackupAction extends _$BackupAction {
   int _restores = 0;
 
   Future<String> backup() async {
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.backup);
+    final watch = Stopwatch()..start();
+    var event = DiagnosticEvent.backupFailed;
+    try {
+      final path = await _createArchive();
+      event = DiagnosticEvent.backupCreated;
+      return path;
+    } finally {
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+    }
+  }
+
+  Future<String> _createArchive() async {
     final bytes = await buildCommittedBackup(
       db: database,
       profilesDirectory: await appPath.profilesPath,
@@ -2449,10 +2508,20 @@ class BackupAction extends _$BackupAction {
 
   Future<BackupRestoreOutcome> restore() async {
     ++_restores;
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.restore);
+    final watch = Stopwatch()..start();
+    var event = DiagnosticEvent.restoreFailed;
     try {
-      return await _restore();
+      final result = await _restore();
+      if (result.committed) {
+        event = result.activationSucceeded
+            ? DiagnosticEvent.restoreSuccess
+            : DiagnosticEvent.restorePartial;
+      }
+      return result;
     } finally {
       --_restores;
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
     }
   }
 
@@ -2996,13 +3065,12 @@ class ProxiesAction extends _$ProxiesAction {
   _providerReadiness = ProviderReadinessService(
     log: (stage, result, elapsed) {
       commonPrint.log(
-        '$stage profileId=${result.profileId} elapsedMs=${elapsed.inMilliseconds} '
-        'providerCount=${result.providerCount} groupCount=${result.groupCount} '
-        'status=${result.status.name} lastError=${result.error ?? '-'}',
+        '$stage elapsedMs=${elapsed.inMilliseconds} '
+        'status=${result?.status.name ?? 'pending'}',
         logLevel:
-            result.status == ProviderReadinessStatus.failed ||
-                result.status == ProviderReadinessStatus.timeout ||
-                result.status == ProviderReadinessStatus.coreUnavailable
+            result?.status == ProviderReadinessStatus.failed ||
+                result?.status == ProviderReadinessStatus.timeout ||
+                result?.status == ProviderReadinessStatus.coreUnavailable
             ? LogLevel.warning
             : LogLevel.info,
       );
@@ -3175,21 +3243,30 @@ class ProxiesAction extends _$ProxiesAction {
     final identity = captureRuntimeProfileIdentity();
     var cardRead = _providerReads.latest;
     ref.read(proxyGroupsSnapshotProvider.notifier).refreshing();
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.provider);
     if (profileId != null && !coreController.isCompleted) {
-      final connected = await ref
-          .read(coreActionProvider.notifier)
-          .connectCore();
-      if (ref.read(currentProfileIdProvider) != profileId) {
+      late final bool connected;
+      late final bool changed;
+      try {
+        connected = await ref.read(coreActionProvider.notifier).connectCore();
+        changed = ref.read(currentProfileIdProvider) != profileId;
+      } catch (_) {
+        operation.finish(DiagnosticEvent.providerUnavailable);
+        rethrow;
+      }
+      if (changed) {
+        operation.finish(DiagnosticEvent.providerCancelled);
         return ProviderReadinessResult(
           status: ProviderReadinessStatus.profileChanged,
           profileId: profileId,
         );
       }
       if (!connected) {
+        operation.finish(DiagnosticEvent.providerUnavailable);
         const error = ProviderReadinessCoreUnavailable();
         ref.read(proxyGroupsSnapshotProvider.notifier).failed(error);
         commonPrint.log(
-          'provider-readiness:core-unavailable-before-config profileId=$profileId',
+          'provider-readiness:core-unavailable-before-config',
           logLevel: LogLevel.warning,
         );
         return ProviderReadinessResult(
@@ -3200,6 +3277,7 @@ class ProxiesAction extends _$ProxiesAction {
       }
     }
     final result = await _providerReadiness.ensureCurrentProfileReady(
+      diagnostic: operation,
       targetProfileId: profileId,
       currentProfileId: () => identity != null &&
               isRuntimeIdentityCurrent(identity)
@@ -3443,6 +3521,8 @@ class ProxiesAction extends _$ProxiesAction {
     final group = selection.groupName;
     final attempt = _attempts[group];
     if (attempt == null || !isRuntimeIdentityActive(identity)) return;
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.selection);
+    final watch = Stopwatch()..start();
     bool current() => isRuntimeIdentityActive(identity);
     bool latest() => identical(_attempts[group], attempt);
     final channel = service;
@@ -3488,13 +3568,33 @@ class ProxiesAction extends _$ProxiesAction {
     } catch (_) {
       outcome = (state: SelectionState.unconfirmed, message: '');
     }
-    final finished = ref.read(selectionPreviewProvider.notifier).finish(
-      group,
-      current: current(),
-      latest: latest(),
-    );
-    if (!finished) return;
+    late final bool finished;
+    try {
+      finished = ref.read(selectionPreviewProvider.notifier).finish(
+        group,
+        current: current(),
+        latest: latest(),
+      );
+    } catch (_) {
+      operation.finish(DiagnosticEvent.selectionUnconfirmed);
+      rethrow;
+    }
+    if (!finished) {
+      operation.cancel();
+      return;
+    }
     _attempts.remove(group);
+    final event = switch (outcome.state) {
+      SelectionState.selected => DiagnosticEvent.selectionApplied,
+      SelectionState.rejected => DiagnosticEvent.selectionFailed,
+      SelectionState.unconfirmed => DiagnosticEvent.selectionUnconfirmed,
+      SelectionState.expired => null,
+    };
+    if (event != null) {
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+    } else {
+      operation.cancel();
+    }
     final selected = outcome.state == SelectionState.selected;
     final result = selected ? '' : outcome.message.isEmpty
         ? CoreCommandOutcome.unconfirmed
@@ -4342,6 +4442,9 @@ class ProfilesAction extends _$ProfilesAction {
     if (original == null || (!publishInput && original.url != profile.url)) {
       return ProfileSourceMutationOutcome.superseded;
     }
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.profile);
+    final watch = Stopwatch()..start();
+    var event = DiagnosticEvent.profileCancelled;
     try {
       if (showLoading) {
         ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = true;
@@ -4398,6 +4501,9 @@ class ProfilesAction extends _$ProfilesAction {
       } finally {
         await staged.dispose();
       }
+      if (outcome == ProfileSourceMutationOutcome.committed) {
+        event = DiagnosticEvent.profileUpdated;
+      }
       final newProfile = committedProfile;
       if (outcome == ProfileSourceMutationOutcome.superseded ||
           newProfile == null ||
@@ -4413,7 +4519,11 @@ class ProfilesAction extends _$ProfilesAction {
             .applyProfileDebounce(silence: true);
       }
       return outcome;
+    } catch (_) {
+      event = DiagnosticEvent.profileFailed;
+      rethrow;
     } finally {
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
       ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = false;
     }
   }

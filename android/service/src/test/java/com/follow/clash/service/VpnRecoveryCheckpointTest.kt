@@ -105,6 +105,7 @@ class VpnRecoveryCheckpointTest {
         val delays = mutableListOf<Long>()
         val done = CompletableDeferred<Unit>()
         var confirmed = false
+        var pendingSignals = 0
 
         init {
             check(store.save(checkpoint(), authorize = true))
@@ -123,6 +124,7 @@ class VpnRecoveryCheckpointTest {
             lifecycle = lifecycle,
             confirmationTimeoutMillis = timeout,
             wait = { delays.add(it); beforeRetry() },
+            onPending = { pendingSignals++ },
         )
 
         suspend fun finish(stop: RecoveryRevocation) =
@@ -177,6 +179,7 @@ class VpnRecoveryCheckpointTest {
         val next = f.service.start()
         assertFalse(f.service.accept(next))
         assertTrue(result.await().success)
+        assertEquals(0, f.pendingSignals)
         assertNull(f.disk.restart().readValid())
         assertTrue(f.service.accept(next))
         assertTrue(f.store.save(checkpoint().copy(sessionId = 99L), authorize = true))
@@ -247,6 +250,7 @@ class VpnRecoveryCheckpointTest {
         withTimeout(2_000L) { f.done.await() }
         assertTrue(result.success)
         assertEquals(ServiceErrorCode.RECOVERY_REVOCATION_PENDING, result.errorCode)
+        assertEquals(1, f.pendingSignals)
         assertEquals(SessionState.STOPPED, f.snapshot.state)
         assertEquals(result.errorCode, f.snapshot.lastErrorCode)
         assertNull(f.store.readValid())

@@ -6,6 +6,7 @@ import 'package:fl_clash/core/command_outcome.dart';
 import 'package:fl_clash/core/provider_payload.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, protected;
 
 mixin CoreInterface {
@@ -141,10 +142,19 @@ abstract class CoreHandlerInterface with CoreInterface {
     bool Function()? isCurrent,
   }) async {
     final preWait = Stopwatch()..start();
+    final connection = completer;
+    // Already-ready traffic and memory reads take no diagnostic slot.
+    final operation = connection.isCompleted
+        ? null
+        : BetaDiagnostics.begin(DiagnosticOperation.core);
     try {
-      await completer.future.timeout(const Duration(seconds: 10));
+      await connection.future.timeout(const Duration(seconds: 10));
     } catch (_) {
       preWait.stop();
+      operation?.finish(
+        DiagnosticEvent.coreNotReady,
+        durationMs: preWait.elapsedMilliseconds,
+      );
       commonPrint.log(
         'Invoke ${method.name} result=not_ready ms=${preWait.elapsedMilliseconds}',
         logLevel: LogLevel.error,
@@ -155,6 +165,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       );
       return null;
     }
+    operation?.cancel();
     if (isCurrent != null && !isCurrent()) return null;
     if (!kDebugMode || !watchCoreInvocations || !_shouldLogInvoke(method)) {
       return invoke<T>(method: method, data: data, timeout: timeout);

@@ -89,6 +89,7 @@ internal class RecoveryRevocation(
     private val confirmationTimeoutMillis: Long = 250L,
     private val wait: suspend (Long) -> Unit = { delay(it) },
     private val owner: RecoveryAccess.Generation = access.invalidate(),
+    private val onPending: () -> Unit = { Phase4Mark.emit("vpn_recovery_revocation_pending") },
 ) {
     val isCurrent get() = access.current === owner
 
@@ -110,6 +111,8 @@ internal class RecoveryRevocation(
         if (withTimeoutOrNull(confirmationTimeoutMillis) { second.await() } == true) {
             return isCurrent
         }
+        // This is not a physical stop failure. A later erase can still succeed.
+        if (isCurrent) runCatching { onPending() }
         scope.launch {
             var cleared = second.await() ?: return@launch
             for ((index, millis) in listOf(250L, 1_000L, 3_000L).withIndex()) {

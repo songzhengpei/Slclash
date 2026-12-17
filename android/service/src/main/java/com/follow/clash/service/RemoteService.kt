@@ -85,6 +85,16 @@ internal fun VpnRecoveryCheckpoint.forObserverReattach(snapshot: SessionSnapshot
 internal fun disconnectedSessionSnapshot(message: String): SessionSnapshot =
     SessionSnapshot.stopped(ServiceErrorCode.SERVICE_DISCONNECTED, message)
 
+// A failed attempt is reported by the loop before it knows whether to retry.
+// Only its owner may report a terminal failure, before revoking its own grant.
+internal fun RecoveryClaim.reportTerminalFailure(
+    snapshot: SessionSnapshot,
+    ownsIntent: () -> Boolean,
+    emit: () -> Unit = { Phase4Mark.emit("vpn_recovery_terminal_failed") },
+) {
+    runCatching { if (starting === snapshot && ownsIntent()) emit() }
+}
+
 internal data class CleanupResolution(
     val snapshot: SessionSnapshot,
     val clearDelegate: Boolean,
@@ -897,7 +907,10 @@ class RemoteService : Service(), CoroutineScope {
         if (!recovery.ownsIntent()) return false
         // A missing or different checkpoint is not authority to erase a
         // replacement. Our own transition must still leave STARTING.
-        if (latest != null) clearRecoveryCheckpoint("recovery_exhausted")
+        if (latest != null) {
+            recovery.claim.reportTerminalFailure(State.snapshot, recovery::ownsIntent)
+            clearRecoveryCheckpoint("recovery_exhausted")
+        }
         applySession(disconnectedSessionSnapshot("VPN process recovery failed"))
         return false
     }
@@ -976,10 +989,10 @@ class RemoteService : Service(), CoroutineScope {
             }
         }
 
-    private suspend fun cleanupRecoveryAttemptLocked(message: String): Boolean {
+    private suspend fun cleanupRecoveryAttemptLocked(recovery: RecoveryOwner, message: String): Boolean {
         pendingRecovery = null
         recoveryWaiter = null
-        return cleanupFailedRecoveryLocked(message)
+        return cleanupFailedRecoveryLocked(recovery, message)
     }
 
     private suspend fun beginRecoveryAttemptLocked(
@@ -1051,7 +1064,7 @@ class RemoteService : Service(), CoroutineScope {
             },
             retryLocked = { failures ->
                 recovery.ownsIntent() && State.snapshot === recovery.starting &&
-                    cleanupRecoveryAttemptLocked("VPN recovery attempt failed") &&
+                    cleanupRecoveryAttemptLocked(recovery, "VPN recovery attempt failed") &&
                     persistRecoveryFailureLocked(recovery, failures)
             },
             refresh = { first ->
@@ -1123,9 +1136,10 @@ class RemoteService : Service(), CoroutineScope {
         resumeCleanupLocked()
     }
 
-    private suspend fun cleanupFailedRecoveryLocked(message: String): Boolean {
+    private suspend fun cleanupFailedRecoveryLocked(recovery: RecoveryOwner, message: String): Boolean {
         val result = stopPhysicalLocked(3_000L)
         if (!result.success) {
+            recovery.claim.reportTerminalFailure(State.snapshot, recovery::ownsIntent)
             clearRecoveryCheckpoint("recovery_cleanup_failed")
             retainCleanupLocked(
                 result, CleanupReceipt(SessionSnapshot.stopped(ServiceErrorCode.SERVICE_DISCONNECTED, message)),
@@ -1191,6 +1205,14 @@ class RemoteService : Service(), CoroutineScope {
             .onFailure { GlobalState.log("Operation result callback failed: ${it.message}") }
     }
 
+    // Called under lifecycle only after accepting an explicit stop. A request
+    // to cancel live work does not imply that VPN service ever restarted.
+    private fun cancelRecoveryForStop() {
+        val active = recoveryJob?.isActive == true
+        cancelRecoveryJobs()
+        if (active) runCatching { Phase4Mark.emit("vpn_recovery_cancelled_by_stop") }
+    }
+
     private fun handleStopService(result: IOperationResultInterface, expected: Long? = null) {
         if (expected == 0L) {
             dispatchDormantStop(
@@ -1198,7 +1220,7 @@ class RemoteService : Service(), CoroutineScope {
                 ownsService = { State.settingsInstance == settingsInstance },
                 snapshot = { State.snapshot },
                 publish = { State.snapshot = it },
-                cancelRecovery = ::cancelRecoveryJobs,
+                cancelRecovery = ::cancelRecoveryForStop,
                 begin = { owner ->
                     VpnRecoveryWatchdog.cancel(this@RemoteService)
                     recoveryStore.beginRevocation("explicit_stop", 0L, owner)
@@ -1215,7 +1237,7 @@ class RemoteService : Service(), CoroutineScope {
             )
             // Fence in-memory cancellation with ownership. No alarm IPC or
             // retry monitor while holding the lifecycle monitor.
-            cancelRecoveryJobs()
+            cancelRecoveryForStop()
             stop
         }
         if (request == null) {

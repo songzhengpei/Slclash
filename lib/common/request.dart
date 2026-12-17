@@ -8,6 +8,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/redirect_adapter.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -107,51 +108,100 @@ class Request {
     'https://ipinfo.io/json': IpInfo.fromIpInfoIoJson,
   };
 
+  // Each source can fail independently. Settle the round before cancelling
+  // the remaining requests so their replies cannot change its outcome.
   Future<Result<IpInfo?>> checkIp({CancelToken? cancelToken}) async {
-    var failureCount = 0;
+    final operation = BetaDiagnostics.begin(DiagnosticOperation.ip);
     final token = cancelToken ?? CancelToken();
-    final futures = _ipInfoSources.entries.map((source) async {
-      final Completer<Result<IpInfo?>> completer = Completer();
-      void handleFailRes() {
-        if (!completer.isCompleted && failureCount == _ipInfoSources.length) {
-          completer.complete(Result.success(null));
+    final watch = Stopwatch()..start();
+    final round = Completer<Result<IpInfo?>>();
+    var failures = 0;
+    var timeouts = 0;
+
+    void finish(DiagnosticEvent event, Result<IpInfo?> result) {
+      if (round.isCompleted) return;
+      round.complete(result);
+      operation.finish(event, durationMs: watch.elapsedMilliseconds);
+    }
+
+    void cancel() =>
+        finish(DiagnosticEvent.ipCancelled, Result.error('cancelled'));
+
+    Future<void> query(
+      int index,
+      MapEntry<String, IpInfo Function(Map<String, dynamic>)> source,
+    ) async {
+      try {
+        final res = await dio
+            .get<Map<String, dynamic>>(
+              source.key,
+              cancelToken: token,
+              options: Options(responseType: ResponseType.json),
+            )
+            .timeout(const Duration(seconds: 10));
+        if (round.isCompleted) return;
+        if (token.isCancelled) return cancel();
+        if (res.statusCode != HttpStatus.ok || res.data == null) {
+          throw const FormatException('Invalid lookup response');
+        }
+        final value = source.value(res.data!);
+        finish(
+          failures == 0 ? DiagnosticEvent.ipSuccess : DiagnosticEvent.ipPartial,
+          Result.success(value),
+        );
+      } catch (error) {
+        if (round.isCompleted) return;
+        if (token.isCancelled ||
+            (error is DioException && error.type == DioExceptionType.cancel)) {
+          return cancel();
+        }
+        final reason = _sourceFailure(error);
+        if (reason == DiagnosticEvent.ipSourceTimeout) timeouts++;
+        failures++;
+        operation.recordSource(index);
+        operation.record(reason);
+        if (failures == _ipInfoSources.length) {
+          finish(
+            timeouts == failures
+                ? DiagnosticEvent.ipTimeout
+                : DiagnosticEvent.ipFailed,
+            Result.success(null),
+          );
         }
       }
+    }
 
-      final future = dio
-          .get<Map<String, dynamic>>(
-            source.key,
-            cancelToken: token,
-            options: Options(responseType: ResponseType.json),
-          )
-          .timeout(const Duration(seconds: 10));
-      future
-          .then((res) {
-            if (res.statusCode == HttpStatus.ok && res.data != null) {
-              completer.complete(Result.success(source.value(res.data!)));
-              return;
-            }
-            commonPrint.log('checkIp data empty', logLevel: LogLevel.info);
-            failureCount++;
-            handleFailRes();
-          })
-          .catchError((e) {
-            failureCount++;
-            if (e is DioException && e.type == DioExceptionType.cancel) {
-              completer.complete(Result.error('cancelled'));
-              return;
-            }
-            commonPrint.log(
-              'checkIp error ${_failureSummary(e)}',
-              logLevel: LogLevel.warning,
-            );
-            handleFailRes();
-          });
-      return completer.future;
-    });
-    final res = await Future.any(futures);
+    if (token.isCancelled) {
+      cancel();
+    } else {
+      unawaited(token.whenCancel.then((_) => cancel()));
+      for (final (index, source) in _ipInfoSources.entries.indexed) {
+        unawaited(query(index, source));
+      }
+    }
+    final result = await round.future;
     token.cancel();
-    return res;
+    return result;
+  }
+
+  DiagnosticEvent _sourceFailure(Object error) {
+    final type = error is DioException ? error.type : null;
+    final cause = error is DioException ? error.error : error;
+    if (cause is TimeoutException ||
+        type == DioExceptionType.connectionTimeout ||
+        type == DioExceptionType.receiveTimeout ||
+        type == DioExceptionType.sendTimeout) {
+      return DiagnosticEvent.ipSourceTimeout;
+    }
+    if (cause is FormatException || type == DioExceptionType.badResponse) {
+      return DiagnosticEvent.ipSourceInvalid;
+    }
+    if (cause is IOException ||
+        type == DioExceptionType.badCertificate ||
+        type == DioExceptionType.connectionError) {
+      return DiagnosticEvent.ipSourceNetwork;
+    }
+    return DiagnosticEvent.ipSourceUnknown;
   }
 
   Future<bool> pingHelper() async {

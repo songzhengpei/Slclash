@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/resources/resource_update_plan.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 
 const _mode = 'resource_auto_update_mode';
@@ -51,9 +53,101 @@ class _Fixture {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _Fixture f;
   setUp(() {
     f = _Fixture();
+  });
+
+  List<String> captureDiagnostics() {
+    const channel = MethodChannel('slclash/beta_diagnostics');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final methods = <String>[];
+    BetaDiagnostics.overrideAvailableForTesting = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      if (call.method != 'clear') return true;
+      return {
+        'version': '1.0.0',
+        'build': 1,
+        'enabled': true,
+        'sinceMs': 1000,
+        'nowMs': 1000,
+        'lost': 0,
+        'rows': [],
+      };
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      BetaDiagnostics.overrideAvailableForTesting = null;
+    });
+    return methods;
+  }
+
+  test('off and not-due resources never appear as pending', () async {
+    final methods = captureDiagnostics();
+    await f.plan.setMode('off');
+    await f.run();
+    expect(methods, isEmpty);
+    await f.plan.setMode('daily');
+    await f.run();
+    expect(methods, [
+      for (final _ in _all) ...['begin', 'record', 'end'],
+    ]);
+    methods.clear();
+    await f.run();
+    expect(methods, isEmpty);
+  });
+
+  test(
+    'clearing during one update suppresses the rest of that batch',
+    () async {
+      final methods = captureDiagnostics();
+      final entered = Completer<void>();
+      final reply = Completer<String>();
+      f.update = (key) async {
+        if (key != _all.first) return '';
+        entered.complete();
+        return reply.future;
+      };
+      final batch = f.run();
+      await entered.future;
+      expect(methods, ['begin']);
+      await BetaDiagnostics.clear();
+      reply.complete('');
+      await batch;
+      expect(f.calls, _all);
+      expect(methods, ['begin', 'clear']);
+    },
+  );
+
+  test('only dispatched resources contribute outcomes', () async {
+    final methods = captureDiagnostics();
+    final events = <DiagnosticEvent>[];
+    BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+    addTearDown(() => BetaDiagnostics.observerForTesting = null);
+    await f.plan.run(
+      keys: _all,
+      automatic: true,
+      active: () => true,
+      update: (key, _) async => switch (key) {
+        'geoip' => '',
+        'geosite' => CoreCommandOutcome.unconfirmed,
+        'mmdb' => throw TimeoutException('temporary'),
+        _ => null,
+      },
+    );
+    expect(events, [
+      DiagnosticEvent.resourceSuccess,
+      DiagnosticEvent.resourceFailed,
+      DiagnosticEvent.resourceFailed,
+    ]);
+    expect(methods, [
+      for (var i = 0; i < 3; i++) ...['begin', 'record', 'end'],
+      'begin',
+      'end',
+    ]);
   });
 
   for (final failed in [_all.first, _all.last]) {

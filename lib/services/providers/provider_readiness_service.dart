@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 
 enum ProviderReadinessStatus {
@@ -45,7 +46,8 @@ class ProviderReadinessCoreUnavailable implements Exception {
 typedef ProviderReadinessLog =
     void Function(
       String stage,
-      ProviderReadinessResult result,
+      // No terminal result yet on start, sync or activation progress.
+      ProviderReadinessResult? result,
       Duration elapsed,
     );
 
@@ -59,6 +61,7 @@ class ProviderReadinessService<P, G> {
   final Map<(int, bool), Future<ProviderReadinessResult>> _runningTasks = {};
 
   Future<ProviderReadinessResult> ensureCurrentProfileReady({
+    DiagnosticTicket? diagnostic,
     required int? targetProfileId,
     required int? Function() currentProfileId,
     required Future<({bool external, bool proxy})> Function()
@@ -75,6 +78,7 @@ class ProviderReadinessService<P, G> {
     Duration timeout = const Duration(seconds: 10),
   }) {
     if (targetProfileId == null) {
+      diagnostic?.cancel();
       return Future.value(
         const ProviderReadinessResult(
           status: ProviderReadinessStatus.noProviders,
@@ -84,8 +88,13 @@ class ProviderReadinessService<P, G> {
     }
     final taskKey = (targetProfileId, forceApply);
     final running = _runningTasks[taskKey];
-    if (running != null) return running;
+    if (running != null) {
+      diagnostic?.cancel();
+      return running;
+    }
     final future = _run(
+      operation:
+          diagnostic ?? BetaDiagnostics.begin(DiagnosticOperation.provider),
       targetProfileId: targetProfileId,
       currentProfileId: currentProfileId,
       readProviderDefinitions: readProviderDefinitions,
@@ -109,6 +118,7 @@ class ProviderReadinessService<P, G> {
   }
 
   Future<ProviderReadinessResult> _run({
+    required DiagnosticTicket operation,
     required int targetProfileId,
     required int? Function() currentProfileId,
     required Future<({bool external, bool proxy})> Function()
@@ -129,14 +139,31 @@ class ProviderReadinessService<P, G> {
     var providerCount = 0;
     var groupCount = 0;
 
-    ProviderReadinessResult result(ProviderReadinessStatus status) =>
-        ProviderReadinessResult(
-          status: status,
-          profileId: targetProfileId,
-          providerCount: providerCount,
-          groupCount: groupCount,
-          error: lastError,
-        );
+    ProviderReadinessResult result(ProviderReadinessStatus status) {
+      final event = switch (status) {
+        ProviderReadinessStatus.ready => DiagnosticEvent.providerReady,
+        ProviderReadinessStatus.failed => DiagnosticEvent.providerFailed,
+        ProviderReadinessStatus.timeout => DiagnosticEvent.providerTimeout,
+        ProviderReadinessStatus.coreUnavailable =>
+          DiagnosticEvent.providerUnavailable,
+        ProviderReadinessStatus.profileChanged =>
+          DiagnosticEvent.providerCancelled,
+        ProviderReadinessStatus.noProviders => null,
+      };
+      if (event != null) {
+        operation.finish(event, durationMs: watch.elapsedMilliseconds);
+      } else {
+        operation.cancel();
+      }
+      return ProviderReadinessResult(
+        status: status,
+        profileId: targetProfileId,
+        providerCount: providerCount,
+        groupCount: groupCount,
+        error: lastError,
+      );
+    }
+
     bool changed() => currentProfileId() != targetProfileId;
     ProviderReadinessResult changedResult() {
       final value = result(ProviderReadinessStatus.profileChanged);
@@ -156,16 +183,12 @@ class ProviderReadinessService<P, G> {
         log?.call('provider-readiness:activation-failed', value, watch.elapsed);
         return value;
       }
-      log?.call(stage, result(ProviderReadinessStatus.failed), watch.elapsed);
+      log?.call(stage, null, watch.elapsed);
       return null;
     }
 
-    log?.call(
-      'provider-readiness:start',
-      result(ProviderReadinessStatus.failed),
-      watch.elapsed,
-    );
     try {
+      log?.call('provider-readiness:start', null, watch.elapsed);
       var coreReady = false;
       if (forceApply) {
         if (changed()) return changedResult();
@@ -201,11 +224,7 @@ class ProviderReadinessService<P, G> {
         return value;
       }
       if (changed()) return changedResult();
-      log?.call(
-        'provider-readiness:core-ready',
-        result(ProviderReadinessStatus.failed),
-        watch.elapsed,
-      );
+      log?.call('provider-readiness:core-ready', null, watch.elapsed);
 
       var appliedForMissingProviders = forceApply;
       var appliedAfterEmptyGroups = forceApply;
@@ -218,11 +237,7 @@ class ProviderReadinessService<P, G> {
           providerCount = providers.length;
           if (changed()) return changedResult();
           final proxyProviders = providers.where(isProxyProvider).length;
-          log?.call(
-            'provider-readiness:providers-synced',
-            result(ProviderReadinessStatus.failed),
-            watch.elapsed,
-          );
+          log?.call('provider-readiness:providers-synced', null, watch.elapsed);
           if (definitions.proxy &&
               proxyProviders == 0 &&
               !appliedForMissingProviders) {

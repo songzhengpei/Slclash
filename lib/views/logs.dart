@@ -3,8 +3,10 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/activity.dart';
+import 'package:fl_clash/views/beta_diagnostics.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +28,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
   late ScrollController _scrollController;
 
   List<Log> _logs = [];
+  LogLevel? _level;
 
   @override
   void initState() {
@@ -53,6 +56,11 @@ class _LogsViewState extends ConsumerState<LogsView> {
         tooltip: context.appLocalizations.more,
         popup: CommonPopupMenu(
           items: [
+            if (BetaDiagnostics.available)
+              ...betaLogActions(
+                context,
+                (level) => setState(() => _level = level),
+              ),
             PopupMenuItemData(
               icon: SurgeIcons.save,
               label: context.appLocalizations.exportLogs,
@@ -122,7 +130,9 @@ class _LogsViewState extends ConsumerState<LogsView> {
       appBarActions: _buildActions(),
       onKeywordsUpdate: _onKeywordsUpdate,
       searchState: AppBarSearchState(onSearch: _onSearch),
-      title: appLocalizations.logs,
+      title: _level == null
+          ? appLocalizations.logs
+          : '${appLocalizations.logs} · ${_level!.name}',
       floatingActionButton: ValueListenableBuilder(
         valueListenable: _logsStateNotifier,
         builder: (_, state, _) {
@@ -153,7 +163,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
       body: ValueListenableBuilder<LogsState>(
         valueListenable: _logsStateNotifier,
         builder: (context, state, _) {
-          final logs = state.list;
+          final logs = filterLogsByLevel(state, _level);
           if (logs.isEmpty) {
             if (useR45) {
               return ActivityEmpty(
@@ -199,6 +209,14 @@ class _LogsViewState extends ConsumerState<LogsView> {
                         log: log,
                         showDivider: index != logs.length - 1,
                         onClick: (value) {
+                          if (BetaDiagnostics.available) {
+                            setState(
+                              () => _level = _level == log.logLevel
+                                  ? null
+                                  : log.logLevel,
+                            );
+                            return;
+                          }
                           context.commonScaffoldState?.addKeyword(value);
                         },
                       );
@@ -213,6 +231,11 @@ class _LogsViewState extends ConsumerState<LogsView> {
       ),
     );
   }
+}
+
+List<Log> filterLogsByLevel(LogsState state, LogLevel? level) {
+  if (level == null) return state.list;
+  return state.list.where((log) => log.logLevel == level).toList();
 }
 
 class LogItem extends StatelessWidget {

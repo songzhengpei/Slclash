@@ -609,7 +609,16 @@ class NetworkDetection extends _$NetworkDetection
     _startLoadingWatchdog(version, cancelToken);
     try {
       final res = await request.checkIp(cancelToken: cancelToken);
-      commonPrint.log('checkIp res: $res');
+      commonPrint.log(
+        res.isError
+            ? 'checkIp cancelled'
+            : res.data == null
+            ? 'checkIp failed'
+            : 'checkIp succeeded',
+        logLevel: !res.isError && res.data == null
+            ? LogLevel.warning
+            : LogLevel.info,
+      );
 
       if (!ref.mounted ||
           version != _checkVersion ||

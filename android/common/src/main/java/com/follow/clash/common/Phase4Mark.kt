@@ -15,6 +15,8 @@ object Phase4Mark {
     }
 
     fun emit(name: String, extras: Map<String, Any?> = emptyMap()) {
+        // The independent Beta counter accepts only explicitly mapped categories.
+        runCatching { BetaDiagnostics.mark(name, extras) }
         if (!enabled()) return
         val suffix = buildString {
             append(" pid=")

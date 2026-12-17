@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -32,8 +33,18 @@ val isolatedProfile = providers.gradleProperty("slclashIsolatedProfile")
     .getOrElse(false)
 
 
+// Use the same explicit channel as Flutter. Fail closed on malformed or
+// conflicting input; package names and version labels alone are ambiguous.
+val betaDefines = providers.gradleProperty("dart-defines").map { raw ->
+    runCatching {
+        raw.split(',').map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+            .filter { it.startsWith("APP_ENV=") } == listOf("APP_ENV=beta")
+    }.getOrDefault(false)
+}.getOrElse(false)
+
 android {
     namespace = "com.slclash.app"
+    buildFeatures { buildConfig = true }
     compileSdk = libs.versions.compileSdk.get().toInt()
     ndkVersion = libs.versions.ndkVersion.get()
 
@@ -46,6 +57,7 @@ android {
 
     defaultConfig {
         applicationId = "com.slclash.app"
+        buildConfigField("boolean", "BETA_DIAGNOSTICS", "false")
         minSdk = flutter.minSdkVersion
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = flutter.versionCode
@@ -101,6 +113,7 @@ android {
         }
 
         release {
+            buildConfigField("boolean", "BETA_DIAGNOSTICS", (isRelease && betaDefines).toString())
             isMinifyEnabled = true
             isShrinkResources = true
             if (isRelease) {

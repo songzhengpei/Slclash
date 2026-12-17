@@ -8,6 +8,7 @@ import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/providers/manual_media_target.dart';
 import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -305,6 +306,20 @@ void main() {
       await batch.close();
     },
   );
+
+  test('count one outcome per dispatched probe batch, not one per node', () async {
+    final events = <DiagnosticEvent>[];
+    BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+    addTearDown(() => BetaDiagnostics.observerForTesting = null);
+    await run(check: (_) async => '', verify: () async => true);
+    await run(check: (name) async => _health(name), verify: () async => false);
+    await run(check: (name) async => _health(name), verify: () async => true);
+    expect(events, [
+      DiagnosticEvent.probeFailed,
+      DiagnosticEvent.probeCancelled,
+      DiagnosticEvent.probeFinished,
+    ]);
+  });
 
   test('provider refresh during commit invalidates accepted samples', () async {
     wire.completer.complete(true);

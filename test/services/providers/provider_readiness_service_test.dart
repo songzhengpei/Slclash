@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -283,6 +284,33 @@ void main() {
     releaseApply.complete();
     expect((await forced).status, ProviderReadinessStatus.noProviders);
     expect(applyCalls, 1);
+  });
+
+  test('progress is not failure, coalesced requests count one outcome', () async {
+    final events = <DiagnosticEvent>[];
+    BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
+    addTearDown(() => BetaDiagnostics.observerForTesting = null);
+    final steps = <ProviderReadinessStatus?>[];
+    final instance = ProviderReadinessService<_Provider, int>(
+      log: (_, result, _) => steps.add(result?.status),
+    );
+    await Future.wait([run(instance: instance), run(instance: instance)]);
+    expect(steps.first, isNull);
+    expect(steps.whereType<ProviderReadinessStatus>(), [
+      ProviderReadinessStatus.ready,
+    ]);
+    expect(events, [DiagnosticEvent.providerReady]);
+
+    await run(instance: instance, core: () async => false);
+    await run(instance: instance, timeout: Duration.zero);
+    await run(instance: instance, current: () => 2);
+    await run(instance: instance, apply: () async => SetupConfigOutcome.failed);
+    expect(events.skip(1), [
+      DiagnosticEvent.providerUnavailable,
+      DiagnosticEvent.providerTimeout,
+      DiagnosticEvent.providerCancelled,
+      DiagnosticEvent.providerFailed,
+    ]);
   });
 
   test('different profiles do not share tasks', () async {

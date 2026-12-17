@@ -23,6 +23,8 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.slclash.app.R
+import com.slclash.app.BuildConfig
+import com.follow.clash.common.BetaDiagnostics
 import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.QuickAction
@@ -59,6 +61,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private var activityRef: WeakReference<Activity>? = null
 
     private lateinit var channel: MethodChannel
+    private var diagnostics: MethodChannel? = null
 
     private lateinit var scope: CoroutineScope
     private val pendingInstall = PendingInstall()
@@ -544,10 +547,47 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         scope = CoroutineScope(Dispatchers.Default)
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, Components.APP_CHANNEL)
         channel.setMethodCallHandler(this)
+        if (BuildConfig.BETA_DIAGNOSTICS) {
+            diagnostics = MethodChannel(flutterPluginBinding.binaryMessenger, "slclash/beta_diagnostics")
+                .apply { setMethodCallHandler(::onDiagnosticCall) }
+        }
+    }
+
+    private fun onDiagnosticCall(call: MethodCall, result: Result) {
+        when (call.method) {
+            "record" -> {
+                val args = call.arguments as? Map<*, *>
+                val event = args?.get("event") as? String
+                if (event != null) runCatching {
+                    BetaDiagnostics.record(event, (args["durationMs"] as? Number)?.toLong())
+                }
+                result.success(BetaDiagnostics.collectionEnabled())
+            }
+            "begin", "end" -> {
+                val args = call.arguments as? Map<*, *>
+                val operation = args?.get("operation") as? String
+                val ticket = args?.get("ticket")
+                if (operation != null && (ticket is Long || ticket is Int)) runCatching {
+                    BetaDiagnostics.boundary(operation, (ticket as Number).toLong(), call.method == "begin")
+                }
+                result.success(BetaDiagnostics.collectionEnabled())
+            }
+            "read", "clear", "setEnabled" -> {
+                val enable = if (call.method == "setEnabled") {
+                    call.arguments as? Boolean ?: return result.error("invalid", null, null)
+                } else null
+                BetaDiagnostics.query(GlobalState.application, enable, call.method == "clear") {
+                    if (it == null) result.error("unavailable", null, null) else result.success(it)
+                }
+            }
+            else -> result.notImplemented()
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         pendingInstall.cancel()
+        diagnostics?.setMethodCallHandler(null)
+        diagnostics = null
         channel.setMethodCallHandler(null)
         scope.cancel()
     }

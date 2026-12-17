@@ -23,7 +23,8 @@ class PhysicalCleanupTest {
         val lock = Mutex()
         private val clock = Channel<Unit>(Channel.UNLIMITED)
         val delays = mutableListOf<Long>()
-        val cleanup = PhysicalCleanup(lock) { delays += it; clock.receive() }
+        var exhausted = 0
+        val cleanup = PhysicalCleanup(lock, onExhausted = { exhausted++ }) { delays += it; clock.receive() }
         var snapshot = SessionSnapshot(7, SessionState.STOPPING, lastErrorCode = "initial")
         var generation = 12L
         var physical = Any()
@@ -80,6 +81,7 @@ class PhysicalCleanupTest {
         assertEquals(1, f.finished)
         assertEquals(SessionState.STOPPED, f.snapshot.state)
         assertEquals(listOf(500L), f.delays)
+        assertEquals(0, f.exhausted)
     }
 
     @Test
@@ -101,7 +103,9 @@ class PhysicalCleanupTest {
         assertEquals("initial", f.snapshot.lastErrorMessage)
         assertEquals(SessionState.STOPPING, f.snapshot.state)
         assertEquals(listOf(500L, 1500L, 1500L, 3000L), f.delays)
+        assertEquals(1, f.exhausted)
         f.start(this, fresh = false)
+        assertEquals(1, f.exhausted)
         assertEquals(4, f.calls)
         f.fake = { ServiceOperationResult.success() }
         f.start(this)
