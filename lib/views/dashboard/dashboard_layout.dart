@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'hero_identity.dart';
+
 /// The three density modes used by every dashboard surface.
 enum DashboardDensity { compact, regular, wide }
 
@@ -25,14 +27,14 @@ class DashboardHeroContentLayout {
   const DashboardHeroContentLayout({
     required this.topRowToModeGap,
     required this.modeCardHeight,
-    required this.modeToSwitchGap,
-    required this.switchToSelectorGap,
+    required this.controlsTopGap,
+    required this.controlsGap,
   });
 
   final double topRowToModeGap;
   final double modeCardHeight;
-  final double modeToSwitchGap;
-  final double switchToSelectorGap;
+  final double controlsTopGap;
+  final double controlsGap;
 }
 
 class DashboardHeroLayoutCalculator {
@@ -41,15 +43,20 @@ class DashboardHeroLayoutCalculator {
   static DashboardHeroContentLayout layoutFor({
     required DashboardResponsiveLayout responsiveLayout,
     required double availableOuterHeight,
+    bool sessionRow = heroIdentityEnabled,
   }) {
     final naturalOuterHeight = responsiveLayout.heroNaturalHeight;
     final extraHeight = math.max(0, availableOuterHeight - naturalOuterHeight);
 
     return DashboardHeroContentLayout(
-      topRowToModeGap: responsiveLayout.legacy(16) + extraHeight * 0.32,
-      modeCardHeight: responsiveLayout.legacy(80) + extraHeight * 0.38,
-      modeToSwitchGap: responsiveLayout.legacy(12) + extraHeight * 0.16,
-      switchToSelectorGap: responsiveLayout.legacy(12) + extraHeight * 0.14,
+      topRowToModeGap:
+          responsiveLayout.legacy(sessionRow ? 4 : 16) + extraHeight * 0.32,
+      modeCardHeight:
+          responsiveLayout.statusHeight(sessionRow) + extraHeight * 0.38,
+      controlsTopGap:
+          responsiveLayout.legacy(sessionRow ? 0 : 12) + extraHeight * 0.16,
+      controlsGap:
+          responsiveLayout.legacy(sessionRow ? 4 : 12) + extraHeight * 0.14,
     );
   }
 }
@@ -100,7 +107,7 @@ class DashboardResponsiveLayout {
 
   bool get isCompact => density == DashboardDensity.compact;
   bool get isWide => density == DashboardDensity.wide;
-  // At 384 dp the paused pill and three station readings still fit at 1.2×.
+  // At 384 dp the three station readings still fit at 1.2×.
   bool get separateReadings =>
       requiresReflow ||
       textScale > 1.2 ||
@@ -108,6 +115,11 @@ class DashboardResponsiveLayout {
 
   double get controlHeight =>
       math.max(legacy(34), 20 * textScale + geometry(8));
+
+  // Keep the glass strip slim without shrinking the three tap targets.
+  double get modeTrackHeight => math.max(34, controlHeight);
+  double get modeHitHeight => math.max(44, modeTrackHeight);
+  double get proxyFieldsHeight => math.max(44, 22 * textScale + 8);
 
   double get maxDashboardExpansion =>
       geometry(maxHeroExpansion + maxNetworkExpansion);
@@ -179,23 +191,25 @@ class DashboardResponsiveLayout {
   double get cardRadius => geometry(26);
   double get cardHorizontalPadding => geometry(18);
 
+  // Reserve room for both network and session time even when disconnected.
+  double statusHeight(bool sessionRow) =>
+      sessionRow ? math.max(geometry(90), 46 * textScale) : legacy(80);
+
   double get heroNaturalHeight {
-    final topRow = legacy(28);
+    final topRow = legacy(heroIdentityEnabled ? 44 : 28);
     final reflowExtra = requiresReflow ? legacy(36) : 0.0;
     final textExtra = requiresReflow
         ? legacy(48) * math.max(0, textScale - 1)
         : 0.0;
-    return legacy(18) +
+    return legacy(heroIdentityEnabled ? 10 : 18) +
         topRow +
         reflowExtra +
         textExtra +
-        legacy(16) +
-        legacy(80) +
-        legacy(12) +
-        legacy(34) +
-        legacy(10) +
-        legacy(34) +
-        legacy(16);
+        legacy(heroIdentityEnabled ? 4 : 16) +
+        statusHeight(heroIdentityEnabled) +
+        (heroIdentityEnabled
+            ? legacy(4 + 12) + modeHitHeight + proxyFieldsHeight
+            : legacy(12 + 34 + 10 + 34 + 16));
   }
 
   factory DashboardResponsiveLayout.fromViewport({

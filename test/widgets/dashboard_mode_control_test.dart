@@ -24,6 +24,8 @@ Future<void> _pumpControl(
   bool glass04 = false,
   bool lightModeThumb = false,
   double width = 306,
+  double height = 34,
+  double? trackHeight,
   List<String> labels = _labels,
   ValueChanged<int>? onChanged,
 }) async {
@@ -58,7 +60,8 @@ Future<void> _pumpControl(
                         setState(() => selected = index);
                         onChanged?.call(index);
                       },
-                      height: 34,
+                      height: height,
+                      trackHeight: trackHeight,
                       padding: const EdgeInsets.all(3),
                       backgroundColor: colors.fill,
                       selectedSurfaceColor: colors.elevatedCard,
@@ -87,6 +90,45 @@ final _thumb = find
     .last;
 
 void main() {
+  testWidgets(
+    'slim dashboard track retains full edge hits and one moving lens',
+    (tester) async {
+      final calls = <int>[];
+      await _pumpControl(
+        tester,
+        finish: DashboardControlFinish.glass,
+        glass04: true,
+        lightModeThumb: true,
+        height: 44,
+        trackHeight: 34,
+        onChanged: calls.add,
+      );
+      final bounds = tester.getRect(_control);
+      final track = tester.getRect(find.byType(DashboardFrostedSurface));
+      expect(bounds.height, 44);
+      expect(track.height, 34);
+      expect(track.center, bounds.center);
+      for (final (i, point) in [
+        (2, bounds.bottomRight - const Offset(1, 1)),
+        (0, bounds.topLeft + const Offset(1, 1)),
+        (1, bounds.topCenter + const Offset(0, 1)),
+      ]) {
+        await tester.tapAt(point);
+        await tester.pumpAndSettle();
+        expect(find.byType(SurgeSelectionLens), findsOneWidget);
+        expect(tester.getSize(_thumb), const Size(100, 28));
+        expect(
+          tester.getCenter(_thumb),
+          tester.getCenter(find.text(_labels[i])),
+        );
+      }
+      await tester.tapAt(bounds.bottomCenter + const Offset(0, 2));
+      await tester.dragFrom(bounds.center, const Offset(120, 0));
+      await tester.pumpAndSettle();
+      expect(calls, [2, 0, 1]);
+    },
+  );
+
   testWidgets(
     'mode thumb halves contact shadow at every stop without changing film or geometry',
     (tester) async {

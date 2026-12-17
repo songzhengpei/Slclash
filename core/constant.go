@@ -103,6 +103,7 @@ const (
 	getTrafficMethod                 Method = "getTraffic"
 	getTotalTrafficMethod            Method = "getTotalTraffic"
 	getTrafficSnapshotMethod         Method = "getTrafficSnapshot"
+	getDashboardRuntimeMethod        Method = "getDashboardRuntime"
 	resetTrafficMethod               Method = "resetTraffic"
 	asyncTestDelayMethod             Method = "asyncTestDelay"
 	mediaCheckMethod                 Method = "mediaCheck"

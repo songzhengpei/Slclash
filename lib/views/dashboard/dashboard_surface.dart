@@ -3,7 +3,7 @@ import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-enum DashboardSurfaceVariant { control, matte, ambient }
+enum DashboardSurfaceVariant { control, matte }
 
 const String _rawDashboardSurface = String.fromEnvironment(
   'SL_DASHBOARD_SURFACE',
@@ -15,7 +15,7 @@ const String _rawDashboardSurface = String.fromEnvironment(
 DashboardSurfaceVariant? debugDashboardSurfaceVariantOverride;
 
 /// Resolves the active dashboard surface variant from dart-define and build
-/// mode. Only `matte` and `ambient` take effect, in Profile or beta release builds.
+/// mode. Only the approved matte finish is enabled by the build parameter.
 DashboardSurfaceVariant resolveDashboardSurfaceVariant({
   String rawValue = _rawDashboardSurface,
   bool isProfileMode = uiRenewalEnabled,
@@ -25,7 +25,6 @@ DashboardSurfaceVariant resolveDashboardSurfaceVariant({
   }
   return switch (rawValue.trim()) {
     'matte' => DashboardSurfaceVariant.matte,
-    'ambient' => DashboardSurfaceVariant.ambient,
     _ => DashboardSurfaceVariant.control,
   };
 }
@@ -59,15 +58,6 @@ class DashboardSurface {
 
   static const double _contactShadowSpread = -1.0;
   static const Offset _contactShadowOffset = Offset(0, 1.5);
-
-  static const double _warmHueMin = 20.0;
-  static const double _warmHueMax = 75.0;
-  static const double _warmMaxSaturation = 0.10;
-  static const double _defaultMaxSaturation = 0.24;
-  static const double _lightAmbientLightness = 0.62;
-  static const double _darkAmbientLightness = 0.42;
-  static const double _lightAmbientBlend = 0.045;
-  static const double _darkAmbientBlend = 0.065;
 
   static BoxDecoration cardDecoration({
     required SurgeTheme surge,
@@ -108,10 +98,7 @@ class DashboardSurface {
       return BoxDecoration(
         color: surge.card,
         borderRadius: borderRadius,
-        border: Border.all(
-          color: borderColor,
-          width: surge.spacing.hairline,
-        ),
+        border: Border.all(color: borderColor, width: surge.spacing.hairline),
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -165,52 +152,6 @@ class DashboardSurface {
       ],
     );
   }
-
-  /// Returns an ambient body background decoration only for
-  /// [DashboardSurfaceVariant.ambient]. Returns null for `control` and `matte`
-  /// so the body remains an untouched flat `pageBackground`.
-  static BoxDecoration? bodyDecoration({
-    required SurgeTheme surge,
-    required Brightness brightness,
-    DashboardSurfaceVariant? variant,
-  }) {
-    final resolved = variant ?? currentDashboardSurfaceVariant();
-    if (resolved != DashboardSurfaceVariant.ambient) {
-      return null;
-    }
-
-    final isDark = brightness == Brightness.dark;
-    final hsl = HSLColor.fromColor(surge.primary);
-    final isWarmBand = hsl.hue >= _warmHueMin && hsl.hue <= _warmHueMax;
-    final maxSaturation = isWarmBand
-        ? _warmMaxSaturation
-        : _defaultMaxSaturation;
-    final ambientTone = hsl
-        .withSaturation(hsl.saturation.clamp(0.0, maxSaturation))
-        .withLightness(isDark ? _darkAmbientLightness : _lightAmbientLightness)
-        .toColor();
-    final ambientPeak = Color.lerp(
-      surge.background,
-      ambientTone,
-      isDark ? _darkAmbientBlend : _lightAmbientBlend,
-    )!;
-
-    return BoxDecoration(
-      color: surge.background,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        stops: const [0.0, 0.18, 0.46, 0.78, 1.0],
-        colors: [
-          surge.background,
-          Color.lerp(surge.background, ambientPeak, 0.45)!,
-          ambientPeak,
-          Color.lerp(surge.background, ambientPeak, 0.55)!,
-          surge.background,
-        ],
-      ),
-    );
-  }
 }
 
 /// Applies the dashboard body background while keeping `control` and `matte`
@@ -219,24 +160,13 @@ class DashboardBodySurface extends StatelessWidget {
   const DashboardBodySurface({
     super.key,
     required this.surge,
-    this.variant,
     required this.child,
   });
 
   final SurgeTheme surge;
-  final DashboardSurfaceVariant? variant;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final decoration = DashboardSurface.bodyDecoration(
-      surge: surge,
-      brightness: Theme.of(context).brightness,
-      variant: variant,
-    );
-    if (decoration == null) {
-      return ColoredBox(color: surge.background, child: child);
-    }
-    return DecoratedBox(decoration: decoration, child: child);
-  }
+  Widget build(BuildContext context) =>
+      ColoredBox(color: surge.background, child: child);
 }

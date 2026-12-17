@@ -18,6 +18,7 @@ import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
+import 'package:fl_clash/services/dashboard_archive.dart';
 import 'package:fl_clash/services/selection_commit.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/services/overview_traffic_timing.dart';
@@ -51,6 +52,28 @@ part 'generated/action.g.dart';
 /// Real-time traffic speed for speed text display.
 /// Updated every 1s. Separate from [trafficsProvider] (chart data, 2-3s).
 final currentSpeedNotifier = ValueNotifier<Traffic>(const Traffic());
+
+final dashboardTrafficReaderProvider = Provider<Future<TrafficSnapshot?> Function(bool)>(
+  (_) => coreController.getDashboardTrafficSnapshot,
+);
+
+/// Totals can outlive a pause or scope change. Keep their actual counter
+/// scope until a valid replacement arrives, even when both counts match.
+final overviewTotalScopeProvider = NotifierProvider<OverviewTotalScope, bool?>(
+  OverviewTotalScope.new,
+);
+
+class OverviewTotalScope extends Notifier<bool?> {
+  @override
+  bool? build() => null;
+
+  void publish(Traffic total, {required bool? onlyProxy}) {
+    if (ref.read(totalTrafficProvider) != total) {
+      ref.read(totalTrafficProvider.notifier).value = total;
+    }
+    state = onlyProxy;
+  }
+}
 
 // Weak, identity-based tokens. Replacing an object breaks the diagnostic
 // sequence rather than joining different sources with matching labels.
@@ -509,19 +532,24 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> updateTraffic() async {
+    final generation = overviewTrafficHistory.generation;
     final onlyStatisticsProxy = ref.read(
       appSettingProvider.select((state) => state.onlyStatisticsProxy),
     );
-    final snapshot = await coreController.getTrafficSnapshot(
+    final snapshot = await ref.read(dashboardTrafficReaderProvider)(
       onlyStatisticsProxy,
     );
-    ref.read(trafficsProvider.notifier).addTraffic(snapshot.traffic);
-    // Diff check: only update totalTraffic if value actually changed
-    final currentTotal = ref.read(totalTrafficProvider);
-    if (snapshot.totalTraffic.up != currentTotal.up ||
-        snapshot.totalTraffic.down != currentTotal.down) {
-      ref.read(totalTrafficProvider.notifier).value = snapshot.totalTraffic;
+    if (snapshot == null ||
+        !ref.mounted ||
+        generation != overviewTrafficHistory.generation ||
+        ref.read(appSettingProvider).onlyStatisticsProxy != onlyStatisticsProxy) {
+      return;
     }
+    ref.read(trafficsProvider.notifier).addTraffic(snapshot.traffic);
+    ref.read(overviewTotalScopeProvider.notifier).publish(
+      snapshot.totalTraffic,
+      onlyProxy: onlyStatisticsProxy,
+    );
   }
 
   Future<void> autoCheckUpdate() async {
@@ -960,12 +988,27 @@ class SetupAction extends _$SetupAction {
 
   @override
   void build() {
+    ref.listen(
+      appSettingProvider.select((settings) => settings.onlyStatisticsProxy),
+      (previous, next) {
+        if (previous == next) return;
+        overviewTrafficHistory.resetSamples();
+        currentSpeedNotifier.value = const Traffic();
+        ref.read(trafficsProvider.notifier).clear();
+        _lastChartUpdateAt = null;
+        _resetOverviewTiming();
+      },
+    );
     ref.listen(currentPageLabelProvider, (prev, next) {
       if (prev != next) {
+        if (overviewChartEnabled && prev == PageLabel.dashboard) {
+          unawaited(dashboardRecorder.flush());
+        }
         _restartUiStatsTimerIfNeeded();
       }
     });
     ref.listen(appForegroundProvider, (prev, next) {
+      if (overviewChartEnabled && !next) unawaited(dashboardRecorder.flush());
       if (prev != next) reconcileUiStatsTimerIfNeeded();
     });
     ref.listen(isStartProvider, (prev, next) {
@@ -1056,10 +1099,11 @@ class SetupAction extends _$SetupAction {
       final onlyStatisticsProxy = ref.read(
         appSettingProvider.select((state) => state.onlyStatisticsProxy),
       );
-      final snapshot = await coreController.getTrafficSnapshot(
+      final snapshot = await ref.read(dashboardTrafficReaderProvider)(
         onlyStatisticsProxy,
       );
-      if (_uiStatsRequest != request ||
+      if (!ref.mounted ||
+          _uiStatsRequest != request ||
           !_lifecycle.isCurrent(statsIntent) ||
           startTime != statsStartTime ||
           !_shouldUiStatsTimerRun ||
@@ -1068,6 +1112,12 @@ class SetupAction extends _$SetupAction {
                   chartGeneration != overviewTrafficHistory.generation))) {
         return;
       }
+      // Runtime is independent of traffic availability.
+      if (_shouldRun(now, _lastRuntimeUpdateAt, _runtimeUpdateInterval)) {
+        ref.read(commonActionProvider.notifier).updateRunTime();
+        _lastRuntimeUpdateAt = now;
+      }
+      if (snapshot == null) return;
       StartupTrace.mark(
         'ui_stats_traffic_snapshot',
         extras: {'page': ref.read(currentPageLabelProvider).name},
@@ -1077,6 +1127,15 @@ class SetupAction extends _$SetupAction {
       currentSpeedNotifier.value = snapshot.traffic;
       if (overviewChartEnabled && _isDashboardActive) {
         overviewTrafficHistory.append(chartGeneration, snapshot.traffic);
+        if (statsStartTime != null && _sessionState == 'RUNNING') {
+          unawaited(dashboardRecorder.observe(
+            onlyProxy: onlyStatisticsProxy,
+            start: statsStartTime,
+            now: now,
+            up: snapshot.totalTraffic.up.toInt(),
+            down: snapshot.totalTraffic.down.toInt(),
+          ));
+        }
       }
 
       // 2. Chart points: throttle to 2s
@@ -1100,17 +1159,15 @@ class SetupAction extends _$SetupAction {
               current: currentTotal,
               next: snapshot.totalTraffic,
             );
-        if (publish && snapshot.totalTraffic != currentTotal) {
-          ref.read(totalTrafficProvider.notifier).value = snapshot.totalTraffic;
+        if (publish) {
+          ref.read(overviewTotalScopeProvider.notifier).publish(
+            snapshot.totalTraffic,
+            onlyProxy: onlyStatisticsProxy,
+          );
         }
         if (publish && scheduled) _lastTotalTrafficUpdateAt = now;
       }
 
-      // 4. Runtime: throttle to 5s
-      if (_shouldRun(now, _lastRuntimeUpdateAt, _runtimeUpdateInterval)) {
-        ref.read(commonActionProvider.notifier).updateRunTime();
-        _lastRuntimeUpdateAt = now;
-      }
     } catch (e) {
       commonPrint.log('update ui stats failed: $e', logLevel: LogLevel.warning);
     } finally {
@@ -1217,6 +1274,10 @@ class SetupAction extends _$SetupAction {
       final observedState = observedSession['state'];
       if (observedState is String) {
         _nativeSession = observedSession;
+        if (overviewChartEnabled &&
+            (observedState == 'STOPPED' || observedState == 'PAUSED')) {
+          unawaited(dashboardRecorder.flush(stopped: observedState == 'STOPPED'));
+        }
         if (observedState == 'RUNNING') {
           final startedAt = observedSession['startedAt'];
           startTime =
@@ -1285,7 +1346,10 @@ class SetupAction extends _$SetupAction {
               ref.read(isSmartStoppedProvider.notifier).set(false),
         );
         ref.read(trafficsProvider.notifier).clear();
-        ref.read(totalTrafficProvider.notifier).value = const Traffic();
+        ref.read(overviewTotalScopeProvider.notifier).publish(
+          const Traffic(),
+          onlyProxy: null,
+        );
         ref.read(runTimeProvider.notifier).value = null;
         ref.read(checkIpNumProvider.notifier).add();
         break;
@@ -1615,7 +1679,10 @@ class SetupAction extends _$SetupAction {
       );
       if (!system.isAndroid) coreController.resetTraffic();
       ref.read(trafficsProvider.notifier).clear();
-      ref.read(totalTrafficProvider.notifier).value = const Traffic();
+      ref.read(overviewTotalScopeProvider.notifier).publish(
+        const Traffic(),
+        onlyProxy: null,
+      );
       ref.read(runTimeProvider.notifier).value = null;
       ref.read(checkIpNumProvider.notifier).add();
     }

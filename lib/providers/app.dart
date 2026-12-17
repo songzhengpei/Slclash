@@ -586,19 +586,19 @@ class NetworkDetection extends _$NetworkDetection
     );
   }
 
-  void startCheck() {
+  void startCheck({bool force = false}) {
     debouncer.call(FunctionTag.checkIp, () {
-      _checkIp();
+      if (ref.mounted) _checkIp(force: force);
     }, duration: commonDuration);
   }
 
-  Future<void> _checkIp() async {
+  Future<void> _checkIp({required bool force}) async {
     final isInit = ref.read(initProvider);
     if (!isInit) {
       return;
     }
     final isStart = ref.read(isStartProvider);
-    if (!isStart && _preIsStart == false && state.ipInfo != null) {
+    if (!force && !isStart && _preIsStart == false && state.ipInfo != null) {
       return;
     }
     final cancelToken = CancelToken();

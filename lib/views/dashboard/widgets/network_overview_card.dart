@@ -10,6 +10,8 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
+import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
+import 'package:fl_clash/views/dashboard/dashboard_modules_rows.dart';
 import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
 import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -18,12 +20,13 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'overview_chart_lab.dart';
 import 'overview_latency_bar.dart';
 import 'overview_probe_display.dart';
 import 'overview_traffic_chart.dart';
 import 'overview_traffic_metrics.dart';
 import 'overview_traffic_ring.dart';
+
+part 'overview_blocks.dart';
 
 @visibleForTesting
 class NetworkOverviewCardLayout {
@@ -111,6 +114,14 @@ class NetworkOverviewCardLayoutCalculator {
   }
 
   static double naturalInnerHeightFor(DashboardResponsiveLayout layout) {
+    if (overviewChartEnabled) {
+      return headerHeightFor(layout) +
+          headerToChartGapFor(layout) +
+          chartHeightFor(layout) +
+          layout.geometry(68 + 70 * 2) +
+          dividerHeight * 3 +
+          detectionSectionHeightFor(layout);
+    }
     final reflowHeaderExtra = layout.requiresReflow ? layout.geometry(32) : 0.0;
     final reflowTextExtra = layout.requiresReflow
         ? layout.legacy(72) * math.max(0, layout.textScale - 1)
@@ -209,7 +220,10 @@ class SurgeNetworkOverviewCard extends StatelessWidget {
     super.key,
     required this.layout,
     this.contentExpansionFraction = 0,
+    this.onEdit,
   });
+
+  final VoidCallback? onEdit;
 
   /// Keeps latency results/timer across Row ↔ Column reflow.
   static final GlobalKey _overviewLatencyHostKey = GlobalKey(
@@ -225,12 +239,12 @@ class SurgeNetworkOverviewCard extends StatelessWidget {
       NavigationTrace.noteHotspotBuild('network_overview');
     }
     final surge = SurgeTheme.of(context);
-    final inset = OverviewTrafficSection.stationInset(layout);
+    final inset = OverviewStationRow.stationInset(layout);
     Widget aligned(Widget child) => Padding(
       padding: EdgeInsets.symmetric(horizontal: inset),
       child: child,
     );
-    return Container(
+    final card = Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(
         layout.cardHorizontalPadding - inset,
@@ -294,26 +308,23 @@ class SurgeNetworkOverviewCard extends StatelessWidget {
             children: [
               aligned(_OverviewHeader(layout: layout, cardLayout: cardLayout)),
               SizedBox(height: cardLayout.headerToChartGap),
-              aligned(_OverviewSpeedCharts(layout: layout, cardLayout: cardLayout)),
-              SizedBox(height: cardLayout.chartToDividerGap),
-              aligned(Container(height: 1, color: surge.separator)),
-              SizedBox(height: cardLayout.dividerToTrafficGap),
-              if (overviewChartEnabled)
-                _overviewVariant(
-                  original: Column(
-                    children: [
-                      aligned(trafficSection),
-                      SizedBox(height: cardLayout.afterTrafficGap),
-                    ],
-                  ),
-                  preview: (_) => _OverviewLatencyHost(
-                    key: _overviewLatencyHostKey,
+              aligned(
+                _OverviewSpeedCharts(layout: layout, cardLayout: cardLayout),
+              ),
+              if (overviewChartEnabled) ...[
+                aligned(_OverviewTotalsHost(layout: layout)),
+                Consumer(
+                  builder: (context, ref, _) => OverviewModuleSlots(
                     layout: layout,
                     cardLayout: cardLayout,
-                    fullSection: true,
+                    modules: ref.watch(dashboardModulesProvider),
+                    ready: ref.watch(dashboardModulesReadyProvider),
                   ),
-                )
-              else ...[
+                ),
+              ] else ...[
+                SizedBox(height: cardLayout.chartToDividerGap),
+                aligned(Container(height: 1, color: surge.separator)),
+                SizedBox(height: cardLayout.dividerToTrafficGap),
                 aligned(trafficSection),
                 SizedBox(height: cardLayout.afterTrafficGap),
               ],
@@ -326,6 +337,12 @@ class SurgeNetworkOverviewCard extends StatelessWidget {
         },
       ),
     );
+    if (onEdit == null) return card;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: onEdit,
+      child: card,
+    );
   }
 }
 
@@ -333,13 +350,7 @@ Widget _overviewVariant({
   required Widget original,
   required WidgetBuilder preview,
 }) {
-  if (!overviewChartEnabled) return original;
-  return ValueListenableBuilder<OverviewChartStyle>(
-    valueListenable: OverviewChartLab.selection,
-    child: original,
-    builder: (context, style, child) =>
-        style == OverviewChartStyle.original ? child! : preview(context),
-  );
+  return overviewChartEnabled ? Builder(builder: preview) : original;
 }
 
 class _OverviewHeader extends ConsumerWidget {
@@ -420,7 +431,8 @@ class _OverviewHeader extends ConsumerWidget {
         ),
       ),
     );
-    if (layout.requiresReflow || (overviewChartEnabled && layout.separateReadings)) {
+    if (layout.requiresReflow ||
+        (overviewChartEnabled && layout.separateReadings)) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -468,19 +480,14 @@ class _OverviewSpeedCharts extends ConsumerWidget {
     return SizedBox(
       height: cardLayout.chartHeight,
       child: overviewChartEnabled
-          ? OverviewChartLab(
-              builder: (style) => style == OverviewChartStyle.original
-                  ? original()
-                  : ValueListenableBuilder<List<Traffic>>(
-                      valueListenable: overviewTrafficHistory,
-                      builder: (_, samples, _) => OverviewTrafficChart(
-                        samples: samples,
-                        connected: isStart,
-                        uploadColor: uploadColor,
-                        downloadColor: downloadColor,
-                        filled: style == OverviewChartStyle.filled,
-                      ),
-                    ),
+          ? ValueListenableBuilder<List<Traffic>>(
+              valueListenable: overviewTrafficHistory,
+              builder: (_, samples, _) => OverviewTrafficChart(
+                samples: samples,
+                connected: isStart,
+                uploadColor: uploadColor,
+                downloadColor: downloadColor,
+              ),
             )
           : original(),
     );
@@ -705,13 +712,16 @@ class _OverviewLatencyHost extends ConsumerStatefulWidget {
   const _OverviewLatencyHost({
     super.key,
     required this.layout,
-    required this.cardLayout,
-    this.fullSection = false,
+    this.cardLayout,
+    this.stationRow = false,
+    this.modern = false,
+    this.preview = false,
   });
 
-  final bool fullSection;
+  final bool stationRow;
+  final bool modern, preview;
   final DashboardResponsiveLayout layout;
-  final NetworkOverviewCardLayout cardLayout;
+  final NetworkOverviewCardLayout? cardLayout;
 
   @override
   ConsumerState<_OverviewLatencyHost> createState() =>
@@ -724,7 +734,9 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   static const _coalesceWindow = Duration(milliseconds: 200);
 
   late final NetworkDiagnosticsSession _session;
-  final _display = overviewChartEnabled ? OverviewProbeDisplay() : null;
+  late final _display = widget.stationRow ? OverviewProbeDisplay() : null;
+  Map<String, NetworkDiagnosticTargetState>? _previewResults;
+  bool? _previewDirect;
   late bool _usingProxy;
   Timer? _latencyRefreshTimer;
   Timer? _coalesceTimer;
@@ -738,7 +750,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   void initState() {
     super.initState();
     OverviewLatencyHostLifecycle.mounts++;
-    if (overviewChartEnabled) _usingProxy = _shouldUseClashRoute(ref);
+    if (widget.stationRow) _usingProxy = _shouldUseClashRoute(ref);
     _session = NetworkDiagnosticsSession(
       listConnections: () => CoreController().getConnections(),
       coreCountryLookup: (ip) async {
@@ -778,7 +790,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
         _requestRefresh(reason: 'smart_stop', routeChange: true);
       }
     });
-    if (overviewChartEnabled) {
+    if (widget.stationRow) {
       ref.listenManual(connectivityResultsProvider, (previous, next) {
         if (previous != null && !setEquals(previous.toSet(), next.toSet())) {
           _invalidatePath();
@@ -804,7 +816,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   }
 
   void _onRevision() {
-    if (overviewChartEnabled && _shouldUseClashRoute(ref)) _invalidatePath();
+    if (widget.stationRow && _shouldUseClashRoute(ref)) _invalidatePath();
     _requestRefresh(reason: 'route_revision', routeChange: true);
   }
 
@@ -813,7 +825,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   }
 
   void _checkProxyPath() {
-    if (!overviewChartEnabled) return;
+    if (!widget.stationRow) return;
     final proxy = _shouldUseClashRoute(ref);
     if (_usingProxy == proxy) return;
     _usingProxy = proxy;
@@ -832,10 +844,25 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(_OverviewLatencyHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.preview == oldWidget.preview) return;
+    if (widget.modern) {
+      _previewResults = widget.preview ? Map.of(_display!.results) : null;
+      _previewDirect = widget.preview ? !_usingProxy : null;
+    }
+    _syncLatencyRefreshTimer();
+    if (!widget.preview && (_display?.results.isEmpty ?? false)) {
+      _requestRefresh(reason: 'dashboard_active', routeChange: false);
+    }
+  }
+
   bool _shouldRunLatencyRefresh(WidgetRef ref) {
+    if (widget.preview) return false;
     final uiAutoRefresh = ref.read(uiAutoRefreshEnabledProvider);
     final isDashboardPage = ref.read(currentPageLabelProvider) == _pageLabel;
-    return uiAutoRefresh && isDashboardPage;
+    return uiAutoRefresh && isDashboardPage && ref.read(appForegroundProvider);
   }
 
   bool _shouldUseClashRoute(WidgetRef ref) {
@@ -846,6 +873,8 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
 
   void _syncLatencyRefreshTimer() {
     if (!_shouldRunLatencyRefresh(ref)) {
+      _coalesceTimer?.cancel();
+      _pendingRouteChange = false;
       if (_latencyRefreshTimer != null) {
         _latencyRefreshTimer?.cancel();
         _latencyRefreshTimer = null;
@@ -869,9 +898,12 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     required bool routeChange,
     bool immediate = false,
   }) {
+    if (!mounted || (!immediate && !_shouldRunLatencyRefresh(ref))) return;
     if (immediate) {
       _coalesceTimer?.cancel();
-      unawaited(_runRefresh(reason: reason, routeChange: routeChange));
+      final pendingChange = routeChange || _pendingRouteChange;
+      _pendingRouteChange = false;
+      unawaited(_runRefresh(reason: reason, routeChange: pendingChange));
       return;
     }
     _pendingRouteChange = _pendingRouteChange || routeChange;
@@ -890,7 +922,13 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     required String reason,
     required bool routeChange,
   }) async {
-    if (!mounted) return;
+    if (!mounted ||
+        widget.preview ||
+        !ref.read(appForegroundProvider) ||
+        ref.read(currentPageLabelProvider) != _pageLabel ||
+        (reason != 'manual' && !ref.read(uiAutoRefreshEnabledProvider))) {
+      return;
+    }
     final hasProxy = _shouldUseClashRoute(ref);
     final mixedPort = hasProxy
         ? ref.read(patchClashConfigProvider).mixedPort
@@ -928,29 +966,28 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     final hasRefreshing = _latencyResults.values.any((r) => r.refreshing);
     final shouldAnimatePending =
         isForeground && isDashboardActive && hasRefreshing;
-    final cardLayout = widget.cardLayout;
+
     final responsiveLayout = widget.layout;
     void retest() =>
         _requestRefresh(reason: 'manual', routeChange: false, immediate: true);
 
-    if (widget.fullSection) {
-      return OverviewTrafficSection(
+    if (widget.modern) {
+      return _StationGrid(
         layout: responsiveLayout,
-        cardLayout: cardLayout,
-        started: ref.watch(isStartProvider),
-        paused: ref.watch(isSmartStoppedProvider),
-        traffic: ref.watch(totalTrafficProvider),
-        animateTotal: ref
-            .read(setupActionProvider.notifier)
-            .animateOverviewTotal,
-        onlyProxy: ref.watch(
-          appSettingProvider.select((settings) => settings.onlyStatisticsProxy),
-        ),
+        results: _previewResults ?? _display!.results,
+        onRetest: widget.preview ? null : retest,
+        direct: _previewDirect ?? !_usingProxy,
+      );
+    }
+    if (widget.stationRow) {
+      return OverviewStationRow(
+        layout: responsiveLayout,
         results: _display!.results,
         onRetest: retest,
         animate: isForeground && isDashboardActive,
       );
     }
+    final cardLayout = widget.cardLayout!;
     return Column(
       children: [
         SizedBox(
@@ -1261,10 +1298,11 @@ class _OverviewAddress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = (networkDetectionRenewal
-            ? context.typography.overviewProportionalAddress
-            : context.typography.overviewAddress)
-        .copyWith(color: SurgeTheme.of(context).textPrimary);
+    final style =
+        (networkDetectionRenewal
+                ? context.typography.overviewProportionalAddress
+                : context.typography.overviewAddress)
+            .copyWith(color: SurgeTheme.of(context).textPrimary);
     return LayoutBuilder(
       builder: (context, constraints) {
         final measure = TextPainter(
@@ -1695,325 +1733,238 @@ class PlatformLatencyPanel extends StatelessWidget {
   }
 }
 
-class OverviewTrafficSection extends StatelessWidget {
-  // Borrow card padding for the three idle hit regions. Keep the full
-  // animation inside these bounds so taps reach both ends of the row.
-  static double stationInset(DashboardResponsiveLayout layout) =>
-      !layout.separateReadings && layout.textScale > 1.15 ? 12.0 : 0.0;
+class _OverviewTotalsHost extends ConsumerWidget {
+  const _OverviewTotalsHost({required this.layout});
 
+  final DashboardResponsiveLayout layout;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (NavigationTrace.enabled) {
+      NavigationTrace.noteHotspotEvent('total_traffic_update');
+    }
+    return OverviewTrafficSection(
+      layout: layout,
+      connected:
+          ref.watch(isStartProvider) && !ref.watch(isSmartStoppedProvider),
+      traffic: ref.watch(totalTrafficProvider),
+      onlyProxy:
+          ref.watch(overviewTotalScopeProvider) ??
+          ref.watch(
+            appSettingProvider.select(
+              (settings) => settings.onlyStatisticsProxy,
+            ),
+          ),
+    );
+  }
+}
+
+/// Totals stay next to the chart independently of the choice of modules.
+class OverviewTrafficSection extends StatelessWidget {
   const OverviewTrafficSection({
     super.key,
     required this.layout,
-    required this.cardLayout,
-    required this.started,
-    required this.paused,
+    required this.connected,
     required this.traffic,
-    required this.results,
-    required this.onRetest,
-    required this.animate,
-    this.animateTotal = true,
     required this.onlyProxy,
   });
 
   final DashboardResponsiveLayout layout;
-  final NetworkOverviewCardLayout cardLayout;
-  final bool started;
-  final bool paused;
+  final bool connected;
   final Traffic traffic;
-  final Map<String, NetworkDiagnosticTargetState> results;
-  final VoidCallback onRetest;
-  final bool animate;
-  final bool animateTotal;
   final bool onlyProxy;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final active = started && !paused;
-    final title = context.appLocalizations.trafficUsage;
-    final style = context.typography.cardTitle.copyWith(
-      color: surge.textPrimary,
-    );
-    if (layout.separateReadings) {
-      final motion = animate &&
-          !MediaQuery.disableAnimationsOf(context) &&
-          TickerMode.valuesOf(context).enabled;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: layout.geometry(8),
-            runSpacing: layout.geometry(6),
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SlIcon(
-                    SurgeIcons.traffic,
-                    size: layout.textIcon(18),
-                    color: active ? surge.textPrimary : surge.textSecondary,
-                    duotone: active,
-                  ),
-                  SizedBox(width: layout.geometry(8)),
-                  Flexible(child: Text(title, style: style)),
-                ],
-              ),
-              if (!started && !paused)
-                Text(
-                  onlyProxy
-                      ? context.appLocalizations.onlyStatisticsProxy
-                      : context.appLocalizations.includesDirectTraffic,
-                  style: context.typography.overviewTrafficNote.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                ),
-            ],
-          ),
-          SizedBox(height: layout.geometry(12)),
-          Row(
-            children: [
-              SizedBox.square(
-                dimension: layout.geometry(82),
-                child: OverviewTrafficRing(
-                  up: traffic.up,
-                  down: traffic.down,
-                  connected: active,
-                  animate: motion && animateTotal,
-                  uploadColor: surge.semantic.dashboardDynamicActive,
-                  downloadColor: surge.semantic.dashboardActiveGreen,
+    final labels = context.appLocalizations;
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            SlIcon(
+              SurgeIcons.traffic,
+              size: layout.textIcon(18),
+              color: connected ? surge.textPrimary : surge.textSecondary,
+              duotone: connected,
+            ),
+            SizedBox(width: layout.geometry(8)),
+            Flexible(
+              child: Text(
+                labels.trafficUsage,
+                style: context.typography.cardTitle.copyWith(
+                  color: surge.textPrimary,
                 ),
               ),
-              SizedBox(width: layout.geometry(12)),
-              Expanded(
-                child: OverviewTrafficMetrics(
-                  traffic: traffic,
-                  layout: layout,
-                  connected: active,
-                  rate: false,
-                  separate: true,
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: cardLayout.latencyHeaderToRowsGap),
-          OverviewLatencyPreview(
-            separate: true,
-            results: results,
-            layout: layout,
-            rowGap: cardLayout.latencyRowGap,
-            animate: motion,
-            onRetest: onRetest,
-          ),
-          SizedBox(height: cardLayout.afterTrafficGap),
-        ],
-      );
-    }
-    final measure = TextPainter(
-      text: TextSpan(
-        text: title,
-        style: context.resolveBoldText(
-          DefaultTextStyle.of(context).style.merge(style),
+            ),
+          ],
         ),
-      ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-      maxLines: 1,
-    )..layout();
-    final column = layout.geometry(112);
-    final titleWidth =
-        (layout.textIcon(18) + layout.geometry(8) + measure.width)
-            .clamp(layout.legacy(82), column)
-            .toDouble();
-    measure.dispose();
-    final inset = stationInset(layout);
-    final row = layout.legacy(25);
-    final top = cardLayout.headerHeight + cardLayout.latencyHeaderToRowsGap;
-    final height = top + row * 3 + cardLayout.latencyRowGap * 2;
-    // Borrow space from the existing bottom gap so the entire hit region
-    // follows the direct-mode row without pushing the divider down.
-    final gap = cardLayout.afterTrafficGap;
-    final shift = layout.legacy(5);
-    final busy = results.values.any((result) => result.refreshing);
-    // The same results map is updated synchronously when a probe starts.
-    // Guard a second touch that arrives before the disabled state rebuilds.
-    void idleRetest() {
+        SizedBox(height: layout.geometry(3)),
+        Text(
+          onlyProxy ? labels.onlyStatisticsProxy : labels.includesDirectTraffic,
+          style: context.typography.overviewTrafficNote.copyWith(
+            color: surge.textSecondary,
+          ),
+        ),
+      ],
+    );
+    final metrics = OverviewTrafficMetrics(
+      traffic: traffic,
+      layout: layout,
+      connected: connected,
+      rate: false,
+      separate: layout.separateReadings,
+    );
+    return Container(
+      constraints: BoxConstraints(minHeight: layout.geometry(68)),
+      padding: EdgeInsets.symmetric(vertical: layout.geometry(7)),
+      alignment: Alignment.center,
+      child: layout.requiresReflow || layout.textScale > 1.4
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [heading, metrics],
+            )
+          : Row(
+              children: [
+                Expanded(child: heading),
+                SizedBox(width: layout.geometry(12)),
+                if (layout.separateReadings)
+                  Expanded(child: metrics)
+                else
+                  metrics,
+              ],
+            ),
+    );
+  }
+}
+
+class OverviewModuleSlots extends StatelessWidget {
+  const OverviewModuleSlots({
+    super.key,
+    required this.layout,
+    required this.cardLayout,
+    required this.modules,
+    required this.ready,
+  });
+
+  final DashboardResponsiveLayout layout;
+  final NetworkOverviewCardLayout cardLayout;
+  final List<DashboardModule> modules;
+  final bool ready;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final inset = OverviewStationRow.stationInset(layout);
+    final padding = EdgeInsets.symmetric(horizontal: inset);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // This legacy container supplies the chart and exit separately.
+        for (final module in modules.where(
+          (item) =>
+              item != DashboardModule.traffic && item != DashboardModule.exit,
+        )) ...[
+          Padding(
+            padding: padding,
+            child: Container(height: 1, color: surge.separator),
+          ),
+          // A reorder moves the existing timer and samples with their row.
+          KeyedSubtree(
+            key: ValueKey(module),
+            child: !ready
+                ? SizedBox(height: layout.geometry(70))
+                : module == DashboardModule.latency
+                ? _OverviewLatencyHost(
+                    layout: layout,
+                    cardLayout: cardLayout,
+                    stationRow: true,
+                  )
+                : Padding(
+                    padding: padding,
+                    child: DashboardModuleRow(module: module, layout: layout),
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Both routes use the same three hit regions. Large readings may occupy
+/// their own line, while the site and route remain a single visual group.
+class OverviewStationRow extends StatelessWidget {
+  const OverviewStationRow({
+    super.key,
+    required this.layout,
+    required this.results,
+    required this.onRetest,
+    required this.animate,
+  });
+
+  static double stationInset(DashboardResponsiveLayout layout) =>
+      !layout.separateReadings && layout.textScale > 1.15 ? 12.0 : 0.0;
+
+  final DashboardResponsiveLayout layout;
+  final Map<String, NetworkDiagnosticTargetState> results;
+  final VoidCallback onRetest;
+  final bool animate;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final busy = results.values.any((r) => r.refreshing);
+    void retest() {
       if (!results.values.any((r) => r.refreshing)) onRetest();
     }
 
-    final motion =
-        animate &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled;
-    return SizedBox(
-      height: height + gap,
-      width: double.infinity,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.maxWidth - 2 * inset;
-          // A paused session retains its accumulated counters and expanded layout.
-          final expanded =
-              started ||
-              paused ||
-              width < layout.geometry(300);
-          final end = expanded ? 1.0 : 0.0;
-          return TweenAnimationBuilder<double>(
-            tween: Tween(end: end),
-            duration: motion
-                ? const Duration(milliseconds: 260)
-                : Duration.zero,
-            curve: Curves.easeInOutCubic,
-            builder: (context, progress, _) {
-              final t = motion ? progress : end;
-              final size = layout.legacy(84 - 2 * t);
-              final x = (width + (titleWidth - width) * t) / 2;
-              final idleY =
-                  (cardLayout.headerHeight + height - row) / 2 -
-                  layout.legacy(8);
-              final y = idleY + ((top + height) / 2 - idleY) * t;
-              final horizontal = t < 0.5;
-              final outgoing = horizontal == expanded;
-              // Fade against the actual moving ring edge in either direction.
-              // Keep the readouts on their own schedule.
-              final clearance = horizontal
-                  ? height + shift - row - (y + size / 2) - layout.legacy(2)
-                  : column - (x + size / 2) - layout.geometry(4);
-              final restingClearance = horizontal
-                  ? height + shift - row - (idleY + layout.legacy(44))
-                  : column - titleWidth / 2 - layout.geometry(45);
-              // Retire the compact row before switching axes even if the
-              // raised ring still has vertical clearance at the midpoint.
-              final fadeLimit = horizontal
-                  ? (1 - t / 0.43).clamp(0.0, 1.0)
-                  : 1.0;
-              final stationOpacity = Curves.easeOut.transform(
-                (clearance / restingClearance).clamp(0.0, fadeLimit),
-              );
-              Widget fade(Widget child, {double? opacity}) => IgnorePointer(
-                ignoring: outgoing || opacity == 0,
-                child: ExcludeSemantics(
-                  excluding: outgoing || opacity == 0,
-                  child: Opacity(
-                    opacity: opacity ?? (2 * t - 1).abs(),
-                    child: child,
+    final stacked = layout.separateReadings || layout.cardInnerWidth < 272;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: stationInset(layout)),
+          child: DashboardModuleHeading(
+            module: DashboardModule.latency,
+            layout: layout,
+            trailing: SurgePressable(
+              compact: true,
+              enabled: !busy,
+              onTap: retest,
+              semanticLabel: context.appLocalizations.testLatency,
+              child: SizedBox(
+                width: layout.geometry(48),
+                height: layout.geometry(38),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SlIcon(
+                    SurgeIcons.refresh,
+                    size: layout.textIcon(17),
+                    color: busy ? surge.inactive : surge.textSecondary,
                   ),
                 ),
-              );
-              return Stack(
-                children: [
-                  Positioned(
-                    left: inset,
-                    top: 0,
-                    width: titleWidth,
-                    height: cardLayout.headerHeight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SlIcon(
-                            SurgeIcons.traffic,
-                            size: layout.textIcon(18),
-                            color: useR49
-                                ? (active ? surge.textPrimary : surge.textSecondary)
-                                : (active ? surge.primary : surge.inactive),
-                            duotone: active,
-                          ),
-                          SizedBox(width: layout.geometry(8)),
-                          Text(title, style: style, maxLines: 1),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: inset + x - size / 2,
-                    top: y - size / 2,
-                    width: size,
-                    height: size,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        OverviewTrafficRing(
-                          up: traffic.up,
-                          down: traffic.down,
-                          connected: active,
-                          animate: motion && animateTotal,
-                          uploadColor: surge.semantic.dashboardDynamicActive,
-                          downloadColor: surge.semantic.dashboardActiveGreen,
-                        ),
-                        if (horizontal)
-                          fade(
-                            OverviewRingReadout(
-                              traffic: traffic,
-                              layout: layout,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (horizontal)
-                    Positioned(
-                      right: inset,
-                      top: 0,
-                      width: width / 2 - layout.legacy(46),
-                      height: cardLayout.headerHeight,
-                      child: fade(
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            onlyProxy
-                                ? context.appLocalizations.onlyStatisticsProxy
-                                : context
-                                      .appLocalizations
-                                      .includesDirectTraffic,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: context.typography.overviewTrafficNote
-                                .copyWith(color: surge.textSecondary),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    Positioned(
-                      right: inset,
-                      top: 0,
-                      child: fade(
-                        OverviewTrafficMetrics(
-                          traffic: traffic,
-                          layout: layout,
-                          connected: active,
-                          rate: false,
-                        ),
-                      ),
-                    ),
-                  Positioned(
-                    left: horizontal ? 0 : inset + column,
-                    right: horizontal ? 0 : inset,
-                    bottom: horizontal ? gap - shift : gap,
-                    height: horizontal ? layout.legacy(32) : height - top,
-                    child: fade(
-                      OverviewLatencyPreview(
-                        results: results,
-                        layout: layout,
-                        rowGap: cardLayout.latencyRowGap,
-                        animate: motion && !outgoing && stationOpacity > 0,
-                        onRetest: horizontal ? idleRetest : onRetest,
-                        horizontal: horizontal,
-                        allowRetest: !busy && t == end,
-                      ),
-                      opacity: stationOpacity,
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: stacked
+              ? layout.legacy(34) + 22 * layout.textScale
+              : math.max(32, layout.legacy(32)),
+          child: OverviewLatencyPreview(
+            results: results,
+            layout: layout,
+            rowGap: 0,
+            animate: animate,
+            onRetest: retest,
+            horizontal: true,
+            separate: stacked,
+            allowRetest: !busy,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2105,6 +2056,25 @@ class OverviewLatencyPreview extends StatelessWidget {
         // from the width used to center the visible group.
         const iconScale = .9;
         const outerMargin = (1 - .84 * iconScale) / 2;
+        final identity = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Align(
+              widthFactor: 1 - outerMargin,
+              alignment: AlignmentDirectional.centerEnd,
+              child: Transform.scale(
+                scale: iconScale,
+                child: _PlatformBrandIcon(target: target, layout: layout),
+              ),
+            ),
+            _RouteFlagBadge(
+              countryCode: result?.countryCode,
+              layout: layout,
+              preview: true,
+            ),
+          ],
+        );
+        final reading = FittedBox(fit: BoxFit.scaleDown, child: trailing);
         return Expanded(
           child: SurgePressable(
             compact: true,
@@ -2114,33 +2084,24 @@ class OverviewLatencyPreview extends StatelessWidget {
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: layout.textScale > 1.15 ? 4 : 0,
-              ).copyWith(top: layout.legacy(7)),
+              ).copyWith(bottom: layout.legacy(7)),
               child: Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Align(
-                      widthFactor: 1 - outerMargin,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Transform.scale(
-                        scale: iconScale,
-                        child: _PlatformBrandIcon(
-                          target: target,
-                          layout: layout,
-                        ),
+                child: separate
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          identity,
+                          Flexible(child: reading),
+                        ],
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          identity,
+                          SizedBox(width: layout.geometry(2)),
+                          Flexible(child: reading),
+                        ],
                       ),
-                    ),
-                    _RouteFlagBadge(
-                      countryCode: result?.countryCode,
-                      layout: layout,
-                      preview: true,
-                    ),
-                    SizedBox(width: layout.geometry(2)),
-                    Flexible(
-                      child: FittedBox(fit: BoxFit.scaleDown, child: trailing),
-                    ),
-                  ],
-                ),
               ),
             ),
           ),

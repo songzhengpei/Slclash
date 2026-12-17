@@ -90,6 +90,8 @@ mixin CoreInterface {
 
   FutureOr<String> getTrafficSnapshot(bool onlyStatisticsProxy);
 
+  Future<Object?> getDashboardRuntime([String? fields]);
+
   FutureOr<String> getCountryCode(String ip);
 
   FutureOr<String> getMemory();
@@ -129,6 +131,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
       ActionMethod.getTrafficSnapshot ||
+      ActionMethod.getDashboardRuntime ||
       ActionMethod.getMemory ||
       ActionMethod.getConnections => false,
       _ => true,
@@ -491,6 +494,10 @@ abstract class CoreHandlerInterface with CoreInterface {
         ) ??
         '';
   }
+
+  @override
+  Future<Object?> getDashboardRuntime([String? fields]) =>
+      _invoke<Object>(method: ActionMethod.getDashboardRuntime, data: fields);
 
   @override
   Future<String> deleteFile(String path) async {

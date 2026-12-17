@@ -131,6 +131,13 @@ func handleAction(action *Action, result ActionResult) {
 		data := action.Data.(bool)
 		result.success(handleGetTrafficSnapshot(data))
 		return
+	case getDashboardRuntimeMethod:
+		if fields, ok := action.Data.(string); ok && fields != "" {
+			result.success(handleDashboardInsights(fields))
+			return
+		}
+		result.success(handleGetDashboardRuntime())
+		return
 	case resetTrafficMethod:
 		handleResetTraffic()
 		result.success(true)

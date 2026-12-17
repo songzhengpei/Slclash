@@ -1,7 +1,10 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/text.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
@@ -168,17 +171,27 @@ void main() {
     Locale locale = const Locale('zh', 'CN'),
     double width = 384,
     double scale = 1,
+    int? elapsed,
+    List<Group> groups = const [],
+    String selected = '',
+    List<ConnectivityResult> network = const [ConnectivityResult.wifi],
   }) {
     const spec = StaticThemeSpec.grayBlackLight;
     final text = buildSlclashTextTheme();
     return ProviderScope(
+      key: ValueKey((network, elapsed)),
       overrides: [
+        isMobileViewProvider.overrideWithValue(true),
+        groupsProvider.overrideWithBuild((_, _) => groups),
+        selectedProxyNameProvider.overrideWith((_, _) => selected),
+        runTimeProvider.overrideWithBuild((_, _) => elapsed),
+        connectivityResultsProvider.overrideWithBuild((_, _) => network),
         profilesStreamProvider.overrideWith(
           (_) => Stream.value(const <Profile>[]),
         ),
         currentProfileProvider.overrideWithValue(null),
         currentGroupsStateProvider.overrideWithValue(
-          const GroupsState(value: []),
+          GroupsState(value: groups),
         ),
       ],
       child: MaterialApp(
@@ -203,7 +216,9 @@ void main() {
               size: Size(width, 870),
               textScaler: TextScaler.linear(scale),
             ),
-            child: SizedBox(width: width - 36, child: child),
+            child: SingleChildScrollView(
+              child: SizedBox(width: width - 36, child: child),
+            ),
           ),
         ),
       ),
@@ -239,18 +254,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final status = tester.getRect(find.text('已智能暂停'));
-        final mode = tester.getRect(find.text('Rule Mode'));
-        if (scale == 1.2) {
-          final mark = tester.getCenter(find.byType(HeroIdentityMark));
-          final title = tester.getRect(find.text('出站流量'));
-          expect(status.center.dy, closeTo(mark.dy, .1));
-          expect((title.top + mode.bottom) / 2, closeTo(mark.dy, .1));
-          expect(status.left, greaterThan(mode.right));
-          expect(status.top, lessThan(mode.top));
-        } else {
-          expect(status.top, greaterThan(mode.bottom));
-        }
+        final status = tester.getRect(find.text('智能暂停'));
+        final mark = tester.getCenter(find.byType(HeroIdentityMark));
+        final network = tester.getRect(find.text('Wi-Fi'));
+        expect((status.top + network.bottom) / 2, closeTo(mark.dy, .1));
+        expect(find.text('出站流量'), findsNothing);
+        expect(find.text('Rule Mode'), findsNothing);
+        expect(network.top, greaterThanOrEqualTo(status.bottom));
+        expect(network.left, closeTo(status.left, .1));
+        expect(status.right, lessThan(mark.dx));
         expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
@@ -268,7 +280,7 @@ void main() {
       double? selector;
       for (final mode in [Mode.rule, Mode.direct, Mode.global]) {
         for (final (session, label) in [
-          (HeroSession.paused, '已智能暂停'),
+          (HeroSession.paused, '智能暂停'),
           (HeroSession.active, '已连接'),
           (HeroSession.failed, '连接失败'),
           (HeroSession.resuming, '恢复中'),
@@ -293,7 +305,10 @@ void main() {
           expect(tester.takeException(), isNull);
           final mark = tester.getCenter(find.byType(HeroIdentityMark));
           final status = tester.getRect(find.text(label).last);
-          expect(status.center.dy, closeTo(mark.dy, .1));
+          expect(
+            (status.top + tester.getRect(find.text('Wi-Fi')).bottom) / 2,
+            closeTo(mark.dy, .1),
+          );
           final y = tester
               .getCenter(find.byType(SurgeSlidingSegmentedControl<Mode>))
               .dy;
@@ -304,9 +319,7 @@ void main() {
     }
   });
 
-  testWidgets('narrow English fallback groups status with the title', (
-    tester,
-  ) async {
+  testWidgets('narrow English groups status with the 06 mark', (tester) async {
     for (final scale in [1.2, 2.0]) {
       await tester.pumpWidget(
         host(
@@ -332,25 +345,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final status = tester.getRect(find.text('Disconnected'));
-      final mode = tester.getRect(find.text('Global Mode'));
-      expect(status.top, greaterThan(mode.bottom));
-      expect(status.left - mode.left, inInclusiveRange(0, 30));
+      expect(find.text('Global Mode'), findsNothing);
+      final mark = tester.getCenter(find.byType(HeroIdentityMark));
+      expect(
+        (status.top + tester.getRect(find.text('Wi-Fi')).bottom) / 2,
+        closeTo(mark.dy, .1),
+      );
+      final access = tester.getRect(find.text('Wi-Fi'));
+      expect(access.overlaps(status), isFalse);
     }
   });
 
   testWidgets(
-    '06 mark, pill, enabled action and long-name width stay synchronized',
+    'network does not imply a running VPN, elapsed requires confirmation',
+    (tester) async {
+      const wifi = [ConnectivityResult.wifi, ConnectivityResult.vpn];
+      const vpn = [ConnectivityResult.vpn];
+      const mobile = [ConnectivityResult.mobile];
+      const none = [ConnectivityResult.none];
+      for (final (session, network, label) in [
+        (HeroSession.idle, wifi, 'Wi-Fi'),
+        (HeroSession.starting, vpn, '接入未知'),
+        (HeroSession.active, mobile, '移动网络'),
+        (HeroSession.active, wifi, 'Wi-Fi'),
+        (HeroSession.paused, none, '无网络'),
+        (HeroSession.resuming, vpn, '接入未知'),
+      ]) {
+        await tester.pumpWidget(
+          host(
+            HeroSessionPanel(
+              layout: layout,
+              session: session,
+              profileLabel: 'Example',
+              mode: Mode.rule,
+              dynamicColor: false,
+              fill: const AlwaysStoppedAnimation(1),
+              onChangeMode: (_) {},
+              onAction: () {},
+            ),
+            elapsed: const Duration(
+              hours: 28,
+              minutes: 2,
+              seconds: 5,
+            ).inMilliseconds,
+            network: network,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(label), findsOneWidget);
+        expect(
+          find.text('28时2分'),
+          session == HeroSession.active ? findsOneWidget : findsNothing,
+        );
+        expect(find.byType(HeroActiveFill), findsNothing);
+        expect(
+          tester.getSize(find.byType(HeroSessionPanel)).height,
+          closeTo(253, .1),
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    '06 mark, status, enabled action and long-name width stay synchronized',
     (tester) async {
       const name = 'Example multi-region subscription with a long name';
       double? width;
       var taps = 0;
       for (final (phase, status, button, mark) in [
-        (HeroSession.idle, '已断开', '启动', HeroLinkState.idle),
+        (HeroSession.idle, '未连接', '启动', HeroLinkState.idle),
         (HeroSession.starting, '启动中', '启动中', HeroLinkState.changing),
         (HeroSession.active, '已连接', '停止', HeroLinkState.active),
         (HeroSession.stopping, '停止中', '停止中', HeroLinkState.changing),
         (HeroSession.pausing, '暂停中', '暂停中', HeroLinkState.changing),
-        (HeroSession.paused, '已智能暂停', '恢复', HeroLinkState.paused),
+        (HeroSession.paused, '智能暂停', '恢复', HeroLinkState.paused),
         (HeroSession.resuming, '恢复中', '恢复中', HeroLinkState.changing),
         (HeroSession.failed, '连接失败', '重试', HeroLinkState.failed),
       ]) {
@@ -379,12 +448,181 @@ void main() {
         final surge = SurgeTheme.of(tester.element(arrow));
         expect(tester.widget<Icon>(arrow).color, surge.textSecondary);
         expect(tester.widget<Icon>(arrow).size, layout.legacy(18));
-        width ??= tester.getSize(find.text(name)).width;
-        expect(tester.getSize(find.text(name)).width, width);
+        final profile = find.byTooltip(name);
+        width ??= tester.getSize(profile).width;
+        expect(tester.getSize(profile).width, width);
+        expect(
+          tester.getRect(arrow).left - tester.getRect(profile).right,
+          closeTo(4, .1),
+        );
+        expect(
+          tester
+              .widget<EmojiText>(find.byType(EmojiText).first)
+              .style!
+              .fontSize,
+          19,
+        );
         final before = taps;
+        if (phase == HeroSession.active) {
+          final style = tester.widget<Text>(find.text(status)).style!;
+          expect(style.fontSize, 18);
+          expect(style.fontWeight, FontWeight.w500);
+          await tester.tap(find.text(status));
+          await tester.tap(find.byType(HeroIdentityMark));
+          expect(taps, before);
+        }
         await tester.tap(find.text(button).first, warnIfMissed: false);
         expect(taps, phase.busy ? before : before + 1);
       }
+    },
+  );
+
+  testWidgets(
+    'paired selectors precede the mode track and expose full spoken values',
+    (tester) async {
+      const groupName = '自动选择';
+      final modeTaps = <Mode>[];
+      const nodeName = '新加坡 01';
+      await tester.pumpWidget(
+        host(
+          HeroSessionPanel(
+            layout: layout,
+            session: HeroSession.active,
+            profileLabel: '示例订阅',
+            mode: Mode.rule,
+            dynamicColor: false,
+            fill: const AlwaysStoppedAnimation(1),
+            onChangeMode: modeTaps.add,
+            onAction: () {},
+          ),
+          groups: const [Group(name: groupName, type: GroupType.Selector)],
+          selected: nodeName,
+        ),
+      );
+      await tester.pumpAndSettle();
+      globalState.container = ProviderScope.containerOf(
+        tester.element(find.byType(HeroSessionPanel)),
+      );
+      final modeBounds = tester.getRect(
+        find.byType(SurgeSlidingSegmentedControl<Mode>),
+      );
+      expect(modeBounds.height, 44);
+      await tester.tapAt(modeBounds.topLeft + const Offset(1, 1));
+      await tester.tapAt(modeBounds.bottomCenter - const Offset(0, 1));
+      await tester.tapAt(modeBounds.bottomRight - const Offset(1, 1));
+      await tester.dragFrom(modeBounds.center, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(modeTaps, [Mode.rule, Mode.direct, Mode.global]);
+      final selectors = find.byType(EmojiText);
+      expect(selectors, findsNWidgets(3));
+      final headline = tester.widget<EmojiText>(selectors.first);
+      expect(headline.style!.fontSize, 19);
+      expect(headline.style!.fontWeight, FontWeight.w500);
+      final arrows = find.byIcon(SurgeIcons.expand);
+      final rects = <Rect>[];
+      for (final (i, (field, full)) in [
+        ('策略组', groupName),
+        ('节点', nodeName),
+      ].indexed) {
+        final name = selectors.at(i + 1);
+        final arrow = arrows.at(i + 1);
+        final fieldLabel = find.bySemanticsLabel(field);
+        final data = tester.getSemantics(fieldLabel).getSemanticsData();
+        expect(data.value, full);
+        final rect = tester.getRect(fieldLabel);
+        rects.add(rect);
+        expect(rect.height, 44);
+        expect(tester.widget<EmojiText>(name).style!.fontSize, 15);
+        expect(find.text(field), findsNothing);
+        final line = tester
+            .getRect(name)
+            .expandToInclude(tester.getRect(arrow));
+        final inset = i == 0 ? line.left - rect.left : rect.right - line.right;
+        expect(inset, inInclusiveRange(0, 8.1));
+        expect(
+          rect.bottom,
+          lessThan(
+            tester.getRect(find.byType(SurgeSlidingSegmentedControl<Mode>)).top,
+          ),
+        );
+        expect(
+          tester.getRect(arrow).left - tester.getRect(name).right,
+          closeTo(3, .1),
+        );
+      }
+      expect(rects.first.width, rects.last.width);
+      expect(rects.last.left - rects.first.right, 1);
+      await tester.tapAt(rects.first.centerRight + const Offset(.5, 0));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tapAt(rects.first.topLeft + const Offset(2, 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(DashboardSelectionRow), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tapAt(rects.last.bottomRight - const Offset(2, 2));
+      await tester.pumpAndSettle();
+      expect(find.byType(DashboardNodeSelectionSheet), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(modeTaps, [Mode.rule, Mode.direct, Mode.global]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'long selectors keep numeric tails, inline arrows and full tooltip',
+    (tester) async {
+      const groupName = '影音分流 · 东南亚专线策略 08';
+      const nodeName = '新加坡国际优选 · 高速线路 17';
+      const profileName = '跨区域长名称订阅 · 新加坡与香港中转及自动切换 07';
+      final narrow = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 320,
+        viewportHeight: 870,
+        textScaler: const TextScaler.linear(1.2),
+      );
+      await tester.pumpWidget(
+        host(
+          HeroSessionPanel(
+            layout: narrow,
+            session: HeroSession.active,
+            profileLabel: profileName,
+            mode: Mode.rule,
+            dynamicColor: false,
+            fill: const AlwaysStoppedAnimation(1),
+            onChangeMode: (_) {},
+            onAction: () {},
+          ),
+          groups: const [Group(name: groupName, type: GroupType.Selector)],
+          selected: nodeName,
+          scale: 1.2,
+          width: 320,
+          network: const [ConnectivityResult.mobile],
+          elapsed: const Duration(hours: 23, minutes: 56).inMilliseconds,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final names = find.byType(EmojiText);
+      final arrows = find.byIcon(SurgeIcons.expand);
+      for (final (i, suffix) in ['07', '08', '17'].indexed) {
+        final name = tester.widget<EmojiText>(names.at(i)).text;
+        expect(name, endsWith(suffix));
+        expect(name, isNot(contains('·…')));
+        expect(
+          tester.getRect(arrows.at(i)).left - tester.getRect(names.at(i)).right,
+          closeTo(i == 0 ? narrow.geometry(4) : 3, .1),
+        );
+      }
+      final mark = tester.getRect(find.byType(HeroIdentityMark));
+      expect(
+        tester.getRect(find.text('23时56分')).right,
+        lessThanOrEqualTo(mark.left - narrow.geometry(9) + .1),
+      );
+      await tester.longPress(names.last);
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.text(nodeName, findRichText: true), findsOneWidget);
+      expect(find.byType(DashboardNodeSelectionSheet), findsNothing);
+      await tester.pumpAndSettle();
     },
   );
 

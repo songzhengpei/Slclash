@@ -21,7 +21,6 @@ Widget _host({
   bool started = false,
   bool paused = false,
   bool reduceMotion = false,
-  bool animateTotal = true,
   bool onlyProxy = true,
   double width = 384,
   double scale = 1,
@@ -40,11 +39,7 @@ Widget _host({
     viewportHeight: 850,
     textScaler: scaler,
   );
-  final card = NetworkOverviewCardLayoutCalculator.layoutFor(
-    availableOuterHeight: 0,
-    responsiveLayout: layout,
-    contentExpansionFraction: 0,
-  );
+  final inset = OverviewStationRow.stationInset(layout);
   final text = buildSlclashTextTheme();
   return MaterialApp(
     locale: locale,
@@ -69,38 +64,43 @@ Widget _host({
           width: width,
           child: Center(
             child: SizedBox(
-              width:
-                  layout.cardInnerWidth -
-                  1 +
-                  2 * OverviewTrafficSection.stationInset(layout),
-              child: OverviewTrafficSection(
-                started: started,
-                paused: paused,
-                animate: true,
-                animateTotal: animateTotal,
-                onlyProxy: onlyProxy,
-                layout: layout,
-                cardLayout: card,
-                traffic: traffic,
-                results: {
-                  for (final target in NetworkDiagnosticTarget.all)
-                    target.name: NetworkDiagnosticTargetState(
-                      target: target,
-                      latencyStatus: pending
-                          ? _Status.refreshing
-                          : unavailable
-                          ? _Status.unavailable
-                          : timeout
-                          ? _Status.timeout
-                          : refreshing
-                          ? _Status.refreshing
-                          : _Status.fresh,
-                      refreshing: pending || refreshing,
-                      latencyMs: pending ? null : latency + target.id.index,
-                      countryCode: unavailable ? null : 'DE',
+              width: layout.cardInnerWidth - 1 + 2 * inset,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: OverviewTrafficSection(
+                      layout: layout,
+                      connected: started && !paused,
+                      onlyProxy: onlyProxy,
+                      traffic: traffic,
                     ),
-                },
-                onRetest: onRetest ?? () {},
+                  ),
+                  OverviewStationRow(
+                    layout: layout,
+                    animate: !reduceMotion,
+                    results: {
+                      for (final target in NetworkDiagnosticTarget.all)
+                        target.name: NetworkDiagnosticTargetState(
+                          target: target,
+                          latencyStatus: pending
+                              ? _Status.refreshing
+                              : unavailable
+                              ? _Status.unavailable
+                              : timeout
+                              ? _Status.timeout
+                              : refreshing
+                              ? _Status.refreshing
+                              : _Status.fresh,
+                          refreshing: pending || refreshing,
+                          latencyMs: pending ? null : latency + target.id.index,
+                          countryCode: unavailable ? null : 'DE',
+                        ),
+                    },
+                    onRetest: onRetest ?? () {},
+                  ),
+                ],
               ),
             ),
           ),
@@ -112,7 +112,7 @@ Widget _host({
 
 void main() {
   final ring = find.byType(OverviewTrafficRing);
-  final section = find.byType(OverviewTrafficSection);
+  final section = find.byType(OverviewStationRow);
   final bars = find.byType(OverviewLatencyBar);
   final buttons = find.descendant(
     of: find.byType(OverviewLatencyPreview),
@@ -124,7 +124,7 @@ void main() {
     'narrow and enlarged traffic keeps scope and readable four-digit values',
     (tester) async {
       for (final width in [280.0, 320.0, 384.0]) {
-        for (final scale in [1.3, 1.5, 2.0]) {
+        for (final scale in [if (width <= 320) 1.2, 1.3, 1.5, 2.0]) {
           await tester.pumpWidget(
             _host(
               width: width,
@@ -136,21 +136,43 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(note, findsOneWidget);
-          expect(ring, findsOneWidget);
-          expect(bars, findsNWidgets(3));
-          final meter = find.byType(OverviewTrafficMetrics);
+          expect(ring, findsNothing);
+          expect(bars, findsNothing);
+          final metrics = find.byType(OverviewTrafficMetrics);
+          if (width == 320 && scale == 1.2) {
+            final heading = find.text('流量统计');
+            final titleCenter =
+                (tester.getTopLeft(heading).dy +
+                    tester.getBottomLeft(note).dy) /
+                2;
+            expect(tester.getCenter(metrics).dy, closeTo(titleCenter, 1));
+            expect(
+              tester.getTopRight(heading).dx,
+              lessThan(tester.getTopLeft(metrics).dx),
+            );
+          }
           expect(
-            tester.getTopLeft(meter).dx,
-            greaterThan(tester.getTopRight(ring).dx),
+            tester.getBottomLeft(metrics).dy,
+            lessThan(tester.getTopLeft(section).dy),
           );
-          expect(
-            tester.getTopLeft(bars.first).dy,
-            greaterThan(tester.getBottomLeft(meter).dy),
-          );
-          expect(
-            tester.getSize(find.byType(OverviewLatencyPreview)).width,
-            tester.getSize(section).width,
-          );
+          for (var i = 0; i < 3; i++) {
+            final value = find.byWidgetPredicate(
+              (w) => w is Text && w.semanticsLabel == '${1132 + i}ms',
+            );
+            final cell = tester.getRect(buttons.at(i));
+            expect(
+              tester.getTopLeft(value).dx,
+              greaterThanOrEqualTo(cell.left - .01),
+            );
+            expect(
+              tester.getTopRight(value).dx,
+              lessThanOrEqualTo(cell.right + .01),
+            );
+            expect(
+              tester.getCenter(value).dy,
+              greaterThan(tester.getCenter(find.byType(Image).at(i)).dy),
+            );
+          }
         }
       }
     },
@@ -202,116 +224,61 @@ void main() {
               .isButton,
           isFalse,
         );
-        final icon = tester.getCenter(find.byIcon(SurgeIcons.traffic));
-        expect(origin.dy, closeTo(icon.dy, 0.01));
-        // The note remains aligned to the card content, even when the
-        // station hit regions extend farther into the card padding.
-        final layout = tester.widget<OverviewTrafficSection>(section).layout;
-        expect(
-          tester.getTopRight(scope).dx,
-          closeTo((width + layout.cardInnerWidth - 1) / 2, 0.01),
-        );
+        final layout = tester.widget<OverviewStationRow>(section).layout;
         expect(
           tester.getTopLeft(scope).dx,
-          greaterThanOrEqualTo(tester.getTopRight(ring).dx + 3.7),
+          closeTo((width - layout.cardInnerWidth + 1) / 2, .01),
         );
-        expect(find.semantics.byLabel(action), findsNothing);
-        expect(find.byIcon(SurgeIcons.refresh), findsNothing);
-        expect(find.byType(SurgePressable), findsNWidgets(3));
+        expect(find.bySemanticsLabel(action), findsOneWidget);
+        final retry = find.byIcon(SurgeIcons.refresh);
+        expect(retry, findsOneWidget);
+        expect(find.byType(SurgePressable), findsNWidgets(4));
         await tester.tapAt(origin);
         expect(taps, 0);
+        await tester.tap(retry);
         await tester.tap(buttons.first);
-        expect(taps, 1);
+        expect(taps, 2);
         await tester.pumpWidget(build(true));
         await tester.pumpAndSettle();
         expect(tester.getCenter(scope), origin);
-        expect(find.semantics.byLabel(action), findsNothing);
         await tester.tapAt(origin);
         await tester.tapAt(tester.getCenter(buttons.first));
-        expect(taps, 1);
+        await tester.tapAt(tester.getCenter(retry));
+        expect(taps, 2);
       }
     }
   });
 
-  testWidgets('resumed totals skip only the ring reveal', (tester) async {
-    await tester.pumpWidget(_host());
-    await tester.pumpAndSettle();
-    final startX = tester.getCenter(ring).dx;
-    await tester.pumpWidget(
-      _host(
-        started: true,
-        animateTotal: false,
-        traffic: const Traffic(up: 10, down: 90),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(tester.getCenter(ring).dx, inExclusiveRange(82, startX));
-    expect(tester.widget<OverviewTrafficRing>(ring).animate, isFalse);
-    await tester.pumpAndSettle();
-    expect(note, findsNothing);
-    await tester.pumpWidget(
-      _host(started: true, traffic: const Traffic(up: 30, down: 100)),
-    );
-    expect(tester.widget<OverviewTrafficRing>(ring).animate, isTrue);
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('station fades stay clear of the ring during reversals', (
+  testWidgets('rapid reversals never shift the station or totals axes', (
     tester,
   ) async {
-    for (final width in [360.0, 384.0, 640.0]) {
+    for (final width in [320.0, 360.0, 384.0, 640.0]) {
       await tester.pumpWidget(_host(width: width));
       await tester.pumpAndSettle();
       final frame = tester.getRect(section);
-      final scale = (width / 384).clamp(0.86, 1.07);
-      var hidden = 0;
-      var fading = 0;
-      for (final (started, frames) in [
-        (true, 32),
-        (false, 16),
-        (true, 13),
-        (false, 32),
+      final totals = find.byType(OverviewTrafficMetrics);
+      final bounds = tester.getRect(totals);
+      for (final (started, paused) in [
+        (true, false),
+        (false, true),
+        (true, false),
+        (false, false),
       ]) {
-        await tester.pumpWidget(_host(width: width, started: started));
-        for (var i = 0; i < frames; i++) {
+        await tester.pumpWidget(
+          _host(width: width, started: started, paused: paused),
+        );
+        for (var i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 9));
           expect(tester.getRect(section), frame);
-          final bounds = tester.getRect(ring);
-          if (note.evaluate().isNotEmpty) {
-            expect(tester.getTopLeft(note).dx, greaterThan(bounds.right));
-          }
-          final preview = find.byType(OverviewLatencyPreview);
-          final opacity = tester
-              .widget<Opacity>(
-                find.ancestor(of: preview, matching: find.byType(Opacity)),
-              )
-              .opacity;
-          final t = (84 - bounds.width / scale) / 2;
-          if (t > 0.43 && t < 0.5) expect(opacity, 0);
-          if (opacity == 0) {
-            hidden++;
-            expect(buttons.hitTestable(), findsNothing);
-            expect(find.semantics.byLabel(RegExp('1132ms')), findsNothing);
-            continue;
-          }
-          if (opacity < 1) fading++;
-          if (tester.widget<OverviewLatencyPreview>(preview).horizontal) {
-            final iconsTop = tester.getBottomLeft(preview).dy - 25 * scale;
-            expect(
-              iconsTop - bounds.bottom,
-              greaterThanOrEqualTo(2 * scale - 0.01),
-            );
-          } else {
-            expect(
-              tester.getTopLeft(preview).dx - bounds.right,
-              greaterThanOrEqualTo(4 * scale - 0.01),
-            );
-          }
+          expect(tester.getRect(totals), bounds);
+          expect(
+            tester.getCenter(buttons.at(1)).dx,
+            closeTo(frame.center.dx, .01),
+          );
+          expect(buttons.hitTestable(), findsNWidgets(3));
+          expect(note, findsOneWidget);
         }
       }
-      expect(hidden, greaterThan(0));
-      expect(fading, greaterThan(0));
-      expect(buttons.hitTestable(), findsNWidgets(3));
       expect(tester.takeException(), isNull);
     }
   });
@@ -393,7 +360,7 @@ void main() {
             expect(center, closeTo(cell.center.dx, .15));
             expect(
               center,
-              closeTo(tester.getCenter(ring).dx + (i - 1) * cell.width, .15),
+              closeTo(tester.getCenter(section).dx + (i - 1) * cell.width, .15),
             );
             expect(start, greaterThanOrEqualTo(cell.left - .01));
             expect(end, lessThanOrEqualTo(cell.right + .01));
@@ -409,11 +376,11 @@ void main() {
             expect(
               tester.getRect(section).bottom -
                   tester.getRect(buttons.at(i)).bottom,
-              closeTo(11 * scale, 0.01),
+              closeTo(0, 0.01),
             );
             expect(
               tester.getSize(buttons.at(i)).height,
-              closeTo(32 * scale, 0.01),
+              closeTo((32 * scale).clamp(32, double.infinity), 0.01),
             );
           }
           if (status == _Status.fresh) fresh = anchors;
@@ -464,74 +431,51 @@ void main() {
   });
 
   testWidgets(
-    'one ring moves between compact direct and confirmed active layouts',
+    'pause retains totals and all three routes stay readable and tappable',
     (tester) async {
       var taps = 0;
       const totals = Traffic(up: 123, down: 456);
-      await tester.pumpWidget(_host(traffic: totals, onRetest: () => taps++));
-      await tester.pumpAndSettle();
-      final frame = tester.getRect(section);
-      final element = tester.element(ring);
-      expect(tester.getCenter(ring).dx, closeTo(192, 0.01));
-      expect(tester.getCenter(ring).dy - frame.top, closeTo(64, 0.01));
-      expect(tester.getSize(ring), const Size.square(84));
-      expect(
-        tester
-            .widget<OverviewRingReadout>(find.byType(OverviewRingReadout))
-            .traffic,
-        totals,
-      );
-      expect(find.byType(OverviewTrafficMetrics), findsNothing);
-      expect(find.text('🇩🇪'), findsNWidgets(3));
-      expect(bars, findsNothing);
-      expect(buttons, findsNWidgets(3));
-      for (var i = 0; i < 3; i++) {
-        expect(
-          tester.getSize(buttons.at(i)).width,
-          closeTo(frame.width / 3, 0.01),
+      for (final (started, paused) in [
+        (false, false),
+        (true, false),
+        (false, true),
+      ]) {
+        await tester.pumpWidget(
+          _host(
+            started: started,
+            paused: paused,
+            reduceMotion: paused,
+            traffic: totals,
+            onRetest: () => taps++,
+          ),
         );
-        expect(tester.getSize(buttons.at(i)).height, 32);
-        expect(find.bySemanticsLabel(RegExp('${1132 + i}ms')), findsOneWidget);
-        await tester.tap(buttons.at(i));
-        await tester.pump();
-        expect(taps, i + 1);
+        await tester.pumpAndSettle();
+        final metrics = tester.widget<OverviewTrafficMetrics>(
+          find.byType(OverviewTrafficMetrics),
+        );
+        expect(metrics.connected, started && !paused);
+        expect(metrics.traffic, totals);
+        expect(ring, findsNothing);
+        expect(find.text('🇩🇪'), findsNWidgets(3));
+        expect(bars, findsNothing);
+        expect(buttons, findsNWidgets(3));
+        for (var i = 0; i < 3; i++) {
+          expect(
+            tester.getSize(buttons.at(i)).width,
+            closeTo(tester.getSize(section).width / 3, .01),
+          );
+          expect(tester.getSize(buttons.at(i)).height, 32);
+          expect(
+            find.bySemanticsLabel(RegExp('${1132 + i}ms')),
+            findsOneWidget,
+          );
+          final before = taps;
+          await tester.tap(buttons.at(i));
+          await tester.pump();
+          expect(taps, before + 1);
+        }
       }
       await tester.pumpAndSettle();
-      await tester.pumpWidget(_host(started: true));
-      await tester.pump(const Duration(milliseconds: 70));
-      expect(tester.getCenter(ring).dx, inExclusiveRange(82, 192));
-      expect(buttons, findsNWidgets(3));
-      expect(buttons.hitTestable(), findsNothing);
-      await tester.pump(const Duration(milliseconds: 190));
-      expect(tester.getRect(section), frame);
-      expect(tester.element(ring), same(element));
-      expect(tester.getSize(ring), const Size.square(82));
-      expect(
-        tester.getCenter(ring).dy,
-        closeTo(tester.getCenter(bars.at(1)).dy, 0.01),
-      );
-      final titleCenter =
-          (tester.getTopLeft(find.byIcon(SurgeIcons.traffic)).dx +
-              tester.getTopRight(find.text('流量统计')).dx) /
-          2;
-      expect(tester.getCenter(ring).dx, closeTo(titleCenter, 0.01));
-      expect(tester.getCenter(ring).dx, closeTo(82, 1));
-      expect(find.byType(OverviewRingReadout), findsNothing);
-      expect(find.byType(OverviewTrafficMetrics), findsOneWidget);
-      expect(tester.widget<OverviewTrafficRing>(ring).connected, isTrue);
-      await tester.pumpWidget(_host(paused: true, traffic: totals));
-      await tester.pumpAndSettle();
-      expect(tester.widget<OverviewTrafficRing>(ring).connected, isFalse);
-      expect(
-        tester
-            .widget<OverviewTrafficMetrics>(find.byType(OverviewTrafficMetrics))
-            .traffic,
-        totals,
-      );
-      expect(bars, findsNWidgets(3));
-      await tester.pumpWidget(_host(reduceMotion: true));
-      expect(tester.getCenter(ring).dx, closeTo(192, 0.01));
-      expect(tester.getRect(section), frame);
     },
   );
 
@@ -545,9 +489,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final horizontal =
-            (width >= 360 && scale == 1) || (width >= 384 && scale == 1.2);
-        expect(bars, horizontal ? findsNothing : findsNWidgets(3));
+        expect(bars, findsNothing);
         expect(find.text('超时'), findsNWidgets(3));
         if (scale == 1 && width == 384) {
           expect(

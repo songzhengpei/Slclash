@@ -15,13 +15,25 @@ class OverviewTrafficHistory extends ValueNotifier<List<Traffic>> {
   (DateTime, Object?)? _session;
   int _generation = 0;
   int get generation => _generation;
+  bool get hasSession => _session != null;
+  int _sessionGeneration = 0;
+  int get sessionGeneration => _sessionGeneration;
 
   void syncSession(DateTime? startTime, Object? sessionId) {
     final session = startTime == null ? null : (startTime, sessionId);
     if (session == _session) return;
     _session = session;
+    _sessionGeneration++;
+    resetSamples();
+  }
+
+  // Changing the counter scope also invalidates in-flight traffic, but it
+  // must not restart the independent connection / memory sampler.
+  void resetSamples() {
     _generation++;
-    value = const [];
+    // A new session invalidates other dashboard readings even before the
+    // first traffic sample. Use a distinct list so listeners always hear it.
+    value = List<Traffic>.unmodifiable(const []);
   }
 
   void append(int generation, Traffic sample) {

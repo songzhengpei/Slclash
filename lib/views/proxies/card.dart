@@ -320,6 +320,7 @@ class CompactProxyName extends StatelessWidget {
     this.inline = false,
     this.refined = false,
     this.terminalDigits,
+    this.trailingControl = false,
   });
 
   final String name;
@@ -329,6 +330,11 @@ class CompactProxyName extends StatelessWidget {
   final bool refined;
   final String? terminalDigits;
 
+  /// A trailing chevron should follow the visible name, including when it
+  /// has been shortened. Ordinary proxy rows continue to fill their column.
+  final bool trailingControl;
+
+  static final _trailingSeparators = RegExp(r'[\s·•|/–—-]+$');
   static final _number = RegExp(r'[0-9]+');
   static final _terminalNumber = RegExp(r'[0-9]+$');
 
@@ -373,7 +379,10 @@ class CompactProxyName extends StatelessWidget {
     final glyph = painter.getClosestGlyphForOffset(Offset(available, 0));
     if (glyph == null) return '…$suffix';
     final cut = glyph.graphemeClusterCodeUnitRange.start;
-    final prefix = name.substring(0, cut).trimRight();
+    final lead = name.substring(0, cut);
+    final prefix = trailingControl
+        ? lead.replaceFirst(_trailingSeparators, '')
+        : lead.trimRight();
     return '$prefix…$suffix';
   }
 
@@ -400,7 +409,9 @@ class CompactProxyName extends StatelessWidget {
           return Semantics(
             excludeSemantics: true,
             label: name,
-            child: Align(alignment: Alignment.centerLeft, child: label(text)),
+            child: trailingControl
+                ? label(text)
+                : Align(alignment: Alignment.centerLeft, child: label(text)),
           );
         }
         painter.dispose();

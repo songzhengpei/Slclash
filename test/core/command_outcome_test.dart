@@ -243,6 +243,8 @@ void main() {
     expect(await core.getConnections(), '');
     expect(await core.getMemory(), '');
     expect(await core.getTrafficSnapshot(false), '');
+    expect(await core.getDashboardRuntime(), isNull);
+    expect(core.lastMethod, ActionMethod.getDashboardRuntime);
     expect(await core.getExternalProviders(), '');
   });
 

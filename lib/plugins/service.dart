@@ -140,6 +140,7 @@ class Service {
           ActionMethod.getTraffic ||
           ActionMethod.getTotalTraffic ||
           ActionMethod.getTrafficSnapshot ||
+          ActionMethod.getDashboardRuntime ||
           ActionMethod.getMemory ||
           ActionMethod.asyncTestDelay => const Duration(seconds: 6),
           ActionMethod.mediaCheck => const Duration(seconds: 15),

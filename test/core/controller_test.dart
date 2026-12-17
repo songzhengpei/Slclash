@@ -373,6 +373,63 @@ void main() {
       expect(result.totalTraffic.down, 0);
     });
 
+    test('dashboard rejects incomplete traffic but accepts reported zero', () async {
+      for (final raw in [
+        '',
+        'not json',
+        '[]',
+        '{"up":0,"down":0,"totalUp":0}',
+        '{"up":"0","down":0,"totalUp":0,"totalDown":0}',
+        '{"up":0,"down":0,"totalUp":-1,"totalDown":0}',
+      ]) {
+        when(() => mock.getTrafficSnapshot(true)).thenAnswer((_) async => raw);
+        expect(await controller.getDashboardTrafficSnapshot(true), isNull);
+      }
+      when(() => mock.getTrafficSnapshot(false)).thenAnswer(
+        (_) async => '{"up":0,"down":0,"totalUp":0,"totalDown":0}',
+      );
+      final zero = await controller.getDashboardTrafficSnapshot(false);
+      expect(zero?.traffic, const Traffic());
+      expect(zero?.totalTraffic, const Traffic());
+    });
+
+    test('dashboard runtime preserves real zeros and optional RSS', () async {
+      when(() => mock.getDashboardRuntime()).thenAnswer(
+        (_) async => {'connections': 3, 'memoryBytes': 1 << 33},
+      );
+      expect(await controller.getDashboardRuntime(), (
+        connections: 3,
+        memoryBytes: 1 << 33,
+      ));
+      for (final data in [
+        {'connections': 0},
+        {'connections': 0, 'memoryBytes': 0},
+        {'connections': 0, 'memoryBytes': 'invalid'},
+      ]) {
+        when(() => mock.getDashboardRuntime()).thenAnswer((_) async => data);
+        expect(await controller.getDashboardRuntime(), (
+          connections: 0,
+          memoryBytes: null,
+        ));
+      }
+      verifyNever(() => mock.getConnections());
+    });
+
+    test('dashboard runtime rejects missing or invalid counts', () async {
+      for (final data in [
+        null,
+        'unavailable',
+        {'memoryBytes': 1024},
+        {'connections': -1},
+        {'connections': 0.5},
+      ]) {
+        when(() => mock.getDashboardRuntime()).thenAnswer((_) async => data);
+        expect(await controller.getDashboardRuntime(), isNull);
+      }
+      when(() => mock.getDashboardRuntime()).thenThrow(Exception());
+      expect(await controller.getDashboardRuntime(), isNull);
+    });
+
     test('getMemory handles empty string', () async {
       when(() => mock.getMemory()).thenAnswer((_) async => '');
       final result = await controller.getMemory();

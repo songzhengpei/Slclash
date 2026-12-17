@@ -93,6 +93,22 @@ func TestKnownActionProducesExactlyOneResult(t *testing.T) {
 	}
 }
 
+func TestDashboardRuntimeReplyContainsOnlyAggregates(t *testing.T) {
+	result := captureTerminalResult(t, func() {
+		action := &Action{Id: "runtime#1", Method: "getDashboardRuntime"}
+		handleAction(action, ActionResult{Id: action.Id, Method: action.Method})
+	})
+	data, ok := result.Data.(map[string]any)
+	if !ok || result.Code != 0 || data["connections"] == nil {
+		t.Fatalf("missing runtime counters: %v", result.Code)
+	}
+	for key := range data {
+		if key != "connections" && key != "memoryBytes" {
+			t.Fatalf("unexpected field: %v", key)
+		}
+	}
+}
+
 func TestHandleDelFileDeletesOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "delete-me")
 	if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {

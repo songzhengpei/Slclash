@@ -357,6 +357,39 @@ abstract final class SlclashTypeScale {
   static final overviewRingUnit = overviewTrafficUnit.copyWith(fontSize: 10.5);
   static final overviewLatencyUnit = overviewTrafficUnit.copyWith(fontSize: 11);
 
+  // Dashboard session and monitoring variants retain the theme's typeface.
+  static const dashboardSession = TextStyle(
+    fontSize: 18,
+    height: 24 / 18,
+    fontWeight: FontWeight.w500,
+  );
+  static const dashboardSessionDetail = TextStyle(
+    fontSize: 13,
+    height: 17 / 13,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const dashboardSessionAction = TextStyle(fontWeight: FontWeight.w500);
+  static final dashboardRate = overviewTraffic.copyWith(fontSize: 23);
+  static final dashboardTotal = overviewTraffic.copyWith(
+    fontWeight: FontWeight.w500,
+  );
+  static final dashboardRateUnit = overviewTrafficUnit.copyWith(fontSize: 13);
+  static final dashboardStationValue = overviewLatency.copyWith(
+    fontSize: 20,
+    height: 1.25,
+  );
+  static final dashboardStationStatus = dashboardStationValue.copyWith(
+    fontSize: 16,
+    height: 25 / 16,
+  );
+  static final dashboardModuleMetric = overviewTraffic.copyWith(height: 1.25);
+  static final dashboardModuleSummary = dashboardModuleMetric.copyWith(
+    fontSize: 19,
+  );
+  static const dashboardModuleFigures = TextStyle(
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
   // Material-only fallback slots. They are intentionally not exposed through
   // SurgeTypography, so product code cannot use them as semantic roles.
   static const materialDisplayLarge = TextStyle(

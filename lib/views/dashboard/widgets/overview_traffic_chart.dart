@@ -8,14 +8,14 @@ import 'package:flutter/material.dart';
 // At one sample per second, 36 intervals bring a peak to center in 18s.
 const _slots = 37;
 
-List<Traffic> _visibleSamples(List<Traffic> samples) => samples.length <= _slots
+List<Traffic> visibleOverviewSamples(List<Traffic> samples) => samples.length <= _slots
     ? samples
     : samples.sublist(samples.length - _slots);
 
 /// Unit heights in chronological order. Both directions share one ceiling,
 /// including when only one direction has traffic.
 List<Offset> overviewTrafficHeights(List<Traffic> samples) {
-  final window = _visibleSamples(samples);
+  final window = visibleOverviewSamples(samples);
   double rate(num value) => value.isFinite && value > 0 ? value.toDouble() : 0;
   var ceiling = 16384.0;
   final rates = <Offset>[];
@@ -39,14 +39,12 @@ class OverviewTrafficChart extends StatefulWidget {
     required this.connected,
     required this.uploadColor,
     required this.downloadColor,
-    required this.filled,
   });
 
   final List<Traffic> samples;
   final bool connected;
   final Color uploadColor;
   final Color downloadColor;
-  final bool filled;
 
   @override
   State<OverviewTrafficChart> createState() => _OverviewTrafficChartState();
@@ -83,8 +81,8 @@ class _OverviewTrafficChartState extends State<OverviewTrafficChart>
   @override
   void didUpdateWidget(OverviewTrafficChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final before = _visibleSamples(oldWidget.samples);
-    final after = _visibleSamples(widget.samples);
+    final before = visibleOverviewSamples(oldWidget.samples);
+    final after = visibleOverviewSamples(widget.samples);
     if (widget.connected == oldWidget.connected &&
         (!widget.connected || listEquals(before, after))) {
       return;
@@ -119,7 +117,6 @@ class _OverviewTrafficChartState extends State<OverviewTrafficChart>
           slide: _slide,
           upload: widget.uploadColor,
           download: widget.downloadColor,
-          filled: widget.filled,
         ),
         child: const SizedBox.expand(),
       ),
@@ -140,7 +137,6 @@ class _TrafficPainter extends CustomPainter {
     required this.slide,
     required this.upload,
     required this.download,
-    required this.filled,
   }) : super(repaint: slide);
 
   final List<Offset> current;
@@ -148,7 +144,6 @@ class _TrafficPainter extends CustomPainter {
   final Animation<double> slide;
   final Color upload;
   final Color download;
-  final bool filled;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -185,7 +180,7 @@ class _TrafficPainter extends CustomPainter {
       final path = Path();
       var peak = 0.0;
       var last = Offset.zero;
-      final area = filled ? Path() : null;
+      final area = Path();
       for (var i = start; i < current.length; i++) {
         // The new segment enters from outside the viewport at full width.
         // It never starts as a vertical stroke squeezed against the edge.
@@ -197,17 +192,17 @@ class _TrafficPainter extends CustomPainter {
         peak = math.max(peak, height);
         final y = zero + direction * extent * height;
         if (i == start) {
-          area?.moveTo(x, zero);
-          area?.lineTo(x, y);
+          area.moveTo(x, zero);
+          area.lineTo(x, y);
           path.moveTo(x, y);
         } else if (last.dy == zero && y == zero) {
-          area?.lineTo(x, zero);
+          area.lineTo(x, zero);
           path.moveTo(x, y);
         } else {
           // Horizontal tangents keep each segment inside its sample bounds.
           final mid = (last.dx + x) / 2;
           path.cubicTo(mid, last.dy, mid, y, x, y);
-          area?.cubicTo(mid, last.dy, mid, y, x, y);
+          area.cubicTo(mid, last.dy, mid, y, x, y);
         }
         last = Offset(x, y);
       }
@@ -216,20 +211,18 @@ class _TrafficPainter extends CustomPainter {
         canvas.drawCircle(last, 1, Paint()..color = color);
         return;
       }
-      if (area != null) {
-        area
-          ..lineTo(last.dx, zero)
-          ..close();
-        canvas.drawPath(
-          area,
-          Paint()
-            ..shader = ui.Gradient.linear(
-              left,
-              Offset(0, zero + direction * extent * peak),
-              [faint, color.withValues(alpha: .25)],
-            ),
-        );
-      }
+      area
+        ..lineTo(last.dx, zero)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            left,
+            Offset(0, zero + direction * extent * peak),
+            [faint, color.withValues(alpha: .25)],
+          ),
+      );
       canvas.drawPath(
         path,
         Paint()
@@ -249,6 +242,5 @@ class _TrafficPainter extends CustomPainter {
   bool shouldRepaint(_TrafficPainter oldDelegate) =>
       !listEquals(current, oldDelegate.current) ||
       upload != oldDelegate.upload ||
-      download != oldDelegate.download ||
-      filled != oldDelegate.filled;
+      download != oldDelegate.download;
 }

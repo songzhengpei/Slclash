@@ -189,6 +189,35 @@ class SurgeTypography extends ThemeExtension<SurgeTypography> {
         : SlclashTypeScale.overviewTraffic,
   );
 
+  TextStyle get dashboardSession =>
+      cardTitle.merge(SlclashTypeScale.dashboardSession);
+  TextStyle get dashboardSessionDetail =>
+      supporting.merge(SlclashTypeScale.dashboardSessionDetail);
+  TextStyle get dashboardSessionAction =>
+      controlLabel.merge(SlclashTypeScale.dashboardSessionAction);
+  TextStyle dashboardTraffic({required bool rate}) => metric.merge(
+    rate ? SlclashTypeScale.dashboardRate : SlclashTypeScale.dashboardTotal,
+  );
+  TextStyle dashboardTrafficUnit({required bool rate}) => controlLabel.merge(
+    rate
+        ? SlclashTypeScale.dashboardRateUnit
+        : SlclashTypeScale.overviewTrafficUnit,
+  );
+  TextStyle get dashboardStationName =>
+      controlLabel.merge(SlclashTypeScale.dashboardRateUnit);
+  TextStyle dashboardStation({required bool measured}) =>
+      dashboardLatencyValue.merge(
+        measured
+            ? SlclashTypeScale.dashboardStationValue
+            : SlclashTypeScale.dashboardStationStatus,
+      );
+  TextStyle get dashboardModuleMetric =>
+      metric.merge(SlclashTypeScale.dashboardModuleMetric);
+  TextStyle get dashboardModuleSummary =>
+      metric.merge(SlclashTypeScale.dashboardModuleSummary);
+  TextStyle get dashboardModuleLarge =>
+      metricLarge.merge(SlclashTypeScale.dashboardModuleFigures);
+
   @override
   SurgeTypography copyWith({
     TextStyle? rootAppBarTitle,

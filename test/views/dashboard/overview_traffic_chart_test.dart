@@ -14,7 +14,6 @@ const _idle = Traffic();
 Future<CustomPainter> _pump(
   WidgetTester tester,
   List<Traffic> samples, {
-  bool filled = true,
   bool connected = true,
   bool reduceMotion = true,
 }) async {
@@ -33,7 +32,6 @@ Future<CustomPainter> _pump(
             downloadColor: connected
                 ? const Color(0xFF00FF00)
                 : const Color(0xFFA5A5A1),
-            filled: filled,
           ),
         ),
       ),
@@ -295,20 +293,15 @@ void main() {
     (tester) async {
       const samples = [_peak, _peak, _idle, _idle, _peak];
       final fill = await _pixels(tester, await _pump(tester, samples));
-      final plain = await _pixels(
-        tester,
-        await _pump(tester, samples, filled: false),
-      );
       // First peak starts at x=257. An implicit diagonal close would drop this pixel.
       expect(_alpha(fill, 260, 24), greaterThan(0));
       expect(_alpha(fill, 260, 24), lessThan(_alpha(fill, 260, 10)));
-      expect(_alpha(plain, 260, 24), 0);
-      expect(_alpha(plain, 260, 1), greaterThan(120));
+      expect(_alpha(fill, 260, 1), greaterThan(120));
       expect(_alpha(fill, 252, 1), 0);
       expect(_alpha(fill, 277, 24), 0);
       expect(_alpha(fill, 288, 24), greaterThan(0));
-      for (var y = 40; y < _size.height; y++) {
-        expect(_alpha(fill, 260, y), _alpha(plain, 260, y));
+      for (var y = 46; y < _size.height; y++) {
+        expect(_alpha(fill, 260, y), 0);
       }
     },
   );

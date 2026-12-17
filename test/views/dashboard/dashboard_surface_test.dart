@@ -6,7 +6,6 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard.dart';
 import 'package:fl_clash/views/dashboard/dashboard_surface.dart';
-import 'package:fl_clash/views/dashboard/hero_identity_lab.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/views/dashboard/widgets/surge_dashboard_hero.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -44,7 +43,6 @@ Iterable<_ThemeCase> _dashboardThemes() sync* {
 Widget _buildDashboardApp({
   required _ThemeCase theme,
   required DashboardSurfaceVariant variant,
-  Widget home = const DashboardView(),
 }) {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
@@ -72,7 +70,7 @@ Widget _buildDashboardApp({
         textTheme: textTheme,
         extensions: [theme.surge, typography],
       ),
-      home: home,
+      home: const DashboardView(),
     ),
   );
 }
@@ -83,20 +81,6 @@ Widget _directChildOf(WidgetTester tester, Finder finder) {
     child ??= element.widget;
   });
   return child!;
-}
-
-double _chroma(Color color) {
-  final maxChannel = [
-    color.r,
-    color.g,
-    color.b,
-  ].reduce((a, b) => a > b ? a : b);
-  final minChannel = [
-    color.r,
-    color.g,
-    color.b,
-  ].reduce((a, b) => a < b ? a : b);
-  return maxChannel - minChannel;
 }
 
 BoxDecoration _outerCardDecoration(WidgetTester tester, Type cardType) {
@@ -115,50 +99,29 @@ void main() {
     debugDashboardSurfaceVariantOverride = null;
   });
 
-  testWidgets('outbound card has no background pattern for any icon', (
+  testWidgets('outbound card has no background pattern or long-press menu', (
     tester,
   ) async {
     addTearDown(tester.view.reset);
     tester.view
       ..physicalSize = const Size(1080, 2400)
       ..devicePixelRatio = 450 / 160;
-
-    Future<void> render([Widget home = const DashboardView()]) async {
-      await tester.pumpWidget(
-        _buildDashboardApp(
-          theme: themeCases.first,
-          variant: DashboardSurfaceVariant.control,
-          home: home,
-        ),
-      );
-      await tester.pump();
-    }
-
-    await render();
-    final lab = tester.widget<HeroIdentityLab>(find.byType(HeroIdentityLab));
-    for (final identity in HeroIdentity.values) {
-      await render(
-        Scaffold(
-          body: Center(
-            child: Builder(
-              builder: (context) => lab.builder(context, identity),
-            ),
-          ),
-        ),
-      );
-      final fill = tester.widget<HeroActiveFill>(find.byType(HeroActiveFill));
-      // Only inspect the layers between the content and its fill.
-      tester.element(find.byWidget(fill.child)).visitAncestorElements((
-        element,
-      ) {
-        expect(
-          element.widget,
-          isNot(isA<CustomPaint>()),
-          reason: identity.name,
-        );
-        return element.widget != fill;
-      });
-    }
+    await tester.pumpWidget(
+      _buildDashboardApp(
+        theme: themeCases.first,
+        variant: DashboardSurfaceVariant.control,
+      ),
+    );
+    await tester.pump();
+    final fill = tester.widget<HeroActiveFill>(find.byType(HeroActiveFill));
+    // Only inspect the layers between the content and its fill.
+    tester.element(find.byWidget(fill.child)).visitAncestorElements((element) {
+      expect(element.widget, isNot(isA<CustomPaint>()));
+      return element.widget != fill;
+    });
+    await tester.longPress(find.byType(HeroActiveFill));
+    await tester.pump();
+    expect(find.byType(Dialog), findsNothing);
   });
 
   group('resolveDashboardSurfaceVariant', () {
@@ -201,7 +164,7 @@ void main() {
       }
     });
 
-    test('activates matte and ambient only in profile mode', () {
+    test('activates only matte for renewed builds', () {
       expect(
         resolveDashboardSurfaceVariant(rawValue: 'matte', isProfileMode: true),
         DashboardSurfaceVariant.matte,
@@ -211,7 +174,7 @@ void main() {
           rawValue: ' ambient ',
           isProfileMode: true,
         ),
-        DashboardSurfaceVariant.ambient,
+        DashboardSurfaceVariant.control,
       );
     });
   });
@@ -247,14 +210,6 @@ void main() {
             borderRadius: radius,
             variant: DashboardSurfaceVariant.matte,
           );
-          final ambient = DashboardSurface.cardDecoration(
-            surge: themeCase.surge,
-            brightness: themeCase.scheme.brightness,
-            borderRadius: radius,
-            variant: DashboardSurfaceVariant.ambient,
-          );
-
-          expect(ambient, matte);
           expect(matte.color, themeCase.surge.card);
           expect(matte.borderRadius, radius);
 
@@ -282,52 +237,13 @@ void main() {
           );
         },
       );
-
-      test(
-        '${themeCase.name}: bodyDecoration isolates ambient and blends top edge',
-        () {
-          expect(
-            DashboardSurface.bodyDecoration(
-              surge: themeCase.surge,
-              brightness: themeCase.scheme.brightness,
-              variant: DashboardSurfaceVariant.control,
-            ),
-            isNull,
-          );
-          expect(
-            DashboardSurface.bodyDecoration(
-              surge: themeCase.surge,
-              brightness: themeCase.scheme.brightness,
-              variant: DashboardSurfaceVariant.matte,
-            ),
-            isNull,
-          );
-
-          final ambientBody = DashboardSurface.bodyDecoration(
-            surge: themeCase.surge,
-            brightness: themeCase.scheme.brightness,
-            variant: DashboardSurfaceVariant.ambient,
-          );
-          expect(ambientBody, isNotNull);
-          expect(ambientBody!.color, themeCase.surge.background);
-          final gradient = ambientBody.gradient! as LinearGradient;
-          expect(gradient.colors.first, themeCase.surge.background);
-          expect(gradient.colors.last, themeCase.surge.background);
-          expect(gradient.colors[2], isNot(themeCase.surge.background));
-          expect(_chroma(gradient.colors[2]), lessThanOrEqualTo(0.06));
-          if (themeCase.name.startsWith('grayBlack')) {
-            expect(_chroma(gradient.colors[2]), lessThanOrEqualTo(0.02));
-          }
-        },
-      );
     }
   });
 
   group('DashboardView surface integration', () {
     for (final theme in themeCases) {
       testWidgets(
-        '${theme.name}: preserves geometry, shares matte and ambient cards, '
-        'and isolates the ambient background',
+        '${theme.name}: preserves geometry and a flat page behind matte cards',
         (tester) async {
           addTearDown(tester.view.reset);
           tester.view
@@ -356,20 +272,8 @@ void main() {
               tester,
               find.byType(DashboardBodySurface),
             );
-            if (variant == DashboardSurfaceVariant.ambient) {
-              expect(body, isA<DecoratedBox>());
-              expect(
-                (body as DecoratedBox).decoration,
-                DashboardSurface.bodyDecoration(
-                  surge: theme.surge,
-                  brightness: theme.scheme.brightness,
-                  variant: variant,
-                ),
-              );
-            } else {
-              expect(body, isA<ColoredBox>());
-              expect((body as ColoredBox).color, theme.surge.background);
-            }
+            expect(body, isA<ColoredBox>());
+            expect((body as ColoredBox).color, theme.surge.background);
 
             return (
               bounds: [
@@ -389,10 +293,6 @@ void main() {
           expect(matte.bounds, control.bounds);
           expect(matte.card.gradient, isA<LinearGradient>());
           expect(matte.card.boxShadow, isNotEmpty);
-
-          final ambient = await render(DashboardSurfaceVariant.ambient);
-          expect(ambient.bounds, control.bounds);
-          expect(ambient.card, matte.card);
         },
       );
     }

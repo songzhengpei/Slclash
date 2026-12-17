@@ -82,6 +82,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
     required this.items,
     required this.onChanged,
     required this.height,
+    this.trackHeight,
     required this.padding,
     required this.backgroundColor,
     required this.selectedSurfaceColor,
@@ -103,6 +104,9 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
   final List<SurgeSegmentedItem<T>> items;
   final ValueChanged<T> onChanged;
   final double? height;
+
+  /// Optional visual height. The full [height] remains tappable.
+  final double? trackHeight;
   final EdgeInsetsGeometry padding;
   final Color backgroundColor;
   final Color selectedSurfaceColor;
@@ -250,7 +254,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
       final corners = BorderRadius.circular(outerRadius);
       if (glass) {
         return SizedBox(
-          height: height,
+          height: trackHeight ?? height,
           child: DashboardFrostedSurface(
             glass04: glass04,
             base: backgroundColor,
@@ -261,7 +265,7 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
         );
       }
       return Container(
-        height: height,
+        height: trackHeight ?? height,
         decoration: BoxDecoration(
           color: backgroundColor,
           borderRadius: corners,
@@ -270,11 +274,13 @@ class SurgeSlidingSegmentedControl<T> extends StatelessWidget {
       );
     }
 
-    return track(
+    return SizedBox(
+      height: height,
       child: Stack(
+        alignment: Alignment.center,
         children: [
           // Only the moving surface is inset. Each button owns its full slot.
-          Positioned.fill(
+          track(
             child: Padding(
               padding: padding,
               child: AnimatedAlign(

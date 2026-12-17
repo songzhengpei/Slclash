@@ -72,6 +72,21 @@ void main() {
       },
     );
 
+    test('dashboard runtime uses the short read budget and one reply', () async {
+      const runtime = Action(
+        id: 'sample',
+        method: ActionMethod.getDashboardRuntime,
+        data: null,
+      );
+      const data = {'connections': 0, 'memoryBytes': 1024};
+      respond = (request) {
+        expect(request, {'timeout-ms': 6000, ...runtime.toJson()});
+        expect(request['method'], 'getDashboardRuntime');
+        return jsonEncode({...runtime.toJson(), 'code': 0, 'data': data});
+      };
+      expect((await service.invokeAction(runtime))?.data, data);
+    });
+
     test('transport and non-correlated receipts stay unconfirmed', () async {
       for (final data in [
         '',

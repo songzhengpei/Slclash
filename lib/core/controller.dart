@@ -384,6 +384,45 @@ class CoreController {
     return TrafficSnapshot.fromJson(json.decode(trafficSnapshotString));
   }
 
+  /// A missing or incomplete dashboard sample must not replace the last
+  /// confirmed totals with zeros, especially after a counter scope change.
+  Future<TrafficSnapshot?> getDashboardTrafficSnapshot(bool onlyProxy) async {
+    final raw = await _interface.getTrafficSnapshot(onlyProxy);
+    if (raw.isEmpty) return null;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic>) return null;
+      for (final key in const ['up', 'down', 'totalUp', 'totalDown']) {
+        final value = data[key];
+        if (value is! num || !value.isFinite || value < 0) return null;
+      }
+      return TrafficSnapshot.fromJson(data);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<Object?> getDashboardInsights(String fields) =>
+      _interface.getDashboardRuntime(fields);
+
+  /// All active core connections and optional core process RSS, in bytes.
+  Future<({int connections, int? memoryBytes})?> getDashboardRuntime() async {
+    try {
+      final reply = await _interface.getDashboardRuntime();
+      if (reply case {'connections': final int count} when count >= 0) {
+        final rss = reply['memoryBytes'];
+        return (
+          connections: count,
+          memoryBytes: rss is int && rss > 0 ? rss : null,
+        );
+      }
+    } on Exception {
+      // A failed read must not look like a successful zero-connection sample.
+      return null;
+    }
+    return null;
+  }
+
   Future<int> getMemory() async {
     final value = await _interface.getMemory();
     if (value.isEmpty) {

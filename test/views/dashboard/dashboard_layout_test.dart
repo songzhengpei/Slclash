@@ -185,8 +185,8 @@ void main() {
 
       expect(hero.topRowToModeGap - layout.legacy(16), closeTo(32, 0.001));
       expect(hero.modeCardHeight - layout.legacy(80), closeTo(38, 0.001));
-      expect(hero.modeToSwitchGap - layout.legacy(12), closeTo(16, 0.001));
-      expect(hero.switchToSelectorGap - layout.legacy(12), closeTo(14, 0.001));
+      expect(hero.controlsTopGap - layout.legacy(12), closeTo(16, 0.001));
+      expect(hero.controlsGap - layout.legacy(12), closeTo(14, 0.001));
     });
 
     test('preserves enlarged dashboard text without changing primary rows', () {
