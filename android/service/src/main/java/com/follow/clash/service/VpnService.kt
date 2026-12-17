@@ -1,5 +1,6 @@
 package com.follow.clash.service
 
+import com.follow.clash.common.ServiceLabels
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.ProxyInfo
@@ -325,7 +326,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
                     }
                 }
             }
-            setSession("FlClash")
+            setSession(ServiceLabels.brand)
             setBlocking(false)
             if (Build.VERSION.SDK_INT >= 29) {
                 setMetered(false)

@@ -1,12 +1,12 @@
 import 'dart:math';
 
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +27,17 @@ import 'proxy_section.dart';
 import 'scrolling_label.dart';
 
 typedef GroupNameProxiesMap = Map<String, List<Proxy>>;
+
+// Profiles defaults to [] until Drift returns its first result. A group
+// refresh can outlive that result on a fresh installation.
+bool proxyProfilesConfirmedEmpty(
+  AsyncValue<List<Profile>> stored,
+  List<Profile> profiles,
+) =>
+    !stored.isLoading &&
+    !stored.hasError &&
+    stored.value?.isEmpty == true &&
+    profiles.isEmpty;
 
 class ProxyListScrollbar extends StatelessWidget {
   const ProxyListScrollbar({
@@ -126,6 +137,25 @@ class _ColumnPosition extends ScrollPositionWithSingleContext {
 
 double proxySectionInset({required bool refinedPair, bool renewal = useR53}) =>
     refinedPair && !renewal ? 10 : 16;
+
+void scrollToProxyOffset(
+  BuildContext context,
+  ScrollController controller,
+  double offset,
+) {
+  if (!controller.hasClients) return;
+  final position = controller.position;
+  final target = offset.clamp(position.minScrollExtent, position.maxScrollExtent);
+  if (MediaQuery.disableAnimationsOf(context)) {
+    controller.jumpTo(target);
+  } else {
+    controller.animateTo(
+      target,
+      duration: SurgeMotion.scroll,
+      curve: Curves.easeIn,
+    );
+  }
+}
 
 class ProxiesListView extends StatefulWidget {
   const ProxiesListView({super.key, this.labController, this.columns = 1});
@@ -584,6 +614,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
   }
 
   void _scrollToGroupSelected(String groupName) {
+    if (!mounted || !_controller.hasClients) return;
     if (_fold?.clock.isAnimating == true) {
       _fold?.finish();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -594,7 +625,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
     final currentInitOffset = _getGroupOffset(groupName);
     final currentGroups = getCurrentGroups();
     final proxies = currentGroups.getGroup(groupName)?.all;
-    _jumpTo(
+    scrollToProxyOffset(
+      context,
+      _controller,
       currentInitOffset +
           getScrollToSelectedOffset(
             columns: widget.columns,
@@ -602,19 +635,6 @@ class _ProxiesListViewState extends State<ProxiesListView>
             proxies: proxies ?? [],
           ),
     );
-  }
-
-  void _jumpTo(double offset) {
-    if (mounted && _controller.hasClients) {
-      _controller.animateTo(
-        offset.clamp(
-          _controller.position.minScrollExtent,
-          _controller.position.maxScrollExtent,
-        ),
-        duration: SurgeMotion.scroll,
-        curve: Curves.easeIn,
-      );
-    }
   }
 
   Widget _buildSections(ProxiesListState state, int? profileId) {
@@ -791,6 +811,24 @@ class _ProxiesListViewState extends State<ProxiesListView>
         final freshness = snapshotState.freshness;
         if (!hasGroups) {
           _sectionState = null;
+          final zh =
+              useR54 && Localizations.localeOf(context).languageCode == 'zh';
+          if (useR54 &&
+              proxyProfilesConfirmedEmpty(
+                ref.watch(profilesStreamProvider),
+                ref.watch(profilesProvider),
+              )) {
+            return NullStatus(
+              label: context.appLocalizations.noProfiles,
+              symbol: const ProxyStatusSymbol(size: 52),
+              action: EmptyStatusAction(
+                label: zh ? '前往配置' : context.appLocalizations.profiles,
+                icon: SurgeIcons.forward,
+                onPressed: () =>
+                    ref.read(currentPageLabelProvider.notifier).toProfiles(),
+              ),
+            );
+          }
           final isFailed = freshness == ProxyGroupsFreshnessState.failed;
           final isRefreshing =
               freshness == ProxyGroupsFreshnessState.refreshing;
@@ -809,17 +847,17 @@ class _ProxiesListViewState extends State<ProxiesListView>
             ProxiesEmptyStateKind.loading =>
               context.appLocalizations.syncingProxyGroups,
             ProxiesEmptyStateKind.timeout =>
-              context.appLocalizations.providerNotReady,
+              zh ? '提供者未就绪' : context.appLocalizations.providerNotReady,
             ProxiesEmptyStateKind.coreUnavailable =>
               context.appLocalizations.proxyCoreUnavailable,
             ProxiesEmptyStateKind.failed =>
-              context.appLocalizations.providerLoadFailed,
+              zh ? '提供者加载失败' : context.appLocalizations.providerLoadFailed,
             ProxiesEmptyStateKind.empty =>
               context.appLocalizations.noProxyGroups,
           };
           final emptyDescription = switch (emptyKind) {
             ProxiesEmptyStateKind.loading =>
-              context.appLocalizations.fetchingProviderNodes,
+              zh ? '正在从提供者获取节点，请稍候。' : context.appLocalizations.fetchingProviderNodes,
             ProxiesEmptyStateKind.timeout =>
               context.appLocalizations.checkNetworkAndRetry,
             ProxiesEmptyStateKind.coreUnavailable =>
@@ -959,7 +997,10 @@ class ListHeader extends StatefulWidget {
   final int playbackOrder;
   final ProxyLabelPlaybackCoordinator labelPlaybackCoordinator;
 
+  final bool renewed;
+
   const ListHeader({
+    this.renewed = useR54,
     super.key,
     this.enterAnimated = true,
     this.material,
@@ -1093,6 +1134,7 @@ class _ListHeaderState extends State<ListHeader> {
     );
     final translucent =
         widget.material != null && widget.material != HeaderMaterial.solid;
+    final empty = widget.renewed && widget.group.all.isEmpty;
     final card = Material(
       key: widget.key,
       color: Colors.transparent,
@@ -1120,9 +1162,7 @@ class _ListHeaderState extends State<ListHeader> {
           scaleFeedback: false,
           overlayInsets: EdgeInsets.symmetric(vertical: surge.spacing.hairline),
           overlayBaseColor: surge.card,
-          onTap: () {
-            _handleChange(groupName);
-          },
+          onTap: empty ? null : () => _handleChange(groupName),
           child: Stack(
             children: [
               Padding(
@@ -1136,10 +1176,12 @@ class _ListHeaderState extends State<ListHeader> {
                     Flexible(
                       child: Consumer(
                         builder: (_, ref, _) {
-                          final proxyName = ref
+                          final proxyName = empty ? '' : ref
                               .watch(selectedProxyNameProvider(groupName))
                               .takeFirstValid([]);
-                          final displayLabel = proxyName.isEmpty
+                          final displayLabel = empty
+                              ? context.appLocalizations.proxyGroupEmpty
+                              : proxyName.isEmpty
                               ? ''
                               : proxyFullDisplayName(
                                   visibleName: proxyName,
@@ -1147,7 +1189,7 @@ class _ListHeaderState extends State<ListHeader> {
                                     realSelectedProxyStateProvider(proxyName),
                                   ),
                                 );
-                          final tooltipMessage = displayLabel.isNotEmpty
+                          final tooltipMessage = !empty && displayLabel.isNotEmpty
                               ? displayLabel
                               : groupName;
                           return LongPressFullText(
@@ -1166,7 +1208,7 @@ class _ListHeaderState extends State<ListHeader> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      if (proxyDetailEnabled)
+                                      if (proxyDetailEnabled || empty)
                                         ProxyGroupTitle(
                                           name: groupName,
                                           type: widget.group.type,
@@ -1194,7 +1236,7 @@ class _ListHeaderState extends State<ListHeader> {
                                               widget.labelPlaybackCoordinator,
                                           expanded: isExpand,
                                           hierarchy: proxyHierarchyEnabled,
-                                          detail: proxyDetailEnabled,
+                                          detail: proxyDetailEnabled || empty,
                                         ),
                                       ),
                                     ],
@@ -1206,7 +1248,7 @@ class _ListHeaderState extends State<ListHeader> {
                         },
                       ),
                     ),
-                    _buildActions(context),
+                    if (!empty) _buildActions(context),
                   ],
                 ),
               ),

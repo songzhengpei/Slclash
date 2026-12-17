@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/surge/surge_feedback.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
@@ -37,7 +38,8 @@ class SmartAutoStopApplicationsItem extends ConsumerWidget {
 class SmartPauseApplicationsPage extends ConsumerStatefulWidget {
   const SmartPauseApplicationsPage({
     super.key,
-    this.renewal = uiRenewalEnabled && const bool.fromEnvironment('SLCLASH_R41'),
+    this.renewal =
+        uiRenewalEnabled && const bool.fromEnvironment('SLCLASH_R41'),
   });
 
   final bool renewal;
@@ -63,20 +65,33 @@ class _SmartPauseApplicationsPageState
     },
   );
 
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  bool _openingSettings = false;
+  int _permissionRequest = 0;
+
   Future<void> _authorize() async {
-    final opened = await service?.openUsageAccessSettings() ?? false;
-    if (!opened && mounted) {
-      final zh = Localizations.localeOf(context).languageCode == 'zh';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            zh
-                ? '请在系统设置中搜索“使用情况访问权限”'
-                : 'Open Usage access in Android Settings',
-          ),
-        ),
-      );
+    if (_openingSettings) return;
+    _openingSettings = true;
+    _messenger.currentState?.removeCurrentSnackBar();
+    var opened = false;
+    try {
+      opened = await service?.openUsageAccessSettings() ?? false;
+    } catch (_) {
+      // Some Android builds do not expose a usage access settings activity.
+    } finally {
+      _openingSettings = false;
     }
+    if (opened || !mounted || ModalRoute.isCurrentOf(context) == false) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    showPageFeedback(
+      context,
+      _messenger.currentState!,
+      renewal: widget.renewal,
+      tone: SurgeFeedbackTone.error,
+      message: zh
+          ? '无法打开授权页。请在系统设置中搜索“使用情况访问权限”，选择 SlClash。'
+          : 'Could not open settings. In Android Settings, search for Usage access and select SlClash.',
+    );
   }
 
   @override
@@ -89,13 +104,15 @@ class _SmartPauseApplicationsPageState
   }
 
   Future<void> _refreshPermission() async {
+    final request = ++_permissionRequest;
     var granted = false;
     try {
       granted = await service?.hasUsageAccess() ?? false;
     } catch (_) {
       /* Show the unavailable state. */
     }
-    if (mounted) setState(() => _permission = granted);
+    if (!mounted || request != _permissionRequest) return;
+    setState(() => _permission = granted);
   }
 
   @override
@@ -117,7 +134,7 @@ class _SmartPauseApplicationsPageState
       vpnSettingProvider.select((vpn) => vpn.smartAutoStopApplications),
     );
     final surge = SurgeTheme.of(context);
-    return CommonScaffold(
+    final page = CommonScaffold(
       title: zh ? '触发应用' : 'Trigger apps',
       backgroundColor: SurgeTheme.of(context).background,
       searchState: widget.renewal
@@ -274,6 +291,7 @@ class _SmartPauseApplicationsPageState
                   return PackageSelectionList(
                     controller: _controller,
                     packages: visible,
+                    filtered: packages.isNotEmpty && _query.isNotEmpty,
                     selected: selected,
                     onChanged: (packageName, checked) =>
                         ref.read(vpnSettingProvider.notifier).update((vpn) {
@@ -295,6 +313,7 @@ class _SmartPauseApplicationsPageState
         ),
       ),
     );
+    return ScaffoldMessenger(key: _messenger, child: page);
   }
 }
 

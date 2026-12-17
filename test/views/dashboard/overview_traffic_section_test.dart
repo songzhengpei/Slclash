@@ -69,7 +69,10 @@ Widget _host({
           width: width,
           child: Center(
             child: SizedBox(
-              width: layout.cardInnerWidth - 1,
+              width:
+                  layout.cardInnerWidth -
+                  1 +
+                  2 * OverviewTrafficSection.stationInset(layout),
               child: OverviewTrafficSection(
                 started: started,
                 paused: paused,
@@ -117,6 +120,42 @@ void main() {
   );
   final note = find.text('仅统计代理');
 
+  testWidgets(
+    'narrow and enlarged traffic keeps scope and readable four-digit values',
+    (tester) async {
+      for (final width in [280.0, 320.0, 384.0]) {
+        for (final scale in [1.3, 1.5, 2.0]) {
+          await tester.pumpWidget(
+            _host(
+              width: width,
+              scale: scale,
+              traffic: const Traffic(up: 1073636966, down: 1125792532668416),
+              reduceMotion: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(note, findsOneWidget);
+          expect(ring, findsOneWidget);
+          expect(bars, findsNWidgets(3));
+          final meter = find.byType(OverviewTrafficMetrics);
+          expect(
+            tester.getTopLeft(meter).dx,
+            greaterThan(tester.getTopRight(ring).dx),
+          );
+          expect(
+            tester.getTopLeft(bars.first).dy,
+            greaterThan(tester.getBottomLeft(meter).dy),
+          );
+          expect(
+            tester.getSize(find.byType(OverviewLatencyPreview)).width,
+            tester.getSize(section).width,
+          );
+        }
+      }
+    },
+  );
+
   testWidgets('idle note stays read-only and only the stations can retest', (
     tester,
   ) async {
@@ -132,6 +171,7 @@ void main() {
         (360.0, 1.15),
         (384.0, 1.0),
         (384.0, 1.15),
+        (384.0, 1.2),
         (412.0, 1.0),
       ]) {
         var taps = 0;
@@ -164,9 +204,12 @@ void main() {
         );
         final icon = tester.getCenter(find.byIcon(SurgeIcons.traffic));
         expect(origin.dy, closeTo(icon.dy, 0.01));
+        // The note remains aligned to the card content, even when the
+        // station hit regions extend farther into the card padding.
+        final layout = tester.widget<OverviewTrafficSection>(section).layout;
         expect(
           tester.getTopRight(scope).dx,
-          closeTo(tester.getTopRight(section).dx, 0.01),
+          closeTo((width + layout.cardInnerWidth - 1) / 2, 0.01),
         );
         expect(
           tester.getTopLeft(scope).dx,
@@ -280,6 +323,7 @@ void main() {
         (360.0, 1.0),
         (360.0, 1.15),
         (384.0, 1.0),
+        (384.0, 1.2),
         (412.0, 1.0),
         (640.0, 1.0),
       ]) {
@@ -313,6 +357,7 @@ void main() {
           expect(bars, findsNothing);
           expect(tester.takeException(), isNull);
           final anchors = <Offset>[];
+          double? previousEnd;
           for (var i = 0; i < 3; i++) {
             final value = find.descendant(
               of: buttons.at(i),
@@ -340,6 +385,10 @@ void main() {
             final imageWidth = tester.getTopRight(logo).dx - left;
             final start = left + imageWidth * (i == 0 ? .09 : .08);
             final end = tester.getTopRight(value).dx;
+            if (fontScale > 1.15 && previousEnd != null) {
+              expect(start - previousEnd, greaterThanOrEqualTo(7.99));
+            }
+            previousEnd = end;
             final center = (start + end) / 2;
             expect(center, closeTo(cell.center.dx, .15));
             expect(
@@ -373,6 +422,31 @@ void main() {
       }
     },
   );
+
+  testWidgets('large idle stations accept a single tap at either edge', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      _host(scale: 1.2, latency: 1234, onRetest: () => taps++),
+    );
+    await tester.pumpAndSettle();
+    final first = tester.getRect(find.byType(Image).first);
+    final last = tester.getRect(
+      find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == '1236ms'),
+    );
+    final edges = [
+      first.centerLeft + Offset(first.width * .1, 0),
+      last.centerRight - const Offset(1, 0),
+      tester.getRect(buttons.first).centerLeft + const Offset(1, 0),
+      tester.getRect(buttons.last).centerRight - const Offset(1, 0),
+    ];
+    for (final (index, point) in edges.indexed) {
+      await tester.tapAt(point);
+      await tester.pumpAndSettle();
+      expect(taps, index + 1);
+    }
+  });
 
   testWidgets('short idle content retains the entire retest partition', (
     tester,
@@ -465,13 +539,14 @@ void main() {
     tester,
   ) async {
     for (final width in [300.0, 320.0, 360.0, 384.0, 412.0]) {
-      for (final scale in [1.0, 1.3, 2.0]) {
+      for (final scale in [1.0, 1.2, 1.3, 2.0]) {
         await tester.pumpWidget(
           _host(width: width, scale: scale, timeout: true, reduceMotion: true),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final horizontal = width >= 360 && scale == 1;
+        final horizontal =
+            (width >= 360 && scale == 1) || (width >= 384 && scale == 1.2);
         expect(bars, horizontal ? findsNothing : findsNWidgets(3));
         expect(find.text('超时'), findsNWidgets(3));
         if (scale == 1 && width == 384) {

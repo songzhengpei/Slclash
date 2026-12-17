@@ -45,6 +45,74 @@ Future<void> _finishPlayback(WidgetTester tester) async {
 }
 
 void main() {
+  for (final reason in ['reduced', 'ticker', 'page']) {
+    testWidgets('active label resets when interrupted by $reason', (
+      tester,
+    ) async {
+      final coordinator = ProxyLabelPlaybackCoordinator()..setPageActive(true);
+      addTearDown(coordinator.dispose);
+      Widget host(bool interrupt) => _app(
+        disableAnimations: interrupt && reason == 'reduced',
+        child: TickerMode(
+          enabled: !interrupt || reason != 'ticker',
+          child: _label(
+            coordinator,
+            text: 'A long name that needs scrolling',
+            replayToken: false,
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(false));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 801));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(ShaderMask), findsOneWidget);
+      if (reason == 'page') coordinator.setPageActive(false);
+      await tester.pumpWidget(host(true));
+      await tester.pump();
+      expect(find.byType(ShaderMask), findsNothing);
+      expect(coordinator.hasActivePlayback, isFalse);
+      expect(tester.binding.transientCallbackCount, 0);
+      await _finishPlayback(tester);
+      expect(find.byType(ShaderMask), findsNothing);
+    });
+  }
+
+  testWidgets('a cached header outside the viewport stays idle', (
+    tester,
+  ) async {
+    final coordinator = ProxyLabelPlaybackCoordinator()..setPageActive(true);
+    addTearDown(coordinator.dispose);
+    await tester.pumpWidget(
+      _app(
+        child: SizedBox(
+          width: 90,
+          height: 100,
+          child: ListView(
+            children: [
+              const SizedBox(height: 150),
+              _label(
+                coordinator,
+                text: 'A long name that needs scrolling',
+                replayToken: false,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 801));
+    await tester.pump();
+    expect(
+      find.byType(ScrollingProxyLabel, skipOffstage: false),
+      findsOneWidget,
+    );
+    expect(coordinator.hasActivePlayback, isFalse);
+    expect(tester.binding.transientCallbackCount, 0);
+  });
+
   testWidgets('short labels stay static and never claim playback', (
     tester,
   ) async {

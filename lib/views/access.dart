@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'dart:async';
@@ -305,12 +306,12 @@ class _AccessViewState extends ConsumerState<AccessView> {
 
   Widget _buildContent({
     required List<Package> packages,
+    required bool filtered,
     required List<String> valueList,
   }) {
     return FutureBuilder(
       future: _completer.future,
       builder: (context, snapshot) {
-        final appLocalizations = context.appLocalizations;
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
@@ -323,7 +324,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
           );
         }
         return packages.isEmpty
-            ? NullStatus(emptyIcon: SurgeIcons.apps, label: appLocalizations.noData)
+            ? ApplicationsEmpty(filtered: filtered)
             : PackageSelectionList(
                 controller: _controller,
                 packages: packages,
@@ -481,6 +482,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
                 status: !accessControl.enable,
                 child: _buildContent(
                   packages: viewPackages,
+                  filtered: packages.isNotEmpty,
                   valueList: valueList,
                 ),
               ),
@@ -526,9 +528,37 @@ class _SelectedPill extends StatelessWidget {
   }
 }
 
+class ApplicationsEmpty extends StatelessWidget {
+  const ApplicationsEmpty({
+    super.key,
+    required this.filtered,
+    this.renewed = useR54,
+  });
+
+  final bool filtered;
+  final bool renewed;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return NullStatus(
+      renewed: renewed,
+      compact: true,
+      emptyIcon: renewed && filtered ? SurgeIcons.search : SurgeIcons.apps,
+      label: !renewed
+          ? context.appLocalizations.noData
+          : filtered
+          ? (zh ? '没有匹配的应用' : 'No matching apps')
+          : (zh ? '暂无应用' : 'No apps available'),
+    );
+  }
+}
+
 /// The same grouped app list surface is used by access control and smart pause.
 class PackageSelectionList extends StatelessWidget {
+  final bool filtered;
   const PackageSelectionList({
+    this.filtered = false,
     super.key,
     required this.controller,
     required this.packages,
@@ -545,7 +575,7 @@ class PackageSelectionList extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     if (packages.isEmpty) {
-      return NullStatus(emptyIcon: SurgeIcons.apps, label: context.appLocalizations.noData);
+      return ApplicationsEmpty(filtered: filtered);
     }
     return CommonScrollBar(
       controller: controller,

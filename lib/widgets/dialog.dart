@@ -85,9 +85,12 @@ class CommonDialog extends ConsumerWidget {
               ),
             )
           : null;
-      // The route owns background filtering. Reserve only the available space
-      // after Dialog has animated the keyboard insets.
+      // Let the focused field see the final viewport during keyboard resize.
       return Dialog(
+        insetAnimationDuration:
+            wide && MediaQuery.viewInsetsOf(context).bottom > 0
+            ? Duration.zero
+            : const Duration(milliseconds: 100),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         constraints: BoxConstraints(
           minWidth: 0,
@@ -277,12 +280,14 @@ class DialogActions extends StatelessWidget {
 class MessageDialog extends StatelessWidget {
   const MessageDialog({
     super.key,
+    this.wide = false,
     required this.title,
     required this.message,
     required this.confirm,
     this.cancel,
     this.danger = false,
   });
+  final bool wide;
   final String title;
   final InlineSpan message;
   final String confirm;
@@ -293,6 +298,7 @@ class MessageDialog extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       renewal: true,
+      wide: wide,
       title: title,
       actions: [
         DialogActions(

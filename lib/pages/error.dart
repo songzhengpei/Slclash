@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/surge/surge_feedback.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/common/color.dart';
@@ -9,7 +10,7 @@ import 'package:fl_clash/widgets/editor_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-class InitErrorScreen extends StatelessWidget {
+class InitErrorScreen extends StatefulWidget {
   final Object error;
   final StackTrace stack;
 
@@ -22,9 +23,20 @@ class InitErrorScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  State<InitErrorScreen> createState() => _InitErrorScreenState();
+}
+
+class _InitErrorScreenState extends State<InitErrorScreen> {
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  bool _copying = false;
+
+  @override
+  Widget build(BuildContext context) =>
+      ScaffoldMessenger(key: _messenger, child: _buildScreen(context));
+
+  Widget _buildScreen(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    if (renewal) {
+    if (widget.renewal) {
       final l = AppLocalizations.maybeOf(context);
       final dark = Theme.of(context).brightness == Brightness.dark;
       final ink = dark ? Colors.white : Colors.black87;
@@ -89,10 +101,13 @@ class InitErrorScreen extends StatelessWidget {
                   children: [
                     details(
                       l?.errorDetails ?? 'Error details',
-                      error.toString(),
+                      widget.error.toString(),
                     ),
                     Divider(height: 32, color: ink.withValues(alpha: .12)),
-                    details(l?.stackTrace ?? 'Stack trace', stack.toString()),
+                    details(
+                      l?.stackTrace ?? 'Stack trace',
+                      widget.stack.toString(),
+                    ),
                   ],
                 ),
               ),
@@ -108,7 +123,7 @@ class InitErrorScreen extends StatelessWidget {
               foregroundColor: dark ? Colors.black : Colors.white,
               minimumSize: const Size(0, 48),
             ),
-            onPressed: () => _copyToClipboard(context),
+            onPressed: _copyToClipboard,
             icon: const SlIcon(SurgeIcons.copy, size: 18),
             label: Text(l?.copyDetails ?? 'Copy details'),
           ),
@@ -131,7 +146,11 @@ class InitErrorScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  SlIcon(SurgeIcons.warning, color: colorScheme.error, size: 32),
+                  SlIcon(
+                    SurgeIcons.warning,
+                    color: colorScheme.error,
+                    size: 32,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -155,7 +174,7 @@ class InitErrorScreen extends StatelessWidget {
                   border: Border.all(color: colorScheme.error.opacity50),
                 ),
                 child: SelectableText(
-                  error.toString(),
+                  widget.error.toString(),
                   style: context.typography.technical.copyWith(
                     color: colorScheme.onErrorContainer,
                   ),
@@ -174,7 +193,7 @@ class InitErrorScreen extends StatelessWidget {
                   border: Border.all(color: Colors.grey.opacity50),
                 ),
                 child: SelectableText(
-                  stack.toString(),
+                  widget.stack.toString(),
                   style: context.typography.technical,
                 ),
               ),
@@ -184,7 +203,7 @@ class InitErrorScreen extends StatelessWidget {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _copyToClipboard(context),
+        onPressed: _copyToClipboard,
         label: Text(context.appLocalizations.copyDetails),
         icon: const SlIcon(SurgeIcons.copy),
         backgroundColor: colorScheme.error,
@@ -200,18 +219,33 @@ class InitErrorScreen extends StatelessWidget {
     );
   }
 
-  void _copyToClipboard(BuildContext context) {
-    final text = '=== ERROR ===\n$error\n\n=== STACK TRACE ===\n$stack';
-    Clipboard.setData(ClipboardData(text: text));
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          AppLocalizations.maybeOf(context)?.errorDetailsCopied ??
-              'Error details copied',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
+  Future<void> _copyToClipboard() async {
+    if (_copying) return;
+    _copying = true;
+    var copied = false;
+    try {
+      final text =
+          '=== ERROR ===\n${widget.error}\n\n=== STACK TRACE ===\n${widget.stack}';
+      await Clipboard.setData(ClipboardData(text: text));
+      copied = true;
+    } catch (_) {
+      // Do not disclose the clipboard payload or the platform exception.
+    } finally {
+      _copying = false;
+    }
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    showPageFeedback(
+      context,
+      _messenger.currentState!,
+      renewal: widget.renewal,
+      tone: copied ? SurgeFeedbackTone.success : SurgeFeedbackTone.error,
+      message: copied
+          ? AppLocalizations.maybeOf(context)?.errorDetailsCopied ??
+                'Error details copied'
+          : zh
+          ? '复制失败，请重试'
+          : 'Could not copy details. Try again.',
     );
   }
 }

@@ -55,6 +55,21 @@ go -C core/Clash.Meta test ./tunnel/statistic
 
 升级 Mihomo 时，用[补丁行为测试](../scripts/check_mihomo_patch_contracts.py)复核下载跳转。移除 `https-redirect-guard.patch` 前，先在未应用该补丁的上游版本验证合法 HTTPS 跳转、拒绝降级和跨源凭据隔离，再同步调整补丁清单与测试登记。
 
+### Android 16 KB 页兼容检查
+
+QuickJS 使用[仓库内的原生依赖与版本替换规则](../third_party/README.md)。升级 Flutter、NDK、插件或预编译库后，用实际交付的 arm64 APK 检查。以下命令在仓库根目录执行，按实际产物替换路径。
+
+```powershell
+python -B scripts/test_verify_release_apk.py
+$apk = 'build/app/outputs/flutter-apk/app-arm64-v8a-release.apk'
+python -B -c "import sys; sys.path.insert(0, 'scripts'); from verify_release_apk import packaged_digest; print(packaged_digest(sys.argv[1]))" $apk
+& "$env:ANDROID_HOME/build-tools/36.0.0/zipalign.exe" -c -P 16 4 $apk
+```
+
+Beta 和正式版共用 [APK 检查](../scripts/verify_release_apk.py)。每个 arm64 动态库的 ELF 加载段都须满足至少 16 KB 的对齐要求和地址偏移同余。未压缩库还须检查 ZIP 数据起点。压缩库解包后仍须满足 ELF 要求。验包同时核对必需库，包含 QuickJS。
+
+在 4 KB 和 16 KB Android 环境分别运行 `adb -s <设备> shell getconf PAGE_SIZE`，应分别得到 4096 和 16384。检查首次冷启，再通过实际脚本入口验证返回配置、中文嵌套数据、异常传递和错误后再次执行。使用转译环境时另核实包的 `primaryCpuAbi` 及进程读到的页大小。详见 [Android 页大小指南](https://developer.android.com/guide/practices/page-sizes)。
+
 ## 发布
 
 - Beta 从 `beta` 手动触发，标签为 `YYYY.MM.DD-beta`，产出 GitHub prerelease。工作流按 Go 源码、子模块提交和工具链缓存原生构建产物。

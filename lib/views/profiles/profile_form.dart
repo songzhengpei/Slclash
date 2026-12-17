@@ -44,9 +44,6 @@ class ProfileFormFields extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = context.appLocalizations;
     final importing = onImport != null;
-    final motion = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : SurgeMotion.reveal;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       child: Column(
@@ -103,20 +100,30 @@ class ProfileFormFields extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 18),
-            _updateGroup(context, motion),
+            _updateGroup(context),
           ],
-          if (fileActions != null)
-            AnimatedSize(
-              duration: motion,
-              alignment: Alignment.topCenter,
-              child: fileActions!,
-            ),
+          if (fileActions != null) _resize(context, fileActions!),
         ],
       ),
     );
   }
 
-  Widget _updateGroup(BuildContext context, Duration motion) {
+  Widget _resize(
+    BuildContext context,
+    Widget child, {
+    Curve curve = Curves.linear,
+  }) {
+    // A zero-duration AnimatedSize can mark itself dirty during layout.
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      alignment: Alignment.topCenter,
+      duration: SurgeMotion.reveal,
+      curve: curve,
+      child: child,
+    );
+  }
+
+  Widget _updateGroup(BuildContext context) {
     final strings = context.appLocalizations;
     final surge = SurgeTheme.of(context);
     final decoration = urlImportDecoration(context);
@@ -159,13 +166,12 @@ class ProfileFormFields extends StatelessWidget {
               ),
             ),
           ),
-          AnimatedSize(
-            alignment: Alignment.topCenter,
-            duration: motion,
-            curve: SurgeMotion.stateCurve,
-            child: !autoUpdate
+          _resize(
+            context,
+            !autoUpdate
                 ? const SizedBox(width: double.infinity)
                 : _interval(context),
+            curve: SurgeMotion.stateCurve,
           ),
         ],
       ),
@@ -189,55 +195,78 @@ class ProfileFormFields extends StatelessWidget {
             color: surge.textPrimary.withValues(alpha: .11),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  strings.interval,
-                  style: context.typography.controlLabel.copyWith(
-                    color: surge.textSecondary,
-                  ),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              const gap = 8.0;
+              final available = bounds.maxWidth - gap;
+              final labelStyle = context.resolveBoldText(
+                context.typography.controlLabel.copyWith(
+                  color: surge.textSecondary,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                flex: 2,
-                child: Semantics(
-                  label: strings.autoUpdateInterval,
-                  child: TextFormField(
-                    textAlign: TextAlign.end,
-                    controller: minutes,
-                    textInputAction: TextInputAction.done,
-                    keyboardType: TextInputType.number,
-                    decoration: decoration.copyWith(
-                      errorMaxLines: 4,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      suffixText: ' $unit',
-                      suffixStyle: context.typography.supporting.copyWith(
-                        color: surge.textSecondary,
+              );
+              final painter = TextPainter(
+                text: TextSpan(text: strings.interval, style: labelStyle),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+                locale: Localizations.localeOf(context),
+              )..layout();
+              final stacked = painter.width.ceil() > available / 3;
+              painter.dispose();
+              // Keep the same field mounted when width or text scale changes.
+              // The input baseline excludes its validation message.
+              return Flex(
+                direction: stacked ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: stacked
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                spacing: gap,
+                children: [
+                  SizedBox(
+                    width: stacked ? bounds.maxWidth : available / 3,
+                    child: Text(strings.interval, style: labelStyle),
+                  ),
+                  SizedBox(
+                    width: stacked ? bounds.maxWidth : available * 2 / 3,
+                    child: Semantics(
+                      label: strings.autoUpdateInterval,
+                      child: TextFormField(
+                        textAlign: TextAlign.end,
+                        controller: minutes,
+                        textInputAction: TextInputAction.done,
+                        keyboardType: TextInputType.number,
+                        decoration: decoration.copyWith(
+                          errorMaxLines: 4,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          suffixText: ' $unit',
+                          suffixStyle: context.typography.supporting.copyWith(
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                        onFieldSubmitted: onImport == null
+                            ? null
+                            : (_) => onImport!(),
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return strings
+                                .profileAutoUpdateIntervalNullValidationDesc;
+                          }
+                          if (int.tryParse(value) == null) {
+                            return strings
+                                .profileAutoUpdateIntervalInvalidValidationDesc;
+                          }
+                          return null;
+                        },
                       ),
                     ),
-                    onFieldSubmitted: onImport == null
-                        ? null
-                        : (_) => onImport!(),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return strings
-                            .profileAutoUpdateIntervalNullValidationDesc;
-                      }
-                      if (int.tryParse(value) == null) {
-                        return strings
-                            .profileAutoUpdateIntervalInvalidValidationDesc;
-                      }
-                      return null;
-                    },
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ],
       ),

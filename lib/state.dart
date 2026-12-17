@@ -97,8 +97,6 @@ class GlobalState {
       .read(patchClashConfigProvider.select((state) => state.globalUa))
       .takeFirstValid([packageInfo.ua]);
 
-  BuildContext get _context => navigatorKey.currentContext!;
-
   Future<ProviderContainer> _initData(int version) async {
     final appState = AppState(
       brightness: WidgetsBinding.instance.platformDispatcher.platformBrightness,
@@ -230,6 +228,7 @@ class GlobalState {
     String? cancelText,
     bool cancelable = true,
     bool danger = false,
+    bool wide = false,
     bool? dismissible,
   }) async {
     return showCommonDialog<bool>(
@@ -240,6 +239,7 @@ class GlobalState {
           final appLocalizations = context.appLocalizations;
           if (useR50) {
             return MessageDialog(
+              wide: wide,
               title: title ?? appLocalizations.tip,
               message: message,
               confirm: confirmText ?? appLocalizations.confirm,
@@ -467,7 +467,7 @@ class GlobalState {
     container.read(commonActionProvider.notifier).autoCheckUpdate();
     autoLaunch?.updateStatus(container.read(appSettingProvider).autoLaunch);
     await _handleFailedPreference();
-    await _handlerDisclaimer();
+    if (!await handleDisclaimer()) return;
     // Hydrate proxy groups snapshot before core init for instant first paint
     await container
         .read(proxiesActionProvider.notifier)
@@ -496,43 +496,32 @@ class GlobalState {
   }
 
   Future<bool> showDisclaimer() async {
-    return await showCommonDialog<bool>(
-          dismissible: false,
-          child: CommonDialog(
-            title: currentAppLocalizations.disclaimer,
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(_context).pop<bool>(false);
-                },
-                child: Text(currentAppLocalizations.exit),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(_context).pop<bool>(true);
-                },
-                child: Text(currentAppLocalizations.agree),
-              ),
-            ],
-            child: Text(currentAppLocalizations.disclaimerDesc),
-          ),
-        ) ??
-        false;
+    final strings = currentAppLocalizations;
+    final accepted = await showMessage(
+      title: strings.disclaimer,
+      wide: true,
+      message: TextSpan(text: strings.disclaimerDesc),
+      cancelText: strings.exit,
+      confirmText: strings.agree,
+      dismissible: false,
+    );
+    return accepted == true;
   }
 
-  Future<void> _handlerDisclaimer() async {
+  Future<bool> handleDisclaimer() async {
     if (container.read(
       appSettingProvider.select((state) => state.disclaimerAccepted),
     )) {
-      return;
+      return true;
     }
-    final isDisclaimerAccepted = await showDisclaimer();
-    if (!isDisclaimerAccepted) {
+    if (!await showDisclaimer()) {
       await container.read(systemActionProvider.notifier).handleExit();
+      return false;
     }
     container
         .read(appSettingProvider.notifier)
         .update((state) => state.copyWith(disclaimerAccepted: true));
+    return true;
   }
 }
 

@@ -108,13 +108,16 @@ val Intent.toPendingIntent: PendingIntent
 fun Service.startForeground(notification: Notification) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val manager = getSystemService(NotificationManager::class.java)
-        var channel = manager?.getNotificationChannel(GlobalState.NOTIFICATION_CHANNEL)
+        val channel = manager?.getNotificationChannel(GlobalState.NOTIFICATION_CHANNEL)
         if (channel == null) {
-            channel = NotificationChannel(
+            val initial = NotificationChannel(
                 GlobalState.NOTIFICATION_CHANNEL,
-                "SERVICE_CHANNEL",
+                ServiceLabels.channelName,
                 NotificationManager.IMPORTANCE_LOW
             )
+            manager?.createNotificationChannel(initial)
+        } else if (ServiceLabels.needsChannelRename(channel.name.toString())) {
+            channel.name = ServiceLabels.channelName
             manager?.createNotificationChannel(channel)
         }
     }

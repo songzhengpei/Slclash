@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'surge_motion.dart';
@@ -41,24 +43,69 @@ class SurgePressable extends StatefulWidget {
 
 class _SurgePressableState extends State<SurgePressable> {
   bool _pressed = false;
+  bool _down = false;
+  bool _reduceMotion = false;
+  Timer? _minimumPress;
 
   bool get _interactive =>
       widget.enabled && (widget.onTap != null || widget.onLongPress != null);
 
-  void _setPressed(bool value) {
-    if (!_interactive || _pressed == value) return;
-    setState(() => _pressed = value);
+  void _press(TapDownDetails _) {
+    _down = true;
+    _minimumPress?.cancel();
+    // A tap that wins the gesture arena on release can send down and up
+    // before the next frame. Hold only the visual feedback, never the tap.
+    if (!_reduceMotion) {
+      _minimumPress = Timer(const Duration(milliseconds: 56), () {
+        _minimumPress = null;
+        if (!_down) _cancel();
+      });
+    }
+    if (!_pressed) setState(() => _pressed = true);
+  }
+
+  void _release(TapUpDetails _) {
+    _down = false;
+    if (_minimumPress == null) _cancel();
+  }
+
+  void _reset() {
+    _minimumPress?.cancel();
+    _minimumPress = null;
+    _pressed = _down = false;
+  }
+
+  void _cancel() {
+    if (_pressed) setState(_reset);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion) {
+      _minimumPress?.cancel();
+      _minimumPress = null;
+      _pressed = _down;
+    }
   }
 
   @override
   void didUpdateWidget(covariant SurgePressable oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_interactive && _pressed) _pressed = false;
+    if (!_interactive) _reset();
+  }
+
+  @override
+  void dispose() {
+    _minimumPress?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final duration = _reduceMotion ? Duration.zero : SurgeMotion.press;
     final overlayInsets = widget.overlayInsets.resolve(
       Directionality.of(context),
     );
@@ -75,7 +122,7 @@ class _SurgePressableState extends State<SurgePressable> {
         : SurgeMotion.pressedScale;
     Widget result = AnimatedScale(
       scale: scale,
-      duration: SurgeMotion.press,
+      duration: duration,
       curve: SurgeMotion.stateCurve,
       child: Stack(
         fit: StackFit.passthrough,
@@ -93,7 +140,7 @@ class _SurgePressableState extends State<SurgePressable> {
                   borderRadius: widget.borderRadius,
                   child: AnimatedOpacity(
                     opacity: _pressed ? 1 : 0,
-                    duration: SurgeMotion.press,
+                    duration: duration,
                     curve: SurgeMotion.stateCurve,
                     child: ColoredBox(color: overlayColor),
                   ),
@@ -109,7 +156,7 @@ class _SurgePressableState extends State<SurgePressable> {
               child: IgnorePointer(
                 child: AnimatedOpacity(
                   opacity: _pressed ? 1 : 0,
-                  duration: SurgeMotion.press,
+                  duration: duration,
                   curve: SurgeMotion.stateCurve,
                   child: ColoredBox(color: pressedSurfaceColor),
                 ),
@@ -124,7 +171,7 @@ class _SurgePressableState extends State<SurgePressable> {
               child: IgnorePointer(
                 child: AnimatedOpacity(
                   opacity: _pressed ? 1 : 0,
-                  duration: SurgeMotion.press,
+                  duration: duration,
                   curve: SurgeMotion.stateCurve,
                   child: ColoredBox(color: pressedSurfaceColor),
                 ),
@@ -137,9 +184,9 @@ class _SurgePressableState extends State<SurgePressable> {
       behavior: widget.behavior,
       onTap: _interactive ? widget.onTap : null,
       onLongPress: _interactive ? widget.onLongPress : null,
-      onTapDown: _interactive ? (_) => _setPressed(true) : null,
-      onTapUp: _interactive ? (_) => _setPressed(false) : null,
-      onTapCancel: _interactive ? () => _setPressed(false) : null,
+      onTapDown: _interactive ? _press : null,
+      onTapUp: _interactive ? _release : null,
+      onTapCancel: _interactive ? _cancel : null,
       child: result,
     );
     return Semantics(

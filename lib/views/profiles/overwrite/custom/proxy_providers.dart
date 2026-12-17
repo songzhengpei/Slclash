@@ -296,7 +296,11 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
             else
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: NullStatus(emptyIcon: SurgeIcons.resources, label: appLocalizations.proxyProvidersEmpty),
+                child: NullStatus(
+                  compact: true,
+                  emptyIcon: SurgeIcons.resources,
+                  label: appLocalizations.proxyProvidersEmpty,
+                ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
@@ -409,7 +413,11 @@ class _AddProxyProvidersViewState extends ConsumerState<_AddProxyProvidersView>
         title: appLocalizations.addProxyProviders,
         appBarActions: const [],
         body: providerNames.isEmpty
-            ? NullStatus(emptyIcon: SurgeIcons.resources, label: appLocalizations.noData)
+            ? NullStatus(
+                compact: true,
+                emptyIcon: SurgeIcons.resources,
+                label: appLocalizations.noData,
+              )
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(

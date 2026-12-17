@@ -8,6 +8,7 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/preview.dart';
 import 'package:fl_clash/widgets/inherited.dart';
+import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
@@ -126,6 +127,42 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'renewed preview shows one loading symbol and retries only on tap',
+    (tester) async {
+      var calls = 0;
+      Future<void> show(String? content, {bool loading = false}) async {
+        await tester.pumpWidget(
+          _host(
+            EditorPage(
+              title: 'Example',
+              profilePreview: true,
+              previewStatusRenewal: true,
+              content: content,
+              onPreviewRetry: loading ? null : () => calls++,
+            ),
+          ),
+        );
+      }
+
+      await show(null, loading: true);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(EmptyStatusAction), findsNothing);
+      for (final content in <String?>[null, '']) {
+        await show(content);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        final state = tester.widget<NullStatus>(find.byType(NullStatus));
+        expect(
+          state.emptyIcon,
+          content == null ? SurgeIcons.errorOutline : SurgeIcons.profileFile,
+        );
+        expect(find.byType(EmptyStatusAction), findsOneWidget);
+        await tester.tap(find.text('Retry'));
+      }
+      expect(calls, 2);
+    },
+  );
 
   testWidgets('failure stays private, empty YAML and retry are distinct', (
     tester,

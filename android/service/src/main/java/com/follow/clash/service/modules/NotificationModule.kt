@@ -1,5 +1,6 @@
 package com.follow.clash.service.modules
 
+import com.follow.clash.common.ServiceLabels
 import android.app.NotificationManager
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_REMOVE
@@ -63,8 +64,8 @@ class NotificationModule(private val service: Service) : Module() {
                 GlobalState.NOTIFICATION_CHANNEL,
             ).apply {
                 setSmallIcon(R.drawable.ic_service)
-                setContentTitle("FlClash")
-                setContentText("Starting service…")
+                setContentTitle(ServiceLabels.brand)
+                setContentText(ServiceLabels.startingService)
                 setContentIntent(intent.toPendingIntent)
                 setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -128,7 +129,7 @@ class NotificationModule(private val service: Service) : Module() {
             service, GlobalState.NOTIFICATION_CHANNEL
         ).apply {
             setSmallIcon(R.drawable.ic_service)
-            setContentTitle("FlClash")
+            setContentTitle(ServiceLabels.brand)
             setContentIntent(intent.toPendingIntent)
             setPriority(NotificationCompat.PRIORITY_LOW)
             setCategory(NotificationCompat.CATEGORY_SERVICE)

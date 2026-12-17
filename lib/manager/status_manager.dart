@@ -3,9 +3,11 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/fade_box.dart';
+import 'package:fl_clash/widgets/surge/surge_feedback.dart';
 import 'package:fl_clash/widgets/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,7 +15,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 class StatusManager extends StatefulWidget {
   final Widget child;
 
-  const StatusManager({super.key, required this.child});
+  final bool renewal;
+
+  const StatusManager({
+    super.key,
+    required this.child,
+    this.renewal = uiRenewalEnabled,
+  });
 
   @override
   State<StatusManager> createState() => StatusManagerState();
@@ -81,6 +89,61 @@ class StatusManagerState extends State<StatusManager> {
     _processQueue();
   }
 
+  Widget _feedback(CommonMessage message, double maxWidth) {
+    final action = message.actionState;
+    Future<void> onAction() async {
+      _cancelMessage(message.id);
+      action!.action();
+    }
+
+    if (widget.renewal) {
+      return SurgeFeedback(
+        message: message.text,
+        tone: SurgeFeedbackTone.info,
+        maxLines: 3,
+        action: action == null
+            ? null
+            : TextButton(onPressed: onAction, child: Text(action.actionText)),
+      );
+    }
+
+    return Card(
+      shape: const RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.all(Radius.circular(14)),
+      ),
+      elevation: 10,
+      color: context.colorScheme.surfaceContainerHigh,
+      child: Container(
+        width: min(maxWidth, 500),
+        constraints: const BoxConstraints(minHeight: 54),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                message.text,
+                maxLines: 3,
+                style: context.textTheme.labelLarge?.copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 16),
+            if (action != null)
+              CommonMinFilledButtonTheme(
+                child: FilledButton.tonal(
+                  onPressed: onAction,
+                  child: Text(action.actionText),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -109,7 +172,9 @@ class StatusManagerState extends State<StatusManager> {
                     valueListenable: _messagesNotifier,
                     builder: (_, messages, _) {
                       return FadeThroughBox(
-                        alignment: Alignment.centerRight,
+                        alignment: widget.renewal
+                            ? Alignment.center
+                            : Alignment.centerRight,
                         child: messages.isEmpty
                             ? const SizedBox()
                             : LayoutBuilder(
@@ -120,67 +185,9 @@ class StatusManagerState extends State<StatusManager> {
                                     onDismissed: (_) {
                                       _cancelMessage(messages.last.id);
                                     },
-                                    child: Card(
-                                      shape: const RoundedSuperellipseBorder(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(14),
-                                        ),
-                                      ),
-                                      elevation: 10,
-                                      color: context
-                                          .colorScheme
-                                          .surfaceContainerHigh,
-                                      child: Container(
-                                        width: min(constraints.maxWidth, 500),
-                                        constraints: const BoxConstraints(
-                                          minHeight: 54,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                          vertical: 8,
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                messages.last.text,
-                                                maxLines: 3,
-                                                style: context
-                                                    .textTheme
-                                                    .labelLarge
-                                                    ?.copyWith(
-                                                      color: context
-                                                          .colorScheme
-                                                          .onSurfaceVariant,
-                                                    ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 16),
-                                            if (messages.last.actionState !=
-                                                null)
-                                              CommonMinFilledButtonTheme(
-                                                child: FilledButton.tonal(
-                                                  onPressed: () async {
-                                                    _cancelMessage(
-                                                      messages.last.id,
-                                                    );
-                                                    messages.last.actionState!
-                                                        .action();
-                                                  },
-                                                  child: Text(
-                                                    messages
-                                                        .last
-                                                        .actionState!
-                                                        .actionText,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
+                                    child: _feedback(
+                                      messages.last,
+                                      constraints.maxWidth,
                                     ),
                                   );
                                 },

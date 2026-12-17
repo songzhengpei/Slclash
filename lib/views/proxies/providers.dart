@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/common.dart';
@@ -64,13 +65,20 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
       materialPreview: widget.glass,
       surfaceColor: surge.background,
       appBarActions: [
+        if (!useR54 || proxyProviders.isNotEmpty || ruleProviders.isNotEmpty)
         SlAppBarIconAction(
           icon: SurgeIcons.sync,
           tooltip: appLocalizations.sync,
           onPressed: _updateProviders,
         ),
       ],
-      body: widget.glass
+      body: useR54 && proxyProviders.isEmpty && ruleProviders.isEmpty
+          ? NullStatus(
+              label: appLocalizations.noData,
+              emptyIcon: SurgeIcons.resources,
+              compact: true,
+            )
+          : widget.glass
           ? _ProviderList(proxies: proxyProviders, rules: ruleProviders)
           : ColoredBox(
               color: surge.background,

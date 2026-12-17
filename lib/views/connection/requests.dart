@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'dart:async';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -175,7 +176,9 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
             if (useR45) {
               return ActivityEmpty(
                 page: PageLabel.requests,
-                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                filtered: useR54
+                    ? state.trackerInfos.isNotEmpty
+                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
                 label: appLocalizations.nullTip(appLocalizations.requests),
               );
             }

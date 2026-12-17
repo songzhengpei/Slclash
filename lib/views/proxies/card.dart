@@ -153,6 +153,7 @@ class ProxyCard extends StatelessWidget {
                             proxy: proxy,
                             type: type,
                             emphasized: selectedSurface != null,
+                            renewal: renewal,
                           ),
                         ),
                         if (mark != null) ...[const SizedBox(width: 8), mark],
@@ -279,16 +280,28 @@ class _ProxyTextBlock extends ConsumerWidget {
       );
     }
 
+    final titleStyle = title.copyWith(color: surge.textPrimary);
+    final digits = renewal
+        ? CompactProxyName._terminalNumber.firstMatch(proxy.name.trimRight())
+        : null;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        EmojiText(
-          proxy.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: title.copyWith(color: surge.textPrimary),
-        ),
+        if (digits != null)
+          CompactProxyName(
+            name: proxy.name,
+            style: titleStyle,
+            inline: true,
+            terminalDigits: digits.group(0),
+          )
+        else
+          EmojiText(
+            proxy.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: titleStyle,
+          ),
         const SizedBox(height: 3),
         detail,
       ],
@@ -306,6 +319,7 @@ class CompactProxyName extends StatelessWidget {
     this.preferNumber = false,
     this.inline = false,
     this.refined = false,
+    this.terminalDigits,
   });
 
   final String name;
@@ -313,15 +327,20 @@ class CompactProxyName extends StatelessWidget {
   final bool preferNumber;
   final bool inline;
   final bool refined;
+  final String? terminalDigits;
 
   static final _number = RegExp(r'[0-9]+');
   static final _terminalNumber = RegExp(r'[0-9]+$');
 
   String _middle(TextPainter painter, double width) {
     final trimmed = name.trimRight();
-    final tail = _terminalNumber.firstMatch(trimmed)?.group(0) ??
-        trimmed.characters.takeLast(3).toString();
-    final suffix = tail.characters.takeLast(5).toString();
+    final suffix =
+        terminalDigits ??
+        (_terminalNumber.firstMatch(trimmed)?.group(0) ??
+                trimmed.characters.takeLast(3).toString())
+            .characters
+            .takeLast(5)
+            .toString();
     final end = TextPainter(
       text: buildEmojiTextSpan('…$suffix', style),
       textDirection: painter.textDirection,
@@ -329,6 +348,26 @@ class CompactProxyName extends StatelessWidget {
       maxLines: 1,
     )..layout();
     final available = width - end.width;
+    if (terminalDigits != null && available <= 0) {
+      // Only exceptionally long numeric IDs need a shorter suffix.
+      var low = 0;
+      var high = suffix.length;
+      while (low < high) {
+        final count = (low + high + 1) ~/ 2;
+        end.text = buildEmojiTextSpan(
+          '…${suffix.substring(suffix.length - count)}',
+          style,
+        );
+        end.layout();
+        if (end.width <= width) {
+          low = count;
+        } else {
+          high = count - 1;
+        }
+      }
+      end.dispose();
+      return '…${suffix.substring(suffix.length - low)}';
+    }
     end.dispose();
     if (available <= 0) return suffix;
     final glyph = painter.getClosestGlyphForOffset(Offset(available, 0));
@@ -355,7 +394,7 @@ class CompactProxyName extends StatelessWidget {
           maxLines: 1,
         )..layout();
         final fits = painter.width <= constraints.maxWidth;
-        if (refined && !fits) {
+        if ((refined || terminalDigits != null) && !fits) {
           final text = _middle(painter, constraints.maxWidth);
           painter.dispose();
           return Semantics(

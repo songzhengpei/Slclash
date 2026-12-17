@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
@@ -210,7 +211,9 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
             if (useR45) {
               return ActivityEmpty(
                 page: PageLabel.connections,
-                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                filtered: useR54
+                    ? state.trackerInfos.isNotEmpty
+                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
                 label: appLocalizations.nullTip(appLocalizations.connections),
               );
             }

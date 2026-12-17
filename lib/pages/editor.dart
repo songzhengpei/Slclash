@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -33,6 +34,7 @@ class EditorPage extends ConsumerStatefulWidget {
   final bool supportRemoteDownload;
   final bool titleEditable;
   final bool profilePreview;
+  final bool previewStatusRenewal;
   final VoidCallback? onPreviewRetry;
   final Function(BuildContext context, String title, String content)? onSave;
   final Future<bool> Function(
@@ -49,6 +51,7 @@ class EditorPage extends ConsumerStatefulWidget {
     required this.content,
     this.titleEditable = false,
     this.profilePreview = false,
+    this.previewStatusRenewal = useR54,
     this.onPreviewRetry,
     this.onSave,
     this.onPop,
@@ -246,6 +249,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         title: widget.title,
         content: widget.content,
         retry: widget.onPreviewRetry,
+        statusRenewal: widget.previewStatusRenewal,
         controller: _findController,
         editor: codeEditor,
       );

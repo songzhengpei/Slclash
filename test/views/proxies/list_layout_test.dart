@@ -5,6 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final reduced in [true, false]) {
+    testWidgets('locate clamps to viewport, reduced=$reduced', (tester) async {
+      final controller = ProxyColumnScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: reduced),
+            child: ListView(
+              controller: controller,
+              children: const [SizedBox(height: 1600)],
+            ),
+          ),
+        ),
+      );
+      final target = controller.position.maxScrollExtent;
+      scrollToProxyOffset(
+        tester.element(find.byType(ListView)),
+        controller,
+        3000,
+      );
+      expect(controller.offset, reduced ? target : 0);
+      await tester.pumpAndSettle();
+      expect(controller.offset, target);
+    });
+  }
+
   test(
     'pinned anchor includes top padding, preceding groups and header push-off',
     () {

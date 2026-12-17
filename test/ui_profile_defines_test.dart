@@ -47,6 +47,7 @@ void main() {
     'SLCLASH_R51': true,
     'SLCLASH_R52': true,
     'SLCLASH_R53': true,
+    'SLCLASH_R54': true,
   };
 
   test('debug stays on the original UI even with beta build defines', () {
@@ -54,6 +55,7 @@ void main() {
     expect(uiRenewalEnabled, isFalse);
     expect(useR49, isFalse);
     expect(useR53, isFalse);
+    expect(useR54, isFalse);
     expect(navFinishEnabled, isFalse);
     expect(sheetFinishEnabled, isFalse);
     expect(headerMaterialEnabled, isFalse);

@@ -7,6 +7,7 @@ import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -123,6 +124,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.where((c) => c == 'openUsageAccessSettings'), hasLength(2));
   });
+
+  for (final throws in [false, true]) {
+    testWidgets('settings launch failure gives manual steps, throws=$throws', (
+      tester,
+    ) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'hasUsageAccess') return permission;
+        if (throws) throw PlatformException(code: 'private-error');
+        return false;
+      });
+      await _renewed(tester, large: throws);
+      await tester.tap(find.byKey(const Key('usage-access-button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SurgeFeedback), findsOneWidget);
+      expect(
+        find.textContaining(
+          throws
+              ? 'Could not open settings. In Android Settings, search for Usage access'
+              : '系统设置中搜索',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('private-error'), findsNothing);
+      expect(find.text(throws ? 'Not granted' : '未授权'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.byType(SurgeFeedback), findsNothing);
+    });
+  }
 
   testWidgets('selection stays sorted by initial pins and saves removed apps', (
     tester,

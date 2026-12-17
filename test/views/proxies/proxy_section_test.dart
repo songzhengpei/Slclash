@@ -255,6 +255,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.getTopLeft(next).dy, 72);
         expect(find.byKey(const ValueKey(0)), findsNothing);
+        expect(motion.clock.isAnimating, isFalse);
+        expect(tester.binding.transientCallbackCount, 0);
+        final settledBuilds = (headerBuilds, built.length);
+        await tester.pump(const Duration(seconds: 1));
+        expect((headerBuilds, built.length), settledBuilds);
+        expect(tester.binding.hasScheduledFrame, isFalse);
         expect(tester.takeException(), isNull);
       },
     );

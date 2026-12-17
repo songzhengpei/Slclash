@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/profile_order.dart';
@@ -94,7 +95,9 @@ class ProfilesToolbar extends StatelessWidget {
 }
 
 class ProfilesView extends StatefulWidget {
-  const ProfilesView({super.key});
+  const ProfilesView({super.key, this.renewEmpty = useR54});
+
+  final bool renewEmpty;
 
   @override
   State<ProfilesView> createState() => _ProfilesViewState();
@@ -155,6 +158,7 @@ class _ProfilesViewState extends State<ProfilesView> {
       builder: (_) => AdaptiveSheetScaffold(
         materialPreview: true,
         body: ProfilesManageSheet(
+          renewEmpty: widget.renewEmpty,
           profiles: profiles,
           currentProfileId: _renewMenus
               ? globalState.container.read(currentProfileIdProvider)
@@ -164,6 +168,27 @@ class _ProfilesViewState extends State<ProfilesView> {
         ),
         title: context.appLocalizations.profileManagement,
         appBarActions: const [],
+      ),
+    );
+  }
+
+  Widget _buildEmpty(List<Profile> profiles) {
+    final strings = context.appLocalizations;
+    if (!widget.renewEmpty) {
+      return NullStatus(
+        renewed: false,
+        label: strings.nullProfileDesc,
+        illustration: const ProfileEmptyIllustration(),
+      );
+    }
+    return NullStatus(
+      renewed: true,
+      emptyIcon: SurgeIcons.profiles,
+      label: strings.noProfiles,
+      action: EmptyStatusAction(
+        icon: SurgeIcons.add,
+        label: strings.addProfileTitle,
+        onPressed: () => _showManagement(profiles),
       ),
     );
   }
@@ -218,7 +243,6 @@ class _ProfilesViewState extends State<ProfilesView> {
   Widget build(BuildContext context) {
     return Consumer(
       builder: (_, ref, _) {
-        final appLocalizations = context.appLocalizations;
         final surge = SurgeTheme.of(context);
         final isLoading = ref.watch(loadingProvider(LoadingTag.profiles));
         final state = ref.watch(profilesStateProvider);
@@ -229,14 +253,11 @@ class _ProfilesViewState extends State<ProfilesView> {
           backgroundColor: surge.background,
           isLoading: isLoading,
           title: context.appLocalizations.profiles,
-          appBar: useR35 ? _buildAppBar(state.profiles) : null,
-          appBarActions: useR35 ? const [] : _buildActions(state.profiles),
+          appBar: _renewProfiles ? _buildAppBar(state.profiles) : null,
+          appBarActions: _renewProfiles ? const [] : _buildActions(state.profiles),
           titleVariant: SlAppBarTitleVariant.root,
           body: state.profiles.isEmpty
-              ? NullStatus(
-                  label: appLocalizations.nullProfileDesc,
-                  illustration: const ProfileEmptyIllustration(),
-                )
+              ? _buildEmpty(state.profiles)
               : Align(
                   alignment: Alignment.topCenter,
                   child: SingleChildScrollView(
@@ -475,6 +496,7 @@ class _SoftOsIconSurface extends StatelessWidget {
 class ProfilesManageSheet extends StatefulWidget {
   const ProfilesManageSheet({
     super.key,
+    this.renewEmpty = useR54,
     required this.profiles,
     required this.currentProfileId,
     required this.onReordered,
@@ -483,6 +505,7 @@ class ProfilesManageSheet extends StatefulWidget {
   final List<Profile> profiles;
   final int? currentProfileId;
   final ValueChanged<List<Profile>> onReordered;
+  final bool renewEmpty;
 
   @override
   State<ProfilesManageSheet> createState() => _ProfilesManageSheetState();
@@ -606,50 +629,52 @@ class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          _ProfileSettingSection(
-            title: context.appLocalizations.profileSort,
-            subtitle: '${_profiles.length}',
-            children: [
-              if (_profiles.isEmpty)
-                _ProfileSettingOption(
-                  icon: SurgeIcons.sort,
-                  label: context.appLocalizations.noProfiles,
-                  enabled: false,
-                  onTap: () {},
-                )
-              else
-                ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  proxyDecorator: (child, index, animation) {
-                    if (_renewMenus) {
-                      final surge = SurgeTheme.of(context);
-                      return Material(
-                        color: surge.card.withValues(alpha: .9),
-                        shadowColor: surge.shadow,
-                        elevation: 3,
-                        borderRadius: BorderRadius.circular(14),
-                        child: child,
+          if (!widget.renewEmpty || _profiles.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _ProfileSettingSection(
+              title: context.appLocalizations.profileSort,
+              subtitle: '${_profiles.length}',
+              children: [
+                if (_profiles.isEmpty)
+                  _ProfileSettingOption(
+                    icon: SurgeIcons.sort,
+                    label: context.appLocalizations.noProfiles,
+                    enabled: false,
+                    onTap: () {},
+                  )
+                else
+                  ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    proxyDecorator: (child, index, animation) {
+                      if (_renewMenus) {
+                        final surge = SurgeTheme.of(context);
+                        return Material(
+                          color: surge.card.withValues(alpha: .9),
+                          shadowColor: surge.shadow,
+                          elevation: 3,
+                          borderRadius: BorderRadius.circular(14),
+                          child: child,
+                        );
+                      }
+                      return commonProxyDecorator(child, index, animation);
+                    },
+                    onReorder: _handleReorder,
+                    itemBuilder: (_, index) {
+                      final profile = _profiles[index];
+                      return _ProfileSortOption(
+                        key: ValueKey(profile.id),
+                        selected: _renewMenus && profile.id == widget.currentProfileId,
+                        profile: profile,
+                        index: index,
                       );
-                    }
-                    return commonProxyDecorator(child, index, animation);
-                  },
-                  onReorder: _handleReorder,
-                  itemBuilder: (_, index) {
-                    final profile = _profiles[index];
-                    return _ProfileSortOption(
-                      key: ValueKey(profile.id),
-                      selected: _renewMenus && profile.id == widget.currentProfileId,
-                      profile: profile,
-                      index: index,
-                    );
-                  },
-                  itemCount: _profiles.length,
-                ),
-            ],
-          ),
+                    },
+                    itemCount: _profiles.length,
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

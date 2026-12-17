@@ -56,6 +56,14 @@ class ExtendProps {
 
 enum SheetType { page, bottomSheet, sideSheet }
 
+AnimationStyle bottomSheetAnimationStyle(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context)
+    ? AnimationStyle.noAnimation
+    : const AnimationStyle(
+        duration: SurgeMotion.sheetEnter,
+        reverseDuration: SurgeMotion.sheetExit,
+      );
+
 Color? previewSheetBarrier(BuildContext context, {bool nested = false}) =>
     sheetBarrierColor(currentSheetFinish, Theme.of(context).brightness, nested);
 
@@ -88,10 +96,7 @@ Future<T?> showSheet<T>({
       barrierColor:
           barrier ??
           Colors.black.withValues(alpha: SurgeMotion.modalBarrierOpacity),
-      sheetAnimationStyle: const AnimationStyle(
-        duration: SurgeMotion.sheetEnter,
-        reverseDuration: SurgeMotion.sheetExit,
-      ),
+      sheetAnimationStyle: bottomSheetAnimationStyle(context),
       showDragHandle: false,
       useSafeArea: props.useSafeArea,
     ),
@@ -335,8 +340,10 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
                   ),
                 ),
               ],
-              SizedBox(height: MediaQuery.of(context).viewInsets.bottom),
-              SizedBox(height: MediaQuery.of(context).viewPadding.bottom),
+              SizedBox(
+                height: MediaQuery.viewInsetsOf(context).bottom +
+                    MediaQuery.paddingOf(context).bottom,
+              ),
             ],
           ),
         ),

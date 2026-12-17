@@ -1,6 +1,7 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart' hide FileInfo;
 import 'package:fl_clash/providers/providers.dart';
@@ -36,7 +37,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
   void _handleToAddProxiesView() {
     Navigator.of(
       context,
-    ).push(PagedSheetRoute(builder: (context) => const _AddProxiesView()));
+    ).push(PagedSheetRoute(builder: (context) => const AddProxiesView()));
   }
 
   void _handleRemove(String proxyName) {
@@ -296,7 +297,11 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
               )
             else
               SliverFillRemaining(
-                child: NullStatus(emptyIcon: SurgeIcons.network, label: appLocalizations.proxiesEmpty),
+                child: NullStatus(
+                  compact: true,
+                  emptyIcon: SurgeIcons.network,
+                  label: appLocalizations.proxiesEmpty,
+                ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
@@ -306,14 +311,16 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
   }
 }
 
-class _AddProxiesView extends ConsumerStatefulWidget {
-  const _AddProxiesView();
+class AddProxiesView extends ConsumerStatefulWidget {
+  const AddProxiesView({super.key, this.renewEmpty = useR54});
+
+  final bool renewEmpty;
 
   @override
-  ConsumerState<_AddProxiesView> createState() => _AddProxiesViewState();
+  ConsumerState<AddProxiesView> createState() => _AddProxiesViewState();
 }
 
-class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
+class _AddProxiesViewState extends ConsumerState<AddProxiesView>
     with UniqueKeyStateMixin {
   @override
   void initState() {
@@ -345,7 +352,7 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
   }
 
   void _handleRealAdd(String scene) {
-    debouncer.call('AddProxiesViewState_handleRealAdd_$scene', () {
+    debouncer.call('_AddProxiesViewState_handleRealAdd_$scene', () {
       if (!ref.context.mounted) {
         return;
       }
@@ -444,8 +451,14 @@ class _AddProxiesViewState extends ConsumerState<_AddProxiesView>
         sheetTransparentToolBar: !OverwriteGlass.active(context),
         title: appLocalizations.addProxies,
         appBarActions: const [],
-        body: proxies.isEmpty && proxyGroups.isEmpty
-            ? NullStatus(emptyIcon: SurgeIcons.network, label: appLocalizations.noData)
+        body: proxies.isEmpty &&
+                proxyGroups.isEmpty &&
+                (!widget.renewEmpty || targets.isEmpty)
+            ? NullStatus(
+                compact: true,
+                emptyIcon: SurgeIcons.network,
+                label: appLocalizations.noData,
+              )
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(

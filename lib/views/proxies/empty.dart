@@ -1,3 +1,5 @@
+import 'package:fl_clash/common/ui_renewal.dart';
+import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ class ProxiesEmptyState extends StatelessWidget {
     this.description,
     this.actionLabel,
     this.onAction,
+    this.renewed = useR54,
     this.actionLoading = false,
     this.kind = ProxiesEmptyStateKind.empty,
   });
@@ -19,6 +22,7 @@ class ProxiesEmptyState extends StatelessWidget {
   final String? description;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool renewed;
   final bool actionLoading;
   final ProxiesEmptyStateKind kind;
 
@@ -38,6 +42,43 @@ class ProxiesEmptyState extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final metrics = SoftOsMetrics.of(context);
     final (icon, accent) = _visuals(surge);
+
+    if (renewed) {
+      final loading = kind == ProxiesEmptyStateKind.loading || actionLoading;
+      return NullStatus(
+        renewed: true,
+        label: label,
+        description: description,
+        symbol: loading
+            ? SizedBox.square(
+                dimension: 32,
+                child: CircularProgressIndicator(
+                  color: surge.primary,
+                  backgroundColor: surge.textPrimary.withValues(alpha: .12),
+                  strokeWidth: 2.5,
+                ),
+              )
+            : switch (kind) {
+                ProxiesEmptyStateKind.empty => const ProxyStatusSymbol(
+                  size: 52,
+                ),
+                ProxiesEmptyStateKind.failed => const ProxyStatusSymbol(
+                  size: 52,
+                  failed: true,
+                ),
+                _ => SlIcon(icon, renewal: true, size: 52, color: accent),
+              },
+        action: loading || actionLabel == null || onAction == null
+            ? null
+            : EmptyStatusAction(
+                onPressed: onAction!,
+                icon: kind == ProxiesEmptyStateKind.coreUnavailable
+                    ? SurgeIcons.cloudSync
+                    : SurgeIcons.refresh,
+                label: actionLabel!,
+              ),
+      );
+    }
 
     return Align(
       alignment: const Alignment(0, -0.18),
@@ -60,16 +101,18 @@ class ProxiesEmptyState extends StatelessWidget {
                       child: Container(
                         width: metrics.value(44),
                         height: metrics.value(44),
-                        decoration: useR49 ? null : BoxDecoration(
-                          color: accent.withValues(alpha: 0.09),
-                          borderRadius: BorderRadius.circular(
-                            surge.radii.menuRow,
-                          ),
-                          border: Border.all(
-                            color: accent.withValues(alpha: 0.14),
-                            width: surge.spacing.hairline,
-                          ),
-                        ),
+                        decoration: useR49
+                            ? null
+                            : BoxDecoration(
+                                color: accent.withValues(alpha: 0.09),
+                                borderRadius: BorderRadius.circular(
+                                  surge.radii.menuRow,
+                                ),
+                                border: Border.all(
+                                  color: accent.withValues(alpha: 0.14),
+                                  width: surge.spacing.hairline,
+                                ),
+                              ),
                         alignment: Alignment.center,
                         child: kind == ProxiesEmptyStateKind.loading
                             ? SizedBox.square(

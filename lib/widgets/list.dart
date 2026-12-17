@@ -604,6 +604,9 @@ class SurgeSwitch extends StatelessWidget {
       (true, false, false) => (surge.elevatedCard, surge.fill),
     };
     final knobAlign = value ? Alignment.centerRight : Alignment.centerLeft;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : SurgeMotion.reveal;
 
     return Semantics(
       toggled: value,
@@ -612,7 +615,8 @@ class SurgeSwitch extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? () => onChanged!(!value) : null,
         child: AnimatedContainer(
-          duration: SurgeMotion.reveal,
+          key: ValueKey(duration),
+          duration: duration,
           curve: SurgeMotion.stateCurve,
           width: 48,
           height: 28,
@@ -628,10 +632,12 @@ class SurgeSwitch extends StatelessWidget {
             ),
           ),
           child: AnimatedAlign(
-            duration: SurgeMotion.reveal,
+            duration: duration,
             curve: SurgeMotion.stateCurve,
             alignment: knobAlign,
-            child: Container(
+            child: AnimatedContainer(
+              duration: duration,
+              curve: SurgeMotion.stateCurve,
               width: 22,
               height: 22,
               decoration: BoxDecoration(

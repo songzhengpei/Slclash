@@ -7,6 +7,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/input.dart';
+import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -130,6 +131,24 @@ Future<void> _mount(
 }
 
 void main() {
+  testWidgets('empty map keeps one add action and no secondary action', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      MapInputPage(
+        renewal: true,
+        title: 'Hosts',
+        map: const {},
+        titleBuilder: (v) => Text(v.key),
+      ),
+    );
+    final status = tester.widget<NullStatus>(find.byType(NullStatus));
+    expect(status.emptyIcon, SurgeIcons.code);
+    expect(status.action, isNull);
+    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
+  });
+
   testWidgets('list: reorder, select all and delete', (tester) async {
     await _mount(tester, _list());
     tester
@@ -156,6 +175,10 @@ void main() {
     await tester.tap(find.byIcon(SurgeIcons.delete));
     await tester.pumpAndSettle();
     expect(find.text('localhost'), findsNothing);
+    final status = tester.widget<NullStatus>(find.byType(NullStatus));
+    expect(status.emptyIcon, SurgeIcons.list);
+    expect(status.action, isNull);
+    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
   });
   testWidgets(
     'map keeps full values below their keys and removes only selected entry',

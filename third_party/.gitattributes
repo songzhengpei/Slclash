@@ -1,0 +1,3 @@
+# Keep upstream Maven artifacts byte-for-byte reproducible on Windows.
+maven/**/*.pom text eol=lf
+maven/**/*.aar binary

@@ -36,12 +36,14 @@ class OverviewTrafficMetrics extends StatelessWidget {
     required this.layout,
     required this.connected,
     required this.rate,
+    this.separate = false,
   });
 
   final Traffic traffic;
   final DashboardResponsiveLayout layout;
   final bool connected;
   final bool rate;
+  final bool separate;
 
   @override
   Widget build(BuildContext context) {
@@ -80,13 +82,19 @@ class OverviewTrafficMetrics extends StatelessWidget {
       ),
     );
 
+    final stacked = separate && !rate;
+    final line = math.max(layout.legacy(28), 20 * layout.textScale);
     return SizedBox(
-      width: width,
-      height: math.max(layout.legacy(28), layout.textIcon(18)),
-      child: Row(
+      width: separate ? double.infinity : width,
+      height: separate
+          ? (stacked ? 2 * line + layout.geometry(8) : line)
+          : math.max(layout.legacy(28), layout.textIcon(18)),
+      child: Flex(
+        direction: stacked ? Axis.vertical : Axis.horizontal,
+        crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
         children: [
           amount(SurgeIcons.arrowUp, traffic.up, upload),
-          SizedBox(width: layout.geometry(8)),
+          SizedBox(width: layout.geometry(8), height: layout.geometry(8)),
           amount(SurgeIcons.arrowDown, traffic.down, download),
         ],
       ),

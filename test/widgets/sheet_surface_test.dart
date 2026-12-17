@@ -175,8 +175,8 @@ void main() {
       );
       final surface = find.byType(SheetSurface);
       final rect = tester.getRect(surface);
-      expect(rect.height, 64 + 80 + 160 + 20);
-      expect(tester.getRect(find.byWidget(body)).bottom, rect.bottom - 180);
+      expect(rect.height, 64 + 80 + 160);
+      expect(tester.getRect(find.byWidget(body)).bottom, rect.bottom - 160);
       final background = find.descendant(
         of: surface,
         matching: find.byType(ColoredBox),

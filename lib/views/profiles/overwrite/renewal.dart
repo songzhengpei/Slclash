@@ -167,8 +167,10 @@ class OverwriteLink extends StatelessWidget {
   }
 }
 
-Widget overwriteEmpty(String label) =>
-    AdvancedEmpty(symbol: ToolSymbol.strategy, label: label);
+Widget overwriteEmpty(String label, {IconData icon = SurgeIcons.rule}) =>
+    useR54
+        ? NullStatus(emptyIcon: icon, label: label)
+        : AdvancedEmpty(symbol: ToolSymbol.strategy, label: label);
 
 class OverwriteSelector extends StatelessWidget {
   const OverwriteSelector({

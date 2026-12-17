@@ -346,7 +346,7 @@ jobs:
           cp "$SRC" "$DEST"
           ls -lh "$DEST"
 
-      - name: Verify APK manifest and signature
+      - name: Verify APK manifest, signature and 16 KB alignment
         shell: bash
         env:
           APK_NAME: ${{ steps.vars.outputs.apk_name }}
@@ -359,7 +359,7 @@ jobs:
           from pathlib import Path
           import re
           import subprocess
-          from verify_release_apk import check_cert, require
+          from verify_release_apk import check_cert, packaged_digest, require
 
           sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
           tools = max((p for p in sdk.iterdir() if re.fullmatch(r"\d+\.\d+\.\d+", p.name)),
@@ -380,7 +380,8 @@ jobs:
           if installed:
               require(re.fullmatch(r"[0-9]+", installed), "Invalid installed versionCode")
               require(code > int(installed), "Beta versionCode must exceed installed versionCode")
-          print(f"Verified signed beta com.slclash.app (versionCode {code})")
+          packaged_digest(apk)
+          print(f"Verified signed beta com.slclash.app (versionCode {code}) and 16 KB ELF/ZIP alignment")
           PY
 
       - name: Upload workflow artifact

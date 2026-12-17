@@ -46,7 +46,8 @@ class SheetSurface extends StatelessWidget {
     final media = MediaQuery.of(context);
     Widget content = Padding(
       padding: EdgeInsets.only(
-        bottom: media.viewInsets.bottom + media.viewPadding.bottom,
+        // The keyboard already covers the system navigation area.
+        bottom: media.viewInsets.bottom + media.padding.bottom,
       ),
       child: Align(
         alignment: Alignment.topCenter,

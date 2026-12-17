@@ -25,6 +25,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
     required this.title,
     required this.content,
     required this.retry,
+    required this.statusRenewal,
     required this.controller,
     required this.editor,
   });
@@ -32,6 +33,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
   final String title;
   final String? content;
   final VoidCallback? retry;
+  final bool statusRenewal;
   final CodeFindController controller;
   final Widget editor;
 
@@ -238,32 +240,49 @@ class _ProfilePreviewEditor extends StatelessWidget {
 
   Widget _status(BuildContext context, bool zh) {
     final surge = SurgeTheme.of(context);
+    final label = retry == null
+        ? (zh ? '正在生成预览' : 'Generating preview')
+        : content == null
+        ? (zh ? '无法生成预览' : 'Preview unavailable')
+        : (zh ? '配置为空' : 'Empty configuration');
+    final retryLabel = zh ? '重试' : 'Retry';
+    final progress = SizedBox.square(
+      dimension: 22,
+      child: CircularProgressIndicator(
+        strokeWidth: 2,
+        color: surge.textSecondary,
+      ),
+    );
+    if (statusRenewal) {
+      return NullStatus(
+        renewed: true,
+        label: label,
+        symbol: retry == null ? progress : null,
+        emptyIcon: content == null
+            ? SurgeIcons.errorOutline
+            : SurgeIcons.profileFile,
+        action: retry == null
+            ? null
+            : EmptyStatusAction(
+                label: retryLabel,
+                icon: SurgeIcons.refresh,
+                onPressed: retry!,
+              ),
+      );
+    }
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (retry == null) ...[
-            SizedBox.square(
-              dimension: 22,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: surge.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
+          if (retry == null) ...[progress, const SizedBox(height: 12)],
           Text(
-            retry == null
-                ? (zh ? '正在生成预览' : 'Generating preview')
-                : content == null
-                ? (zh ? '无法生成预览' : 'Preview unavailable')
-                : (zh ? '配置为空' : 'Empty configuration'),
+            label,
             style: context.typography.itemLabel.copyWith(
               color: surge.textSecondary,
             ),
           ),
           if (retry != null)
-            TextButton(onPressed: retry, child: Text(zh ? '重试' : 'Retry')),
+            TextButton(onPressed: retry, child: Text(retryLabel)),
         ],
       ),
     );

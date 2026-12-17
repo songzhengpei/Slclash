@@ -6,4 +6,5 @@ const bool betaUiRelease =
     kReleaseMode && String.fromEnvironment('APP_ENV') == 'beta';
 const bool uiRenewalEnabled = kProfileMode || betaUiRelease;
 
+const bool useR54 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R54');
 const bool useR53 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R53');

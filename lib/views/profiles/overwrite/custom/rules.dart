@@ -1015,7 +1015,11 @@ class _RuleProviderSelectedView extends ConsumerWidget {
       body: SizedBox(
         height: height,
         child: ruleProviders.isEmpty
-            ? NullStatus(emptyIcon: SurgeIcons.rule, label: appLocalizations.proxyProvidersEmpty)
+            ? NullStatus(
+                compact: true,
+                emptyIcon: SurgeIcons.rule,
+                label: appLocalizations.nullTip(appLocalizations.ruleProviders),
+              )
             : ListView.builder(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -1090,7 +1094,11 @@ class _SubRuleSelectedView extends ConsumerWidget {
       body: SizedBox(
         height: height,
         child: subRules.isEmpty
-            ? NullStatus(emptyIcon: SurgeIcons.rule, label: appLocalizations.subRuleEmpty)
+            ? NullStatus(
+                compact: true,
+                emptyIcon: SurgeIcons.rule,
+                label: appLocalizations.subRuleEmpty,
+              )
             : ListView.builder(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,

@@ -279,7 +279,8 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
   static const _pixelsPerSecond = 30.0;
   static const _edgeFadeWidth = 12.0;
 
-  final _scrollController = ScrollController();
+  // Each playback starts at the leading edge, including after interruption.
+  final _scrollController = ScrollController(keepScrollOffset: false);
   final _tooltipKey = GlobalKey<TooltipState>();
   var _playbackGeneration = 0;
   var _isPlaying = false;
@@ -287,7 +288,7 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
   var _needsInitialPlayback = true;
   var _needsPriorityPlayback = false;
   var _disposing = false;
-  bool? _tickerEnabled;
+  bool _motionEnabled = false;
 
   String get _displayText => '${widget.leading}${widget.text}';
 
@@ -317,7 +318,10 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final enabled = TickerMode.valuesOf(context).enabled &&
+        !MediaQuery.disableAnimationsOf(context);
+    if (_motionEnabled && !enabled) widget.coordinator.release(this);
+    _motionEnabled = enabled;
   }
 
   @override
@@ -353,13 +357,12 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
     final generation = ++_playbackGeneration;
     await Future<void>.delayed(_startDelay);
     if (!mounted || !_canContinue(generation) || !_isOverflowing) return;
-    if (widget.selectedNode) {
-      final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-      final label = context.findRenderObject();
-      if (viewport is RenderBox && label is RenderBox) {
-        final top = label.localToGlobal(Offset.zero, ancestor: viewport).dy;
-        if (top + label.size.height <= 0 || top >= viewport.size.height) return;
-      }
+    // Cached group headers can be mounted without contributing any pixels.
+    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+    final label = context.findRenderObject();
+    if (viewport is RenderBox && label is RenderBox) {
+      final top = label.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      if (top + label.size.height <= 0 || top >= viewport.size.height) return;
     }
     setState(() => _isPlaying = true);
     await WidgetsBinding.instance.endOfFrame;
@@ -387,10 +390,7 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
   }
 
   bool _canContinue(int generation) {
-    return mounted &&
-        generation == _playbackGeneration &&
-        _tickerEnabled == true &&
-        !MediaQuery.disableAnimationsOf(context);
+    return mounted && generation == _playbackGeneration && _motionEnabled;
   }
 
   void _finishPlayback(int generation) {
@@ -400,18 +400,13 @@ class _ScrollingProxyLabelState extends State<ScrollingProxyLabel> {
 
   void _stopPlayback() {
     _playbackGeneration++;
-    if (_scrollController.hasClients) {
-      _scrollController.jumpTo(0);
-    }
     if (!_disposing && mounted && _isPlaying) {
       setState(() => _isPlaying = false);
     }
   }
 
   void _requestPlayback({required bool initial}) {
-    if (!_isOverflowing ||
-        _tickerEnabled != true ||
-        MediaQuery.disableAnimationsOf(context)) {
+    if (!_isOverflowing || !_motionEnabled) {
       return;
     }
     widget.coordinator.play(

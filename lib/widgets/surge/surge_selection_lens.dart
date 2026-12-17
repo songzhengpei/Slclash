@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -59,7 +60,9 @@ class _SelectionLens extends RenderProxyBox {
   static final _program = _load();
   static Future<ui.FragmentProgram?> _load() async {
     if (!ui.ImageFilter.isShaderFilterSupported) {
-      debugPrint('M05_LENS unsupported fallback=M04');
+      if (kProfileMode) {
+        debugPrint('M05_LENS unsupported fallback=M04');
+      }
       return null;
     }
     try {
@@ -67,7 +70,9 @@ class _SelectionLens extends RenderProxyBox {
         'shaders/surge_selection_lens.frag',
       );
     } catch (e) {
-      debugPrint('M05_LENS load failed fallback=M04 $e');
+      if (kProfileMode) {
+        debugPrint('M05_LENS load failed fallback=M04 $e');
+      }
       return null;
     }
   }
@@ -93,7 +98,9 @@ class _SelectionLens extends RenderProxyBox {
       markNeedsCompositingBitsUpdate();
       markNeedsPaint();
     } catch (e) {
-      debugPrint('M05_LENS init failed fallback=M04 $e');
+      if (kProfileMode) {
+        debugPrint('M05_LENS init failed fallback=M04 $e');
+      }
     }
   }
 
@@ -128,13 +135,17 @@ class _SelectionLens extends RenderProxyBox {
           Offset.zero,
         );
       } catch (e) {
-        debugPrint('M05_LENS filter failed fallback=M04 $e');
+        if (kProfileMode) {
+          debugPrint('M05_LENS filter failed fallback=M04 $e');
+        }
         _shader = null;
         shader.dispose();
         super.paint(context, offset);
         return;
       }
-      debugPrint('M05_LENS ready size=$size radius=$radius dpr=$dpr');
+      if (kProfileMode) {
+        debugPrint('M05_LENS ready size=$size radius=$radius dpr=$dpr');
+      }
       _backdrop.layer = SelectionLensLayer(_filterFor);
     }
     _backdrop.layer!.bounds = rect;

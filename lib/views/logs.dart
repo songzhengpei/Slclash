@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -168,7 +169,9 @@ class _LogsViewState extends ConsumerState<LogsView> {
             if (useR45) {
               return ActivityEmpty(
                 page: PageLabel.logs,
-                filtered: state.query.isNotEmpty || state.keywords.isNotEmpty,
+                filtered: useR54
+                    ? state.logs.isNotEmpty
+                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
                 label: appLocalizations.nullTip(appLocalizations.logs),
               );
             }

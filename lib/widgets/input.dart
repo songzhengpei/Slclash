@@ -916,7 +916,10 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
           ),
         ],
         body: _items.isEmpty
-            ? NullStatus(label: appLocalizations.noData)
+            ? NullStatus(
+                label: appLocalizations.noData,
+                emptyIcon: SurgeIcons.list,
+              )
             : ReorderableListView.builder(
                 padding: const EdgeInsets.only(
                   bottom: 16 + 64,
@@ -1200,7 +1203,10 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
           ),
         ],
         body: _items.isEmpty
-            ? NullStatus(label: appLocalizations.noData)
+            ? NullStatus(
+                label: appLocalizations.noData,
+                emptyIcon: SurgeIcons.code,
+              )
             : ReorderableListView.builder(
                 padding: const EdgeInsets.only(
                   bottom: 16 + 64,

@@ -136,7 +136,10 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
         ),
       ],
       body: widget.renewal && proxyGroups.isEmpty
-          ? overwriteEmpty(appLocalizations.proxyGroupEmpty)
+          ? overwriteEmpty(
+              appLocalizations.proxyGroupEmpty,
+              icon: SurgeIcons.proxyGroup,
+            )
           : proxyGroups.isEmpty
           ? NullStatus(emptyIcon: SurgeIcons.proxyGroup, label: appLocalizations.proxyGroupEmpty)
           : CommonScrollBar(

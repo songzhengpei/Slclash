@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'surge_motion.dart';
 
-class SurgeAnimatedReveal extends StatelessWidget {
+class SurgeAnimatedReveal extends StatefulWidget {
   const SurgeAnimatedReveal({
     super.key,
     required this.visible,
@@ -15,19 +15,38 @@ class SurgeAnimatedReveal extends StatelessWidget {
   final AlignmentGeometry alignment;
 
   @override
+  State<SurgeAnimatedReveal> createState() => _SurgeAnimatedRevealState();
+}
+
+class _SurgeAnimatedRevealState extends State<SurgeAnimatedReveal> {
+  // Retain the visible field when switching motion settings. An outgoing
+  // child can still be fading out when the next reveal starts.
+  var _visibleKey = GlobalKey();
+
+  @override
+  void didUpdateWidget(SurgeAnimatedReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible && !oldWidget.visible) _visibleKey = GlobalKey();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final target = widget.visible
+        ? KeyedSubtree(key: _visibleKey, child: widget.child)
+        : const SizedBox(key: ValueKey(false), width: double.infinity);
+    if (MediaQuery.disableAnimationsOf(context)) return target;
     return AnimatedSize(
       duration: SurgeMotion.container,
       reverseDuration: SurgeMotion.reveal,
       curve: SurgeMotion.stateCurve,
-      alignment: alignment,
+      alignment: widget.alignment,
       child: AnimatedSwitcher(
         duration: SurgeMotion.reveal,
         reverseDuration: SurgeMotion.state,
         switchInCurve: SurgeMotion.enterCurve,
         switchOutCurve: SurgeMotion.exitCurve,
         layoutBuilder: (currentChild, previousChildren) => Stack(
-          alignment: alignment,
+          alignment: widget.alignment,
           children: [...previousChildren, ?currentChild],
         ),
         transitionBuilder: (child, animation) => FadeTransition(
@@ -44,9 +63,7 @@ class SurgeAnimatedReveal extends StatelessWidget {
             ),
           ),
         ),
-        child: visible
-            ? KeyedSubtree(key: const ValueKey(true), child: child)
-            : const SizedBox(key: ValueKey(false), width: double.infinity),
+        child: target,
       ),
     );
   }

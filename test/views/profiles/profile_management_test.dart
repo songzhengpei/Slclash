@@ -84,6 +84,7 @@ void main() {
             spec,
             SheetGlassScope(
               child: ProfilesManageSheet(
+                renewEmpty: true,
                 profiles: [_profile(1, file: true), _profile(2)],
                 currentProfileId: 1,
                 onReordered: (list) => result = list.map((p) => p.id).toList(),
@@ -91,6 +92,7 @@ void main() {
             ),
           ),
         );
+        expect(find.text('2'), findsOneWidget);
         final handles = find.byType(ReorderableDragStartListener);
         expect(handles, findsNWidgets(2));
         expect(tester.getSize(handles.first), const Size.square(44));
@@ -135,15 +137,28 @@ void main() {
             );
             final actions = find.byKey(const ValueKey('menu'));
             final delete = find.byIcon(SurgeIcons.delete);
+            final menu = find.ancestor(
+              of: delete,
+              matching: find.byType(SingleChildScrollView),
+            );
+            Finder menuIcon(IconData icon) =>
+                find.descendant(of: menu, matching: find.byIcon(icon));
+            expect(
+              find.descendant(
+                of: find.byType(ProfilesToolbar),
+                matching: find.byIcon(SurgeIcons.sync),
+              ),
+              file ? findsNothing : findsOneWidget,
+            );
             for (final target in [actions.first, actions.last]) {
               await tester.tap(target);
               await tester.pumpAndSettle();
               expect(
-                find.byIcon(SurgeIcons.link),
+                menuIcon(SurgeIcons.link),
                 file ? findsNothing : findsOneWidget,
               );
               expect(
-                find.byIcon(SurgeIcons.sync),
+                menuIcon(SurgeIcons.sync),
                 file ? findsNothing : findsOneWidget,
               );
               var previous = -48.0;
@@ -157,7 +172,7 @@ void main() {
                 SurgeIcons.delete,
               ]) {
                 final action = find.ancestor(
-                  of: find.byIcon(icon),
+                  of: menuIcon(icon),
                   matching: find.byType(InkWell),
                 );
                 final rect = tester.getRect(action);

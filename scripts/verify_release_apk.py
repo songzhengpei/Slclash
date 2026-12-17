@@ -3,17 +3,21 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 from release_backup_manifest import backup_summary
 from release_source import release_version
 
 CORE = Path("libclash/android/arm64-v8a/libclash.so")
 PACKAGED = "lib/arm64-v8a/libclash.so"
-REQUIRED_LIBRARIES = {"libclash.so", "libcore.so", "libflutter.so", "libapp.so"}
+REQUIRED_LIBRARIES = {
+    "libclash.so", "libcore.so", "libflutter.so", "libapp.so", "libfastdev_quickjs_runtime.so",
+}
+PAGE_SIZE = 16384
 
 
 def require(condition, reason):
@@ -57,9 +61,34 @@ def check_manifest(badging, version, baseline):
     return code
 
 
+def check_elf(data, name):
+    # ELF64, little endian, ET_DYN, EM_AARCH64.
+    require(data[:6] == b"\x7fELF\x02\x01" and data[16:20] == b"\x03\x00\xb7\x00",
+            f"Not an arm64 shared library: {name}")
+    require(len(data) >= 64, f"Truncated ELF header: {name}")
+    start, = struct.unpack_from("<Q", data, 32)
+    stride, count = struct.unpack_from("<HH", data, 54)
+    require(start >= 64 and stride >= 56 and 0 < count < 65535
+            and start + stride * count <= len(data), f"Invalid program headers: {name}")
+    has_load = False
+    for index in range(count):
+        kind, _, offset, address, _, size, memory, align = struct.unpack_from(
+            "<IIQQQQQQ", data, start + index * stride)
+        if kind != 1:  # PT_LOAD
+            continue
+        has_load = True
+        require(offset + size <= len(data) and size <= memory,
+                f"Invalid PT_LOAD[{index}] size: {name}")
+        require(align >= PAGE_SIZE and align & (align - 1) == 0 and (address - offset) % align == 0,
+                f"{name} PT_LOAD[{index}] incompatible with 16 KB pages "
+                f"(p_align={align}, p_offset={offset}, p_vaddr={address})")
+    require(has_load, f"No PT_LOAD: {name}")
+
+
 def packaged_digest(apk):
     with ZipFile(apk) as archive:
         found = set()
+        failures = []
         for entry in archive.infolist():
             if not entry.filename.startswith("lib/") or entry.is_dir():
                 continue
@@ -69,15 +98,25 @@ def packaged_digest(apk):
             name = match[1]
             require(name not in found, f"Duplicate native library: {name}")
             found.add(name)
-            with archive.open(entry) as source:
-                header = source.read(20)
-            # ELF64, little endian, ET_DYN, EM_AARCH64.
-            require(header[:6] == b"\x7fELF\x02\x01" and header[16:20] == b"\x03\x00\xb7\x00",
-                    f"Not an arm64 shared library: {entry.filename}")
+            if entry.compress_type == ZIP_STORED:
+                # Local padding can differ from the central directory's extra field.
+                archive.fp.seek(entry.header_offset + 26)
+                filename_size, extra_size = struct.unpack("<HH", archive.fp.read(4))
+                payload = entry.header_offset + 30 + filename_size + extra_size
+                if payload % PAGE_SIZE:
+                    failures.append(f"{name} ZIP payload at {payload} is not 16 KB aligned")
+            data = archive.read(entry)
+            try:
+                check_elf(data, name)
+            except SystemExit as error:
+                failures.append(str(error))
+            if entry.filename == PACKAGED:
+                packaged = hashlib.sha256(data).hexdigest()
         missing = REQUIRED_LIBRARIES - found
-        require(not missing, f"Missing required arm64 libraries: {sorted(missing)}")
-        with archive.open(PACKAGED) as source:
-            return hashlib.file_digest(source, "sha256").hexdigest()
+        if missing:
+            failures.append(f"Missing required arm64 libraries: {sorted(missing)}")
+        require(not failures, "\n".join(failures))
+        return packaged
 
 
 def check_core(core, built, packaged, strip):
@@ -116,6 +155,7 @@ def main():
     print(f"- Signing certificate SHA-256: {cert} (independent pin: {bool(pin)})")
     print(f"- Built core SHA-256: {env['CORE_SHA256']}")
     print(f"- Packaged core SHA-256: {packaged} ({mode})")
+    print("- Verified 16 KB ELF and ZIP alignment for all arm64 libraries")
     print(f"- APK SHA-256: {digest(apk)}")
     print(backup_summary(current / "aapt2", apk))
 

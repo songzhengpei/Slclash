@@ -1,27 +1,44 @@
 """Synthetic package and signing evidence tests. No credentials or SDK needed."""
 import io
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 import warnings
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from verify_release_apk import (
     PACKAGED, check_cert, check_core, check_manifest, digest, packaged_digest,
 )
 
 
-ARM = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
+HEADER = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\xb7\x00"
+
+
+def elf(align=16384, address=16384, kind=1):
+    header = bytearray(64)
+    header[:20] = HEADER
+    struct.pack_into("<Q", header, 32, 64)
+    struct.pack_into("<HH", header, 54, 56, 2)
+    return (bytes(header)
+            + struct.pack("<IIQQQQQQ", kind, 5, 0, 0, 0, 176, 176, 16384)
+            + struct.pack("<IIQQQQQQ", kind, 6, 0, address, 0, 16, 16, align))
+
+
+ARM = elf()
+WRONG_CPU = ARM[:18] + b"\x3e\x00" + ARM[20:]
 CERT = "ab" * 32
 OUTPUT = f"Signer #1 certificate SHA-256 digest: {CERT}\n"
 BADGING = "package: name='com.slclash.app' versionCode='1200' versionName='1.2.3'\n"
 LIBS = {f"lib/arm64-v8a/{name}.so": ARM for name in ("libclash", "libcore", "libflutter", "libapp")}
+QUICKJS = "lib/arm64-v8a/libfastdev_quickjs_runtime.so"
+LIBS[QUICKJS] = ARM
 
 
 def package(entries, extra=None):
     data = io.BytesIO()
-    with ZipFile(data, "w") as archive:
+    with ZipFile(data, "w", compression=ZIP_DEFLATED) as archive:
         for path, content in entries.items():
             archive.writestr(path, content)
         if extra is not None:
@@ -80,7 +97,7 @@ class VerifyApkTest(unittest.TestCase):
                 if omit != "-":
                     del entries[f"lib/arm64-v8a/{omit}"]
                 if wrong_cpu == "yes":
-                    entries["lib/arm64-v8a/libapp.so"] = ARM[:-2] + b"\x3e\x00"
+                    entries["lib/arm64-v8a/libapp.so"] = WRONG_CPU
                 apk = package(entries, extra if extra != "-" else None)
                 try:
                     check_manifest(BADGING.replace("1.2.3", version), version, 1)
@@ -91,9 +108,26 @@ class VerifyApkTest(unittest.TestCase):
                     self.assertEqual(accepted, "yes")
 
     def test_short_header_or_wrong_machine_in_core(self):
-        for body in (ARM[:-1], ARM[:-2] + b"\x3e\x00"):
+        for body in (HEADER[:-1], WRONG_CPU):
             with self.assertRaisesRegex(SystemExit, "Not an arm64"):
                 packaged_digest(package({**LIBS, PACKAGED: body}))
+
+    def test_all_load_segments_and_required_runtime(self):
+        with self.assertRaisesRegex(SystemExit, "Missing.*libfastdev_quickjs_runtime"):
+            packaged_digest(package({k: v for k, v in LIBS.items() if k != QUICKJS}))
+        for body in (elf(4096), elf(24576, 24576), elf(address=4096), elf(kind=4), ARM[:-1]):
+            with self.subTest(body=body), self.assertRaisesRegex(SystemExit, "libextra.so"):
+                packaged_digest(package({**LIBS, "lib/arm64-v8a/libextra.so": body}))
+        packaged_digest(package({**LIBS, QUICKJS: elf(65536, 65536)}))
+
+    def test_stored_payload_alignment(self):
+        stored = ZipInfo(QUICKJS)
+        entries = {stored: ARM, **{k: v for k, v in LIBS.items() if k != QUICKJS}}
+        with self.assertRaisesRegex(SystemExit, "libfastdev_quickjs_runtime.so ZIP"):
+            packaged_digest(package(entries))
+        padding = 16384 - 30 - len(QUICKJS) - 4
+        stored.extra = struct.pack("<HH", 0xffff, padding) + bytes(padding)
+        packaged_digest(package(entries))
 
     def test_check_raw_and_reproducible_strip_only(self):
         raw = ARM + b"symbols"

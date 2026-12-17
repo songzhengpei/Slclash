@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
@@ -62,35 +63,100 @@ bool heroConnectingPulseActive({
       (coreStatus == CoreStatus.connecting || showConnecting);
 }
 
-/// The native session can be confirmed before the visible start action ends.
-/// Keep the pill on the same transition as the action and route mark.
-({String label, bool pulse}) heroPillPresentation({
-  required AppLocalizations labels,
-  required bool active,
-  required bool paused,
-  required bool failed,
-  required bool connecting,
-  required bool loading,
-  required String buttonLabel,
-  bool preview = heroIdentityEnabled,
-}) {
-  final settled = paused
-      ? labels.smartStopped
-      : active
-      ? labels.connected
-      : labels.disconnected;
-  if (!preview) return (label: settled, pulse: connecting);
-  final state = heroIdentityState(
-    active: active,
-    paused: paused,
-    failed: failed,
-    transitioning: loading,
-  );
-  return switch (state) {
-    HeroLinkState.failed => (label: labels.disconnected, pulse: false),
-    HeroLinkState.changing => (label: buttonLabel, pulse: true),
-    _ => (label: settled, pulse: false),
+enum HeroAction { start, stop, pause }
+
+enum HeroSession {
+  idle, starting, active, stopping, pausing, paused, resuming, failed;
+
+  static HeroSession resolve({
+    required bool active,
+    required bool paused,
+    required bool resuming,
+    required bool failed,
+    HeroAction? action,
+  }) {
+    if (action == HeroAction.stop) return stopping;
+    if (resuming) return HeroSession.resuming;
+    if (action == HeroAction.pause) return pausing;
+    if (paused && !active) return HeroSession.paused;
+    if (action != null) return starting;
+    if (active) return HeroSession.active;
+    return failed ? HeroSession.failed : idle;
+  }
+
+  HeroLinkState get mark => switch (this) {
+    idle => HeroLinkState.idle,
+    active => HeroLinkState.active,
+    paused => HeroLinkState.paused,
+    failed => HeroLinkState.failed,
+    _ => HeroLinkState.changing,
   };
+
+  bool get busy => mark == HeroLinkState.changing;
+
+  String button(AppLocalizations labels, bool zh) => switch (this) {
+    starting => labels.starting,
+    stopping => labels.stopping,
+    pausing => labels.pausing,
+    resuming => labels.resuming,
+    active => zh ? '停止' : labels.stop,
+    paused => labels.resume,
+    failed => zh ? '重试' : 'Retry',
+    idle => labels.start,
+  };
+
+  String status(AppLocalizations labels, bool zh) => switch (this) {
+    idle => labels.disconnected,
+    active => labels.connected,
+    paused => zh ? labels.smartStopped : 'Paused',
+    failed => zh ? '连接失败' : 'Failed',
+    _ => button(labels, zh),
+  };
+}
+
+/// Core can preload without any VPN request. Only a failed connection during
+/// this start is relevant, and only while the lifecycle intent still owns it.
+class HeroStartAttempt {
+  bool _connecting = false;
+  bool _failed = false;
+
+  void observe(CoreStatus status) {
+    _failed = _connecting && status == CoreStatus.disconnected;
+    _connecting = status == CoreStatus.connecting;
+  }
+
+  bool failed({required bool current, required bool active, required bool paused}) =>
+      current && _failed && !active && !paused;
+}
+
+/// The command may finish while native reconciliation is still pending.
+/// Keep the existing action visible until a matching snapshot arrives. The
+/// timeout only unlocks the UI, never infers that a command succeeded.
+Future<void> waitForHeroSnapshot(
+  ProviderContainer container, {
+  required bool starting,
+}) async {
+  bool settled() =>
+      container.read(isStartProvider) == starting ||
+      (starting && container.read(isSmartStoppedProvider));
+  if (settled()) return;
+
+  final ready = Completer<void>();
+  void check(bool? _, bool _) {
+    if (!ready.isCompleted && settled()) ready.complete();
+  }
+
+  final active = container.listen(isStartProvider, check);
+  final paused = container.listen(isSmartStoppedProvider, check);
+  try {
+    await ready.future.timeout(
+      const Duration(milliseconds: 250),
+      onTimeout: () {},
+    );
+  } finally {
+    active.close();
+    paused.close();
+  }
 }
 
 class SurgeDashboardHero extends ConsumerStatefulWidget {
@@ -113,7 +179,8 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
   Timer? _connectingTimer;
   bool _showFailure = false;
   bool _showConnecting = false;
-  String? _transitionKind;
+  HeroAction? _transitionKind;
+  HeroStartAttempt? _attempt;
   late final AnimationController _fillController;
   late final AnimationController _sheenController;
   late final Animation<double> _fillAnimation;
@@ -126,6 +193,9 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     _fillController = AnimationController(
       vsync: this,
       duration: _heroFillDuration,
+      reverseDuration: heroIdentityEnabled
+          ? const Duration(milliseconds: 500)
+          : null,
       value:
           heroOutboundFillActive(
             isStart: isStart,
@@ -137,7 +207,8 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     _fillAnimation = CurvedAnimation(
       parent: _fillController,
       curve: Curves.easeInOutCubic,
-      reverseCurve: Curves.easeInOutCubic,
+      // The controller runs from 1 to 0 on stop.
+      reverseCurve: heroIdentityEnabled ? Curves.easeIn : Curves.easeInOutCubic,
     );
     _sheenController = AnimationController(
       vsync: this,
@@ -158,41 +229,65 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     super.dispose();
   }
 
-  String _modeLabel(Mode mode) {
-    return switch (mode) {
-      Mode.rule => 'Rule',
-      Mode.global => 'Global',
-      Mode.direct => 'Direct',
-    };
-  }
-
   void _handleSwitchStart(WidgetRef ref) {
     final nextIsStart = !ref.read(isStartProvider);
-    final kind = nextIsStart ? 'start' : 'stop';
-    if (mounted) {
-      setState(() => _transitionKind = kind);
-      _sheenController.repeat();
-    }
-    if (nextIsStart) {
-      _startConnectingAnimation();
-      _fillController.forward();
+    if (_transitionKind != null) return;
+    if (heroIdentityEnabled) {
+      _clearFailure();
+      _attempt = nextIsStart ? HeroStartAttempt() : null;
     } else {
-      _fillController.reverse();
+      _sheenController.repeat();
+      if (nextIsStart) _startConnectingAnimation();
     }
+    setState(() => _transitionKind = nextIsStart ? HeroAction.start : HeroAction.stop);
+    _syncOutboundFill(isStart: nextIsStart, isSmartStopped: false);
     unawaited(() async {
+      final setup = globalState.container.read(setupActionProvider.notifier);
+      final request = setup.updateStatus(nextIsStart);
+      final generation = setup.lifecycleGeneration;
       try {
-        // Register intent immediately. SetupAction owns the attachment wait,
-        // so a later Stop can invalidate this tap while startup is pending.
-        await globalState.container
-            .read(setupActionProvider.notifier)
-            .updateStatus(nextIsStart);
+        await request;
+        if (heroIdentityEnabled &&
+            mounted &&
+            setup.isCurrentLifecycle(generation) &&
+            _attempt?._failed != true) {
+          _attempt = null;
+          await waitForHeroSnapshot(
+            globalState.container,
+            starting: nextIsStart,
+          );
+        }
       } finally {
         if (mounted) {
+          if (heroIdentityEnabled) {
+            final active = ref.read(isStartProvider);
+            final paused = ref.read(isSmartStoppedProvider);
+            if (_attempt?.failed(
+              current: setup.isCurrentLifecycle(generation),
+              active: active,
+              paused: paused,
+            ) == true) {
+              _reportFailure();
+            }
+            _attempt = null;
+            _syncOutboundFill(isStart: active, isSmartStopped: paused);
+          }
           setState(() => _transitionKind = null);
           _sheenController.stop();
         }
       }
     }());
+  }
+
+  void _clearFailure() {
+    _failureTimer?.cancel();
+    if (_showFailure) setState(() => _showFailure = false);
+  }
+
+  void _reportFailure() {
+    _failureTimer?.cancel();
+    setState(() => _showFailure = true);
+    _failureTimer = Timer(const Duration(seconds: 15), _clearFailure);
   }
 
   void _handleChangeMode(Mode mode, WidgetRef ref) {
@@ -203,13 +298,26 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     required bool isStart,
     required bool isSmartStopped,
   }) {
-    if (heroOutboundFillActive(
+    final filled = heroOutboundFillActive(
       isStart: isStart,
       isSmartStopped: isSmartStopped,
-    )) {
+    );
+    if (heroIdentityEnabled && MediaQuery.disableAnimationsOf(context)) {
+      _fillController.value = filled ? 1 : 0;
+    } else if (filled) {
+      if (heroIdentityEnabled && _fillController.isForwardOrCompleted) return;
       _fillController.forward();
     } else {
+      if (heroIdentityEnabled && !_fillController.isForwardOrCompleted) return;
       _fillController.reverse();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (heroIdentityEnabled && MediaQuery.disableAnimationsOf(context)) {
+      _fillController.value = _fillController.isForwardOrCompleted ? 1 : 0;
     }
   }
 
@@ -232,8 +340,6 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
       NavigationTrace.dashboardHeroMounted = true;
       NavigationTrace.dashboardSheenRepeating = _sheenController.isAnimating;
     }
-    final surge =
-        Theme.of(context).extension<SurgeTheme>() ?? SurgeTheme.light();
     final appLocalizations = context.appLocalizations;
     final isStart = ref.watch(isStartProvider);
     final isSmartResuming = ref.watch(isSmartResumingProvider);
@@ -248,9 +354,16 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
       coreStatus: coreStatus,
       showConnecting: _showConnecting,
     );
-    final transitionStart = _transitionKind == 'start';
-    final transitionStop = _transitionKind == 'stop';
-    final transitionPausing = _transitionKind == 'pausing';
+    final session = heroIdentityEnabled ? HeroSession.resolve(
+      active: isStart,
+      paused: isSmartPaused,
+      resuming: isSmartResuming,
+      failed: _showFailure,
+      action: _transitionKind,
+    ) : null;
+    final transitionStart = _transitionKind == HeroAction.start;
+    final transitionStop = _transitionKind == HeroAction.stop;
+    final transitionPausing = _transitionKind == HeroAction.pause;
     final buttonLabel = transitionPausing
         ? appLocalizations.pausing
         : isSmartResuming
@@ -276,18 +389,12 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     final currentProfile = ref.watch(currentProfileProvider);
     final profileLabel =
         currentProfile?.realLabel.takeFirstValid(['SlClash']) ?? 'SlClash';
-    final pill = heroPillPresentation(
-      labels: appLocalizations,
-      active: isStart,
-      paused: isSmartPaused,
-      failed: _showFailure,
-      connecting: connecting,
-      loading: buttonLoading,
-      buttonLabel: buttonLabel,
-    );
     ref.listen(isStartProvider, (previous, next) {
+      if (heroIdentityEnabled && next) _clearFailure();
       final smartStopped = ref.read(isSmartStoppedProvider);
-      _syncOutboundFill(isStart: next, isSmartStopped: smartStopped);
+      if (!heroIdentityEnabled || !ref.read(isSmartResumingProvider)) {
+        _syncOutboundFill(isStart: next, isSmartStopped: smartStopped);
+      }
       // Visible providers can publish an intermediate RUNNING/PAUSED snapshot
       // before updateStatus has finished reconciling the native transition.
       // Keep the action disabled until _handleSwitchStart's Future completes;
@@ -295,18 +402,35 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     });
 
     ref.listen(isSmartStoppedProvider, (previous, next) {
-      _syncOutboundFill(
-        isStart: ref.read(isStartProvider),
-        isSmartStopped: next,
-      );
+      if (heroIdentityEnabled && next) _clearFailure();
+      if (!heroIdentityEnabled || !ref.read(isSmartResumingProvider)) {
+        _syncOutboundFill(
+          isStart: ref.read(isStartProvider),
+          isSmartStopped: next,
+        );
+      }
       // Auto smart-stop triggered during start transition → "暂停中"
-      if (next && previous == false && _transitionKind == 'start') {
-        _sheenController.repeat();
-        if (mounted) setState(() => _transitionKind = 'pausing');
+      if (next && previous == false && _transitionKind == HeroAction.start) {
+        if (!heroIdentityEnabled) _sheenController.repeat();
+        if (mounted) setState(() => _transitionKind = HeroAction.pause);
       }
     });
 
+    if (heroIdentityEnabled) {
+      ref.listen(isSmartResumingProvider, (previous, next) {
+        if (next) _clearFailure();
+        _syncOutboundFill(
+          isStart: ref.read(isStartProvider),
+          isSmartStopped: next || ref.read(isSmartStoppedProvider),
+        );
+      });
+    }
     ref.listen(coreStatusProvider, (previous, next) {
+      if (heroIdentityEnabled) {
+        _attempt?.observe(next);
+        if (next != CoreStatus.disconnected) _clearFailure();
+        return;
+      }
       final isFailedStart =
           previous == CoreStatus.connecting && next == CoreStatus.disconnected;
       if (next == CoreStatus.disconnected &&
@@ -314,62 +438,116 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
         _fillController.reverse();
       }
       if (next != CoreStatus.disconnected || !isFailedStart) {
-        _failureTimer?.cancel();
-        if (_showFailure && mounted) {
-          setState(() => _showFailure = false);
-        }
+        _clearFailure();
         return;
       }
-      _failureTimer?.cancel();
-      if (mounted) {
-        setState(() => _showFailure = true);
-      }
-      _failureTimer = Timer(const Duration(seconds: 15), () {
-        if (mounted) {
-          setState(() => _showFailure = false);
-        }
-      });
+      _reportFailure();
     });
 
-    final layout = widget.layout;
-    final subscriptionSelector = _SubscriptionSelectorBar(
+    return HeroSessionPanel(
+      session: session,
+      layout: widget.layout,
+      allocatedHeight: widget.allocatedHeight,
       profileLabel: profileLabel,
       currentProfileId: currentProfile?.id,
-      coreStatus: coreStatus,
-      isStart: isStart,
-      isSmartPaused: isSmartPaused,
-      showConnecting: _showConnecting,
-      showFailure: _showFailure,
+      mode: mode,
+      dynamicColor: dynamicColor,
+      fill: _fillAnimation,
+      onChangeMode: (value) => _handleChangeMode(value, ref),
+      onAction: () {
+        if (session == HeroSession.paused || (session == null && isSmartPaused)) {
+          ref.read(smartAutoStopManagerProvider.notifier).resumeNow();
+        } else {
+          _handleSwitchStart(ref);
+        }
+      },
+      legacy: session != null ? null : (
+        core: coreStatus, active: isStart, paused: isSmartPaused,
+        resuming: isSmartResuming, connecting: connecting, failed: _showFailure,
+        loading: buttonLoading, button: buttonLabel, sheen: _sheenController,
+      ),
+    );
+  }
+}
+
+typedef LegacyHeroPresentation = ({
+  CoreStatus core, bool active, bool paused, bool resuming,
+  bool connecting, bool failed, bool loading, String button, AnimationController sheen,
+});
+
+class HeroSessionPanel extends StatelessWidget {
+  const HeroSessionPanel({
+    super.key,
+    required this.session,
+    required this.layout,
+    required this.profileLabel,
+    required this.mode,
+    required this.dynamicColor,
+    required this.fill,
+    required this.onChangeMode,
+    required this.onAction,
+    this.currentProfileId,
+    this.allocatedHeight,
+    this.legacy,
+  }) : assert((session == null) != (legacy == null));
+
+  final HeroSession? session;
+  final DashboardResponsiveLayout layout;
+  final String profileLabel;
+  final int? currentProfileId;
+  final Mode mode;
+  final bool dynamicColor;
+  final double? allocatedHeight;
+  final Animation<double> fill;
+  final ValueChanged<Mode> onChangeMode;
+  final VoidCallback onAction;
+  final LegacyHeroPresentation? legacy;
+
+  String _modeLabel(Mode mode) {
+    return switch (mode) {
+      Mode.rule => 'Rule',
+      Mode.global => 'Global',
+      Mode.direct => 'Direct',
+    };
+  }
+
+
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final appLocalizations = context.appLocalizations;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final isStart = legacy?.active ?? session == HeroSession.active;
+    final isSmartPaused = legacy?.paused ?? session == HeroSession.paused;
+    final failed = legacy?.failed ?? session == HeroSession.failed;
+    final buttonLoading = session?.busy ?? legacy!.loading;
+    final subscriptionSelector = _SubscriptionSelectorBar(
+      profileLabel: profileLabel,
+      currentProfileId: currentProfileId,
+      legacy: legacy,
       layout: layout,
     );
     final actionButton = _HeroActionButton(
       layout: layout,
       isStart: isStart,
       isSmartPaused: isSmartPaused,
-      isSmartResuming: isSmartResuming,
+      isSmartResuming: legacy?.resuming ?? session == HeroSession.resuming,
       loading: buttonLoading,
-      label: buttonLabel,
-      sheenController: _sheenController,
-      onPressed: buttonLoading
-          ? null
-          : () {
-              if (isSmartPaused) {
-                ref.read(smartAutoStopManagerProvider.notifier).resumeNow();
-              } else {
-                _handleSwitchStart(ref);
-              }
-            },
+      label: session?.button(appLocalizations, zh) ?? legacy!.button,
+      sheenController: legacy?.sheen,
+      onPressed: buttonLoading ? null : onAction,
     );
     final contentLayout = DashboardHeroLayoutCalculator.layoutFor(
       responsiveLayout: layout,
-      availableOuterHeight: widget.allocatedHeight ?? layout.heroNaturalHeight,
+      availableOuterHeight: allocatedHeight ?? layout.heroNaturalHeight,
     );
 
     return Container(
       width: double.infinity,
-      constraints: widget.allocatedHeight == null
+      constraints: allocatedHeight == null
           ? null
-          : BoxConstraints(minHeight: widget.allocatedHeight!),
+          : BoxConstraints(minHeight: allocatedHeight!),
       padding: EdgeInsets.fromLTRB(
         layout.cardHorizontalPadding,
         layout.legacy(18),
@@ -403,19 +581,22 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
             ),
           SizedBox(height: contentLayout.topRowToModeGap),
           AnimatedBuilder(
-            animation: _fillAnimation,
+            animation: fill,
             builder: (context, _) {
               return _HeroModeCard(
-                fillProgress: _fillAnimation.value,
+                fillProgress: fill.value,
                 modeLabel: '${_modeLabel(mode)} Mode',
                 title: appLocalizations.outboundTraffic,
                 active: isStart,
                 isSmartPaused: isSmartPaused,
                 dynamicColor: dynamicColor,
-                connecting: pill.pulse,
+                connecting: legacy?.connecting ?? buttonLoading,
                 transitioning: buttonLoading,
-                failed: _showFailure && !(heroIdentityEnabled && isSmartPaused),
-                statusLabel: pill.label,
+                failed: failed,
+                session: session,
+                statusLabel: session?.status(appLocalizations, zh) ?? (isSmartPaused
+                  ? appLocalizations.smartStopped
+                  : isStart ? appLocalizations.connected : appLocalizations.disconnected),
                 height: contentLayout.modeCardHeight,
                 layout: layout,
               );
@@ -424,7 +605,7 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
           SizedBox(height: contentLayout.modeToSwitchGap),
           _ModeSwitch(
             value: mode,
-            onChanged: (value) => _handleChangeMode(value, ref),
+            onChanged: onChangeMode,
             layout: layout,
           ),
           SizedBox(height: contentLayout.switchToSelectorGap),
@@ -436,7 +617,9 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
 }
 
 class _HeroModeCard extends StatelessWidget {
+  final HeroSession? session;
   const _HeroModeCard({
+    required this.session,
     required this.fillProgress,
     required this.title,
     required this.modeLabel,
@@ -470,7 +653,8 @@ class _HeroModeCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(layout.geometry(24)),
       child: HeroIdentityLab(
         builder: (context, identity) => _HeroModeCardSurface(
-          identity: identity,
+          identity: session != null && !heroIdentityEnabled ? HeroIdentity.fork : identity,
+          session: session,
           transitioning: transitioning,
           title: title,
           modeLabel: modeLabel,
@@ -490,7 +674,9 @@ class _HeroModeCard extends StatelessWidget {
 }
 
 class _HeroModeCardSurface extends StatelessWidget {
+  final HeroSession? session;
   const _HeroModeCardSurface({
+    required this.session,
     required this.identity,
     required this.transitioning,
     required this.title,
@@ -524,11 +710,19 @@ class _HeroModeCardSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final progress = fillProgress.clamp(0.0, 1.0);
+    final warm = isSmartPaused || session == HeroSession.pausing || session == HeroSession.resuming;
+    // The short Chinese session labels fit beside both lines of the title.
+    // Keep the same horizontal slots through every connection state.
+    final narrow = layout.cardInnerWidth < 300;
+    final chinese = Localizations.localeOf(context).languageCode == 'zh';
+    final split = layout.requiresReflow ||
+        (session != null && (layout.textScale > 1.2 || (narrow && !chinese)));
+    final compact = session != null && narrow && !split;
     final useDynamicSurface = heroUsesDynamicSurfaceTreatment(
       dynamicColor: dynamicColor,
-      isSmartPaused: isSmartPaused,
+      isSmartPaused: warm,
     );
-    final activeFill = isSmartPaused
+    final activeFill = warm
         ? surge.semantic.paused
         : surge.semantic.dashboardDynamicActive;
     const foregroundColor = Colors.white;
@@ -555,10 +749,12 @@ class _HeroModeCardSurface extends StatelessWidget {
         return Container(
           width: double.infinity,
           constraints: BoxConstraints(minHeight: height),
-          height: layout.requiresReflow ? null : height,
-          padding: EdgeInsets.symmetric(
-            horizontal: layout.geometry(18),
-            vertical: layout.legacy(10),
+          height: split ? null : height,
+          padding: EdgeInsets.fromLTRB(
+            layout.geometry(compact ? 8 : 18),
+            layout.legacy(10),
+            layout.geometry(compact ? 12 : 18),
+            layout.legacy(10),
           ),
           decoration: BoxDecoration(
             color: fillColor,
@@ -595,7 +791,7 @@ class _HeroModeCardSurface extends StatelessWidget {
               : HeroIdentityMark(
                   identity: identity,
                   size: layout.geometry(38),
-                  state: heroIdentityState(
+                  state: session?.mark ?? heroIdentityState(
                     active: active,
                     paused: isSmartPaused,
                     failed: failed,
@@ -626,6 +822,9 @@ class _HeroModeCardSurface extends StatelessWidget {
             ],
           );
           final status = _StatusPill(
+            compact: compact,
+            wrap: split && session != null,
+            changing: session?.busy ?? false,
             active: active,
             isSmartPaused: isSmartPaused,
             connecting: connecting,
@@ -635,7 +834,7 @@ class _HeroModeCardSurface extends StatelessWidget {
             onBlue: onBlue,
             layout: layout,
           );
-          if (layout.requiresReflow) {
+          if (split) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -648,7 +847,13 @@ class _HeroModeCardSurface extends StatelessWidget {
                   ],
                 ),
                 SizedBox(height: layout.geometry(8)),
-                Align(alignment: Alignment.centerRight, child: status),
+                if (session == null)
+                  Align(alignment: Alignment.centerRight, child: status)
+                else
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(start: layout.geometry(50)),
+                    child: status,
+                  ),
               ],
             );
           }
@@ -656,9 +861,9 @@ class _HeroModeCardSurface extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               routeIcon,
-              SizedBox(width: layout.geometry(12)),
+              SizedBox(width: layout.geometry(compact ? 4 : 12)),
               Expanded(child: labels),
-              SizedBox(width: layout.geometry(10)),
+              SizedBox(width: layout.geometry(compact ? 5 : 10)),
               status,
             ],
           );
@@ -733,6 +938,12 @@ class HeroActiveFillState extends State<HeroActiveFill>
     )) {
       return;
     }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _displayed = widget.activeFill;
+      _tween = null;
+      return;
+    }
     final from = _currentVisualColor();
     _displayed = from;
     _tween = ColorTween(begin: from, end: widget.activeFill);
@@ -749,7 +960,7 @@ class HeroActiveFillState extends State<HeroActiveFill>
   @override
   Widget build(BuildContext context) {
     final tween = _tween;
-    if (tween == null || !_controller.isAnimating) {
+    if (MediaQuery.disableAnimationsOf(context) || tween == null || !_controller.isAnimating) {
       return widget.builder(context, widget.activeFill, widget.child);
     }
     return AnimatedBuilder(
@@ -783,7 +994,7 @@ class _HeroActionButton extends StatelessWidget {
   final bool isSmartResuming;
   final bool loading;
   final String label;
-  final AnimationController sheenController;
+  final AnimationController? sheenController;
   final VoidCallback? onPressed;
   final DashboardResponsiveLayout layout;
 
@@ -825,16 +1036,16 @@ class _HeroActionButton extends StatelessWidget {
             ),
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: layout.geometry(12),
+                horizontal: layout.geometry(loading && sheenController == null ? 8 : 12),
                 vertical: layout.legacy(4),
               ),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
                   // Shimmer layer — only visible when loading
-                  if (loading)
+                  if (loading && sheenController != null)
                     Positioned.fill(
-                      child: _ActionButtonSheen(controller: sheenController),
+                      child: _ActionButtonSheen(controller: sheenController!),
                     ),
                   // Text label
                   Row(
@@ -847,9 +1058,9 @@ class _HeroActionButton extends StatelessWidget {
                         ),
                       ),
                       // Animated dots during loading
-                      if (loading) ...[
+                      if (loading && sheenController != null) ...[
                         const SizedBox(width: 2),
-                        _LoadingDots(controller: sheenController),
+                        _LoadingDots(controller: sheenController!),
                       ],
                     ],
                   ),
@@ -946,27 +1157,21 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
   const _SubscriptionSelectorBar({
     required this.profileLabel,
     required this.currentProfileId,
-    required this.coreStatus,
-    required this.isStart,
-    required this.isSmartPaused,
-    required this.showConnecting,
-    required this.showFailure,
+    required this.legacy,
     required this.layout,
   });
 
   final String profileLabel;
   final int? currentProfileId;
-  final CoreStatus coreStatus;
-  final bool isStart;
-  final bool isSmartPaused;
-  final bool showConnecting;
-  final bool showFailure;
+  final LegacyHeroPresentation? legacy;
   final DashboardResponsiveLayout layout;
 
   Color _statusColor(SurgeTheme surge) {
-    if (showFailure) return surge.red;
-    if (isSmartPaused) return surge.orange;
-    if (coreStatus == CoreStatus.connecting || showConnecting || isStart) {
+    final state = legacy;
+    if (state == null) return surge.textSecondary;
+    if (state.failed) return surge.red;
+    if (state.paused) return surge.orange;
+    if (state.core == CoreStatus.connecting || state.connecting || state.active) {
       return surge.semantic.connected;
     }
     return surge.textSecondary.withValues(alpha: 0.48);
@@ -1027,7 +1232,13 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
           materialPreview: true,
           title: context.appLocalizations.selectProfile,
           appBarActions: const [],
-          body: ListView.builder(
+          body: useR54 && profiles.isEmpty
+                ? NullStatus(
+                    label: sheetContext.appLocalizations.noProfiles,
+                    emptyIcon: SurgeIcons.profiles,
+                    compact: true,
+                  )
+                : ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             itemCount: profiles.length,
             itemBuilder: (context, index) {
@@ -1057,7 +1268,13 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
 }
 
 class _StatusPill extends StatelessWidget {
+  final bool changing;
+  final bool compact;
+  final bool wrap;
   const _StatusPill({
+    required this.compact,
+    required this.wrap,
+    required this.changing,
     required this.active,
     required this.isSmartPaused,
     required this.connecting,
@@ -1083,7 +1300,7 @@ class _StatusPill extends StatelessWidget {
     const textColor = Colors.white;
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: layout.geometry(12),
+        horizontal: layout.geometry(compact ? 9 : 12),
         vertical: layout.legacy(9),
       ),
       decoration: BoxDecoration(
@@ -1095,6 +1312,7 @@ class _StatusPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _PillStatusLight(
+            changing: changing,
             active: active,
             isSmartPaused: isSmartPaused,
             connecting: connecting,
@@ -1102,12 +1320,14 @@ class _StatusPill extends StatelessWidget {
             onBlue: onBlue,
             size: layout.geometry(8),
           ),
-          SizedBox(width: layout.geometry(7)),
-          Text(
-            label,
-            maxLines: 1,
-            softWrap: false,
-            style: context.typography.badgeLabel.copyWith(color: textColor),
+          SizedBox(width: layout.geometry(compact ? 5 : 7)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: wrap ? null : 1,
+              softWrap: wrap,
+              style: context.typography.badgeLabel.copyWith(color: textColor),
+            ),
           ),
         ],
       ),
@@ -1116,7 +1336,9 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _PillStatusLight extends StatefulWidget {
+  final bool changing;
   const _PillStatusLight({
+    required this.changing,
     required this.active,
     required this.isSmartPaused,
     required this.connecting,
@@ -1151,6 +1373,11 @@ class _PillStatusLightState extends State<_PillStatusLight>
       upperBound: 1,
     );
     _opacity = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _syncAnimation();
   }
 
@@ -1167,7 +1394,7 @@ class _PillStatusLightState extends State<_PillStatusLight>
   }
 
   void _syncAnimation() {
-    if (widget.connecting) {
+    if (widget.connecting && !MediaQuery.disableAnimationsOf(context)) {
       if (!_controller.isAnimating) {
         _controller.repeat(reverse: true);
       }
@@ -1180,7 +1407,7 @@ class _PillStatusLightState extends State<_PillStatusLight>
   Color _color(SurgeTheme surge) {
     if (widget.failed) return surge.semantic.statusLightError;
     if (widget.isSmartPaused) return surge.semantic.statusLightPaused;
-    if (heroIdentityEnabled && widget.connecting) return Colors.white;
+    if (widget.changing) return Colors.white;
     if (widget.connecting || widget.active) {
       return surge.semantic.statusLightActive;
     }
@@ -1201,8 +1428,8 @@ class _PillStatusLightState extends State<_PillStatusLight>
       opacity: _opacity,
       child: AnimatedContainer(
         // Never tween a prior green light into an already disconnected label.
-        key: heroIdentityEnabled ? ValueKey(color) : null,
-        duration: SurgeMotion.reveal,
+        key: heroIdentityEnabled || widget.changing ? ValueKey(color) : null,
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : SurgeMotion.reveal,
         width: widget.size,
         height: widget.size,
         decoration: BoxDecoration(
@@ -1261,7 +1488,7 @@ class _ModeSwitch extends StatelessWidget {
           label: context.appLocalizations.global,
         ),
       ],
-      height: layout.legacy(34),
+      height: layout.controlHeight,
       padding: EdgeInsets.all(layout.legacy(3)),
       backgroundColor: surge.fill,
       selectedSurfaceColor: surge.elevatedCard,
@@ -1316,7 +1543,7 @@ class _HeroProxySelectorBar extends ConsumerWidget {
               selectedProxyName ?? '',
             )
           : null,
-      height: layout.legacy(34),
+      height: layout.controlHeight,
       padding: EdgeInsets.symmetric(horizontal: layout.geometry(14)),
       radius: layout.geometry(22),
       itemRadius: layout.geometry(18),
@@ -1345,7 +1572,13 @@ class _HeroProxySelectorBar extends ConsumerWidget {
             materialPreview: true,
             title: sheetContext.appLocalizations.proxyGroup,
             appBarActions: const [],
-            body: ListView.builder(
+            body: useR54 && groups.isEmpty
+                ? NullStatus(
+                    label: sheetContext.appLocalizations.noProxyGroups,
+                    emptyIcon: SurgeIcons.proxyGroup,
+                    compact: true,
+                  )
+                : ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               itemCount: groups.length,
               itemBuilder: (context, index) {
@@ -1375,6 +1608,7 @@ class _HeroProxySelectorBar extends ConsumerWidget {
     String currentProxyName,
   ) {
     final groups = ref.read(groupsProvider);
+    if (groups.isEmpty) return;
     final matchingGroups = groups.where((g) => g.name == groupName);
     final group = matchingGroups.isNotEmpty
         ? matchingGroups.first
@@ -1385,12 +1619,13 @@ class _HeroProxySelectorBar extends ConsumerWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: previewSheetBarrier(context),
+      sheetAnimationStyle: bottomSheetAnimationStyle(context),
       elevation: currentSheetFinish == SheetFinish.original ? null : 0,
       builder: (_) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.65,
         child: SheetProvider(
           type: SheetType.bottomSheet,
-          child: _NodeSelectionSheet(
+          child: DashboardNodeSelectionSheet(
             group: group,
             currentProxyName: currentProxyName,
           ),
@@ -1400,21 +1635,25 @@ class _HeroProxySelectorBar extends ConsumerWidget {
   }
 }
 
-class _NodeSelectionSheet extends ConsumerStatefulWidget {
-  const _NodeSelectionSheet({
+class DashboardNodeSelectionSheet extends ConsumerStatefulWidget {
+  const DashboardNodeSelectionSheet({
+    super.key,
+    this.renewed = useR54,
     required this.group,
     required this.currentProxyName,
   });
 
+  final bool renewed;
   final Group group;
   final String currentProxyName;
 
   @override
-  ConsumerState<_NodeSelectionSheet> createState() =>
-      _NodeSelectionSheetState();
+  ConsumerState<DashboardNodeSelectionSheet> createState() =>
+      _DashboardNodeSelectionSheetState();
 }
 
-class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
+class _DashboardNodeSelectionSheetState
+    extends ConsumerState<DashboardNodeSelectionSheet> {
   final _searchController = TextEditingController();
   final _scrollController = ScrollController();
   String _searchQuery = '';
@@ -1434,8 +1673,8 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
     if (mounted) setState(() => _isDelayTesting = false);
   }
 
-  void _scrollToSelected() {
-    final proxies = widget.group.all;
+  void _scrollToSelected(List<Proxy> proxies) {
+    if (!_scrollController.hasClients) return;
     final selectedIndex = proxies.indexWhere(
       (p) => p.name == widget.currentProxyName,
     );
@@ -1461,10 +1700,20 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
         )
         .toList();
 
+    final canLocate = !widget.renewed || filteredProxies.any(
+      (p) => p.name == widget.currentProxyName,
+    );
     return AdaptiveSheetScaffold(
       materialPreview: true,
       title: context.appLocalizations.nodes,
-      body: Column(
+      body: widget.renewed && widget.group.all.isEmpty
+          ? NullStatus(
+              renewed: true,
+              label: context.appLocalizations.proxyGroupEmpty,
+              emptyIcon: SurgeIcons.proxyGroup,
+              compact: true,
+            )
+          : Column(
         children: [
           // Search field with embedded action buttons
           Padding(
@@ -1492,11 +1741,15 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.all(4),
-                          onPressed: _scrollToSelected,
+                          onPressed: canLocate
+                              ? () => _scrollToSelected(filteredProxies)
+                              : null,
                           iconSize: 20,
                           icon: SlIcon(
                             SurgeIcons.selector,
-                            color: surge.textSecondary,
+                            color: !canLocate
+                                ? surge.textSecondary.withValues(alpha: .4)
+                                : surge.textSecondary,
                           ),
                         ),
                         IconButton(
@@ -1547,7 +1800,16 @@ class _NodeSelectionSheetState extends ConsumerState<_NodeSelectionSheet> {
           // Node list
           Expanded(
             child: filteredProxies.isEmpty
-                ? Center(
+                ? widget.renewed
+                    ? NullStatus(
+                        renewed: true,
+                        label: context.appLocalizations.noFilteredResults(
+                          context.appLocalizations.search,
+                        ),
+                        emptyIcon: SurgeIcons.search,
+                        compact: true,
+                      )
+                    : Center(
                     child: Text(
                       context.appLocalizations.noData,
                       style: context.typography.supporting,

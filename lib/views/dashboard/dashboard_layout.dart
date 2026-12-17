@@ -100,6 +100,14 @@ class DashboardResponsiveLayout {
 
   bool get isCompact => density == DashboardDensity.compact;
   bool get isWide => density == DashboardDensity.wide;
+  // At 384 dp the paused pill and three station readings still fit at 1.2×.
+  bool get separateReadings =>
+      requiresReflow ||
+      textScale > 1.2 ||
+      (textScale > 1.15 && cardInnerWidth < 300);
+
+  double get controlHeight =>
+      math.max(legacy(34), 20 * textScale + geometry(8));
 
   double get maxDashboardExpansion =>
       geometry(maxHeroExpansion + maxNetworkExpansion);

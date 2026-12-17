@@ -10,6 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/groups.dart';
+import 'package:fl_clash/views/profiles/overwrite/custom/proxies.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/rules.dart';
 
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -34,6 +35,8 @@ Future<ProviderContainer> _mount(
   double width = 384,
   bool dark = false,
   Rule? rule,
+  List<ProxyGroup> groups = _groups,
+  List<String>? selectedProxies,
   ValueChanged<Rule?>? onSubmitted,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
@@ -48,13 +51,14 @@ Future<ProviderContainer> _mount(
           subRules: ['直连', '分流'],
         ),
       ),
-      proxyGroupsProvider(7).overrideWithBuild((_, _) => Stream.value(_groups)),
+      proxyGroupsProvider(7).overrideWithBuild((_, _) => Stream.value(groups)),
       proxyGroupProvider.overrideWithBuild(
-        (_, _) => const ProxyGroup(
+        (_, _) => ProxyGroup(
           id: 1,
           name: '周末影音',
           type: GroupType.Selector,
-          proxies: ['DIRECT', '香港专线 01', '开发与代码托管 · 跨区域高可用备用线路 07'],
+          proxies: selectedProxies ??
+              const ['DIRECT', '香港专线 01', '开发与代码托管 · 跨区域高可用备用线路 07'],
           use: ['主订阅'],
         ),
       ),
@@ -163,6 +167,29 @@ void _case(String title, Future<void> Function(WidgetTester) body) {
 }
 
 void main() {
+  for (final (renew, selected, expected) in [
+    (true, <String>[], ['DIRECT', 'REJECT']),
+    (true, ['DIRECT'], ['REJECT']),
+    (true, ['REJECT'], ['DIRECT']),
+    (true, ['DIRECT', 'REJECT'], <String>[]),
+    (false, <String>[], <String>[]),
+  ]) {
+    _case('base targets only, renewal=$renew selected=$selected', (tester) async {
+      final container = await _mount(
+        tester,
+        AddProxiesView(renewEmpty: renew),
+        groups: const [],
+        selectedProxies: selected,
+      );
+      expect(find.byType(NullStatus), expected.isEmpty ? findsOneWidget : findsNothing);
+      final rows = find.byWidgetPredicate(
+        (widget) => widget is Text && RuleTarget.baseTargets.contains(widget.data),
+      );
+      expect(tester.widgetList<Text>(rows).map((row) => row.data), expected);
+      expect(container.read(proxyGroupProvider).proxies, selected);
+    });
+  }
+
   _case('group edit keeps one glass surface and draft on nested routes', (
     tester,
   ) async {

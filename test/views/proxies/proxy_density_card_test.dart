@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fl_clash/common/measure.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart'
@@ -14,6 +15,7 @@ import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/text.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -45,6 +47,100 @@ Widget _host(
 }
 
 void main() {
+  testWidgets('renewed single column preserves distinct numeric ends', (
+    tester,
+  ) async {
+    const path = '模拟 · 山岚 Horizon · 同名长路径对照 · Bluebird Panorama · 末尾';
+    const mixed = '🇨🇳 测试 👩🏽‍💻 é Example long label';
+    for (final (prefix, digits, scale, renewal) in [
+      (path, '06', 1.0, true),
+      (path, '07', 1.0, true),
+      (path, '01234567', 1.2, true),
+      (mixed, '08', 1.2, true),
+      (mixed, '012345678901234567890123456789', 1.2, true),
+      ('短', '01', 1.2, true),
+      (path, '06', 1.0, false),
+      (path, 'East', 1.0, true),
+    ]) {
+      final name = '$prefix $digits';
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey((name, renewal)),
+          overrides: [
+            selectedProxyNameProvider.overrideWith((_, _) => name),
+            realSelectedProxyStateProvider(
+              name,
+            ).overrideWithValue(SelectedProxyState(proxyName: name)),
+            delayProvider(
+              proxyName: name,
+              testUrl: null,
+            ).overrideWithValue(9999),
+          ],
+          child: _host(
+            Builder(
+              builder: (context) {
+                final measure = Measure.of(context, scale);
+                return SizedBox(
+                  width: 352,
+                  // Match getProxyTileHeight at the current text scale.
+                  height:
+                      29 + measure.bodyMediumHeight + measure.bodySmallHeight,
+                  child: ProxyCard(
+                    groupName: 'G',
+                    testUrl: null,
+                    proxy: Proxy(name: name, type: 'Socks5'),
+                    groupType: GroupType.Selector,
+                    type: ProxyCardType.min,
+                    renewal: renewal,
+                  ),
+                );
+              },
+            ),
+            scale: scale,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final title = find.byType(EmojiText);
+      final label = tester.widget<EmojiText>(title).text;
+      if (!renewal || digits == 'East' || prefix == '短') {
+        expect(label, name);
+      } else {
+        final parts = label.split('…');
+        expect(parts, hasLength(2));
+        expect(
+          prefix.characters.take(parts.first.characters.length).toString(),
+          parts.first,
+        );
+        if (digits.length <= 8) {
+          expect(parts.first, isNotEmpty);
+          expect(parts.last, digits);
+        } else {
+          expect(parts.last, isNotEmpty);
+          expect(digits, endsWith(parts.last));
+        }
+        final paragraph = tester.renderObject<RenderParagraph>(title);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          find.bySemanticsLabel(RegExp(RegExp.escape(name))),
+          findsWidgets,
+        );
+      }
+      expect(
+        tester
+            .widget<LongPressFullText>(find.byType(LongPressFullText))
+            .message,
+        name,
+      );
+      expect(find.text('9999 ms'), findsOneWidget);
+      expect(
+        tester.getTopRight(title).dx,
+        lessThan(tester.getTopLeft(find.byType(SurgeDelayPill)).dx),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'nested compact cards expose the resolved target or fall back to the type',
     (tester) async {
