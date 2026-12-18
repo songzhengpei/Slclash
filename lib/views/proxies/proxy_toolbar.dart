@@ -10,7 +10,6 @@ class ProxyToolbar extends StatelessWidget {
     required this.columns,
     required this.overflow,
     this.onSwitch,
-    this.wrapMore,
   }) : showSliders = false,
        onProviders = null,
        onSettings = null;
@@ -20,7 +19,6 @@ class ProxyToolbar extends StatelessWidget {
     required VoidCallback this.onSettings,
     this.onProviders,
     this.showSliders = useR35,
-    this.wrapMore,
   }) : columns = 1,
        overflow = null,
        onSwitch = null;
@@ -31,7 +29,6 @@ class ProxyToolbar extends StatelessWidget {
   final VoidCallback? onSwitch;
   final VoidCallback? onProviders;
   final VoidCallback? onSettings;
-  final Widget Function(Widget)? wrapMore;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +42,6 @@ class ProxyToolbar extends StatelessWidget {
       onManage: onSettings,
       menu: overflow?.popup,
       showSliders: showSliders,
-      wrapAction: wrapMore,
       leading: onProviders != null
           ? (ink) => ManagementButton(
               tooltip: context.appLocalizations.providers,

@@ -16,7 +16,7 @@ typedef Phase4Reselect = void Function();
 typedef Phase4ScrollBy = void Function(double dy);
 typedef Phase4KeepExperiment = void Function();
 
-/// ADB → MainActivity extras (profile/debug) → this channel.
+/// ADB → HostActivity extras (profile/debug) → this channel.
 /// No-op unless [NavigationTrace.enabled].
 class Phase4PerfCommands {
   Phase4PerfCommands._();

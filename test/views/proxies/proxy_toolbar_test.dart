@@ -2,7 +2,6 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/proxies/header_lab.dart';
 import 'package:fl_clash/views/proxies/proxy_toolbar.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
@@ -15,7 +14,6 @@ Widget _host({
   Widget? toolbar,
   int columns = 1,
   VoidCallback? onSwitch,
-  HeaderLab? lab,
   bool zh = true,
   bool providers = true,
 }) {
@@ -46,9 +44,6 @@ Widget _host({
               ProxyToolbar(
                 columns: columns,
                 onSwitch: onSwitch,
-                wrapMore: lab == null
-                    ? null
-                    : (child) => lab.target(child: child, counts: () => []),
                 overflow: SlAppBarOverflowAction(
                   tooltip: '更多',
                   popup: CommonPopupMenu(
@@ -75,62 +70,63 @@ Widget _host({
 }
 
 void main() {
-  testWidgets('direct settings sliders retain M02 and legacy menus keep dots', (
-    tester,
-  ) async {
-    final lab = HeaderLab();
-    addTearDown(lab.dispose);
-    var calls = 0;
-    await tester.pumpWidget(
-      _host(
-        toolbar: ProxyToolbar.sheets(
-          showSliders: true,
-          onSettings: () => calls++,
-          wrapMore: (child) => lab.target(child: child, counts: () => []),
+  testWidgets(
+    'direct settings sliders dismiss without a lab and legacy menus keep dots',
+    (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(
+        _host(
+          toolbar: ProxyToolbar.sheets(
+            showSliders: true,
+            onSettings: () => calls++,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final glyph = find.byWidgetPredicate(
-      (w) => w is CustomPaint && w.painter is ManagementSliders,
-    );
-    expect(tester.getSize(glyph), const Size.square(20));
-    expect(tester.renderObject(glyph), paintsExactlyCountTimes(#drawLine, 3));
-    expect(tester.renderObject(glyph), paintsExactlyCountTimes(#drawCircle, 3));
-    final tracks = paints;
-    for (final knob in const [
-      Offset(6.5, 4.5),
-      Offset(13.5, 10),
-      Offset(6.5, 15.5),
-    ]) {
-      tracks
-        ..line(p1: Offset(2, knob.dy), p2: Offset(18, knob.dy))
-        ..circle(
-          x: knob.dx,
-          y: knob.dy,
-          radius: 2.05,
-          style: PaintingStyle.fill,
-        );
-    }
-    expect(tester.renderObject(glyph), tracks);
-    expect(find.byIcon(SurgeIcons.moreVertical), findsNothing);
-    final settings = find.byTooltip('设置');
-    await tester.tap(settings);
-    await tester.pumpAndSettle();
-    expect(calls, 1);
-    await tester.longPress(settings);
-    await tester.pumpAndSettle();
-    expect(find.text('04 轻透磨砂'), findsOneWidget);
-    expect(calls, 1);
-    await tester.tapAt(const Offset(10, 500));
-    await tester.pumpAndSettle();
-    for (final toolbar in [ProxyToolbar.sheets(onSettings: () {}), null]) {
-      await tester.pumpWidget(_host(toolbar: toolbar));
+      );
       await tester.pumpAndSettle();
-      expect(glyph, findsNothing);
-      expect(find.byIcon(SurgeIcons.moreVertical), findsOneWidget);
-    }
-  });
+      final glyph = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is ManagementSliders,
+      );
+      expect(tester.getSize(glyph), const Size.square(20));
+      expect(tester.renderObject(glyph), paintsExactlyCountTimes(#drawLine, 3));
+      expect(
+        tester.renderObject(glyph),
+        paintsExactlyCountTimes(#drawCircle, 3),
+      );
+      final tracks = paints;
+      for (final knob in const [
+        Offset(6.5, 4.5),
+        Offset(13.5, 10),
+        Offset(6.5, 15.5),
+      ]) {
+        tracks
+          ..line(p1: Offset(2, knob.dy), p2: Offset(18, knob.dy))
+          ..circle(
+            x: knob.dx,
+            y: knob.dy,
+            radius: 2.05,
+            style: PaintingStyle.fill,
+          );
+      }
+      expect(tester.renderObject(glyph), tracks);
+      expect(find.byIcon(SurgeIcons.moreVertical), findsNothing);
+      final settings = find.byTooltip('设置');
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      await tester.longPress(settings);
+      await tester.pumpAndSettle();
+      expect(find.text('04 轻透磨砂'), findsNothing);
+      expect(calls, 1);
+      await tester.tapAt(const Offset(10, 500));
+      await tester.pumpAndSettle();
+      for (final toolbar in [ProxyToolbar.sheets(onSettings: () {}), null]) {
+        await tester.pumpWidget(_host(toolbar: toolbar));
+        await tester.pumpAndSettle();
+        expect(glyph, findsNothing);
+        expect(find.byIcon(SurgeIcons.moreVertical), findsOneWidget);
+      }
+    },
+  );
   for (final top in [0.0, 24.0, 45.0]) {
     testWidgets('anchor with $top dp status inset', (tester) async {
       await tester.binding.setSurfaceSize(const Size(384, 800));
@@ -165,11 +161,7 @@ void main() {
       addTearDown(tester.view.resetViewPadding);
       addTearDown(() => tester.binding.setSurfaceSize(null));
       var taps = 0;
-      final lab = HeaderLab();
-      addTearDown(lab.dispose);
-      await tester.pumpWidget(
-        _host(columns: 1, onSwitch: () => taps++, lab: lab),
-      );
+      await tester.pumpWidget(_host(columns: 1, onSwitch: () => taps++));
       await tester.pumpAndSettle();
       final change = find.byTooltip('切换到双列');
       final more = find.byTooltip('更多');
@@ -202,9 +194,7 @@ void main() {
       await tester.tapAt(tester.getTopRight(change) + const Offset(-1, 1));
       await tester.pumpAndSettle();
       expect(taps, 1);
-      await tester.pumpWidget(
-        _host(columns: 2, onSwitch: () => taps++, lab: lab),
-      );
+      await tester.pumpWidget(_host(columns: 2, onSwitch: () => taps++));
       await tester.pumpAndSettle();
       expect(find.byTooltip('切换到单列'), findsOneWidget);
       expect(tester.getRect(glyph), glyphRect);
@@ -231,7 +221,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(more);
       await tester.pumpAndSettle();
-      expect(find.text('04 轻透磨砂'), findsOneWidget);
+      expect(find.text('04 轻透磨砂'), findsNothing);
       expect(find.text('设置'), findsNothing);
       expect(taps, 1);
       await tester.tapAt(const Offset(20, 500));

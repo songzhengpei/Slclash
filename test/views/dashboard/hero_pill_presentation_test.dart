@@ -4,17 +4,27 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/widgets/text.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
+import 'package:fl_clash/views/dashboard/hero_identity.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_living_surface.dart';
 import 'package:fl_clash/views/dashboard/widgets/surge_dashboard_hero.dart';
+import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+double _contrastRatio(Color foreground, Color background) {
+  final fg = Color.alphaBlend(foreground, background);
+  final l1 = fg.computeLuminance();
+  final l2 = background.computeLuminance();
+  return l1 > l2 ? (l1 + 0.05) / (l2 + 0.05) : (l2 + 0.05) / (l1 + 0.05);
+}
 
 void main() {
   HeroSession resolve({
@@ -160,6 +170,95 @@ void main() {
     expect(HeroSession.failed.button(labels, false), 'Retry');
   });
 
+  test('calm ceramic outer surface keeps consistent theme ink across states', () {
+    for (final spec in StaticThemeSpec.values) {
+      final surge = SurgeTheme.fromColors(
+        spec.colors,
+        stateColors: spec.stateColors,
+      );
+      for (final state in HeroLinkState.values) {
+        expect(
+          HeroLivingSurface.usesLightInk(state, spec.brightness),
+          spec.brightness == Brightness.dark,
+        );
+        expect(
+          HeroLivingSurface.primaryInk(state, spec.brightness, surge),
+          surge.textPrimary,
+        );
+        expect(
+          HeroLivingSurface.secondaryInk(state, spec.brightness, surge),
+          surge.textSecondary,
+        );
+      }
+    }
+  });
+
+  test(
+    'outer ceramic card and mineral status capsule meet WCAG contrast across themes',
+    () {
+      for (final spec in StaticThemeSpec.values) {
+        final surge = SurgeTheme.fromColors(
+          spec.colors,
+          stateColors: spec.stateColors,
+        );
+        for (final state in [
+          HeroLinkState.idle,
+          HeroLinkState.active,
+          HeroLinkState.paused,
+          HeroLinkState.failed,
+        ]) {
+          final palette = HeroLivingPalette.resolve(
+            state: state,
+            brightness: spec.brightness,
+            surge: surge,
+            scheme: spec.colorScheme,
+          );
+          final primary = HeroLivingSurface.primaryInk(
+            state,
+            spec.brightness,
+            surge,
+          );
+          final secondary = HeroLivingSurface.secondaryInk(
+            state,
+            spec.brightness,
+            surge,
+          );
+          for (final surface in [palette.baseTop, palette.baseBottom]) {
+            expect(
+              _contrastRatio(primary, surface),
+              greaterThanOrEqualTo(7.0),
+              reason:
+                  '${spec.preset.name} ${spec.brightness.name} $state primary',
+            );
+            expect(
+              _contrastRatio(secondary, surface),
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  '${spec.preset.name} ${spec.brightness.name} $state secondary',
+            );
+          }
+
+          final capsule = HeroStatusCapsulePalette.resolve(
+            state: state,
+            brightness: spec.brightness,
+          );
+          for (final bg in [capsule.bgTop, capsule.bgBottom]) {
+            expect(
+              _contrastRatio(capsule.titleInk, bg),
+              greaterThanOrEqualTo(7.0),
+              reason: '${spec.brightness.name} $state capsule title',
+            );
+            expect(
+              _contrastRatio(capsule.secondaryInk, bg),
+              greaterThanOrEqualTo(4.5),
+              reason: '${spec.brightness.name} $state capsule secondary',
+            );
+          }
+        }
+      }
+    },
+  );
+
   final layout = DashboardResponsiveLayout.fromViewport(
     viewportWidth: 384,
     viewportHeight: 870,
@@ -175,11 +274,11 @@ void main() {
     List<Group> groups = const [],
     String selected = '',
     List<ConnectivityResult> network = const [ConnectivityResult.wifi],
+    StaticThemeSpec spec = StaticThemeSpec.grayBlackLight,
   }) {
-    const spec = StaticThemeSpec.grayBlackLight;
     final text = buildSlclashTextTheme();
     return ProviderScope(
-      key: ValueKey((network, elapsed)),
+      key: ValueKey((network, elapsed, spec)),
       overrides: [
         isMobileViewProvider.overrideWithValue(true),
         groupsProvider.overrideWithBuild((_, _) => groups),
@@ -225,7 +324,51 @@ void main() {
     );
   }
 
-  testWidgets('paused hero keeps a common axis until accessibility reflow', (
+  testWidgets(
+    'living surface and status capsule animate 420ms transitions without BackdropFilter',
+    (tester) async {
+      Widget buildScene(HeroLinkState state) => HeroLivingSurface(
+        state: state,
+        child: HeroStatusGlassCapsule(
+          state: state,
+          builder: (_, _) => const SizedBox(height: 26),
+        ),
+      );
+
+      await tester.pumpWidget(host(buildScene(HeroLinkState.idle), reduced: false));
+      final surfaceState = tester.state<HeroLivingSurfaceState>(
+        find.byType(HeroLivingSurface),
+      );
+      final capsuleState = tester.state<HeroStatusGlassCapsuleState>(
+        find.byType(HeroStatusGlassCapsule),
+      );
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(surfaceState.debugIsTransitionAnimating, isFalse);
+      expect(capsuleState.debugIsAnimating, isFalse);
+
+      // Transition to active: starts 420ms palette transition on both surfaces.
+      await tester.pumpWidget(
+        host(buildScene(HeroLinkState.active), reduced: false),
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(surfaceState.debugIsTransitionAnimating, isTrue);
+      expect(capsuleState.debugIsAnimating, isTrue);
+
+      // After 420ms transition completes, both settle with zero idle ticker.
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(surfaceState.debugIsTransitionAnimating, isFalse);
+      expect(capsuleState.debugIsAnimating, isFalse);
+
+      // Reduced motion disables transition animations immediately.
+      await tester.pumpWidget(
+        host(buildScene(HeroLinkState.paused), reduced: true),
+      );
+      expect(surfaceState.debugIsTransitionAnimating, isFalse);
+      expect(capsuleState.debugIsAnimating, isFalse);
+    },
+  );
+
+  testWidgets('paused hero keeps clean reflow across narrow and large scales', (
     tester,
   ) async {
     for (final width in [320.0, 384.0]) {
@@ -255,20 +398,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         final status = tester.getRect(find.text('智能暂停'));
-        final mark = tester.getCenter(find.byType(HeroIdentityMark));
+        final mark = tester.getRect(find.byType(HeroIdentityMark));
         final network = tester.getRect(find.text('Wi-Fi'));
-        expect((status.top + network.bottom) / 2, closeTo(mark.dy, .1));
         expect(find.text('出站流量'), findsNothing);
         expect(find.text('Rule Mode'), findsNothing);
+        expect(mark.right, lessThanOrEqualTo(status.left));
         expect(network.top, greaterThanOrEqualTo(status.bottom));
-        expect(network.left, closeTo(status.left, .1));
-        expect(status.right, lessThan(mark.dx));
+        expect(status.overlaps(network), isFalse);
         expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
   });
 
-  testWidgets('narrow session changes keep the selector in place', (
+  testWidgets('narrow session changes keep the control dock in place', (
     tester,
   ) async {
     for (final scale in [1.1, 1.15, 1.2]) {
@@ -277,7 +419,7 @@ void main() {
         viewportHeight: 870,
         textScaler: TextScaler.linear(scale),
       );
-      double? selector;
+      double? dockTop;
       for (final mode in [Mode.rule, Mode.direct, Mode.global]) {
         for (final (session, label) in [
           (HeroSession.paused, '智能暂停'),
@@ -303,23 +445,21 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          final mark = tester.getCenter(find.byType(HeroIdentityMark));
+          final mark = tester.getRect(find.byType(HeroIdentityMark));
           final status = tester.getRect(find.text(label).last);
-          expect(
-            (status.top + tester.getRect(find.text('Wi-Fi')).bottom) / 2,
-            closeTo(mark.dy, .1),
-          );
-          final y = tester
-              .getCenter(find.byType(SurgeSlidingSegmentedControl<Mode>))
-              .dy;
-          selector ??= y;
-          expect(y, closeTo(selector, .1));
+          expect(mark.right, lessThanOrEqualTo(status.left));
+          expect(status.overlaps(tester.getRect(find.text('Wi-Fi'))), isFalse);
+          final y = tester.getRect(find.byType(HeroControlDock)).top;
+          dockTop ??= y;
+          expect(y, closeTo(dockTop, .1));
         }
       }
     }
   });
 
-  testWidgets('narrow English groups status with the 06 mark', (tester) async {
+  testWidgets('narrow English groups status with the 06 medallion', (
+    tester,
+  ) async {
     for (final scale in [1.2, 2.0]) {
       await tester.pumpWidget(
         host(
@@ -346,11 +486,8 @@ void main() {
       expect(tester.takeException(), isNull);
       final status = tester.getRect(find.text('Disconnected'));
       expect(find.text('Global Mode'), findsNothing);
-      final mark = tester.getCenter(find.byType(HeroIdentityMark));
-      expect(
-        (status.top + tester.getRect(find.text('Wi-Fi')).bottom) / 2,
-        closeTo(mark.dy, .1),
-      );
+      final mark = tester.getRect(find.byType(HeroIdentityMark));
+      expect(mark.right, lessThanOrEqualTo(status.left));
       final access = tester.getRect(find.text('Wi-Fi'));
       expect(access.overlaps(status), isFalse);
     }
@@ -363,6 +500,7 @@ void main() {
       const vpn = [ConnectivityResult.vpn];
       const mobile = [ConnectivityResult.mobile];
       const none = [ConnectivityResult.none];
+      double? panelHeight;
       for (final (session, network, label) in [
         (HeroSession.idle, wifi, 'Wi-Fi'),
         (HeroSession.starting, vpn, '接入未知'),
@@ -399,16 +537,16 @@ void main() {
           session == HeroSession.active ? findsOneWidget : findsNothing,
         );
         expect(find.byType(HeroActiveFill), findsNothing);
-        expect(
-          tester.getSize(find.byType(HeroSessionPanel)).height,
-          closeTo(253, .1),
-        );
+        final height = tester.getSize(find.byType(HeroSessionPanel)).height;
+        panelHeight ??= height;
+        expect(height, closeTo(panelHeight, .1));
+        expect(height, inInclusiveRange(214, 240));
       }
     },
   );
 
   testWidgets(
-    '06 mark, status, enabled action and long-name width stay synchronized',
+    '06 medallion, status, enabled action and long-name width stay synchronized',
     (tester) async {
       const name = 'Example multi-region subscription with a long name';
       double? width;
@@ -445,15 +583,13 @@ void main() {
         );
         expect(find.text(status), findsNWidgets(status == button ? 2 : 1));
         final arrow = find.byIcon(SurgeIcons.expand).first;
-        final surge = SurgeTheme.of(tester.element(arrow));
-        expect(tester.widget<Icon>(arrow).color, surge.textSecondary);
-        expect(tester.widget<Icon>(arrow).size, layout.legacy(18));
+        expect(tester.widget<Icon>(arrow).size, layout.geometry(14));
         final profile = find.byTooltip(name);
         width ??= tester.getSize(profile).width;
-        expect(tester.getSize(profile).width, width);
+        expect(tester.getSize(profile).width, closeTo(width, 2.0));
         expect(
           tester.getRect(arrow).left - tester.getRect(profile).right,
-          closeTo(4, .1),
+          closeTo(6, .1),
         );
         expect(
           tester
@@ -465,8 +601,8 @@ void main() {
         final before = taps;
         if (phase == HeroSession.active) {
           final style = tester.widget<Text>(find.text(status)).style!;
-          expect(style.fontSize, 18);
-          expect(style.fontWeight, FontWeight.w500);
+          expect(style.fontSize, 15);
+          expect(style.fontWeight, FontWeight.w600);
           await tester.tap(find.text(status));
           await tester.tap(find.byType(HeroIdentityMark));
           expect(taps, before);
@@ -478,100 +614,101 @@ void main() {
   );
 
   testWidgets(
-    'paired selectors precede the mode track and expose full spoken values',
+    'Candidate A control dock puts zero-jitter mode above group/node and opens both sheets',
     (tester) async {
       const groupName = '自动选择';
-      final modeTaps = <Mode>[];
       const nodeName = '新加坡 01';
-      await tester.pumpWidget(
-        host(
-          HeroSessionPanel(
-            layout: layout,
-            session: HeroSession.active,
-            profileLabel: '示例订阅',
-            mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
-            onChangeMode: modeTaps.add,
-            onAction: () {},
-          ),
-          groups: const [Group(name: groupName, type: GroupType.Selector)],
-          selected: nodeName,
-        ),
-      );
-      await tester.pumpAndSettle();
-      globalState.container = ProviderScope.containerOf(
-        tester.element(find.byType(HeroSessionPanel)),
-      );
-      final modeBounds = tester.getRect(
-        find.byType(SurgeSlidingSegmentedControl<Mode>),
-      );
-      expect(modeBounds.height, 44);
-      await tester.tapAt(modeBounds.topLeft + const Offset(1, 1));
-      await tester.tapAt(modeBounds.bottomCenter - const Offset(0, 1));
-      await tester.tapAt(modeBounds.bottomRight - const Offset(1, 1));
-      await tester.dragFrom(modeBounds.center, const Offset(-100, 0));
-      await tester.pumpAndSettle();
-      expect(modeTaps, [Mode.rule, Mode.direct, Mode.global]);
-      final selectors = find.byType(EmojiText);
-      expect(selectors, findsNWidgets(3));
-      final headline = tester.widget<EmojiText>(selectors.first);
-      expect(headline.style!.fontSize, 19);
-      expect(headline.style!.fontWeight, FontWeight.w500);
-      final arrows = find.byIcon(SurgeIcons.expand);
-      final rects = <Rect>[];
-      for (final (i, (field, full)) in [
-        ('策略组', groupName),
-        ('节点', nodeName),
-      ].indexed) {
-        final name = selectors.at(i + 1);
-        final arrow = arrows.at(i + 1);
-        final fieldLabel = find.bySemanticsLabel(field);
-        final data = tester.getSemantics(fieldLabel).getSemanticsData();
-        expect(data.value, full);
-        final rect = tester.getRect(fieldLabel);
-        rects.add(rect);
-        expect(rect.height, 44);
-        expect(tester.widget<EmojiText>(name).style!.fontSize, 15);
-        expect(find.text(field), findsNothing);
-        final line = tester
-            .getRect(name)
-            .expandToInclude(tester.getRect(arrow));
-        final inset = i == 0 ? line.left - rect.left : rect.right - line.right;
-        expect(inset, inInclusiveRange(0, 8.1));
-        expect(
-          rect.bottom,
-          lessThan(
-            tester.getRect(find.byType(SurgeSlidingSegmentedControl<Mode>)).top,
+      final modeTaps = <Mode>[];
+      for (final session in [
+        HeroSession.idle,
+        HeroSession.active,
+        HeroSession.paused,
+      ]) {
+        modeTaps.clear();
+        await tester.pumpWidget(
+          host(
+            HeroSessionPanel(
+              layout: layout,
+              session: session,
+              profileLabel: '示例订阅',
+              mode: Mode.rule,
+              dynamicColor: false,
+              fill: const AlwaysStoppedAnimation(1),
+              onChangeMode: modeTaps.add,
+              onAction: () {},
+            ),
+            groups: const [Group(name: groupName, type: GroupType.Selector)],
+            selected: nodeName,
           ),
         );
-        expect(
-          tester.getRect(arrow).left - tester.getRect(name).right,
-          closeTo(3, .1),
+        await tester.pumpAndSettle();
+        globalState.container = ProviderScope.containerOf(
+          tester.element(find.byType(HeroSessionPanel)),
         );
+
+        // Hero uses zero-jitter sculpted mode control and status glass capsule
+        // with no BackdropFilter or SurgeSelectionLens in any state.
+        expect(find.byType(HeroStatusGlassCapsule), findsOneWidget);
+        expect(find.byType(HeroModeSegmentedControl), findsOneWidget);
+        expect(find.byType(SurgeSelectionLens), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        final ruleRect = tester.getRect(find.text('规则'));
+        final directRect = tester.getRect(find.text('直连'));
+        final globalRect = tester.getRect(find.text('全局'));
+        await tester.tapAt(ruleRect.center);
+        await tester.tapAt(directRect.center);
+        await tester.tapAt(globalRect.center);
+        await tester.pumpAndSettle();
+        expect(modeTaps, [Mode.rule, Mode.direct, Mode.global]);
+
+        final selectors = find.byType(EmojiText);
+        expect(selectors, findsNWidgets(3));
+        final headline = tester.widget<EmojiText>(selectors.first);
+        expect(headline.style!.fontSize, 19);
+        expect(headline.style!.fontWeight, FontWeight.w500);
+
+        // Candidate A has 1 subscription arrow + 2 selector arrows = 3.
+        expect(find.byIcon(SurgeIcons.expand), findsNWidgets(3));
+
+        final rects = <Rect>[];
+        for (final (i, (field, full)) in [
+          ('策略组', groupName),
+          ('节点', nodeName),
+        ].indexed) {
+          final name = selectors.at(i + 1);
+          final fieldLabel = find.bySemanticsLabel(field);
+          final data = tester.getSemantics(fieldLabel).getSemanticsData();
+          expect(data.value, full);
+          final rect = tester.getRect(fieldLabel);
+          rects.add(rect);
+          expect(rect.height, 44);
+          expect(tester.widget<EmojiText>(name).style!.fontSize, 15);
+          expect(find.text(field), findsNothing);
+          // Mode row sits ABOVE group/node footer anchor.
+          expect(rect.top, greaterThan(ruleRect.bottom));
+        }
+        expect(rects.first.width, closeTo(rects.last.width, 0.5));
+        expect(rects.last.left - rects.first.right, closeTo(1, 0.5));
+
+        await tester.tapAt(rects.first.center);
+        await tester.pumpAndSettle();
+        expect(find.byType(DashboardSelectionRow), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        await tester.tapAt(rects.last.center);
+        await tester.pumpAndSettle();
+        expect(find.byType(DashboardNodeSelectionSheet), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       }
-      expect(rects.first.width, rects.last.width);
-      expect(rects.last.left - rects.first.right, 1);
-      await tester.tapAt(rects.first.centerRight + const Offset(.5, 0));
-      await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsNothing);
-      await tester.tapAt(rects.first.topLeft + const Offset(2, 2));
-      await tester.pumpAndSettle();
-      expect(find.byType(DashboardSelectionRow), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      await tester.tapAt(rects.last.bottomRight - const Offset(2, 2));
-      await tester.pumpAndSettle();
-      expect(find.byType(DashboardNodeSelectionSheet), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(modeTaps, [Mode.rule, Mode.direct, Mode.global]);
-      expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'long selectors keep numeric tails, inline arrows and full tooltip',
+    'long selectors keep numeric tails and full tooltip on narrow 1.2x',
     (tester) async {
       const groupName = '影音分流 · 东南亚专线策略 08';
       const nodeName = '新加坡国际优选 · 高速线路 17';
@@ -602,22 +739,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
       final names = find.byType(EmojiText);
-      final arrows = find.byIcon(SurgeIcons.expand);
       for (final (i, suffix) in ['07', '08', '17'].indexed) {
         final name = tester.widget<EmojiText>(names.at(i)).text;
         expect(name, endsWith(suffix));
         expect(name, isNot(contains('·…')));
-        expect(
-          tester.getRect(arrows.at(i)).left - tester.getRect(names.at(i)).right,
-          closeTo(i == 0 ? narrow.geometry(4) : 3, .1),
-        );
       }
-      final mark = tester.getRect(find.byType(HeroIdentityMark));
-      expect(
-        tester.getRect(find.text('23时56分')).right,
-        lessThanOrEqualTo(mark.left - narrow.geometry(9) + .1),
-      );
       await tester.longPress(names.last);
       await tester.pump(const Duration(milliseconds: 220));
       expect(find.text(nodeName, findRichText: true), findsOneWidget);

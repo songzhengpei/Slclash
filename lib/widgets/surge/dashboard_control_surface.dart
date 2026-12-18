@@ -5,14 +5,7 @@ import 'dashboard_control_finish.dart';
 Widget buildDashboardFinish(
   DashboardControlFinish? override,
   Widget Function(DashboardControlFinish) builder,
-) {
-  if (override != null) return builder(override);
-  if (!dashboardFinishEnabled) return builder(DashboardControlFinish.original);
-  return ValueListenableBuilder(
-    valueListenable: dashboardControlFinish,
-    builder: (_, finish, _) => builder(finish),
-  );
-}
+) => builder(override ?? dashboardControlFinish);
 
 /// Paint the entire field pair or the moving thumb in one piece. The border
 /// belongs to DecoratedBox, so it never consumes space inside a hit target.

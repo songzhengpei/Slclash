@@ -234,10 +234,10 @@ class ParserTests(unittest.TestCase):
 
     def test_am_start_w(self) -> None:
         parsed = parse_am_start_w(
-            "Starting: Intent { cmp=com.slclash.app.dev/com.follow.clash.MainActivity }\n"
+            "Starting: Intent { cmp=com.slclash.app.dev/com.follow.clash.HostActivity }\n"
             "Status: ok\n"
             "LaunchState: COLD\n"
-            "Activity: com.slclash.app.dev/com.follow.clash.MainActivity\n"
+            "Activity: com.slclash.app.dev/com.follow.clash.HostActivity\n"
             "TotalTime: 812\n"
             "WaitTime: 820\n"
             "ThisTime: 800\n"

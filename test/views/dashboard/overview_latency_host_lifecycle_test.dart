@@ -102,8 +102,8 @@ void main() {
         await tester.pump();
       }
 
-      const active = [DashboardModule.peak, DashboardModule.latency];
-      const hidden = [DashboardModule.runtime, DashboardModule.peak];
+      const active = [DashboardModule.usage, DashboardModule.latency];
+      const hidden = [DashboardModule.runtime, DashboardModule.usage];
       await display(active, ready: false);
       await display(hidden);
       expect(OverviewLatencyHostLifecycle.mounts, 0);

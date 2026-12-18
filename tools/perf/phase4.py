@@ -80,7 +80,7 @@ from stats import summarize  # noqa: E402
 PRODUCT_BASELINE = "b7e08b6ef84546e9b3d084a411c3a59e3e4df7c8"
 PHASE4E_BASELINE = "1a591aa025e825eebfb0abb735ac62649acb1e8b"
 DEFAULT_PACKAGE = "com.slclash.app.dev"
-MAIN_ACTIVITY = "com.follow.clash.MainActivity"
+MAIN_ACTIVITY = "com.follow.clash.HostActivity"
 TEMP_ACTIVITY = "com.follow.clash.TempActivity"
 WARMUP_RUNS = 2
 MEASURE_RUNS = 10
@@ -1245,7 +1245,7 @@ class Runner:
         return parsed
 
     def nav_broadcast(self, cmd: str, extras: dict[str, str] | None = None) -> None:
-        # Explicit MainActivity extras: OEM-safe, brings UI to foreground,
+        # Explicit HostActivity extras: OEM-safe, brings UI to foreground,
         # and does not add a new exported intent action.
         parts = [
             f"am start -n {self.package}/{MAIN_ACTIVITY}",

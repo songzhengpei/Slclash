@@ -15,11 +15,12 @@ Text overviewMetricText({
   required String unit,
   required TextStyle style,
   required TextStyle unitStyle,
+  double gap = 1.5,
 }) => Text.rich(
   TextSpan(
     text: number,
     children: [
-      const WidgetSpan(child: SizedBox(width: 1.5)),
+      WidgetSpan(child: SizedBox(width: gap)),
       TextSpan(text: unit, style: unitStyle),
     ],
   ),

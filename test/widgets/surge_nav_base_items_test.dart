@@ -5,7 +5,6 @@ import 'package:fl_clash/models/config.dart' show dynamicColorSchemeVariants;
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
@@ -52,259 +51,199 @@ void main() {
             ),
           ),
   ];
-  for (final shape in [NavShape.base, NavShape.beacon]) {
-    for (final (name, brightness, surge) in themes) {
-      testWidgets(
-        '$shape $name $brightness keeps selection and contrast together',
-        (tester) async {
-          final mode = ValueNotifier(shape);
-          addTearDown(mode.dispose);
-          final beacon = shape == NavShape.beacon;
-          final taps = <int>[];
-          var holds = 0;
-          final textTheme = buildSlclashTextTheme();
-          final progress = ValueNotifier<double?>(null);
-          addTearDown(progress.dispose);
-          final surface = Color.alphaBlend(surge.navBar, surge.background);
-          Widget host(int index, {bool glass04 = false}) {
-            final nav = SurgeBottomNav(
-              currentIndex: index,
-              pageProgress: progress,
-              items: [
-                for (final label in ['首页', '代理', '订阅', '配置'])
-                  SurgeBottomNavItem(
-                    icon: Icons.home,
-                    iconOutlined: Icons.home_outlined,
-                    label: label,
-                  ),
-              ],
-              onTap: taps.add,
-            );
-            return MaterialApp(
-              theme: ThemeData(
-                brightness: brightness,
-                textTheme: textTheme,
-                extensions: [surge, SurgeTypography.fromTextTheme(textTheme)],
+  for (final (name, brightness, surge) in themes) {
+    testWidgets('base $name $brightness keeps selection and contrast together', (
+      tester,
+    ) async {
+      final taps = <int>[];
+      var holds = 0;
+      final textTheme = buildSlclashTextTheme();
+      final progress = ValueNotifier<double?>(null);
+      addTearDown(progress.dispose);
+      final surface = Color.alphaBlend(surge.navBar, surge.background);
+      Widget host(int index, {bool glass04 = false}) {
+        final nav = SurgeBottomNav(
+          currentIndex: index,
+          pageProgress: progress,
+          items: [
+            for (final label in ['首页', '代理', '订阅', '配置'])
+              SurgeBottomNavItem(
+                icon: Icons.home,
+                iconOutlined: Icons.home_outlined,
+                label: label,
               ),
-              home: Align(
-                alignment: Alignment.bottomLeft,
-                child: SizedBox(
-                  width: 384,
-                  child: MediaQuery(
-                    data: const MediaQueryData(size: Size(384, 600)),
-                    child: NavShapeScope(
-                      notifier: mode,
-                      child: GestureDetector(
-                        onLongPress: () => holds++,
-                        child: Builder(
-                          builder: (context) => nav.buildForFinish(
-                            context,
-                            NavFinish.glass,
-                            glass04: glass04,
-                          ),
-                        ),
+          ],
+          onTap: taps.add,
+        );
+        return MaterialApp(
+          theme: ThemeData(
+            brightness: brightness,
+            textTheme: textTheme,
+            extensions: [surge, SurgeTypography.fromTextTheme(textTheme)],
+          ),
+          home: Align(
+            alignment: Alignment.bottomLeft,
+            child: SizedBox(
+              width: 384,
+              child: MediaQuery(
+                data: const MediaQueryData(size: Size(384, 600)),
+                child: NavShapeScope(
+                  shape: NavShape.base,
+                  child: GestureDetector(
+                    onLongPress: () => holds++,
+                    child: Builder(
+                      builder: (context) => nav.buildForFinish(
+                        context,
+                        NavFinish.glass,
+                        glass04: glass04,
                       ),
                     ),
                   ),
                 ),
               ),
-            );
-          }
+            ),
+          ),
+        );
+      }
 
-          final mark = _mark(beacon ? 9 : 22);
-          final tabs = find.byType(InkWell);
-          Color markColor() =>
-              (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
-                  .color!;
-          void verifySelection(int index) {
-            final fill = markColor();
-            final icon = tester.widget<Icon>(find.byIcon(Icons.home));
-            final label = tester.widget<Text>(
-              find.descendant(of: tabs.at(index), matching: find.byType(Text)),
-            );
-            if (beacon) {
-              expect(fill.a, 1);
-              expect(_contrast(fill, surface), greaterThanOrEqualTo(3));
-              expect(_contrast(icon.color!, fill), greaterThanOrEqualTo(4.5));
-              expect(
-                _contrast(label.style!.color!, surface),
-                greaterThanOrEqualTo(4.5),
-              );
-            } else {
-              final dark = brightness == Brightness.dark;
-              final glass = Color.alphaBlend(fill, surface);
-              expect(fill.a, inInclusiveRange(.025, .08));
-              expect(ThemeData.estimateBrightnessForColor(glass), brightness);
-              expect(
-                _contrast(glass, surface),
-                inInclusiveRange(1.005, dark ? 1.23 : 1.13),
-              );
-              for (final ink in [icon.color!, label.style!.color!]) {
-                final visible = Color.alphaBlend(ink, glass);
-                expect(_contrast(visible, glass), greaterThanOrEqualTo(5));
-                expect(visible.computeLuminance(), inExclusiveRange(0, 1));
-                expect(
-                  visible.computeLuminance() > glass.computeLuminance(),
-                  dark,
-                );
-              }
-            }
-            expect(
-              tester.getCenter(mark).dx,
-              closeTo(tester.getCenter(tabs.at(index)).dx, 1e-6),
-            );
-            expect(
-              tester
-                  .getRect(mark)
-                  .contains(tester.getCenter(find.byIcon(Icons.home))),
-              isTrue,
-            );
-            expect(
-              tester
-                  .getSemantics(tabs.at(index))
-                  .getSemanticsData()
-                  .flagsCollection
-                  .isSelected,
-              Tristate.isTrue,
-            );
-          }
+      final mark = _mark(22);
+      final tabs = find.byType(InkWell);
+      Color markColor() =>
+          (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
+              .color!;
+      void verifySelection(int index) {
+        final fill = markColor();
+        final icon = tester.widget<Icon>(find.byIcon(Icons.home));
+        final label = tester.widget<Text>(
+          find.descendant(of: tabs.at(index), matching: find.byType(Text)),
+        );
+        final dark = brightness == Brightness.dark;
+        final glass = Color.alphaBlend(fill, surface);
+        expect(fill.a, inInclusiveRange(.025, .08));
+        expect(ThemeData.estimateBrightnessForColor(glass), brightness);
+        expect(
+          _contrast(glass, surface),
+          inInclusiveRange(1.005, dark ? 1.23 : 1.13),
+        );
+        for (final ink in [icon.color!, label.style!.color!]) {
+          final visible = Color.alphaBlend(ink, glass);
+          expect(_contrast(visible, glass), greaterThanOrEqualTo(5));
+          expect(visible.computeLuminance(), inExclusiveRange(0, 1));
+          expect(visible.computeLuminance() > glass.computeLuminance(), dark);
+        }
+        expect(
+          tester.getCenter(mark).dx,
+          closeTo(tester.getCenter(tabs.at(index)).dx, 1e-6),
+        );
+        expect(
+          tester
+              .getRect(mark)
+              .contains(tester.getCenter(find.byIcon(Icons.home))),
+          isTrue,
+        );
+        expect(
+          tester
+              .getSemantics(tabs.at(index))
+              .getSemanticsData()
+              .flagsCollection
+              .isSelected,
+          Tristate.isTrue,
+        );
+      }
 
-          await tester.pumpWidget(host(0, glass04: true));
-          await tester.pumpAndSettle();
-          verifySelection(0);
-          final clearFill = markColor();
-          final lens = find.byType(SurgeSelectionLens);
-          if (beacon) {
-            expect(lens, findsNothing);
-          } else {
-            expect(lens, findsOneWidget);
-            final glass = tester.widget<SurgeSelectionLens>(lens);
-            expect(glass.lightModeThumb, isFalse);
-            expect(glass.radius, 22);
-            expect(glass.film, clearFill);
-            expect(
-              find.descendant(of: lens, matching: find.bySubtype<Icon>()),
-              findsNothing,
-            );
-            expect(
-              find.descendant(of: lens, matching: find.byType(Text)),
-              findsNothing,
-            );
-            final initial = tester.getRect(lens);
-            progress.value = .5;
-            await tester.pump();
-            expect(tester.getRect(lens), initial.shift(const Offset(44, 0)));
-            expect(tester.getRect(mark), tester.getRect(lens));
-            progress.value = null;
-            await tester.pump();
-          }
-          await tester.pumpWidget(host(0));
-          await tester.pumpAndSettle();
-          expect(lens, findsNothing);
-          verifySelection(0);
-          if (beacon) {
-            expect(markColor(), clearFill);
-          } else {
-            expect(markColor().a, .06);
-            expect(clearFill, markColor().withValues(alpha: .035));
-          }
-          expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
-          expect(
-            tester.getSize(mark),
-            beacon ? const Size(32, 27) : const Size(80, 50),
-          );
-          if (!beacon) {
-            final center = tester.getCenter(tabs.first);
-            expect(tester.getCenter(mark), center);
-            expect(
-              tester.getCenter(find.byIcon(Icons.home)),
-              center - const Offset(0, 7.5),
-            );
-            expect(
-              tester.getCenter(find.text('首页')),
-              center + const Offset(0, 12),
-            );
-            // The larger glass must not widen the original label slot.
-            final slot = find.ancestor(
-              of: find.text('首页'),
-              matching: find.byType(FittedBox),
-            );
-            expect(tester.getSize(slot), const Size(64, 15));
-          }
-          if (beacon) {
-            final line = _mark(1.5);
-            expect(tester.getSize(line), const Size(32, 3));
-            expect(
-              tester.getBottomLeft(line).dy,
-              lessThan(tester.getTopLeft(mark).dy),
-            );
-          }
-          for (var i = 0; i < 4; i++) {
-            expect(tester.getSize(tabs.at(i)), const Size(88, 56));
-            await tester.tap(tabs.at(i));
-          }
-          await tester.longPress(tabs.first);
-          expect(holds, 1);
-          expect(taps, [0, 1, 2, 3]);
-          final fill = markColor();
-          final iconColor = tester.widget<Icon>(find.byIcon(Icons.home)).color;
-          final labelColor = tester.widget<Text>(find.text('首页')).style!.color;
-          if (!beacon) progress.value = 0;
-          await tester.pumpWidget(host(3));
-          if (beacon) {
-            verifySelection(3);
-            await tester.pump(const Duration(milliseconds: 80));
-            verifySelection(3);
-          } else {
-            // The moving clip must keep the same colors even over intermediate tabs.
-            final clip = find.byWidgetPredicate(
-              (w) => w is ClipRRect && w.clipper != null,
-            );
-            for (final position in [0.0, 1.5, 3.0]) {
-              progress.value = position;
-              await tester.pump();
-              expect(markColor(), fill);
-              final icons = find.descendant(
-                of: clip,
-                matching: find.bySubtype<Icon>(),
-              );
-              final labels = find.descendant(
-                of: clip,
-                matching: find.byType(Text),
-              );
-              expect(
-                tester.widgetList<Icon>(icons).map((w) => w.color),
-                List.filled(4, iconColor),
-              );
-              expect(
-                tester.widgetList<Text>(labels).map((w) => w.style!.color),
-                List.filled(4, labelColor),
-              );
-            }
-            progress.value = null;
-            await tester.pump();
-            expect(markColor(), fill);
-            expect(
-              tester.widget<Icon>(find.byIcon(Icons.home)).color,
-              iconColor,
-            );
-            expect(
-              tester.widget<Text>(find.text('配置')).style!.color,
-              labelColor,
-            );
-          }
-          await tester.pumpAndSettle();
-          verifySelection(3);
-        },
+      await tester.pumpWidget(host(0, glass04: true));
+      await tester.pumpAndSettle();
+      verifySelection(0);
+      final clearFill = markColor();
+      final lens = find.byType(SurgeSelectionLens);
+      expect(lens, findsOneWidget);
+      final glass = tester.widget<SurgeSelectionLens>(lens);
+      expect(glass.lightModeThumb, isFalse);
+      expect(glass.radius, 22);
+      expect(glass.film, clearFill);
+      expect(
+        find.descendant(of: lens, matching: find.bySubtype<Icon>()),
+        findsNothing,
       );
-    }
+      expect(
+        find.descendant(of: lens, matching: find.byType(Text)),
+        findsNothing,
+      );
+      final initial = tester.getRect(lens);
+      progress.value = .5;
+      await tester.pump();
+      expect(tester.getRect(lens), initial.shift(const Offset(44, 0)));
+      expect(tester.getRect(mark), tester.getRect(lens));
+      progress.value = null;
+      await tester.pump();
+      await tester.pumpWidget(host(0));
+      await tester.pumpAndSettle();
+      expect(lens, findsNothing);
+      verifySelection(0);
+      expect(markColor().a, .06);
+      expect(clearFill, markColor().withValues(alpha: .035));
+      expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
+      expect(tester.getSize(mark), const Size(80, 50));
+      final center = tester.getCenter(tabs.first);
+      expect(tester.getCenter(mark), center);
+      expect(
+        tester.getCenter(find.byIcon(Icons.home)),
+        center - const Offset(0, 7.5),
+      );
+      expect(tester.getCenter(find.text('首页')), center + const Offset(0, 12));
+      // The larger glass must not widen the original label slot.
+      final slot = find.ancestor(
+        of: find.text('首页'),
+        matching: find.byType(FittedBox),
+      );
+      expect(tester.getSize(slot), const Size(64, 15));
+      for (var i = 0; i < 4; i++) {
+        expect(tester.getSize(tabs.at(i)), const Size(88, 56));
+        await tester.tap(tabs.at(i));
+      }
+      await tester.longPress(tabs.first);
+      expect(holds, 1);
+      expect(taps, [0, 1, 2, 3]);
+      final fill = markColor();
+      final iconColor = tester.widget<Icon>(find.byIcon(Icons.home)).color;
+      final labelColor = tester.widget<Text>(find.text('首页')).style!.color;
+      progress.value = 0;
+      await tester.pumpWidget(host(3));
+      // The moving clip must keep the same colors even over intermediate tabs.
+      final clip = find.byWidgetPredicate(
+        (w) => w is ClipRRect && w.clipper != null,
+      );
+      for (final position in [0.0, 1.5, 3.0]) {
+        progress.value = position;
+        await tester.pump();
+        expect(markColor(), fill);
+        final icons = find.descendant(
+          of: clip,
+          matching: find.bySubtype<Icon>(),
+        );
+        final labels = find.descendant(of: clip, matching: find.byType(Text));
+        expect(
+          tester.widgetList<Icon>(icons).map((w) => w.color),
+          List.filled(4, iconColor),
+        );
+        expect(
+          tester.widgetList<Text>(labels).map((w) => w.style!.color),
+          List.filled(4, labelColor),
+        );
+      }
+      progress.value = null;
+      await tester.pump();
+      expect(markColor(), fill);
+      expect(tester.widget<Icon>(find.byIcon(Icons.home)).color, iconColor);
+      expect(tester.widget<Text>(find.text('配置')).style!.color, labelColor);
+      await tester.pumpAndSettle();
+      verifySelection(3);
+    });
   }
 
   testWidgets(
     'base tracks actual page position and selects only the destination',
     (tester) async {
-      final mode = ValueNotifier(NavShape.base);
-      addTearDown(mode.dispose);
       final progress = ValueNotifier<double?>(null);
       addTearDown(progress.dispose);
       final text = buildSlclashTextTheme();
@@ -334,7 +273,7 @@ void main() {
                   child: MediaQuery(
                     data: MediaQueryData(disableAnimations: disabled),
                     child: NavShapeScope(
-                      notifier: mode,
+                      shape: NavShape.base,
                       child: Builder(
                         builder: (context) {
                           final nav = SurgeBottomNav(

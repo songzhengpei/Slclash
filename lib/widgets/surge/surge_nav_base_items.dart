@@ -27,19 +27,10 @@ class _BasePalette {
     fill = film.withValues(alpha: lightGlass ? .035 : .06);
     final background = Color.alphaBlend(fill, surface);
     onFill = Color(_against(accent, background, 5.5).toARGB32());
-    label = onFill;
-  }
-
-  _BasePalette.beacon(SurgeTheme surge, Color surface)
-    : label = _against(surge.textPrimary, surface, 5),
-      secondary = _against(surge.textSecondary, surface, 4.5) {
-    fill = _against(surge.primary, surface, 4);
-    onFill = _contrastingInk(fill);
   }
 
   late final Color fill;
   late final Color onFill;
-  late final Color label;
   final Color secondary;
 
   // Leave some headroom for the changing pixels under the translucent base.
@@ -67,33 +58,25 @@ Widget _baseContent(
   BuildContext context,
   SurgeBottomNavItem item,
   bool selected,
-  NavShape shape,
   _BasePalette palette, {
   bool inverted = false,
 }) {
-  final beacon = shape == NavShape.beacon;
   final iconColor = selected || inverted ? palette.onFill : palette.secondary;
   final style = !selected
       ? context.typography.navigationLabel
-      : beacon
-      ? context.typography.selectedBeaconLabel
       : context.typography.selectedNavigationLabel;
-  final mark = BoxDecoration(
-    color: palette.fill,
-    borderRadius: beacon ? BorderRadius.circular(9) : _baseMarkRadius,
-  );
   final content = SizedBox(
-    width: beacon ? 74 : _baseContentSize.width,
+    width: _baseContentSize.width,
     height: _baseContentSize.height,
     child: Stack(
       alignment: Alignment.topCenter,
       children: [
         Positioned(
-          top: beacon ? 1 : 2,
+          top: 2,
           width: 32,
           height: 27,
           child: DecoratedBox(
-            decoration: selected && beacon ? mark : const BoxDecoration(),
+            decoration: const BoxDecoration(),
             child: Center(
               child: SlIcon(
                 selected ? item.icon : item.iconOutlined,
@@ -105,18 +88,18 @@ Widget _baseContent(
           ),
         ),
         Positioned(
-          top: beacon ? 29 : 27.5,
+          top: 27.5,
           height: 15,
-          left: beacon ? 5 : 3,
-          right: beacon ? 5 : 3,
+          left: 3,
+          right: 3,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               item.label,
               maxLines: 1,
               style: style.copyWith(
-                decoration: beacon ? style.decoration : TextDecoration.none,
-                color: selected && beacon ? palette.label : iconColor,
+                decoration: TextDecoration.none,
+                color: iconColor,
               ),
             ),
           ),
@@ -124,37 +107,5 @@ Widget _baseContent(
       ],
     ),
   );
-  if (!beacon) return Center(child: content);
-  return Stack(
-    alignment: Alignment.center,
-    fit: StackFit.expand,
-    children: [
-      if (selected && beacon)
-        Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: 32,
-            height: 3,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: palette.fill,
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-            ),
-          ),
-        ),
-      Center(
-        child: selected
-            ? TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0.95, end: 1),
-                duration: SurgeMotion.state,
-                curve: SurgeMotion.stateCurve,
-                builder: (_, scale, child) =>
-                    Transform.scale(scale: scale, child: child),
-                child: content,
-              )
-            : content,
-      ),
-    ],
-  );
+  return Center(child: content);
 }

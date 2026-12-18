@@ -202,7 +202,7 @@ class SurgeDualSelectBar extends StatelessWidget {
     }
     return SizedBox(
       height: height,
-      child: glass04 && style == DashboardControlFinish.glass
+      child: glass04
           ? DashboardFrostedSurface(
               base: surge.fill,
               radius: corners,
@@ -258,7 +258,11 @@ class _SurgeDualSelectTarget extends StatelessWidget {
               ),
             ),
             SizedBox(width: labelGap),
-            SlIcon(SurgeIcons.expand, size: iconSize, color: surge.textSecondary),
+            SlIcon(
+              SurgeIcons.expand,
+              size: iconSize,
+              color: surge.textSecondary,
+            ),
           ],
         ),
       ),

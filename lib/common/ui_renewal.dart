@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 
-// Visual flags also apply to beta release builds. Experiment controls stay
-// profile-only, even when beta receives the same set of UI defines.
-const bool betaUiRelease =
-    kReleaseMode && String.fromEnvironment('APP_ENV') == 'beta';
-const bool uiRenewalEnabled = kProfileMode || betaUiRelease;
+// Visual eligibility is independent of update channels and diagnostics.
+const _environment = String.fromEnvironment('APP_ENV');
+const bool uiRenewalEnabled =
+    kProfileMode ||
+    (kReleaseMode && (_environment == 'beta' || _environment == 'stable'));
 
 const bool useR54 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R54');
 const bool useR53 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R53');

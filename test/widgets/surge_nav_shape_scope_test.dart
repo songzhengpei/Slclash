@@ -67,9 +67,10 @@ void main() {
                   SurgeTypography.fromTextTheme(textTheme),
                 ],
               ),
-              home: NavShapeScope(
-                notifier: shape,
-                child: const DashboardView(),
+              home: ValueListenableBuilder(
+                valueListenable: shape,
+                builder: (_, value, _) =>
+                    NavShapeScope(shape: value, child: const DashboardView()),
               ),
             ),
           ),
@@ -96,26 +97,19 @@ void main() {
         for (final variant in [...NavShape.values, NavShape.original]) {
           shape.value = variant;
           await tester.pump();
-          final floating = variant == NavShape.floating;
           final padding =
               tester.widget<SingleChildScrollView>(view).padding! as EdgeInsets;
-          expect(padding.top, layout.geometry(floating ? 9 : 16));
+          expect(padding.top, layout.geometry(16));
           expect(padding.bottom, bottom);
           expect(tester.state(hero), same(state));
           expect(Scrollable.of(tester.element(hero)).position, same(scroll));
           expect(scroll.pixels, offset);
           final rect = tester.getRect(network);
           expect(rect.size, baseline.size);
-          expect(
-            rect.bottom,
-            closeTo(
-              baseline.bottom - (floating ? layout.geometry(9) : 0),
-              0.01,
-            ),
-          );
+          expect(rect.bottom, closeTo(baseline.bottom, 0.01));
           expect(
             rect.top - tester.getRect(hero).bottom,
-            closeTo(layout.geometry(floating ? 14 : 16), 0.01),
+            closeTo(layout.cardGap, 0.01),
           );
         }
       },

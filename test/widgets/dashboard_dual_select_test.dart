@@ -217,16 +217,10 @@ void main() {
     testWidgets(
       'shared surface and contrast in ${theme.preset} ${theme.brightness}',
       (tester) async {
-        BoxDecoration? satin;
-        for (final (finish, glass04) in [
-          (DashboardControlFinish.satin, false),
-          (DashboardControlFinish.glass, false),
-          (DashboardControlFinish.satin, true),
-          (DashboardControlFinish.glass, true),
-        ]) {
+        for (final glass04 in [false, true]) {
           await tester.pumpWidget(
             _host(
-              finish: finish,
+              finish: DashboardControlFinish.glass,
               glass04: glass04,
               theme: theme,
               onGroup: () {},
@@ -244,8 +238,7 @@ void main() {
           );
           final decoration =
               tester.widget<DecoratedBox>(surface).decoration as BoxDecoration;
-          satin ??= decoration;
-          if (glass04 && finish == DashboardControlFinish.glass) {
+          if (glass04) {
             final plate = tester.widget<DashboardFrostedSurface>(
               find.byType(DashboardFrostedSurface),
             );
@@ -263,7 +256,6 @@ void main() {
             expect(decoration.boxShadow, isNull);
             expect(find.byType(BackdropFilter), findsNothing);
           } else {
-            expect(decoration, satin);
             expect(decoration.boxShadow, hasLength(1));
             expect(
               decoration.gradient!.colors.first.computeLuminance(),

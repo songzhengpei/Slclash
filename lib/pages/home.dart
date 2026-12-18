@@ -124,7 +124,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 );
                 return navShapeEnabled
-                    ? NavShapeScope(notifier: navShape, child: mobile)
+                    ? NavShapeScope(shape: navShape, child: mobile)
                     : mobile;
               } else {
                 return child!;

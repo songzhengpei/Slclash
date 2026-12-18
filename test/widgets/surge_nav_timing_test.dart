@@ -90,7 +90,11 @@ void main() {
           ),
           home: shape == null
               ? const HomePage()
-              : NavShapeScope(notifier: shape, child: const HomePage()),
+              : ValueListenableBuilder(
+                  valueListenable: shape,
+                  builder: (_, value, _) =>
+                      NavShapeScope(shape: value, child: const HomePage()),
+                ),
         ),
       ),
     );
@@ -165,7 +169,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect(progress.value, isNotNull);
-    shape.value = NavShape.beacon;
+    shape.value = NavShape.original;
     await tester.pumpAndSettle();
     expect(progress.value, isNull);
     expect(controller.page, 2);

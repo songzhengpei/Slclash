@@ -7,65 +7,72 @@ class OverviewModuleBlock extends StatelessWidget {
     required this.module,
     this.preview = false,
     this.sample = false,
+    this.compactWide = false,
   }) : assert(!sample || preview);
+
   final DashboardResponsiveLayout layout;
   final DashboardModule module;
-  final bool preview, sample;
+  final bool preview, sample, compactWide;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveCompactWide =
+        compactWide || DashboardBentoTileScope.compactWideOf(context);
     if (module == DashboardModule.traffic) {
       return OverviewTrafficBlock(layout: layout, sample: preview && sample);
     }
-    final inset = layout.cardHorizontalPadding;
-    final stations = module == DashboardModule.latency;
-    final exit = module == DashboardModule.exit;
+    if (module == DashboardModule.exit) {
+      return _ExitTile(
+        layout: layout,
+        preview: preview,
+        sample: sample,
+        compactWide: effectiveCompactWide,
+      );
+    }
+    if (module == DashboardModule.latency) {
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: layout.geometry(16),
+          vertical: layout.geometry(14),
+        ),
+        child: sample
+            ? _StationGrid(
+                layout: layout,
+                results: {
+                  for (final (i, t) in NetworkDiagnosticTarget.all.indexed)
+                    t.name: NetworkDiagnosticTargetState(
+                      target: t,
+                      latencyStatus: NetworkDiagnosticLatencyStatus.fresh,
+                      latencyMs: const [68, 142, 103][i],
+                      countryCode: const ['HK', 'JP', 'SG'][i],
+                    ),
+                },
+                onRetest: null,
+                direct: false,
+              )
+            : _OverviewLatencyHost(
+                layout: layout,
+                stationRow: true,
+                modern: true,
+                preview: preview,
+              ),
+      );
+    }
+    final padding = module.span == BentoSpan.half && !effectiveCompactWide
+        ? EdgeInsets.all(layout.geometry(14))
+        : EdgeInsets.symmetric(
+            horizontal: layout.geometry(16),
+            vertical: layout.geometry(14),
+          );
     return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: stations || exit ? math.max(0, inset - 4) : inset,
-        vertical: layout.geometry(
-          stations
-              ? 12
-              : exit
-              ? 15
-              : 18,
-        ),
+      padding: padding,
+      child: DashboardModuleRow(
+        module: module,
+        layout: layout,
+        preview: preview,
+        sample: sample,
+        compactWide: effectiveCompactWide,
       ),
-      child: switch (module) {
-        DashboardModule.latency =>
-          sample
-              ? _StationGrid(
-                  layout: layout,
-                  results: {
-                    for (final (i, t) in NetworkDiagnosticTarget.all.indexed)
-                      t.name: NetworkDiagnosticTargetState(
-                        target: t,
-                        latencyStatus: NetworkDiagnosticLatencyStatus.fresh,
-                        latencyMs: const [68, 142, 103][i],
-                        countryCode: const ['HK', 'JP', 'SG'][i],
-                      ),
-                  },
-                  onRetest: null,
-                  direct: false,
-                )
-              : _OverviewLatencyHost(
-                  layout: layout,
-                  stationRow: true,
-                  modern: true,
-                  preview: preview,
-                ),
-        DashboardModule.exit => _ExitTile(
-          layout: layout,
-          preview: preview,
-          sample: sample,
-        ),
-        _ => DashboardModuleRow(
-          module: module,
-          layout: layout,
-          preview: preview,
-          sample: sample,
-        ),
-      },
     );
   }
 }
@@ -161,13 +168,14 @@ class OverviewTrafficBlock extends ConsumerWidget {
             children: [
               SlIcon(
                 upload ? SurgeIcons.arrowUp : SurgeIcons.arrowDown,
-                size: rate ? 19 : 15,
+                size: rate ? 18 : 15,
                 color: ink,
               ),
               const SizedBox(width: 2),
               overviewMetricText(
                 number: v.value,
                 unit: rate ? '${v.unit}/s' : v.unit,
+                gap: 2.5,
                 style: context.typography
                     .dashboardTraffic(rate: rate)
                     .copyWith(color: ink),
@@ -191,11 +199,18 @@ class OverviewTrafficBlock extends ConsumerWidget {
         layout.separateReadings ||
         Localizations.localeOf(context).languageCode != 'zh' ||
         layout.isCompact;
-    Widget trend(List<Traffic> samples) {
+    Widget trend(List<Traffic> samples, {required bool bounded}) {
       final speed = active && samples.isNotEmpty
           ? samples.last
           : const Traffic();
+      final chart = OverviewTrafficChart(
+        samples: samples,
+        connected: active,
+        uploadColor: active ? up : surge.inactive,
+        downloadColor: active ? down : surge.inactive,
+      );
       return Column(
+        mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
         children: [
           Row(
             spacing: 10,
@@ -204,61 +219,76 @@ class OverviewTrafficBlock extends ConsumerWidget {
               amount(speed.down, false, rate: true),
             ],
           ),
-          Padding(
-            padding: EdgeInsets.symmetric(
-              vertical: layout.geometry(active ? 10 : 4),
-            ),
-            child: SizedBox(
-              height: layout.geometry(active ? 92 : 35),
-              child: OverviewTrafficChart(
-                samples: samples,
-                connected: active,
-                uploadColor: active ? up : surge.inactive,
-                downloadColor: active ? down : surge.inactive,
+          if (bounded)
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  vertical: layout.geometry(stack ? 4 : 7),
+                ),
+                child: chart,
               ),
+            )
+          else
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: layout.geometry(7)),
+              child: SizedBox(height: layout.geometry(56), child: chart),
             ),
-          ),
         ],
       );
     }
 
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: layout.cardHorizontalPadding,
-        vertical: layout.geometry(18),
+        horizontal: layout.geometry(16),
+        vertical: layout.geometry(14),
       ),
-      child: Column(
-        children: [
-          if (sample) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                DashboardModule.traffic.label(
-                  Localizations.localeOf(context).languageCode == 'zh',
-                ),
-                style: context.typography.cardTitle.copyWith(
-                  color: surge.textPrimary,
-                ),
-              ),
-            ),
-            SizedBox(height: layout.geometry(12)),
-            trend(_example),
-          ] else
-            ValueListenableBuilder<List<Traffic>>(
-              valueListenable: overviewTrafficHistory,
-              builder: (context, samples, _) => trend(samples),
-            ),
-          Row(
-            spacing: 6,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final bounded = constraints.hasTightHeight && !sample;
+          final trendBlock = sample
+              ? trend(_example, bounded: false)
+              : ValueListenableBuilder<List<Traffic>>(
+                  valueListenable: overviewTrafficHistory,
+                  builder: (context, samples, _) =>
+                      trend(samples, bounded: bounded),
+                );
+          return Column(
+            mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
             children: [
-              amount(totals.up, true),
-              if (!stack) scope,
-              amount(totals.down, false),
+              if (sample) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    DashboardModule.traffic.label(
+                      Localizations.localeOf(context).languageCode == 'zh',
+                    ),
+                    style: context.typography.cardTitle.copyWith(
+                      color: surge.textPrimary,
+                    ),
+                  ),
+                ),
+                SizedBox(height: layout.geometry(10)),
+                trendBlock,
+              ] else if (bounded)
+                Expanded(child: trendBlock)
+              else
+                trendBlock,
+              Row(
+                spacing: 6,
+                children: [
+                  amount(totals.up, true),
+                  if (!stack) scope,
+                  amount(totals.down, false),
+                ],
+              ),
+              if (stack)
+                Padding(
+                  padding: EdgeInsets.only(top: layout.geometry(4)),
+                  child: scope,
+                ),
             ],
-          ),
-          if (stack)
-            Padding(padding: const EdgeInsets.only(top: 6), child: scope),
-        ],
+          );
+        },
       ),
     );
   }
@@ -291,135 +321,203 @@ class _ExitTile extends ConsumerWidget {
     required this.layout,
     required this.preview,
     required this.sample,
+    required this.compactWide,
   });
+
   final DashboardResponsiveLayout layout;
-  final bool preview, sample;
+  final bool preview, sample, compactWide;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final surge = SurgeTheme.of(context);
     final labels = context.appLocalizations;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final title = DashboardModule.exit.label(zh);
-    if (sample) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Text(
-                  title,
-                  style: context.typography.cardTitle.copyWith(
-                    color: surge.textPrimary,
-                  ),
-                ),
-                Text(
-                  _region('HK', zh),
-                  style: context.typography.overviewTrafficNote.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                ),
-              ],
+    final fullTitle = DashboardModule.exit.label(zh);
+    final shortTitle = zh ? '出口' : 'Exit';
+
+    final result = sample ? null : ref.watch(networkDetectionProvider);
+    final info = sample ? null : result!.ipInfo;
+    final loading = !sample && result!.isLoading;
+    final hasChecked = !sample && result!.hasChecked;
+    final hasIp = sample || info != null;
+    final countryCode = sample ? 'SG' : info?.countryCode;
+    final hasFlag = countryCode != null && countryCode.length == 2;
+    final headerText = sample || compactWide ? fullTitle : shortTitle;
+
+    final regionText = sample
+        ? _region('SG', zh)
+        : info != null
+        ? (info.countryCode.isNotEmpty
+              ? _region(info.countryCode, zh)
+              : (zh ? '直连' : 'Direct'))
+        : loading
+        ? labels.loading
+        : hasChecked
+        ? labels.timeout
+        : (zh ? '点按检测' : 'Tap to check');
+
+    final ipText = sample
+        ? '203.0.113.27'
+        : info?.ip ??
+              (loading
+                  ? (zh ? '正在检测出口' : 'Checking exit')
+                  : hasChecked
+                  ? (zh ? '点按重试' : 'Tap to retry')
+                  : labels.networkDetection);
+
+    final leadingIcon = hasFlag
+        ? _RouteFlagBadge(countryCode: countryCode, layout: layout, preview: true)
+        : SlIcon(
+            SurgeIcons.network,
+            size: 18,
+            color: hasIp
+                ? surge.semantic.dashboardActiveGreen
+                : surge.textSecondary,
+          );
+
+    final refreshWidget = preview
+        ? null
+        : loading
+        ? SizedBox.square(
+            dimension: 15,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.6,
+              color: surge.textSecondary,
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                SlIcon(
-                  SurgeIcons.network,
-                  size: 20,
-                  color: surge.semantic.dashboardActiveGreen,
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    '203.0.113.27',
-                    textDirection: TextDirection.ltr,
-                    style: context.typography
-                        .overviewTraffic(inRing: false)
-                        .copyWith(color: surge.textPrimary),
+          )
+        : SlIcon(
+            SurgeIcons.refresh,
+            size: 16,
+            color: surge.textSecondary,
+          );
+
+    final regionWidget = Text(
+      regionText,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.typography.featuredTitle.copyWith(
+        color: hasIp ? surge.textPrimary : surge.textSecondary,
+      ),
+    );
+
+    final ipWidget = Text(
+      ipText,
+      textDirection: hasIp ? TextDirection.ltr : null,
+      textAlign: compactWide ? TextAlign.end : TextAlign.start,
+      maxLines: !compactWide && layout.viewportWidth < 360 ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: hasIp
+          ? context.typography.dashboardIpValue.copyWith(
+              color: surge.textPrimary,
+            )
+          : context.typography.detailLabel.copyWith(color: surge.textSecondary),
+    );
+
+    final Widget body;
+    if (compactWide) {
+      body = Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: layout.geometry(16),
+          vertical: layout.geometry(14),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              flex: 5,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      leadingIcon,
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          headerText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.typography.sectionTitle.copyWith(
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  regionWidget,
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 6,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Flexible(child: ipWidget),
+                  if (refreshWidget != null) ...[
+                    const SizedBox(width: 8),
+                    refreshWidget,
+                  ],
+                ],
+              ),
             ),
           ],
         ),
       );
-    }
-    final result = ref.watch(networkDetectionProvider);
-    final info = result.ipInfo;
-    final region = info == null ? '' : _region(info.countryCode, zh);
-    return SurgePressable(
-      compact: true,
-      enabled: !preview && !result.isLoading,
-      onTap: () =>
-          ref.read(networkDetectionProvider.notifier).startCheck(force: true),
-      semanticLabel: preview ? null : labels.networkDetection,
-      child: DashboardFrostedSurface(
-        radius: BorderRadius.circular(18),
-        base: surge.fill,
-        track: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: layout.geometry(14),
-            vertical: layout.geometry(11),
-          ),
-          child: Row(
+    } else {
+      body = Padding(
+        padding: EdgeInsets.all(layout.geometry(14)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: layout.geometry(102)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              SlIcon(
-                SurgeIcons.network,
-                size: 22,
-                color: surge.semantic.dashboardActiveGreen,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      region.isEmpty ? title : '$title · $region',
-                      style: context.typography.overviewTrafficNote.copyWith(
+              Row(
+                children: [
+                  leadingIcon,
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      headerText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.typography.sectionTitle.copyWith(
                         color: surge.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      info?.ip ??
-                          (result.isLoading
-                              ? labels.loading
-                              : result.hasChecked
-                              ? labels.timeout
-                              : labels.networkDetection),
-                      textDirection: TextDirection.ltr,
-                      style: context.typography
-                          .overviewTraffic(inRing: false)
-                          .copyWith(
-                            color: info == null
-                                ? surge.textSecondary
-                                : surge.textPrimary,
-                          ),
-                    ),
+                  ),
+                  if (refreshWidget != null) ...[
+                    const SizedBox(width: 4),
+                    refreshWidget,
                   ],
-                ),
+                ],
               ),
-              if (preview)
-                const SizedBox(width: 23)
-              else ...[
-                const SizedBox(width: 6),
-                SlIcon(
-                  SurgeIcons.refresh,
-                  size: 17,
-                  color: result.isLoading
-                      ? surge.inactive
-                      : surge.textSecondary,
-                ),
-              ],
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: layout.geometry(2)),
+                child: regionWidget,
+              ),
+              ipWidget,
             ],
           ),
         ),
-      ),
+      );
+    }
+
+    if (sample) return body;
+
+    return SurgePressable(
+      compact: true,
+      borderRadius: BorderRadius.circular(18),
+      enabled: !preview && !loading,
+      onTap: () =>
+          ref.read(networkDetectionProvider.notifier).startCheck(force: true),
+      semanticLabel: preview ? null : labels.networkDetection,
+      child: body,
     );
   }
 }
@@ -435,15 +533,37 @@ class _StationGrid extends StatelessWidget {
   final Map<String, NetworkDiagnosticTargetState> results;
   final VoidCallback? onRetest;
   final bool direct;
+
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final goodDot = dark ? const Color(0xFF6BC99F) : const Color(0xFF28966C);
+    final mediumDot = dark ? const Color(0xFFE5B36E) : const Color(0xFFD08A2E);
+    final slowDot = dark ? const Color(0xFFE0857F) : const Color(0xFFD16660);
     final labels = context.appLocalizations;
     final busy = results.values.any((r) => r.refreshing);
-    final note = context.typography.overviewTrafficNote.copyWith(
+    final stationNameStyle = context.typography.overviewTrafficNote.copyWith(
       color: surge.textSecondary,
     );
+    final measuredStyle = context.typography
+        .dashboardStation(measured: true)
+        .copyWith(color: surge.textPrimary);
+    final fallbackStyle = context.typography
+        .dashboardStation(measured: false)
+        .copyWith(color: surge.textSecondary);
+    final detailStyle = context.typography.detailLabel.copyWith(
+      color: surge.textSecondary,
+    );
+    final headerActionHeight = layout.geometry(26);
+
+    Widget statusDot(Color color) => Container(
+      width: 5.5,
+      height: 5.5,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+
     Widget station(NetworkDiagnosticTarget t) {
       final r = results[t.name];
       final code = r?.countryCode;
@@ -464,62 +584,111 @@ class _StationGrid extends StatelessWidget {
           : zh
           ? '未测'
           : 'Untested';
-      final reading = context.typography
-          .dashboardStation(measured: ms != null)
-          .copyWith(color: timeout ? surge.red : surge.textPrimary);
+      final dotColor = ms == null
+          ? null
+          : ms < 250
+          ? goodDot
+          : ms < 550
+          ? mediumDot
+          : slowDot;
+
+      final Widget readout;
+      if (ms != null) {
+        readout = Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            statusDot(dotColor!),
+            const SizedBox(width: 5),
+            overviewMetricText(
+              number: '$ms',
+              unit: 'ms',
+              gap: 2,
+              style: measuredStyle,
+              unitStyle: detailStyle,
+            ),
+          ],
+        );
+      } else if (timeout) {
+        readout = Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            statusDot(slowDot),
+            const SizedBox(width: 5),
+            Text(
+              fallback,
+              style: fallbackStyle.copyWith(
+                color: surge.red.withValues(alpha: 0.85),
+              ),
+              maxLines: 1,
+            ),
+          ],
+        );
+      } else {
+        readout = Text(fallback, style: fallbackStyle, maxLines: 1);
+      }
+
       return Expanded(
         child: SurgePressable(
           compact: true,
+          borderRadius: BorderRadius.circular(12),
           enabled: onRetest != null && !busy,
           behavior: HitTestBehavior.opaque,
           onTap: onRetest ?? () {},
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: layout.geometry(4),
+              vertical: layout.geometry(3),
+            ),
             child: Column(
-              spacing: 7,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TooltipVisibility(
-                        visible: false,
-                        child: _PlatformBrandIcon(target: t, layout: layout),
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        t.name,
-                        style: context.typography.dashboardStationName.copyWith(
-                          color: surge.textPrimary,
+                      SizedBox.square(
+                        dimension: layout.geometry(15),
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: TooltipVisibility(
+                            visible: false,
+                            child: _PlatformBrandIcon(
+                              target: t,
+                              layout: layout,
+                            ),
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      Text(t.name, style: stationNameStyle, maxLines: 1),
                     ],
                   ),
                 ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: ms == null
-                      ? Text(fallback, style: reading, maxLines: 1)
-                      : overviewMetricText(
-                          number: '$ms',
-                          unit: 'ms',
-                          style: reading,
-                          unitStyle: note,
-                        ),
-                ),
+                SizedBox(height: layout.geometry(5)),
+                FittedBox(fit: BoxFit.scaleDown, child: readout),
+                SizedBox(height: layout.geometry(5)),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _RouteFlagBadge(
-                        countryCode: direct ? null : code,
-                        layout: layout,
-                        preview: true,
+                      SizedBox.square(
+                        dimension: layout.geometry(14),
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: _RouteFlagBadge(
+                            countryCode: direct ? null : code,
+                            layout: layout,
+                            preview: true,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 4),
-                      Text(path, style: note),
+                      Text(path, style: detailStyle, maxLines: 1),
                     ],
                   ),
                 ),
@@ -530,50 +699,88 @@ class _StationGrid extends StatelessWidget {
       );
     }
 
-    return Column(
+    final header = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  DashboardModule.latency.label(zh),
-                  style: context.typography.cardTitle.copyWith(
-                    color: surge.textPrimary,
-                  ),
-                ),
-              ),
-              if (onRetest == null)
-                const SizedBox(height: 40)
-              else
-                SurgePressable(
-                  compact: true,
-                  enabled: !busy,
-                  onTap: onRetest!,
-                  semanticLabel: labels.testLatency,
-                  child: SizedBox(
-                    width: 44,
-                    height: 40,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: SlIcon(
-                        SurgeIcons.refresh,
-                        size: 17,
-                        color: busy ? surge.inactive : surge.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+        SlIcon(
+          SurgeIcons.networkPing,
+          size: 15,
+          color: surge.textSecondary,
+          duotone: true,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            DashboardModule.latency.label(zh),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.typography.sectionTitle.copyWith(
+              color: surge.textSecondary,
+            ),
           ),
         ),
-        const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final t in NetworkDiagnosticTarget.all) station(t)],
-        ),
+        if (onRetest == null)
+          SizedBox(height: headerActionHeight)
+        else
+          SurgePressable(
+            compact: true,
+            borderRadius: BorderRadius.circular(8),
+            enabled: !busy,
+            onTap: onRetest!,
+            semanticLabel: labels.testLatency,
+            child: SizedBox(
+              width: layout.geometry(36),
+              height: headerActionHeight,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: SlIcon(
+                  SurgeIcons.refresh,
+                  size: 16,
+                  color: busy ? surge.inactive : surge.textSecondary,
+                ),
+              ),
+            ),
+          ),
       ],
+    );
+
+    final hairline = Container(
+      width: 0.5,
+      height: layout.geometry(54),
+      color: surge.separator.withValues(alpha: 0.65),
+    );
+
+    final columns = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        for (final (index, target) in NetworkDiagnosticTarget.all.indexed) ...[
+          if (index > 0) hairline,
+          station(target),
+        ],
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.hasTightHeight) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              Expanded(child: Center(child: columns)),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            header,
+            SizedBox(height: layout.geometry(8)),
+            columns,
+          ],
+        );
+      },
     );
   }
 }

@@ -41,10 +41,13 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.Result
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import java.io.File
@@ -56,6 +59,9 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     companion object {
         const val VPN_PERMISSION_REQUEST_CODE = 1001
         const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1002
+        private val launcherLock = Mutex()
+        private val launcherIcons by lazy { LauncherIcons.forApp(GlobalState.application) }
+        private var shortcutLabel: String? = null
     }
 
     private var activityRef: WeakReference<Activity>? = null
@@ -150,10 +156,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 result.success(true)
             }
 
-            "initShortcuts" -> {
-                initShortcuts(call.arguments as String)
-                result.success(true)
-            }
+            "getLauncherIcon", "setLauncherIcon", "initShortcuts" -> handleLauncher(call, result)
 
             "getPackages" -> {
                 scope.launch {
@@ -219,8 +222,41 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
     }
 
-    private fun initShortcuts(label: String) {
+    private fun handleLauncher(call: MethodCall, result: Result) {
+        val argument = call.arguments as? String
+        if (call.method == "setLauncherIcon" && (argument == null || argument !in LauncherIcons.aliases)) {
+            return result.error("invalid_icon", "Unknown launcher icon", null)
+        }
+        // Queue calls in channel order, including the startup shortcut refresh.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val value = launcherLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        when (call.method) {
+                            "initShortcuts" -> {
+                                shortcutLabel = requireNotNull(argument)
+                                initShortcuts(argument, launcherIcons.current())
+                            }
+                            "setLauncherIcon" -> launcherIcons.select(requireNotNull(argument)) { id ->
+                                shortcutLabel?.let { label ->
+                                    // A shortcut quota must not invalidate a successful icon change.
+                                    runCatching { initShortcuts(label, id) }
+                                }
+                            }
+                            else -> launcherIcons.current()
+                        }
+                    }
+                }
+                result.success(value)
+            } catch (error: Exception) {
+                result.error("launcher_unavailable", error.message, null)
+            }
+        }
+    }
+
+    private fun initShortcuts(label: String, id: String): Boolean {
         val shortcut = with(ShortcutInfoCompat.Builder(GlobalState.application, "toggle")) {
+            setActivity(LauncherIcons.component(GlobalState.application, id))
             setShortLabel(label)
             setIcon(
                 IconCompat.createWithResource(
@@ -231,7 +267,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             setIntent(QuickAction.TOGGLE.quickIntent)
             build()
         }
-        ShortcutManagerCompat.setDynamicShortcuts(
+        return ShortcutManagerCompat.setDynamicShortcuts(
             GlobalState.application, listOf(shortcut)
         )
     }

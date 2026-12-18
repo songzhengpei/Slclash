@@ -14,7 +14,7 @@ import 'app_bar/sl_app_bar_buttons.dart';
 import 'scaffold.dart';
 import 'sheet_surface.dart';
 import 'side_sheet.dart';
-import 'surge/surge_sheet_lab.dart';
+import 'surge/surge_sheet_finish.dart';
 
 @immutable
 class SheetProps {
@@ -269,10 +269,15 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
       );
       if (widget.nestedGlassClose != null) {
         return Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: [sheetAppBar, Flexible(child: widget.body)],
+            children: [
+              sheetAppBar,
+              Flexible(child: widget.body),
+            ],
           ),
         );
       }
@@ -341,7 +346,8 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
                 ),
               ],
               SizedBox(
-                height: MediaQuery.viewInsetsOf(context).bottom +
+                height:
+                    MediaQuery.viewInsetsOf(context).bottom +
                     MediaQuery.paddingOf(context).bottom,
               ),
             ],

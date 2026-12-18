@@ -2,17 +2,15 @@ import 'package:flutter/widgets.dart';
 
 import 'surge_nav_shape.dart';
 
-class NavShapeScope extends InheritedNotifier<ValueNotifier<NavShape>> {
-  const NavShapeScope({
-    super.key,
-    required super.notifier,
-    required super.child,
-  });
+class NavShapeScope extends InheritedWidget {
+  const NavShapeScope({super.key, required this.shape, required super.child});
+
+  final NavShape shape;
 
   static NavShape of(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<NavShapeScope>()
-          ?.notifier
-          ?.value ??
+      context.dependOnInheritedWidgetOfExactType<NavShapeScope>()?.shape ??
       NavShape.original;
+
+  @override
+  bool updateShouldNotify(NavShapeScope oldWidget) => shape != oldWidget.shape;
 }

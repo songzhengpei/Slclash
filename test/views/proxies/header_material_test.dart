@@ -87,25 +87,8 @@ void main() {
     expect(SurgeGlass.tint(true), .52);
     expect(HeaderMaterial.clear.filter, same(SurgeGlass.filter));
     expect(HeaderMaterial.values.where((mode) => mode.protectsActions), [
-      HeaderMaterial.glass,
       HeaderMaterial.clear,
     ]);
-  });
-
-  test('03 and 04 share the exact filter, only the tint changes', () {
-    expect(HeaderMaterial.glass.filter, same(HeaderMaterial.clear.filter));
-    expect(
-      HeaderMaterial.frost.filter,
-      ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-    );
-    for (final dark in [false, true]) {
-      expect(HeaderMaterial.solid.tint(dark), 1);
-      expect(HeaderMaterial.clear.tint(dark), SurgeGlass.tint(dark));
-      expect(
-        HeaderMaterial.glass.tint(dark) - HeaderMaterial.clear.tint(dark),
-        closeTo(.08, 1e-9),
-      );
-    }
   });
 
   for (final dark in [false, true]) {
@@ -115,10 +98,6 @@ void main() {
         expect(find.byType(BackdropFilter), findsNothing);
         await pumpHeader(tester, mode, dark: dark);
         final filter = find.byType(BackdropFilter);
-        if (mode == HeaderMaterial.solid) {
-          expect(filter, findsNothing);
-          continue;
-        }
         expect(filter, findsOneWidget);
         expect(tester.widget<BackdropFilter>(filter).filter, same(mode.filter));
         expect(tester.getSize(filter), const Size(352, 74));
@@ -128,11 +107,7 @@ void main() {
         );
         expect(tester.widget<ClipRRect>(clip).borderRadius, radius);
         final tint = tester.widget<BackdropFilter>(filter).child! as ColoredBox;
-        final expected = switch (mode) {
-          HeaderMaterial.frost => dark ? .82 : .78,
-          HeaderMaterial.glass => dark ? .60 : .52,
-          _ => dark ? .52 : .44,
-        };
+        final expected = dark ? .52 : .44;
         expect(tint.color.a, closeTo(expected, 1e-9));
       }
     });
@@ -142,7 +117,7 @@ void main() {
     tester,
   ) async {
     Future<Color> sample(double reveal, int x, int y) async {
-      await pumpHeader(tester, HeaderMaterial.glass, reveal: reveal);
+      await pumpHeader(tester, HeaderMaterial.clear, reveal: reveal);
       final boundary = tester.renderObject<RenderRepaintBoundary>(
         find.byKey(key),
       );
@@ -166,10 +141,10 @@ void main() {
     expect(await sample(1, 17, 1), const Color(0xff285060));
     final center = await sample(1, 192, 37);
     expect(center.r, greaterThan(center.g + .15));
-    expect(center.g, inInclusiveRange(.57, .69));
+    expect(center.g, closeTo(.57, .04));
   });
 
-  testWidgets('live label and press state survive changing the surface', (
+  testWidgets('live label and press state survive the sticky header reveal', (
     tester,
   ) async {
     final coordinator = ProxyLabelPlaybackCoordinator()..setPageActive(true);
@@ -190,7 +165,7 @@ void main() {
         ),
       ),
     );
-    await pumpHeader(tester, HeaderMaterial.glass, child: content());
+    await pumpHeader(tester, HeaderMaterial.clear, child: content());
     await tester.pump(const Duration(milliseconds: 700));
     final label = find.byType(ScrollingProxyLabel);
     final original = tester.state(label);
@@ -198,8 +173,13 @@ void main() {
     final press = await tester.startGesture(
       tester.getCenter(find.byKey(key)) + const Offset(120, 0),
     );
-    for (final mode in HeaderMaterial.values) {
-      await pumpHeader(tester, mode, child: content());
+    for (final reveal in [0.0, .5, 1.0]) {
+      await pumpHeader(
+        tester,
+        HeaderMaterial.clear,
+        reveal: reveal,
+        child: content(),
+      );
       expect(tester.state(label), same(original));
       expect(coordinator.hasActivePlayback, isTrue);
       expect(

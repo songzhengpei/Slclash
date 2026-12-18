@@ -11,8 +11,6 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'header_lab.dart';
-import 'list_layout.dart';
 import 'proxy_polish.dart';
 import 'proxy_toolbar.dart';
 import 'setting.dart';
@@ -31,7 +29,6 @@ class ProxiesView extends ConsumerStatefulWidget {
 }
 
 class _ProxiesViewState extends ConsumerState<ProxiesView> {
-  final _lab = headerLabEnabled ? HeaderLab() : null;
   // Session preference only. Do not write the profile or its layout setting.
   static bool _twoColumns = false;
 
@@ -44,22 +41,6 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
 
   int get _columns =>
       proxyDensityEnabled && _twoColumns && _canPair(context) ? 2 : 1;
-
-  @override
-  void dispose() {
-    _lab?.dispose();
-    super.dispose();
-  }
-
-  Iterable<int> _counts() {
-    final state = ref.read(proxiesListStateProvider);
-    final columns = _columns;
-    return state.groups.map(
-      (g) => state.currentUnfoldSet.contains(g.name)
-          ? proxyRowCount(g.all.length, columns)
-          : 0,
-    );
-  }
 
   bool _hasProviders() {
     final runtimeHasProviders = ref.watch(
@@ -225,17 +206,11 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       overflow,
     ];
     final title = context.appLocalizations.proxies;
-    final lab = _lab;
-    if (lab != null) {
-      ref.listen(currentPageLabelProvider, (_, page) {
-        if (page != PageLabel.proxies) lab.cancel();
-      });
-    }
-    final page = CommonScaffold(
+    return CommonScaffold(
       isLoading: isLoading,
       resizeToAvoidBottomInset: false,
       appBarActions: actions,
-      appBar: lab == null && !proxyToolbarEnabled && !proxySheetsEnabled
+      appBar: !proxyToolbarEnabled && !proxySheetsEnabled
           ? null
           : AppBar(
               automaticallyImplyLeading: false,
@@ -254,23 +229,12 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
                     onProviders: hasProviders
                         ? () => unawaited(_handleProvidersPressed(context))
                         : null,
-                    wrapMore: lab == null
-                        ? null
-                        : (child) => lab.target(counts: _counts, child: child),
                   )
-                else if (proxyToolbarEnabled)
+                else
                   ProxyToolbar(
                     columns: _columns,
                     overflow: overflow,
                     onSwitch: canSwitch ? switchColumns : null,
-                    wrapMore: lab == null
-                        ? null
-                        : (child) => lab.target(counts: _counts, child: child),
-                  )
-                else
-                  lab!.target(
-                    counts: _counts,
-                    child: SlAppBarActionsRenderer(actions: actions),
                   ),
               ],
             ),
@@ -279,14 +243,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       backgroundColor: surge.background,
       body: ColoredBox(
         color: surge.background,
-        child: ProxiesListView(
-          labController: lab?.controller,
-          columns: _columns,
-        ),
+        child: ProxiesListView(columns: _columns),
       ),
     );
-    return lab == null
-        ? page
-        : Listener(onPointerDown: (_) => lab.cancel(), child: page);
   }
 }

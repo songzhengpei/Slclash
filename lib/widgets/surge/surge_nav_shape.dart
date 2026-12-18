@@ -1,11 +1,16 @@
 import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:flutter/foundation.dart';
+
+import 'surge_sheet_finish.dart';
 
 const bool navShapeEnabled =
     uiRenewalEnabled && bool.fromEnvironment('SL_NAV_SHAPE');
+const bool navFinishEnabled =
+    navShapeEnabled ||
+    sheetFinishEnabled ||
+    (uiRenewalEnabled && bool.fromEnvironment('SL_NAV_LAB'));
 
-enum NavShape { original, floating, dock, integrated, base, beacon }
+enum NavFinish { original, glass }
 
-final navShape = ValueNotifier<NavShape>(
-  navShapeEnabled ? NavShape.base : NavShape.original,
-);
+enum NavShape { original, base }
+
+const navShape = navShapeEnabled ? NavShape.base : NavShape.original;

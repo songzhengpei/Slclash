@@ -5,12 +5,11 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/proxies/header_lab.dart';
 import 'package:fl_clash/views/proxies/proxy_toolbar.dart';
 import 'package:fl_clash/views/proxies/setting.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -65,8 +64,6 @@ void main() {
   testWidgets(
     'direct targets preserve dimensions, long press and optional providers',
     (tester) async {
-      final lab = HeaderLab();
-      addTearDown(lab.dispose);
       var settings = 0;
       var providers = 0;
       Widget toolbar(bool available) => _host(
@@ -74,7 +71,6 @@ void main() {
           child: ProxyToolbar.sheets(
             onSettings: () => settings++,
             onProviders: available ? () => providers++ : null,
-            wrapMore: (widget) => lab.target(counts: () => [], child: widget),
           ),
         ),
       );
@@ -96,7 +92,7 @@ void main() {
       expect((providers, settings), (1, 1));
       await tester.longPress(right);
       await tester.pumpAndSettle();
-      expect(find.text('04 轻透磨砂'), findsOneWidget);
+      expect(find.text('04 轻透磨砂'), findsNothing);
       expect((providers, settings), (1, 1));
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();

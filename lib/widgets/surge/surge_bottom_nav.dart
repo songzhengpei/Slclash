@@ -9,8 +9,6 @@ import 'package:flutter/rendering.dart';
 
 import 'surge_glass.dart';
 import 'surge_motion.dart';
-import 'surge_nav_lab.dart';
-import 'surge_nav_lens.dart';
 import 'surge_nav_shape.dart';
 import 'surge_nav_shape_scope.dart';
 import 'surge_selection_lens.dart';
@@ -79,9 +77,6 @@ class SurgeBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (navLabEnabled) {
-      return SurgeNavLab(childBuilder: _buildBar);
-    }
     return _buildBar(
       context,
       navFinishEnabled ? NavFinish.glass : NavFinish.original,
@@ -105,10 +100,7 @@ class SurgeBottomNav extends StatelessWidget {
     final navSurface = Color.alphaBlend(surge.navBar, surge.background);
     final isDark =
         ThemeData.estimateBrightnessForColor(navSurface) == Brightness.dark;
-    final polished =
-        finish == NavFinish.frost ||
-        finish == NavFinish.glass ||
-        finish == NavFinish.lens;
+    final polished = finish == NavFinish.glass;
     final selectedSurface = Color.alphaBlend(
       surge.textPrimary.withValues(
         alpha: polished ? (isDark ? 0.13 : 0.115) : 0.065,
@@ -126,15 +118,13 @@ class SurgeBottomNav extends StatelessWidget {
         dark: isDark,
         lightGlass: glass04 && finish == NavFinish.glass,
       ),
-      NavShape.beacon => _BasePalette.beacon(surge, navSurface),
-      _ => null,
+      NavShape.original => null,
     };
     Widget destinations({bool moving = false}) => Row(
       children: [
         for (var index = 0; index < items.length; index++)
           Expanded(
             child: _SurgeBottomNavTile(
-              shape: shape,
               palette: palette,
               item: items[index],
               selected: index == currentIndex,
@@ -150,15 +140,15 @@ class SurgeBottomNav extends StatelessWidget {
       glass04: glass04,
       finish: finish,
       shape: shape,
-      count: items.length,
-      polished: polished,
       color: navSurface,
       isDark: isDark,
       surge: surge,
       child: SizedBox(
-        height: shape.barHeight,
+        height: SurgeBottomNavLayout.height,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: shape.innerInset),
+          padding: EdgeInsets.symmetric(
+            horizontal: shape == NavShape.base ? 16 : 10,
+          ),
           child: shape == NavShape.base && items.isNotEmpty
               ? _movingBase(
                   context,
@@ -171,78 +161,55 @@ class SurgeBottomNav extends StatelessWidget {
                   resting: destinations(),
                   moving: destinations(moving: true),
                 )
-              : shape.hasBase
+              : shape == NavShape.base
               ? destinations()
               : LayoutBuilder(
                   builder: (context, constraints) {
                     final itemWidth = constraints.maxWidth / items.length;
-                    final indicatorWidth = switch (shape) {
-                      NavShape.dock => math.min(56.0, itemWidth),
-                      NavShape.integrated => math.min(72.0, itemWidth),
-                      _ => itemWidth,
-                    };
                     return Stack(
                       clipBehavior: Clip.none,
                       children: [
                         AnimatedPositioned(
-                          left:
-                              itemWidth * currentIndex +
-                              (itemWidth - indicatorWidth) / 2,
-                          top: shape == NavShape.integrated ? 4 : 5,
-                          bottom: switch (shape) {
-                            NavShape.dock => 23,
-                            NavShape.integrated => 4,
-                            _ => 5,
-                          },
-                          width: indicatorWidth,
+                          left: itemWidth * currentIndex,
+                          top: 5,
+                          bottom: 5,
+                          width: itemWidth,
                           duration: SurgeMotion.container,
                           curve: SurgeMotion.stateCurve,
-                          child:
-                              shape == NavShape.integrated ||
-                                  shape == NavShape.dock
-                              ? _navHighlight(shape, surge, isDark)
-                              : Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Positioned.fill(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: selectedSurface,
-                                          borderRadius: BorderRadius.circular(
-                                            shape == NavShape.floating
-                                                ? 22
-                                                : 21,
-                                          ),
-                                          border: Border.all(
-                                            color: selectedBorder,
-                                            width: 0.5,
-                                          ),
-                                        ),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned.fill(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: selectedSurface,
+                                    borderRadius: BorderRadius.circular(21),
+                                    border: Border.all(
+                                      color: selectedBorder,
+                                      width: 0.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (!isDark)
+                                Positioned(
+                                  left: 14,
+                                  right: 14,
+                                  top: 1,
+                                  height: 1,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [
+                                          Colors.white.withValues(alpha: 0.14),
+                                          Colors.white.withValues(alpha: 0.0),
+                                        ],
                                       ),
                                     ),
-                                    if (!isDark)
-                                      Positioned(
-                                        left: 14,
-                                        right: 14,
-                                        top: 1,
-                                        height: 1,
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                Colors.white.withValues(
-                                                  alpha: 0.14,
-                                                ),
-                                                Colors.white.withValues(
-                                                  alpha: 0.0,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                                  ),
                                 ),
+                            ],
+                          ),
                         ),
                         destinations(),
                       ],
@@ -257,7 +224,6 @@ class SurgeBottomNav extends StatelessWidget {
 
 class _SurgeBottomNavTile extends StatelessWidget {
   const _SurgeBottomNavTile({
-    required this.shape,
     required this.palette,
     required this.item,
     required this.selected,
@@ -265,7 +231,6 @@ class _SurgeBottomNavTile extends StatelessWidget {
     required this.onTap,
   });
 
-  final NavShape shape;
   final _BasePalette? palette;
   final SurgeBottomNavItem item;
   final bool selected;
@@ -287,7 +252,7 @@ class _SurgeBottomNavTile extends StatelessWidget {
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         child: colors == null
             ? _standardContent(context)
-            : _baseContent(context, item, selected && !moving, shape, colors),
+            : _baseContent(context, item, selected && !moving, colors),
       ),
     );
     return colors == null ? tile : Semantics(selected: selected, child: tile);
@@ -297,10 +262,9 @@ class _SurgeBottomNavTile extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final color = selected ? surge.primary : surge.textSecondary;
     final iconData = selected ? item.icon : item.iconOutlined;
-    final compact = shape != NavShape.original;
     final label = Text(
       item.label,
-      maxLines: compact ? 1 : 2,
+      maxLines: 2,
       textAlign: TextAlign.center,
       style:
           (selected
@@ -318,17 +282,8 @@ class _SurgeBottomNavTile extends StatelessWidget {
             size: SurgeIconSize.navigation,
             duotone: false,
           ),
-          SizedBox(height: compact ? 3 : 5),
-          if (compact)
-            SizedBox(
-              height: 15,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: FittedBox(fit: BoxFit.scaleDown, child: label),
-              ),
-            )
-          else
-            label,
+          const SizedBox(height: 5),
+          label,
         ],
       ),
     );

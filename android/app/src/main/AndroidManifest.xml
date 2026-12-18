@@ -36,11 +36,11 @@
         android:icon="@mipmap/ic_launcher"
         android:label="SlClash">
         <activity
-            android:name="com.follow.clash.MainActivity"
+            android:name="com.follow.clash.HostActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:exported="true"
             android:hardwareAccelerated="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:screenOrientation="portrait"
             android:theme="@style/LaunchTheme"
             android:windowSoftInputMode="adjustResize">
@@ -48,12 +48,6 @@
                 android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/NormalTheme" />
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
@@ -70,6 +64,197 @@
                 <data android:host="install-config" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name="com.follow.clash.LauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Keep the installed launcher component name across upgrades. -->
+        <activity-alias
+            android:name="com.follow.clash.MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher04a"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_04a"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher04b"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_04b"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher04c"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_04c"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher06a"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_06a"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher06b"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_06b"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher06c"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_06c"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher09a"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_09a"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher09b"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_09b"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher09c"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_09c"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher10a"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_10a"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher10b"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_10b"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.follow.clash.Launcher10c"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_10c"
+            android:targetActivity="com.follow.clash.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name="com.follow.clash.TempActivity"

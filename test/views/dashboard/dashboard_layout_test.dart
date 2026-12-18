@@ -40,6 +40,8 @@ void main() {
       expect(layout.density, DashboardDensity.regular);
       expect(layout.geometryScale, 1);
       expect(layout.textScale, 1);
+      expect(layout.pageHorizontalPadding, 16);
+      expect(layout.cardGap, 14);
       expect(layout.requiresReflow, isFalse);
       expect(layout.viewportExpansionFraction, 0);
     });

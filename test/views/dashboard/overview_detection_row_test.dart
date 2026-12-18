@@ -259,7 +259,7 @@ void main() {
             expect(rect, row);
             expect(rect.width, closeTo(layout.cardInnerWidth - 1, .01));
             if (width == 384 && scale == 1) {
-              expect(tester.getSize(plate), const Size(311, 34));
+              expect(tester.getSize(plate), const Size(315, 34));
             }
             final surface =
                 tester.widget<DecoratedBox>(plate).decoration as BoxDecoration;

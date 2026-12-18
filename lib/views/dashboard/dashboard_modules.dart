@@ -4,48 +4,46 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-enum DashboardModule {
-  traffic('流量趋势', 'Traffic trend'),
-  latency('三站延迟', 'Latency'),
-  exit('网络出口', 'Network exit'),
-  runtime('连接与内核', 'Connections & core'),
-  peak('图内峰值', 'Peak rates'),
-  subscription('订阅信息', 'Subscription info'),
-  policies('策略延迟', 'Policy latency'),
-  health('节点健康', 'Node health'),
-  providers('代理集', 'Proxy providers'),
-  rules('规则活动', 'Rule activity'),
-  ranking('活跃流量排行', 'Active traffic'),
-  usage('一周用量', 'Weekly usage'),
-  last('上次会话', 'Last session');
+enum BentoSpan { full, half }
 
-  const DashboardModule(this._zh, this._en);
+enum DashboardModule {
+  traffic('流量趋势', 'Traffic trend', BentoSpan.full),
+  runtime('连接与内核', 'Connections & core', BentoSpan.half),
+  exit('网络出口', 'Network exit', BentoSpan.half),
+  latency('三站延迟', 'Latency', BentoSpan.full),
+  policies('策略延迟', 'Policy latency', BentoSpan.full),
+  usage('一周用量', 'Weekly usage', BentoSpan.full),
+  health('节点健康', 'Node health', BentoSpan.half),
+  subscription('订阅信息', 'Subscription info', BentoSpan.half),
+  last('上次会话', 'Last session', BentoSpan.half);
+
+  const DashboardModule(this._zh, this._en, this.span);
   final String _zh;
   final String _en;
+  final BentoSpan span;
   String label(bool zh) => zh ? _zh : _en;
 }
 
 enum DashboardPreset {
   curated('精选', 'Curated', [
     DashboardModule.traffic,
-    DashboardModule.latency,
+    DashboardModule.runtime,
     DashboardModule.exit,
-    DashboardModule.runtime,
+    DashboardModule.latency,
   ]),
-  monitor('监控', 'Monitor', [
-    DashboardModule.traffic,
-    DashboardModule.runtime,
-    DashboardModule.peak,
-    DashboardModule.ranking,
-    DashboardModule.usage,
-    DashboardModule.rules,
-  ]),
-  nodes('节点', 'Nodes', [
+  nodes('节点洞察', 'Node insights', [
     DashboardModule.traffic,
     DashboardModule.policies,
     DashboardModule.health,
-    DashboardModule.providers,
+    DashboardModule.exit,
     DashboardModule.latency,
+  ]),
+  usage('用量与回看', 'Usage & history', [
+    DashboardModule.traffic,
+    DashboardModule.usage,
+    DashboardModule.subscription,
+    DashboardModule.last,
+    DashboardModule.runtime,
     DashboardModule.exit,
   ]);
 
@@ -56,33 +54,62 @@ enum DashboardPreset {
   String label(bool zh) => zh ? _zh : _en;
 }
 
-const _key = 'dashboard.modules.v3';
+const _key = 'dashboard.modules.v4';
+const _v3Key = 'dashboard.modules.v3';
 const _fixedChartKey = 'dashboard.modules.v2';
 const _legacyKey = 'dashboard.modules.v1';
+const _retiredNames = {'rules', 'ranking', 'peak', 'providers'};
+final _modulesByName = {for (final m in DashboardModule.values) m.name: m};
 final _defaults = DashboardPreset.curated.modules;
 
 List<DashboardModule> _decode(String raw, String key) {
   final names = jsonDecode(raw);
+  final maxLength = key == _key
+      ? DashboardModule.values.length
+      : DashboardModule.values.length + _retiredNames.length;
   if (names is! List ||
-      names.length > DashboardModule.values.length ||
+      names.length > maxLength ||
+      names.any((name) => name is! String) ||
       names.toSet().length != names.length) {
     return _defaults;
   }
-  // Preserve actual on-screen order across both historical formats.
+  final parsed = names.cast<String>();
+  if (key == _key) {
+    if (!parsed.every(_modulesByName.containsKey)) return _defaults;
+    return List<DashboardModule>.unmodifiable([
+      for (final name in parsed) _modulesByName[name]!,
+    ]);
+  }
+  if (!parsed.every(
+    (name) => _modulesByName.containsKey(name) || _retiredNames.contains(name),
+  )) {
+    return _defaults;
+  }
+  // Preserve actual on-screen order across historical formats while safely
+  // filtering out retired modules. Never auto-add latency back on migration.
+  if (key == _v3Key) {
+    if (parsed.isEmpty) return const <DashboardModule>[];
+    final filtered = [
+      for (final name in parsed) ?_modulesByName[name],
+    ];
+    return filtered.isEmpty
+        ? _defaults
+        : List<DashboardModule>.unmodifiable(filtered);
+  }
   // V1 also fixed the exit, and even an empty v2 list showed the chart.
-  if (key != _key && names.contains(DashboardModule.traffic.name)) {
+  if (parsed.contains(DashboardModule.traffic.name)) {
     return _defaults;
   }
   if (key == _legacyKey &&
-      (names.length != 2 ||
-          !names.every(
+      (parsed.length != 2 ||
+          !parsed.every(
             const {'peak', 'runtime', 'latency', 'subscription'}.contains,
           ))) {
     return _defaults;
   }
   return List<DashboardModule>.unmodifiable([
-    if (key != _key) DashboardModule.traffic,
-    for (final name in names) DashboardModule.values.byName(name as String),
+    DashboardModule.traffic,
+    for (final name in parsed) ?_modulesByName[name],
     if (key == _legacyKey) DashboardModule.exit,
   ]);
 }
@@ -90,7 +117,7 @@ List<DashboardModule> _decode(String raw, String key) {
 final _initialModules = FutureProvider<List<DashboardModule>>((ref) async {
   try {
     final prefs = await preferences.sharedPreferencesCompleter.future;
-    for (final key in const [_key, _fixedChartKey, _legacyKey]) {
+    for (final key in const [_key, _v3Key, _fixedChartKey, _legacyKey]) {
       final raw = prefs?.getString(key);
       if (raw != null) return _decode(raw, key);
     }

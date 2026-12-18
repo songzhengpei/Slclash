@@ -11,7 +11,7 @@ object Components {
     const val PHASE4_CHANNEL = "$METHOD_CHANNEL_PREFIX/phase4_perf"
 
     val MAIN_ACTIVITY =
-        ComponentName(GlobalState.packageName, "${PACKAGE_NAME}.MainActivity")
+        ComponentName(GlobalState.packageName, "${PACKAGE_NAME}.HostActivity")
 
     val TEMP_ACTIVITY =
         ComponentName(GlobalState.packageName, "${PACKAGE_NAME}.TempActivity")

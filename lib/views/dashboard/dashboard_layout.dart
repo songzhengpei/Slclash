@@ -226,7 +226,7 @@ class DashboardResponsiveLayout {
         : DashboardDensity.regular;
     final widthRatio = viewportWidth / referenceViewportWidth;
     final geometryScale = widthRatio.clamp(0.86, 1.07).toDouble();
-    final pageHorizontalPadding = isWide ? 32.0 : 18 * geometryScale;
+    final pageHorizontalPadding = isWide ? 32.0 : 16 * geometryScale;
     final contentWidth = math
         .min(
           math.max(0, viewportWidth - pageHorizontalPadding * 2),
@@ -246,7 +246,7 @@ class DashboardResponsiveLayout {
       textScale: textScale,
       pageHorizontalPadding: pageHorizontalPadding,
       pageTopPadding: 16 * geometryScale,
-      cardGap: 16 * geometryScale,
+      cardGap: 14 * geometryScale,
       contentMaxWidth: isWide ? wideContentMaxWidth : double.infinity,
       cardInnerWidth: cardInnerWidth,
       // Only a genuinely narrow card switches to the structural reflow
@@ -254,4 +254,36 @@ class DashboardResponsiveLayout {
       requiresReflow: cardInnerWidth < reflowCardInnerWidth,
     );
   }
+}
+
+/// Propagates layout and chrome hints from an enclosing Bento row to its tile.
+class DashboardBentoTileScope extends InheritedWidget {
+  const DashboardBentoTileScope({
+    super.key,
+    required this.compactWide,
+    this.suppressTrailing = false,
+    required super.child,
+  });
+
+  final bool compactWide;
+  final bool suppressTrailing;
+
+  static bool compactWideOf(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<DashboardBentoTileScope>()
+            ?.compactWide ??
+        false;
+  }
+
+  static bool suppressTrailingOf(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<DashboardBentoTileScope>()
+            ?.suppressTrailing ??
+        false;
+  }
+
+  @override
+  bool updateShouldNotify(DashboardBentoTileScope oldWidget) =>
+      compactWide != oldWidget.compactWide ||
+      suppressTrailing != oldWidget.suppressTrailing;
 }

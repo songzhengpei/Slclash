@@ -10,7 +10,7 @@ import 'package:fl_clash/views/resources.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
-import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';

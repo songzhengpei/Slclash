@@ -1,11 +1,10 @@
 import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:flutter/foundation.dart';
 
 const bool dashboardFinishEnabled =
     uiRenewalEnabled && bool.fromEnvironment('SL_HERO_CONTROLS');
 
-enum DashboardControlFinish { original, satin, glass }
+enum DashboardControlFinish { original, glass }
 
-final dashboardControlFinish = ValueNotifier<DashboardControlFinish>(
-  DashboardControlFinish.glass,
-);
+const dashboardControlFinish = dashboardFinishEnabled
+    ? DashboardControlFinish.glass
+    : DashboardControlFinish.original;

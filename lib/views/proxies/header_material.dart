@@ -1,27 +1,19 @@
 import 'dart:ui' as ui;
 
 import 'package:fl_clash/common/iterable.dart';
+import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/material.dart';
 
+const bool headerMaterialEnabled =
+    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_M02');
+
 enum HeaderMaterial {
-  solid,
-  frost,
-  glass,
   clear;
 
-  bool get protectsActions => this == glass || this == clear;
-
-  double tint(bool dark) => switch (this) {
-    solid => 1,
-    frost => dark ? .82 : .78,
-    glass => dark ? .60 : .52,
-    clear => SurgeGlass.tint(dark),
-  };
-
-  static final _frost = ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12);
-
-  ui.ImageFilter get filter => this == frost ? _frost : SurgeGlass.filter;
+  bool get protectsActions => true;
+  double tint(bool dark) => SurgeGlass.tint(dark);
+  ui.ImageFilter get filter => SurgeGlass.filter;
 }
 
 typedef HeaderPosition = ({int index, double push, double reveal});
@@ -76,20 +68,15 @@ class HeaderSurface extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (material == HeaderMaterial.solid)
-          ColoredBox(color: background)
-        else
-          CustomPaint(painter: _OutsideHeader(background, radius, inset)),
+        CustomPaint(painter: _OutsideHeader(background, radius, inset)),
         Padding(
           padding: inset,
-          child: material == HeaderMaterial.solid
-              ? null
-              : ClipRRect(
-                  borderRadius: radius,
-                  child: reveal == 0
-                      ? tint
-                      : BackdropFilter(filter: material.filter, child: tint),
-                ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: reveal == 0
+                ? tint
+                : BackdropFilter(filter: material.filter, child: tint),
+          ),
         ),
         header,
       ],

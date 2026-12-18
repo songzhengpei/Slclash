@@ -33,7 +33,6 @@ class SurgeManagementToolbar extends StatelessWidget {
     this.onManage,
     this.menu,
     this.leading,
-    this.wrapAction,
     this.showSliders = true,
   }) : assert((onManage == null) != (menu == null));
 
@@ -41,7 +40,6 @@ class SurgeManagementToolbar extends StatelessWidget {
   final VoidCallback? onManage;
   final Widget? menu;
   final Widget Function(Color)? leading;
-  final Widget Function(Widget)? wrapAction;
   final bool showSliders;
 
   @override
@@ -84,10 +82,7 @@ class SurgeManagementToolbar extends StatelessWidget {
             ),
           Row(
             mainAxisSize: MainAxisSize.min,
-            children: [
-              if (leading != null) leading!(ink),
-              wrapAction?.call(action) ?? action,
-            ],
+            children: [if (leading != null) leading!(ink), action],
           ),
         ],
       ),

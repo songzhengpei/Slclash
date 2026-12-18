@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
@@ -6,134 +8,209 @@ const bool heroIdentityEnabled =
 
 enum HeroLinkState { idle, changing, active, paused, failed }
 
-/// The fork illustrates VPN ownership. It is neither a traffic graph nor a
-/// claim about which branch a particular connection is using.
+/// Precision micro-engraved 06 medallion representing VPN link ownership.
+///
+/// Renders a translucent circular glass badge (default 28 dp, scaled to
+/// [height]) with a crisp 1.8 dp round-cap/round-join fork glyph that
+/// distinguishes all five [HeroLinkState] phases.
 class HeroIdentityMark extends StatelessWidget {
   const HeroIdentityMark({
     super.key,
     required this.state,
     required this.ink,
-    required this.height,
+    this.height = 28,
+    this.luminous = false,
   });
 
   final HeroLinkState state;
   final Color ink;
   final double height;
+  final bool luminous;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: height,
-      child: CustomPaint(painter: _MarkPainter(state, ink)),
+    return SizedBox.square(
+      dimension: height,
+      child: CustomPaint(
+        painter: _MedallionPainter(state: state, ink: ink, luminous: luminous),
+      ),
     );
   }
 }
 
-class _MarkPainter extends CustomPainter {
-  const _MarkPainter(this.state, this.ink);
-  final Color ink;
+class _MedallionPainter extends CustomPainter {
+  const _MedallionPainter({
+    required this.state,
+    required this.ink,
+    required this.luminous,
+  });
+
   final HeroLinkState state;
+  final Color ink;
+  final bool luminous;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final w = size.width;
-    final y = size.height / 2;
-    final scale = (w / 175).clamp(.70, 1.05);
-    final x = 12 * scale;
-    final fork = .29 * w;
-    final tip = w - 33 * scale;
-    final top = y - 26 * scale;
-    final bottom = y + 24 * scale;
-    final shadow = Rect.fromLTRB(0, 0, w * 1.16, size.height);
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.drawOval(
-      shadow,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [ink.withValues(alpha: .12), ink.withValues(alpha: 0)],
-        ).createShader(shadow),
+    final side = size.shortestSide;
+    if (side <= 0) return;
+
+    final scale = side / 28.0;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = side / 2;
+
+    // 1. Circular translucent glass medallion base.
+    final discRect = Rect.fromCircle(center: center, radius: radius);
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()..color = ink.withValues(alpha: luminous ? 0.14 : 0.09),
     );
-    final stroke = Paint()
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          center + Offset(-radius * 0.35, -radius * 0.42),
+          radius * 1.35,
+          [
+            luminous
+                ? Color.lerp(Colors.white, ink, 0.35)!.withValues(alpha: 0.32)
+                : Colors.white.withValues(alpha: 0.34),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ),
+    );
+
+    // Subtle specular circular rim.
+    final rimWidth = 0.75 * scale;
+    canvas.drawCircle(
+      center,
+      radius - rimWidth / 2,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = rimWidth
+        ..shader = ui.Gradient.linear(discRect.topLeft, discRect.bottomRight, [
+          ink.withValues(alpha: luminous ? 0.38 : 0.24),
+          ink.withValues(alpha: luminous ? 0.12 : 0.07),
+        ]),
+    );
+
+    // 2. Micro-engraved 06 fork glyph in 28x28 normalized space (16dp glyph).
+    canvas.save();
+    canvas.translate(center.dx - 14 * scale, center.dy - 14 * scale);
+    canvas.scale(scale);
+
+    const origin = Offset(6.8, 14.0);
+    const fork = Offset(11.6, 14.0);
+    const upperY = 9.0;
+    const lowerY = 19.2;
+    const tipX = 21.0;
+
+    final primaryStroke = Paint()
       ..color = ink
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 4 * scale
+      ..strokeWidth = 1.8
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final lower = Path()
-      ..moveTo(fork, y)
-      ..cubicTo(.45 * w, y, .45 * w, bottom, .61 * w, bottom)
-      ..lineTo(w + 2, bottom);
-    final tail = Rect.fromLTRB(fork, 0, w, size.height);
-    canvas.drawPath(
-      lower,
-      Paint()
-        ..shader = LinearGradient(
-          colors: [ink.withValues(alpha: .32), ink.withValues(alpha: .12)],
-        ).createShader(tail)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3 * scale,
-    );
-    final upper = Path()
-      ..moveTo(x, y)
-      ..lineTo(fork, y);
+
+    final secondaryStroke = Paint()
+      ..color = ink.withValues(alpha: luminous ? 0.42 : 0.34)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final dotPaint = Paint()..color = ink;
+
+    // Lower muted branch.
+    final lowerPath = Path()
+      ..moveTo(fork.dx, fork.dy)
+      ..cubicTo(14.5, fork.dy, 14.8, lowerY, 17.6, lowerY)
+      ..lineTo(20.6, lowerY);
+    canvas.drawPath(lowerPath, secondaryStroke);
+
+    // Upper primary branch (state-specific geometry).
+    final upperPath = Path()
+      ..moveTo(origin.dx, origin.dy)
+      ..lineTo(fork.dx, fork.dy);
+
+    switch (state) {
+      case HeroLinkState.active:
+        upperPath
+          ..cubicTo(14.4, fork.dy, 14.6, upperY, 17.4, upperY)
+          ..lineTo(tipX, upperY)
+          ..moveTo(tipX - 2.6, upperY - 2.4)
+          ..lineTo(tipX, upperY)
+          ..lineTo(tipX - 2.6, upperY + 2.4);
+      case HeroLinkState.idle:
+        // Open / broken upper branch communicating disconnected link.
+        upperPath
+          ..cubicTo(13.2, fork.dy, 13.7, 12.6, 14.3, 11.4)
+          ..moveTo(17.5, upperY)
+          ..lineTo(tipX, upperY)
+          ..moveTo(tipX - 2.4, upperY - 2.2)
+          ..lineTo(tipX, upperY)
+          ..lineTo(tipX - 2.4, upperY + 2.2);
+      case HeroLinkState.paused:
+      case HeroLinkState.changing:
+      case HeroLinkState.failed:
+        upperPath.cubicTo(13.2, fork.dy, 13.6, 12.7, 14.1, 11.6);
+    }
+    canvas.drawPath(upperPath, primaryStroke);
+
+    // Origin node dot (+ subtle luminous halo when active).
     if (state == HeroLinkState.active) {
-      upper.cubicTo(.45 * w, y, .45 * w, top, .61 * w, top);
-    } else {
-      upper.cubicTo(
-        .37 * w,
-        y,
-        .40 * w,
-        y - 4 * scale,
-        .46 * w,
-        y - 14 * scale,
+      canvas.drawCircle(
+        origin,
+        3.4,
+        Paint()..color = ink.withValues(alpha: luminous ? 0.28 : 0.18),
       );
-      if (state == HeroLinkState.idle) upper.moveTo(.65 * w, top);
     }
-    final arrow = 10 * scale;
-    if (state == HeroLinkState.active || state == HeroLinkState.idle) {
-      upper
-        ..lineTo(tip, top)
-        ..moveTo(tip - arrow, top - arrow)
-        ..lineTo(tip, top)
-        ..lineTo(tip - arrow, top + arrow);
-    }
-    canvas.drawPath(upper, stroke);
-    final dot = Paint()..color = ink;
     canvas.drawCircle(
-      Offset(x, y),
-      x,
-      Paint()..color = ink.withValues(alpha: .12),
+      origin,
+      state == HeroLinkState.active ? 1.85 : 1.65,
+      dotPaint,
     );
-    canvas.drawCircle(Offset(x, y), 6.0 * scale, dot);
-    canvas.translate(tip - 5 * scale, top);
-    canvas.scale(scale);
+
+    // State-specific terminal cue.
     switch (state) {
       case HeroLinkState.changing:
-        for (final x in [-10.0, 0.0, 10.0]) {
-          canvas.drawCircle(Offset(x, 0), 2.6, dot);
+        for (final x in const [16.2, 18.8, 21.4]) {
+          canvas.drawCircle(Offset(x, 9.6), 1.05, dotPaint);
         }
       case HeroLinkState.paused:
-        for (final x in [-5.0, 5.0]) {
-          canvas.drawLine(Offset(x, -9), Offset(x, 9), stroke..strokeWidth = 5);
-        }
-      case HeroLinkState.failed:
-        for (final x in [-7.0, 7.0]) {
+        for (final x in const [16.5, 19.7]) {
           canvas.drawLine(
-            Offset(x, -7),
-            Offset(-x, 7),
-            stroke..strokeWidth = 4,
+            Offset(x, 7.2),
+            Offset(x, 12.4),
+            primaryStroke..strokeWidth = 1.9,
           );
         }
+      case HeroLinkState.failed:
+        const cx = 19.0;
+        const cy = 9.5;
+        const arm = 2.1;
+        canvas.drawLine(
+          const Offset(cx - arm, cy - arm),
+          const Offset(cx + arm, cy + arm),
+          primaryStroke..strokeWidth = 1.8,
+        );
+        canvas.drawLine(
+          const Offset(cx + arm, cy - arm),
+          const Offset(cx - arm, cy + arm),
+          primaryStroke..strokeWidth = 1.8,
+        );
       case HeroLinkState.active:
       case HeroLinkState.idle:
         break;
     }
+
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_MarkPainter oldDelegate) =>
-      state != oldDelegate.state || ink != oldDelegate.ink;
+  bool shouldRepaint(_MedallionPainter oldDelegate) =>
+      state != oldDelegate.state ||
+      ink != oldDelegate.ink ||
+      luminous != oldDelegate.luminous;
 }

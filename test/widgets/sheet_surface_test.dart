@@ -7,7 +7,7 @@ import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
-import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -42,7 +42,6 @@ void main() {
       (tester) async {
         final dark = brightness == Brightness.dark;
         for (final (finish, enabled) in [
-          (SheetFinish.full, true),
           (SheetFinish.layered, false),
           (SheetFinish.layered, true),
         ]) {
@@ -91,11 +90,7 @@ void main() {
       for (final finish in SheetFinish.values) {
         final outer = sheetBarrierColor(finish, brightness, false);
         final nested = sheetBarrierColor(finish, brightness, true);
-        if (const {
-          SheetFinish.balanced,
-          SheetFinish.full,
-          SheetFinish.layered,
-        }.contains(finish)) {
+        if (finish == SheetFinish.layered) {
           expect(outer?.a, dark ? 0.42 : 0.30);
           expect(nested?.a, dark ? 0.20 : 0.16);
         } else {
@@ -146,9 +141,7 @@ void main() {
     await closed;
   });
 
-  for (final finish in SheetFinish.values.where(
-    (f) => f != SheetFinish.original,
-  )) {
+  for (final finish in SheetFinish.values) {
     testWidgets('$finish preserves keyboard geometry and limits blur', (
       tester,
     ) async {
@@ -189,7 +182,7 @@ void main() {
           layered,
         );
       }
-      if (finish == SheetFinish.full || layered) {
+      if (layered) {
         expect(background, findsNothing);
         expect(filter, findsOneWidget);
         expect(tester.getRect(filter), rect);
@@ -219,16 +212,7 @@ void main() {
         tester.getRect(background),
         Rect.fromLTRB(rect.left, rect.top + 64, rect.right, rect.bottom),
       );
-      if (finish == SheetFinish.matte) {
-        expect(filter, findsNothing);
-      } else {
-        final clip = find.descendant(
-          of: surface,
-          matching: find.byType(ClipRect),
-        );
-        expect(tester.getRect(clip), tester.getRect(find.byWidget(header)));
-        expect(find.descendant(of: clip, matching: filter), findsOneWidget);
-      }
+      expect(filter, findsNothing);
     });
   }
 }

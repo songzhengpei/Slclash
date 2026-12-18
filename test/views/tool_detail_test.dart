@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
@@ -11,11 +12,15 @@ import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/developer.dart';
 import 'package:fl_clash/views/theme.dart';
 import 'package:fl_clash/views/tool_detail.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -79,6 +84,181 @@ Future<ProviderContainer> _mount(
 }
 
 void main() {
+  group('launcher icon', () {
+    String current = 'default';
+    final writes = <String>[];
+    Future<String> Function(String)? onWrite;
+    bool readFailure = false;
+    setUp(() {
+      current = 'default';
+      writes.clear();
+      onWrite = null;
+      readFailure = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(App().methodChannel, (call) async {
+            if (call.method == 'getLauncherIcon') {
+              if (readFailure) throw PlatformException(code: 'read');
+              return current;
+            }
+            expect(call.method, 'setLauncherIcon');
+            final id = call.arguments as String;
+            writes.add(id);
+            current = await (onWrite?.call(id) ?? Future.value(id));
+            return current;
+          });
+    });
+    Finder option(String id) => find.byKey(ValueKey('launcher-$id'));
+    void checkSelection(WidgetTester tester, String id) {
+      final item = option(id);
+      final cell = tester.getRect(item);
+      final thumbnail = tester.getRect(
+        find.descendant(of: item, matching: find.byType(OverflowBox)),
+      );
+      final check = tester.getRect(
+        find.descendant(of: item, matching: find.byType(SlIcon)),
+      );
+      expect(thumbnail.center, offsetMoreOrLessEquals(cell.center));
+      expect(check.left, greaterThan(thumbnail.right));
+      expect(
+        check.center,
+        offsetMoreOrLessEquals(
+          Offset((thumbnail.right + cell.right) / 2, cell.center.dy),
+        ),
+      );
+    }
+
+    Finder apply() => find.widgetWithText(FilledButton, '应用所选图标');
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    for (final renewal in [true, false]) {
+      testWidgets('preview and dismiss, renewal=$renewal', (tester) async {
+        await _mount(tester, ThemeView(renewal: renewal));
+        await tap(tester, find.text('应用图标'));
+        expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
+        final original = find.descendant(
+          of: option('default'),
+          matching: find.byType(Image),
+        );
+        expect(
+          tester.widget<Image>(original).image,
+          const AssetImage('assets/images/icon/launcher_default.png'),
+        );
+        expect(tester.getSize(original), const Size.square(54));
+        final targets = <Rect>[];
+        for (final color in ['04', '06', '09', '10']) {
+          for (final finish in ['a', 'b', 'c']) {
+            final item = option(color + finish);
+            expect(item, findsOneWidget);
+            final image = find.descendant(
+              of: item,
+              matching: find.byType(SvgPicture),
+            );
+            expect(tester.getSize(image), const Size.square(69));
+            expect(tester.getSize(item).height, greaterThanOrEqualTo(48));
+            final node = tester.getSemantics(item);
+            expect(node.label, isNotEmpty);
+            var transform = Matrix4.identity();
+            for (SemanticsNode? n = node; n != null; n = n.parent) {
+              if (n.transform case final matrix?) {
+                transform = matrix.multiplied(transform);
+              }
+            }
+            final bounds = MatrixUtils.transformRect(transform, node.rect);
+            expect(targets.any(bounds.overlaps), isFalse);
+            targets.add(bounds);
+            expect(
+              bounds.center,
+              offsetMoreOrLessEquals(
+                tester.getCenter(item) * tester.view.devicePixelRatio,
+              ),
+            );
+          }
+        }
+        await tap(tester, option('04b'));
+        checkSelection(tester, '04b');
+        expect(find.text('翡翠 · 柔光玻璃'), findsOneWidget);
+        expect(tester.widget<FilledButton>(apply()).onPressed, isNotNull);
+        await tap(tester, option('default'));
+        expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
+        await tap(tester, option('10c'));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(writes, isEmpty);
+        expect(find.text('默认蓝紫'), findsOneWidget);
+      });
+    }
+    testWidgets('failed read, failed write, retry and single in-flight apply', (
+      tester,
+    ) async {
+      readFailure = true;
+      current = '09c';
+      await _mount(tester, const ThemeView(renewal: true));
+      expect(find.text('点按重试'), findsOneWidget);
+      readFailure = false;
+      await tap(tester, find.text('点按重试'));
+      expect(find.text('绯红 · 折射玻璃'), findsOneWidget);
+      await tap(tester, find.text('应用图标'));
+      await tap(tester, option('06a'));
+      onWrite = (_) async => throw PlatformException(code: 'write');
+      await tap(tester, apply());
+      expect(find.text('更换失败，请重试'), findsOneWidget);
+      expect(current, '09c');
+      final pending = Completer<String>();
+      onWrite = (_) => pending.future;
+      await tester.tap(apply());
+      await tester.tap(apply());
+      await tester.pumpAndSettle();
+      expect(writes, ['06a', '06a']);
+      pending.complete('06a');
+      await tester.pumpAndSettle();
+      expect(find.text('钛银 · 纯渐变'), findsOneWidget);
+      expect(apply(), findsNothing);
+      onWrite = null;
+      await tap(tester, find.text('应用图标'));
+      await tap(tester, option('default'));
+      await tap(tester, apply());
+      expect(current, 'default');
+      expect(find.text('默认蓝紫'), findsOneWidget);
+    });
+    testWidgets('only a confirmed launcher id counts as success', (
+      tester,
+    ) async {
+      current = '04c';
+      await _mount(tester, const ThemeView(renewal: true));
+      await tap(tester, find.text('应用图标'));
+      await tap(tester, option('09b'));
+      onWrite = (_) async => '04c';
+      await tap(tester, apply());
+      expect(find.text('更换失败，请重试'), findsOneWidget);
+      expect(find.text('绯红 · 柔光玻璃'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('翡翠 · 折射玻璃'), findsOneWidget);
+      expect(writes, ['09b']);
+    });
+    testWidgets('large dark text scrolls on narrow viewport', (tester) async {
+      await _mount(tester, const ThemeView(renewal: true), large: true);
+      await tester.scrollUntilVisible(
+        find.text('应用图标'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap(tester, find.text('应用图标'));
+      await tester.binding.setSurfaceSize(const Size(320, 500));
+      await tester.pumpAndSettle();
+      await tap(tester, option('10c'));
+      checkSelection(tester, '10c');
+      expect(apply().hitTestable(), findsOneWidget);
+      await tap(tester, apply());
+      expect(current, '10c');
+      expect(tester.takeException(), isNull);
+    });
+  });
   setUpAll(() {
     globalState.packageInfo = PackageInfo(
       appName: 'SlClash',

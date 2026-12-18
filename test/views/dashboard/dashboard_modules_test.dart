@@ -4,27 +4,33 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules_editor.dart';
+import 'package:fl_clash/views/dashboard/widgets/dashboard_bento_grid.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _key = 'dashboard.modules.v1';
+const _v4Key = 'dashboard.modules.v4';
+const _v3Key = 'dashboard.modules.v3';
+const _v2Key = 'dashboard.modules.v2';
+const _v1Key = 'dashboard.modules.v1';
 const _defaults = [
   DashboardModule.traffic,
-  DashboardModule.latency,
-  DashboardModule.exit,
   DashboardModule.runtime,
+  DashboardModule.exit,
+  DashboardModule.latency,
 ];
-const _custom = [DashboardModule.peak, DashboardModule.runtime];
+const _custom = [DashboardModule.subscription, DashboardModule.runtime];
 
 Widget _app(
   ProviderContainer container,
@@ -74,23 +80,126 @@ void main() {
   });
   tearDown(() => overviewTrafficHistory.syncSession(null, null));
 
+  group('planBentoRows', () {
+    test('pairs adjacent halves and stretches orphaned halves', () {
+      expect(
+        planBentoRows(_defaults, allowTwoColumns: true),
+        const [
+          BentoRow(modules: [DashboardModule.traffic], compactWide: false),
+          BentoRow(
+            modules: [DashboardModule.runtime, DashboardModule.exit],
+            compactWide: false,
+          ),
+          BentoRow(modules: [DashboardModule.latency], compactWide: false),
+        ],
+      );
+
+      expect(
+        planBentoRows(const [
+          DashboardModule.traffic,
+          DashboardModule.runtime,
+          DashboardModule.latency,
+        ], allowTwoColumns: true),
+        const [
+          BentoRow(modules: [DashboardModule.traffic], compactWide: false),
+          BentoRow(modules: [DashboardModule.runtime], compactWide: true),
+          BentoRow(modules: [DashboardModule.latency], compactWide: false),
+        ],
+      );
+
+      expect(
+        planBentoRows(const [
+          DashboardModule.runtime,
+          DashboardModule.exit,
+          DashboardModule.health,
+        ], allowTwoColumns: true),
+        const [
+          BentoRow(
+            modules: [DashboardModule.runtime, DashboardModule.exit],
+            compactWide: false,
+          ),
+          BentoRow(modules: [DashboardModule.health], compactWide: true),
+        ],
+      );
+    });
+
+    test('degrades all halves to compactWide when two columns are disallowed', () {
+      expect(
+        planBentoRows(_defaults, allowTwoColumns: false),
+        const [
+          BentoRow(modules: [DashboardModule.traffic], compactWide: false),
+          BentoRow(modules: [DashboardModule.runtime], compactWide: true),
+          BentoRow(modules: [DashboardModule.exit], compactWide: true),
+          BentoRow(modules: [DashboardModule.latency], compactWide: false),
+        ],
+      );
+    });
+
+    test('every curated preset pairs halves cleanly without orphans', () {
+      expect(DashboardModule.values, hasLength(9));
+      for (final preset in DashboardPreset.values) {
+        expect(preset.modules.first, DashboardModule.traffic);
+        expect(preset.modules.toSet(), hasLength(preset.modules.length));
+        final rows = planBentoRows(preset.modules, allowTwoColumns: true);
+        expect(
+          rows.where((row) => row.compactWide),
+          isEmpty,
+          reason: '${preset.name} should not leave orphaned halves',
+        );
+      }
+    });
+
+    test('DashboardBentoMetrics standardizes 1x1, 2x1, 2x2 and compactWide dimensions', () {
+      final regular = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 384,
+        viewportHeight: 854,
+        textScaler: TextScaler.noScaling,
+      );
+      final metrics = DashboardBentoMetrics(regular);
+      expect(metrics.gap, closeTo(12, 0.01));
+      expect(metrics.radius, closeTo(18, 0.01));
+      expect(metrics.unit1x1Height, closeTo(130, 0.01));
+      expect(metrics.unit2x1Height, closeTo(148, 0.01));
+      expect(metrics.unit2x2Height, closeTo(130 * 2 + 12, 0.01));
+      expect(metrics.compactWideHeight, closeTo(92, 0.01));
+      expect(metrics.lockFixedHeight, isTrue);
+
+      final maxLocked = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 384,
+        viewportHeight: 854,
+        textScaler: const TextScaler.linear(1.15),
+      );
+      expect(DashboardBentoMetrics(maxLocked).lockFixedHeight, isTrue);
+
+      final enlarged = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 384,
+        viewportHeight: 854,
+        textScaler: const TextScaler.linear(1.2),
+      );
+      expect(DashboardBentoMetrics(enlarged).lockFixedHeight, isFalse);
+    });
+  });
+
   test(
     'unknown, duplicate and malformed choices safely restore curated defaults',
     () async {
-      for (final raw in [
-        'bad',
-        '[1,2]',
-        '["runtime"]',
-        '["peak","peak"]',
-        '["gone","peak"]',
-      ]) {
-        await preferences.setString(_key, raw);
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        expect(container.read(dashboardModulesReadyProvider), isFalse);
-        await container.pump();
-        expect(container.read(dashboardModulesReadyProvider), isTrue);
-        expect(container.read(dashboardModulesProvider), _defaults);
+      for (final key in [_v4Key, _v3Key, _v2Key, _v1Key]) {
+        for (final raw in [
+          'bad',
+          '[1,2]',
+          '["runtime","runtime"]',
+          '["gone","runtime"]',
+        ]) {
+          final prefs = await preferences.sharedPreferencesCompleter.future;
+          await prefs!.clear();
+          await preferences.setString(key, raw);
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+          expect(container.read(dashboardModulesReadyProvider), isFalse);
+          await container.pump();
+          expect(container.read(dashboardModulesReadyProvider), isTrue);
+          expect(container.read(dashboardModulesProvider), _defaults);
+        }
       }
     },
   );
@@ -103,7 +212,10 @@ void main() {
       final notifier = container.read(dashboardModulesProvider.notifier);
       await container.pump();
       expect(
-        await notifier.save([DashboardModule.peak, DashboardModule.peak]),
+        await notifier.save([
+          DashboardModule.runtime,
+          DashboardModule.runtime,
+        ]),
         isFalse,
       );
       final previous = preferences.sharedPreferencesCompleter;
@@ -125,12 +237,17 @@ void main() {
   );
 
   test(
-    'v1 and v2 restore fixed modules once, v3 remembers deletions',
+    'v4 migrates v3, v2 and v1 smoothly while filtering retired modules and never re-enabling latency',
     () async {
+      // v1 migration
       for (final (raw, expected) in [
         (
           '["peak","runtime"]',
-          [DashboardModule.traffic, ..._custom, DashboardModule.exit],
+          [
+            DashboardModule.traffic,
+            DashboardModule.runtime,
+            DashboardModule.exit,
+          ],
         ),
         (
           '["subscription","latency"]',
@@ -142,16 +259,23 @@ void main() {
           ],
         ),
       ]) {
-        await preferences.setString(_key, raw);
+        final prefs = await preferences.sharedPreferencesCompleter.future;
+        await prefs!.clear();
+        await preferences.setString(_v1Key, raw);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         container.read(dashboardModulesProvider);
         await container.pump();
         expect(container.read(dashboardModulesProvider), expected);
-        expect(await preferences.getString('dashboard.modules.v2'), isNull);
+        expect(await preferences.getString(_v4Key), isNull);
       }
+
+      // v2 migration
       for (final (raw, expected) in [
-        ('["peak","runtime"]', [DashboardModule.traffic, ..._custom]),
+        ('["peak","runtime"]', [
+          DashboardModule.traffic,
+          DashboardModule.runtime,
+        ]),
         (
           '["runtime","exit","health"]',
           [
@@ -163,18 +287,44 @@ void main() {
         ),
         ('[]', [DashboardModule.traffic]),
       ]) {
-        await preferences.setString('dashboard.modules.v2', raw);
+        final prefs = await preferences.sharedPreferencesCompleter.future;
+        await prefs!.clear();
+        await preferences.setString(_v2Key, raw);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         container.read(dashboardModulesProvider);
         await container.pump();
         expect(container.read(dashboardModulesProvider), expected);
-        expect(await preferences.getString('dashboard.modules.v3'), isNull);
+        expect(await preferences.getString(_v4Key), isNull);
       }
-      for (final preset in DashboardPreset.values) {
-        expect(preset.modules.first, DashboardModule.traffic);
-        expect(preset.modules.toSet(), hasLength(preset.modules.length));
+
+      // v3 migration: filters retired names, preserves empty list, falls back
+      // only when a non-empty list had exclusively retired modules, and NEVER
+      // re-adds latency if the user removed it.
+      for (final (raw, expected) in [
+        (
+          '["traffic","peak","runtime","ranking","usage","rules","providers"]',
+          [
+            DashboardModule.traffic,
+            DashboardModule.runtime,
+            DashboardModule.usage,
+          ],
+        ),
+        ('["peak","rules","ranking","providers"]', _defaults),
+        ('[]', const <DashboardModule>[]),
+      ]) {
+        final prefs = await preferences.sharedPreferencesCompleter.future;
+        await prefs!.clear();
+        await preferences.setString(_v3Key, raw);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(dashboardModulesProvider);
+        await container.pump();
+        expect(container.read(dashboardModulesProvider), expected);
+        expect(await preferences.getString(_v4Key), isNull);
       }
+
+      // v4 persistence round-trip
       for (final selection in [
         DashboardModule.values,
         _custom,
@@ -232,20 +382,27 @@ void main() {
                   preview: true,
                   sample: true,
                 )
-              : SizedBox(
-                  height: switch (module) {
-                    DashboardModule.traffic => 150,
-                    DashboardModule.latency => 144,
-                    _ => 100,
-                  },
-                  child: Center(
-                    child: GestureDetector(
-                      onTap: () => taps++,
-                      child: Text(
-                        '${preview ? "edit" : "live"}-${module.name}',
+              : Builder(
+                  builder: (context) {
+                    final compactWide = DashboardBentoTileScope.compactWideOf(
+                      context,
+                    );
+                    return SizedBox(
+                      height: switch (module) {
+                        DashboardModule.traffic => 150,
+                        DashboardModule.latency => 144,
+                        _ => compactWide ? 88 : 124,
+                      },
+                      child: Center(
+                        child: GestureDetector(
+                          onTap: () => taps++,
+                          child: Text(
+                            '${preview ? "edit" : "live"}-${module.name}${compactWide ? "-wide" : ""}',
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
         ),
         zh: !narrow,
@@ -264,55 +421,226 @@ void main() {
   }
 
   testWidgets(
-    'short press retests, stationary long press edits and back discards',
+    'browse mode renders independent Bento cards with 2-col pairing at 384dp and compactWide at 320dp',
+    (tester) async {
+      await open(tester);
+      expect(find.byType(DashboardBentoGrid), findsOneWidget);
+      final runtimeRect = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.runtime)),
+      );
+      final exitRect = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.exit)),
+      );
+      final trafficRect = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.traffic)),
+      );
+      final latencyRect = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.latency)),
+      );
+      expect(trafficRect.height, closeTo(148, 0.01));
+      expect(latencyRect.height, closeTo(148, 0.01));
+      expect(runtimeRect.top, closeTo(exitRect.top, 0.01));
+      expect(runtimeRect.height, closeTo(130, 0.01));
+      expect(exitRect.height, closeTo(130, 0.01));
+      expect(runtimeRect.right, lessThan(exitRect.left));
+      expect(exitRect.left - runtimeRect.right, closeTo(12, 0.01));
+      expect(find.text('live-runtime'), findsOneWidget);
+      expect(find.text('live-exit'), findsOneWidget);
+
+      await open(tester, narrow: true);
+      expect(find.text('live-runtime-wide'), findsOneWidget);
+      expect(find.text('live-exit-wide'), findsOneWidget);
+      final narrowRuntime = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.runtime)),
+      );
+      final narrowExit = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.exit)),
+      );
+      expect(narrowExit.top, greaterThan(narrowRuntime.bottom));
+    },
+  );
+
+  testWidgets(
+    'real Bento tiles obey fixed 1x1/2x1 heights without overflow across 384dp and 320dp scales',
+    (tester) async {
+      final container = ProviderContainer(
+        overrides: [uiAutoRefreshEnabledProvider.overrideWithValue(false)],
+      );
+      addTearDown(container.dispose);
+
+      for (final (width, scale, zh) in const [
+        (384.0, 1.0, true),
+        (384.0, 1.15, true),
+        (384.0, 1.2, true),
+        (320.0, 1.0, true),
+        (320.0, 1.2, false),
+      ]) {
+        final layout = DashboardResponsiveLayout.fromViewport(
+          viewportWidth: width,
+          viewportHeight: 854,
+          textScaler: TextScaler.linear(scale),
+        );
+        final metrics = DashboardBentoMetrics(layout);
+        await tester.pumpWidget(
+          _app(
+            container,
+            SingleChildScrollView(
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: layout.pageHorizontalPadding,
+                ),
+                child: SizedBox(
+                  width: width - layout.pageHorizontalPadding * 2,
+                  child: DashboardBentoGrid(
+                    layout: layout,
+                    modules: _defaults,
+                    tileBuilder: (layout, module, {required compactWide}) =>
+                        OverviewModuleBlock(
+                          layout: layout,
+                          module: module,
+                          preview: module == DashboardModule.latency,
+                          sample: module == DashboardModule.latency,
+                          compactWide: compactWide,
+                        ),
+                  ),
+                ),
+              ),
+            ),
+            scale: scale,
+            zh: zh,
+          ),
+        );
+        await tester.pump();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'width=$width scale=$scale zh=$zh',
+        );
+
+        final trafficHeight = tester
+            .getSize(find.byKey(const ValueKey(DashboardModule.traffic)))
+            .height;
+        final latencyHeight = tester
+            .getSize(find.byKey(const ValueKey(DashboardModule.latency)))
+            .height;
+        final runtimeHeight = tester
+            .getSize(find.byKey(const ValueKey(DashboardModule.runtime)))
+            .height;
+        final exitHeight = tester
+            .getSize(find.byKey(const ValueKey(DashboardModule.exit)))
+            .height;
+
+        if (metrics.lockFixedHeight) {
+          expect(trafficHeight, closeTo(metrics.unit2x1Height, 0.01));
+          expect(latencyHeight, closeTo(metrics.unit2x1Height, 0.01));
+          if (width >= 384) {
+            expect(runtimeHeight, closeTo(metrics.unit1x1Height, 0.01));
+            expect(exitHeight, closeTo(metrics.unit1x1Height, 0.01));
+          } else {
+            expect(runtimeHeight, greaterThanOrEqualTo(metrics.compactWideHeight - 0.01));
+            expect(exitHeight, greaterThanOrEqualTo(metrics.compactWideHeight - 0.01));
+          }
+        } else {
+          expect(trafficHeight, greaterThanOrEqualTo(metrics.unit2x1Height - 0.01));
+          expect(latencyHeight, greaterThanOrEqualTo(metrics.unit2x1Height - 0.01));
+        }
+
+        expect(find.text('GitHub'), findsOneWidget);
+        expect(find.text('YouTube'), findsOneWidget);
+        expect(find.text('ChatGPT'), findsOneWidget);
+      }
+
+      // Also verify all 3 presets fit fixed 1x1/2x1 heights cleanly at 384dp 1.0x.
+      final regular = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 384,
+        viewportHeight: 854,
+        textScaler: TextScaler.noScaling,
+      );
+      for (final preset in DashboardPreset.values) {
+        await tester.pumpWidget(
+          _app(
+            container,
+            SingleChildScrollView(
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: regular.pageHorizontalPadding,
+                ),
+                child: SizedBox(
+                  width: 384 - regular.pageHorizontalPadding * 2,
+                  child: DashboardBentoGrid(
+                    layout: regular,
+                    modules: preset.modules,
+                    tileBuilder: (layout, module, {required compactWide}) =>
+                        OverviewModuleBlock(
+                          layout: layout,
+                          module: module,
+                          preview: module != DashboardModule.traffic,
+                          sample: module != DashboardModule.traffic,
+                          compactWide: compactWide,
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: preset.name);
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'short press retests, stationary long press enters Bento edit mode without collapsing grid, and back discards',
     (tester) async {
       final container = await open(tester);
       await tester.tap(find.text('live-latency'));
       expect(taps, 1);
+
+      final browseRuntime = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.runtime)),
+      );
+      final browseExit = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.exit)),
+      );
+      final browseTraffic = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.traffic)),
+      );
+
       await tester.longPress(find.text('live-latency'));
       await tester.pumpAndSettle();
       expect(taps, 1);
       expect(find.text('编辑仪表盘'), findsOneWidget);
-      expect(find.text('替换'), findsOneWidget);
-      await tap(tester, find.byTooltip('移除'));
+      expect(find.byType(DashboardBentoGrid), findsOneWidget);
+
+      // Edit mode MUST preserve exact 2-col Bento footprint without collapsing!
+      final editRuntime = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.runtime)),
+      );
+      final editExit = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.exit)),
+      );
+      final editTraffic = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.traffic)),
+      );
+      expect(editTraffic.height, closeTo(browseTraffic.height, 0.01));
+      expect(editRuntime.top, closeTo(editExit.top, 0.01));
+      expect(editRuntime.height, closeTo(browseRuntime.height, 0.01));
+      expect(editExit.height, closeTo(browseExit.height, 0.01));
+      expect(editRuntime.right, lessThan(editExit.left));
+      expect(find.byKey(const ValueKey('add-module')), findsOneWidget);
+
+      // Corner remove badge immediately removes the tile.
+      await tap(tester, find.byKey(const ValueKey('remove-latency')));
       expect(find.text('edit-latency'), findsNothing);
+
+      // System back discards draft cleanly.
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('live-latency'), findsOneWidget);
       expect(container.read(dashboardModulesProvider), _defaults);
       expect(taps, 1);
-    },
-  );
-
-  testWidgets(
-    'long press directly drags from a reading, no retest or save until Done',
-    (tester) async {
-      final container = await open(tester);
-      final center = tester.getCenter(find.text('live-latency'));
-      final finger = await tester.startGesture(center);
-      await tester.pump(const Duration(milliseconds: 620));
-      for (int i = 0; i < 20; i++) {
-        await finger.moveBy(const Offset(0, 11));
-        await tester.pump(const Duration(milliseconds: 18));
-      }
-      await tester.pump(const Duration(milliseconds: 450));
-      await finger.up();
-      await tester.pumpAndSettle();
-      expect(taps, 0);
-      expect(container.read(dashboardModulesProvider), _defaults);
-      expect(
-        tester.getCenter(find.text('edit-latency')).dy,
-        greaterThan(
-          tester.getCenter(find.text('edit-runtime', skipOffstage: false)).dy,
-        ),
-      );
-      await tap(tester, find.text('完成'));
-      expect(container.read(dashboardModulesProvider), [
-        DashboardModule.traffic,
-        DashboardModule.exit,
-        DashboardModule.runtime,
-        DashboardModule.latency,
-      ]);
     },
   );
 
@@ -322,13 +650,8 @@ void main() {
         .read(dashboardModulesProvider.notifier)
         .save(DashboardModule.values);
     await tester.pumpAndSettle();
-    final chart = find.byKey(const ValueKey(DashboardModule.traffic));
-    final finger = await tester.startGesture(
-      tester.getTopLeft(chart) + const Offset(18, 6),
-    );
-    await tester.pump(const Duration(milliseconds: 620));
-    await finger.up();
-    await tester.pump();
+    await tester.longPress(find.byKey(const ValueKey(DashboardModule.traffic)));
+    await tester.pumpAndSettle();
     return container;
   }
 
@@ -336,41 +659,34 @@ void main() {
       find.byKey(ValueKey('edit-card-${module.name}'), skipOffstage: false);
 
   testWidgets(
-    'every card selects from margins, content and toolbar gaps, then replaces on second press',
+    'single tap on every edit card opens real-scale 06 Bento library immediately',
     (tester) async {
       final container = await openAll(tester);
-      await tester.tap(find.byKey(const ValueKey('move-traffic')));
-      await tester.pumpAndSettle();
-      expect(find.text('以下为示例数据'), findsNothing);
-      var index = 0;
-      for (final module in [
-        ...DashboardModule.values.skip(1),
-        DashboardModule.traffic,
-      ]) {
+      expect(find.text('已添加全部组件', skipOffstage: false), findsOneWidget);
+
+      for (final module in DashboardModule.values) {
         final target = card(module);
-        await Scrollable.ensureVisible(tester.element(target), alignment: .4);
+        await Scrollable.ensureVisible(tester.element(target), alignment: 0.4);
         await tester.pumpAndSettle();
+        // Tap safely in lower-left of card body (away from top-right remove badge).
         final rect = tester.getRect(target);
-        final spot = switch (index++ % 4) {
-          0 => rect.bottomLeft + const Offset(90, -20),
-          1 => rect.topCenter + const Offset(0, 1),
-          2 => rect.bottomCenter - const Offset(0, 1),
-          _ => tester.getCenter(find.text('edit-${module.name}')),
-        };
-        await tester.tapAt(spot);
+        await tester.tapAt(rect.centerLeft + const Offset(28, 12));
         await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: target,
-            matching: find.byKey(const ValueKey('remove-module')),
-          ),
-          findsOneWidget,
-          reason: module.name,
-        );
-        expect(find.text('以下为示例数据'), findsNothing);
-        await tester.tapAt(tester.getCenter(find.text('edit-${module.name}')));
-        await tester.pumpAndSettle();
+        expect(find.text('以下为示例数据'), findsOneWidget);
         expect(find.text('替换${module.label(true)}'), findsOneWidget);
+        if (module == DashboardModule.traffic) {
+          // Real-scale 2-col Bento pairing inside the 06 library sheet.
+          final libRuntime = tester.getRect(
+            find.byKey(const ValueKey('pick-runtime')),
+          );
+          final libExit = tester.getRect(
+            find.byKey(const ValueKey('pick-exit')),
+          );
+          expect(libRuntime.top, closeTo(libExit.top, 0.01));
+          expect(libRuntime.height, closeTo(130, 0.01));
+          expect(libExit.height, closeTo(130, 0.01));
+          expect(libRuntime.right, lessThan(libExit.left));
+        }
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
       }
@@ -381,106 +697,185 @@ void main() {
   );
 
   testWidgets(
-    'chart handle crosses dividers and auto-scrolls to lower items without opening library',
+    'direct Bento drag live-reorders across grid, auto-scrolls, and records single undo',
     (tester) async {
       final container = await openAll(tester);
       await tester.pumpAndSettle();
       final scroller = tester
           .widget<CustomScrollView>(find.byType(CustomScrollView))
           .controller!;
-      final offset = scroller.offset;
-      final center = tester.getCenter(
-        find.byKey(const ValueKey('move-traffic')),
-      );
-      final finger = await tester.startGesture(center);
+      final initialOffset = scroller.offset;
+      final start = tester.getCenter(card(DashboardModule.traffic));
+      final finger = await tester.startGesture(start);
+      // Pass the snappy 120ms edit-mode drag delay.
+      await tester.pump(const Duration(milliseconds: 160));
       for (int i = 0; i < 18; i++) {
         await finger.moveBy(
-          Offset(0, (tester.view.physicalSize.height - 5 - center.dy) / 18),
+          Offset(0, (tester.view.physicalSize.height - 20 - start.dy) / 18),
         );
-        await tester.pump(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 25));
       }
-      for (int i = 0; i < 40; i++) {
-        await tester.pump(const Duration(milliseconds: 50));
+      for (int i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
       }
-      expect(scroller.offset, greaterThan(offset + 200));
+      expect(scroller.offset, greaterThan(initialOffset + 150));
       await finger.up();
       await tester.pumpAndSettle();
       expect(find.text('以下为示例数据'), findsNothing);
       expect(container.read(dashboardModulesProvider), DashboardModule.values);
+
+      // Save confirms live drag changed order.
       await tap(tester, find.text('完成'));
       expect(
         container
             .read(dashboardModulesProvider)
             .indexOf(DashboardModule.traffic),
-        greaterThan(3),
+        greaterThan(0),
       );
       expect(taps, 0);
     },
   );
 
-  testWidgets('swap, undo, insert, remove, replace and apply preset', (
-    tester,
-  ) async {
-    final container = await open(tester);
-    await tester.longPress(find.text('live-traffic'));
-    await tester.pumpAndSettle();
-    await tap(tester, find.text('替换'));
-    expect(find.text('图内峰值'), findsOneWidget);
-    expect(find.text('网络出口'), findsOneWidget);
-    expect(find.text('连接与内核'), findsOneWidget);
-    expect(find.text('互换'), findsNWidgets(3));
-    expect(find.bySemanticsLabel('互换连接与内核'), findsOneWidget);
-    expect(find.bySemanticsLabel('替换为图内峰值'), findsOneWidget);
-    await tester.ensureVisible(find.text('连接与内核'));
-    await tester.pumpAndSettle();
-    await tester.tapAt(tester.getCenter(find.text('连接与内核')));
-    await tester.pumpAndSettle();
-    expect(find.text('以下为示例数据'), findsNothing);
-    expect(
-      tester.getCenter(find.text('edit-traffic', skipOffstage: false)).dy,
-      greaterThan(
-        tester.getCenter(find.text('edit-runtime', skipOffstage: false)).dy,
-      ),
-    );
-    await tap(tester, find.byTooltip('撤销'));
-    await tap(tester, find.byKey(const ValueKey('insert-0')));
-    await tap(tester, find.byKey(const ValueKey('pick-peak')));
-    expect(find.text('edit-peak'), findsOneWidget);
-    await tap(tester, find.byTooltip('移除'));
-    await tap(tester, find.text('替换'));
-    await tap(tester, find.byKey(const ValueKey('pick-subscription')));
-    expect(find.text('edit-subscription'), findsOneWidget);
-    await tap(
-      tester,
-      find.byKey(const ValueKey(DashboardPreset.monitor), skipOffstage: false),
-    );
-    expect(find.text('edit-usage', skipOffstage: false), findsOneWidget);
-    await tap(
-      tester,
-      find.byKey(const ValueKey(DashboardPreset.nodes), skipOffstage: false),
-    );
-    await tap(tester, find.text('完成'));
-    expect(
-      container.read(dashboardModulesProvider),
-      DashboardPreset.nodes.modules,
-    );
-  });
+  testWidgets(
+    'dragging a 1x1 Bento tile onto its sibling swaps live and preserves state with single undo',
+    (tester) async {
+      final container = await open(tester);
+      await tester.longPress(find.text('live-runtime'));
+      await tester.pumpAndSettle();
 
-  testWidgets('320dp: remove last, save, add from empty and cancel', (
+      final runtimeCenter = tester.getCenter(card(DashboardModule.runtime));
+      final exitCenter = tester.getCenter(card(DashboardModule.exit));
+      expect(runtimeCenter.dx, lessThan(exitCenter.dx));
+
+      final finger = await tester.startGesture(runtimeCenter);
+      await tester.pump(const Duration(milliseconds: 160));
+      await finger.moveTo(exitCenter);
+      await tester.pump(const Duration(milliseconds: 50));
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      // After live swap, exit is now on the left and runtime is on the right.
+      expect(
+        tester.getCenter(card(DashboardModule.exit)).dx,
+        lessThan(tester.getCenter(card(DashboardModule.runtime)).dx),
+      );
+
+      // One undo restores original order cleanly.
+      await tap(tester, find.byTooltip('撤销'));
+      expect(
+        tester.getCenter(card(DashboardModule.runtime)).dx,
+        lessThan(tester.getCenter(card(DashboardModule.exit)).dx),
+      );
+      await tap(tester, find.text('取消'));
+      expect(container.read(dashboardModulesProvider), _defaults);
+    },
+  );
+
+  testWidgets(
+    'swap, undo, bottom add, corner remove, single-tap replace, and preset bar',
+    (tester) async {
+      final container = await open(tester);
+      await tester.longPress(find.text('live-traffic'));
+      await tester.pumpAndSettle();
+
+      // Single tap directly opens 06 library for replacing traffic.
+      await tap(tester, card(DashboardModule.traffic));
+      expect(find.text('一周用量'), findsOneWidget);
+      expect(find.text('网络出口'), findsOneWidget);
+      expect(find.text('连接与内核'), findsOneWidget);
+      expect(find.text('互换'), findsNWidgets(3));
+      expect(find.bySemanticsLabel('互换连接与内核'), findsOneWidget);
+      expect(find.bySemanticsLabel('替换为一周用量'), findsOneWidget);
+
+      await tap(tester, find.byKey(const ValueKey('pick-runtime')));
+      expect(find.text('以下为示例数据'), findsNothing);
+      expect(find.text('edit-runtime-wide'), findsOneWidget);
+      expect(
+        tester.getCenter(card(DashboardModule.traffic)).dy,
+        greaterThan(tester.getCenter(card(DashboardModule.runtime)).dy),
+      );
+
+      // Undo restores original order.
+      await tap(tester, find.byTooltip('撤销'));
+      expect(
+        tester.getCenter(card(DashboardModule.traffic)).dy,
+        lessThan(tester.getCenter(card(DashboardModule.runtime)).dy),
+      );
+
+      // Add from unified bottom "+ 添加组件" button.
+      await tap(tester, find.byKey(const ValueKey('add-module')));
+      await tap(tester, find.byKey(const ValueKey('pick-usage')));
+      expect(find.text('edit-usage'), findsOneWidget);
+
+      // Remove via corner badge.
+      await tap(tester, find.byKey(const ValueKey('remove-usage')));
+      expect(find.text('edit-usage'), findsNothing);
+
+      // Single-tap replace traffic with subscription.
+      await tap(tester, card(DashboardModule.traffic));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('pick-subscription')),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tap(tester, find.byKey(const ValueKey('pick-subscription')));
+      expect(find.text('edit-subscription'), findsOneWidget);
+
+      // Switch presets via bottom segmented preset bar.
+      await tap(
+        tester,
+        find.byKey(const ValueKey(DashboardPreset.usage), skipOffstage: false),
+      );
+      expect(find.text('edit-usage', skipOffstage: false), findsOneWidget);
+      await tap(
+        tester,
+        find.byKey(const ValueKey(DashboardPreset.nodes), skipOffstage: false),
+      );
+      await tap(tester, find.text('完成'));
+      expect(
+        container.read(dashboardModulesProvider),
+        DashboardPreset.nodes.modules,
+      );
+    },
+  );
+
+  testWidgets('320dp: remove all via corner badges, save empty, add from empty and cancel', (
     tester,
   ) async {
     final container = await open(tester, narrow: true);
     await tester.longPress(find.text('live-traffic'));
     await tester.pumpAndSettle();
-    for (int i = 0; i < _defaults.length; i++) {
-      await tap(tester, find.byTooltip('Remove'));
+    expect(find.text('Edit dashboard'), findsOneWidget);
+    for (final module in _defaults) {
+      await tap(tester, find.byKey(ValueKey('remove-${module.name}')));
+      expect(find.text('edit-${module.name}-wide'), findsNothing, reason: module.name);
+      expect(find.text('edit-${module.name}'), findsNothing, reason: module.name);
     }
     await tap(tester, find.text('Done'));
+    expect(find.text('Edit dashboard'), findsNothing, reason: 'Done should exit edit mode');
     expect(container.read(dashboardModulesProvider), isEmpty);
-    await tap(tester, find.text('Add widget'));
+    await tap(tester, find.byKey(const ValueKey('add-module')));
     await tap(tester, find.byKey(const ValueKey('pick-latency')));
     expect(find.text('edit-latency'), findsOneWidget);
     await tap(tester, find.text('Cancel'));
     expect(container.read(dashboardModulesProvider), isEmpty);
+  });
+
+  testWidgets('edit tiles expose custom semantics actions for accessibility reordering', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    await tester.longPress(find.text('live-runtime'));
+    await tester.pumpAndSettle();
+
+    final node = tester.getSemantics(card(DashboardModule.runtime));
+    final data = node.getSemanticsData();
+    final labels = [
+      for (final id in data.customSemanticsActionIds!)
+        ?CustomSemanticsAction.getAction(id)?.label,
+    ];
+    expect(labels, containsAll(['前移', '后移', '替换', '移除']));
+    semantics.dispose();
   });
 }

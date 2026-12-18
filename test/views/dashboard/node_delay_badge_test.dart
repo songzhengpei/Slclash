@@ -2,7 +2,7 @@ import 'package:fl_clash/common/utils.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/views/dashboard/node_delay_badge.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
-import 'package:fl_clash/widgets/surge/surge_sheet_lab.dart';
+import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
 import 'package:fl_clash/widgets/surge/surge_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

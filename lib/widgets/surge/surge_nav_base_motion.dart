@@ -140,14 +140,7 @@ Widget _movingBase(
   // defaults as their Material, including when the bar sits above a route.
   Widget glyph(int i, bool selected) => KeyedSubtree(
     key: ValueKey(selected),
-    child: _baseContent(
-      context,
-      items[i],
-      selected,
-      NavShape.base,
-      palette,
-      inverted: true,
-    ),
+    child: _baseContent(context, items[i], selected, palette, inverted: true),
   );
   final normal = [
     for (var i = 0; i < items.length; i++)

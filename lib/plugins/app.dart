@@ -30,6 +30,12 @@ class App {
     return _instance!;
   }
 
+  Future<String> getLauncherIcon() async =>
+      (await methodChannel.invokeMethod<String>('getLauncherIcon'))!;
+
+  Future<String> setLauncherIcon(String id) async =>
+      (await methodChannel.invokeMethod<String>('setLauncherIcon', id))!;
+
   Future<bool?> moveTaskToBack() async {
     return methodChannel.invokeMethod<bool>('moveTaskToBack');
   }

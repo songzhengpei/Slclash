@@ -1,6 +1,9 @@
 import 'dart:ui' show Tristate;
 
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/theme/static_theme.dart';
+import 'package:fl_clash/theme/typography/text_theme.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
 import 'package:fl_clash/widgets/surge/dashboard_control_finish.dart';
 import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
@@ -538,4 +541,95 @@ void main() {
       checkContrast(variant.name, scheme, SurgeColors.fromColorScheme(scheme));
     }
   }
+
+  testWidgets(
+    'HeroModeSegmentedControl renders zero-jitter keycap thumb without SurgeSelectionLens or BackdropFilter',
+    (tester) async {
+      final textTheme = buildSlclashTextTheme();
+      for (final spec in [
+        StaticThemeSpec.grayBlackLight,
+        StaticThemeSpec.grayBlackDark,
+      ]) {
+        for (final direction in [TextDirection.ltr, TextDirection.rtl]) {
+          var selected = Mode.rule;
+          final taps = <Mode>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(
+                colorScheme: spec.colorScheme,
+                textTheme: textTheme,
+                extensions: [
+                  SurgeTheme.fromColors(
+                    spec.colors,
+                    stateColors: spec.stateColors,
+                  ),
+                  SurgeTypography.fromTextTheme(textTheme),
+                ],
+              ),
+              home: Directionality(
+                textDirection: direction,
+                child: Center(
+                  child: SizedBox(
+                    width: 306,
+                    child: StatefulBuilder(
+                      builder: (context, setState) => HeroModeSegmentedControl(
+                        value: selected,
+                        items: const [
+                          SurgeSegmentedItem(value: Mode.rule, label: 'Rule'),
+                          SurgeSegmentedItem(
+                            value: Mode.direct,
+                            label: 'Direct',
+                          ),
+                          SurgeSegmentedItem(
+                            value: Mode.global,
+                            label: 'Global',
+                          ),
+                        ],
+                        onChanged: (mode) {
+                          setState(() => selected = mode);
+                          taps.add(mode);
+                        },
+                        hitHeight: 44,
+                        trackHeight: 36,
+                        outerRadius: 13,
+                        thumbRadius: 10,
+                        padding: const EdgeInsets.all(3),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final control = find.byType(HeroModeSegmentedControl);
+          final thumb = find
+              .descendant(of: control, matching: find.byType(DecoratedBox))
+              .last;
+          expect(find.byType(SurgeSelectionLens), findsNothing);
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.getSize(control), const Size(306, 44));
+          expect(tester.getSize(thumb), const Size(100, 30));
+
+          await tester.tap(find.text('Global'));
+          await tester.pumpAndSettle();
+          expect(taps, [Mode.global]);
+          expect(
+            tester.getCenter(thumb).dx,
+            closeTo(tester.getCenter(find.text('Global')).dx, 0.5),
+          );
+          expect(
+            tester.getCenter(thumb).dy,
+            closeTo(tester.getCenter(find.text('Global')).dy, 0.5),
+          );
+
+          final thumbBox =
+              tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
+          expect(thumbBox.boxShadow, hasLength(1));
+          expect(thumbBox.gradient, isA<LinearGradient>());
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
 }

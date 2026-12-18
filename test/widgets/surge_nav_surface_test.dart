@@ -1,7 +1,6 @@
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_lab.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_lens.dart';
+import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -71,11 +70,7 @@ void main() {
         expect(tester.getRect(find.byType(ClipRRect)), rect);
         expect(find.byIcon(Icons.home), findsOneWidget);
         expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
-        final sampled = {
-          NavFinish.gaussian,
-          NavFinish.glass,
-          NavFinish.lens,
-        }.contains(finish);
+        final sampled = finish == NavFinish.glass;
         final filter = find.byType(BackdropFilter);
         expect(filter, sampled ? findsOneWidget : findsNothing);
         if (sampled) {
@@ -85,10 +80,6 @@ void main() {
             findsOneWidget,
           );
         }
-        expect(
-          find.byType(SurgeNavLens),
-          finish == NavFinish.lens ? findsOneWidget : findsNothing,
-        );
         final mask = find.byWidgetPredicate(
           (widget) => widget is IgnorePointer && widget.child is CustomPaint,
         );

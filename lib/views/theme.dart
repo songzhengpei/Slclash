@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import 'launcher_icon.dart';
 import 'tool_detail.dart';
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
@@ -67,6 +68,7 @@ class ThemeView extends StatelessWidget {
               children: [
                 ToolDetailGroup(children: [_ThemeModeItem(renewal: true)]),
                 ToolDetailGroup(children: [_DynamicColorItem(renewal: true)]),
+                ToolDetailGroup(children: [LauncherIconItem()]),
                 ToolDetailGroup(
                   children: [_TextScaleFactorItem(renewal: true)],
                 ),
@@ -85,6 +87,7 @@ class ThemeView extends StatelessWidget {
                     children: [
                       _ThemeModeItem(),
                       _DynamicColorItem(),
+                      LauncherIconItem(),
                       _TextScaleFactorItem(),
                     ],
                   ),
