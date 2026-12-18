@@ -39,25 +39,19 @@ class HeroControlDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labels = context.appLocalizations;
-    final modeTrackHeight = math.max(
-      layout.geometry(36),
-      layout.modeTrackHeight,
-    );
-    final modeHitHeight = math.max(44.0, modeTrackHeight);
-    final selectorVisualHeight = math.max(
-      layout.geometry(38),
-      22 * layout.textScale + layout.geometry(10),
-    );
-    final selectorHitHeight = math.max(44.0, selectorVisualHeight);
+    // Both rows share one visual height so they read as a single control
+    // system. Deriving them from the same layout token is what keeps them
+    // level; two independent `max()` calls let them drift (36 dp vs 38 dp).
+    // The touch targets stay ≥44 dp without changing what the eye sees.
+    final rowHeight = layout.controlRowHeight;
+    final modeTrackHeight = rowHeight;
+    final modeHitHeight = layout.controlHitHeight;
+    final selectorVisualHeight = rowHeight;
+    final selectorHitHeight = layout.controlHitHeight;
 
-    // Maintain an exact 8 dp visual separation between the two control rows
-    // while keeping both 44 dp hit zones flush and non-overlapping.
-    final modeBottomInset = (modeHitHeight - modeTrackHeight) / 2;
-    final selectorTopInset = (selectorHitHeight - selectorVisualHeight) / 2;
-    final extraGap = math.max(
-      0.0,
-      layout.geometry(8) - modeBottomInset - selectorTopInset,
-    );
+    // Exact *visual* separation between the two plates, measured outside the
+    // touch targets rather than between them.
+    final extraGap = layout.dockRowGap;
 
     return Column(
       mainAxisSize: MainAxisSize.min,

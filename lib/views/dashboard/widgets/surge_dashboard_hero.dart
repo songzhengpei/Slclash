@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -15,6 +14,7 @@ import 'package:fl_clash/views/dashboard/hero_contrast.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/node_delay_badge.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_living_surface.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/views/proxies/common.dart' as proxy_common;
@@ -570,9 +570,9 @@ class HeroSessionPanel extends StatelessWidget {
             : BoxConstraints(minHeight: allocatedHeight!),
         padding: EdgeInsets.fromLTRB(
           layout.cardHorizontalPadding,
-          layout.geometry(14),
+          layout.heroCardPadding,
           layout.cardHorizontalPadding,
-          layout.geometry(14),
+          layout.heroCardPaddingBottom,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -596,13 +596,16 @@ class HeroSessionPanel extends StatelessWidget {
                   actionButton,
                 ],
               ),
-            SizedBox(height: layout.geometry(8)),
+            // All gaps are *visual* gaps: the dock rows carry a touch-target
+            // inset around their plates, so the gap bordering them subtracts
+            // it instead of inheriting a different effective spacing.
+            SizedBox(height: layout.heroRowGap),
             _SessionRow(
               session: current,
               surfaceState: surfaceState,
               layout: layout,
             ),
-            SizedBox(height: layout.geometry(8)),
+            SizedBox(height: layout.heroRowGap - layout.controlInset),
             _HeroDockSection(
               layout: layout,
               mode: mode,
@@ -717,9 +720,13 @@ class HeroSessionPanel extends StatelessWidget {
   }
 }
 
-/// The status and action both follow the same confirmed session. Network
-/// transport and elapsed time are secondary facts, never evidence of a start.
-class _SessionRow extends ConsumerWidget {
+/// The status and action both follow the same confirmed session.
+///
+/// The strip is a three-part instrument: the bare fork glyph on the left, the
+/// light path across the middle, and the status word on the right. Network
+/// transport and elapsed time no longer appear here — they were secondary
+/// facts and never evidence of a start.
+class _SessionRow extends StatelessWidget {
   const _SessionRow({
     required this.session,
     required this.surfaceState,
@@ -730,168 +737,88 @@ class _SessionRow extends ConsumerWidget {
   final HeroLinkState surfaceState;
   final DashboardResponsiveLayout layout;
 
-  String _network(List<ConnectivityResult> values, bool zh) {
-    if (values.contains(ConnectivityResult.satellite)) {
-      return zh ? '卫星网络' : 'Satellite';
-    }
-    if (values.contains(ConnectivityResult.ethernet)) {
-      return zh ? '以太网' : 'Ethernet';
-    }
-    if (values.contains(ConnectivityResult.wifi)) return 'Wi-Fi';
-    if (values.contains(ConnectivityResult.mobile)) {
-      return zh ? '移动网络' : 'Mobile';
-    }
-    if (values.contains(ConnectivityResult.bluetooth)) {
-      return zh ? '蓝牙网络' : 'Bluetooth';
-    }
-    if (values.contains(ConnectivityResult.none)) {
-      return zh ? '无网络' : 'Offline';
-    }
-    // A VPN transport alone does not tell us what carries the tunnel.
-    return zh ? '接入未知' : 'Unknown';
-  }
-
-  // The session clock is sampled every five seconds. Do not imply a
-  // second-by-second timer or count time independently of the native session.
-  String _elapsed(int milliseconds, bool zh) {
-    final time = Duration(milliseconds: milliseconds);
-    if (time.inMinutes == 0) return zh ? '不足 1 分钟' : '<1 min';
-    if (time.inHours == 0) {
-      return zh ? '${time.inMinutes} 分钟' : '${time.inMinutes} min';
-    }
-    final minutes = time.inMinutes % 60;
-    return zh ? '${time.inHours}时$minutes分' : '${time.inHours}h ${minutes}m';
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final network = _network(ref.watch(connectivityResultsProvider), zh);
-    final runtime = session == HeroSession.active
-        ? ref.watch(runTimeProvider)
-        : null;
-    final elapsed = runtime != null && runtime >= 0
-        ? _elapsed(runtime, zh)
-        : null;
-    final medallionSize = layout.geometry(26);
-    final medallionGap = layout.geometry(9);
-    final medallionLuminous =
+    final markSize = layout.geometry(40);
+    final luminous =
         surfaceState == HeroLinkState.active ||
         surfaceState == HeroLinkState.paused ||
         surfaceState == HeroLinkState.failed;
-    // Keep row height deterministic across states at every viewport/font scale:
-    // standard 384 dp @ 1.0x uses a single horizontal instrument band inside
-    // the capsule; compact or large-font viewports wrap details cleanly to a
-    // second line inside the capsule without overflow.
-    final stackDetails =
-        layout.requiresReflow || layout.isCompact || layout.textScale > 1.15;
 
     return HeroStatusGlassCapsule(
       state: surfaceState,
       borderRadius: layout.geometry(14),
       padding: EdgeInsets.symmetric(
         horizontal: layout.geometry(12),
-        vertical: layout.geometry(9),
+        vertical: layout.geometry(6),
       ),
-      minHeight: layout.geometry(48),
+      minHeight: layout.geometry(52),
       builder: (context, capsule) {
-        final secondary = context.typography.dashboardSessionDetail.copyWith(
-          color: capsule.secondaryInk,
-        );
-        final details = Wrap(
-          spacing: layout.geometry(5),
-          runSpacing: layout.geometry(2),
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              network,
-              semanticsLabel: zh ? '网络接入，$network' : 'Network, $network',
-              style: secondary,
-            ),
-            if (elapsed != null) ...[
-              ExcludeSemantics(child: Text('·', style: secondary)),
-              Text(
-                elapsed,
-                semanticsLabel: zh
-                    ? '会话时长，$elapsed'
-                    : 'Session duration, $elapsed',
-                style: secondary,
-                textDirection: TextDirection.ltr,
-              ),
-            ],
-          ],
+        final showLiveDot = capsule.liveDotColor.a > 0.01;
+        final status = Text(
+          session.status(context.appLocalizations, zh),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.typography.selectedRowTitle.copyWith(
+            color: capsule.titleInk,
+          ),
         );
 
-        final showLiveDot = capsule.liveDotColor.a > 0.01;
-        final header = Row(
-          mainAxisSize: MainAxisSize.min,
+        // The status word is laid out at its intrinsic width (capped so it
+        // ellipsises rather than squeezing the rail), which lets the path
+        // absorb every remaining pixel and keeps the word flush to the
+        // capsule's trailing edge.
+        final maxStatus = layout.cardInnerWidth * 0.45;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             HeroIdentityMark(
               state: session.mark,
-              height: medallionSize,
+              height: markSize,
               ink: capsule.medallionInk,
-              luminous: medallionLuminous,
+              luminous: luminous,
             ),
-            SizedBox(width: medallionGap),
-            Flexible(
-              child: Text(
-                session.status(context.appLocalizations, zh),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.typography.selectedRowTitle.copyWith(
-                  color: capsule.titleInk,
-                ),
+            // The path starts inside the icon's own box (negative x) so it
+            // leaves the fork tip on the same axis with no seam.
+            Expanded(
+              child: HeroLinkPath(
+                state: session.mark,
+                color: capsule.medallionInk,
+                height: markSize,
               ),
             ),
-            if (showLiveDot) ...[
-              SizedBox(width: layout.geometry(7)),
-              ExcludeSemantics(
-                child: Container(
-                  width: layout.geometry(6),
-                  height: layout.geometry(6),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: capsule.liveDotColor,
-                    boxShadow: [
-                      BoxShadow(
-                        color: capsule.liveDotGlow,
-                        blurRadius: 5,
-                        spreadRadius: 0.5,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-
-        if (stackDetails) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              header,
-              SizedBox(height: layout.geometry(6)),
-              Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: layout.textScale > 1.5
-                      ? 0
-                      : medallionSize + medallionGap,
-                ),
-                child: details,
-              ),
-            ],
-          );
-        }
-
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Flexible(child: header),
             SizedBox(width: layout.geometry(10)),
-            details,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxStatus),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Flexible(child: status),
+                  if (showLiveDot) ...[
+                    SizedBox(width: layout.geometry(7)),
+                    ExcludeSemantics(
+                      child: Container(
+                        width: layout.geometry(6),
+                        height: layout.geometry(6),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: capsule.liveDotColor,
+                          boxShadow: [
+                            BoxShadow(
+                              color: capsule.liveDotGlow,
+                              blurRadius: 5,
+                              spreadRadius: 0.5,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ],
         );
       },

@@ -298,6 +298,7 @@ class SurgeStateColors {
     required this.heroPause,
     required this.heroStop,
     required this.onHeroAction,
+    required this.heroLink,
   });
 
   final Color toggleActive;
@@ -306,6 +307,11 @@ class SurgeStateColors {
   final Color heroPause;
   final Color heroStop;
   final Color onHeroAction;
+
+  /// Accent for the dashboard hero's confirmed link state (icon, light path
+  /// and status word). Kept as a fixed semantic color per theme rather than
+  /// derived from `primary`, so a warm-grey primary never reads as "connected".
+  final Color heroLink;
 
   /// The active-profile status intentionally shares the mainline start green.
   Color get profileActive => heroStart;
@@ -322,6 +328,7 @@ class SurgeStateColors {
       heroPause: Color.lerp(a.heroPause, b.heroPause, t)!,
       heroStop: Color.lerp(a.heroStop, b.heroStop, t)!,
       onHeroAction: Color.lerp(a.onHeroAction, b.onHeroAction, t)!,
+      heroLink: Color.lerp(a.heroLink, b.heroLink, t)!,
     );
   }
 }
@@ -378,6 +385,9 @@ class SurgeSemanticColors {
             heroPause: colors.orange,
             heroStop: colors.red,
             onHeroAction: Colors.white,
+            // Dynamic-colour themes have no fixed pairing, so they fall back
+            // to the peacock-teal default used by the neutral preset.
+            heroLink: const Color(0xFF0C7C71),
           ),
     );
   }

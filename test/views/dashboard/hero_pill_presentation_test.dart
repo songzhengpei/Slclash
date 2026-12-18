@@ -9,6 +9,7 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_living_surface.dart';
 import 'package:fl_clash/views/dashboard/widgets/surge_dashboard_hero.dart';
 import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
@@ -241,6 +242,7 @@ void main() {
           final capsule = HeroStatusCapsulePalette.resolve(
             state: state,
             brightness: spec.brightness,
+            surge: surge,
           );
           for (final bg in [capsule.bgTop, capsule.bgBottom]) {
             expect(
@@ -399,12 +401,12 @@ void main() {
         expect(tester.takeException(), isNull);
         final status = tester.getRect(find.text('智能暂停'));
         final mark = tester.getRect(find.byType(HeroIdentityMark));
-        final network = tester.getRect(find.text('Wi-Fi'));
+        final path = tester.getRect(find.byType(HeroLinkPath));
         expect(find.text('出站流量'), findsNothing);
         expect(find.text('Rule Mode'), findsNothing);
-        expect(mark.right, lessThanOrEqualTo(status.left));
-        expect(network.top, greaterThanOrEqualTo(status.bottom));
-        expect(status.overlaps(network), isFalse);
+        expect(mark.right, closeTo(path.left, 0.1));
+        expect(path.right, lessThanOrEqualTo(status.left));
+        expect(status.overlaps(path), isFalse);
         expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
@@ -448,7 +450,10 @@ void main() {
           final mark = tester.getRect(find.byType(HeroIdentityMark));
           final status = tester.getRect(find.text(label).last);
           expect(mark.right, lessThanOrEqualTo(status.left));
-          expect(status.overlaps(tester.getRect(find.text('Wi-Fi'))), isFalse);
+          expect(
+            status.overlaps(tester.getRect(find.byType(HeroLinkPath))),
+            isFalse,
+          );
           final y = tester.getRect(find.byType(HeroControlDock)).top;
           dockTop ??= y;
           expect(y, closeTo(dockTop, .1));
@@ -488,26 +493,26 @@ void main() {
       expect(find.text('Global Mode'), findsNothing);
       final mark = tester.getRect(find.byType(HeroIdentityMark));
       expect(mark.right, lessThanOrEqualTo(status.left));
-      final access = tester.getRect(find.text('Wi-Fi'));
-      expect(access.overlaps(status), isFalse);
+      final path = tester.getRect(find.byType(HeroLinkPath));
+      expect(path.overlaps(status), isFalse);
     }
   });
 
   testWidgets(
-    'network does not imply a running VPN, elapsed requires confirmation',
+    'network transport and elapsed time never reach the status strip',
     (tester) async {
       const wifi = [ConnectivityResult.wifi, ConnectivityResult.vpn];
       const vpn = [ConnectivityResult.vpn];
       const mobile = [ConnectivityResult.mobile];
       const none = [ConnectivityResult.none];
       double? panelHeight;
-      for (final (session, network, label) in [
-        (HeroSession.idle, wifi, 'Wi-Fi'),
-        (HeroSession.starting, vpn, '接入未知'),
-        (HeroSession.active, mobile, '移动网络'),
-        (HeroSession.active, wifi, 'Wi-Fi'),
-        (HeroSession.paused, none, '无网络'),
-        (HeroSession.resuming, vpn, '接入未知'),
+      for (final (session, network) in [
+        (HeroSession.idle, wifi),
+        (HeroSession.starting, vpn),
+        (HeroSession.active, mobile),
+        (HeroSession.active, wifi),
+        (HeroSession.paused, none),
+        (HeroSession.resuming, vpn),
       ]) {
         await tester.pumpWidget(
           host(
@@ -531,11 +536,22 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text(label), findsOneWidget);
-        expect(
-          find.text('28时2分'),
-          session == HeroSession.active ? findsOneWidget : findsNothing,
-        );
+        // The strip states the confirmed link only. Transport and the session
+        // clock are secondary facts and are no longer surfaced anywhere in the
+        // hero, so no session state can imply a running VPN from either.
+        for (final absent in [
+          'Wi-Fi',
+          '移动网络',
+          '接入未知',
+          '无网络',
+          '28时2分',
+        ]) {
+          expect(
+            find.text(absent),
+            findsNothing,
+            reason: '$session must not surface "$absent"',
+          );
+        }
         expect(find.byType(HeroActiveFill), findsNothing);
         final height = tester.getSize(find.byType(HeroSessionPanel)).height;
         panelHeight ??= height;

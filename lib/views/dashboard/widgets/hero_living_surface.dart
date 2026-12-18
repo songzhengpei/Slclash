@@ -518,123 +518,83 @@ class HeroStatusCapsulePalette {
   final Color liveDotColor;
   final Color liveDotGlow;
 
+  /// Resolves the strip palette for [state].
+  ///
+  /// The surface stays neutral in every state — only a whisper of the accent is
+  /// mixed into the mineral base so the state reads at a glance without ever
+  /// becoming a colour block that floods the card. Colour lives in exactly
+  /// three places: the glyph, the light path and the status word.
   static HeroStatusCapsulePalette resolve({
     required HeroLinkState state,
     required Brightness brightness,
+    required SurgeTheme surge,
   }) {
     final dark = brightness == Brightness.dark;
-    if (dark) {
-      return switch (state) {
-        HeroLinkState.active => HeroStatusCapsulePalette(
-          bgTop: const Color(0xFF143C2F),
-          bgBottom: const Color(0xFF0F2D23),
-          borderColor: const Color(0xFF52E0A8).withValues(alpha: 0.24),
-          borderWidth: 0.8,
-          topSheen: const Color(0xFF52E0A8).withValues(alpha: 0.28),
-          sheenWidth: 0.8,
-          medallionInk: const Color(0xFF4EE0A6),
-          titleInk: const Color(0xFFEAFFF6),
-          secondaryInk: const Color(0xFFA2D6C1),
-          liveDotColor: const Color(0xFF4EE0A6),
-          liveDotGlow: const Color(0xFF4EE0A6).withValues(alpha: 0.38),
-        ),
-        HeroLinkState.paused => HeroStatusCapsulePalette(
-          bgTop: const Color(0xFF3C2711),
-          bgBottom: const Color(0xFF2C1C0B),
-          borderColor: const Color(0xFFF7C46C).withValues(alpha: 0.24),
-          borderWidth: 0.8,
-          topSheen: const Color(0xFFF7C46C).withValues(alpha: 0.28),
-          sheenWidth: 0.8,
-          medallionInk: const Color(0xFFF6B856),
-          titleInk: const Color(0xFFFFF5E6),
-          secondaryInk: const Color(0xFFDBC09A),
-          liveDotColor: const Color(0x004EE0A6),
-          liveDotGlow: const Color(0x004EE0A6),
-        ),
-        HeroLinkState.failed => HeroStatusCapsulePalette(
-          bgTop: const Color(0xFF3E1A1A),
-          bgBottom: const Color(0xFF2E1212),
-          borderColor: const Color(0xFFFF6B61).withValues(alpha: 0.30),
-          borderWidth: 0.8,
-          topSheen: const Color(0xFFFF8A80).withValues(alpha: 0.24),
-          sheenWidth: 0.8,
-          medallionInk: const Color(0xFFFF7A70),
-          titleInk: const Color(0xFFFFEAEA),
-          secondaryInk: const Color(0xFFE2A8A4),
-          liveDotColor: const Color(0x004EE0A6),
-          liveDotGlow: const Color(0x004EE0A6),
-        ),
-        HeroLinkState.idle || HeroLinkState.changing =>
-          HeroStatusCapsulePalette(
-            bgTop: const Color(0xFF2D2E30),
-            bgBottom: const Color(0xFF262729),
-            borderColor: Colors.white.withValues(alpha: 0.10),
-            borderWidth: 0.7,
-            topSheen: Colors.white.withValues(alpha: 0.12),
-            sheenWidth: 0.7,
-            medallionInk: const Color(0xFFAEAEA8),
-            titleInk: const Color(0xFFEAEAE6),
-            secondaryInk: const Color(0xFFA2A29C),
-            liveDotColor: const Color(0x004EE0A6),
-            liveDotGlow: const Color(0x004EE0A6),
-          ),
-      };
-    }
 
-    return switch (state) {
-      HeroLinkState.active => HeroStatusCapsulePalette(
-        bgTop: const Color(0xFFE0F4EB),
-        bgBottom: const Color(0xFFCEEBE0),
-        borderColor: const Color(0xFF228B65).withValues(alpha: 0.30),
-        borderWidth: 0.75,
-        topSheen: Colors.white.withValues(alpha: 0.88),
-        sheenWidth: 0.8,
-        medallionInk: const Color(0xFF157A54),
-        titleInk: const Color(0xFF0D4A35),
-        secondaryInk: const Color(0xFF1D6149),
-        liveDotColor: const Color(0xFF159A69),
-        liveDotGlow: const Color(0xFF159A69).withValues(alpha: 0.28),
-      ),
-      HeroLinkState.paused => HeroStatusCapsulePalette(
-        bgTop: const Color(0xFFFDF0DA),
-        bgBottom: const Color(0xFFF7E2BC),
-        borderColor: const Color(0xFFC97D1A).withValues(alpha: 0.32),
-        borderWidth: 0.75,
-        topSheen: Colors.white.withValues(alpha: 0.88),
-        sheenWidth: 0.8,
-        medallionInk: const Color(0xFFC47110),
-        titleInk: const Color(0xFF6B3A07),
-        secondaryInk: const Color(0xFF8A5214),
-        liveDotColor: const Color(0x00159A69),
-        liveDotGlow: const Color(0x00159A69),
-      ),
-      HeroLinkState.failed => HeroStatusCapsulePalette(
-        bgTop: const Color(0xFFFDECEC),
-        bgBottom: const Color(0xFFF8DADA),
-        borderColor: const Color(0xFFC9362B).withValues(alpha: 0.28),
-        borderWidth: 0.75,
-        topSheen: Colors.white.withValues(alpha: 0.85),
-        sheenWidth: 0.8,
-        medallionInk: const Color(0xFFB82E24),
-        titleInk: const Color(0xFF7A1C17),
-        secondaryInk: const Color(0xFF94312B),
-        liveDotColor: const Color(0x00159A69),
-        liveDotGlow: const Color(0x00159A69),
-      ),
-      HeroLinkState.idle || HeroLinkState.changing => HeroStatusCapsulePalette(
-        bgTop: const Color(0xFFF2F1EC),
-        bgBottom: const Color(0xFFEBEAE3),
-        borderColor: const Color(0xFFD5D4CE),
-        borderWidth: 0.7,
-        topSheen: Colors.white.withValues(alpha: 0.85),
-        sheenWidth: 0.7,
-        medallionInk: const Color(0xFF5C5C56),
-        titleInk: const Color(0xFF2B2B28),
-        secondaryInk: const Color(0xFF666660),
-        liveDotColor: const Color(0x00159A69),
-        liveDotGlow: const Color(0x00159A69),
-      ),
+    final accent = switch (state) {
+      HeroLinkState.active => surge.semantic.state.heroLink,
+      HeroLinkState.paused => dark
+          ? const Color(0xFFF6B856)
+          : const Color(0xFFB06E12),
+      HeroLinkState.failed => dark
+          ? const Color(0xFFFF7A70)
+          : const Color(0xFFB82E24),
+      HeroLinkState.idle || HeroLinkState.changing => dark
+          ? const Color(0xFFAEAEA8)
+          : const Color(0xFF5C5C56),
     };
+
+    final titleInk = switch (state) {
+      HeroLinkState.active => dark
+          ? const Color(0xFFEAFFF6)
+          // Derived from the accent so the blue-white and grey-black presets
+          // each get their own hue, and darkened enough to clear 7:1 against
+          // the neutral strip.
+          : Color.lerp(accent, Colors.black, 0.40)!,
+      HeroLinkState.paused => dark
+          ? const Color(0xFFFFF5E6)
+          : const Color(0xFF6B3A07),
+      HeroLinkState.failed => dark
+          ? const Color(0xFFFFEAEA)
+          : const Color(0xFF7A1C17),
+      HeroLinkState.idle || HeroLinkState.changing => dark
+          ? const Color(0xFFEAEAE6)
+          : const Color(0xFF2B2B28),
+    };
+
+    final secondaryInk = dark
+        ? Color.lerp(accent, Colors.white, 0.25)!
+        : Color.lerp(accent, Colors.black, 0.25)!;
+
+    final neutral =
+        state == HeroLinkState.idle || state == HeroLinkState.changing;
+    final tintStrength = neutral ? 0.0 : 0.05;
+    final baseTop = dark ? const Color(0xFF2D2E30) : const Color(0xFFF2F1EC);
+    final baseBottom = dark
+        ? const Color(0xFF262729)
+        : const Color(0xFFEBEAE3);
+    final baseBorder = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFD5D4CE);
+    final live = state == HeroLinkState.active;
+
+    return HeroStatusCapsulePalette(
+      bgTop: Color.lerp(baseTop, accent, tintStrength)!,
+      bgBottom: Color.lerp(baseBottom, accent, tintStrength * 0.8)!,
+      borderColor: Color.lerp(baseBorder, accent, tintStrength * 2)!,
+      borderWidth: 0.7,
+      topSheen: dark
+          ? Colors.white.withValues(alpha: 0.12)
+          : Colors.white.withValues(alpha: 0.85),
+      sheenWidth: 0.7,
+      medallionInk: accent,
+      titleInk: titleInk,
+      secondaryInk: secondaryInk,
+      liveDotColor: live ? accent : const Color(0x00000000),
+      liveDotGlow: live
+          ? accent.withValues(alpha: 0.35)
+          : const Color(0x00000000),
+    );
   }
 
   static HeroStatusCapsulePalette lerp(
@@ -767,6 +727,7 @@ class HeroStatusGlassCapsuleState extends State<HeroStatusGlassCapsule>
     return HeroStatusCapsulePalette.resolve(
       state: widget.state,
       brightness: Theme.of(context).brightness,
+      surge: SurgeTheme.of(context),
     );
   }
 

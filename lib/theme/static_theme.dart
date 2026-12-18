@@ -117,6 +117,7 @@ class StaticThemeSpec {
       heroPause: Color(0xFFFF9500),
       heroStop: Color(0xFFBA1A1A),
       onHeroAction: Color(0xFFFFFFFF),
+      heroLink: Color(0xFF0B728A),
     ),
   );
 
@@ -151,6 +152,7 @@ class StaticThemeSpec {
       heroPause: Color(0xFFFF9F0A),
       heroStop: Color(0xFFFF453A),
       onHeroAction: Color(0xFFFFFFFF),
+      heroLink: Color(0xFF22D3EE),
     ),
   );
 
@@ -185,6 +187,7 @@ class StaticThemeSpec {
       heroPause: Color(0xFFFF9500),
       heroStop: Color(0xFFBA1A1A),
       onHeroAction: Color(0xFFFFFFFF),
+      heroLink: Color(0xFF0C7C71),
     ),
   );
 
@@ -219,6 +222,7 @@ class StaticThemeSpec {
       heroPause: Color(0xFFFF9F0A),
       heroStop: Color(0xFFFF453A),
       onHeroAction: Color(0xFFFFFFFF),
+      heroLink: Color(0xFF23D3C0),
     ),
   );
 }

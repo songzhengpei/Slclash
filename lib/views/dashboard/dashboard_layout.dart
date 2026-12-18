@@ -121,6 +121,35 @@ class DashboardResponsiveLayout {
   double get modeHitHeight => math.max(44, modeTrackHeight);
   double get proxyFieldsHeight => math.max(44, 22 * textScale + 8);
 
+  /// Visual height shared by the mode track and the group/node plate so the
+  /// two dock rows stay optically level at every text scale. Deriving both
+  /// from one formula is what keeps them equal; comparing two independent
+  /// `max()` calls is what made them drift apart (36 dp vs 38 dp).
+  double get controlRowHeight =>
+      math.max(geometry(38), 22 * textScale + geometry(10));
+
+  /// Layout box for a dock row: at least the 44 dp touch target.
+  double get controlHitHeight => math.max(44, controlRowHeight);
+
+  /// Distance from a dock row's visual plate to its touch-target edge. Any
+  /// gap bordering a dock row must subtract this to land on the intended
+  /// *visual* spacing.
+  double get controlInset => (controlHitHeight - controlRowHeight) / 2;
+
+  /// Visual gap between hero rows.
+  double get heroRowGap => geometry(10);
+
+  /// Visual gap between the two dock rows' touch targets.
+  double get dockRowGap => math.max(0.0, heroRowGap - controlInset * 2);
+
+  /// Card padding that reads as [heroCardPadding] once the dock's bottom
+  /// touch-target inset is taken into account.
+  double get heroCardPadding => geometry(16);
+  double get heroCardPaddingBottom => heroCardPadding - controlInset;
+
+  /// Status strip height: sized for the 40 dp glyph plus inner padding.
+  double get heroStatusHeight => geometry(52);
+
   double get maxDashboardExpansion =>
       geometry(maxHeroExpansion + maxNetworkExpansion);
 
@@ -191,25 +220,40 @@ class DashboardResponsiveLayout {
   double get cardRadius => geometry(26);
   double get cardHorizontalPadding => geometry(18);
 
-  // Reserve room for both network and session time even when disconnected.
+  /// Status strip height. The session row no longer reserves room for network
+  /// transport or elapsed time — neither appears in the strip any more.
   double statusHeight(bool sessionRow) =>
-      sessionRow ? math.max(geometry(90), 46 * textScale) : legacy(80);
+      sessionRow ? heroStatusHeight : legacy(80);
 
+  /// Natural hero height derived from the rows it actually lays out. The old
+  /// formula reserved 90 dp for a 48 dp strip and a fixed 252 dp total, which
+  /// left a slab of dead space at the card's foot on taller viewports.
   double get heroNaturalHeight {
     final topRow = legacy(heroIdentityEnabled ? 44 : 28);
     final reflowExtra = requiresReflow ? legacy(36) : 0.0;
     final textExtra = requiresReflow
         ? legacy(48) * math.max(0, textScale - 1)
         : 0.0;
-    return legacy(heroIdentityEnabled ? 10 : 18) +
+    if (heroIdentityEnabled) {
+      return heroCardPadding +
+          topRow +
+          reflowExtra +
+          textExtra +
+          heroRowGap +
+          heroStatusHeight +
+          (heroRowGap - controlInset) +
+          controlHitHeight +
+          dockRowGap +
+          controlHitHeight +
+          heroCardPaddingBottom;
+    }
+    return legacy(18) +
         topRow +
         reflowExtra +
         textExtra +
-        legacy(heroIdentityEnabled ? 4 : 16) +
-        statusHeight(heroIdentityEnabled) +
-        (heroIdentityEnabled
-            ? legacy(4 + 12) + modeHitHeight + proxyFieldsHeight
-            : legacy(12 + 34 + 10 + 34 + 16));
+        legacy(16) +
+        statusHeight(false) +
+        legacy(12 + 34 + 10 + 34 + 16);
   }
 
   factory DashboardResponsiveLayout.fromViewport({

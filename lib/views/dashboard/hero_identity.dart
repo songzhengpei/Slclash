@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
@@ -8,17 +6,18 @@ const bool heroIdentityEnabled =
 
 enum HeroLinkState { idle, changing, active, paused, failed }
 
-/// Precision micro-engraved 06 medallion representing VPN link ownership.
+/// Precision 06 fork glyph representing VPN link ownership.
 ///
-/// Renders a translucent circular glass badge (default 28 dp, scaled to
-/// [height]) with a crisp 1.8 dp round-cap/round-join fork glyph that
-/// distinguishes all five [HeroLinkState] phases.
+/// Draws the bare round-cap/round-join fork glyph — no glass disc, rim or
+/// radial highlight — scaled to fill [height] (default 40 dp). The five
+/// [HeroLinkState] phases are told apart by the glyph's own geometry
+/// (break /贯通 / double bar / X / triple dot), never by colour alone.
 class HeroIdentityMark extends StatelessWidget {
   const HeroIdentityMark({
     super.key,
     required this.state,
     required this.ink,
-    this.height = 28,
+    this.height = 40,
     this.luminous = false,
   });
 
@@ -54,50 +53,18 @@ class _MedallionPainter extends CustomPainter {
     final side = size.shortestSide;
     if (side <= 0) return;
 
-    final scale = side / 28.0;
+    // The glyph replaces the former glass medallion: it is scaled to fill the
+    // box (~78 % of the width) and centred on its own bounding box instead of
+    // sitting inside a 28 dp disc.
+    const glyphCenter = Offset(13.65, 12.9);
+    final scale = side / 22.6;
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = side / 2;
 
-    // 1. Circular translucent glass medallion base.
-    final discRect = Rect.fromCircle(center: center, radius: radius);
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()..color = ink.withValues(alpha: luminous ? 0.14 : 0.09),
-    );
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..shader = ui.Gradient.radial(
-          center + Offset(-radius * 0.35, -radius * 0.42),
-          radius * 1.35,
-          [
-            luminous
-                ? Color.lerp(Colors.white, ink, 0.35)!.withValues(alpha: 0.32)
-                : Colors.white.withValues(alpha: 0.34),
-            Colors.white.withValues(alpha: 0),
-          ],
-        ),
-    );
-
-    // Subtle specular circular rim.
-    final rimWidth = 0.75 * scale;
-    canvas.drawCircle(
-      center,
-      radius - rimWidth / 2,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = rimWidth
-        ..shader = ui.Gradient.linear(discRect.topLeft, discRect.bottomRight, [
-          ink.withValues(alpha: luminous ? 0.38 : 0.24),
-          ink.withValues(alpha: luminous ? 0.12 : 0.07),
-        ]),
-    );
-
-    // 2. Micro-engraved 06 fork glyph in 28x28 normalized space (16dp glyph).
     canvas.save();
-    canvas.translate(center.dx - 14 * scale, center.dy - 14 * scale);
+    canvas.translate(
+      center.dx - glyphCenter.dx * scale,
+      center.dy - glyphCenter.dy * scale,
+    );
     canvas.scale(scale);
 
     const origin = Offset(6.8, 14.0);

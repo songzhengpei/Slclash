@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
-    'micro-engraved 06 medallion keeps square footprint and paints distinct state cues',
+    'bare 06 fork glyph keeps square footprint and paints distinct state cues',
     (tester) async {
       for (final luminous in [false, true]) {
         for (final state in HeroLinkState.values) {
@@ -18,11 +18,12 @@ void main() {
             ),
           );
           final mark = find.byType(HeroIdentityMark);
-          expect(tester.getSize(mark), const Size(28, 28));
+          expect(tester.getSize(mark), const Size(40, 40));
           final canvas = find.descendant(
             of: mark,
             matching: find.byType(CustomPaint),
           );
+          // No glass disc, rim or radial gleam: the glyph is drawn bare.
           expect(
             find.descendant(of: mark, matching: find.byType(DecoratedBox)),
             findsNothing,
@@ -38,10 +39,6 @@ void main() {
             _ => 1,
           };
           final pattern = paints
-            // Circular translucent glass medallion base, radial gleam, rim.
-            ..circle(radius: 14)
-            ..circle(radius: 14)
-            ..circle(style: PaintingStyle.stroke)
             // Lower muted branch.
             ..path(style: PaintingStyle.stroke)
             // Upper state-specific primary branch.
