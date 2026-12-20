@@ -1,6 +1,4 @@
-import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -12,10 +10,12 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'dashboard_layout.dart';
 import 'dashboard_modules.dart';
+import 'dashboard_modules_rows.dart';
 import 'dashboard_surface.dart';
 import 'widgets/dashboard_bento_grid.dart';
 
@@ -51,12 +51,18 @@ class DashboardModuleEditor extends ConsumerStatefulWidget {
       _DashboardModuleEditorState();
 }
 
-class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
-  static const double _topAutoScrollZone = 110;
-  static const double _bottomAutoScrollZone = 130;
-  static const double _autoScrollMaxStep = 11.0;
+class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
+    with SingleTickerProviderStateMixin {
+  static const _edge = 76.0;
+  final _viewport = GlobalKey();
+  late final Ticker _autoScroll;
+  Duration _lastFrame = Duration.zero;
+  double _velocity = 0;
 
   final _scroll = ScrollController();
+  final _readouts = {
+    for (final m in DashboardModule.values) m: DashboardReadout(),
+  };
   final _keys = {for (final m in DashboardModule.values) m: GlobalKey()};
   final _undo = <List<DashboardModule>>[];
 
@@ -64,20 +70,23 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
   List<DashboardModule>? _dragUndoSnapshot;
   LocalHistoryEntry? _entry;
   ModalRoute<dynamic>? _owner;
-  Timer? _autoScrollTimer;
-  double? _dragPointerY;
-  double _viewportHeight = 800;
   double _previousOffset = 0;
   bool _saving = false;
-  bool _dragging = false;
-  bool _initialBrowseDrag = false;
+  DashboardModule? _dragged;
+  bool get _dragging => _dragged != null;
 
   bool get _editing => _draft != null;
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
 
   @override
+  void initState() {
+    super.initState();
+    _autoScroll = createTicker(_stepAutoScroll);
+  }
+
+  @override
   void dispose() {
-    _stopAutoScroll();
+    _autoScroll.dispose();
     final entry = _entry;
     _entry = null;
     if (entry != null) {
@@ -90,7 +99,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
     super.dispose();
   }
 
-  void _begin({bool dragging = false}) {
+  void _begin() {
     if (!_editing) {
       if (!ref.read(dashboardModulesReadyProvider)) return;
       _previousOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -111,12 +120,9 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
     final current =
         _draft ??
         List<DashboardModule>.unmodifiable(ref.read(dashboardModulesProvider));
-    if (dragging) {
-      _dragUndoSnapshot = current;
-    }
     setState(() {
       _draft = current;
-      _dragging = dragging;
+      _dragged = null;
     });
   }
 
@@ -126,18 +132,18 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
     final entry = _entry;
     _entry = null;
     entry?.remove();
+    final offset = restore
+        ? _previousOffset
+        : (_scroll.hasClients ? _scroll.offset : 0.0);
     _undo.clear();
     setState(() {
       _draft = null;
-      _dragging = _saving = _initialBrowseDrag = false;
+      _dragged = null;
+      _saving = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || _editing) return;
-      _scroll.jumpTo(
-        restore
-            ? math.min(_previousOffset, _scroll.position.maxScrollExtent)
-            : 0,
-      );
+      _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
     });
   }
 
@@ -161,7 +167,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
   }
 
   void _change(List<DashboardModule> next) {
-    if (!_editing || _saving || _draft == null || listEquals(_draft, next)) {
+    if (_dragging || _saving || _draft == null || listEquals(_draft, next)) {
       return;
     }
     _undo.add(_draft!);
@@ -169,20 +175,14 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
   }
 
   void _onDragStarted(DashboardModule module) {
-    if (_saving) return;
-    if (!_editing) {
-      HapticFeedback.mediumImpact();
-      _initialBrowseDrag = true;
-      _begin(dragging: true);
-      return;
-    }
+    if (!_editing || _saving || _dragging) return;
     HapticFeedback.selectionClick();
     _dragUndoSnapshot = _draft;
-    setState(() => _dragging = true);
+    setState(() => _dragged = module);
   }
 
   void _onReorderLive(DashboardModule dragged, DashboardModule target) {
-    if (!_editing || _saving || _draft == null) return;
+    if (!_editing || !_dragging || _saving || _draft == null) return;
     final from = _draft!.indexOf(dragged);
     final to = _draft!.indexOf(target);
     if (from < 0 || to < 0 || from == to) return;
@@ -193,88 +193,140 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
     setState(() => _draft = List<DashboardModule>.unmodifiable(next));
   }
 
-  void _endDrag() {
+  void _placeBeside(DashboardModule dragged, DashboardModule neighbour) {
+    final draft = _draft;
+    if (draft == null ||
+        !_dragging ||
+        _saving ||
+        dragged == neighbour ||
+        dragged.span != BentoSpan.half ||
+        neighbour.span != BentoSpan.half) {
+      return;
+    }
+    final next = draft.toList()..remove(dragged);
+    final index = next.indexOf(neighbour);
+    if (index < 0 || !draft.contains(dragged)) return;
+    next.insert(index + 1, dragged);
+    if (listEquals(next, draft)) return;
+    HapticFeedback.selectionClick();
+    setState(() => _draft = List.unmodifiable(next));
+  }
+
+  void _endDrag({bool cancelled = false}) {
     _stopAutoScroll();
     final snapshot = _dragUndoSnapshot;
     _dragUndoSnapshot = null;
     if (snapshot != null && _draft != null && !listEquals(snapshot, _draft)) {
-      _undo.add(snapshot);
+      if (cancelled) {
+        _draft = snapshot;
+      } else {
+        _undo.add(snapshot);
+      }
     }
-    if ((_dragging || _initialBrowseDrag) && mounted) {
+    if (_dragging && mounted) {
       setState(() {
-        _dragging = false;
-        _initialBrowseDrag = false;
+        _dragged = null;
       });
     }
   }
 
+  RenderBox? get _bounds =>
+      _viewport.currentContext?.findRenderObject() as RenderBox?;
+
+  // Keep both edge scrolling and selection reveals clear of the floating bar.
+  double _visibleHeight(RenderBox box) =>
+      box.size.height - SurgeBottomNavLayout.mainPageBottomPadding(context);
+
   void _onPointerMove(PointerMoveEvent event) {
     if (!_dragging) return;
-    _dragPointerY = event.position.dy;
-    _updateAutoScroll();
-  }
-
-  void _updateAutoScroll() {
-    final dy = _dragPointerY;
-    final inEdgeZone =
-        dy != null &&
-        (dy < _topAutoScrollZone ||
-            dy > _viewportHeight - _bottomAutoScrollZone);
-    if (inEdgeZone) {
-      _autoScrollTimer ??= Timer.periodic(
-        const Duration(milliseconds: 16),
-        (_) => _stepAutoScroll(),
-      );
-    } else {
-      _autoScrollTimer?.cancel();
-      _autoScrollTimer = null;
-    }
-  }
-
-  void _stepAutoScroll() {
-    final dy = _dragPointerY;
-    if (!mounted || !_dragging || !_scroll.hasClients || dy == null) {
+    final box = _bounds;
+    if (box == null) return;
+    final y = box.globalToLocal(event.position).dy;
+    final remaining = _visibleHeight(box) - y;
+    final depth = (1 - math.min(y, remaining) / _edge).clamp(0.0, 1.0);
+    if (depth == 0) {
       _stopAutoScroll();
       return;
     }
-    double delta = 0;
-    if (dy < _topAutoScrollZone) {
-      final t = ((_topAutoScrollZone - dy) / _topAutoScrollZone).clamp(
-        0.18,
-        1.0,
-      );
-      delta = -_autoScrollMaxStep * t;
-    } else if (dy > _viewportHeight - _bottomAutoScrollZone) {
-      final t =
-          ((dy - (_viewportHeight - _bottomAutoScrollZone)) /
-                  _bottomAutoScrollZone)
-              .clamp(0.18, 1.0);
-      delta = _autoScrollMaxStep * t;
+    _velocity = (y < remaining ? -1 : 1) * (72 + 590 * depth * depth);
+    if (!_autoScroll.isActive) {
+      _lastFrame = Duration.zero;
+      _autoScroll.start();
     }
-    if (delta == 0) return;
-    final next = (_scroll.offset + delta).clamp(
+  }
+
+  void _stepAutoScroll(Duration elapsed) {
+    if (!_dragging || !_scroll.hasClients) {
+      _stopAutoScroll();
+      return;
+    }
+    final seconds = (elapsed - _lastFrame).inMicroseconds.clamp(0, 50000) / 1e6;
+    _lastFrame = elapsed;
+    if (seconds == 0) return;
+    final next = (_scroll.offset + _velocity * seconds).clamp(
       0.0,
       _scroll.position.maxScrollExtent,
     );
-    if ((next - _scroll.offset).abs() > 0.1) {
+    if (next == _scroll.offset) {
+      _stopAutoScroll();
+    } else {
       _scroll.jumpTo(next);
     }
   }
 
   void _stopAutoScroll() {
-    _autoScrollTimer?.cancel();
-    _autoScrollTimer = null;
-    _dragPointerY = null;
+    if (_autoScroll.isActive) _autoScroll.stop();
+  }
+
+  void _reveal(DashboardModule module) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_editing || _dragging || !_scroll.hasClients) return;
+      final box = _bounds;
+      final tile =
+          _keys[module]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || tile == null || !tile.attached) return;
+      final top = tile.localToGlobal(Offset.zero, ancestor: box).dy;
+      final hidden = top + tile.size.height - _visibleHeight(box);
+      final delta = top < 0 ? top - 8 : math.max(0.0, hidden);
+      if (delta.abs() < 1) return;
+      final next = (_scroll.offset + delta).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scroll.jumpTo(next);
+      } else {
+        _scroll.animateTo(
+          next,
+          duration: const Duration(milliseconds: 210),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  void _undoChange() {
+    if (_undo.isEmpty || _saving || _dragging || _draft == null) return;
+    final current = _draft!;
+    final previous = _undo.removeLast();
+    HapticFeedback.selectionClick();
+    setState(() => _draft = previous);
+    for (final module in previous) {
+      if (!current.contains(module)) {
+        _reveal(module);
+        break;
+      }
+    }
   }
 
   void _removeModule(DashboardModule module) {
-    if (!_editing || _saving || _draft == null) return;
+    if (_dragging || _saving || _draft == null) return;
     HapticFeedback.selectionClick();
     _change(_draft!.where((m) => m != module).toList());
   }
 
   void _moveModuleByDelta(DashboardModule module, int delta) {
-    if (!_editing || _saving || _draft == null) return;
+    if (_dragging || _saving || _draft == null) return;
     final from = _draft!.indexOf(module);
     final to = (from + delta).clamp(0, _draft!.length - 1);
     if (from < 0 || from == to) return;
@@ -288,6 +340,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
   Future<void> _pick(
     DashboardResponsiveLayout layout, {
     DashboardModule? replaced,
+    DashboardModule? after,
   }) async {
     if (_saving || _dragging) return;
     if (!_editing) _begin();
@@ -298,6 +351,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
       props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (_) => _ModuleLibrary(
         current: draft,
+        halfOnly: after != null,
         replaced: replaced,
         builder: widget.moduleBuilder,
         layout: layout,
@@ -313,9 +367,17 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
       next[index] = chosen;
     } else {
       if (next.contains(chosen)) return;
-      next.add(chosen);
+      if (after == null) {
+        next.add(chosen);
+      } else {
+        final index = next.indexOf(after);
+        if (index < 0 || chosen.span != BentoSpan.half) return;
+        next.insert(index + 1, chosen);
+      }
     }
+    HapticFeedback.selectionClick();
     _change(next);
+    _reveal(chosen);
   }
 
   @override
@@ -360,12 +422,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
               constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
-              onPressed: busy || _undo.isEmpty
-                  ? null
-                  : () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _draft = _undo.removeLast());
-                    },
+              onPressed: busy || _undo.isEmpty ? null : _undoChange,
               icon: const SlIcon(SurgeIcons.undo, size: 20),
             ),
             const SizedBox(width: 2),
@@ -374,7 +431,10 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
               style: compactActionStyle.copyWith(
                 foregroundColor: WidgetStatePropertyAll(surge.textPrimary),
               ),
-              child: Text(zh ? '取消' : 'Cancel'),
+              child: Text(
+                zh ? '取消' : 'Cancel',
+                style: context.typography.controlLabel,
+              ),
             ),
             TextButton(
               onPressed: busy ? null : _save,
@@ -394,10 +454,9 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
         surge: surge,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            _viewportHeight = MediaQuery.sizeOf(context).height;
             final layout = DashboardResponsiveLayout.fromViewport(
               viewportWidth: constraints.maxWidth,
-              viewportHeight: _viewportHeight,
+              viewportHeight: MediaQuery.sizeOf(context).height,
               textScaler: MediaQuery.textScalerOf(context),
             );
             final x = math.max(
@@ -405,14 +464,16 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
               (constraints.maxWidth - layout.contentMaxWidth) / 2,
             );
             final empty = ready && modules.isEmpty;
+            final showHint = _editing && modules.isNotEmpty;
+            final hintGap = layout.geometry(12);
             final allAdded = modules.length >= DashboardModule.values.length;
 
             return AbsorbPointer(
               absorbing: _saving,
               child: Listener(
+                key: _viewport,
                 onPointerMove: _onPointerMove,
-                onPointerUp: (_) => _endDrag(),
-                onPointerCancel: (_) => _endDrag(),
+                onPointerCancel: (_) => _endDrag(cancelled: true),
                 child: CustomScrollView(
                   controller: _scroll,
                   // The deck is bounded by the catalogue. Keep off-screen
@@ -430,13 +491,17 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
                         layout.pageTopPadding,
                         x,
                         SurgeBottomNavLayout.mainPageBottomPadding(context) +
-                            DashboardResponsiveLayout.scrollEndBottomGap,
+                            (_editing
+                                ? layout.geometry(8)
+                                : DashboardResponsiveLayout.scrollEndBottomGap),
                       ),
                       sliver: SliverMainAxisGroup(
                         slivers: [
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: EdgeInsets.only(bottom: layout.cardGap),
+                              padding: EdgeInsets.only(
+                                bottom: showHint ? hintGap : layout.cardGap,
+                              ),
                               child: ExcludeSemantics(
                                 excluding: _editing,
                                 child: IgnorePointer(
@@ -453,14 +518,26 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
                               ),
                             ),
                           ),
+                          if (showHint)
+                            SliverToBoxAdapter(
+                              child: Padding(
+                                padding: EdgeInsets.only(bottom: hintGap),
+                                child: Text(
+                                  zh
+                                      ? '轻点替换，按住拖动排序'
+                                      : 'Tap to replace, hold and drag to reorder',
+                                  textAlign: TextAlign.center,
+                                  style: context.typography.detailLabel
+                                      .copyWith(color: surge.textSecondary),
+                                ),
+                              ),
+                            ),
                           if (modules.isNotEmpty)
                             SliverToBoxAdapter(
                               child: DashboardBentoGrid(
                                 layout: layout,
                                 modules: modules,
                                 editing: _editing,
-                                useEditDragDelay:
-                                    _editing && !_initialBrowseDrag,
                                 longPressHint: zh ? '编辑仪表盘' : 'Edit dashboard',
                                 onLongPressModule: (_) {
                                   HapticFeedback.mediumImpact();
@@ -468,79 +545,58 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
                                 },
                                 onTapEditModule: (module) =>
                                     _pick(layout, replaced: module),
+                                onFillSlot:
+                                    !busy &&
+                                        DashboardModule.values.any(
+                                          (m) =>
+                                              m.span == BentoSpan.half &&
+                                              !modules.contains(m),
+                                        )
+                                    ? (m) => _pick(layout, after: m)
+                                    : null,
+                                draggedModule: _dragged,
+                                onDropBeside: _placeBeside,
                                 onRemoveModule: _removeModule,
-                                onDragStarted: _onDragStarted,
+                                onDragStarted: busy ? null : _onDragStarted,
                                 onDragEnded: _endDrag,
                                 onReorderLive: _onReorderLive,
                                 onMoveModule: _moveModuleByDelta,
-                                tileBuilder:
-                                    (layout, module, {required compactWide}) =>
-                                        KeyedSubtree(
-                                          key: _keys[module],
-                                          child: widget.moduleBuilder(
-                                            layout,
-                                            module,
-                                            preview: _editing,
-                                            sample: false,
-                                          ),
-                                        ),
-                                feedbackBuilder:
-                                    (layout, module, {required compactWide}) =>
-                                        widget.moduleBuilder(
-                                          layout,
-                                          module,
-                                          preview: true,
-                                          sample: false,
-                                        ),
+                                tileBuilder: (layout, module) =>
+                                    DashboardReadoutScope(
+                                      key: _keys[module],
+                                      readout: _readouts[module]!,
+                                      child: widget.moduleBuilder(
+                                        layout,
+                                        module,
+                                        preview: _editing,
+                                        sample: false,
+                                      ),
+                                    ),
+                                feedbackBuilder: (layout, module) =>
+                                    DashboardReadoutScope(
+                                      readout: _readouts[module]!,
+                                      child: widget.moduleBuilder(
+                                        layout,
+                                        module,
+                                        preview: true,
+                                        sample: false,
+                                      ),
+                                    ),
                               ),
                             ),
-                          if (_editing)
+                          if (_editing || empty)
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: EdgeInsets.only(
-                                  top: modules.isEmpty
-                                      ? layout.geometry(8)
-                                      : layout.geometry(16),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    _AddModuleButton(
-                                      key: const ValueKey('add-module'),
-                                      layout: layout,
-                                      zh: zh,
-                                      enabled: !allAdded && !busy,
-                                      allAdded: allAdded,
-                                      onTap: () => _pick(layout),
-                                    ),
-                                    SizedBox(height: layout.geometry(12)),
-                                    _PresetSegmentedBar(
-                                      layout: layout,
-                                      current: modules,
-                                      zh: zh,
-                                      enabled: !busy,
-                                      onSelect: (preset) {
-                                        HapticFeedback.selectionClick();
-                                        _change(preset.modules);
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          else if (empty)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  top: layout.geometry(8),
+                                  top: layout.geometry(
+                                    modules.isEmpty ? 8 : 14,
+                                  ),
                                 ),
                                 child: _AddModuleButton(
                                   key: const ValueKey('add-module'),
-                                  layout: layout,
+                                  count: modules.length,
                                   zh: zh,
-                                  enabled: true,
-                                  allAdded: false,
+                                  enabled: !busy && !allAdded,
                                   onTap: () => _pick(layout),
                                 ),
                               ),
@@ -559,353 +615,64 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor> {
   }
 }
 
-/// Sculpted frosted-ceramic full-width capsule for appending a dashboard module.
 class _AddModuleButton extends StatelessWidget {
   const _AddModuleButton({
     super.key,
-    required this.layout,
+    required this.count,
     required this.zh,
     required this.enabled,
-    required this.allAdded,
     required this.onTap,
   });
-
-  final DashboardResponsiveLayout layout;
-  final bool zh;
-  final bool enabled;
-  final bool allAdded;
+  final int count;
+  final bool zh, enabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final radiusValue = layout.geometry(14);
-    final radius = BorderRadius.circular(radiusValue);
-    final height = math.max(
-      44.0,
-      20 * layout.textScale + layout.geometry(18),
-    );
-    final label = allAdded
+    final total = DashboardModule.values.length;
+    final full = count == total;
+    final label = full
         ? (zh ? '已添加全部组件' : 'All widgets added')
         : (zh ? '添加组件' : 'Add widget');
-
-    final decoration = BoxDecoration(
-      borderRadius: radius,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: allAdded
-            ? (dark
-                  ? [
-                      surge.fill.withValues(alpha: 0.6),
-                      surge.fill.withValues(alpha: 0.45),
-                    ]
-                  : [
-                      surge.fill.withValues(alpha: 0.85),
-                      surge.fill.withValues(alpha: 0.65),
-                    ])
-            : (dark
-                  ? const [Color(0xFF2B2D31), Color(0xFF222428)]
-                  : const [Color(0xFFFFFFFF), Color(0xFFF6F6F2)]),
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: allAdded ? 0.08 : 0.13)
-            : surge.separator.withValues(alpha: allAdded ? 0.65 : 0.92),
-        width: 0.75,
-      ),
-      boxShadow: allAdded
-          ? null
-          : [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
-                offset: const Offset(0, 1.5),
-                blurRadius: 5,
-                spreadRadius: -0.5,
-              ),
-            ],
-    );
-
-    return Semantics(
-      button: true,
+    final radius = BorderRadius.circular(15);
+    return SurgePressable(
       enabled: enabled,
-      label: label,
-      child: SurgePressable(
-        enabled: enabled,
-        onTap: enabled ? onTap : null,
-        borderRadius: radius,
-        overlayOpacity: dark ? 0.08 : 0.05,
-        child: DecoratedBox(
-          decoration: decoration,
-          child: CustomPaint(
-            painter: allAdded
-                ? null
-                : _EditTopSheenRimPainter(
-                    radius: radiusValue,
-                    color: Colors.white.withValues(alpha: dark ? 0.10 : 0.85),
-                    strokeWidth: 0.75,
-                    inset: 0.75,
-                  ),
-            child: SizedBox(
-              height: height,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!allAdded) ...[
-                        SlIcon(SurgeIcons.add, size: 17, color: surge.green),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.controlLabel.copyWith(
-                            color: allAdded ? surge.textSecondary : surge.green,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+      onTap: enabled ? onTap : null,
+      borderRadius: radius,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: full ? Colors.transparent : surge.fill,
+          borderRadius: radius,
         ),
-      ),
-    );
-  }
-}
-
-/// Recessed-groove + elevated-keycap preset selector matching the Hero card's
-/// tactile Mode Segmented Control.
-class _PresetSegmentedBar extends StatelessWidget {
-  const _PresetSegmentedBar({
-    required this.layout,
-    required this.current,
-    required this.zh,
-    required this.enabled,
-    required this.onSelect,
-  });
-
-  final DashboardResponsiveLayout layout;
-  final List<DashboardModule> current;
-  final bool zh;
-  final bool enabled;
-  final ValueChanged<DashboardPreset> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    const presets = DashboardPreset.values;
-    final activeIndex = presets.indexWhere(
-      (preset) => listEquals(preset.modules, current),
-    );
-    final hasMatch = activeIndex >= 0;
-    final resolvedIndex = hasMatch ? activeIndex : 0;
-
-    final trackHeight = math.max(
-      layout.geometry(38),
-      20 * layout.textScale + layout.geometry(14),
-    );
-    final hitHeight = math.max(44.0, trackHeight);
-    final outerRadius = layout.geometry(13);
-    final thumbRadius = layout.geometry(10);
-    final outerCorners = BorderRadius.circular(outerRadius);
-    final thumbCorners = BorderRadius.circular(thumbRadius);
-    final padding = EdgeInsets.all(layout.legacy(3));
-
-    final selectedInk = dark ? Colors.white : const Color(0xFF181816);
-    final unselectedInk = dark
-        ? const Color(0xFFA6A6A0)
-        : const Color(0xFF5C5C57);
-
-    final trackDecoration = BoxDecoration(
-      borderRadius: outerCorners,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? const [Color(0xFF161718), Color(0xFF1C1D1E)]
-            : const [Color(0xFFE9E8E2), Color(0xFFEFEEE9)],
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.10)
-            : const Color(0xFFD2D1CB),
-        width: 0.65,
-      ),
-    );
-
-    final thumbDecoration = BoxDecoration(
-      borderRadius: thumbCorners,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? const [Color(0xFF383A3D), Color(0xFF2E3032)]
-            : const [Color(0xFFFFFFFF), Color(0xFFF7F7F3)],
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.16)
-            : Colors.black.withValues(alpha: 0.08),
-        width: 0.75,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: dark ? 0.35 : 0.11),
-          offset: const Offset(0, 1.5),
-          blurRadius: 5,
-          spreadRadius: -0.5,
-        ),
-      ],
-    );
-
-    return SizedBox(
-      height: hitHeight,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          SizedBox(
-            height: trackHeight,
-            width: double.infinity,
-            child: DecoratedBox(
-              decoration: trackDecoration,
-              child: Padding(
-                padding: padding,
-                child: AnimatedOpacity(
-                  opacity: hasMatch ? 1.0 : 0.0,
-                  duration: reduceMotion ? Duration.zero : SurgeMotion.state,
-                  curve: SurgeMotion.stateCurve,
-                  child: AnimatedAlign(
-                    alignment: AlignmentDirectional(
-                      presets.length > 1
-                          ? 2 * resolvedIndex / (presets.length - 1) - 1
-                          : 0,
-                      0,
-                    ),
-                    duration: reduceMotion
-                        ? Duration.zero
-                        : SurgeMotion.container,
-                    curve: SurgeMotion.stateCurve,
-                    child: FractionallySizedBox(
-                      widthFactor: 1 / presets.length,
-                      heightFactor: 1,
-                      child: DecoratedBox(
-                        decoration: thumbDecoration,
-                        child: CustomPaint(
-                          painter: _EditTopSheenRimPainter(
-                            radius: thumbRadius,
-                            color: Colors.white.withValues(
-                              alpha: dark ? 0.14 : 0.92,
-                            ),
-                            strokeWidth: 0.75,
-                            inset: 0.75,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              for (final preset in presets)
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              spacing: 8,
+              children: [
+                if (!full)
+                  SlIcon(SurgeIcons.add, size: 18, color: surge.textPrimary),
                 Expanded(
-                  child: Semantics(
-                    selected: listEquals(preset.modules, current),
-                    button: true,
-                    child: SurgePressable(
-                      key: ValueKey(preset),
-                      enabled: enabled,
-                      compact: true,
-                      scaleFeedback: false,
-                      overlayOpacity: dark ? 0.08 : 0.05,
-                      borderRadius: thumbCorners,
-                      onTap: enabled ? () => onSelect(preset) : null,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: AnimatedDefaultTextStyle(
-                            duration: reduceMotion
-                                ? Duration.zero
-                                : SurgeMotion.state,
-                            curve: SurgeMotion.stateCurve,
-                            style: listEquals(preset.modules, current)
-                                ? context.typography.selectedModeTabLabel
-                                      .copyWith(color: selectedInk)
-                                : context.typography.modeTabLabel.copyWith(
-                                    color: unselectedInk,
-                                  ),
-                            child: Text(
-                              preset.label(zh),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ),
+                  child: Text(
+                    label,
+                    style: context.typography.controlLabel.copyWith(
+                      color: full ? surge.textSecondary : surge.textPrimary,
                     ),
                   ),
                 ),
-            ],
+                Text(
+                  '$count / $total',
+                  style: context.typography.detailLabel.copyWith(
+                    color: surge.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
-}
-
-class _EditTopSheenRimPainter extends CustomPainter {
-  const _EditTopSheenRimPainter({
-    required this.radius,
-    required this.color,
-    required this.strokeWidth,
-    required this.inset,
-  });
-
-  final double radius;
-  final Color color;
-  final double strokeWidth;
-  final double inset;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.shortestSide <= inset * 2 + 1) return;
-    final rect = Offset.zero & size;
-    final offset = inset + strokeWidth / 2;
-    final shape = RRect.fromRectAndRadius(
-      rect.deflate(offset),
-      Radius.circular(math.max(0, radius - offset)),
-    ).scaleRadii();
-    canvas.drawRRect(
-      shape,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          Offset(rect.center.dx, size.height * 0.45),
-          [color, color.withValues(alpha: 0)],
-        ),
-    );
-  }
-
-  @override
-  bool hitTest(Offset position) => false;
-
-  @override
-  bool shouldRepaint(_EditTopSheenRimPainter oldDelegate) =>
-      radius != oldDelegate.radius ||
-      color != oldDelegate.color ||
-      strokeWidth != oldDelegate.strokeWidth ||
-      inset != oldDelegate.inset;
 }

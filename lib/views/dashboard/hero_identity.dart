@@ -6,6 +6,10 @@ const bool heroIdentityEnabled =
 
 enum HeroLinkState { idle, changing, active, paused, failed }
 
+/// The first pass and the header light peak together at 1.2 seconds.
+const heroSweepDuration = Duration(milliseconds: 2400);
+const heroSignalCycle = Duration(milliseconds: 4000);
+
 /// Precision 06 fork glyph representing VPN link ownership.
 ///
 /// Draws the bare round-cap/round-join fork glyph — no glass disc, rim or
@@ -19,19 +23,26 @@ class HeroIdentityMark extends StatelessWidget {
     required this.ink,
     this.height = 40,
     this.luminous = false,
+    this.pauseOnPath = false,
   });
 
   final HeroLinkState state;
   final Color ink;
   final double height;
   final bool luminous;
+  final bool pauseOnPath;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox.square(
       dimension: height,
       child: CustomPaint(
-        painter: _MedallionPainter(state: state, ink: ink, luminous: luminous),
+        painter: _MedallionPainter(
+          state: state,
+          ink: ink,
+          luminous: luminous,
+          pauseOnPath: pauseOnPath,
+        ),
       ),
     );
   }
@@ -42,11 +53,13 @@ class _MedallionPainter extends CustomPainter {
     required this.state,
     required this.ink,
     required this.luminous,
+    required this.pauseOnPath,
   });
 
   final HeroLinkState state;
   final Color ink;
   final bool luminous;
+  final bool pauseOnPath;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -118,6 +131,11 @@ class _MedallionPainter extends CustomPainter {
           ..moveTo(tipX - 2.4, upperY - 2.2)
           ..lineTo(tipX, upperY)
           ..lineTo(tipX - 2.4, upperY + 2.2);
+      case HeroLinkState.paused when pauseOnPath:
+        // The double bar is centred on the adjoining strip.
+        upperPath
+          ..cubicTo(14.4, fork.dy, 14.6, upperY, 17.4, upperY)
+          ..lineTo(tipX, upperY);
       case HeroLinkState.paused:
       case HeroLinkState.changing:
       case HeroLinkState.failed:
@@ -146,6 +164,7 @@ class _MedallionPainter extends CustomPainter {
           canvas.drawCircle(Offset(x, 9.6), 1.05, dotPaint);
         }
       case HeroLinkState.paused:
+        if (pauseOnPath) break;
         for (final x in const [16.5, 19.7]) {
           canvas.drawLine(
             Offset(x, 7.2),
@@ -179,5 +198,6 @@ class _MedallionPainter extends CustomPainter {
   bool shouldRepaint(_MedallionPainter oldDelegate) =>
       state != oldDelegate.state ||
       ink != oldDelegate.ink ||
-      luminous != oldDelegate.luminous;
+      luminous != oldDelegate.luminous ||
+      pauseOnPath != oldDelegate.pauseOnPath;
 }

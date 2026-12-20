@@ -147,8 +147,8 @@ class DashboardResponsiveLayout {
   double get heroCardPadding => geometry(16);
   double get heroCardPaddingBottom => heroCardPadding - controlInset;
 
-  /// Status strip height: sized for the 40 dp glyph plus inner padding.
-  double get heroStatusHeight => geometry(52);
+  /// All three plates share a visual height, including at large text scales.
+  double get heroStatusHeight => controlRowHeight;
 
   double get maxDashboardExpansion =>
       geometry(maxHeroExpansion + maxNetworkExpansion);
@@ -300,24 +300,55 @@ class DashboardResponsiveLayout {
   }
 }
 
+/// Absorb a small width deficit on a fixed 1×1 tile. For longer names,
+/// truncate at a readable size instead of shrinking text without a limit.
+class DashboardTileLabel extends StatelessWidget {
+  const DashboardTileLabel(this.text, {super.key, required this.style});
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth:
+              constraints.maxWidth * (text.runes.length <= 4 ? 1.3 : 1.18),
+        ),
+        child: Text(
+          text,
+          style: style,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ),
+  );
+}
+
 /// Propagates layout and chrome hints from an enclosing Bento row to its tile.
 class DashboardBentoTileScope extends InheritedWidget {
   const DashboardBentoTileScope({
     super.key,
-    required this.compactWide,
     this.suppressTrailing = false,
+    this.browsing = false,
     required super.child,
   });
 
-  final bool compactWide;
   final bool suppressTrailing;
+  // The editor, drag overlay and library keep explicit module names.
+  final bool browsing;
+  static bool browsingOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<DashboardBentoTileScope>()
+          ?.browsing ??
+      false;
 
-  static bool compactWideOf(BuildContext context) {
-    return context
-            .dependOnInheritedWidgetOfExactType<DashboardBentoTileScope>()
-            ?.compactWide ??
-        false;
-  }
+  static bool present(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DashboardBentoTileScope>() !=
+      null;
 
   static bool suppressTrailingOf(BuildContext context) {
     return context
@@ -328,6 +359,6 @@ class DashboardBentoTileScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(DashboardBentoTileScope oldWidget) =>
-      compactWide != oldWidget.compactWide ||
+      browsing != oldWidget.browsing ||
       suppressTrailing != oldWidget.suppressTrailing;
 }

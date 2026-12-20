@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
@@ -15,6 +16,7 @@ import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/node_delay_badge.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_signal.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_living_surface.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/views/proxies/common.dart' as proxy_common;
@@ -105,14 +107,11 @@ enum HeroSession {
   bool get busy => mark == HeroLinkState.changing;
 
   String button(AppLocalizations labels, bool zh) => switch (this) {
-    starting => labels.starting,
-    stopping => labels.stopping,
-    pausing => labels.pausing,
-    resuming => labels.resuming,
-    active => zh ? '停止' : labels.stop,
-    paused => labels.resume,
+    pausing => zh ? '暂停' : 'Pause',
+    active || stopping => zh ? '停止' : labels.stop,
+    paused || resuming => labels.resume,
     failed => zh ? '重试' : 'Retry',
-    idle => labels.start,
+    idle || starting => labels.start,
   };
 
   String status(AppLocalizations labels, bool zh) => switch (this) {
@@ -120,7 +119,10 @@ enum HeroSession {
     active => labels.connected,
     paused => zh ? '智能暂停' : 'Paused',
     failed => zh ? '连接失败' : 'Failed',
-    _ => button(labels, zh),
+    starting => labels.starting,
+    stopping => labels.stopping,
+    pausing => labels.pausing,
+    resuming => labels.resuming,
   };
 }
 
@@ -446,7 +448,7 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
       _reportFailure();
     });
 
-    return HeroSessionPanel(
+    final panel = HeroSessionPanel(
       session: session,
       layout: widget.layout,
       allocatedHeight: widget.allocatedHeight,
@@ -478,6 +480,17 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
               sheen: _sheenController,
             ),
     );
+    if (session == null) return panel;
+    return TickerMode(
+      enabled:
+          ref.watch(appForegroundProvider) &&
+          ref.watch(
+            currentPageLabelProvider.select(
+              (page) => page == PageLabel.dashboard,
+            ),
+          ),
+      child: panel,
+    );
   }
 }
 
@@ -493,18 +506,37 @@ typedef LegacyHeroPresentation = ({
   AnimationController sheen,
 });
 
-HeroLinkState _heroSurfaceState(HeroSession session) => switch (session) {
-  HeroSession.active => HeroLinkState.active,
-  HeroSession.paused ||
-  HeroSession.pausing ||
-  HeroSession.resuming => HeroLinkState.paused,
-  HeroSession.failed => HeroLinkState.failed,
-  HeroSession.idle ||
-  HeroSession.starting ||
-  HeroSession.stopping => HeroLinkState.idle,
-};
+// Preserve the last confirmed status, including failed retries and stopping
+// from smart pause. Pending commands affect only the action and its lock.
+class _HeroSessionPanelState extends State<HeroSessionPanel> {
+  HeroSession? _confirmed;
 
-class HeroSessionPanel extends StatelessWidget {
+  @override
+  void didUpdateWidget(HeroSessionPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.session;
+    if (previous == null || !previous.busy) _confirmed = previous;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phase = widget.session;
+    if (phase != null && !phase.busy) return widget._panel(context, phase);
+    final display =
+        _confirmed ??
+        switch (phase) {
+          HeroSession.resuming => HeroSession.paused,
+          HeroSession.stopping || HeroSession.pausing => HeroSession.active,
+          _ => HeroSession.idle,
+        };
+    return widget._panel(context, display);
+  }
+}
+
+class HeroSessionPanel extends StatefulWidget {
+  @override
+  State<HeroSessionPanel> createState() => _HeroSessionPanelState();
+
   const HeroSessionPanel({
     super.key,
     required this.session,
@@ -517,10 +549,16 @@ class HeroSessionPanel extends StatelessWidget {
     required this.onAction,
     this.currentProfileId,
     this.allocatedHeight,
+    this.style = const bool.fromEnvironment('SL_HERO_BREATH')
+        ? HeroStatusStyle.breath
+        : const bool.fromEnvironment('SL_HERO_SIGNAL', defaultValue: true)
+        ? HeroStatusStyle.dots
+        : HeroStatusStyle.path,
     this.legacy,
   }) : assert((session == null) != (legacy == null));
 
   final HeroSession? session;
+  final HeroStatusStyle style;
   final DashboardResponsiveLayout layout;
   final String profileLabel;
   final int? currentProfileId;
@@ -540,14 +578,13 @@ class HeroSessionPanel extends StatelessWidget {
     };
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _panel(BuildContext context, HeroSession display) {
     final surge = SurgeTheme.of(context);
     final appLocalizations = context.appLocalizations;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
 
     if (session case final current?) {
-      final surfaceState = _heroSurfaceState(current);
+      final surfaceState = display.mark;
       final subscriptionSelector = _SubscriptionSelectorBar(
         profileLabel: profileLabel,
         currentProfileId: currentProfileId,
@@ -557,12 +594,14 @@ class HeroSessionPanel extends StatelessWidget {
       );
       final actionButton = _SessionAction(
         label: current.button(appLocalizations, zh),
+        display: display,
         session: current,
         onTap: onAction,
         layout: layout,
       );
 
       return HeroLivingSurface(
+        disconnecting: current == HeroSession.stopping,
         state: surfaceState,
         borderRadius: layout.geometry(22),
         constraints: allocatedHeight == null
@@ -601,7 +640,8 @@ class HeroSessionPanel extends StatelessWidget {
             // it instead of inheriting a different effective spacing.
             SizedBox(height: layout.heroRowGap),
             _SessionRow(
-              session: current,
+              style: style,
+              session: display,
               surfaceState: surfaceState,
               layout: layout,
             ),
@@ -722,17 +762,16 @@ class HeroSessionPanel extends StatelessWidget {
 
 /// The status and action both follow the same confirmed session.
 ///
-/// The strip is a three-part instrument: the bare fork glyph on the left, the
-/// light path across the middle, and the status word on the right. Network
-/// transport and elapsed time no longer appear here — they were secondary
-/// facts and never evidence of a start.
+/// All treatments share the same session label and dock geometry.
 class _SessionRow extends StatelessWidget {
   const _SessionRow({
+    required this.style,
     required this.session,
     required this.surfaceState,
     required this.layout,
   });
 
+  final HeroStatusStyle style;
   final HeroSession session;
   final HeroLinkState surfaceState;
   final DashboardResponsiveLayout layout;
@@ -740,22 +779,21 @@ class _SessionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final markSize = layout.geometry(40);
+    final markSize = layout.geometry(32);
     final luminous =
         surfaceState == HeroLinkState.active ||
         surfaceState == HeroLinkState.paused ||
         surfaceState == HeroLinkState.failed;
 
+    final signal = style != HeroStatusStyle.path;
     return HeroStatusGlassCapsule(
       state: surfaceState,
-      borderRadius: layout.geometry(14),
-      padding: EdgeInsets.symmetric(
-        horizontal: layout.geometry(12),
-        vertical: layout.geometry(6),
-      ),
-      minHeight: layout.geometry(52),
+      borderRadius: layout.geometry(13),
+      padding: signal
+          ? EdgeInsets.zero
+          : EdgeInsets.symmetric(horizontal: layout.geometry(12)),
+      minHeight: layout.heroStatusHeight,
       builder: (context, capsule) {
-        final showLiveDot = capsule.liveDotColor.a > 0.01;
         final status = Text(
           session.status(context.appLocalizations, zh),
           maxLines: 1,
@@ -765,10 +803,39 @@ class _SessionRow extends StatelessWidget {
           ),
         );
 
-        // The status word is laid out at its intrinsic width (capped so it
-        // ellipsises rather than squeezing the rail), which lets the path
-        // absorb every remaining pixel and keeps the word flush to the
-        // capsule's trailing edge.
+        if (signal) {
+          return SizedBox(
+            height: layout.heroStatusHeight,
+            child: HeroSignal(
+              state: session.mark,
+              ink: capsule.medallionInk,
+              labelWidth: TextPainter.computeWidth(
+                text: TextSpan(text: status.data, style: status.style),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+                locale: Localizations.localeOf(context),
+                maxLines: 1,
+              ),
+              breath: style == HeroStatusStyle.breath,
+              skyInk:
+                  HeroLivingPalette.isGrayBlack(SurgeTheme.of(context)) &&
+                      (surfaceState == HeroLinkState.idle ||
+                          surfaceState == HeroLinkState.active)
+                  ? capsule.secondaryInk
+                  : null,
+              label: _swapSession(
+                context,
+                KeyedSubtree(
+                  key: ValueKey(session),
+                  child: zh
+                      ? _centerHan(context, status, layout.heroStatusHeight)
+                      : status,
+                ),
+                status: true,
+              ),
+            ),
+          );
+        }
         final maxStatus = layout.cardInnerWidth * 0.45;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -778,6 +845,7 @@ class _SessionRow extends StatelessWidget {
               height: markSize,
               ink: capsule.medallionInk,
               luminous: luminous,
+              pauseOnPath: true,
             ),
             // The path starts inside the icon's own box (negative x) so it
             // leaves the fork tip on the same axis with no seam.
@@ -791,33 +859,7 @@ class _SessionRow extends StatelessWidget {
             SizedBox(width: layout.geometry(10)),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxStatus),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Flexible(child: status),
-                  if (showLiveDot) ...[
-                    SizedBox(width: layout.geometry(7)),
-                    ExcludeSemantics(
-                      child: Container(
-                        width: layout.geometry(6),
-                        height: layout.geometry(6),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: capsule.liveDotColor,
-                          boxShadow: [
-                            BoxShadow(
-                              color: capsule.liveDotGlow,
-                              blurRadius: 5,
-                              spreadRadius: 0.5,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+              child: status,
             ),
           ],
         );
@@ -826,198 +868,214 @@ class _SessionRow extends StatelessWidget {
   }
 }
 
+// Pin the alphabetic baseline to the row centre plus the distance to the
+// visual centre of a Han character. This avoids font-dependent line padding.
+Widget _centerHan(
+  BuildContext context,
+  Text text,
+  double height, {
+  double baselineOffsetEm = .35,
+}) {
+  final em = MediaQuery.textScalerOf(context).scale(text.style!.fontSize!);
+  return SizedBox(
+    height: height,
+    child: Baseline(
+      baseline: height / 2 + em * baselineOffsetEm,
+      baselineType: TextBaseline.alphabetic,
+      child: text,
+    ),
+  );
+}
+
+// Keep the dots, sky and light painted. Only the two labels exchange places.
+Widget _swapSession(BuildContext context, Widget child, {bool status = false}) {
+  if (MediaQuery.disableAnimationsOf(context) ||
+      !TickerMode.valuesOf(context).enabled) {
+    return child;
+  }
+  return ClipRect(
+    child: AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeInOut,
+      switchOutCurve: Curves.easeInOut,
+      transitionBuilder: (label, animation) => AnimatedBuilder(
+        animation: animation,
+        child: label,
+        builder: (_, content) {
+          final leaving = animation.status == AnimationStatus.reverse;
+          final shift = (1 - animation.value) * (status ? .12 : .22);
+          return ExcludeSemantics(
+            excluding: leaving,
+            child: FractionalTranslation(
+              translation: Offset(0, leaving ? -shift : shift),
+              child: Opacity(
+                opacity: const Interval(.44, 1).transform(animation.value),
+                child: content,
+              ),
+            ),
+          );
+        },
+      ),
+      layoutBuilder: (current, previous) => Stack(
+        alignment: status ? AlignmentDirectional.centerStart : Alignment.center,
+        children: [...previous, ?current],
+      ),
+      child: child,
+    ),
+  );
+}
+
+class _ActionDots extends CustomPainter {
+  _ActionDots(this.ink, this.phase) : super(repaint: phase);
+  final Color ink;
+  final Animation<double> phase;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint();
+    for (var i = 0; i < 3; i++) {
+      final intensity =
+          .7 + .3 * math.cos(2 * math.pi * (phase.value - i * .17));
+      paint.color = ink.withValues(alpha: intensity);
+      canvas.drawCircle(
+        Offset((i + .5) * size.width / 3, size.height / 2),
+        size.width / 9,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ActionDots oldDelegate) =>
+      ink != oldDelegate.ink || phase != oldDelegate.phase;
+}
+
 class _SessionAction extends StatelessWidget {
   const _SessionAction({
     required this.label,
+    required this.display,
     required this.session,
     required this.layout,
     required this.onTap,
   });
 
   final String label;
+  final HeroSession display;
   final HeroSession session;
   final DashboardResponsiveLayout layout;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final radius = BorderRadius.circular(surge.radii.button);
-
-    final Color foregroundColor;
-    final BoxDecoration pillDecoration;
-    switch (session) {
-      case HeroSession.idle || HeroSession.starting:
-        foregroundColor = Colors.white;
-        const emeraldTop = Color(0xFF1E7853);
-        const emeraldBottom = Color(0xFF176344);
-        final alpha = session.busy ? 0.84 : 1.0;
-        pillDecoration = BoxDecoration(
-          borderRadius: radius,
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              emeraldTop.withValues(alpha: alpha),
-              emeraldBottom.withValues(alpha: alpha),
-            ],
-          ),
-          border: Border.all(
-            width: 0.8,
-            color: Colors.white.withValues(alpha: dark ? 0.18 : 0.28),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: emeraldBottom.withValues(alpha: dark ? 0.30 : 0.24),
-              blurRadius: 8,
-              spreadRadius: -1,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        );
-      case HeroSession.paused || HeroSession.pausing || HeroSession.resuming:
-        foregroundColor = dark
-            ? const Color(0xFFFBD28A)
-            : const Color(0xFF734008);
-        pillDecoration = BoxDecoration(
-          color: dark ? const Color(0xFF3B2813) : const Color(0xFFFDF0D8),
-          borderRadius: radius,
-          border: Border.all(
-            width: 0.8,
-            color: dark
-                ? const Color(0xFFF6B856).withValues(alpha: 0.35)
-                : const Color(0xFFD08726).withValues(alpha: 0.38),
-          ),
-        );
-      case HeroSession.failed:
-        foregroundColor = dark
-            ? const Color(0xFFFFB4AE)
-            : const Color(0xFF8C1D18);
-        pillDecoration = BoxDecoration(
-          color: dark ? const Color(0xFF3E1D1D) : const Color(0xFFFDEAEA),
-          borderRadius: radius,
-          border: Border.all(
-            width: 0.8,
-            color: dark
-                ? const Color(0xFFFF6B61).withValues(alpha: 0.34)
-                : const Color(0xFFC9362B).withValues(alpha: 0.32),
-          ),
-        );
-      case HeroSession.active || HeroSession.stopping:
-        foregroundColor = dark
-            ? const Color(0xFFF5F5F2)
-            : const Color(0xFF2B2B28);
-        pillDecoration = BoxDecoration(
-          color: dark ? const Color(0xFF303133) : const Color(0xFFF1F0EB),
-          borderRadius: radius,
-          border: Border.all(
-            width: 0.8,
-            color: dark
-                ? Colors.white.withValues(alpha: 0.14)
-                : const Color(0xFFD1D0CA),
-          ),
-        );
-    }
-
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final radius = BorderRadius.circular(layout.geometry(15));
+    final (background, ink) = switch (display.mark) {
+      HeroLinkState.idle => (const Color(0xFF00735A), Colors.white),
+      HeroLinkState.active => (const Color(0xFFBD2943), Colors.white),
+      HeroLinkState.paused => (
+        const Color(0xFFFFC15C),
+        const Color(0xFF502B03),
+      ),
+      HeroLinkState.failed => (const Color(0xFFA62E40), Colors.white),
+      HeroLinkState.changing => throw StateError(
+        'Action requires a settled state',
+      ),
+    };
+    final caption = Text(
+      label,
+      textAlign: TextAlign.center,
+      style: context.typography.dashboardSessionAction.copyWith(color: ink),
+    );
     return Semantics(
       button: true,
+      liveRegion: session.busy,
+      excludeSemantics: session.busy,
+      label: session.busy ? session.status(context.appLocalizations, zh) : null,
       enabled: !session.busy,
       child: SurgePressable(
+        enabled: !session.busy,
         onTap: session.busy ? null : onTap,
         borderRadius: radius,
         overlayFeedback: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: layout.geometry(5)),
-          child: Container(
-            constraints: BoxConstraints(
-              minWidth: layout.geometry(84),
-              minHeight: layout.geometry(34),
-            ),
-            padding: EdgeInsets.symmetric(
-              horizontal: layout.geometry(12),
-              vertical: layout.geometry(4),
-            ),
-            decoration: pillDecoration,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (session.busy) ...[
-                  if (!reduceMotion) ...[
-                    SizedBox.square(
-                      dimension: layout.geometry(12),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: foregroundColor,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeInOut,
+              constraints: BoxConstraints(
+                minWidth: layout.geometry(62),
+                minHeight: layout.geometry(30),
+              ),
+              padding: EdgeInsets.symmetric(
+                horizontal: layout.geometry(6),
+                vertical: layout.geometry(3),
+              ),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                color: background,
+              ),
+              child: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: _swapSession(
+                  context,
+                  Row(
+                    key: ValueKey(label),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      zh
+                          ? _centerHan(
+                              context,
+                              caption,
+                              MediaQuery.textScalerOf(context).scale(19),
+                              baselineOffsetEm: .38,
+                            )
+                          : caption,
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: session.busy ? 1.0 : 0.0),
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, child) => value == 0
+                            ? const SizedBox.shrink()
+                            : Opacity(
+                                opacity: value,
+                                child: Align(
+                                  widthFactor: value,
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: child,
+                                ),
+                              ),
+                        child: Padding(
+                          padding: EdgeInsetsDirectional.only(
+                            start: layout.geometry(2),
+                          ),
+                          child: SizedBox(
+                            width: layout.geometry(12),
+                            height: layout.geometry(8),
+                            child: HeroSignalMotion(
+                              state: HeroLinkState.changing,
+                              builder: (phase) => _ActionDots(ink, phase),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                    SizedBox(width: layout.geometry(6)),
-                  ],
-                ] else ...[
-                  if (session == HeroSession.idle ||
-                      session == HeroSession.paused)
-                    SlIcon(
-                      SurgeIcons.play,
-                      color: foregroundColor,
-                      size: layout.geometry(15),
-                    )
-                  else if (session == HeroSession.failed)
-                    SlIcon(
-                      SurgeIcons.replay,
-                      color: foregroundColor,
-                      size: layout.geometry(14),
-                    )
-                  else
-                    CustomPaint(
-                      size: Size.square(layout.geometry(14)),
-                      painter: _PowerGlyph(foregroundColor),
-                    ),
-                  SizedBox(width: layout.geometry(5)),
-                ],
-                Text(
-                  label,
-                  style: context.typography.dashboardSessionAction.copyWith(
-                    color: foregroundColor,
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
-}
-
-class _PowerGlyph extends CustomPainter {
-  const _PowerGlyph(this.color);
-  final Color color;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final pen = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = size.width * .095;
-    final center = Offset(size.width * .5, size.height * .55);
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: size.width * .35),
-      -0.89,
-      4.92,
-      false,
-      pen,
-    );
-    canvas.drawLine(
-      Offset(center.dx, size.height * .09),
-      Offset(center.dx, size.height * .46),
-      pen,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PowerGlyph oldDelegate) => color != oldDelegate.color;
 }
 
 class _LegacyModeCard extends StatelessWidget {
@@ -1889,12 +1947,8 @@ class _HeroDockSection extends ConsumerWidget {
       onChangeMode: onChangeMode,
       groupName: groupName,
       nodeName: nodeName,
-      onGroupTap: () => _showHeroGroupSelectorSheet(
-        context,
-        ref,
-        groups,
-        selectedGroupName,
-      ),
+      onGroupTap: () =>
+          _showHeroGroupSelectorSheet(context, ref, groups, selectedGroupName),
       onNodeTap: selectedGroupName.isNotEmpty
           ? () => _showHeroNodeSelectorSheet(
               context,

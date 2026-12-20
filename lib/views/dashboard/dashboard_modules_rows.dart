@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:fl_clash/common/num.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/dashboard_insights.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,16 +17,72 @@ import 'dashboard_modules.dart';
 
 String _date(DateTime date) => date.toIso8601String().split('T').first;
 
-String _yearMonth(DateTime date) =>
-    '${date.year}-${date.month.toString().padLeft(2, '0')}';
-
 String _bytes(num n) {
   final text = n.traffic;
   return '${text.value} ${text.unit}';
 }
 
-String _clock(DateTime t) =>
-    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+/// Read the visible sample on tap, without starting a second data source.
+Widget dashboardDetailTarget(
+  BuildContext context,
+  DashboardModule module,
+  Widget child,
+  List<(String, String)> Function() rows,
+) {
+  if (!DashboardBentoTileScope.browsingOf(context)) return child;
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () {
+      final values = rows();
+      final time = MaterialLocalizations.of(
+        context,
+      ).formatTimeOfDay(TimeOfDay.now(), alwaysUse24HourFormat: true);
+      showSheet<void>(
+        context: context,
+        props: const SheetProps(materialPreview: true),
+        builder: (context) => AdaptiveSheetScaffold(
+          materialPreview: true,
+          title: module.label(zh),
+          body: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(22, 6, 22, 24),
+            children: [
+              Text(
+                zh ? '打开时的读数 · $time' : 'Snapshot · $time',
+                style: context.typography.detailLabel.copyWith(
+                  color: SurgeTheme.of(context).textSecondary,
+                ),
+              ),
+              for (final (label, value) in values)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(label, style: context.typography.rowTitle),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          value,
+                          textAlign: TextAlign.end,
+                          style: context.typography.selectedRowTitle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+    child: child,
+  );
+}
 
 /// A block has no fixed height. Headings wrap before long values can displace
 /// the chart. In the editor passive snapshots never start a core poll.
@@ -34,47 +93,66 @@ class DashboardModuleRow extends ConsumerStatefulWidget {
     required this.layout,
     this.preview = false,
     this.sample = false,
-    this.compactWide = false,
   });
   final DashboardModule module;
   final DashboardResponsiveLayout layout;
-  final bool preview, sample, compactWide;
+  final bool preview, sample;
 
   @override
   ConsumerState<DashboardModuleRow> createState() => _DashboardModuleRowState();
 }
 
-class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
-  // The editor moves the same keyed face between layouts. Keep the last
-  // values it painted when the live providers are released, never a reference
-  // to an auto-disposed subscription or to a rendered widget.
+/// One per module and editor. Drag overlays are mounted outside the grid
+/// and need the last values without keeping subscriptions alive.
+class DashboardReadout {
   DashboardInsights? _insights;
   DashboardNodes? _nodes;
   DashboardArchive? _archive;
+  int? _session;
+  (int?, int?)? _owner;
+  bool? _onlyProxy;
+}
+
+class DashboardReadoutScope extends InheritedWidget {
+  const DashboardReadoutScope({
+    super.key,
+    required this.readout,
+    required super.child,
+  });
+  final DashboardReadout readout;
+
+  @override
+  bool updateShouldNotify(DashboardReadoutScope oldWidget) =>
+      readout != oldWidget.readout;
+}
+
+class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
+  DashboardReadout _local = DashboardReadout();
+
+  // A paused provider can publish null while the screen is hidden. Detach
+  // instead, then keep the last frame only until the new read completes.
+  bool get _visible =>
+      ref.watch(appForegroundProvider) &&
+      ref.watch(currentPageLabelProvider) == PageLabel.dashboard;
 
   @override
   void didUpdateWidget(DashboardModuleRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.module != oldWidget.module) {
-      _insights = null;
-      _nodes = null;
-      _archive = null;
+      _local = DashboardReadout();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final DashboardModuleRow(:module, :layout, :preview, :sample, :compactWide) =
-        widget;
-    final effectiveCompactWide =
-        compactWide || DashboardBentoTileScope.compactWideOf(context);
-    final chart = _ModuleView(
-      context,
-      module,
-      layout,
-      compactWide: effectiveCompactWide,
-    );
+    final DashboardModuleRow(:module, :layout, :preview, :sample) = widget;
+    final chart = _ModuleView(context, module, layout);
     if (preview && sample) return chart.example();
+    final cache =
+        context
+            .dependOnInheritedWidgetOfExactType<DashboardReadoutScope>()
+            ?.readout ??
+        _local;
     final zh = chart.zh;
     switch (module) {
       case DashboardModule.traffic:
@@ -82,84 +160,172 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
       case DashboardModule.exit:
         throw StateError('Traffic and diagnostics use their own hosts');
       case DashboardModule.subscription:
-        return chart.subscription(ref.watch(currentProfileProvider));
+        final profile = ref.watch(currentProfileProvider);
+        final card = chart.subscription(profile);
+        if (profile == null || preview) return card;
+        return dashboardDetailTarget(context, module, card, () {
+          final data = profile.subscriptionInfo;
+          final expiry = data?.expire ?? 0;
+          return [
+            (zh ? '配置' : 'Profile', profile.label),
+            if (data != null) ...[
+              (zh ? '上传' : 'Upload', _bytes(data.upload)),
+              (zh ? '下载' : 'Download', _bytes(data.download)),
+              if (data.total > 0) (zh ? '总量' : 'Quota', _bytes(data.total)),
+              if (expiry > 0 && expiry <= 8640000000000)
+                (
+                  zh ? '到期日' : 'Expires',
+                  _date(
+                    DateTime.fromMillisecondsSinceEpoch(
+                      expiry * 1000,
+                    ).toLocal(),
+                  ),
+                ),
+            ],
+            if (profile.lastUpdateDate case final date?)
+              (zh ? '最近更新' : 'Updated', _date(date.toLocal())),
+          ];
+        });
       case DashboardModule.runtime:
         final paused = ref.watch(isSmartStoppedProvider);
         final started = ref.watch(isStartProvider);
         final active = started && !paused;
         if (!active) {
-          if (!preview) _insights = null;
-          return chart.connections(
-            null,
-            active: false,
-            paused: paused,
-          );
+          cache._insights = null;
+          return chart.connections(null, active: false, paused: paused);
         }
-        final source = dashboardInsightsProvider(
-          (runtime: true, ranking: false, rules: false),
-        );
-        if (!preview) _insights = ref.watch(source).asData?.value;
-        return chart.connections(
-          _insights,
+        final source = dashboardInsightsProvider((
+          runtime: true,
+          ranking: false,
+          rules: false,
+        ));
+        final generation = overviewTrafficHistory.sessionGeneration;
+        if (cache._session != generation) cache._insights = null;
+        cache._session = generation;
+        if (!preview && _visible) {
+          final read = ref.watch(source);
+          if (!read.isLoading) cache._insights = read.asData?.value;
+        }
+        final data = cache._insights;
+        final card = chart.connections(
+          data,
           active: true,
           paused: false,
+          pending:
+              preview &&
+              cache._insights == null &&
+              !ref.watch(dashboardModulesProvider).contains(module),
         );
-      case DashboardModule.policies:
+        if (data == null || preview) return card;
+        return dashboardDetailTarget(
+          context,
+          module,
+          card,
+          () => [
+            (zh ? '连接总数' : 'Connections', '${data.connections}'),
+            ('TCP', '${data.tcp}'),
+            ('UDP', '${data.udp}'),
+            if (data.connections > data.tcp + data.udp)
+              (
+                zh ? '其他' : 'Other',
+                '${data.connections - data.tcp - data.udp}',
+              ),
+            if (data.memoryBytes case final bytes?)
+              (zh ? '内核内存' : 'Core memory', _bytes(bytes)),
+          ],
+        );
       case DashboardModule.health:
-        final modules = ref.watch(dashboardModulesProvider);
-        final source = dashboardNodesForProvider((
-          health:
-              module == DashboardModule.health ||
-              modules.contains(DashboardModule.health),
-          providers: false,
-        ));
-        if (!preview) _nodes = ref.watch(source).asData?.value;
-        final nodes = _nodes;
-        if (nodes == null) {
-          final needsStart =
-              !ref.watch(isStartProvider) && !ref.watch(isSmartStoppedProvider);
-          if (module == DashboardModule.health) {
-            return chart.health(
-              null,
-              emptyReason: needsStart
-                  ? (zh ? '启动后统计节点' : 'Start to count nodes')
-                  : (zh ? '节点统计暂不可用' : 'Node counts unavailable'),
-            );
+        {
+          final owner = (
+            ref.watch(currentProfileIdProvider),
+            ref.watch(groupsOwnerProfileIdProvider),
+          );
+          if (cache._owner != owner) cache._nodes = null;
+          cache._owner = owner;
+          if (!preview && _visible) {
+            final read = ref.watch(dashboardHealthProvider);
+            if (!read.isLoading) cache._nodes = read.asData?.value;
           }
-          return chart.policies(
-            null,
-            emptyReason: needsStart
-                ? (zh ? '启动后读取策略' : 'Start to load policies')
-                : (zh ? '策略暂不可用' : 'Policies unavailable'),
+        }
+        final nodes = cache._nodes;
+        if (nodes != null) {
+          final h = nodes.health;
+          final card = chart.health(nodes);
+          if (h == null || preview) return card;
+          return dashboardDetailTarget(
+            context,
+            module,
+            card,
+            () => [
+              (zh ? '已达标' : 'Passed', '${h.passed}'),
+              (zh ? '异常' : 'Failed', '${h.failed}'),
+              (zh ? '未检测' : 'Untested', '${h.untested}'),
+              (zh ? '记录过期' : 'Expired', '${h.expired}'),
+              (zh ? '数据来源' : 'Source', zh ? '本机健康检测记录' : 'Saved health checks'),
+            ],
           );
         }
-        if (module == DashboardModule.health) return chart.health(nodes);
-        return chart.policies(nodes);
-      case DashboardModule.usage:
-      case DashboardModule.last:
-        if (!preview) {
-          _archive = ref.watch(dashboardArchiveProvider).asData?.value;
+        if (preview && !ref.watch(dashboardModulesProvider).contains(module)) {
+          return chart.health(
+            null,
+            emptyReason: zh ? '保存后读取' : 'Loads after saving',
+          );
         }
-        final archive = _archive;
-        return module == DashboardModule.last
-            ? chart.last(archive)
-            : chart.week(archive);
+        final needsStart =
+            !ref.watch(isStartProvider) && !ref.watch(isSmartStoppedProvider);
+        return chart.health(
+          null,
+          emptyReason: needsStart
+              ? (zh ? '启动后统计节点' : 'Start to count nodes')
+              : (zh ? '节点统计暂不可用' : 'Node counts unavailable'),
+        );
+      case DashboardModule.usage:
+        {
+          final scope = ref.watch(
+            appSettingProvider.select((s) => s.onlyStatisticsProxy),
+          );
+          if (cache._onlyProxy != scope) cache._archive = null;
+          cache._onlyProxy = scope;
+          if (!preview && _visible) {
+            final read = ref.watch(dashboardArchiveProvider);
+            if (!read.isLoading) cache._archive = read.asData?.value;
+          }
+        }
+        final archive = cache._archive;
+        final card = chart.week(archive);
+        if (archive == null || preview) return card;
+        return dashboardDetailTarget(context, module, card, () {
+          final days = archive.usage.whereType<int>().toList();
+          return [
+            (
+              zh ? '统计范围' : 'Scope',
+              archive.onlyProxy
+                  ? (zh ? '仅代理' : 'Proxy only')
+                  : (zh ? '含直连' : 'All traffic'),
+            ),
+            (zh ? '记录天数' : 'Recorded days', '${days.length} / 7'),
+            if (days.isNotEmpty) ...[
+              (
+                zh ? '有记录日均' : 'Average per recorded day',
+                _bytes((days.reduce((a, b) => a + b) / days.length).round()),
+              ),
+              (zh ? '单日最高' : 'Daily peak', _bytes(days.reduce(math.max))),
+            ],
+            if (archive.sampledAt case final sample?)
+              (zh ? '最后采样' : 'Last sample', _date(sample.toLocal())),
+          ];
+        });
     }
   }
 }
 
 class _ModuleView {
-  _ModuleView(
-    this.context,
-    this.module,
-    this.layout, {
-    required this.compactWide,
-  });
+  _ModuleView(this.context, this.module, this.layout);
 
   final BuildContext context;
   final DashboardModule module;
   final DashboardResponsiveLayout layout;
-  final bool compactWide;
+  late final browsing = DashboardBentoTileScope.browsingOf(context);
   late final zh = Localizations.localeOf(context).languageCode == 'zh';
   late final surge = SurgeTheme.of(context);
   late final dark = Theme.of(context).brightness == Brightness.dark;
@@ -167,14 +333,10 @@ class _ModuleView {
   late final blue = dark ? const Color(0xff8bb4e9) : const Color(0xff4776a8);
   late final indigo = dark ? const Color(0xff92a8f0) : const Color(0xff5265c4);
   late final amber = dark ? const Color(0xffe3ac70) : const Color(0xffa16322);
-  late final coral = dark ? const Color(0xffe0857f) : const Color(0xffd16660);
   late final detail = context.typography.detailLabel.copyWith(
     color: surge.textSecondary,
   );
   late final rowLabel = context.typography.compactRowTitle.copyWith(
-    color: surge.textPrimary,
-  );
-  late final metric = context.typography.dashboardModuleMetric.copyWith(
     color: surge.textPrimary,
   );
   late final summary = context.typography.dashboardModuleSummary.copyWith(
@@ -198,22 +360,28 @@ class _ModuleView {
     final visibleTrailing = suppressTrailing ? null : trailing;
     return Row(
       children: [
-        SlIcon(
-          icon,
-          size: 15,
-          color: iconColor ?? surge.textSecondary,
-          duotone: true,
-        ),
-        const SizedBox(width: 5),
-        Expanded(
-          child: Text(
-            label ?? module.label(zh),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.typography.sectionTitle.copyWith(
-              color: surge.textSecondary,
-            ),
+        if (!browsing) ...[
+          SlIcon(
+            icon,
+            size: 15,
+            color: iconColor ?? surge.textSecondary,
+            duotone: true,
           ),
+          const SizedBox(width: 5),
+        ],
+        Expanded(
+          child: browsing && module == DashboardModule.subscription
+              ? DashboardTileLabel(label ?? module.label(zh), style: rowLabel)
+              : Text(
+                  label ?? module.label(zh),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: browsing
+                      ? rowLabel
+                      : context.typography.sectionTitle.copyWith(
+                          color: surge.textSecondary,
+                        ),
+                ),
         ),
         if (visibleTrailing != null) ...[
           const SizedBox(width: 6),
@@ -249,14 +417,15 @@ class _ModuleView {
     final expiry = data?.expire ?? 0;
     final hasExpiry = expiry > 0 && expiry <= 8640000000000;
 
-    final heading = sample || compactWide
-        ? (isLocal ? (zh ? '配置信息' : 'Profile info') : module.label(zh))
+    final name = profile?.label.trim() ?? '';
+    final heading = browsing && name.isNotEmpty
+        ? name
         : (isLocal ? (zh ? '配置' : 'Profile') : (zh ? '订阅' : 'Plan'));
 
     String? trailingText;
     if (profile != null) {
       if (hasExpiry) {
-        trailingText = _yearMonth(
+        trailingText = _date(
           DateTime.fromMillisecondsSinceEpoch(expiry * 1000).toLocal(),
         );
       } else if (profile.url.isEmpty) {
@@ -324,61 +493,9 @@ class _ModuleView {
 
     final footerWidget = FittedBox(
       fit: BoxFit.scaleDown,
-      alignment: compactWide
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
+      alignment: AlignmentDirectional.centerStart,
       child: Text(footerText, maxLines: 1, style: detail),
     );
-
-    if (compactWide) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                header(icon: SurgeIcons.profiles, label: heading),
-                const SizedBox(height: 6),
-                primaryWidget,
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (trailingText != null && !suppressTrailing) ...[
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Text(
-                      trailingText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: detail,
-                    ),
-                  ),
-                  SizedBox(height: progressTrack != null ? 8 : 6),
-                ],
-                if (progressTrack != null) ...[
-                  progressTrack,
-                  const SizedBox(height: 6),
-                ],
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: footerWidget,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
 
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: layout.geometry(102)),
@@ -413,6 +530,7 @@ class _ModuleView {
     DashboardInsights? data, {
     required bool active,
     required bool paused,
+    bool pending = false,
     bool sample = false,
   }) {
     final hasData = active && data != null;
@@ -428,14 +546,17 @@ class _ModuleView {
       (unknown, surge.inactive),
     ].where((e) => e.$1 > 0).toList();
 
-    final heading = sample || compactWide
+    final heading =
+        sample || (!browsing && DashboardBentoTileScope.present(context))
         ? module.label(zh)
         : (zh ? '连接' : 'Connections');
 
     final String? trailingText = !active
         ? (paused ? (zh ? '暂停' : 'Paused') : (zh ? '待命' : 'Idle'))
         : data == null
-        ? (zh ? '暂无数据' : 'No data')
+        ? pending
+              ? (zh ? '保存后读取' : 'After save')
+              : (zh ? '暂无数据' : 'No data')
         : bytes == null
         ? null
         : _bytes(bytes);
@@ -448,7 +569,7 @@ class _ModuleView {
 
     final breakdownText = active && data == null
         ? 'TCP — · UDP —'
-        : 'TCP $tcp · UDP $udp';
+        : 'TCP $tcp · UDP $udp${unknown > 0 ? (zh ? ' · 其他 $unknown' : ' · Other $unknown') : ''}';
 
     final titleIcon = SlIcon(
       SurgeIcons.connections,
@@ -460,10 +581,22 @@ class _ModuleView {
     final countWidget = FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
-      child: Text(
-        countText,
-        style: large.copyWith(
-          color: hasData ? surge.textPrimary : surge.textSecondary,
+      child: AnimatedSwitcher(
+        duration:
+            browsing && hasData && !MediaQuery.disableAnimationsOf(context)
+            ? const Duration(milliseconds: 160)
+            : Duration.zero,
+        layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: Tween<double>(begin: .72, end: 1).animate(animation),
+          child: child,
+        ),
+        child: Text(
+          countText,
+          key: ValueKey(countText),
+          style: large.copyWith(
+            color: hasData ? surge.textPrimary : surge.textSecondary,
+          ),
         ),
       ),
     );
@@ -495,72 +628,63 @@ class _ModuleView {
 
     final breakdownWidget = FittedBox(
       fit: BoxFit.scaleDown,
-      alignment: compactWide
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
+      alignment: AlignmentDirectional.centerStart,
       child: Text(breakdownText, maxLines: 1, style: detail),
     );
 
-    if (compactWide) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+    if (browsing) {
+      final count = Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    titleIcon,
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        heading,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.typography.sectionTitle.copyWith(
-                          color: surge.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                countWidget,
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (trailingText != null && !suppressTrailing) ...[
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Text(
-                      trailingText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: detail,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                ratioTrack,
-                const SizedBox(height: 6),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: breakdownWidget,
-                ),
-              ],
+          Flexible(child: countWidget),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              zh ? '连接' : 'connections',
+              style: detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
+      );
+      final memory = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          bytes == null
+              ? trailingText ?? (zh ? '内存 —' : 'Memory —')
+              : (zh ? '内存  $trailingText' : 'Memory  $trailingText'),
+          style: detail,
+        ),
+      );
+      final protocols = unknown > 0
+          ? breakdownWidget
+          : Row(
+              children: [
+                for (final (label, value, end) in [
+                  ('TCP', tcp, false),
+                  ('UDP', udp, true),
+                ])
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: end
+                          ? AlignmentDirectional.centerEnd
+                          : AlignmentDirectional.centerStart,
+                      child: Text(
+                        '$label ${active && data == null ? '—' : value}',
+                        style: detail,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [count, memory, ratioTrack, protocols],
       );
     }
 
@@ -611,183 +735,6 @@ class _ModuleView {
     );
   }
 
-  Widget policies(DashboardNodes? nodes, {String? emptyReason}) {
-    final rows = nodes?.policies.take(3).toList() ?? const <DashboardPolicy>[];
-    if (rows.isEmpty) {
-      final message =
-          emptyReason ?? (zh ? '暂无测速记录' : 'No saved tests');
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: layout.geometry(120)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            header(
-              icon: SurgeIcons.proxyGroup,
-              trailing: zh ? '所选节点' : 'Selected',
-            ),
-            Center(
-              child: Text(
-                message,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: detail,
-              ),
-            ),
-            const SizedBox.shrink(),
-          ],
-        ),
-      );
-    }
-
-    const referenceMaxMs = 600.0;
-
-    Widget gauge(double? fraction, Color? color) => ClipRRect(
-      borderRadius: BorderRadius.circular(2),
-      child: SizedBox(
-        height: 3,
-        child: ColoredBox(
-          color: surge.fill,
-          child: fraction == null || color == null
-              ? const SizedBox.expand()
-              : Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: FractionallySizedBox(
-                    widthFactor: fraction,
-                    heightFactor: 1,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: color,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-      ),
-    );
-
-    Widget item(String name, int? delay) {
-      final measured = delay != null && delay > 0;
-      final timeout = delay != null && delay < 0;
-      final Color? semanticColor = timeout
-          ? coral
-          : !measured
-          ? null
-          : delay < 250
-          ? green
-          : delay < 550
-          ? amber
-          : coral;
-      final double? fraction = measured
-          ? (delay / referenceMaxMs).clamp(0.06, 1.0)
-          : null;
-
-      final Widget reading;
-      if (measured) {
-        reading = Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(
-                color: semanticColor,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text.rich(
-              TextSpan(
-                text: '$delay',
-                children: [
-                  const WidgetSpan(child: SizedBox(width: 2)),
-                  TextSpan(text: 'ms', style: detail),
-                ],
-              ),
-              semanticsLabel: '$delay ms',
-              maxLines: 1,
-              softWrap: false,
-              style: metric,
-            ),
-          ],
-        );
-      } else if (timeout) {
-        reading = Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(color: coral, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              zh ? '超时' : 'Timeout',
-              maxLines: 1,
-              style: detail.copyWith(color: coral),
-            ),
-          ],
-        );
-      } else {
-        reading = Text(
-          zh ? '未测' : 'Untested',
-          maxLines: 1,
-          style: detail,
-        );
-      }
-
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 4,
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: rowLabel,
-            ),
-          ),
-          SizedBox(width: layout.geometry(10)),
-          Expanded(flex: 3, child: gauge(fraction, semanticColor)),
-          SizedBox(width: layout.geometry(10)),
-          SizedBox(
-            width: layout.geometry(68),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerEnd,
-              child: reading,
-            ),
-          ),
-        ],
-      );
-    }
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: layout.geometry(120)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          header(
-            icon: SurgeIcons.proxyGroup,
-            trailing: zh ? '所选节点' : 'Selected',
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: layout.isCompact ? 4 : layout.geometry(7),
-            children: [for (final row in rows) item(row.name, row.delay)],
-          ),
-          const SizedBox.shrink(),
-        ],
-      ),
-    );
-  }
-
   Widget health(DashboardNodes? nodes, {String? emptyReason}) {
     final h = nodes?.health;
     final total = h == null ? 0 : h.passed + h.failed + h.untested + h.expired;
@@ -809,93 +756,76 @@ class _ModuleView {
       ),
     );
 
-    final String footerText;
-    if (!hasData) {
-      footerText =
-          emptyReason ??
-          (h == null
-              ? (zh ? '暂无健康记录' : 'No health data')
-              : (zh ? '暂无节点' : 'No nodes'));
-    } else if (!tested) {
-      footerText = zh ? '未测 $total' : 'Untested $total';
-    } else {
-      footerText = zh
-          ? '达标 ${h.passed} · 异常 ${h.failed}'
-          : 'OK ${h.passed} · Fail ${h.failed}';
-    }
-
-    final footerWidget = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: compactWide
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
-      child: Text(footerText, maxLines: 1, style: detail),
-    );
-
-    if (compactWide) {
-      final ratioText = !hasData
-          ? '—'
-          : !tested
-          ? (zh ? '$total 节点' : '$total nodes')
-          : '${h.passed} / $total';
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                header(icon: SurgeIcons.monitorHealth),
-                const SizedBox(height: 6),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    ratioText,
-                    maxLines: 1,
-                    style: hasData
-                        ? summary
-                        : summary.copyWith(color: surge.textSecondary),
-                  ),
-                ),
-              ],
+    // The count above the matrix already gives the number passing. Reserve
+    // the last line for exceptions, keeping untested and expired distinct.
+    final notes = <String>[
+      if (!hasData)
+        emptyReason ??
+            (h == null
+                ? (zh ? '暂无健康记录' : 'No health data')
+                : (zh ? '暂无节点' : 'No nodes'))
+      else if (!tested)
+        zh ? '全部未测' : 'All untested'
+      else if (h.passed == total)
+        zh ? '全部达标' : 'All passed'
+      else ...[
+        if (h.failed > 0) zh ? '异常 ${h.failed}' : 'Fail ${h.failed}',
+        if (h.untested > 0) zh ? '未测 ${h.untested}' : 'Untested ${h.untested}',
+        if (h.expired > 0) zh ? '过期 ${h.expired}' : 'Expired ${h.expired}',
+      ],
+    ];
+    final footer = Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      spacing: 4,
+      children: [
+        for (final note in notes)
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(note, style: detail, maxLines: 1),
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                matrix,
-                const SizedBox(height: 6),
-                footerWidget,
-              ],
-            ),
+      ],
+    );
+    final ratio = !hasData
+        ? '—'
+        : tested
+        ? '${h.passed} / $total'
+        : '$total';
+    final count = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(tested ? '${h.passed}' : ratio, style: large),
+          const SizedBox(width: 5),
+          Text(
+            tested
+                ? (zh ? '/ $total 节点达标' : '/ $total passed')
+                : (zh ? '节点' : 'nodes'),
+            style: detail,
           ),
         ],
-      );
-    }
-
+      ),
+    );
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: layout.geometry(102)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          header(
-            icon: SurgeIcons.monitorHealth,
-            trailing: hasData ? '$total' : null,
-            maxTrailingWidth: 64,
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: matrix,
-          ),
-          footerWidget,
+          if (browsing && hasData)
+            count
+          else
+            header(
+              icon: SurgeIcons.monitorHealth,
+              trailing: hasData ? ratio : null,
+              maxTrailingWidth: 70,
+            ),
+          matrix,
+          footer,
         ],
       ),
     );
@@ -908,155 +838,121 @@ class _ModuleView {
         ? (zh ? '仅代理' : 'Proxy')
         : (zh ? '含直连' : 'All');
     final values = archive?.usage ?? const <int?>[];
-    final valid = values.whereType<int>();
-    if (archive == null || valid.isEmpty) {
-      final message = archive == null
-          ? (zh ? '暂无数据' : 'No data')
-          : (zh ? '暂无采样记录' : 'No samples yet');
-      return ConstrainedBox(
-        constraints: BoxConstraints(minHeight: layout.geometry(120)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final valid = values.whereType<int>().toList();
+    final total = valid.fold(0, (a, b) => a + b);
+    final peak = valid.fold<int>(1, math.max);
+    final now = DateTime.now();
+    final days = zh
+        ? const ['一', '二', '三', '四', '五', '六', '日']
+        : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    Widget dayRow(int offset) {
+      final day = DateTime(now.year, now.month, now.day - offset);
+      final n = values.length > offset
+          ? values[values.length - 1 - offset]
+          : null;
+      final name = offset == 0
+          ? (zh ? '今天' : 'Today')
+          : zh
+          ? '周${days[day.weekday - 1]}'
+          : days[day.weekday - 1];
+      final ink = offset == 0 ? green : surge.textSecondary;
+      return Semantics(
+        excludeSemantics: true,
+        label:
+            '${_date(day)} ${n == null ? (zh ? '无记录' : 'No sample') : _bytes(n)}',
+        child: Row(
           children: [
-            header(icon: SurgeIcons.timeline, trailing: scope),
-            Center(
-              child: Text(
-                message,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: detail,
+            SizedBox(
+              width: layout.geometry(53),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(name, style: detail.copyWith(color: ink)),
               ),
             ),
-            const SizedBox.shrink(),
+            Expanded(
+              child: n == null
+                  ? const SizedBox.shrink()
+                  : bar(
+                      n / peak,
+                      offset == 0
+                          ? green
+                          : surge.textSecondary.withValues(alpha: .52),
+                    ),
+            ),
+            SizedBox(
+              width: layout.geometry(100),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  n == null ? '—' : _bytes(n),
+                  style: detail.copyWith(
+                    color: n == null ? surge.inactive : surge.textPrimary,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       );
     }
 
-    final total = valid.fold(0, (a, b) => a + b);
-    final peak = math.max(1, valid.reduce(math.max));
-    final todayValue = values.isNotEmpty ? values.last : null;
-    final todayCaption = todayValue != null
-        ? (zh ? '今日 ${_bytes(todayValue)}' : 'Today ${_bytes(todayValue)}')
-        : (zh ? '最近 7 天' : 'Last 7 days');
-    final now = DateTime.now();
-    final days = zh
-        ? const ['一', '二', '三', '四', '五', '六', '日']
-        : const ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-    final barMaxHeight = layout.geometry(46);
-
-    Widget column(int i, int? n) {
-      final today = i == values.length - 1;
-      final day = DateTime(
-        now.year,
-        now.month,
-        now.day + i + 1 - values.length,
-      );
-      final label = today ? (zh ? '今' : 'Now') : days[day.weekday - 1];
-      final caption = n == null ? (zh ? '无记录' : 'No sample') : _bytes(n);
-      return Expanded(
-        child: Semantics(
-          excludeSemantics: true,
-          label: '${_date(day)} $caption',
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                height: barMaxHeight,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: n == null
-                      ? Padding(
-                          padding: const EdgeInsets.only(bottom: 1),
-                          child: Container(
-                            width: 3.5,
-                            height: 3.5,
-                            decoration: BoxDecoration(
-                              color: surge.inactive.withValues(alpha: 0.45),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        )
-                      : Container(
-                          width: 9,
-                          height: math.max(4.5, barMaxHeight * n / peak),
-                          decoration: BoxDecoration(
-                            color: today
-                                ? green
-                                : green.withValues(alpha: dark ? 0.42 : 0.36),
-                            borderRadius: BorderRadius.circular(4.5),
-                          ),
-                        ),
-                ),
-              ),
-              SizedBox(height: layout.geometry(5)),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  style: today
-                      ? detail.copyWith(color: surge.textPrimary)
-                      : detail,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: layout.geometry(120)),
+      constraints: BoxConstraints(minHeight: layout.geometry(244)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          header(icon: SurgeIcons.timeline, trailing: scope),
+          if (!browsing) header(icon: SurgeIcons.timeline, trailing: scope),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(_bytes(total), maxLines: 1, style: large),
-                    ),
-                    const SizedBox(height: 4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(todayCaption, maxLines: 1, style: detail),
-                    ),
-                  ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(valid.isEmpty ? '—' : _bytes(total), style: large),
+                      if (browsing) ...[
+                        const SizedBox(width: 8),
+                        Text(zh ? '近 7 天' : 'Last 7 days', style: detail),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-              SizedBox(width: layout.geometry(10)),
               Expanded(
-                flex: 6,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    for (final e in values.indexed) column(e.$1, e.$2),
-                  ],
+                child: FittedBox(
+                  alignment: AlignmentDirectional.centerEnd,
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (browsing && scope != null) Text(scope, style: detail),
+                      Text(
+                        valid.isEmpty
+                            ? (zh ? '暂无采样记录' : 'No samples yet')
+                            : (zh
+                                  ? '已记录 ${valid.length}/7 天'
+                                  : '${valid.length}/7 days sampled'),
+                        style: detail,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox.shrink(),
+          for (int i = 6; i >= 0; i--) dayRow(i),
         ],
       ),
     );
   }
 
-  /// Only the explicitly labelled library renders synthetic samples.
   Widget example() {
     const insight = DashboardInsights(
       connections: 48,
@@ -1064,17 +960,12 @@ class _ModuleView {
       udp: 12,
       memoryBytes: 247463936,
     );
-    final nodes = DashboardNodes(
-      policies: [
-        (name: zh ? '自动选择' : 'Auto', delay: 41),
-        (name: zh ? '流媒体' : 'Media', delay: 125),
-        (name: 'AI', delay: 83),
-      ],
+    const nodes = DashboardNodes(
       health: (passed: 162, failed: 20, untested: 12, expired: 0),
     );
-    final archive = DashboardArchive(
+    const archive = DashboardArchive(
       onlyProxy: true,
-      usage: const [
+      usage: [
         251658240,
         429916160,
         null,
@@ -1083,12 +974,6 @@ class _ModuleView {
         173015040,
         134217728,
       ],
-      last: (
-        start: DateTime(2026, 12, 16, 16, 24),
-        end: DateTime(2026, 12, 16, 18, 40),
-        up: 90596966,
-        down: 1825361101,
-      ),
     );
     return switch (module) {
       DashboardModule.runtime => connections(
@@ -1097,12 +982,13 @@ class _ModuleView {
         paused: false,
         sample: true,
       ),
-      DashboardModule.policies => policies(nodes),
       DashboardModule.health => health(nodes),
-      DashboardModule.last => last(archive),
       DashboardModule.usage => week(archive),
       DashboardModule.subscription => subscription(
-        Profile.normal(url: 'https://example.invalid/').copyWith(
+        Profile.normal(
+          label: zh ? '星云订阅' : 'Nebula',
+          url: 'https://example.invalid/',
+        ).copyWith(
           subscriptionInfo: const SubscriptionInfo(
             total: 107374182400,
             download: 38869454029,
@@ -1114,123 +1000,15 @@ class _ModuleView {
       _ => throw StateError('Network diagnostics require their own host'),
     };
   }
-
-  Widget last(DashboardArchive? archive) {
-    final session = archive?.last;
-    final hasSession = session != null;
-
-    String? endClock;
-    String durationText = '—';
-    String footerText = zh ? '停止代理后记录' : 'Recorded after stop';
-
-    if (hasSession) {
-      final start = session.start.toLocal();
-      final end = session.end.toLocal();
-      final totalMinutes = math.max(0, end.difference(start).inMinutes);
-      final hours = totalMinutes ~/ 60;
-      final minutes = totalMinutes.remainder(60);
-      durationText = totalMinutes < 1
-          ? (zh ? '不足 1 分钟' : '< 1 min')
-          : hours == 0
-          ? (zh ? '$minutes 分钟' : '$minutes min')
-          : minutes == 0
-          ? '${hours}h'
-          : '${hours}h ${minutes}m';
-      endClock = _clock(end);
-      footerText = '↑ ${_bytes(session.up)} · ↓ ${_bytes(session.down)}';
-    }
-
-    final durationWidget = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.centerStart,
-      child: Text(
-        durationText,
-        maxLines: 1,
-        style: hasSession ? large : large.copyWith(color: surge.textSecondary),
-      ),
-    );
-
-    final footerWidget = FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: compactWide
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
-      child: Text(footerText, maxLines: 1, style: detail),
-    );
-
-    if (compactWide) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                header(icon: SurgeIcons.schedule),
-                const SizedBox(height: 6),
-                durationWidget,
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            flex: 6,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (endClock != null && !suppressTrailing) ...[
-                  Text(endClock, maxLines: 1, style: detail),
-                  const SizedBox(height: 8),
-                ],
-                footerWidget,
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: layout.geometry(102)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          header(
-            icon: SurgeIcons.schedule,
-            trailing: endClock,
-            maxTrailingWidth: 52,
-          ),
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: layout.geometry(2)),
-            child: durationWidget,
-          ),
-          footerWidget,
-        ],
-      ),
-    );
-  }
 }
 
 class _HealthDotMatrixPainter extends CustomPainter {
   _HealthDotMatrixPainter(this.parts, {required this.emptyColor});
 
-  static const int columns = 6;
+  static const int columns = 12;
   static const int rows = 3;
   static const int totalDots = columns * rows;
-  static const double dotDiameter = 7.0;
-  static const double dotRadius = dotDiameter / 2;
-  static const double horizontalGap = 11.5;
-  static const double verticalGap = 7.0;
-  static const double pitchX = dotDiameter + horizontalGap;
-  static const double pitchY = dotDiameter + verticalGap;
-  static const Size matrixSize = Size(
-    columns * dotDiameter + (columns - 1) * horizontalGap,
-    rows * dotDiameter + (rows - 1) * verticalGap,
-  );
+  static const Size matrixSize = Size(132, 30);
 
   final List<(int, Color)> parts;
   final Color emptyColor;
@@ -1242,9 +1020,7 @@ class _HealthDotMatrixPainter extends CustomPainter {
       return List<Color>.filled(totalDots, emptyColor);
     }
     final exact = [for (final p in active) p.$1 * totalDots / total];
-    final counts = [
-      for (final q in exact) math.max(1, q.floor()),
-    ];
+    final counts = [for (final q in exact) math.max(1, q.floor())];
     final remainders = [
       for (var i = 0; i < active.length; i++) exact[i] - exact[i].floor(),
     ];
@@ -1291,12 +1067,20 @@ class _HealthDotMatrixPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final dots = _allocateDots();
     final paint = Paint()..isAntiAlias = true;
+    // Fill by column so the distribution reads left to right like the
+    // adjacent quota bar. The numbers remain exact even for tiny groups.
+    final dotRadius = math.min(
+      2.8,
+      math.min(size.width / columns, size.height / rows) * .32,
+    );
+    final dx = (size.width - dotRadius * 2) / (columns - 1);
+    final dy = (size.height - dotRadius * 2) / (rows - 1);
     for (var i = 0; i < totalDots; i++) {
-      final col = i % columns;
-      final row = i ~/ columns;
+      final col = i ~/ rows;
+      final row = i % rows;
       paint.color = dots[i];
       canvas.drawCircle(
-        Offset(dotRadius + col * pitchX, dotRadius + row * pitchY),
+        Offset(dotRadius + col * dx, dotRadius + row * dy),
         dotRadius,
         paint,
       );

@@ -4,18 +4,17 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-enum BentoSpan { full, half }
+/// Each module has a single footprint in browse, edit and library views.
+enum BentoSpan { half, full, tall }
 
 enum DashboardModule {
   traffic('流量趋势', 'Traffic trend', BentoSpan.full),
   runtime('连接与内核', 'Connections & core', BentoSpan.half),
   exit('网络出口', 'Network exit', BentoSpan.half),
   latency('三站延迟', 'Latency', BentoSpan.full),
-  policies('策略延迟', 'Policy latency', BentoSpan.full),
-  usage('一周用量', 'Weekly usage', BentoSpan.full),
+  usage('一周用量', 'Weekly usage', BentoSpan.tall),
   health('节点健康', 'Node health', BentoSpan.half),
-  subscription('订阅信息', 'Subscription info', BentoSpan.half),
-  last('上次会话', 'Last session', BentoSpan.half);
+  subscription('订阅', 'Plan', BentoSpan.half);
 
   const DashboardModule(this._zh, this._en, this.span);
   final String _zh;
@@ -24,88 +23,75 @@ enum DashboardModule {
   String label(bool zh) => zh ? _zh : _en;
 }
 
-enum DashboardPreset {
-  curated('精选', 'Curated', [
-    DashboardModule.traffic,
-    DashboardModule.runtime,
-    DashboardModule.exit,
-    DashboardModule.latency,
-  ]),
-  nodes('节点洞察', 'Node insights', [
-    DashboardModule.traffic,
-    DashboardModule.policies,
-    DashboardModule.health,
-    DashboardModule.exit,
-    DashboardModule.latency,
-  ]),
-  usage('用量与回看', 'Usage & history', [
-    DashboardModule.traffic,
-    DashboardModule.usage,
-    DashboardModule.subscription,
-    DashboardModule.last,
-    DashboardModule.runtime,
-    DashboardModule.exit,
-  ]);
-
-  const DashboardPreset(this._zh, this._en, this.modules);
-  final String _zh;
-  final String _en;
-  final List<DashboardModule> modules;
-  String label(bool zh) => zh ? _zh : _en;
-}
+/// First launch and invalid-preference fallback only. A saved empty list
+/// remains empty until the user adds a widget.
+const defaultDashboardModules = [
+  DashboardModule.traffic,
+  DashboardModule.runtime,
+  DashboardModule.exit,
+  DashboardModule.latency,
+];
 
 const _key = 'dashboard.modules.v4';
 const _v3Key = 'dashboard.modules.v3';
 const _fixedChartKey = 'dashboard.modules.v2';
 const _legacyKey = 'dashboard.modules.v1';
-const _retiredNames = {'rules', 'ranking', 'peak', 'providers'};
+const _removedFromV4 = {'policies', 'last'};
+const _retiredNames = {
+  ..._removedFromV4,
+  'rules',
+  'ranking',
+  'peak',
+  'providers',
+};
 final _modulesByName = {for (final m in DashboardModule.values) m.name: m};
-final _defaults = DashboardPreset.curated.modules;
 
 List<DashboardModule> _decode(String raw, String key) {
   final names = jsonDecode(raw);
   final maxLength = key == _key
-      ? DashboardModule.values.length
+      ? DashboardModule.values.length + _removedFromV4.length
       : DashboardModule.values.length + _retiredNames.length;
   if (names is! List ||
       names.length > maxLength ||
       names.any((name) => name is! String) ||
       names.toSet().length != names.length) {
-    return _defaults;
+    return defaultDashboardModules;
   }
   final parsed = names.cast<String>();
   if (key == _key) {
-    if (!parsed.every(_modulesByName.containsKey)) return _defaults;
+    if (!parsed.every(
+      (n) => _modulesByName.containsKey(n) || _removedFromV4.contains(n),
+    )) {
+      return defaultDashboardModules;
+    }
     return List<DashboardModule>.unmodifiable([
-      for (final name in parsed) _modulesByName[name]!,
+      for (final name in parsed) ?_modulesByName[name],
     ]);
   }
   if (!parsed.every(
     (name) => _modulesByName.containsKey(name) || _retiredNames.contains(name),
   )) {
-    return _defaults;
+    return defaultDashboardModules;
   }
   // Preserve actual on-screen order across historical formats while safely
   // filtering out retired modules. Never auto-add latency back on migration.
   if (key == _v3Key) {
     if (parsed.isEmpty) return const <DashboardModule>[];
-    final filtered = [
-      for (final name in parsed) ?_modulesByName[name],
-    ];
+    final filtered = [for (final name in parsed) ?_modulesByName[name]];
     return filtered.isEmpty
-        ? _defaults
+        ? defaultDashboardModules
         : List<DashboardModule>.unmodifiable(filtered);
   }
   // V1 also fixed the exit, and even an empty v2 list showed the chart.
   if (parsed.contains(DashboardModule.traffic.name)) {
-    return _defaults;
+    return defaultDashboardModules;
   }
   if (key == _legacyKey &&
       (parsed.length != 2 ||
           !parsed.every(
             const {'peak', 'runtime', 'latency', 'subscription'}.contains,
           ))) {
-    return _defaults;
+    return defaultDashboardModules;
   }
   return List<DashboardModule>.unmodifiable([
     DashboardModule.traffic,
@@ -121,9 +107,9 @@ final _initialModules = FutureProvider<List<DashboardModule>>((ref) async {
       final raw = prefs?.getString(key);
       if (raw != null) return _decode(raw, key);
     }
-    return _defaults;
+    return defaultDashboardModules;
   } catch (_) {
-    return _defaults;
+    return defaultDashboardModules;
   }
 });
 
@@ -142,7 +128,7 @@ class DashboardModules extends Notifier<List<DashboardModule>> {
 
   @override
   List<DashboardModule> build() =>
-      ref.watch(_initialModules).value ?? _defaults;
+      ref.watch(_initialModules).value ?? defaultDashboardModules;
 
   Future<bool> save(List<DashboardModule> modules) async {
     if (_saving || modules.toSet().length != modules.length) {

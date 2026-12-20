@@ -402,15 +402,45 @@ extension ColorSchemesExt on ColorSchemes {
 
 @freezed
 abstract class IpInfo with _$IpInfo {
-  const factory IpInfo({required String ip, required String countryCode}) =
-      _IpInfo;
+  const factory IpInfo({
+    required String ip,
+    required String countryCode,
+    String? organization,
+    String? asn,
+  }) = _IpInfo;
+
+  // Only read metadata attached to this exact IP response. Never combine
+  // the winner of the IP race with an organization from another route.
+  static IpInfo _network(Map<String, dynamic> json, String ip, String country) {
+    final connection = json['connection'];
+    final source = connection is Map ? connection : json;
+    String? organization;
+    for (final field in ['org', 'asn_organization', 'organization', 'isp']) {
+      final value = source[field];
+      if (value is String && value.trim().isNotEmpty) {
+        organization = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+        break;
+      }
+    }
+    final prefix = RegExp(r'^AS(\d{1,10})\b\s*', caseSensitive: false)
+        .firstMatch(organization ?? '');
+    if (prefix != null) {
+      organization = organization!.substring(prefix.end).trim();
+    }
+    final number = RegExp(r'^(?:AS)?(\d{1,10})$', caseSensitive: false)
+        .firstMatch((source['asn'] ?? prefix?.group(1) ?? '').toString().trim());
+    final asn = int.tryParse(number?.group(1) ?? '');
+    return IpInfo(
+      ip: ip,
+      countryCode: country,
+      organization: organization?.isNotEmpty == true ? organization : null,
+      asn: asn != null && asn > 0 && asn <= 4294967295 ? 'AS$asn' : null,
+    );
+  }
 
   static IpInfo fromIpInfoIoJson(Map<String, dynamic> json) {
     return switch (json) {
-      {'ip': final String ip, 'country': final String country} => IpInfo(
-        ip: ip,
-        countryCode: country,
-      ),
+      {'ip': final String ip, 'country': final String country} => _network(json, ip, country),
       _ => throw const FormatException('invalid json'),
     };
   }
@@ -418,7 +448,7 @@ abstract class IpInfo with _$IpInfo {
   static IpInfo fromIpApiCoJson(Map<String, dynamic> json) {
     return switch (json) {
       {'ip': final String ip, 'country_code': final String countryCode} =>
-        IpInfo(ip: ip, countryCode: countryCode),
+        _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }
@@ -426,7 +456,7 @@ abstract class IpInfo with _$IpInfo {
   static IpInfo fromIpSbJson(Map<String, dynamic> json) {
     return switch (json) {
       {'ip': final String ip, 'country_code': final String countryCode} =>
-        IpInfo(ip: ip, countryCode: countryCode),
+        _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }
@@ -434,17 +464,14 @@ abstract class IpInfo with _$IpInfo {
   static IpInfo fromIpWhoIsJson(Map<String, dynamic> json) {
     return switch (json) {
       {'ip': final String ip, 'country_code': final String countryCode} =>
-        IpInfo(ip: ip, countryCode: countryCode),
+        _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }
 
   static IpInfo fromMyIpJson(Map<String, dynamic> json) {
     return switch (json) {
-      {'ip': final String ip, 'cc': final String countryCode} => IpInfo(
-        ip: ip,
-        countryCode: countryCode,
-      ),
+      {'ip': final String ip, 'cc': final String countryCode} => _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }
@@ -452,17 +479,14 @@ abstract class IpInfo with _$IpInfo {
   static IpInfo fromIpAPIJson(Map<String, dynamic> json) {
     return switch (json) {
       {'query': final String ip, 'countryCode': final String countryCode} =>
-        IpInfo(ip: ip, countryCode: countryCode),
+        _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }
 
   static IpInfo fromIdentMeJson(Map<String, dynamic> json) {
     return switch (json) {
-      {'ip': final String ip, 'cc': final String countryCode} => IpInfo(
-        ip: ip,
-        countryCode: countryCode,
-      ),
+      {'ip': final String ip, 'cc': final String countryCode} => _network(json, ip, countryCode),
       _ => throw const FormatException('invalid json'),
     };
   }

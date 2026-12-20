@@ -42,12 +42,13 @@ class _LookupAdapter implements HttpClientAdapter {
   @override
   void close({bool force = false}) {}
 
-  void reply(int index, {bool valid = true}) {
+  void reply(int index, {bool valid = true, String? body}) {
     calls[index].complete(
       ResponseBody.fromString(
-        valid
-            ? '{"ip":"192.0.2.11","country":"US","country_code":"US","cc":"US"}'
-            : '{"untrusted":"https://secret.invalid/token"}',
+        body ??
+            (valid
+                ? '{"ip":"192.0.2.11","country":"US","country_code":"US","cc":"US"}'
+                : '{"untrusted":"https://secret.invalid/token"}'),
         200,
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -225,6 +226,44 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'exit metadata stays on the winning address without extra queries',
+    () async {
+      final pending = api.checkIp();
+      await adapter.waitForCalls(6);
+      adapter.reply(1);
+      await flush();
+      adapter.reply(
+        2,
+        body: '{"ip":"192.0.2.12","country_code":"JP","org":"Wrong"}',
+      );
+      adapter.reply(
+        0,
+        body:
+            '{"ip":"192.0.2.11","country_code":"US","connection":{"org":"Oracle Corporation","asn":31898}}',
+      );
+      final info = (await pending).data!;
+      expect(info.ip, '192.0.2.11');
+      expect(info.organization, 'Oracle Corporation');
+      expect(info.asn, 'AS31898');
+      expect(adapter.calls, hasLength(6));
+      expect(events, [DiagnosticEvent.ipSuccess]);
+    },
+  );
+
+  test('AS prefix is separated, missing organization stays absent', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(6);
+    adapter.reply(
+      5,
+      body:
+          '{"ip":"192.0.2.11","country":"GB","org":"AS64500 Example Network"}',
+    );
+    final info = (await pending).data!;
+    expect(info.organization, 'Example Network');
+    expect(info.asn, 'AS64500');
+  });
 
   test('first reply wins, no error from cancelling the losers', () async {
     final pending = api.checkIp();

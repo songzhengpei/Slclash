@@ -368,7 +368,10 @@ abstract final class SlclashTypeScale {
     height: 17 / 13,
     fontFeatures: [FontFeature.tabularFigures()],
   );
-  static const dashboardSessionAction = TextStyle(fontWeight: FontWeight.w500);
+  static const dashboardSessionAction = TextStyle(
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+  );
   static final dashboardRate = overviewTraffic.copyWith(fontSize: 23);
   static final dashboardTotal = overviewTraffic.copyWith(
     fontWeight: FontWeight.w500,

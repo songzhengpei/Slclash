@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/preferences.dart';
+import 'package:fl_clash/common/network_diagnostics_revision.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -63,7 +65,7 @@ Widget _row(
   DashboardModule module, {
   double width = 384,
   double scale = 1,
-  bool compactWide = false,
+  double? tileWidth,
 }) {
   final layout = DashboardResponsiveLayout.fromViewport(
     viewportWidth: width,
@@ -71,13 +73,21 @@ Widget _row(
     textScaler: TextScaler.linear(scale),
   );
   return SizedBox(
-    width: layout.cardInnerWidth,
+    width: tileWidth ?? layout.cardInnerWidth,
     child: DashboardModuleRow(
       module: module,
       layout: layout,
-      compactWide: compactWide,
     ),
   );
+}
+
+class _TestDetection extends NetworkDetection {
+  int checks = 0;
+
+  @override
+  void startCheck({bool force = false}) {
+    if (force) checks++;
+  }
 }
 
 void main() {
@@ -92,8 +102,188 @@ void main() {
   });
   tearDown(() => overviewTrafficHistory.syncSession(null, null));
 
+  testWidgets('exit marks previous results and rejects them after a route change', (tester) async {
+    final detection = _TestDetection();
+    final container = ProviderContainer(overrides: [
+      networkDetectionProvider.overrideWith(() => detection),
+      initProvider.overrideWithValue(true),
+    ]);
+    addTearDown(container.dispose);
+    container.read(runTimeProvider.notifier).value = 100;
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320, viewportHeight: 854, textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(_app(container, SizedBox(
+      width: 288,
+      child: DashboardBentoGrid(layout: layout, modules: const [DashboardModule.exit],
+        tileBuilder: (l,m) => OverviewModuleBlock(layout: l, module: m)),
+    )));
+    detection.value = const NetworkDetectionState(
+      isLoading: false, hasChecked: true,
+      ipInfo: IpInfo(ip: '203.0.113.72', countryCode: 'SG', organization: 'Example', asn: 'AS123'),
+    );
+    await tester.pump();
+    expect(find.text('AS123'), findsOneWidget);
+    detection.value = const NetworkDetectionState(isLoading: true, ipInfo: null);
+    await tester.pump();
+    expect(find.text('上次检测'), findsOneWidget);
+    detection.value = const NetworkDetectionState(isLoading: false, ipInfo: null, hasChecked: true);
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsOneWidget);
+    expect(find.text('203.0.113.72'), findsOneWidget);
+    container.read(appForegroundProvider.notifier).set(false);
+    NetworkDiagnosticsRevision.bump(reason: 'selection_success');
+    await tester.pumpAndSettle();
+    expect(find.text('203.0.113.72'), findsNothing);
+    expect(detection.checks, 0);
+    container.read(appForegroundProvider.notifier).set(true);
+    await tester.pumpAndSettle();
+    expect(detection.checks, 1);
+    expect(find.text('上次检测'), findsNothing);
+  });
+
+  testWidgets('health detail shows the visible sample without new probes', (tester) async {
+    var reads = 0;
+    final container = ProviderContainer(overrides: [
+      isMobileViewProvider.overrideWithValue(true),
+      dashboardHealthProvider.overrideWith((ref) async {
+        reads++;
+        return const DashboardNodes(health: (passed: 14, failed: 2, untested: 1, expired: 4));
+      }),
+    ]);
+    globalState.container = container;
+    addTearDown(container.dispose);
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320, viewportHeight: 854, textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(_app(container, DashboardBentoGrid(
+      layout: layout, modules: const [DashboardModule.health],
+      tileBuilder: (l,m) => OverviewModuleBlock(layout: l, module: m),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('14'));
+    await tester.pumpAndSettle();
+    expect(find.text('记录过期'), findsOneWidget);
+    expect(find.text('本机健康检测记录'), findsOneWidget);
+    expect(
+      tester.getTopRight(find.text('4')).dx,
+      closeTo(tester.getTopRight(find.text('本机健康检测记录')).dx, 0.5),
+    );
+    expect(reads, 1);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('unsaved node cards wait for live data until saving', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        dashboardModulesProvider.overrideWithBuild((_, _) => const []),
+      ],
+    );
+    addTearDown(container.dispose);
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320,
+      viewportHeight: 854,
+      textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(
+      _app(
+        container,
+        DashboardBentoGrid(
+          layout: layout,
+          editing: true,
+          modules: const [DashboardModule.health],
+          tileBuilder: (l, m) =>
+              OverviewModuleBlock(layout: l, module: m, preview: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('保存后读取'), findsOneWidget);
+  });
+
+  testWidgets('browse puts readings first and editing restores module names', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    for (final (width, scale, editing) in [
+      (384.0, 1.0, false),
+      (320.0, 1.15, false),
+      (384.0, 1.35, false),
+      (280.0, 2.0, false),
+      (320.0, 1.2, true),
+      (384.0, 1.0, true),
+    ]) {
+      final layout = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: width,
+        viewportHeight: 870,
+        textScaler: TextScaler.linear(scale),
+      );
+      await tester.pumpWidget(
+        _app(
+          container,
+          SingleChildScrollView(
+            child: SizedBox(
+              width: width - 2 * layout.pageHorizontalPadding,
+              child: DashboardBentoGrid(
+                layout: layout,
+                editing: editing,
+                modules: DashboardModule.values,
+                tileBuilder: (l, m) =>
+                    OverviewModuleBlock(
+                      layout: l,
+                      module: m,
+                      preview: true,
+                      sample: true,
+                    ),
+              ),
+            ),
+          ),
+          scale: scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final m in DashboardModule.values) {
+        final named = editing;
+        expect(
+          find.text(m.label(true)),
+          named ? findsOneWidget : findsNothing,
+          reason: '$m at $width × $scale, editing=$editing',
+        );
+      }
+      if (!editing) {
+        if (width == 320) {
+          final chart = tester.getSize(find.byType(OverviewTrafficChart));
+          expect(chart.height, greaterThanOrEqualTo(34));
+        }
+        for (final text in [
+          '星云订阅',
+          '近 7 天',
+          'Oracle Corporation',
+          'AS31898',
+          'IPv4',
+          'TCP 36',
+          'UDP 12',
+          'GitHub',
+          'YouTube',
+          'ChatGPT',
+        ]) {
+          expect(find.text(text), findsOneWidget);
+        }
+        expect(
+          tester.getTopLeft(find.text('GitHub')).dx,
+          tester.getTopLeft(find.text('ChatGPT')).dx,
+        );
+      }
+    }
+  });
+
   testWidgets(
-    'sample library renders all 9 star modules at narrow and enlarged widths without reading live data',
+    'sample library renders all seven modules at narrow and enlarged widths without reading live data',
     (tester) async {
       int reads = 0;
       final container = ProviderContainer(
@@ -139,7 +329,7 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          expect(find.byType(OverviewModuleBlock), findsNWidgets(9));
+          expect(find.byType(OverviewModuleBlock), findsNWidgets(7));
           expect(find.byType(OverviewTrafficBlock), findsOneWidget);
           expect(find.byType(DashboardFrostedSurface), findsNothing);
           final chart = tester.widget<OverviewTrafficChart>(
@@ -155,10 +345,8 @@ void main() {
               reason: module.name,
             );
           }
-          expect(find.text('2h 16m'), findsOneWidget);
-          expect(find.text('↑ 86.4 MB · ↓ 1.7 GB'), findsOneWidget);
           expect(find.text('63.8 GB'), findsOneWidget);
-          expect(find.text('194'), findsOneWidget);
+          expect(find.text('162 / 194'), findsOneWidget);
           expect(find.text('–'), findsNothing);
         }
       }
@@ -181,29 +369,19 @@ void main() {
             reads++;
             return const DashboardInsights(connections: 42, tcp: 34, udp: 8);
           }),
-          dashboardNodesForProvider((
-            health: true,
-            providers: false,
-          )).overrideWith((ref) async {
+          dashboardHealthProvider.overrideWith((ref) async {
             reads++;
             ref.onDispose(() => releases++);
             return const DashboardNodes(
               health: (passed: 15, failed: 2, expired: 0, untested: 4),
-              policies: [(name: 'My Policy', delay: 92)],
             );
           }),
           dashboardArchiveProvider.overrideWith((ref) async {
             reads++;
             ref.onDispose(() => releases++);
-            return DashboardArchive(
+            return const DashboardArchive(
               onlyProxy: true,
-              usage: const [4, 8, null, null, 15, 16, 23],
-              last: (
-                start: DateTime(2026, 11, 20, 11),
-                end: DateTime(2026, 11, 20, 12),
-                up: 512,
-                down: 1024,
-              ),
+              usage: [4, 8, null, null, 15, 16, 23],
             );
           }),
           currentProfileProvider.overrideWithValue(null),
@@ -217,6 +395,7 @@ void main() {
         overviewTrafficHistory.generation,
         const Traffic(up: 42, down: 88),
       );
+      final readouts = {for (final m in DashboardModule.values) m: DashboardReadout()};
       final keys = {
         for (final module in DashboardModule.values) module: GlobalKey(),
       };
@@ -242,12 +421,14 @@ void main() {
                         padding: EdgeInsets.symmetric(
                           vertical: editing ? 5 : 0,
                         ),
-                        child: OverviewModuleBlock(
+                        child: DashboardReadoutScope(
+                          readout: readouts[m]!,
+                          child: OverviewModuleBlock(
                           key: keys[m],
                           layout: layout,
                           module: m,
                           preview: editing,
-                        ),
+                        )),
                       ),
                   ],
                 ),
@@ -280,7 +461,16 @@ void main() {
       expect(releases, 2);
       expect(heights(), original);
       expect(reads, 3);
-      for (final entry in ['My Policy', '42', '12:00', '1h']) {
+      for (final entry in ['42', '15 / 21', '已记录 5/7 天']) {
+        expect(find.text(entry), findsOneWidget);
+      }
+      // A new state in the overlay should render the same data without polling.
+      for (final m in keys.keys) {
+        keys[m] = GlobalKey();
+      }
+      await render(editing: true);
+      expect(reads, 3);
+      for (final entry in ['42', '15 / 21', '已记录 5/7 天']) {
         expect(find.text(entry), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox());
@@ -290,10 +480,7 @@ void main() {
   testWidgets(
     'node cards distinguish cold start, unavailable data and a loaded empty inventory',
     (tester) async {
-      final source = dashboardNodesForProvider((
-        health: true,
-        providers: false,
-      ));
+      final source = dashboardHealthProvider;
       DashboardNodes? nodes;
       final container = ProviderContainer(
         overrides: [
@@ -306,38 +493,37 @@ void main() {
       addTearDown(container.dispose);
       final rows = Column(
         children: [
-          _row(DashboardModule.policies),
           _row(DashboardModule.health),
         ],
       );
       await tester.pumpWidget(_app(container, rows));
       await tester.pumpAndSettle();
-      for (final hint in ['启动后读取策略', '启动后统计节点']) {
+      for (final hint in ['启动后统计节点']) {
         expect(find.text(hint), findsOneWidget);
       }
       container.read(runTimeProvider.notifier).value = 1;
       await tester.pump();
-      expect(find.textContaining('暂不可用'), findsNWidgets(2));
+      expect(find.textContaining('暂不可用'), findsOneWidget);
       expect(find.textContaining('启动后'), findsNothing);
       nodes = const DashboardNodes();
       container.invalidate(source);
       await tester.pumpAndSettle();
-      for (final hint in ['暂无测速记录', '暂无健康记录']) {
+      for (final hint in ['暂无健康记录']) {
         expect(find.text(hint), findsOneWidget);
       }
-      nodes = const DashboardNodes(policies: [(name: 'Cached', delay: 23)]);
+      nodes = const DashboardNodes(health: (passed: 23, failed: 1, untested: 0, expired: 0));
       container.invalidate(source);
       container.read(runTimeProvider.notifier).value = null;
       await tester.pumpAndSettle();
-      expect(find.text('Cached'), findsOneWidget);
+      expect(find.text('23 / 24'), findsOneWidget);
       expect(find.textContaining('启动后'), findsNothing);
     },
   );
 
   testWidgets(
-    'health Bento tile renders 6x3 dot matrix and summary across 1x1 and compactWide',
+    'health keeps exception counts on one line at both small tile widths',
     (tester) async {
-      for (final compactWide in [false, true]) {
+      for (final tileWidth in [135.0, 170.0]) {
         for (final narrow in [false, true]) {
           final width = narrow ? 280.0 : 384.0;
           final scale = narrow ? 2.0 : 1.0;
@@ -348,10 +534,7 @@ void main() {
               dashboardModulesProvider.overrideWithBuild(
                 (ref, notifier) => DashboardModule.values,
               ),
-              dashboardNodesForProvider((
-                health: true,
-                providers: false,
-              )).overrideWith(
+              dashboardHealthProvider.overrideWith(
                 (ref) async => DashboardNodes(
                   health: (
                     passed: count + 1,
@@ -376,7 +559,7 @@ void main() {
                     DashboardModule.health,
                     width: width,
                     scale: scale,
-                    compactWide: compactWide,
+                    tileWidth: tileWidth,
                   ),
                 ),
               ),
@@ -386,20 +569,43 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('节点健康'), findsOneWidget);
-          expect(find.text('达标 ${count + 1} · 异常 6'), findsOneWidget);
-          if (compactWide) {
-            expect(find.text('${count + 1} / $total'), findsOneWidget);
-          } else {
-            expect(find.text('$total'), findsOneWidget);
-          }
+          expect(find.text('异常 6'), findsOneWidget);
+          expect(find.text('未测 13'), findsOneWidget);
+          expect(tester.getCenter(find.text('异常 6')).dy,
+              closeTo(tester.getCenter(find.text('未测 13')).dy, 0.5));
+          expect(find.text('${count + 1} / $total'), findsOneWidget);
           await tester.pumpWidget(const SizedBox());
         }
       }
     },
   );
 
+  testWidgets('health distinguishes untested from fully passing nodes', (
+    tester,
+  ) async {
+    final source = dashboardHealthProvider;
+    var passed = 0;
+    final container = ProviderContainer(
+      overrides: [
+        source.overrideWith((ref) async => DashboardNodes(
+          health: (passed: passed, failed: 0, untested: 42 - passed, expired: 0),
+        )),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(_app(container, _row(DashboardModule.health)));
+    await tester.pumpAndSettle();
+    expect(find.text('全部未测'), findsOneWidget);
+    passed = 42;
+    container.invalidate(source);
+    await tester.pumpAndSettle();
+    expect(find.text('全部达标'), findsOneWidget);
+    expect(find.text('全部未测'), findsNothing);
+    expect(find.text('异常 0'), findsNothing);
+  });
+
   testWidgets(
-    'runtime Bento tile shows calm idle/paused state without legacy copy and renders compactWide cleanly',
+    'runtime Bento tile shows calm idle/paused state without legacy copy at fixed half width',
     (tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -409,16 +615,15 @@ void main() {
         textScaler: TextScaler.noScaling,
       );
 
-      for (final compactWide in [false, true]) {
+      for (final tileWidth in [135.0, 170.0]) {
         await tester.pumpWidget(
           _app(
             container,
             SizedBox(
-              width: compactWide ? 352 : 170,
+              width: tileWidth,
               child: OverviewModuleBlock(
                 layout: layout,
                 module: DashboardModule.runtime,
-                compactWide: compactWide,
               ),
             ),
           ),
@@ -439,7 +644,7 @@ void main() {
   );
 
   testWidgets(
-    'exit Bento tile removes nested frosted card and supports 1x1 and compactWide',
+    'exit Bento tile removes nested frosted card and stays at half width',
     (tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -449,16 +654,15 @@ void main() {
         textScaler: TextScaler.noScaling,
       );
 
-      for (final compactWide in [false, true]) {
+      for (final tileWidth in [135.0, 170.0]) {
         await tester.pumpWidget(
           _app(
             container,
             SizedBox(
-              width: compactWide ? 352 : 170,
+              width: tileWidth,
               child: OverviewModuleBlock(
                 layout: layout,
                 module: DashboardModule.exit,
-                compactWide: compactWide,
               ),
             ),
           ),
@@ -475,7 +679,7 @@ void main() {
     'subscription reports remaining bytes, clamps excess and distinguishes missing data',
     (tester) async {
       final profile = Profile.normal(url: 'https://example.invalid/');
-      for (final compactWide in [false, true]) {
+      for (final tileWidth in [135.0, 170.0]) {
         for (final (info, label, footer)
             in <(SubscriptionInfo?, String, String)>[
               (
@@ -506,7 +710,7 @@ void main() {
           await tester.pumpWidget(
             _app(
               container,
-              _row(DashboardModule.subscription, compactWide: compactWide),
+              _row(DashboardModule.subscription, tileWidth: tileWidth),
             ),
           );
           await tester.pump();
@@ -514,7 +718,7 @@ void main() {
           expect(find.text(label), findsOneWidget);
           expect(find.text(footer), findsOneWidget);
           expect(
-            find.text(compactWide ? '订阅信息' : '订阅'),
+            find.text('订阅'),
             findsOneWidget,
           );
           expect(find.text('未提供到期日'), findsNothing);
@@ -565,7 +769,7 @@ void main() {
       final expires = DateTime(2027, 11, 22);
       for (final zh in [true, false]) {
         for (final remote in [true, false]) {
-          for (final compactWide in [false, true]) {
+          for (final tileWidth in [135.0, 170.0]) {
             final profile =
                 Profile.normal(
                   url: remote ? 'https://example.invalid/' : '',
@@ -584,22 +788,18 @@ void main() {
             await tester.pumpWidget(
               _app(
                 container,
-                _row(DashboardModule.subscription, compactWide: compactWide),
+                _row(DashboardModule.subscription, tileWidth: tileWidth),
                 zh: zh,
               ),
             );
             expect(tester.takeException(), isNull);
-            final expectedHeading = compactWide
-                ? (remote
-                      ? (zh ? '订阅信息' : 'Subscription info')
-                      : (zh ? '配置信息' : 'Profile info'))
-                : (remote
-                      ? (zh ? '订阅' : 'Plan')
-                      : (zh ? '配置' : 'Profile'));
+            final expectedHeading = remote
+                ? (zh ? '订阅' : 'Plan')
+                : (zh ? '配置' : 'Profile');
             expect(find.text(expectedHeading), findsOneWidget);
             expect(find.text('2026-12-16'), findsOneWidget);
             expect(
-              find.text('2027-11'),
+              find.text('2027-11-22'),
               remote ? findsOneWidget : findsNothing,
             );
             if (!remote) {
@@ -614,14 +814,12 @@ void main() {
   );
 
   testWidgets(
-    'all 5 remaining star Bento modules render with zero overflow across 384dp/320dp and 1.0x/1.15x/1.2x',
+    'the three optional Bento modules render with zero overflow across 384dp/320dp and 1.0x/1.15x/1.2x',
     (tester) async {
       const modules = [
-        DashboardModule.policies,
         DashboardModule.usage,
         DashboardModule.health,
         DashboardModule.subscription,
-        DashboardModule.last,
       ];
       final profile = Profile.normal(url: 'https://example.invalid/').copyWith(
         subscriptionInfo: const SubscriptionInfo(
@@ -636,32 +834,24 @@ void main() {
             dashboardModulesProvider.overrideWithBuild(
               (ref, notifier) => modules,
             ),
-            dashboardNodesForProvider((
-              health: true,
-              providers: false,
-            )).overrideWith(
+            dashboardHealthProvider.overrideWith(
               (ref) async => empty
                   ? null
                   : const DashboardNodes(
-                      policies: [
-                        (name: '自动选择 · 超长策略组名测试截断', delay: 41),
-                        (name: '流媒体', delay: 320),
-                        (name: 'AI', delay: -1),
-                      ],
                       health: (
                         passed: 162,
                         failed: 8,
-                        untested: 24,
-                        expired: 0,
+                        untested: 21,
+                        expired: 3,
                       ),
                     ),
             ),
             dashboardArchiveProvider.overrideWith(
               (ref) async => empty
                   ? const DashboardArchive(onlyProxy: true, usage: [null, null, null, null, null, null, null])
-                  : DashboardArchive(
+                  : const DashboardArchive(
                       onlyProxy: true,
-                      usage: const [
+                      usage: [
                         251658240,
                         429916160,
                         null,
@@ -670,12 +860,6 @@ void main() {
                         173015040,
                         134217728,
                       ],
-                      last: (
-                        start: DateTime(2026, 12, 16, 16, 24),
-                        end: DateTime(2026, 12, 16, 18, 40),
-                        up: 90596966,
-                        down: 1825361101,
-                      ),
                     ),
             ),
             currentProfileProvider.overrideWithValue(empty ? null : profile),
@@ -706,11 +890,10 @@ void main() {
                   child: DashboardBentoGrid(
                     layout: layout,
                     modules: modules,
-                    tileBuilder: (layout, module, {required compactWide}) =>
+                    tileBuilder: (layout, module) =>
                         OverviewModuleBlock(
                           layout: layout,
                           module: module,
-                          compactWide: compactWide,
                         ),
                   ),
                 ),
@@ -727,16 +910,17 @@ void main() {
           expect(find.text('未提供到期日'), findsNothing);
           expect(find.text('–'), findsNothing);
           if (empty) {
-            expect(find.text('启动后读取策略'), findsOneWidget);
             expect(find.text('启动后统计节点'), findsOneWidget);
             expect(find.text('未选择配置'), findsOneWidget);
-            expect(find.text('停止代理后记录'), findsOneWidget);
           } else {
-            expect(find.text('达标 162 · 异常 8'), findsOneWidget);
-            expect(find.text('2h 16m'), findsOneWidget);
-            expect(find.text('18:40'), findsOneWidget);
-            expect(find.text('↑ 86.4 MB · ↓ 1.7 GB'), findsOneWidget);
-            expect(find.text('今日 128 MB'), findsOneWidget);
+            expect(find.text('/ 194 节点达标'), findsOneWidget);
+            final y = tester.getCenter(find.text('异常 8')).dy;
+            for (final note in ['未测 21', '过期 3']) {
+              expect(tester.getCenter(find.text(note)).dy, closeTo(y, 0.5));
+            }
+            expect(find.text('今天'), findsOneWidget);
+            expect(find.text('128 MB'), findsOneWidget);
+            expect(find.text('已记录 6/7 天'), findsOneWidget);
           }
           await tester.pumpWidget(const SizedBox());
         }
@@ -745,7 +929,7 @@ void main() {
   );
 
   testWidgets(
-    'short, long, and unavailable connection snapshots stay legible across 1x1 and compactWide',
+    'short, long, and unavailable connection snapshots stay legible at both small tile widths',
     (tester) async {
       for (final (width, scale, zh) in [
         (384.0, 1.0, true),
@@ -780,7 +964,7 @@ void main() {
                     DashboardModule.runtime,
                     width: width,
                     scale: scale,
-                    compactWide: width < 360,
+                    tileWidth: width < 360 ? 135 : 170,
                   ),
                 ],
               ),
@@ -801,6 +985,76 @@ void main() {
       }
     },
   );
+
+  testWidgets('resume keeps the same session until fresh readings arrive', (tester) async {
+    final next = Completer<DashboardInsights?>();
+    var calls = 0;
+    overviewTrafficHistory.syncSession(DateTime(2026), 1);
+    final container = ProviderContainer(overrides: [
+      dashboardInsightsReaderProvider.overrideWithValue((_) async {
+        if (++calls == 1) return const DashboardInsights(connections: 37);
+        return next.future;
+      }),
+    ]);
+    addTearDown(container.dispose);
+    container.read(runTimeProvider.notifier).value = 100;
+    await tester.pumpWidget(_app(container, _row(DashboardModule.runtime)));
+    await tester.pumpAndSettle();
+    expect(find.text('37'), findsOneWidget);
+    container.read(appForegroundProvider.notifier).set(false);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 12));
+    expect(calls, 1);
+    expect(find.text('37'), findsOneWidget);
+    container.read(appForegroundProvider.notifier).set(true);
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('37'), findsOneWidget);
+    next.complete(const DashboardInsights(connections: 53));
+    await tester.pumpAndSettle();
+    expect(find.text('53'), findsOneWidget);
+    expect(find.text('37'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('background and refresh preserve health and archive snapshots', (tester) async {
+    final next = Completer<DashboardNodes?>();
+    final history = Completer<DashboardArchive>();
+    var reads = 0;
+    var archives = 0;
+    final container = ProviderContainer(overrides: [
+      dashboardModulesProvider.overrideWithBuild((_, _) => [DashboardModule.health]),
+      dashboardHealthProvider.overrideWith((ref) async {
+        if (++reads == 1) return const DashboardNodes(health: (passed: 37, failed: 1, untested: 0, expired: 0));
+        return next.future;
+      }),
+      dashboardArchiveProvider.overrideWith((ref) async {
+        if (++archives == 1) return const DashboardArchive(onlyProxy: true, usage: [null, null, null, null, null, 0, 2048]);
+        return history.future;
+      }),
+    ]);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(_app(container, SingleChildScrollView(child: Column(children: [
+      _row(DashboardModule.health), _row(DashboardModule.usage),
+    ]))));
+    await tester.pumpAndSettle();
+    for (final flag in [false, true]) {
+      container.read(appForegroundProvider.notifier).set(flag);
+      await tester.pumpAndSettle();
+      expect(find.text('37 / 38'), findsOneWidget);
+      expect(find.text('已记录 2/7 天'), findsOneWidget);
+      expect(find.text('0 B'), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(5));
+    }
+    expect(reads, 2);
+    expect(archives, 2);
+    next.complete(const DashboardNodes(health: (passed: 95, failed: 1, untested: 0, expired: 0)));
+    history.complete(const DashboardArchive(onlyProxy:true,usage:[1,2,3,4,5,6,7]));
+    await tester.pumpAndSettle();
+    expect(find.text('95 / 96'), findsOneWidget);
+    expect(find.text('已记录 7/7 天'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('new session clears a visible reading even without traffic', (
     tester,
@@ -902,6 +1156,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 10));
       expect(calls, 3);
+      expect(find.text('3'), findsOneWidget);
       container
           .read(currentPageLabelProvider.notifier)
           .toPage(PageLabel.proxies);

@@ -118,8 +118,12 @@ class Request {
     var failures = 0;
     var timeouts = 0;
 
+    IpInfo? first;
+    Timer? metadataWindow;
+
     void finish(DiagnosticEvent event, Result<IpInfo?> result) {
       if (round.isCompleted) return;
+      metadataWindow?.cancel();
       round.complete(result);
       operation.finish(event, durationMs: watch.elapsedMilliseconds);
     }
@@ -145,16 +149,31 @@ class Request {
           throw const FormatException('Invalid lookup response');
         }
         final value = source.value(res.data!);
-        finish(
-          failures == 0 ? DiagnosticEvent.ipSuccess : DiagnosticEvent.ipPartial,
-          Result.success(value),
-        );
+        // Keep the first address and country. A few endpoints only return
+        // those fields. Give already-dispatched queries a bounded chance to
+        // supply a network name for that very same address.
+        final winner = first ??= value;
+        if (winner.ip != value.ip) return;
+        final event = failures == 0
+            ? DiagnosticEvent.ipSuccess
+            : DiagnosticEvent.ipPartial;
+        if (value.organization != null || failures == _ipInfoSources.length - 1) {
+          finish(event, Result.success(winner.copyWith(
+            organization: value.organization,
+            asn: value.asn ?? winner.asn,
+          )));
+        } else {
+          metadataWindow ??= Timer(const Duration(milliseconds: 160), () {
+            finish(event, Result.success(winner));
+          });
+        }
       } catch (error) {
         if (round.isCompleted) return;
         if (token.isCancelled ||
             (error is DioException && error.type == DioExceptionType.cancel)) {
           return cancel();
         }
+        if (first != null) return;
         final reason = _sourceFailure(error);
         if (reason == DiagnosticEvent.ipSourceTimeout) timeouts++;
         failures++;

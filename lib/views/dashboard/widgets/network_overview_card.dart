@@ -794,6 +794,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
       ref.listenManual(connectivityResultsProvider, (previous, next) {
         if (previous != null && !setEquals(previous.toSet(), next.toSet())) {
           _invalidatePath();
+          _requestRefresh(reason: 'connectivity', routeChange: true);
         }
       });
       ref.listenManual(
@@ -801,7 +802,10 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
           (config) => (config.mode, config.mixedPort),
         ),
         (_, _) {
-          if (_shouldUseClashRoute(ref)) _invalidatePath();
+          if (_shouldUseClashRoute(ref)) {
+            _invalidatePath();
+            _requestRefresh(reason: 'route_revision', routeChange: true);
+          }
         },
       );
     }

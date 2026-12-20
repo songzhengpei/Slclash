@@ -95,6 +95,18 @@ void main() {
     expect(overviewTrafficHeights(samples), everyElement(Offset.zero));
   });
 
+  testWidgets('a steady rise stays linear between interior samples', (
+    tester,
+  ) async {
+    // Square-root scaling gives heights 0, 1/4, 1/2, 3/4 and 1.
+    final samples = [for (var i = 0; i <= 4; i++) Traffic(up: i * i * 1024)];
+    final pixels = await _pixels(tester, await _pump(tester, samples));
+    for (var x = 265; x < 281; x++) {
+      final y = (39 - (x + .5 - 257) * 38 / 32).floor();
+      expect(_alpha(pixels, x, y), greaterThan(140), reason: 'x=$x');
+    }
+  });
+
   testWidgets('consecutive zeros preserve the short peak width on scroll', (
     tester,
   ) async {

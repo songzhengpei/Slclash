@@ -4,18 +4,9 @@ import 'dart:ui' as ui;
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:flutter/material.dart';
 
-/// Horizontal light path that continues the 06 fork glyph across the hero
-/// status strip.
-///
-/// The path repeats the glyph's own state semantics rather than inventing a
-/// second vocabulary: broken while disconnected, continuous while connected,
-/// amber-broken while smart-paused, red-broken on failure. A marching dash
-/// carries the transient starting/stopping state.
-///
-/// Only [HeroLinkState.active] runs a travelling pulse, and only while the
-/// subtree is allowed to tick — foreground, the current page, and animations
-/// enabled — so the dashboard never animates in the background.
-class HeroLinkPath extends StatefulWidget {
+/// An illustration of the confirmed link, independent of traffic samples.
+/// Both strands leave the tips of the adjacent fork.
+class HeroLinkPath extends StatelessWidget {
   const HeroLinkPath({
     super.key,
     required this.state,
@@ -27,259 +18,252 @@ class HeroLinkPath extends StatefulWidget {
   final Color color;
   final double height;
 
-  /// Round trip of the travelling pulse while connected.
-  static const Duration pulsePeriod = Duration(milliseconds: 2400);
-
-  /// Fraction of the box height at which the fork glyph's upper branch ends.
-  /// Kept in step with `_MedallionPainter`'s 28-unit geometry so the path
-  /// leaves the icon on the same axis instead of floating at the centre.
-  static const double glyphTipFraction = 0.327;
-
-  /// Distance from the glyph box's right edge back to the fork tip, as a
-  /// fraction of the box. The path is laid out immediately after the icon, so
-  /// it starts this far into negative x to emerge from the tip rather than
-  /// leaving a visible seam. Requires the path and icon to share a height.
-  static const double glyphTipInset = 0.175;
-
   @override
-  State<HeroLinkPath> createState() => _HeroLinkPathState();
+  Widget build(BuildContext context) => SizedBox(
+    height: height,
+    child: HeroSignalMotion(
+      state: state,
+      builder: (phase) => _LinkPathPainter(state, color, phase),
+    ),
+  );
 }
 
-class _HeroLinkPathState extends State<HeroLinkPath>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse;
-
+/// Both studies share the same off-page and reduced motion behaviour.
+class HeroSignalMotion extends StatefulWidget {
+  const HeroSignalMotion({
+    super.key,
+    required this.state,
+    required this.builder,
+  });
+  final HeroLinkState state;
+  final CustomPainter Function(Animation<double>) builder;
   @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: HeroLinkPath.pulsePeriod,
-    );
-    // Deliberately no _syncPulse() here: it reads MediaQuery and TickerMode,
-    // which may not be looked up until didChangeDependencies — called right
-    // after initState on the first mount.
-  }
+  State<HeroSignalMotion> createState() => _HeroSignalMotionState();
+}
+
+class _HeroSignalMotionState extends State<HeroSignalMotion>
+    with SingleTickerProviderStateMixin {
+  late final _phase = AnimationController(vsync: this);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncPulse();
+    _syncMotion();
   }
 
   @override
-  void didUpdateWidget(covariant HeroLinkPath old) {
-    super.didUpdateWidget(old);
-    _syncPulse();
+  void didUpdateWidget(covariant HeroSignalMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) _syncMotion();
+  }
+
+  void _syncMotion() {
+    final period = switch (widget.state) {
+      HeroLinkState.idle => 6000,
+      HeroLinkState.active => heroSignalCycle.inMilliseconds,
+      HeroLinkState.paused => 5200,
+      HeroLinkState.changing => 1600,
+      HeroLinkState.failed => 0,
+    };
+    if (period == 0 ||
+        MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      _phase.value = 0;
+    } else {
+      final duration = Duration(milliseconds: period);
+      if (!_phase.isAnimating || _phase.duration != duration) {
+        _phase.value = 0;
+        _phase.duration = duration;
+        _phase.repeat();
+      }
+    }
   }
 
   @override
   void dispose() {
-    _pulse.dispose();
+    _phase.dispose();
     super.dispose();
-  }
-
-  void _syncPulse() {
-    final shouldRun =
-        widget.state == HeroLinkState.active &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled;
-    if (shouldRun) {
-      if (!_pulse.isAnimating) _pulse.repeat();
-    } else {
-      _pulse.stop();
-      _pulse.value = 0;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: SizedBox(
-        height: widget.height,
-        child: AnimatedBuilder(
-          animation: _pulse,
-          builder: (context, _) => CustomPaint(
-            painter: _LinkPathPainter(
-              state: widget.state,
-              color: widget.color,
-              progress: _pulse.value,
-            ),
-            child: const SizedBox.expand(),
-          ),
-        ),
+      child: CustomPaint(
+        painter: widget.builder(_phase),
+        child: const SizedBox.expand(),
       ),
     );
   }
 }
 
 class _LinkPathPainter extends CustomPainter {
-  const _LinkPathPainter({
-    required this.state,
-    required this.color,
-    required this.progress,
-  });
+  _LinkPathPainter(this.state, this.ink, this.phase) : super(repaint: phase);
 
   final HeroLinkState state;
-  final Color color;
-  final double progress;
+  final Color ink;
+  final Animation<double> phase;
+  static const _turn = 2 * math.pi;
 
-  static const double _stroke = 1.7;
-  static const double _pulseRadius = 3.2;
+  Paint _pen(double width, double opacity) => Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..strokeWidth = width
+    ..color = ink.withValues(alpha: opacity);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final y = size.height * HeroLinkPath.glyphTipFraction;
-    final w = size.width;
-    if (w <= 0) return;
-    // The path is laid out immediately after the icon, so it starts back in
-    // negative x to emerge from the fork tip instead of leaving a seam.
-    final x0 = -size.height * HeroLinkPath.glyphTipInset;
-
+    // Normalise to the mark's 40 dp coordinate space. Its lower exit is
+    // muted. The upper exit leads the eye towards the state cue.
+    final scale = size.height / 40;
+    final end = size.width / scale - 3;
+    if (end < 12) return;
+    canvas.save();
+    canvas.scale(scale);
+    final t = phase.value;
+    final breath = 0.5 - 0.5 * math.cos(_turn * t);
     switch (state) {
       case HeroLinkState.active:
-        _paintConnected(canvas, x0, y, w);
+        _flow(canvas, end, t);
       case HeroLinkState.idle:
-        _paintBroken(
-          canvas,
-          x0,
-          y,
-          w,
-          solid: 0.30,
-          resume: 0.36,
-          alpha: 0.45,
+        final gap = end * .46;
+        final tip = Offset(gap - 6, 20);
+        canvas.drawPath(
+          Path()
+            ..moveTo(-7, 13)
+            ..cubicTo(gap * .48, 13, gap * .5, 20, tip.dx - 3, 20),
+          _pen(1.65, .85),
         );
+        canvas.drawPath(
+          Path()
+            ..moveTo(-8, 31)
+            ..cubicTo(gap * .35, 31, gap * .36, 20, tip.dx - 3, 20),
+          _pen(1.25, .33),
+        );
+        _halo(canvas, tip, 9 + 7 * breath, .12 + .2 * breath);
+        canvas.drawCircle(tip, 2.8, _pen(1.5, 1));
+        canvas.drawCircle(
+          tip,
+          4.5 + 3.5 * breath,
+          _pen(.85, .08 + .21 * breath),
+        );
+        // Open terminals never meet, even at the peak of the breath.
+        for (double x = gap + 8; x < end; x += 7) {
+          canvas.drawCircle(
+            Offset(x, 20),
+            1.05,
+            Paint()
+              ..color = ink.withValues(
+                alpha: .48 - .30 * (x - gap) / (end - gap),
+              ),
+          );
+        }
       case HeroLinkState.paused:
-        _paintBroken(
-          canvas,
-          x0,
-          y,
-          w,
-          solid: 0.26,
-          resume: 0.39,
-          alpha: 0.50,
-        );
-      case HeroLinkState.failed:
-        _paintBroken(
-          canvas,
-          x0,
-          y,
-          w,
-          solid: 0.24,
-          resume: 0.43,
-          alpha: 0.40,
-        );
+        final mid = end * .5;
+        final lift = 4 + 3 * breath;
+        for (final sign in [-1, 1]) {
+          final near = mid + sign * math.min(10.0, mid * .48);
+          final far = sign < 0 ? 0.0 : end;
+          final span = far - near;
+          for (final side in [-1, 1]) {
+            final origin = sign < 0 ? (side < 0 ? 13.0 : 31.0) : 20.0;
+            final crest = 20 + side * lift * 1.4;
+            final path = Path()
+              ..moveTo(near, 20)
+              ..cubicTo(
+                near + span * .22,
+                20,
+                near + span * .32,
+                crest,
+                near + span * .55,
+                crest,
+              )
+              ..cubicTo(
+                near + span * .76,
+                crest,
+                near + span * .8,
+                origin,
+                sign < 0 ? -7 : far,
+                origin,
+              );
+            canvas.drawPath(
+              path,
+              _pen(side < 0 ? 1.65 : 1.25, side < 0 ? .9 : .38),
+            );
+          }
+        }
+        _halo(canvas, Offset(mid, 20), 17, .12 + .18 * breath);
+        for (final x in [mid - 2.6, mid + 2.6]) {
+          canvas.drawLine(Offset(x, 14), Offset(x, 26), _pen(2.8, 1));
+        }
       case HeroLinkState.changing:
-        _paintMarching(canvas, x0, y, w);
+        for (double x = 0; x < end; x += 6) {
+          final wave = (1 + math.cos(_turn * (x / end - t))) * .5;
+          canvas.drawCircle(
+            Offset(x, 20),
+            1 + wave * 1.3,
+            Paint()..color = ink.withValues(alpha: .22 + .76 * wave),
+          );
+        }
+      case HeroLinkState.failed:
+        final mid = end * .5;
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, 20)
+            ..lineTo(mid - 6, 20)
+            ..lineTo(mid - 2, 14)
+            ..moveTo(mid + 2, 26)
+            ..lineTo(mid + 6, 20)
+            ..lineTo(end, 20),
+          _pen(1.7, .72),
+        );
     }
+    canvas.restore();
   }
 
-  /// Continuous rail fading out towards the status word, with a pulse that
-  /// travels the full length once per [HeroLinkPath.pulsePeriod].
-  void _paintConnected(Canvas canvas, double x0, double y, double w) {
-    canvas.drawLine(
-      Offset(x0, y),
-      Offset(w, y),
+  void _halo(Canvas canvas, Offset center, double radius, double alpha) {
+    canvas.drawCircle(
+      center,
+      radius,
       Paint()
-        ..strokeWidth = _stroke
-        ..strokeCap = StrokeCap.round
+        ..shader = ui.Gradient.radial(center, radius, [
+          ink.withValues(alpha: alpha),
+          ink.withValues(alpha: 0),
+        ]),
+    );
+  }
+
+  void _flow(Canvas canvas, double end, double t) {
+    // The two exits settle into a single quiet span. A soft highlight
+    // passes through it without moving the geometry or adding a live dot.
+    final join = end * .33;
+    final finish = Offset(end, 20);
+    final upper = Path()
+      ..moveTo(-7, 13)
+      ..cubicTo(join * .38, 13, join * .52, 20, join, 20)
+      ..lineTo(end, 20);
+    final lower = Path()
+      ..moveTo(-8, 31)
+      ..cubicTo(join * .35, 31, join * .52, 20, join, 20);
+    canvas.drawPath(lower, _pen(1.45, .38));
+    final center = end * (1.6 * t - .3);
+    final half = end * .28;
+    final glint = Color.lerp(ink, Colors.white, .68)!;
+    canvas.drawPath(
+      upper,
+      _pen(2, 1)
         ..shader = ui.Gradient.linear(
-          Offset(x0, y),
-          Offset(w, y),
-          [
-            color.withValues(alpha: 0.85),
-            color.withValues(alpha: 0.22),
-          ],
+          Offset(center - half, 20),
+          Offset(center + half, 20),
+          [ink, glint, ink],
+          const [0, .5, 1],
         ),
     );
-
-    if (progress > 0) {
-      canvas.drawCircle(
-        Offset(x0 + progress * (w - x0), y),
-        _pulseRadius,
-        Paint()..color = color,
-      );
-    }
-  }
-
-  /// Solid lead-in, a gap where the glyph itself breaks, then a dashed tail —
-  /// the gap position mirrors the fork's own interruption.
-  void _paintBroken(
-    Canvas canvas,
-    double x0,
-    double y,
-    double w, {
-    required double solid,
-    required double resume,
-    required double alpha,
-  }) {
-    final span = w - x0;
-    canvas.drawLine(
-      Offset(x0, y),
-      Offset(x0 + span * solid, y),
-      Paint()
-        ..strokeWidth = _stroke
-        ..strokeCap = StrokeCap.round
-        ..color = color.withValues(alpha: 0.80),
-    );
-    _dashed(
-      canvas,
-      Offset(x0 + span * resume, y),
-      Offset(w, y),
-      Paint()
-        ..strokeWidth = _stroke
-        ..strokeCap = StrokeCap.round
-        ..color = color.withValues(alpha: alpha),
-      on: 3,
-      off: 6,
-    );
-  }
-
-  /// Starting / stopping: a dash pattern that creeps forward with the pulse.
-  void _paintMarching(Canvas canvas, double x0, double y, double w) {
-    _dashed(
-      canvas,
-      Offset(x0, y),
-      Offset(w, y),
-      Paint()
-        ..strokeWidth = _stroke
-        ..strokeCap = StrokeCap.round
-        ..color = color.withValues(alpha: 0.70),
-      on: 3,
-      off: 6,
-      offset: progress * 9,
-    );
-  }
-
-  void _dashed(
-    Canvas canvas,
-    Offset from,
-    Offset to,
-    Paint paint, {
-    required double on,
-    required double off,
-    double offset = 0,
-  }) {
-    final delta = to - from;
-    final total = delta.distance;
-    if (total <= 0) return;
-    final dir = delta / total;
-    final period = on + off;
-    var pos = -(offset % period);
-    while (pos < total) {
-      final start = math.max(0.0, pos);
-      final end = math.min(pos + on, total);
-      if (end > start) {
-        canvas.drawLine(from + dir * start, from + dir * end, paint);
-      }
-      pos += period;
-    }
+    canvas.drawCircle(finish, 2.8, Paint()..color = ink);
   }
 
   @override
-  bool shouldRepaint(_LinkPathPainter oldDelegate) =>
-      state != oldDelegate.state ||
-      color != oldDelegate.color ||
-      progress != oldDelegate.progress;
+  bool shouldRepaint(_LinkPathPainter old) =>
+      state != old.state || ink != old.ink || phase != old.phase;
 }

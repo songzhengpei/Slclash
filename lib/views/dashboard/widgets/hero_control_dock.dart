@@ -139,46 +139,10 @@ class HeroModeSegmentedControl extends StatelessWidget {
           : EdgeInsetsDirectional.only(end: -2 * shift);
     }
 
-    final trackDecoration = BoxDecoration(
-      borderRadius: outerCorners,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? const [Color(0xFF161718), Color(0xFF1C1D1E)]
-            : const [Color(0xFFE9E8E2), Color(0xFFEFEEE9)],
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.10)
-            : const Color(0xFFD2D1CB),
-        width: 0.65,
-      ),
-    );
-
+    final trackDecoration = _dockPlate(dark, outerCorners);
     final thumbDecoration = BoxDecoration(
       borderRadius: thumbCorners,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? const [Color(0xFF383A3D), Color(0xFF2E3032)]
-            : const [Color(0xFFFFFFFF), Color(0xFFF7F7F3)],
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.16)
-            : Colors.black.withValues(alpha: 0.08),
-        width: 0.75,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: dark ? 0.35 : 0.11),
-          offset: const Offset(0, 1.5),
-          blurRadius: 5,
-          spreadRadius: -0.5,
-        ),
-      ],
+      color: dark ? const Color(0xFF3B3C3F) : Colors.white,
     );
 
     return SizedBox(
@@ -207,19 +171,7 @@ class HeroModeSegmentedControl extends StatelessWidget {
                   child: FractionallySizedBox(
                     widthFactor: 1 / items.length,
                     heightFactor: 1,
-                    child: DecoratedBox(
-                      decoration: thumbDecoration,
-                      child: CustomPaint(
-                        painter: _TopSheenRimPainter(
-                          radius: thumbRadius,
-                          color: Colors.white.withValues(
-                            alpha: dark ? 0.14 : 0.92,
-                          ),
-                          strokeWidth: 0.75,
-                          inset: 0.75,
-                        ),
-                      ),
-                    ),
+                    child: DecoratedBox(decoration: thumbDecoration),
                   ),
                 ),
               ),
@@ -369,22 +321,7 @@ class _HeroSelectorRow extends StatelessWidget {
       );
     }
 
-    final plateDecoration = BoxDecoration(
-      borderRadius: corners,
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: dark
-            ? const [Color(0xFF2B2C2E), Color(0xFF252628)]
-            : const [Color(0xFFF3F2ED), Color(0xFFECEBE5)],
-      ),
-      border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.11)
-            : const Color(0xFFD3D2CC),
-        width: 0.7,
-      ),
-    );
+    final plateDecoration = _dockPlate(dark, corners);
 
     return SizedBox(
       height: hitHeight,
@@ -489,3 +426,20 @@ class _TopSheenRimPainter extends CustomPainter {
       strokeWidth != oldDelegate.strokeWidth ||
       inset != oldDelegate.inset;
 }
+
+BoxDecoration _dockPlate(bool dark, BorderRadius corners) => BoxDecoration(
+  borderRadius: corners,
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: dark
+        ? const [Color(0xFF2B2C2E), Color(0xFF252628)]
+        : const [Color(0xFFF3F2ED), Color(0xFFECEBE5)],
+  ),
+  border: Border.all(
+    color: dark
+        ? Colors.white.withValues(alpha: 0.11)
+        : const Color(0xFFD3D2CC),
+    width: 0.7,
+  ),
+);

@@ -8,7 +8,8 @@ import 'package:flutter/material.dart';
 // At one sample per second, 36 intervals bring a peak to center in 18s.
 const _slots = 37;
 
-List<Traffic> visibleOverviewSamples(List<Traffic> samples) => samples.length <= _slots
+List<Traffic> visibleOverviewSamples(List<Traffic> samples) =>
+    samples.length <= _slots
     ? samples
     : samples.sublist(samples.length - _slots);
 
@@ -162,7 +163,7 @@ class _TrafficPainter extends CustomPainter {
       final left = Offset(0, zero);
       final right = Offset(size.width, zero);
       final faint = color.withValues(alpha: 0);
-      final line = color.withValues(alpha: .54);
+      final line = color.withValues(alpha: .34);
       canvas.drawLine(
         left,
         right,
@@ -177,20 +178,32 @@ class _TrafficPainter extends CustomPainter {
       );
 
       double value(Offset pair) => direction < 0 ? pair.dx : pair.dy;
+      double heightAt(int i) {
+        final height = value(i < 0 ? previous.first : current[i]);
+        if (t < 1 && i >= 0 && i < tail) {
+          return ui.lerpDouble(value(previous[i - start]), height, t)!;
+        }
+        return height;
+      }
+
       final path = Path();
       var peak = 0.0;
       var last = Offset.zero;
       final area = Path();
-      for (var i = start; i < current.length; i++) {
-        // The new segment enters from outside the viewport at full width.
-        // It never starts as a vertical stroke squeezed against the edge.
+      var slope = 0.0;
+      var height = start <= tail ? heightAt(start) : 0.0;
+      for (var i = start; i <= tail; i++) {
         final x = size.width - 1 - (tail - 1 + t - i) * step;
-        var height = value(i < 0 ? previous.first : current[i]);
-        if (t < 1 && i >= 0 && i < tail) {
-          height = ui.lerpDouble(value(previous[i - start]), height, t)!;
-        }
         peak = math.max(peak, height);
         final y = zero + direction * extent * height;
+        final next = i == tail ? height : heightAt(i + 1);
+        // Monotone cubic interpolation. The harmonic mean preserves a
+        // continuous incline, with a horizontal tangent only at a turn.
+        final incoming = y - last.dy;
+        final outgoing = direction * extent * (next - height);
+        final tangent = i == start || incoming * outgoing <= 0
+            ? 0.0
+            : 2 * incoming * outgoing / (incoming + outgoing);
         if (i == start) {
           area.moveTo(x, zero);
           area.lineTo(x, y);
@@ -199,11 +212,15 @@ class _TrafficPainter extends CustomPainter {
           area.lineTo(x, zero);
           path.moveTo(x, y);
         } else {
-          // Horizontal tangents keep each segment inside its sample bounds.
-          final mid = (last.dx + x) / 2;
-          path.cubicTo(mid, last.dy, mid, y, x, y);
-          area.cubicTo(mid, last.dy, mid, y, x, y);
+          final x1 = last.dx + step / 3;
+          final x2 = x - step / 3;
+          final y1 = last.dy + slope / 3;
+          final y2 = y - tangent / 3;
+          path.cubicTo(x1, y1, x2, y2, x, y);
+          area.cubicTo(x1, y1, x2, y2, x, y);
         }
+        height = next;
+        slope = tangent;
         last = Offset(x, y);
       }
       if (peak == 0) return;
@@ -220,7 +237,7 @@ class _TrafficPainter extends CustomPainter {
           ..shader = ui.Gradient.linear(
             left,
             Offset(0, zero + direction * extent * peak),
-            [faint, color.withValues(alpha: .25)],
+            [faint, color.withValues(alpha: .36)],
           ),
       );
       canvas.drawPath(

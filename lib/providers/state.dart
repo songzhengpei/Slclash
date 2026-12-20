@@ -1,3 +1,5 @@
+import 'package:fl_clash/services/overview_traffic_history.dart';
+import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
@@ -482,12 +484,16 @@ String proxyDesc(Ref ref, Proxy proxy) {
 VM3<bool, int, bool> checkIp(Ref ref) {
   final isInit = ref.watch(initProvider);
   final checkIpNum = ref.watch(checkIpNumProvider);
-  final containsDetection = ref.watch(
-    dashboardStateProvider.select(
-      (state) =>
-          state.dashboardWidgets.contains(DashboardWidget.networkDetection),
-    ),
-  );
+  final containsDetection = overviewChartEnabled
+      ? ref.watch(dashboardModulesReadyProvider) &&
+            ref.watch(dashboardModulesProvider.select(
+              (modules) => modules.contains(DashboardModule.exit),
+            ))
+      : ref.watch(
+          dashboardStateProvider.select(
+            (state) => state.dashboardWidgets.contains(DashboardWidget.networkDetection),
+          ),
+        );
   return VM3(isInit, checkIpNum, containsDetection);
 }
 

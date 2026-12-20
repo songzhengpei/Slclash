@@ -146,18 +146,10 @@ final dashboardInsightsProvider = StreamProvider.autoDispose
       return stream.stream;
     });
 
-typedef DashboardPolicy = ({String name, int? delay});
 typedef DashboardHealth = ({int passed, int failed, int untested, int expired});
-typedef DashboardSource = ({String name, int count, DateTime? updated});
 
 class DashboardNodes {
-  const DashboardNodes({
-    this.policies = const [],
-    this.providers = const [],
-    this.health,
-  });
-  final List<DashboardPolicy> policies;
-  final List<DashboardSource> providers;
+  const DashboardNodes({this.health});
   final DashboardHealth? health;
 }
 
@@ -182,114 +174,56 @@ DashboardHealth summarizeDashboardHealth(
   return (passed: passed, failed: failed, untested: untested, expired: expired);
 }
 
-// Cache the expensive runtime inventory separately from live delay updates.
-// Never trigger a profile application, network probe or provider refresh here.
-typedef DashboardNodeFields = ({bool health, bool providers});
-final _inventory = FutureProvider.autoDispose
-    .family<DashboardNodes?, ({int id, DashboardNodeFields fields})>((
-      ref,
-      input,
-    ) async {
-      final id = input.id;
-      final actions = ref.read(proxiesActionProvider.notifier);
-      final identity = actions.captureRuntimeProfileIdentity();
-      final record = settingsRuntimeRecord.value;
-      if (identity == null ||
-          identity.profileId != id ||
-          record?.config.currentProfileId != id) {
-        return null;
-      }
-      bool current() =>
-          ref.mounted &&
-          identical(record, settingsRuntimeRecord.value) &&
-          actions.isRuntimeIdentityActive(identity);
-      if (!current()) return null;
-      final providers = <DashboardSource>[];
-      DashboardHealth? health;
-      if (input.fields.providers) {
-        try {
-          final list = await coreController.getExternalProviders(
-            requireResponse: true,
-          );
-          if (!current()) return null;
-          for (final item in list.where((p) => p.type == 'Proxy')) {
-            providers.add((
-              name: item.name,
-              count: item.count,
-              updated: item.updateAt.year > 1970
-                  ? item.updateAt.toLocal()
-                  : null,
-            ));
-          }
-        } catch (_) {
-          /* Provider list unavailable. */
-        }
-      }
-      if (input.fields.health) {
-        try {
-          final source = await MediaProfileSource.runtime(
-            id,
-            record?.profileOwner,
-          );
-          if (source != null && current()) {
-            final leaves = await coreController.getRuntimeLeafProxies();
-            if (!current()) return null;
-            final cache = await MediaCheckCacheStore().readLatest(
-              source: source,
-            );
-            if (leaves.isNotEmpty) {
-              health = summarizeDashboardHealth(
-                leaves.map((e) => e.name),
-                cache,
-              );
-            }
-          }
-        } catch (_) {
-          /* Do not infer failed health from missing samples. */
-        }
-      }
-      return current()
-          ? DashboardNodes(providers: providers, health: health)
-          : null;
-    });
+// Health reads only the current runtime inventory and its local samples.
+// Delay changes and proxy selection do not require a new inventory.
+final dashboardHealthProvider = FutureProvider.autoDispose<DashboardNodes?>((
+  ref,
+) async {
+  if (!ref.watch(appForegroundProvider) ||
+      ref.watch(currentPageLabelProvider) != PageLabel.dashboard) {
+    return null;
+  }
+  final id = ref.watch(currentProfileIdProvider);
+  if (id == null || id != ref.watch(groupsOwnerProfileIdProvider)) return null;
+  void changed() {
+    if (ref.mounted) ref.invalidateSelf();
+  }
 
-final dashboardNodesForProvider = FutureProvider.autoDispose
-    .family<DashboardNodes?, DashboardNodeFields>((ref, fields) async {
-      if (!ref.watch(appForegroundProvider) ||
-          ref.watch(currentPageLabelProvider) != PageLabel.dashboard) {
-        return null;
-      }
-      final id = ref.watch(currentProfileIdProvider);
-      if (id == null || id != ref.watch(groupsOwnerProfileIdProvider)) {
-        return null;
-      }
-      final source = _inventory((id: id, fields: fields));
-      void changed() {
-        ref.invalidate(source);
-        ref.invalidateSelf();
-      }
-
-      settingsRuntimeRecord.addListener(changed);
-      final timer = Timer(const Duration(minutes: 2), changed);
-      ref.onDispose(() {
-        timer.cancel();
-        settingsRuntimeRecord.removeListener(changed);
-      });
-      final policies = <DashboardPolicy>[];
-      for (final group in ref.watch(currentGroupsStateProvider).value.take(3)) {
-        final delay = ref.watch(
-          delayProvider(proxyName: group.name, testUrl: group.testUrl),
-        );
-        policies.add((name: group.name, delay: delay == 0 ? null : delay));
-      }
-      final inventory = await ref.watch(source.future);
-      if (inventory == null || !ref.mounted) return null;
-      return DashboardNodes(
-        policies: policies,
-        providers: inventory.providers,
-        health: inventory.health,
-      );
-    });
+  settingsRuntimeRecord.addListener(changed);
+  final timer = Timer(const Duration(minutes: 2), changed);
+  ref.onDispose(() {
+    timer.cancel();
+    settingsRuntimeRecord.removeListener(changed);
+  });
+  final actions = ref.read(proxiesActionProvider.notifier);
+  final identity = actions.captureRuntimeProfileIdentity();
+  final record = settingsRuntimeRecord.value;
+  if (identity == null ||
+      identity.profileId != id ||
+      record?.config.currentProfileId != id) {
+    return null;
+  }
+  bool current() =>
+      ref.mounted &&
+      identical(record, settingsRuntimeRecord.value) &&
+      actions.isRuntimeIdentityActive(identity);
+  if (!current()) return null;
+  try {
+    final source = await MediaProfileSource.runtime(id, record?.profileOwner);
+    if (source == null || !current()) return null;
+    final leaves = await coreController.getRuntimeLeafProxies();
+    if (!current()) return null;
+    if (leaves.isEmpty) return const DashboardNodes();
+    final cache = await MediaCheckCacheStore().readLatest(source: source);
+    if (!current()) return null;
+    return DashboardNodes(
+      health: summarizeDashboardHealth(leaves.map((e) => e.name), cache),
+    );
+  } catch (_) {
+    // Missing samples are not failures.
+    return null;
+  }
+});
 
 final dashboardArchiveProvider = FutureProvider.autoDispose<DashboardArchive>((
   ref,

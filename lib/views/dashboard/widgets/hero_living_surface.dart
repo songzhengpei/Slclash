@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -9,26 +10,34 @@ import 'package:flutter/material.dart';
 @immutable
 class HeroLivingPalette {
   const HeroLivingPalette({
+    required this.bloom,
     required this.baseTop,
     required this.baseMid,
     required this.baseBottom,
     required this.borderTop,
     required this.borderMid,
     required this.borderBottom,
-    required this.topInnerSheen,
     required this.shadowColor,
     required this.ambientShadowColor,
   });
 
+  final Color bloom;
   final Color baseTop;
   final Color baseMid;
   final Color baseBottom;
   final Color borderTop;
   final Color borderMid;
   final Color borderBottom;
-  final Color topInnerSheen;
   final Color shadowColor;
   final Color ambientShadowColor;
+
+  static bool isGrayBlack(SurgeTheme surge) {
+    // Compare at 8-bit precision across AnimatedTheme interpolation.
+    final primary = surge.primary.toARGB32();
+    return primary ==
+            StaticThemeSpec.grayBlackLight.colors.primary.toARGB32() ||
+        primary == StaticThemeSpec.grayBlackDark.colors.primary.toARGB32();
+  }
 
   static HeroLivingPalette resolve({
     required HeroLinkState state,
@@ -37,142 +46,34 @@ class HeroLivingPalette {
     required ColorScheme scheme,
   }) {
     final dark = brightness == Brightness.dark;
-    if (dark) {
-      final shadowColor = Colors.black.withValues(alpha: 0.36);
-      final ambientShadowColor = Colors.black.withValues(alpha: 0.18);
-      return switch (state) {
-        HeroLinkState.active => HeroLivingPalette(
-          baseTop: const Color(0xFF1D2E28),
-          baseMid: const Color(0xFF20201F),
-          baseBottom: const Color(0xFF1B1C1B),
-          borderTop: const Color(0xFF9DEFD0).withValues(alpha: 0.20),
-          borderMid: Colors.white.withValues(alpha: 0.075),
-          borderBottom: Colors.white.withValues(alpha: 0.035),
-          topInnerSheen: const Color(0xFF7BE6C3).withValues(alpha: 0.08),
-          shadowColor: shadowColor,
-          ambientShadowColor: ambientShadowColor,
-        ),
-        HeroLinkState.paused => HeroLivingPalette(
-          baseTop: const Color(0xFF2F261B),
-          baseMid: const Color(0xFF20201F),
-          baseBottom: const Color(0xFF1C1B1A),
-          borderTop: const Color(0xFFF7D59C).withValues(alpha: 0.20),
-          borderMid: Colors.white.withValues(alpha: 0.075),
-          borderBottom: Colors.white.withValues(alpha: 0.035),
-          topInnerSheen: const Color(0xFFF6C97D).withValues(alpha: 0.08),
-          shadowColor: shadowColor,
-          ambientShadowColor: ambientShadowColor,
-        ),
-        HeroLinkState.failed => HeroLivingPalette(
-          baseTop: const Color(0xFF301D1D),
-          baseMid: const Color(0xFF20201F),
-          baseBottom: const Color(0xFF1C1B1B),
-          borderTop: const Color(0xFFFFA59E).withValues(alpha: 0.20),
-          borderMid: Colors.white.withValues(alpha: 0.075),
-          borderBottom: Colors.white.withValues(alpha: 0.035),
-          topInnerSheen: const Color(0xFFFF8A80).withValues(alpha: 0.07),
-          shadowColor: shadowColor,
-          ambientShadowColor: ambientShadowColor,
-        ),
-        HeroLinkState.idle || HeroLinkState.changing => HeroLivingPalette(
-          baseTop: const Color(0xFF272726),
-          baseMid: const Color(0xFF20201F),
-          baseBottom: const Color(0xFF1B1B1A),
-          borderTop: const Color(0xFFE6E8EC).withValues(alpha: 0.16),
-          borderMid: Colors.white.withValues(alpha: 0.075),
-          borderBottom: Colors.white.withValues(alpha: 0.035),
-          topInnerSheen: Colors.white.withValues(alpha: 0.07),
-          shadowColor: shadowColor,
-          ambientShadowColor: ambientShadowColor,
-        ),
-      };
-    }
-
-    final shadowColor = Colors.black.withValues(alpha: 0.055);
-    final ambientShadowColor = Colors.black.withValues(alpha: 0.032);
-    const neutralBorder = Color(0xFFD9D8D2);
-    return switch (state) {
-      HeroLinkState.active => HeroLivingPalette(
-        baseTop: Color.lerp(
-          const Color(0xFFFFFFFF),
-          const Color(0xFFD7F2E7),
-          0.35,
-        )!,
-        baseMid: const Color(0xFFFCFCFA),
-        baseBottom: const Color(0xFFF4F5F2),
-        borderTop: Color.lerp(
-          neutralBorder,
-          const Color(0xFF258A65),
-          0.22,
-        )!.withValues(alpha: 0.78),
-        borderMid: Color.lerp(
-          neutralBorder,
-          const Color(0xFF258A65),
-          0.22,
-        )!.withValues(alpha: 0.78),
-        borderBottom: const Color(0xFFC8CCC9).withValues(alpha: 0.80),
-        topInnerSheen: Colors.white.withValues(alpha: 0.92),
-        shadowColor: shadowColor,
-        ambientShadowColor: ambientShadowColor,
-      ),
-      HeroLinkState.paused => HeroLivingPalette(
-        baseTop: Color.lerp(
-          const Color(0xFFFFFFFF),
-          const Color(0xFFFCECD0),
-          0.36,
-        )!,
-        baseMid: const Color(0xFFFCFCFA),
-        baseBottom: const Color(0xFFF5F4F0),
-        borderTop: Color.lerp(
-          neutralBorder,
-          const Color(0xFFC97D1A),
-          0.22,
-        )!.withValues(alpha: 0.78),
-        borderMid: Color.lerp(
-          neutralBorder,
-          const Color(0xFFC97D1A),
-          0.22,
-        )!.withValues(alpha: 0.78),
-        borderBottom: const Color(0xFFCEC9BF).withValues(alpha: 0.80),
-        topInnerSheen: Colors.white.withValues(alpha: 0.92),
-        shadowColor: shadowColor,
-        ambientShadowColor: ambientShadowColor,
-      ),
-      HeroLinkState.failed => HeroLivingPalette(
-        baseTop: Color.lerp(
-          const Color(0xFFFFFFFF),
-          const Color(0xFFFBE0E0),
-          0.35,
-        )!,
-        baseMid: const Color(0xFFFCFCFA),
-        baseBottom: const Color(0xFFF5F2F2),
-        borderTop: Color.lerp(
-          neutralBorder,
-          const Color(0xFFC9362B),
-          0.20,
-        )!.withValues(alpha: 0.78),
-        borderMid: Color.lerp(
-          neutralBorder,
-          const Color(0xFFC9362B),
-          0.20,
-        )!.withValues(alpha: 0.78),
-        borderBottom: const Color(0xFFCEC6C6).withValues(alpha: 0.80),
-        topInnerSheen: Colors.white.withValues(alpha: 0.90),
-        shadowColor: shadowColor,
-        ambientShadowColor: ambientShadowColor,
-      ),
-      HeroLinkState.idle || HeroLinkState.changing => HeroLivingPalette(
-        baseTop: const Color(0xFFFFFFFF),
-        baseMid: const Color(0xFFFCFCFA),
-        baseBottom: const Color(0xFFF4F3EE),
-        borderTop: neutralBorder.withValues(alpha: 0.78),
-        borderMid: neutralBorder.withValues(alpha: 0.78),
-        borderBottom: const Color(0xFFC8C7C0).withValues(alpha: 0.82),
-        topInnerSheen: Colors.white.withValues(alpha: 0.90),
-        shadowColor: shadowColor,
-        ambientShadowColor: ambientShadowColor,
-      ),
+    final neutral = isGrayBlack(surge);
+    final accent = switch (state) {
+      HeroLinkState.active when neutral =>
+        dark ? const Color(0xFF7274ED) : const Color(0xFF787EF3),
+      HeroLinkState.idle when neutral =>
+        dark ? const Color(0xFF777879) : const Color(0xFFAFB0B0),
+      HeroLinkState.active => surge.semantic.state.heroLink,
+      HeroLinkState.paused => const Color(0xFFE99C32),
+      HeroLinkState.failed => const Color(0xFFD45151),
+      _ => const Color(0xFF7997CB),
     };
+    return HeroLivingPalette(
+      bloom: accent,
+      baseTop: dark ? const Color(0xFF232425) : Colors.white,
+      baseMid: dark ? const Color(0xFF20201F) : const Color(0xFFFDFDFC),
+      baseBottom: dark ? const Color(0xFF1C1C1C) : const Color(0xFFF8F8F6),
+      borderTop: dark
+          ? Colors.white.withValues(alpha: .115)
+          : const Color(0xFFE4E4E1),
+      borderMid: dark
+          ? Colors.white.withValues(alpha: .07)
+          : const Color(0xFFE7E7E4),
+      borderBottom: dark
+          ? Colors.white.withValues(alpha: .04)
+          : const Color(0xFFDADAD7),
+      shadowColor: Colors.black.withValues(alpha: dark ? .26 : .045),
+      ambientShadowColor: Colors.black.withValues(alpha: dark ? .14 : .026),
+    );
   }
 
   static HeroLivingPalette lerp(
@@ -181,13 +82,13 @@ class HeroLivingPalette {
     double t,
   ) {
     return HeroLivingPalette(
+      bloom: Color.lerp(a.bloom, b.bloom, t)!,
       baseTop: Color.lerp(a.baseTop, b.baseTop, t)!,
       baseMid: Color.lerp(a.baseMid, b.baseMid, t)!,
       baseBottom: Color.lerp(a.baseBottom, b.baseBottom, t)!,
       borderTop: Color.lerp(a.borderTop, b.borderTop, t)!,
       borderMid: Color.lerp(a.borderMid, b.borderMid, t)!,
       borderBottom: Color.lerp(a.borderBottom, b.borderBottom, t)!,
-      topInnerSheen: Color.lerp(a.topInnerSheen, b.topInnerSheen, t)!,
       shadowColor: Color.lerp(a.shadowColor, b.shadowColor, t)!,
       ambientShadowColor: Color.lerp(
         a.ambientShadowColor,
@@ -201,37 +102,31 @@ class HeroLivingPalette {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is HeroLivingPalette &&
+            bloom == other.bloom &&
             baseTop == other.baseTop &&
             baseMid == other.baseMid &&
             baseBottom == other.baseBottom &&
             borderTop == other.borderTop &&
             borderMid == other.borderMid &&
             borderBottom == other.borderBottom &&
-            topInnerSheen == other.topInnerSheen &&
             shadowColor == other.shadowColor &&
             ambientShadowColor == other.ambientShadowColor;
   }
 
   @override
   int get hashCode => Object.hash(
+    bloom,
     baseTop,
     baseMid,
     baseBottom,
     borderTop,
     borderMid,
     borderBottom,
-    topInnerSheen,
     shadowColor,
     ambientShadowColor,
   );
 }
 
-/// Calm sculpted architectural ceramic outer canvas for the dashboard Hero
-/// card.
-///
-/// Renders a vertical ceramic surface gradient with a subtle state-aware top
-/// atmospheric whisper, a 0.75 dp top-to-bottom specular bevel rim, and a soft
-/// contact shadow — never a muddy full-card gradient or [BackdropFilter].
 class HeroLivingSurface extends StatefulWidget {
   const HeroLivingSurface({
     super.key,
@@ -240,6 +135,7 @@ class HeroLivingSurface extends StatefulWidget {
     this.borderRadius = 22,
     this.padding = EdgeInsets.zero,
     this.constraints,
+    this.disconnecting = false,
   });
 
   final HeroLinkState state;
@@ -247,6 +143,7 @@ class HeroLivingSurface extends StatefulWidget {
   final double borderRadius;
   final EdgeInsetsGeometry padding;
   final BoxConstraints? constraints;
+  final bool disconnecting;
 
   static const Duration transitionDuration = Duration(milliseconds: 420);
 
@@ -274,7 +171,18 @@ class HeroLivingSurface extends StatefulWidget {
 }
 
 class HeroLivingSurfaceState extends State<HeroLivingSurface>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  late final _arrival = AnimationController(
+    vsync: this,
+    duration: heroSweepDuration,
+  );
+  bool get _motionEnabled =>
+      !MediaQuery.disableAnimationsOf(context) &&
+      TickerMode.valuesOf(context).enabled;
+
+  @visibleForTesting
+  double get debugArrivalProgress => _arrival.value;
+
   late final AnimationController _transitionController;
   late final Animation<double> _transitionCurve;
 
@@ -307,18 +215,29 @@ class HeroLivingSurfaceState extends State<HeroLivingSurface>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncPalette(allowAnimation: _targetPalette != null);
+    if (!_motionEnabled) _arrival.reset();
+    _syncPalette(allowAnimation: _targetPalette != null && _motionEnabled);
   }
 
   @override
   void didUpdateWidget(covariant HeroLivingSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncPalette(allowAnimation: true);
+    if (oldWidget.state != widget.state) {
+      if (widget.state == HeroLinkState.active &&
+          !oldWidget.disconnecting &&
+          _motionEnabled) {
+        _arrival.forward(from: 0);
+      } else {
+        _arrival.reset();
+      }
+    }
+    _syncPalette(allowAnimation: _motionEnabled);
   }
 
   @override
   void dispose() {
     _transitionController.removeStatusListener(_onTransitionStatus);
+    _arrival.dispose();
     _transitionController.dispose();
     super.dispose();
   }
@@ -397,6 +316,7 @@ class HeroLivingSurfaceState extends State<HeroLivingSurface>
                   child: RepaintBoundary(
                     child: CustomPaint(
                       painter: _CeramicSurfacePainter(
+                        arrival: _arrival,
                         palette: palette,
                         borderRadius: widget.borderRadius,
                       ),
@@ -418,10 +338,13 @@ class HeroLivingSurfaceState extends State<HeroLivingSurface>
 }
 
 class _CeramicSurfacePainter extends CustomPainter {
-  const _CeramicSurfacePainter({
+  _CeramicSurfacePainter({
+    required this.arrival,
     required this.palette,
     required this.borderRadius,
-  });
+  }) : super(repaint: arrival);
+
+  final Animation<double> arrival;
 
   final HeroLivingPalette palette;
   final double borderRadius;
@@ -445,25 +368,30 @@ class _CeramicSurfacePainter extends CustomPainter {
         ),
     );
 
-    // 2. Crisp inner top specular glint just inside the outer bevel rim.
-    const sheenWidth = 0.75;
-    final innerShape = RRect.fromRectAndRadius(
-      rect.deflate(sheenWidth * 1.5),
-      Radius.circular(math.max(0, borderRadius - sheenWidth * 1.5)),
-    ).scaleRadii();
-    canvas.drawRRect(
-      innerShape,
+    // Diffuse the light across the header, fading out above the controls.
+    final dark = palette.baseMid.computeLuminance() < .5;
+    // A single smooth lift of the existing diffuse light, no extra layer.
+    final gain = 1 + .16 * (1 - math.cos(2 * math.pi * arrival.value));
+    final tint = Color.lerp(palette.bloom, Colors.white, dark ? .15 : .24)!;
+    canvas.save();
+    canvas.translate(rect.center.dx, 0);
+    canvas.scale(size.width * .85, math.min(size.height * .55, 116));
+    canvas.drawRect(
+      const Rect.fromLTRB(-1, 0, 1, 1),
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = sheenWidth
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          Offset(rect.center.dx, size.height * 0.24),
-          [palette.topInnerSheen, palette.topInnerSheen.withValues(alpha: 0)],
+        ..shader = ui.Gradient.radial(
+          Offset.zero,
+          1,
+          [
+            tint.withValues(alpha: gain * (dark ? .28 : .245)),
+            tint.withValues(alpha: gain * (dark ? .23 : .19)),
+            tint.withValues(alpha: gain * (dark ? .065 : .045)),
+            tint.withValues(alpha: 0),
+          ],
+          const [0, .32, .7, 1],
         ),
     );
-
-    // 3. Crisp 0.75 dp top-to-bottom specular bevel rim.
+    canvas.restore();
     const strokeWidth = 0.75;
     final rimShape = RRect.fromRectAndRadius(
       rect.deflate(strokeWidth / 2),
@@ -485,6 +413,7 @@ class _CeramicSurfacePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CeramicSurfacePainter oldDelegate) =>
+      arrival != oldDelegate.arrival ||
       palette != oldDelegate.palette ||
       borderRadius != oldDelegate.borderRadius;
 }
@@ -497,33 +426,22 @@ class HeroStatusCapsulePalette {
     required this.bgBottom,
     required this.borderColor,
     required this.borderWidth,
-    required this.topSheen,
-    required this.sheenWidth,
     required this.medallionInk,
     required this.titleInk,
     required this.secondaryInk,
-    required this.liveDotColor,
-    required this.liveDotGlow,
   });
 
   final Color bgTop;
   final Color bgBottom;
   final Color borderColor;
   final double borderWidth;
-  final Color topSheen;
-  final double sheenWidth;
   final Color medallionInk;
   final Color titleInk;
   final Color secondaryInk;
-  final Color liveDotColor;
-  final Color liveDotGlow;
 
   /// Resolves the strip palette for [state].
   ///
-  /// The surface stays neutral in every state — only a whisper of the accent is
-  /// mixed into the mineral base so the state reads at a glance without ever
-  /// becoming a colour block that floods the card. Colour lives in exactly
-  /// three places: the glyph, the light path and the status word.
+  /// A low tint across the strip keeps the status readable.
   static HeroStatusCapsulePalette resolve({
     required HeroLinkState state,
     required Brightness brightness,
@@ -531,69 +449,87 @@ class HeroStatusCapsulePalette {
   }) {
     final dark = brightness == Brightness.dark;
 
+    if (HeroLivingPalette.isGrayBlack(surge) &&
+        state != HeroLinkState.paused &&
+        state != HeroLinkState.failed) {
+      // Start with the same warm paper / charcoal as the node selector.
+      // Reserve indigo for a confirmed connection.
+      final connected = state == HeroLinkState.active;
+      final indigo = dark ? const Color(0xFF9BAAFF) : const Color(0xFF515AE7);
+      final top = dark ? const Color(0xFF2B2C2E) : const Color(0xFFF3F2ED);
+      final bottom = dark ? const Color(0xFF252628) : const Color(0xFFECEBE5);
+      final neutral = dark ? const Color(0xFFADADA7) : const Color(0xFF656560);
+      final border = dark
+          ? Colors.white.withValues(alpha: .11)
+          : const Color(0xFFD3D2CC);
+      return HeroStatusCapsulePalette(
+        bgTop: connected ? Color.lerp(top, indigo, .085)! : top,
+        bgBottom: connected ? Color.lerp(bottom, indigo, .06)! : bottom,
+        borderColor: connected ? indigo.withValues(alpha: .28) : border,
+        borderWidth: .7,
+        medallionInk: connected ? indigo : neutral,
+        titleInk: dark
+            ? (connected ? const Color(0xFFC3CDFF) : const Color(0xFFD0D0CB))
+            : (connected ? const Color(0xFF32378B) : const Color(0xFF464641)),
+        secondaryInk: dark ? const Color(0xFFCCCCCC) : const Color(0xFF555555),
+      );
+    }
     final accent = switch (state) {
       HeroLinkState.active => surge.semantic.state.heroLink,
-      HeroLinkState.paused => dark
-          ? const Color(0xFFF6B856)
-          : const Color(0xFFB06E12),
-      HeroLinkState.failed => dark
-          ? const Color(0xFFFF7A70)
-          : const Color(0xFFB82E24),
-      HeroLinkState.idle || HeroLinkState.changing => dark
-          ? const Color(0xFFAEAEA8)
-          : const Color(0xFF5C5C56),
+      HeroLinkState.paused =>
+        dark ? const Color(0xFFF6B856) : const Color(0xFFB06E12),
+      HeroLinkState.failed =>
+        dark ? const Color(0xFFFF7A70) : const Color(0xFFB82E24),
+      HeroLinkState.idle || HeroLinkState.changing =>
+        dark ? const Color(0xFFA3BFFE) : const Color(0xFF526DA5),
     };
 
     final titleInk = switch (state) {
-      HeroLinkState.active => dark
-          ? const Color(0xFFEAFFF6)
-          // Derived from the accent so the blue-white and grey-black presets
-          // each get their own hue, and darkened enough to clear 7:1 against
-          // the neutral strip.
-          : Color.lerp(accent, Colors.black, 0.40)!,
-      HeroLinkState.paused => dark
-          ? const Color(0xFFFFF5E6)
-          : const Color(0xFF6B3A07),
-      HeroLinkState.failed => dark
-          ? const Color(0xFFFFEAEA)
-          : const Color(0xFF7A1C17),
-      HeroLinkState.idle || HeroLinkState.changing => dark
-          ? const Color(0xFFEAEAE6)
-          : const Color(0xFF2B2B28),
+      HeroLinkState.active =>
+        dark
+            ? const Color(0xFFEAFFF6)
+            // Derived from the accent so the blue-white and grey-black presets
+            // each get their own hue, and darkened enough to clear 7:1 against
+            // the neutral strip.
+            : Color.lerp(accent, Colors.black, 0.40)!,
+      HeroLinkState.paused =>
+        dark ? const Color(0xFFFFF5E6) : const Color(0xFF6B3A07),
+      HeroLinkState.failed =>
+        dark ? const Color(0xFFFFEAEA) : const Color(0xFF7A1C17),
+      HeroLinkState.idle || HeroLinkState.changing =>
+        dark ? const Color(0xFFEAEAE6) : const Color(0xFF2B2B28),
     };
 
     final secondaryInk = dark
         ? Color.lerp(accent, Colors.white, 0.25)!
         : Color.lerp(accent, Colors.black, 0.25)!;
 
-    final neutral =
-        state == HeroLinkState.idle || state == HeroLinkState.changing;
-    final tintStrength = neutral ? 0.0 : 0.05;
-    final baseTop = dark ? const Color(0xFF2D2E30) : const Color(0xFFF2F1EC);
-    final baseBottom = dark
-        ? const Color(0xFF262729)
-        : const Color(0xFFEBEAE3);
-    final baseBorder = dark
-        ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFFD5D4CE);
-    final live = state == HeroLinkState.active;
+    if (state == HeroLinkState.paused) {
+      final amber = dark ? const Color(0xFF40321F) : const Color(0xFFFFEBC6);
+      return HeroStatusCapsulePalette(
+        bgTop: amber,
+        bgBottom: amber,
+        borderColor: accent.withValues(alpha: .28),
+        borderWidth: .7,
+        medallionInk: accent,
+        titleInk: titleInk,
+        secondaryInk: secondaryInk,
+      );
+    }
+    final tintStrength = dark ? .064 : .058;
+    final baseTop = dark ? const Color(0xFF1A1E23) : Colors.white;
+    final baseBottom = dark ? const Color(0xFF121619) : const Color(0xFFF7FAFC);
+    final baseBorder = accent.withValues(alpha: dark ? .16 : .13);
 
     return HeroStatusCapsulePalette(
       bgTop: Color.lerp(baseTop, accent, tintStrength)!,
       bgBottom: Color.lerp(baseBottom, accent, tintStrength * 0.8)!,
-      borderColor: Color.lerp(baseBorder, accent, tintStrength * 2)!,
+      borderColor: baseBorder,
       borderWidth: 0.7,
-      topSheen: dark
-          ? Colors.white.withValues(alpha: 0.12)
-          : Colors.white.withValues(alpha: 0.85),
-      sheenWidth: 0.7,
+
       medallionInk: accent,
       titleInk: titleInk,
       secondaryInk: secondaryInk,
-      liveDotColor: live ? accent : const Color(0x00000000),
-      liveDotGlow: live
-          ? accent.withValues(alpha: 0.35)
-          : const Color(0x00000000),
     );
   }
 
@@ -607,13 +543,9 @@ class HeroStatusCapsulePalette {
       bgBottom: Color.lerp(a.bgBottom, b.bgBottom, t)!,
       borderColor: Color.lerp(a.borderColor, b.borderColor, t)!,
       borderWidth: ui.lerpDouble(a.borderWidth, b.borderWidth, t)!,
-      topSheen: Color.lerp(a.topSheen, b.topSheen, t)!,
-      sheenWidth: ui.lerpDouble(a.sheenWidth, b.sheenWidth, t)!,
       medallionInk: Color.lerp(a.medallionInk, b.medallionInk, t)!,
       titleInk: Color.lerp(a.titleInk, b.titleInk, t)!,
       secondaryInk: Color.lerp(a.secondaryInk, b.secondaryInk, t)!,
-      liveDotColor: Color.lerp(a.liveDotColor, b.liveDotColor, t)!,
-      liveDotGlow: Color.lerp(a.liveDotGlow, b.liveDotGlow, t)!,
     );
   }
 
@@ -625,13 +557,9 @@ class HeroStatusCapsulePalette {
             bgBottom == other.bgBottom &&
             borderColor == other.borderColor &&
             borderWidth == other.borderWidth &&
-            topSheen == other.topSheen &&
-            sheenWidth == other.sheenWidth &&
             medallionInk == other.medallionInk &&
             titleInk == other.titleInk &&
-            secondaryInk == other.secondaryInk &&
-            liveDotColor == other.liveDotColor &&
-            liveDotGlow == other.liveDotGlow;
+            secondaryInk == other.secondaryInk;
   }
 
   @override
@@ -640,13 +568,9 @@ class HeroStatusCapsulePalette {
     bgBottom,
     borderColor,
     borderWidth,
-    topSheen,
-    sheenWidth,
     medallionInk,
     titleInk,
     secondaryInk,
-    liveDotColor,
-    liveDotGlow,
   );
 }
 
@@ -816,32 +740,12 @@ class _StatusCapsulePainter extends CustomPainter {
     canvas.drawRRect(
       outerRRect,
       Paint()
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          rect.bottomCenter,
-          [palette.bgTop, palette.bgBottom],
-        ),
+        ..shader = ui.Gradient.linear(rect.topCenter, rect.bottomCenter, [
+          palette.bgTop,
+          palette.bgBottom,
+        ]),
     );
 
-    // 2. Crisp top specular sheen just inside the mineral border.
-    final sheenInset = palette.borderWidth + palette.sheenWidth * 0.5;
-    final sheenRRect = RRect.fromRectAndRadius(
-      rect.deflate(sheenInset),
-      Radius.circular(math.max(0, borderRadius - sheenInset)),
-    ).scaleRadii();
-    canvas.drawRRect(
-      sheenRRect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = palette.sheenWidth
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          Offset(rect.center.dx, size.height * 0.42),
-          [palette.topSheen, palette.topSheen.withValues(alpha: 0)],
-        ),
-    );
-
-    // 3. Crisp mineral border rim.
     final borderInset = palette.borderWidth / 2;
     final borderRRect = RRect.fromRectAndRadius(
       rect.deflate(borderInset),

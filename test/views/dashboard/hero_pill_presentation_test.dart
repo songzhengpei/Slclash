@@ -9,6 +9,7 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_control_dock.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_signal.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_living_surface.dart';
 import 'package:fl_clash/views/dashboard/widgets/surge_dashboard_hero.dart';
@@ -326,6 +327,190 @@ void main() {
     );
   }
 
+  test('ambient light separates idle gray, active indigo and pause amber', () {
+    for (final spec in [
+      StaticThemeSpec.grayBlackLight,
+      StaticThemeSpec.grayBlackDark,
+    ]) {
+      final surge = SurgeTheme.fromColors(
+        spec.colors,
+        stateColors: spec.stateColors,
+      );
+      Color glow(HeroLinkState state) => HeroLivingPalette.resolve(
+        state: state,
+        brightness: spec.brightness,
+        surge: surge,
+        scheme: spec.colorScheme,
+      ).bloom;
+      final idle = HSLColor.fromColor(glow(HeroLinkState.idle));
+      final active = HSLColor.fromColor(glow(HeroLinkState.active));
+      expect(idle.saturation, lessThan(.06));
+      expect(active.hue, inInclusiveRange(230, 250));
+      expect(glow(HeroLinkState.paused), const Color(0xFFE99C32));
+    }
+  });
+
+  test('gray black strip reserves indigo for a confirmed connection', () {
+    for (final spec in [
+      StaticThemeSpec.grayBlackLight,
+      StaticThemeSpec.grayBlackDark,
+    ]) {
+      final surge = SurgeTheme.fromColors(
+        spec.colors,
+        stateColors: spec.stateColors,
+      );
+      HeroStatusCapsulePalette palette(HeroLinkState state) =>
+          HeroStatusCapsulePalette.resolve(
+            state: state,
+            brightness: spec.brightness,
+            surge: surge,
+          );
+      final idle = palette(HeroLinkState.idle);
+      expect(HSLColor.fromColor(idle.medallionInk).saturation, lessThan(.08));
+      expect(
+        idle.bgTop,
+        spec.brightness == Brightness.dark
+            ? const Color(0xFF2B2C2E)
+            : const Color(0xFFF3F2ED),
+      );
+      final active = palette(HeroLinkState.active);
+      for (final ink in [active.titleInk, active.medallionInk]) {
+        expect(ink.b, greaterThan(ink.r));
+        expect(ink.b, greaterThan(ink.g));
+      }
+      expect(palette(HeroLinkState.changing).medallionInk, idle.medallionInk);
+      expect(
+        palette(HeroLinkState.paused).medallionInk,
+        spec.brightness == Brightness.dark
+            ? const Color(0xFFF6B856)
+            : const Color(0xFFB06E12),
+      );
+    }
+  });
+
+  testWidgets('fixed ambient lighting leaves the status strip passive', (
+    tester,
+  ) async {
+    var starts = 0;
+    await tester.pumpWidget(
+      host(
+        HeroSessionPanel(
+          layout: layout,
+          session: HeroSession.idle,
+          profileLabel: '订阅',
+          mode: Mode.rule,
+          dynamicColor: false,
+          fill: const AlwaysStoppedAnimation(1),
+          onChangeMode: (_) {},
+          onAction: () => starts++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(HeroStatusGlassCapsule));
+    await tester.pumpAndSettle();
+    expect(starts, 0);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(HeroSignal), findsOneWidget);
+    final button = find.ancestor(
+      of: find.text('启动'),
+      matching: find.byType(SurgePressable),
+    );
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+    await tester.tap(find.text('启动'));
+    expect(starts, 1);
+  });
+
+  testWidgets('text-only actions stay stable during narrow screen transitions', (
+    tester,
+  ) async {
+    final narrow = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320,
+      viewportHeight: 870,
+      textScaler: TextScaler.noScaling,
+    );
+    Rect? first;
+    for (final phase in HeroSession.values) {
+      await tester.pumpWidget(
+        host(
+          HeroSessionPanel(
+            layout: narrow,
+            session: phase,
+            profileLabel: '跨区域订阅 · 长期套餐 02',
+            mode: Mode.rule,
+            dynamicColor: false,
+            fill: const AlwaysStoppedAnimation(1),
+            onChangeMode: (_) {},
+            onAction: () {},
+          ),
+          width: 320,
+          reduced: false,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      final action = find.byType(SurgePressable).at(1);
+      final rect = tester.getRect(action);
+      first ??= rect;
+      expect(rect, first);
+      expect(rect.height, greaterThanOrEqualTo(44));
+      expect(tester.widget<SurgePressable>(action).enabled, !phase.busy);
+      expect(
+        find.descendant(of: action, matching: find.byType(CircularProgressIndicator)),
+        findsNothing,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      final content = find.descendant(of: action, matching: find.byType(Row));
+      expect(tester.getCenter(content).dx, closeTo(rect.center.dx, .1));
+      final dots = find.descendant(of: action, matching: find.byType(HeroSignalMotion));
+      expect(dots, phase.busy ? findsOneWidget : findsNothing);
+      expect(tester.widget<HeroSignal>(find.byType(HeroSignal)).state, isNot(HeroLinkState.changing));
+    }
+  });
+
+  testWidgets('all session designs keep the same dock geometry', (
+    tester,
+  ) async {
+    for (final (width, scale) in [(384.0, 1.0), (320.0, 2.0)]) {
+      final metrics = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: width,
+        viewportHeight: 870,
+        textScaler: TextScaler.linear(scale),
+      );
+      Rect? reference;
+      for (final style in HeroStatusStyle.values) {
+        final signal = style != HeroStatusStyle.path;
+        for (final session in HeroSession.values) {
+          await tester.pumpWidget(
+            host(
+              HeroSessionPanel(
+                style: style,
+                layout: metrics,
+                session: session,
+                profileLabel: '订阅',
+                mode: Mode.rule,
+                dynamicColor: false,
+                fill: const AlwaysStoppedAnimation(1),
+                onChangeMode: (_) {},
+                onAction: () {},
+              ),
+              width: width,
+              scale: scale,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final strip = tester.getRect(find.byType(HeroStatusGlassCapsule));
+          expect(strip.height, closeTo(metrics.controlRowHeight, .01));
+          reference ??= strip;
+          expect(strip, reference);
+          expect(find.byType(HeroSignal), findsNWidgets(signal ? 1 : 0));
+          expect(find.byType(HeroLinkPath), findsNWidgets(signal ? 0 : 1));
+          expect(find.byType(HeroIdentityMark), findsNWidgets(signal ? 0 : 1));
+        }
+      }
+    }
+  });
+
   testWidgets(
     'living surface and status capsule animate 420ms transitions without BackdropFilter',
     (tester) async {
@@ -370,6 +555,48 @@ void main() {
     },
   );
 
+  testWidgets('arrival light only follows a new connection once', (tester) async {
+    Future<void> show(
+      HeroLinkState state, {
+      bool reduced = false,
+      bool stopping = false,
+    }) {
+      // Keep Riverpod's own frame callbacks out of the ticker assertion.
+      final app = host(
+        HeroLivingSurface(
+          state: state,
+          disconnecting: stopping,
+          child: const SizedBox(height: 80),
+        ),
+        reduced: reduced,
+      ) as ProviderScope;
+      return tester.pumpWidget(app.child);
+    }
+
+    await show(HeroLinkState.active);
+    final surface = tester.state<HeroLivingSurfaceState>(find.byType(HeroLivingSurface));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(surface.debugArrivalProgress, 0);
+    await show(HeroLinkState.idle);
+    await show(HeroLinkState.active);
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(surface.debugArrivalProgress, closeTo(.5, .001));
+    await show(HeroLinkState.active);
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(surface.debugArrivalProgress, 1);
+    // Flutter completes a forward simulation on the first tick past its duration.
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.hasRunningAnimations, isFalse);
+    await show(HeroLinkState.idle, stopping: true);
+    await show(HeroLinkState.active);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(surface.debugArrivalProgress, 0);
+    await show(HeroLinkState.paused);
+    await show(HeroLinkState.active, reduced: true);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(surface.debugArrivalProgress, 0);
+  });
+
   testWidgets('paused hero keeps clean reflow across narrow and large scales', (
     tester,
   ) async {
@@ -383,6 +610,7 @@ void main() {
         await tester.pumpWidget(
           host(
             HeroSessionPanel(
+              style: HeroStatusStyle.path,
               layout: large,
               session: HeroSession.paused,
               profileLabel:
@@ -427,11 +655,13 @@ void main() {
           (HeroSession.paused, '智能暂停'),
           (HeroSession.active, '已连接'),
           (HeroSession.failed, '连接失败'),
-          (HeroSession.resuming, '恢复中'),
+          (HeroSession.paused, '智能暂停'),
+          (HeroSession.resuming, '智能暂停'),
         ]) {
           await tester.pumpWidget(
             host(
               HeroSessionPanel(
+                style: HeroStatusStyle.path,
                 layout: narrow,
                 session: session,
                 profileLabel: '跨区域长名称订阅 · 新加坡与香港中转及自动切换 07',
@@ -469,6 +699,7 @@ void main() {
       await tester.pumpWidget(
         host(
           HeroSessionPanel(
+            style: HeroStatusStyle.path,
             layout: DashboardResponsiveLayout.fromViewport(
               viewportWidth: 320,
               viewportHeight: 870,
@@ -569,17 +800,18 @@ void main() {
       var taps = 0;
       for (final (phase, status, button, mark) in [
         (HeroSession.idle, '未连接', '启动', HeroLinkState.idle),
-        (HeroSession.starting, '启动中', '启动中', HeroLinkState.changing),
+        (HeroSession.starting, '未连接', '启动', HeroLinkState.idle),
         (HeroSession.active, '已连接', '停止', HeroLinkState.active),
-        (HeroSession.stopping, '停止中', '停止中', HeroLinkState.changing),
-        (HeroSession.pausing, '暂停中', '暂停中', HeroLinkState.changing),
+        (HeroSession.stopping, '已连接', '停止', HeroLinkState.active),
+        (HeroSession.pausing, '已连接', '暂停', HeroLinkState.active),
         (HeroSession.paused, '智能暂停', '恢复', HeroLinkState.paused),
-        (HeroSession.resuming, '恢复中', '恢复中', HeroLinkState.changing),
+        (HeroSession.resuming, '智能暂停', '恢复', HeroLinkState.paused),
         (HeroSession.failed, '连接失败', '重试', HeroLinkState.failed),
       ]) {
         await tester.pumpWidget(
           host(
             HeroSessionPanel(
+              style: HeroStatusStyle.path,
               layout: layout,
               session: phase,
               profileLabel: name,
@@ -597,7 +829,7 @@ void main() {
           tester.widget<HeroIdentityMark>(find.byType(HeroIdentityMark)).state,
           mark,
         );
-        expect(find.text(status), findsNWidgets(status == button ? 2 : 1));
+        expect(find.text(status), findsOneWidget);
         final arrow = find.byIcon(SurgeIcons.expand).first;
         expect(tester.widget<Icon>(arrow).size, layout.geometry(14));
         final profile = find.byTooltip(name);
