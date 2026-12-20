@@ -41,6 +41,7 @@ flutter analyze --no-fatal-infos lib test
 flutter test test/views/profiles/media_check_test.dart
 ```
 
+- 变更 Mihomo 子模块后运行 `python3 tool/runtime_schema.py` 并审阅运行配置字段差异，用 `python3 tool/runtime_schema.py --check` 检查一致性。
 - 改动生成模型、Provider 或数据库 schema 时，先执行 `flutter pub get`，再执行 `dart run build_runner build --delete-conflicting-outputs`。
 - Android 服务可在 `android/` 运行 `.\gradlew.bat :service:testDebugUnitTest`。
 - 改动 Go 依赖时，在 `core/` 运行 `go mod tidy`。配置回归需要先由 Flutter 生成运行 YAML，然后执行 Go 检查。
@@ -81,9 +82,13 @@ gh workflow run slclash-android-beta.yml --ref beta -f tag="YYYY.MM.DD-beta"
 gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
 ```
 
+### 应用内更新
+
+正式版自动检查正式版，Beta 自动检查 Beta。跨通道只能从关于页手动选择，要求目标 Android 版本码更高。独立 Profile 不参与。两个发布工作流把版本码、通道、标签、版本名、ABI 和 APK 摘要绑定到发布正文中的 `slclash-update-v1` 隐藏注释，手动编辑说明时保留该段。镜像只用于提示或下载重试，安装依据来自官方元数据和本机包校验。缺少可信版本码的 Beta 或跨通道更新只支持手动查看。
+
 ### Beta 覆盖安装核验
 
-Beta 使用 Flutter 3.44.1 构建带定版界面的 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，避免提示更新到较早的正式版。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
+Beta 使用 Flutter 3.44.1 构建带定版界面的 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，同通道更新比较 Android 版本码。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
 
 需要从指定正式版升级时，用 `adb shell pm path com.slclash.app` 定位已安装的 base.apk，拉取后用 `apksigner verify --print-certs` 和 `aapt2 dump badging` 读取签名证书 SHA-256 与版本码。将两者分别作为 `-f expected_cert_sha256=...` 和 `-f installed_version_code=...` 追加到上面的 Beta 命令。CI 要求签名匹配且新版本码更高，检查通过并上传构建产物后才创建新标签。已存在的标签不会被改写。发布后下载附件，复核签名、包名、版本码与架构。
 
