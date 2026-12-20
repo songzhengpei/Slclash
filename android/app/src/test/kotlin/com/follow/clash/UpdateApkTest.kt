@@ -48,6 +48,20 @@ class UpdateApkTest {
     }
 
     @Test
+    fun channelSwitchRequiresExplicitIntentAndAnExactHigherCode() {
+        val beta = host.copy(version = "9.9.9", code = 80)
+        val target = apk.copy(code = 81)
+        assertTrue(acceptsUpdate(host, beta, beta.version, 80, true))
+        assertFalse(acceptsUpdate(host, beta, beta.version, 80))
+        assertFalse(acceptsUpdate(host, beta, beta.version, 81, true))
+        assertTrue(acceptsUpdate(beta, target, target.version, 81, true))
+        assertFalse(acceptsUpdate(beta, apk, apk.version, 31, true))
+        assertTrue(acceptsUpdate(beta, beta.copy(code = 81), beta.version, 81))
+        assertFalse(acceptsUpdate(beta, beta, beta.version, 80))
+        assertFalse(acceptsUpdate(host, apk, apk.version, 31, true))
+    }
+
+    @Test
     fun betaSentinelIsNeitherAStableHostNorACandidate() {
         val beta = host.copy(version = "9.9.9", code = 80)
         val next = apk.copy(version = "10.0.0", code = 81)

@@ -86,10 +86,15 @@ class Request {
     return MemoryImage(data);
   }
 
-  late final updates = AndroidUpdates(stable: !globalState.isPre);
+  late final updates = AndroidUpdates(
+    stable: kReleaseMode && !globalState.isPre,
+    beta: kReleaseMode && const String.fromEnvironment('APP_ENV') == 'beta',
+  );
 
-  Future<UpdateCheck> checkForUpdate() async {
-    final result = await updates.check(globalState.packageInfo.version);
+  Future<UpdateCheck> checkForUpdate({bool switchChannel = false}) async {
+    final package = globalState.packageInfo;
+    final result = await updates.check(package.version,
+      installedCode: int.tryParse(package.buildNumber) ?? 0, switchChannel: switchChannel);
     commonPrint.log(
       'update-check:${result.status.name}',
       logLevel: result.status == UpdateStatus.failed

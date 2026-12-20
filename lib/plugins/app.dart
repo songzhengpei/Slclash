@@ -80,6 +80,8 @@ class App {
       'path': path,
       'sha256': apk.sha256,
       'versionName': apk.versionName,
+      'versionCode': apk.code,
+      'crossChannel': apk.crossChannel,
     });
     return switch (outcome) {
       'launched' => UpdateInstallOutcome.launched,

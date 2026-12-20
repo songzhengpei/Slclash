@@ -552,7 +552,7 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> autoCheckUpdate() async {
-    if (globalState.isPre || !ref.read(appSettingProvider).autoCheckUpdate) return;
+    if (!request.updates.enabled || !ref.read(appSettingProvider).autoCheckUpdate) return;
     final res = await request.checkForUpdate();
     await checkUpdateResultHandle(data: res);
   }
@@ -562,26 +562,46 @@ class CommonAction extends _$CommonAction {
   Future<void> checkUpdateResultHandle({
     UpdateCheck? data,
     bool isUser = false,
+    bool switchChannel = false,
   }) async {
-    if (_showingUpdate) return;
+    if (_showingUpdate || (switchChannel && !isUser)) return;
     _showingUpdate = true;
     try {
       final status = data?.status ?? UpdateStatus.failed;
-      if (status == UpdateStatus.manual && !isUser) return;
-      if (globalState.isPre || (status == UpdateStatus.manual && data!.tag.isEmpty)) {
+      final zh = _updateChinese;
+      if (!request.updates.enabled) {
         if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
         return;
       }
-      if (data == null ||
-          status == UpdateStatus.current ||
-          status == UpdateStatus.failed) {
+      if (status == UpdateStatus.manual || status == UpdateStatus.failed) {
+        if (!isUser) return;
+        final beta = request.updates.beta != switchChannel;
+        final retry = await globalState.showMessage(
+          title: currentAppLocalizations.checkUpdate,
+          message: TextSpan(text: status == UpdateStatus.failed
+              ? (zh ? '无法连接官方更新服务，请检查网络后重试。' : 'Could not reach the official update service. Check your connection and retry.')
+              : (zh ? '无法核实版本码或安装包信息，已暂停应用内下载。' : 'The build or APK could not be verified. In-app download is unavailable.')),
+          confirmText: zh ? '重试' : 'Retry',
+          cancelText: zh ? '查看发布页' : 'Releases',
+        );
+        if (retry == false) {
+          await launchUrl(Uri.parse(beta ? 'https://github.com/$repository/releases' : officialReleasesPage));
+        } else if (retry == true) {
+          _showingUpdate = false;
+          return checkUpdateResultHandle(
+            data: await request.checkForUpdate(switchChannel: switchChannel),
+            isUser: true, switchChannel: switchChannel);
+        }
+        return;
+      }
+      if (data == null || status != UpdateStatus.available) {
         if (isUser) {
           await globalState.showCommonDialog<void>(
             child: _UpdateStatusDialog(
               title: currentAppLocalizations.checkUpdate,
               message: status == UpdateStatus.current
                   ? currentAppLocalizations.checkUpdateError
-                  : currentAppLocalizations.networkException,
+                  : (zh ? '目标版本码不高于当前版本，无法覆盖安装。' : 'The target build must be newer to install over this version.'),
               icon: SurgeIcons.verified,
             ),
           );
@@ -591,7 +611,10 @@ class CommonAction extends _$CommonAction {
       final res = await globalState.showCommonDialog<bool>(
         child: _UpdateAvailableDialog(
           tagName: data.tag,
-          submits: utils.parseReleaseBody(data.body),
+          submits: [
+            if (switchChannel) zh ? '安装后将切换更新通道，之后只自动检查新通道。' : 'Installation switches automatic updates to the selected channel.',
+            ...utils.parseReleaseBody(data.body),
+          ],
           cancelText: isUser
               ? currentAppLocalizations.cancel
               : currentAppLocalizations.noLongerRemind,
@@ -673,12 +696,26 @@ class CommonAction extends _$CommonAction {
       case UpdateInstallOutcome.permissionRequired:
         globalState.showNotifier(currentAppLocalizations.allowUnknownAppInstall);
       case UpdateInstallOutcome.unavailable:
-        return;
       case UpdateInstallOutcome.rejected:
       case UpdateInstallOutcome.failed:
-        await launchUrl(Uri.parse(officialReleasesPage));
+        final zh = _updateChinese;
+        final retry = await globalState.showMessage(
+          title: currentAppLocalizations.downloadUpdate,
+          message: TextSpan(text: switch (outcome) {
+            UpdateInstallOutcome.rejected => zh ? '安装包校验未通过，已阻止安装。' : 'Package verification failed. Installation blocked.',
+            UpdateInstallOutcome.unavailable => zh ? '无法确认安装器状态，请先检查系统提示。' : 'Installer status unknown. Check system prompts first.',
+            _ => zh ? '下载或文件校验失败，请检查网络后重试。' : 'Download or file verification failed. Check the connection and try again.',
+          }),
+          confirmText: zh ? '重新下载' : 'Download again',
+        );
+        if (retry == true) await _downloadAndInstallUpdate(apk);
     }
   }
+}
+
+bool get _updateChinese {
+  final context = globalState.navigatorKey.currentContext;
+  return context != null && Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
 }
 
 class _UpdateDownloadProgressDialog extends StatelessWidget {
@@ -761,6 +798,13 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                 currentAppLocalizations.apkInstallAfterDownload,
                 style: context.typography.supporting.copyWith(
                   color: surge.textSecondary,
+                ),
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(currentAppLocalizations.cancel),
                 ),
               ),
             ],

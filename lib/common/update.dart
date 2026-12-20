@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -40,7 +41,44 @@ Future<bool> fileMatchesSha256(String path, String expectedSha256) async {
 
 const officialReleasesPage = 'https://github.com/$repository/releases/latest';
 
-enum UpdateStatus { current, failed, available, manual }
+enum UpdateStatus { current, failed, available, manual, incompatible }
+
+enum UpdateChannel { stable, beta }
+
+const betaUpdateApiUrl =
+    'https://api.github.com/repos/$repository/releases?per_page=100';
+final _betaTag = RegExp(r'^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-beta$');
+const _marker = '<!-- slclash-update-v1 ';
+
+/// Only the official API body may supply a version code. GitHub release and
+/// asset timestamps can differ significantly from the Android build time.
+int? _boundCode(
+  String? body,
+  String tag,
+  String version,
+  String hash,
+  UpdateChannel channel,
+) {
+  if (body == null || !body.contains(_marker)) return null;
+  final line = const LineSplitter()
+      .convert(body)
+      .where((s) => s.startsWith(_marker))
+      .single;
+  if (!line.endsWith(' -->')) throw const FormatException();
+  final map =
+      jsonDecode(line.substring(_marker.length, line.length - 4)) as Map;
+  final code = map['code'];
+  if (map['tag'] != tag ||
+      map['version'] != version ||
+      map['sha256'] != hash ||
+      map['channel'] != channel.name ||
+      map['abi'] != 'arm64-v8a' ||
+      code is! int ||
+      code <= 0 ||
+      code > 2100000000)
+    throw const FormatException();
+  return code;
+}
 
 enum UpdateInstallOutcome {
   launched,
@@ -62,7 +100,15 @@ final class UpdateCheck {
 
 /// Constructed exclusively from the official stable release response.
 final class AndroidUpdateApk {
-  const AndroidUpdateApk._(this.url, this.sha256, this.versionName);
+  const AndroidUpdateApk._(
+    this.url,
+    this.sha256,
+    this.versionName,
+    this.code,
+    this.crossChannel,
+  );
+  final int? code;
+  final bool crossChannel;
   final String url;
   final String sha256;
   final String versionName;
@@ -82,6 +128,8 @@ AndroidUpdateApk? _selectApk(
   Map<String, dynamic> data,
   String tag,
   String version,
+  UpdateChannel channel,
+  bool cross,
 ) {
   final assets = data['assets'];
   if (assets is! List) return null;
@@ -96,7 +144,9 @@ AndroidUpdateApk? _selectApk(
       !_matchesReleaseUrl(url, '/releases/download/$tag/$name')) {
     return null;
   }
-  return AndroidUpdateApk._(url as String, hash, version);
+  final code = _boundCode(data['body'] as String?, tag, version, hash, channel);
+  if ((cross || channel == UpdateChannel.beta) && code == null) return null;
+  return AndroidUpdateApk._(url as String, hash, version, code, cross);
 }
 
 // Require verification even if an embedding context changes its defaults.
@@ -107,6 +157,7 @@ class AndroidUpdates {
   AndroidUpdates({
     Dio? client,
     required this.stable,
+    this.beta = false,
     this.launchTimeout = const Duration(seconds: 45),
   }) : _client =
            client ??
@@ -117,24 +168,30 @@ class AndroidUpdates {
 
   final Dio _client;
   final bool stable;
+  final bool beta;
+  bool get enabled => stable != beta;
   final Duration launchTimeout;
   bool _busy = false;
 
-  Future<UpdateCheck> check(String installedVersion) async {
+  Future<UpdateCheck> check(
+    String installedVersion, {
+    int? installedCode,
+    bool switchChannel = false,
+  }) async {
     const failed = UpdateCheck._(UpdateStatus.failed);
     final host = _releaseTag.firstMatch(installedVersion)?.group(1);
-    // Beta uses the production package name with a reserved version.
-    if (!stable || host == '9.9.9') {
+    if (!enabled || (host == '9.9.9') != beta)
       return const UpdateCheck._(UpdateStatus.manual);
-    }
-    if (host == null) return failed;
-    for (final endpoint in [
-      githubUpdateApiUrl,
-      ?githubProxyUrl(githubUpdateApiUrl),
-    ]) {
-      final official = endpoint == githubUpdateApiUrl;
+    if (host == null || (installedCode ?? 1) <= 0) return failed;
+    final target = beta != switchChannel
+        ? UpdateChannel.beta
+        : UpdateChannel.stable;
+    final isBeta = target == UpdateChannel.beta;
+    final api = isBeta ? betaUpdateApiUrl : githubUpdateApiUrl;
+    for (final endpoint in [api, ?githubProxyUrl(api)]) {
+      final official = endpoint == api;
       try {
-        final response = await _client.get<Map<String, dynamic>>(
+        final response = await _client.get<dynamic>(
           endpoint,
           options: Options(
             responseType: ResponseType.json,
@@ -143,43 +200,83 @@ class AndroidUpdates {
             receiveTimeout: const Duration(seconds: 8),
           ),
         );
-        final data = response.data;
         if (response.statusCode != HttpStatus.ok ||
-            response.realUri.toString() != endpoint ||
-            data == null) {
+            response.realUri.toString() != endpoint)
           continue;
+        final body = response.data;
+        final Map<String, dynamic> data;
+        if (isBeta) {
+          if (body is! List) return failed;
+          final releases =
+              body
+                  .whereType<Map<String, dynamic>>()
+                  .where(
+                    (row) =>
+                        row['draft'] == false &&
+                        row['prerelease'] == true &&
+                        row['tag_name'] is String &&
+                        _betaTag.hasMatch(row['tag_name'] as String),
+                  )
+                  .toList()
+                ..sort(
+                  (a, b) => (b['tag_name'] as String).compareTo(
+                    a['tag_name'] as String,
+                  ),
+                );
+          if (releases.isEmpty) return failed;
+          data = releases.first;
+        } else {
+          if (body is! Map<String, dynamic>) return failed;
+          data = body;
         }
         final tag = data['tag_name'];
         if (tag is! String ||
             data['draft'] != false ||
-            data['prerelease'] != false ||
-            !_matchesReleaseUrl(data['html_url'], '/releases/tag/$tag')) {
+            data['prerelease'] != isBeta ||
+            !_matchesReleaseUrl(data['html_url'], '/releases/tag/$tag'))
+          return failed;
+        final version = isBeta
+            ? '9.9.9'
+            : _releaseTag.firstMatch(tag)?.group(1);
+        if (version == null || (!isBeta && version == '9.9.9')) return failed;
+        if (!switchChannel && !isBeta) {
+          final next = version.split('.').map(int.parse).toList();
+          final current = host.split('.').map(int.parse).toList();
+          var comparison = 0;
+          for (var i = 0; i < 3 && comparison == 0; i++) {
+            comparison = next[i].compareTo(current[i]);
+          }
+          if (comparison <= 0)
+            return official
+                ? const UpdateCheck._(UpdateStatus.current)
+                : failed;
+        }
+        if (!official) return UpdateCheck._(UpdateStatus.manual, tag: tag);
+        final AndroidUpdateApk? apk;
+        try {
+          apk = _selectApk(data, tag, version, target, switchChannel);
+        } catch (_) {
           return failed;
         }
-        final version = _releaseTag.firstMatch(tag)?.group(1);
-        if (version == null || version == '9.9.9') return failed;
-        final next = version.split('.').map(int.parse).toList();
-        final current = host.split('.').map(int.parse).toList();
-        var comparison = 0;
-        for (var i = 0; i < 3 && comparison == 0; i++) {
-          comparison = next[i].compareTo(current[i]);
+        if (apk?.code != null) {
+          if (installedCode == null) return failed;
+          if (apk!.code! <= installedCode) {
+            return UpdateCheck._(
+              switchChannel ? UpdateStatus.incompatible : UpdateStatus.current,
+              tag: tag,
+            );
+          }
         }
-        if (comparison <= 0) {
-          return official ? const UpdateCheck._(UpdateStatus.current) : failed;
-        }
-        // A mirror may hint at a newer version. Its notes, digest and download
-        // URLs must never reach the installer or an automatic prompt.
-        final apk = official ? _selectApk(data, tag, version) : null;
         return UpdateCheck._(
           apk == null ? UpdateStatus.manual : UpdateStatus.available,
           tag: tag,
-          body: official && data['body'] is String
-              ? data['body'] as String
+          body: data['body'] is String
+              ? (data['body'] as String).split(_marker).first
               : null,
           apk: apk,
         );
       } catch (_) {
-        // Never propagate a raw HTTP error into safeRun or diagnostics.
+        // Do not surface HTTP response bodies or grant a mirror install authority.
       }
     }
     return failed;
@@ -193,7 +290,8 @@ class AndroidUpdates {
     launch,
     ProgressCallback? onReceiveProgress,
   }) async {
-    if (!stable || apk.versionName == '9.9.9') {
+    if (!enabled ||
+        (apk.versionName == '9.9.9') != (beta != apk.crossChannel)) {
       return UpdateInstallOutcome.rejected;
     }
     if (_busy) return UpdateInstallOutcome.busy;

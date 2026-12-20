@@ -23,15 +23,22 @@ internal data class ApkIdentity(
     val signer: String,
 )
 
-// Both the installed application and candidate must belong to the stable channel.
-// Rotation needs independent confirmation; a historical signer is not sufficient.
-internal fun acceptsUpdate(host: ApkIdentity, apk: ApkIdentity, expected: String): Boolean {
+// The release manifest must bind both sides of a channel switch. Only
+// legacy stable-to-stable updates may lack a published version code.
+internal fun acceptsUpdate(
+    host: ApkIdentity, apk: ApkIdentity, expected: String,
+    expectedCode: Long? = null, crossChannel: Boolean = false,
+): Boolean {
     if (host.name != RELEASE_PACKAGE || apk.name != host.name ||
         host.signer.isEmpty() || apk.signer != host.signer ||
-        host.version == BETA_VERSION || apk.version == BETA_VERSION ||
+        (expectedCode != null && apk.code != expectedCode) ||
         apk.version != expected || host.code <= 0 || apk.code <= host.code ||
         !releaseVersion.matches(host.version) || !releaseVersion.matches(expected)
     ) return false
+    val betaHost = host.version == BETA_VERSION
+    val betaTarget = apk.version == BETA_VERSION
+    if (crossChannel != (betaHost != betaTarget)) return false
+    if (betaHost || betaTarget) return expectedCode != null
     val old = host.version.split('.')
     val next = expected.split('.')
     var comparison = 0
@@ -58,7 +65,7 @@ private fun PackageInfo.releaseIdentity(): ApkIdentity? {
 }
 
 @Suppress("DEPRECATION")
-internal fun PackageManager.acceptsRelease(file: File, expected: String): Boolean {
+internal fun PackageManager.acceptsRelease(file: File, expected: String, code: Long?, crossChannel: Boolean): Boolean {
     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         PackageManager.GET_SIGNING_CERTIFICATES
     } else {
@@ -66,7 +73,7 @@ internal fun PackageManager.acceptsRelease(file: File, expected: String): Boolea
     }
     val host = getPackageInfo(RELEASE_PACKAGE, flags).releaseIdentity() ?: return false
     val apk = getPackageArchiveInfo(file.path, flags)?.releaseIdentity() ?: return false
-    return acceptsUpdate(host, apk, expected)
+    return acceptsUpdate(host, apk, expected, code, crossChannel)
 }
 
 private fun File.matchesDigest(expected: String): Boolean {

@@ -48,14 +48,22 @@ class AboutView extends StatelessWidget {
     return 'https://github.com/MetaCubeX/mihomo/tree/$tag';
   }
 
-  Future<void> _checkUpdate(BuildContext context) async {
+  Future<void> _checkUpdate(
+    BuildContext context, {
+    bool switchChannel = false,
+  }) async {
     final data = await globalState.safeRun<UpdateCheck>(
-      request.checkForUpdate,
+      () => request.checkForUpdate(switchChannel: switchChannel),
       title: context.appLocalizations.checkUpdate,
     );
-    globalState.container
+    if (!context.mounted) return;
+    await globalState.container
         .read(commonActionProvider.notifier)
-        .checkUpdateResultHandle(data: data, isUser: true);
+        .checkUpdateResultHandle(
+          data: data,
+          isUser: true,
+          switchChannel: switchChannel,
+        );
   }
 
   Future<void> _showChangelog(BuildContext context) {
@@ -170,6 +178,16 @@ class AboutView extends StatelessWidget {
                       appLocalizations.checkUpdate,
                       onTap: () => _checkUpdate(context),
                     ),
+                    if (request.updates.enabled)
+                      ToolDetailRow(
+                        ToolSymbol.update,
+                        Localizations.localeOf(context).languageCode == 'zh'
+                            ? (request.updates.beta ? '检查正式版' : '检查 Beta 版')
+                            : (request.updates.beta
+                                  ? 'Check stable channel'
+                                  : 'Check Beta channel'),
+                        onTap: () => _checkUpdate(context, switchChannel: true),
+                      ),
                     ToolDetailRow(
                       ToolSymbol.changes,
                       appLocalizations.changelog,

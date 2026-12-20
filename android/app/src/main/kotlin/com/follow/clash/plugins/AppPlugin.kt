@@ -342,7 +342,12 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                     args["path"] as? String,
                     args["sha256"] as? String,
                     args["versionName"] as? String,
-                    app.packageManager::acceptsRelease,
+                    { file, version ->
+                        app.packageManager.acceptsRelease(
+                            file, version, (args["versionCode"] as? Number)?.toLong(),
+                            args["crossChannel"] == true,
+                        )
+                    },
                 )
             } catch (_: Exception) {
                 null

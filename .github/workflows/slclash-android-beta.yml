@@ -408,6 +408,10 @@ jobs:
             -f ref="refs/tags/$TAG_NAME" -f sha="$GITHUB_SHA"
 
           echo "Creating pre-release $TAG_NAME..."
+          # Authoritative in-app identity. Keep this hidden line when editing release notes.
+          APK_HASH="$(sha256sum "$APK_NAME" | cut -d' ' -f1)"
+          printf '\n<!-- slclash-update-v1 {"channel":"beta","tag":"%s","version":"%s","code":%s,"abi":"arm64-v8a","sha256":"%s"} -->\n' \
+            "$TAG_NAME" "${{ steps.vars.outputs.version_name }}" "${{ steps.vars.outputs.build_number }}" "$APK_HASH" >> "${{ steps.notes.outputs.file }}"
           gh release create "$TAG_NAME" "$APK_NAME" --verify-tag \
             --title "SlClash ${{ steps.vars.outputs.version_name }} Beta" \
             --notes-file "${{ steps.notes.outputs.file }}" \
