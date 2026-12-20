@@ -182,6 +182,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider).locale, startsWith('en'));
       expect(find.text('英语'), findsOneWidget);
+      await tester.tap(find.text('语言'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingProvider).locale, startsWith('en'));
+      await tester.tap(find.text('语言'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('默认').last);
+      await tester.pumpAndSettle();
+      expect(container.read(appSettingProvider).locale, isNull);
       expect(tester.takeException(), isNull);
     },
   );

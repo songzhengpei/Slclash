@@ -11,6 +11,11 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+String connectionHost(String host, String port) =>
+    port.isNotEmpty && host.contains(':') && !host.startsWith('[')
+    ? '[$host]'
+    : host;
+
 class TrackerInfoItem extends ConsumerWidget {
   final TrackerInfo trackerInfo;
   final Function(String)? onClickKeyword;
@@ -307,7 +312,7 @@ class TrackerInfoDetailView extends StatelessWidget {
     }
     final sourcePort = trackerInfo.metadata.sourcePort;
     if (sourcePort.isNotEmpty) {
-      return '$sourceIP:$sourcePort';
+      return '${connectionHost(sourceIP, sourcePort)}:$sourcePort';
     }
     return sourceIP;
   }
@@ -319,7 +324,7 @@ class TrackerInfoDetailView extends StatelessWidget {
     }
     final destinationPort = trackerInfo.metadata.destinationPort;
     if (destinationPort.isNotEmpty) {
-      return '$destinationIP:$destinationPort';
+      return '${connectionHost(destinationIP, destinationPort)}:$destinationPort';
     }
     return destinationIP;
   }
@@ -331,7 +336,7 @@ class TrackerInfoDetailView extends StatelessWidget {
       alignment: WrapAlignment.end,
       children: [
         for (final chain in trackerInfo.chains)
-          CommonChip(label: chain, onPressed: () {}),
+          SelectableText(chain, style: context.typography.body),
       ],
     );
     return ListItem(
@@ -481,7 +486,7 @@ class ActivityTrackerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final meta = info.metadata;
-    final target = meta.host.isNotEmpty ? meta.host : meta.destinationIP;
+    final target = connectionHost(meta.host.isNotEmpty ? meta.host : meta.destinationIP, meta.destinationPort);
     final title = context.typography.compactRowTitle.copyWith(
       color: surge.textPrimary,
     );

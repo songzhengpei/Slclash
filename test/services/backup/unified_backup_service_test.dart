@@ -17,6 +17,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  test('current Worker backup preview affects subscriptions only', () async {
+    final preview = await UnifiedBackupService.inspect(_workerArchive());
+    expect(preview.subscriptions, greaterThan(0));
+    expect(preview.includesPolicies, isFalse);
+    expect(preview.includesSettings, isFalse);
+  });
+
   test(
     'traditional v2.0.1 database backup restores groups and settings',
     () async {
@@ -64,6 +71,12 @@ void main() {
         await temp.delete(recursive: true);
       });
 
+      final preview = await UnifiedBackupService.inspect(
+        Uint8List.fromList(ZipEncoder().encode(archive)),
+      );
+      expect(preview.includesPolicies, isTrue);
+      expect(preview.includesSettings, isTrue);
+      expect(await targetDb.profilesDao.query().get(), isEmpty);
       final result =
           await UnifiedBackupService(
             database: targetDb,
@@ -71,10 +84,7 @@ void main() {
               profilesDirectory: p.join(temp.path, 'restored-profiles'),
               scriptsDirectory: p.join(temp.path, 'restored-scripts'),
             ),
-          ).restoreBytes(
-            Uint8List.fromList(ZipEncoder().encode(archive)),
-            override: true,
-          );
+          ).restorePrepared(preview, override: true);
 
       expect((await targetDb.profilesDao.query().get()).single.id, 42);
       expect(

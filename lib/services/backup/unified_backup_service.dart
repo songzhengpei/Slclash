@@ -19,6 +19,16 @@ import 'restore_service.dart';
 import 'worker_v1_parser.dart';
 import 'worker_v1_models.dart';
 
+/// One parsed input for both the confirmation and the commit. Never reopen
+/// a picker path or a shared WebDAV cache after the user has confirmed.
+final class PreparedRestore {
+  const PreparedRestore._(this._input);
+  final RestoreBundle _input;
+  int get subscriptions => _input.profiles.length;
+  bool get includesSettings => _input.config != null;
+  bool get includesPolicies => _input.scope == RestoreScope.all;
+}
+
 /// The single format-detection, conversion and commit entry point used by
 /// local-file and WebDAV restores.
 class UnifiedBackupService {
@@ -46,8 +56,16 @@ class UnifiedBackupService {
     Uint8List bytes, {
     required bool override,
   }) async {
+    final prepared = await inspect(bytes, progress: onProgress);
+    return restorePrepared(prepared, override: override);
+  }
+
+  static Future<PreparedRestore> inspect(
+    Uint8List bytes, {
+    RestoreProgressCallback? progress,
+  }) async {
     final format = const BackupFormatDetector().detectBytes(bytes);
-    onProgress?.call('format-detected:${format.name}', null);
+    progress?.call('format-detected:${format.name}', null);
     final parsed = switch (format) {
       BackupFormat.workerUnifiedV1 => _workerBundle(
         const WorkerV1Parser().parse(bytes),
@@ -58,6 +76,14 @@ class UnifiedBackupService {
       ),
       _ => await _legacyBundle(const LegacyBackupParser().parseBytes(bytes)),
     };
+    return PreparedRestore._(parsed);
+  }
+
+  Future<RestoreCommitResult> restorePrepared(
+    PreparedRestore prepared, {
+    required bool override,
+  }) async {
+    final parsed = prepared._input;
     final restorer = RestoreService(
       database: database,
       paths: paths,
@@ -79,7 +105,10 @@ class UnifiedBackupService {
     return restorer.restore(bundle, override: override);
   }
 
-  RestoreBundle _workerBundle(WorkerV1Package package, Uint8List archiveBytes) {
+  static RestoreBundle _workerBundle(
+    WorkerV1Package package,
+    Uint8List archiveBytes,
+  ) {
     final publicBaseUrl = package.manifest.raw['publicBaseUrl'] as String;
     final items = package.profilesYaml['items'];
     if (items is! List || items.isEmpty) {
@@ -220,7 +249,9 @@ class UnifiedBackupService {
     );
   }
 
-  Future<RestoreBundle> _legacyBundle(LegacyParsedPackage package) async {
+  static Future<RestoreBundle> _legacyBundle(
+    LegacyParsedPackage package,
+  ) async {
     if (package.format == BackupFormat.traditional) {
       return _traditionalBundle(package);
     }
@@ -281,7 +312,7 @@ class UnifiedBackupService {
     );
   }
 
-  RestoreBundle _clashVergeBundle(ClashVergeBackupPackage package) {
+  static RestoreBundle _clashVergeBundle(ClashVergeBackupPackage package) {
     return RestoreBundle(
       sourceFormat: BackupSourceFormat.clashVergeRev,
       profiles: package.profiles,
@@ -294,7 +325,9 @@ class UnifiedBackupService {
     );
   }
 
-  Future<RestoreBundle> _traditionalBundle(LegacyParsedPackage package) async {
+  static Future<RestoreBundle> _traditionalBundle(
+    LegacyParsedPackage package,
+  ) async {
     final temp = await Directory.systemTemp.createTemp('slclash-restore-');
     final oldDbFile = File(p.join(temp.path, 'database.sqlite'));
     await oldDbFile.writeAsBytes(

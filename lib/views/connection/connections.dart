@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -49,7 +50,12 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   Timer? _timer;
   bool _isUpdating = false;
 
+  bool _disconnecting = false;
+  bool _refreshPending = false;
+
   List<SlAppBarAction> _buildActions() {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final title = zh ? '断开全部连接' : 'Disconnect all connections';
     return [
       SlAppBarOverflowAction(
         tooltip: context.appLocalizations.more,
@@ -57,10 +63,33 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
           items: [
             PopupMenuItemData(
               icon: SurgeIcons.deleteAll,
-              label: context.appLocalizations.delete,
+              label: title,
               onPressed: () async {
-                coreController.closeConnections();
-                await _updateConnections(force: true);
+                if (_disconnecting || !mounted) return;
+                final session = ref.read(setupActionProvider.notifier).lifecycleGeneration;
+                final profile = ref.read(currentProfileIdProvider);
+                _disconnecting = true;
+                try {
+                  final confirmed = await globalState.showMessage(
+                    title: title,
+                    confirmText: zh ? '全部断开' : 'Disconnect all',
+                    message: TextSpan(
+                      text: zh
+                          ? '所有连接都会断开，包括筛选后未显示的连接。应用可能会自动重连。'
+                          : 'This includes connections hidden by filters. Apps may reconnect automatically.',
+                    ),
+                    danger: true,
+                  );
+                  if (!mounted || confirmed != true ||
+                      ref.read(setupActionProvider.notifier).lifecycleGeneration != session ||
+                      ref.read(currentProfileIdProvider) != profile) return;
+                  final ok = await coreController.closeConnections();
+                  if (!mounted) return;
+                  if (!ok) context.showNotifier(zh ? '未能确认全部断开' : 'Could not confirm all connections closed');
+                  await _updateConnections(force: true);
+                } finally {
+                  _disconnecting = false;
+                }
               },
             ),
           ],
@@ -159,7 +188,11 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   }
 
   Future<void> _updateConnections({bool force = false}) async {
-    if (_isUpdating) return;
+    if (!mounted) return;
+    if (_isUpdating) {
+      if (force) _refreshPending = true;
+      return;
+    }
     if (!force && !_shouldRefresh) return;
     _isUpdating = true;
     final List<TrackerInfo> trackerInfos;
@@ -173,6 +206,10 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
       return;
     } finally {
       _isUpdating = false;
+      if (mounted && _refreshPending) {
+        _refreshPending = false;
+        unawaited(_updateConnections(force: true));
+      }
     }
     if (!mounted) return;
     if (!force && !_shouldRefresh) return;

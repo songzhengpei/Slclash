@@ -124,7 +124,7 @@ Widget _movingBase(
       borderRadius: _baseMarkRadius,
       border: Border.all(
         width: .6,
-        color: Color(dark ? 0x22C5DCF1 : 0x22738BA4),
+        color: Color(dark ? 0x40C5DCF1 : 0x22738BA4),
       ),
     ),
   );

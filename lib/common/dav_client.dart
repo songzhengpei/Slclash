@@ -83,11 +83,11 @@ class DAVClient {
     return result;
   }
 
-  Future<bool> restoreFile(String remoteFileName) async {
+  Future<bool> restoreFile(String remoteFileName, {String? destination}) async {
     final remotePath = '$root/$remoteFileName';
     final properties = await client.readProps(remotePath);
     validateBackupArchiveLength(properties.size);
-    final backupFilePath = await appPath.backupFilePath;
+    final backupFilePath = destination ?? await appPath.backupFilePath;
     await client.read2File(remotePath, backupFilePath);
     await validateBackupArchiveFile(io.File(backupFilePath));
     return true;

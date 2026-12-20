@@ -1,4 +1,5 @@
 import 'tool_detail.dart';
+import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'dart:io';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -89,9 +90,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }) async {
     if (_renewDialogs) {
       final strategy = ref.read(appSettingProvider).restoreStrategy;
-      final settings = Localizations.localeOf(context).languageCode == 'zh'
-          ? '如备份包含应用设置，也可能一并恢复。'
-          : 'App settings may also be restored if included.';
       return await globalState.showMessage(
             title: title,
             danger: fileName == null || strategy == RestoreStrategy.override,
@@ -99,7 +97,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
             message: TextSpan(
               text: fileName == null
                   ? message
-                  : '${p.basename(fileName)}\n\n${_strategyDetail(context, strategy)}\n$settings',
+                  : '${p.basename(fileName)}\n\n${_strategyDetail(context, strategy)}\n$message',
             ),
           ) ??
           false;
@@ -200,28 +198,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     );
     if (selected == null || !context.mounted) return;
 
-    final confirmed = await _showBackupConfirmation(
-      fileName: selected,
-      title: appLocalizations.restore,
-      message: appLocalizations.restoreProfilesOnlyWarning,
-      confirmLabel: appLocalizations.restore,
-    );
-    if (confirmed != true || !context.mounted) return;
-
-    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
-      () async {
-        final scope = BetaDiagnostics.scope();
-        await observeBackupTransfer(
-          scope, BackupTransfer.download, () => _client!.restoreFile(selected),
-        );
-        return globalState.container
-            .read(backupActionProvider.notifier)
-            .restore(scope: scope);
-      },
-      tag: LoadingTag.backup_restore,
-      title: appLocalizations.restore,
-    );
-    if (outcome != null) _showRestoreOutcome(outcome);
+    await _previewRestore(selected, client: _client!);
   }
 
   Future<void> _backupOnLocal() async {
@@ -251,31 +228,49 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 
   Future<void> _restoreOnLocal() async {
-    final appLocalizations = context.appLocalizations;
     final file = await picker.pickerFile(withData: false);
     final path = file?.path;
     if (path == null) return;
-    final confirmed = await _showBackupConfirmation(
-      fileName: path,
-      title: appLocalizations.restore,
-      message: appLocalizations.restoreProfilesOnlyWarning,
-      confirmLabel: appLocalizations.restore,
-    );
-    if (confirmed != true || !mounted) return;
-    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
+    await _previewRestore(path);
+  }
+
+  Future<void> _previewRestore(String path, {DAVClient? client}) async {
+    final labels = context.appLocalizations;
+    final scope = BetaDiagnostics.scope();
+    final prepared = await globalState.loadingRun<PreparedRestore>(
       () async {
-        final scope = BetaDiagnostics.scope();
-        await observeBackupTransfer(scope, BackupTransfer.read, () async {
-          await validateBackupArchiveFile(File(path));
-          await File(path).safeCopy(await appPath.backupFilePath);
-          return true;
-        });
-        return globalState.container
-            .read(backupActionProvider.notifier)
-            .restore(scope: scope);
+        final temp = client == null ? null : await Directory.systemTemp.createTemp('restore-preview-');
+        try {
+          final file = File(temp == null ? path : p.join(temp.path, 'archive.zip'));
+          if (client != null) {
+            await observeBackupTransfer(scope, BackupTransfer.download,
+              () => client.restoreFile(path, destination: file.path));
+          }
+          return await observeRestoreInput(file, scope);
+        } finally {
+          await temp?.delete(recursive: true);
+        }
       },
       tag: LoadingTag.backup_restore,
-      title: appLocalizations.restore,
+      title: labels.restore,
+    );
+    if (!mounted || prepared == null) return;
+    final strategy = ref.read(appSettingProvider).restoreStrategy;
+    final summary = restoreScopeText(prepared,
+      replace: strategy == RestoreStrategy.override,
+      zh: Localizations.localeOf(context).languageCode == 'zh');
+    final confirmed = await _showBackupConfirmation(
+      fileName: path,
+      title: labels.restore,
+      message: summary,
+      confirmLabel: labels.restore,
+    );
+    if (!confirmed || !mounted) return;
+    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
+      () => globalState.container.read(backupActionProvider.notifier)
+          .restore(prepared, strategy, scope: scope),
+      tag: LoadingTag.backup_restore,
+      title: labels.restore,
     );
     if (outcome != null) _showRestoreOutcome(outcome);
   }
@@ -1481,6 +1476,34 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
       ),
     );
   }
+}
+
+Future<PreparedRestore> observeRestoreInput(File file, DiagnosticScope scope) async {
+  late PreparedRestore prepared;
+  await observeBackupTransfer(scope, BackupTransfer.read, () async {
+    await validateBackupArchiveFile(file);
+    prepared = await UnifiedBackupService.inspect(await file.readAsBytes());
+    return true;
+  });
+  return prepared;
+}
+
+String restoreScopeText(PreparedRestore input, {required bool replace, required bool zh}) {
+  final count = input.subscriptions;
+  return [
+    zh ? '订阅数量：$count' : 'Subscriptions: $count',
+    if (input.includesPolicies)
+      if (replace)
+        zh ? '同时替换本机脚本、规则和自定义代理组。' : 'Local scripts, rules and custom groups will also be replaced.'
+      else
+        zh ? '同时合并脚本、规则和自定义代理组。' : 'Scripts, rules and custom groups will also be merged.'
+    else
+      zh ? '保留本机脚本、规则和自定义代理组。' : 'Local scripts, rules and custom groups will be kept.',
+    if (input.includesSettings)
+      zh ? '将恢复应用设置，保留本机 WebDAV 凭据。' : 'App settings will be restored. Local WebDAV credentials are kept.'
+    else
+      zh ? '保留本机应用设置。' : 'Local app settings will be kept.',
+  ].join('\n');
 }
 
 String _strategyDetail(BuildContext context, RestoreStrategy strategy) {

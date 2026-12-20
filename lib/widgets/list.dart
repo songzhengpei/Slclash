@@ -358,15 +358,18 @@ class ListItem<T> extends StatelessWidget {
       final optionsDelegate = delegate as OptionsDelegate<T>;
       return _buildListTile(
         onTap: () async {
-          final value = await globalState.showCommonDialog<T>(
-            child: OptionsDialog<T>(
+          // A null option (e.g. default UA) differs from closing the route.
+          final selection = await globalState.showCommonDialog<(T,)>(
+            child: OptionsDialog<(T,)>(
               title: optionsDelegate.title,
-              options: optionsDelegate.options,
-              textBuilder: optionsDelegate.textBuilder,
-              value: optionsDelegate.value,
+              options: [for (final item in optionsDelegate.options) (item,)],
+              textBuilder: (item) => optionsDelegate.textBuilder(item.$1),
+              value: (optionsDelegate.value,),
             ),
           );
-          optionsDelegate.onChanged(value);
+          if (selection != null && context.mounted) {
+            optionsDelegate.onChanged(selection.$1);
+          }
         },
       );
     }

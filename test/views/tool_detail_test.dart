@@ -244,17 +244,17 @@ void main() {
     testWidgets('large dark text scrolls on narrow viewport', (tester) async {
       await _mount(tester, const ThemeView(renewal: true), large: true);
       await tester.scrollUntilVisible(
-        find.text('应用图标'),
+        find.text('App icon'),
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      await tap(tester, find.text('应用图标'));
+      await tap(tester, find.text('App icon'));
       await tester.binding.setSurfaceSize(const Size(320, 500));
       await tester.pumpAndSettle();
       await tap(tester, option('10c'));
       checkSelection(tester, '10c');
-      expect(apply().hitTestable(), findsOneWidget);
-      await tap(tester, apply());
+      expect(find.widgetWithText(FilledButton, 'Apply selected icon').hitTestable(), findsOneWidget);
+      await tap(tester, find.widgetWithText(FilledButton, 'Apply selected icon'));
       expect(current, '10c');
       expect(tester.takeException(), isNull);
     });

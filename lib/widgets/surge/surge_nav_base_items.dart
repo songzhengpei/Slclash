@@ -24,7 +24,9 @@ class _BasePalette {
       primary,
       cool * .4,
     )!;
-    fill = film.withValues(alpha: lightGlass ? .035 : .06);
+    // The lens shares the blurred base. Keep the mark legible even
+    // when a featureless dark list scrolls under it.
+    fill = film.withValues(alpha: dark ? .16 : (lightGlass ? .072 : .09));
     final background = Color.alphaBlend(fill, surface);
     onFill = Color(_against(accent, background, 5.5).toARGB32());
   }

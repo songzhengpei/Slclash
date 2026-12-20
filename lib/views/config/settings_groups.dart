@@ -151,8 +151,8 @@ Widget settingsRow<T>(
         'Hide the app only after it enters the background',
       ),
       SettingsGlyph.close => copy(
-        '切换节点后关闭已有连接',
-        'Close existing connections after switching nodes',
+        '切换节点、网络变化或恢复时清理已有连接',
+        'Clear connections when switching nodes or when the network changes or recovers',
       ),
       SettingsGlyph.usage => copy(
         '关闭后也统计直连流量',

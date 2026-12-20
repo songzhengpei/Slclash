@@ -16,6 +16,29 @@ final _names = {
       color.key + finish.key: '${color.value} · ${finish.value}',
 };
 
+String _label(BuildContext context, String text) {
+  if (Localizations.localeOf(context).languageCode == 'zh') return text;
+  const translations = {
+    '默认蓝紫': 'Original',
+    '应用图标': 'App icon',
+    '翡翠': 'Jade',
+    '钛银': 'Silver',
+    '绯红': 'Crimson',
+    '日落': 'Sunset',
+    '纯渐变': 'Gradient',
+    '柔光玻璃': 'Frosted',
+    '折射玻璃': 'Prism',
+    '已更换应用图标，桌面稍后刷新':
+        'Icon changed. Your launcher may take a moment to refresh.',
+    '读取中': 'Loading',
+    '点按重试': 'Tap to retry',
+    '更换失败，请重试': 'Could not change the icon. Try again.',
+    '正在应用': 'Applying',
+    '应用所选图标': 'Apply selected icon',
+  };
+  return text.split(' · ').map((key) => translations[key] ?? key).join(' · ');
+}
+
 class LauncherIconItem extends StatefulWidget {
   const LauncherIconItem({super.key});
 
@@ -55,7 +78,8 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
       final actual = await App().setLauncherIcon(id);
       if (mounted) {
         setState(() => _current = _names.containsKey(actual) ? actual : null);
-        if (actual == id) context.showNotifier('已更换应用图标，桌面稍后刷新');
+        if (actual == id)
+          context.showNotifier(_label(context, '已更换应用图标，桌面稍后刷新'));
       }
       return actual == id;
     } catch (_) {
@@ -107,13 +131,16 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
                 overflowSpacing: 3,
                 children: [
                   Text(
-                    '应用图标',
+                    _label(context, '应用图标'),
                     style: style.toolTileTitle.copyWith(
                       color: surge.textPrimary,
                     ),
                   ),
                   Text(
-                    _names[_current] ?? (_loading ? '读取中' : '点按重试'),
+                    _label(
+                      context,
+                      _names[_current] ?? (_loading ? '读取中' : '点按重试'),
+                    ),
                     style: style.supporting.copyWith(
                       color: surge.textSecondary,
                     ),
@@ -215,7 +242,7 @@ class _IconSheetState extends State<_IconSheet> {
       inMutuallyExclusiveGroup: true,
       child: SurgePressable(
         key: ValueKey('launcher-$id'),
-        semanticLabel: original ? null : _names[id],
+        semanticLabel: original ? null : _label(context, _names[id]!),
         enabled: !_saving,
         borderRadius: radius,
         onTap: () => setState(() {
@@ -239,7 +266,7 @@ class _IconSheetState extends State<_IconSheet> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          _names[id]!,
+                          _label(context, _names[id]!),
                           style: context.typography.sheetRowTitle.copyWith(
                             color: surge.textPrimary,
                           ),
@@ -282,7 +309,7 @@ class _IconSheetState extends State<_IconSheet> {
       context,
     ).scale(30).clamp(52.0, 68.0);
     return AdaptiveSheetScaffold(
-      title: '应用图标',
+      title: _label(context, '应用图标'),
       materialPreview: true,
       body: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -299,7 +326,7 @@ class _IconSheetState extends State<_IconSheet> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        _names[_draft]!,
+                        _label(context, _names[_draft]!),
                         textAlign: TextAlign.center,
                         style: type.cardTitle.copyWith(
                           color: surge.textPrimary,
@@ -315,7 +342,7 @@ class _IconSheetState extends State<_IconSheet> {
                         for (final name in _finishes.values)
                           Expanded(
                             child: Text(
-                              name,
+                              _label(context, name),
                               textAlign: TextAlign.center,
                               style: label,
                             ),
@@ -328,7 +355,7 @@ class _IconSheetState extends State<_IconSheet> {
                           SizedBox(
                             width: rowLabelWidth,
                             child: Text(
-                              color.value,
+                              _label(context, color.value),
                               textAlign: TextAlign.center,
                               style: label,
                             ),
@@ -353,7 +380,7 @@ class _IconSheetState extends State<_IconSheet> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  '更换失败，请重试',
+                  _label(context, '更换失败，请重试'),
                   textAlign: TextAlign.center,
                   style: label.copyWith(color: surge.red),
                 ),
@@ -371,7 +398,7 @@ class _IconSheetState extends State<_IconSheet> {
               ),
               onPressed: _saving || _draft == widget.current ? null : _save,
               child: Text(
-                _saving ? '正在应用' : '应用所选图标',
+                _label(context, _saving ? '正在应用' : '应用所选图标'),
                 textAlign: TextAlign.center,
               ),
             ),

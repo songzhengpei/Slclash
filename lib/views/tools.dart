@@ -244,17 +244,18 @@ class _LocaleItem extends ConsumerWidget {
     final subTitle = locale ?? context.appLocalizations.defaultText;
     final currentLocale = utils.getLocaleForString(locale);
     Future<void> chooseLanguage() async {
-      final locale = await globalState.showCommonDialog<Locale?>(
-        child: OptionsDialog<Locale?>(
+      final choice = await globalState.showCommonDialog<(Locale?,)>(
+        child: OptionsDialog<(Locale?,)>(
           title: context.appLocalizations.language,
-          options: [null, ...AppLocalizations.delegate.supportedLocales],
-          textBuilder: (locale) => _getLocaleString(context, locale),
-          value: currentLocale,
+          options: [(null,), for (final item in AppLocalizations.delegate.supportedLocales) (item,)],
+          textBuilder: (item) => _getLocaleString(context, item.$1),
+          value: (currentLocale,),
         ),
       );
+      if (choice == null || !context.mounted) return;
       ref
           .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(locale: locale?.toString()));
+          .update((state) => state.copyWith(locale: choice.$1?.toString()));
     }
 
     final entry = _ToolsEntry.of(context);
