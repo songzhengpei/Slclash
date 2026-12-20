@@ -328,7 +328,11 @@ jobs:
         working-directory: android
         env:
           SLCLASH_SKIP_GO_CORE_BUILD: "true"
-        run: bash gradlew -PslclashSkipGoCoreBuild=true :app:testDebugUnitTest :common:testDebugUnitTest :service:testDebugUnitTest
+        run: |
+          bash gradlew --stop
+          bash gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx6g \
+            -Ptarget-platform=android-arm64 -PslclashSkipGoCoreBuild=true \
+            :app:testDebugUnitTest :common:testDebugUnitTest :service:testDebugUnitTest
 
       - name: Rename arm64 APK
         shell: bash
