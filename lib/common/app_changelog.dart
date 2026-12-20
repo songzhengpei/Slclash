@@ -12,6 +12,19 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.2.8',
+    date: '2026-12-20',
+    changes: [
+      "全新界面设计，重塑导航、卡片、弹窗与交互动效，优化深色模式体验。",
+      "全新仪表盘，支持长按编辑、自由排列及个性化信息组件。",
+      "新增多款可切换的应用图标。",
+      "优化网络切换、智能暂停及代理异常恢复机制。",
+      "改善节点健康检测、流媒体检测及策略组选择的准确性。",
+      "增强订阅更新、备份恢复及应用更新的安全性与可靠性。",
+      "修复多项已知问题，提升整体运行稳定性。",
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.2.7',
     date: '2026-12-11',
     changes: [
