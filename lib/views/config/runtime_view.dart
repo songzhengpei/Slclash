@@ -1,0 +1,743 @@
+import 'dart:convert';
+import 'package:fl_clash/widgets/sl_icon.dart';
+
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/pages/editor.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/runtime_editor.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
+import 'package:fl_clash/services/mihomo_config/source_config.dart';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
+import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+part 'runtime_fields.dart';
+
+class RuntimeView extends ConsumerStatefulWidget {
+  const RuntimeView({super.key, this.preview});
+  final RuntimeInspection? preview;
+  @override
+  ConsumerState<RuntimeView> createState() => _RuntimeViewState();
+}
+
+class _RuntimeViewState extends ConsumerState<RuntimeView>
+    with WidgetsBindingObserver {
+  RuntimeInspection? snapshot;
+  RuntimeDraft get draft => snapshot!.draft;
+  bool busy = false, failed = false, dirty = false, stale = false;
+  int generation = 0;
+  List<String> path = [];
+  String query = '';
+  final search = TextEditingController();
+  final scroll = ScrollController();
+  String t(String zh, String en) => settingsText(context, zh, en);
+  SurgeTheme get colors => SurgeTheme.of(context);
+  Document get readback => stale ? {} : snapshot!.readback;
+
+  @override
+  void initState() {
+    super.initState();
+    snapshot = widget.preview;
+    if (snapshot == null) {
+      WidgetsBinding.instance.addObserver(this);
+      settingsRuntimeRecord.addListener(_changed);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    WidgetsBinding.instance.removeObserver(this);
+    settingsRuntimeRecord.removeListener(_changed);
+    scroll.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _changed();
+  }
+
+  void _changed() {
+    if (!mounted || busy) return;
+    if (dirty || ModalRoute.of(context)?.isCurrent == false) {
+      setState(() => stale = true);
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    if (widget.preview != null) return;
+    final request = ++generation;
+    setState(() {
+      busy = true;
+      failed = false;
+      stale = true;
+    });
+    try {
+      final data = await inspectRuntime(ref);
+      if (!mounted || generation != request) return;
+      setState(() {
+        snapshot = data;
+        stale = false;
+        dirty = false;
+      });
+      _open([]);
+    } catch (_) {
+      if (mounted && generation == request) {
+        setState(() {
+          failed = true;
+          snapshot = null;
+        });
+      }
+    } finally {
+      if (mounted && generation == request) setState(() => busy = false);
+    }
+  }
+
+  void _open(List<String> next) {
+    if (scroll.hasClients) scroll.jumpTo(0);
+    search.clear();
+    setState(() {
+      path = next;
+      query = '';
+    });
+  }
+
+  void _update(VoidCallback action) {
+    setState(() {
+      action();
+      dirty = draft.dirty;
+    });
+  }
+
+  Future<bool> _confirm(String title, String detail, String action) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(title),
+            content: SingleChildScrollView(child: Text(detail)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: Text(t('取消', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(action),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _discard() async =>
+      !dirty ||
+      await _confirm(
+        t('放弃未保存的修改？', 'Discard changes?'),
+        t('已保存的覆写不会改变。', 'Saved overrides will be kept.'),
+        t('放弃', 'Discard'),
+      );
+  Future<void> _back() async {
+    if (busy) return;
+    if (path.isNotEmpty) {
+      _open(path.sublist(0, path.length - 1));
+      return;
+    }
+    if (await _discard() && mounted) Navigator.of(context).pop();
+  }
+
+  void _message(String value) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(value)));
+  }
+
+  Future<void> _save() async {
+    if (busy) return;
+    final origin = draft;
+    final scope = origin.scope;
+    final diff = draft.changes;
+    final lines = <String>[];
+    for (final change in diff.take(30)) {
+      final p = change.path;
+      final from = valueAt(draft.initial, p);
+      final after = change.value;
+      if (from is List && after is List) {
+        final affected = <String>[];
+        for (int i = 0; i < from.length || i < after.length; i++) {
+          if (affected.length >= 8) {
+            affected.add('…');
+            break;
+          }
+          if (i >= from.length || i >= after.length) {
+            affected.add('#${i + 1} ${i >= from.length ? '+' : '−'}');
+            continue;
+          }
+          final old = from[i], next = after[i];
+          if (deepConfigEquals(old, next)) continue;
+          final fields = old is Map && next is Map
+              ? diffStructuralChanges(
+                  Document.from(old),
+                  Document.from(next),
+                ).map((item) => item.path.join('.')).take(6).join(', ')
+              : '${_summary(p, old)} → ${_summary(p, next)}';
+          affected.add('#${i + 1} $fields');
+        }
+        lines.add([p.join('.'), ...affected].join('\n'));
+        continue;
+      }
+      lines.add(
+        '${p.join('.')}\n${_summary(p, from)} → ${change.type == StructuralChangeType.remove ? t('移除', 'Remove') : _summary(p, change.value)}',
+      );
+    }
+    if (diff.length > 30) lines.add('+ ${diff.length - 30}');
+    if (lines.isEmpty) {
+      lines.add(
+        t('清除所选覆写并重新跟随上层配置', 'Clear selected overrides and inherit again'),
+      );
+    }
+    if (draft.global) {
+      lines.insert(
+        0,
+        t(
+          '应用于所有订阅。当前订阅的单独覆写优先。仅校验当前订阅。',
+          'Applies to all profiles. Local overrides win. Only this profile is validated.',
+        ),
+      );
+    }
+    if (!await _confirm(
+          t('确认修改', 'Review changes'),
+          lines.join('\n\n'),
+          t('校验并保存', 'Validate & save'),
+        ) ||
+        !mounted) {
+      return;
+    }
+    if (!_current(origin, scope)) return;
+    setState(() => busy = true);
+    try {
+      await commitDraft(ref, origin);
+      if (!mounted) return;
+      _message(t('覆写已保存，生效状态以回读为准', 'Saved. Check readback for activation.'));
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      _message(
+        e is StaleDraft
+            ? t(
+                '订阅或设置已变化，请刷新后重新编辑',
+                'Profile or settings changed. Refresh before editing.',
+              )
+            : t(
+                '未保存。请检查字段类型、端口冲突和规则引用。',
+                'Could not save. Check field types, ports and rule references.',
+              ),
+      );
+    }
+  }
+
+  bool _current(RuntimeDraft origin, String scope) {
+    if (!mounted) return false;
+    if (!identical(snapshot?.draft, origin) || scope != origin.scope) {
+      _message(t('配置已变化，请重新打开', 'Configuration changed. Reopen this field.'));
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _yaml({Document? readOnly, String? title}) async {
+    final origin = draft;
+    final scope = origin.scope;
+    if (!await _confirm(
+          t('可能包含敏感信息', 'Sensitive content'),
+          t(
+            '仅在私密环境查看。请勿分享节点、密钥或订阅地址。',
+            'View privately. Keep nodes, secrets and URLs private.',
+          ),
+          t('继续', 'Continue'),
+        ) ||
+        !mounted) {
+      return;
+    }
+    if (!_current(origin, scope)) return;
+    final data = readOnly ?? origin.values;
+    var text = yaml.encode(data);
+    try {
+      if (!deepConfigEquals(parseMihomoSourceConfig(text), data)) {
+        text = const JsonEncoder.withIndent('  ').convert(data);
+      }
+    } catch (_) {
+      text = const JsonEncoder.withIndent('  ').convert(data);
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => EditorPage(
+          title: title ?? t('YAML 草稿', 'YAML draft'),
+          content: text,
+          onPop: (_, _, content) async =>
+              content == text ||
+              await _confirm(
+                t('放弃 YAML 修改？', 'Discard YAML changes?'),
+                t(
+                  '未确认的文本还没有写入草稿。',
+                  'Unsaved text has not been added to the draft.',
+                ),
+                t('放弃', 'Discard'),
+              ),
+          onSave: readOnly != null
+              ? null
+              : (c, _, content) {
+                  if (!_current(origin, scope)) return;
+                  try {
+                    final next = parseMihomoSourceConfig(content);
+                    if (diffStructuralChanges(
+                      draft.values,
+                      next,
+                    ).any((e) => platformField(e.path, next))) {
+                      throw const FormatException();
+                    }
+                    _update(() => draft.values = next);
+                    _open([]);
+                    Navigator.of(c).pop();
+                    _message(
+                      t(
+                        '已写入草稿，确认修改后保存',
+                        'Added to draft. Review changes to save.',
+                      ),
+                    );
+                  } catch (_) {
+                    ScaffoldMessenger.of(c).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          t(
+                            '请检查 YAML，平台托管字段不可修改',
+                            'Check YAML and managed fields',
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.preview == null) {
+      ref.listen(currentProfileIdProvider, (a, b) {
+        if (a != b) {
+          setState(() {
+            snapshot = null;
+            dirty = false;
+          });
+          _load();
+        }
+      });
+      ref.listen(isStartProvider, (_, _) => _changed());
+    }
+    final title = path.isEmpty ? t('运行配置', 'Runtime config') : path.last;
+    return PopScope(
+      canPop: !dirty && path.isEmpty && !busy,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _back();
+      },
+      child: CommonScaffold(
+        title: title,
+        backgroundColor: colors.background,
+        body: snapshot == null
+            ? Center(
+                child: failed
+                    ? Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              t(
+                                '暂时无法读取配置。请选择有效订阅，脚本订阅需要先成功应用一次。',
+                                'Choose an available profile. Scripts need one successful application.',
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            TextButton(
+                              onPressed: _load,
+                              child: Text(t('重试', 'Retry')),
+                            ),
+                          ],
+                        ),
+                      )
+                    : const CircularProgressIndicator(),
+              )
+            : Column(
+                children: [
+                  if (busy) const LinearProgressIndicator(),
+                  Expanded(
+                    child: AbsorbPointer(absorbing: busy, child: _body()),
+                  ),
+                  if (dirty)
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                        child: Row(
+                          children: [
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      if (await _discard() && mounted) {
+                                        _update(
+                                          () => draft.switchScope(draft.global),
+                                        );
+                                        _open([]);
+                                      }
+                                    },
+                              child: Text(t('撤销草稿', 'Discard')),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: busy ? null : _save,
+                                child: Text(t('查看修改', 'Review changes')),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    final rows = _rows();
+    return ListView.builder(
+      controller: scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        6,
+        16,
+        28 + MediaQuery.paddingOf(context).bottom,
+      ),
+      itemCount: rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (path.isEmpty) _overview() else _breadcrumbs(),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: search,
+                      style: context.typography.rowTitle,
+                      onChanged: (v) =>
+                          setState(() => query = v.toLowerCase().trim()),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: true,
+                        fillColor: colors.card,
+                        prefixIcon: const SlIcon(SurgeIcons.search, size: 20),
+                        hintStyle: context.typography.supporting.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                        hintText: t('搜索配置或 YAML 键', 'Search settings or YAML'),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _add,
+                    tooltip: t('添加字段', 'Add field'),
+                    icon: const SlIcon(SurgeIcons.add),
+                  ),
+                ],
+              ),
+              if (rows.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(child: Text(t('没有匹配项', 'No entries'))),
+                ),
+            ],
+          );
+        }
+        final item = rows[index - 1];
+        if (item is String) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(5, 17, 4, 7),
+            child: Text(
+              item,
+              style: context.typography.sectionTitle.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+          );
+        }
+        final first = index == 1 || rows[index - 2] is String;
+        final last = index == rows.length || rows[index] is String;
+        return _row(item as List<String>, first, last);
+      },
+    );
+  }
+
+  Widget _overview() {
+    final verified = readback.isNotEmpty;
+    final info = verified
+        ? t('内核已回读', 'Core verified')
+        : snapshot!.confirmed != null
+        ? t('上次提交', 'Last submission')
+        : t('配置预览', 'Preview');
+    final doc = draft.document;
+    final count = draft.existing.length;
+    final pending =
+        snapshot!.confirmed != null &&
+        !deepConfigEquals(
+          snapshot!.confirmed!.document?.submitted,
+          doc.submitted,
+        );
+    return SurgeListSurface(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 10, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                SlIcon(
+                  SurgeIcons.fallback,
+                  size: 8,
+                  color: verified ? colors.green : colors.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(info, style: context.typography.rowTitle)),
+                TextButton(
+                  onPressed: () => _yaml(),
+                  child: Text(
+                    'YAML',
+                    style: context.typography.rowTitle.copyWith(
+                      color: colors.primary,
+                    ),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: t('配置操作', 'Options'),
+                  onSelected: _menu,
+                  itemBuilder: (c) => [
+                    PopupMenuItem(
+                      value: 'refresh',
+                      child: Text(t('重新读取', 'Refresh')),
+                    ),
+                    if (doc.input.parts != null)
+                      PopupMenuItem(
+                        value: 'source',
+                        child: Text(t('订阅原始值', 'Source values')),
+                      ),
+                    if (doc.input.parts != null)
+                      PopupMenuItem(
+                        value: 'normalized',
+                        child: Text(t('内核规范化', 'Normalized values')),
+                      ),
+                    PopupMenuItem(
+                      value: 'resolved',
+                      child: Text(t('预览合成结果', 'Preview effective draft')),
+                    ),
+                    if (snapshot!.confirmed != null)
+                      PopupMenuItem(
+                        value: 'submitted',
+                        child: Text(t('上次提交', 'Last submission')),
+                      ),
+                    if (readback.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'live',
+                        child: Text(
+                          t('内核与 Android 回读', 'Core & Android readback'),
+                        ),
+                      ),
+                    PopupMenuItem(
+                      value: 'legacy',
+                      child: Text(t('已存的旧版设置', 'Stored legacy settings')),
+                    ),
+                    PopupMenuItem(
+                      value: 'reset',
+                      child: Text(t('清除此范围的字段覆写', 'Reset field edits')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (verified)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  '${readback['live']['mode']}   ·   ${t('混合端口', 'Mixed port')} ${readback['live']['mixed-port']}   ·   IPv6 ${readback['live']['ipv6'] == true ? t('开', 'on') : t('关', 'off')}',
+                  style: context.typography.supporting.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: colors.fill,
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Row(
+                children: [
+                  for (final global in [false, true])
+                    Expanded(
+                      child: Semantics(
+                        selected: global == draft.global,
+                        button: true,
+                        child: GestureDetector(
+                          onTap: () async {
+                            if (global == draft.global) return;
+                            if (await _discard() && mounted) {
+                              _update(() => draft.switchScope(global));
+                            }
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 9,
+                              horizontal: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              color: global == draft.global
+                                  ? _selectedColor(colors)
+                                  : Colors.transparent,
+                            ),
+                            child: Text(
+                              global
+                                  ? t('全局', 'Global')
+                                  : t('当前订阅', 'This profile'),
+                              textAlign: TextAlign.center,
+                              style: context.typography.rowTitle.copyWith(
+                                color: global == draft.global
+                                    ? colors.textPrimary
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${t('已存覆写', 'Saved edits')} $count  ·  ${draft.global ? t('单独覆写优先', 'Local edits win') : t('订阅更新后保留', 'Kept on refresh')}',
+              style: context.typography.supporting.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+            if (stale ||
+                pending ||
+                doc.input.script ||
+                doc.conflicts.isNotEmpty)
+              Text(
+                [
+                  if (stale || pending)
+                    t('有变化待核对，请刷新', 'Changes pending confirmation'),
+                  if (doc.input.script)
+                    t('沿用上次脚本结果', 'Using last script result'),
+                  if (doc.conflicts.isNotEmpty)
+                    t('源列表已变化，部分覆写已跳过', 'Changed lists caused skipped edits'),
+                  for (final key in doc.conflicts) pathOf(key).join('.'),
+                ].join(' · '),
+                style: context.typography.supporting.copyWith(
+                  color: colors.orange,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _menu(String item) async {
+    switch (item) {
+      case 'refresh':
+        if (await _discard() && mounted) await _load();
+      case 'reset':
+        _update(() => draft.reset());
+      case 'source':
+        await _yaml(
+          readOnly: draft.document.input.parts!.source,
+          title: t('订阅原始值', 'Source values'),
+        );
+      case 'normalized':
+        await _yaml(
+          readOnly: draft.document.input.parts?.normalized,
+          title: t('内核规范化', 'Normalized'),
+        );
+      case 'resolved':
+        try {
+          final doc = draft.resolved;
+          // HTTP cache locations are assigned by the materializer, including
+          // for newly added providers. Never show a subscription path as owned.
+          for (final section in ['proxy-providers', 'rule-providers']) {
+            final entries = doc[section];
+            if (entries is! Map) continue;
+            for (final e in entries.entries) {
+              if (e.value is! Map || e.value['type'] != 'http') continue;
+              final old = draft.document.submitted[section]?[e.key];
+              e.value['path'] = old is Map && old['url'] == e.value['url']
+                  ? old['path']
+                  : t('由应用分配', 'App assigned');
+            }
+          }
+          await _yaml(readOnly: doc, title: t('合成预览', 'Effective draft'));
+        } catch (_) {
+          if (mounted) _message(t('无法合成，请核对字段和端口', 'Check fields and ports'));
+        }
+      case 'submitted':
+        await _yaml(
+          readOnly: snapshot!.confirmed!.document!.submitted,
+          title: t('上次提交', 'Last submission'),
+        );
+      case 'live':
+        await _yaml(readOnly: readback, title: t('运行回读', 'Runtime readback'));
+      case 'legacy':
+        await _yaml(
+          readOnly:
+              jsonDecode(jsonEncode(draft.settings.patchClashConfig))
+                  as Document,
+          title: t('已存设置', 'Stored settings'),
+        );
+    }
+  }
+}
+
+Color _selectedColor(SurgeTheme colors) =>
+    colors.background.computeLuminance() < .2
+    ? Color.alphaBlend(colors.textPrimary.withValues(alpha: .15), colors.fill)
+    : colors.elevatedCard;

@@ -1,3 +1,12 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart'
+    show Provider, FutureProvider;
+import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -65,6 +74,16 @@ class DavSetting extends _$DavSetting with AutoDisposeNotifierMixin {
 
 @riverpod
 class OverrideDns extends _$OverrideDns with AutoDisposeNotifierMixin {
+  void setForProfile(bool enabled) {
+    if (ref.read(currentProfileIdProvider) == null) {
+      value = enabled;
+      return;
+    }
+    ref.read(runtimeOverridesProvider.notifier).changeDns({
+      'override': enabled,
+    });
+  }
+
   @override
   bool build() {
     return false;
@@ -88,12 +107,169 @@ class ProxiesStyleSetting extends _$ProxiesStyleSetting
   }
 }
 
+@Riverpod(keepAlive: true)
+class RuntimeOverrides extends _$RuntimeOverrides
+    with AutoDisposeNotifierMixin {
+  @override
+  Map<String, dynamic> build() => const {};
+
+  void changeDns(Document changes) {
+    final scope = ref.read(activeScopeProvider);
+    if (scope == null) return;
+    final key = dnsTemplateKey(scope);
+    value = {
+      ...value,
+      key: {...editsIn(value, key), ...changes},
+    };
+  }
+}
+
 @Riverpod(name: 'patchClashConfigProvider')
 class _PatchClashConfig extends _$PatchClashConfig
     with AutoDisposeNotifierMixin {
   @override
   PatchClashConfig build() {
     return const PatchClashConfig();
+  }
+
+  @override
+  void update(PatchClashConfig Function(PatchClashConfig) builder) {
+    final scoped = ref.read(activeScopeProvider);
+    final current = _project(
+      value.copyWith(
+        dns: dnsTemplate(ref.read(runtimeOverridesProvider), scoped, value.dns),
+      ),
+      ref.read(currentProfileIdProvider),
+      settingsRuntimeRecord.value,
+      ref.read(runtimeOverridesProvider),
+    );
+    final next = builder(current);
+    if (next == current) return;
+    // The Android VPN and the explicit DNS template retain their own controls.
+    if (current.tun != next.tun) value = value.copyWith(tun: next.tun);
+    if (current.dns != next.dns) {
+      if (ref.read(currentProfileIdProvider) == null) {
+        value = value.copyWith(dns: next.dns);
+      } else {
+        ref.read(runtimeOverridesProvider.notifier).changeDns({
+          'preset': jsonDecode(jsonEncode(next.dns)),
+        });
+      }
+    }
+    Document fields(PatchClashConfig patch) =>
+        {
+            ...jsonDecode(jsonEncode(patch)) as Document,
+            'hosts': {
+              for (final host in patch.hosts.entries)
+                host.key: host.value.splitByMultipleSeparators,
+            },
+          }
+          ..remove('dns')
+          ..remove('tun');
+    final delta = makeEdits(fields(current), fields(next));
+    if (delta.isEmpty) return;
+    final id = ref.read(currentProfileIdProvider);
+    void write(String scope) {
+      final store = ref.read(runtimeOverridesProvider);
+      ref.read(runtimeOverridesProvider.notifier).value = putEdits(
+        store,
+        scope,
+        {...editsIn(store, scope), ...delta},
+      );
+    }
+
+    if (id == null) {
+      write(globalScope);
+      value = next;
+      return;
+    }
+    final record = settingsRuntimeRecord.value;
+    if (record?.config.currentProfileId == id && record?.profileOwner != null) {
+      write(profileScope(id, record!.profileOwner!));
+    } else {
+      // No acknowledged profile yet. Never fall back to writing all profiles.
+      () async {
+        final owner = await captureProfileOwner(await appPath.homeDirPath, id);
+        if (ref.mounted && ref.read(currentProfileIdProvider) == id) {
+          write(profileScope(id, owner));
+        }
+      }();
+    }
+  }
+}
+
+final runtimeRecordProvider = Provider<SettingsRuntimeRecord?>((ref) {
+  void refresh() => ref.invalidateSelf();
+  settingsRuntimeRecord.addListener(refresh);
+  ref.onDispose(() => settingsRuntimeRecord.removeListener(refresh));
+  return settingsRuntimeRecord.value;
+});
+
+// Keep preferences independent from the materialization, so an acknowledgement
+// cannot feed another settings transaction.
+final _scopeLookupProvider = FutureProvider.autoDispose.family<String?, int>((
+  ref,
+  id,
+) async {
+  try {
+    return profileScope(
+      id,
+      await captureProfileOwner(await appPath.homeDirPath, id),
+    );
+  } catch (_) {
+    return null;
+  }
+});
+
+final activeScopeProvider = Provider<String?>((ref) {
+  final id = ref.watch(currentProfileIdProvider);
+  if (id == null) return null;
+  final record = ref.watch(runtimeRecordProvider);
+  if (record?.config.currentProfileId == id && record?.profileOwner != null) {
+    return profileScope(id, record!.profileOwner!);
+  }
+  return ref.watch(_scopeLookupProvider(id)).asData?.value;
+});
+
+final scopedOverrideDnsProvider = Provider<bool>(
+  (ref) => useDnsTemplate(
+    ref.watch(runtimeOverridesProvider),
+    ref.watch(activeScopeProvider),
+    ref.watch(overrideDnsProvider),
+  ),
+);
+
+final effectivePatchProvider = Provider<PatchClashConfig>((ref) {
+  final raw = ref.watch(patchClashConfigProvider);
+  final id = ref.watch(currentProfileIdProvider);
+  final record = ref.watch(runtimeRecordProvider);
+  final store = ref.watch(runtimeOverridesProvider);
+  final scope = ref.watch(activeScopeProvider);
+  return _project(
+    raw.copyWith(dns: dnsTemplate(store, scope, raw.dns)),
+    id,
+    record,
+    store,
+  );
+});
+
+PatchClashConfig _project(
+  PatchClashConfig raw,
+  int? id,
+  SettingsRuntimeRecord? record,
+  Document store,
+) {
+  if (record?.config.currentProfileId != id || record?.document == null) {
+    return raw;
+  }
+  final doc = record!.document!;
+  try {
+    final active = deepConfigEquals(store, doc.input.store)
+        ? doc.submitted
+        : doc.resolve(store);
+    return projectPatch(active, raw);
+  } catch (_) {
+    return record.effective.patchClashConfig;
   }
 }
 
@@ -111,6 +287,7 @@ Config _config(Ref ref) {
   final proxiesStyleProps = ref.watch(proxiesStyleSettingProvider);
   final patchClashConfig = ref.watch(patchClashConfigProvider);
   return Config(
+    runtimeOverrides: ref.watch(runtimeOverridesProvider),
     appSettingProps: appSettingProps,
     windowProps: windowProps,
     vpnProps: vpnProps,
@@ -127,6 +304,9 @@ Config _config(Ref ref) {
 
 List<Override> buildConfigOverrides(Config config) {
   return [
+    runtimeOverridesProvider.overrideWithBuild(
+      (_, _) => config.runtimeOverrides,
+    ),
     appSettingProvider.overrideWithBuild((_, _) => config.appSettingProps),
     windowSettingProvider.overrideWithBuild((_, _) => config.windowProps),
     vpnSettingProvider.overrideWithBuild((_, _) => config.vpnProps),

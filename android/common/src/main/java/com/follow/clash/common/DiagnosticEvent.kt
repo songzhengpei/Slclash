@@ -35,12 +35,14 @@ internal enum class DiagnosticEvent {
     recoveryProtectionRestored, networkChanged, smartRetryExhausted, manualResumeSaveFailed,
     providerAutoSuccess, providerAutoFailed, remoteExitCrash, remoteExitAnr, remoteExitLowMemory,
     remoteExitRequested, remoteExitUnknown, remoteConfirmed, remoteCoverageGap, diagnosticWrite,
-    diagnosticQueue, diagnosticWriteFailed;
+    diagnosticQueue, diagnosticWriteFailed,
+    // DiagnosticStore persists ordinals. Always append to preserve historical rows.
+    coreWaitDelayed, coreWaitBackground, coreWaitRead, coreWaitChange;
 
     val memory: Boolean get() = this == mainMemory || this == remoteMemory
 
     companion object {
-        private val dart = entries.takeWhile { it != vpnStarted }.associateBy { it.name }
+        private val dart = entries.filter { it < vpnStarted || it in coreWaitDelayed..coreWaitChange }.associateBy { it.name }
         fun fromDart(value: String): DiagnosticEvent? = if (value.length <= 32) dart[value] else null
 
         fun fromMark(name: String, fields: Map<String, Any?>): DiagnosticEvent? = when (name) {

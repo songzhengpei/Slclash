@@ -54,7 +54,7 @@ class TUNItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final enable = ref.watch(
-      patchClashConfigProvider.select((state) => state.tun.enable),
+      effectivePatchProvider.select((state) => state.tun.enable),
     );
 
     return ListItem.switchItem(
@@ -212,7 +212,7 @@ class TunStackItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final stack = ref.watch(
-      patchClashConfigProvider.select((state) => state.tun.stack),
+      effectivePatchProvider.select((state) => state.tun.stack),
     );
 
     return _networkRow(
@@ -343,7 +343,7 @@ class RouteAddressItem extends ConsumerWidget {
       return Container();
     }
     final routeAddress = ref.watch(
-      patchClashConfigProvider.select((state) => state.tun.routeAddress),
+      effectivePatchProvider.select((state) => state.tun.routeAddress),
     );
     return _networkRow(
       context,

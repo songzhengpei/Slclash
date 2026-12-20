@@ -56,6 +56,9 @@ class BetaDiagnosticsTest {
     fun dartCannotInjectArbitraryDataOrForgeNativeEvents() {
         assertEquals(ip, DiagnosticEvent.fromDart("ipPartial"))
         assertNull(DiagnosticEvent.fromDart("vpnStarted"))
+        assertEquals(107, DiagnosticEvent.vpnStarted.ordinal)
+        assertEquals(157, DiagnosticEvent.coreWaitDelayed.ordinal)
+        assertEquals(DiagnosticEvent.coreWaitBackground, DiagnosticEvent.fromDart("coreWaitBackground"))
         assertNull(DiagnosticEvent.fromDart("ipFailed?secret"))
         assertNull(DiagnosticEvent.fromDart("s".repeat(300)))
         val fields = mapOf("phase" to "complete", "message" to "secret", "method" to "startListener", "result" to false)

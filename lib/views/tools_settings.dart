@@ -26,6 +26,11 @@ List<Widget> _settings(WidgetRef ref, bool developer) {
       top: state.navigationItems.isEmpty ? 0 : 16,
       entries: [
         _ToolsEntry(
+          _Glyph.runtime,
+          copy('来源与覆写', 'Values & edits'),
+          const _RuntimeItem(),
+        ),
+        _ToolsEntry(
           _Glyph.network,
           copy('VPN 与智能暂停', 'VPN & smart pause'),
           const _NetworkItem(),
@@ -84,7 +89,7 @@ class _SettingsGroup extends StatelessWidget {
   const _SettingsGroup({
     required this.title,
     required this.entries,
-    this.top = 16,
+    this.top = 12,
   });
   final String title;
   final List<_ToolsEntry> entries;
@@ -176,7 +181,7 @@ class _ToolsRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 51),
+          constraints: const BoxConstraints(minHeight: 46),
           padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
           child: Row(
             children: [
@@ -231,6 +236,7 @@ class _ToolsRow extends StatelessWidget {
 }
 
 enum _Glyph {
+  runtime,
   network,
   dns,
   config,
@@ -270,6 +276,12 @@ class _ToolIconPainter extends CustomPainter {
           pen,
         );
     switch (glyph) {
+      case _Glyph.runtime:
+        for (final y in [3.0, 13.0]) {
+          box(2, y, 16, 5, 2);
+          line(5, y + 2.5, 7, y + 2.5);
+        }
+        line(10, 8, 10, 13);
       case _Glyph.network:
         circle(10, 10, 8);
         canvas.drawOval(const Rect.fromLTWH(6.4, 2, 7.2, 16), pen);

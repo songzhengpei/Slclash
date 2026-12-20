@@ -15,10 +15,10 @@ private const val WEEK = 168 * HOUR
 private const val MAX_OPEN = 128
 private const val MAGIC = 0x53434404 // Bump this for incompatible binary or enum changes.
 private const val MAX_BYTES = 490_000 // live + staging file together below 1 MB
-// Worst case on disk: 27,000 * 16 bytes + 169 hours of interrupted
+// Worst case on disk: 27,500 * 16 bytes + 169 hours of interrupted
 // tasks (up to 32 kinds) + losses, tickets, header and checksum < 490 kB.
 // Pending tasks are a report-only gauge and never serialized.
-internal const val MAX_ROWS = 27_000
+internal const val MAX_ROWS = 27_500
 private const val MAX_OPERATIONS = 32
 
 internal data class Observation(

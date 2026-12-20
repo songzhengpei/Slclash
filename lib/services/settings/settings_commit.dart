@@ -35,7 +35,7 @@ Map<String, Object>? hotSettingsDelta(
   Config candidate,
   String materialized,
 ) {
-  final old = _hotScalars(previous.config);
+  final old = _hotScalars(previous.effective);
   final next = _hotScalars(candidate);
   final delta = <String, Object>{};
   final changes = <String, String>{};
@@ -417,10 +417,10 @@ Future<void> commitRunningSettings({
         if (reconfigured) {
           await write(
             'reconfigure',
-            jsonEncode(settingsVpnOptions(baseline.config)),
+            jsonEncode(settingsVpnOptions(baseline.effective)),
           );
         }
-        await write('sync', syncData(baseline.config));
+        await write('sync', syncData(baseline.effective));
         await confirm();
         publish(baseline.config, baseline.yaml);
       }

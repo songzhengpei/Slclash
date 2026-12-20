@@ -145,6 +145,7 @@ Future<MihomoConfigMap> resolveSnapshotRuntimeBase({
   required Future<MihomoConfigMap> Function(List<int> snapshot)
       normalizeSnapshot,
   required Future<MihomoConfigMap> Function() fallbackNormalized,
+  void Function(MihomoSnapshotParts)? onParts,
   void Function(Object error, StackTrace stackTrace)? onPreservationFailure,
 }) async {
   try {
@@ -152,6 +153,7 @@ Future<MihomoConfigMap> resolveSnapshotRuntimeBase({
       loadSnapshot: loadSnapshot,
       normalizeSnapshot: normalizeSnapshot,
     );
+    onParts?.call(parts);
     return mergeSourceWithNormalized(parts.source, parts.normalized);
   } catch (error, stackTrace) {
     onPreservationFailure?.call(error, stackTrace);
@@ -182,6 +184,7 @@ Future<MihomoConfigMap> resolveScriptSnapshotRuntimeBase({
   required Future<MihomoConfigMap> Function() fallbackNormalized,
   required Future<MihomoConfigMap> Function(MihomoConfigMap scriptInput)
       evaluateScript,
+  void Function(MihomoSnapshotParts)? onParts,
   void Function(Object error, StackTrace stackTrace)? onPreservationFailure,
   void Function(Object error, StackTrace stackTrace)? onScriptApplyFailure,
 }) async {
@@ -191,6 +194,7 @@ Future<MihomoConfigMap> resolveScriptSnapshotRuntimeBase({
       loadSnapshot: loadSnapshot,
       normalizeSnapshot: normalizeSnapshot,
     );
+    onParts?.call(parts);
   } catch (error, stackTrace) {
     onPreservationFailure?.call(error, stackTrace);
     return fallbackNormalized();

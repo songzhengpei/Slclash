@@ -9,6 +9,7 @@ import 'package:fl_clash/widgets/scaffold.dart';
 import 'package:fl_clash/widgets/changelog_dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AboutView extends StatelessWidget {
@@ -79,7 +80,7 @@ class AboutView extends StatelessWidget {
       margin: EdgeInsets.zero,
       showDividers: true,
       children: [
-        _AboutLinkItem(
+        if (!kProfileMode) _AboutLinkItem(
           icon: SurgeIcons.systemUpdate,
           title: appLocalizations.checkUpdate,
           onTap: () => _checkUpdate(context),
@@ -173,7 +174,7 @@ class AboutView extends StatelessWidget {
                 ),
                 ToolDetailGroup(
                   children: [
-                    ToolDetailRow(
+                    if (!kProfileMode) ToolDetailRow(
                       ToolSymbol.update,
                       appLocalizations.checkUpdate,
                       onTap: () => _checkUpdate(context),

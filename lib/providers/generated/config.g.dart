@@ -403,7 +403,7 @@ final class OverrideDnsProvider extends $NotifierProvider<OverrideDns, bool> {
   }
 }
 
-String _$overrideDnsHash() => r'3d49994fa23389530643e8c80e588a58f14eec92';
+String _$overrideDnsHash() => r'b4b5574e4d2cf55c1fd2ce21f005ff87f963a167';
 
 abstract class _$OverrideDns extends $Notifier<bool> {
   bool build();
@@ -528,6 +528,58 @@ abstract class _$ProxiesStyleSetting extends $Notifier<ProxiesStyleProps> {
   }
 }
 
+@ProviderFor(RuntimeOverrides)
+final runtimeOverridesProvider = RuntimeOverridesProvider._();
+
+final class RuntimeOverridesProvider
+    extends $NotifierProvider<RuntimeOverrides, Map<String, dynamic>> {
+  RuntimeOverridesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'runtimeOverridesProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$runtimeOverridesHash();
+
+  @$internal
+  @override
+  RuntimeOverrides create() => RuntimeOverrides();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(Map<String, dynamic> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<Map<String, dynamic>>(value),
+    );
+  }
+}
+
+String _$runtimeOverridesHash() => r'a6e2c0a1ead8690e838350ef8ecf6aaa35c1b7e4';
+
+abstract class _$RuntimeOverrides extends $Notifier<Map<String, dynamic>> {
+  Map<String, dynamic> build();
+  @$mustCallSuper
+  @override
+  void runBuild() {
+    final ref = this.ref as $Ref<Map<String, dynamic>, Map<String, dynamic>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<Map<String, dynamic>, Map<String, dynamic>>,
+              Map<String, dynamic>,
+              Object?,
+              Object?
+            >;
+    element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(_PatchClashConfig)
 final patchClashConfigProvider = _PatchClashConfigProvider._();
 
@@ -560,7 +612,7 @@ final class _PatchClashConfigProvider
   }
 }
 
-String _$_patchClashConfigHash() => r'2a02c8f1ff5746c6c0b2248343bd729d4f2a5886';
+String _$_patchClashConfigHash() => r'baf1d2d7014bae078848ace8257b8e42743903db';
 
 abstract class _$PatchClashConfig extends $Notifier<PatchClashConfig> {
   PatchClashConfig build();
@@ -618,4 +670,4 @@ final class _ConfigProvider extends $FunctionalProvider<Config, Config, Config>
   }
 }
 
-String _$_configHash() => r'17dad8563f5727690a7fd484815e7344e6a46ffa';
+String _$_configHash() => r'f05de4819c65a7f37a6b6e8250654d89f86a784e';

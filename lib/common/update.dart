@@ -75,8 +75,9 @@ int? _boundCode(
       map['abi'] != 'arm64-v8a' ||
       code is! int ||
       code <= 0 ||
-      code > 2100000000)
+      code > 2100000000) {
     throw const FormatException();
+  }
   return code;
 }
 
@@ -180,8 +181,9 @@ class AndroidUpdates {
   }) async {
     const failed = UpdateCheck._(UpdateStatus.failed);
     final host = _releaseTag.firstMatch(installedVersion)?.group(1);
-    if (!enabled || (host == '9.9.9') != beta)
+    if (!enabled || (host == '9.9.9') != beta) {
       return const UpdateCheck._(UpdateStatus.manual);
+    }
     if (host == null || (installedCode ?? 1) <= 0) return failed;
     final target = beta != switchChannel
         ? UpdateChannel.beta
@@ -201,8 +203,9 @@ class AndroidUpdates {
           ),
         );
         if (response.statusCode != HttpStatus.ok ||
-            response.realUri.toString() != endpoint)
+            response.realUri.toString() != endpoint) {
           continue;
+        }
         final body = response.data;
         final Map<String, dynamic> data;
         if (isBeta) {
@@ -233,8 +236,9 @@ class AndroidUpdates {
         if (tag is! String ||
             data['draft'] != false ||
             data['prerelease'] != isBeta ||
-            !_matchesReleaseUrl(data['html_url'], '/releases/tag/$tag'))
+            !_matchesReleaseUrl(data['html_url'], '/releases/tag/$tag')) {
           return failed;
+        }
         final version = isBeta
             ? '9.9.9'
             : _releaseTag.firstMatch(tag)?.group(1);
@@ -246,10 +250,11 @@ class AndroidUpdates {
           for (var i = 0; i < 3 && comparison == 0; i++) {
             comparison = next[i].compareTo(current[i]);
           }
-          if (comparison <= 0)
+          if (comparison <= 0) {
             return official
                 ? const UpdateCheck._(UpdateStatus.current)
                 : failed;
+          }
         }
         if (!official) return UpdateCheck._(UpdateStatus.manual, tag: tag);
         final AndroidUpdateApk? apk;

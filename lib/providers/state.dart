@@ -27,7 +27,7 @@ GroupsState currentGroupsState(Ref ref) {
   }
 
   final mode = ref.watch(
-    patchClashConfigProvider.select((state) => state.mode),
+    effectivePatchProvider.select((state) => state.mode),
   );
   final groups = ref.watch(groupsProvider.select(stripRuntimeNowFromGroups));
   return GroupsState(
@@ -78,7 +78,7 @@ UpdateParams updateParams(Ref ref) {
     networkSettingProvider.select((state) => state.routeMode),
   );
   return ref.watch(
-    patchClashConfigProvider.select(
+    effectivePatchProvider.select(
       (state) => UpdateParams(
         tun: state.tun.getRealTun(routeMode),
         allowLan: state.allowLan,
@@ -99,7 +99,7 @@ UpdateParams updateParams(Ref ref) {
 VpnState vpnState(Ref ref) {
   final vpnProps = ref.watch(vpnSettingProvider);
   final stack = ref.watch(
-    patchClashConfigProvider.select((state) => state.tun.stack),
+    effectivePatchProvider.select((state) => state.tun.stack),
   );
   return VpnState(stack: stack, vpnProps: vpnProps);
 }
@@ -494,7 +494,9 @@ VM3<bool, int, bool> checkIp(Ref ref) {
             (state) => state.dashboardWidgets.contains(DashboardWidget.networkDetection),
           ),
         );
-  return VM3(isInit, checkIpNum, containsDetection);
+  final visible = ref.watch(appForegroundProvider) &&
+      ref.watch(currentPageLabelProvider) == PageLabel.dashboard;
+  return VM3(isInit && visible, checkIpNum, containsDetection);
 }
 
 @riverpod
@@ -605,7 +607,9 @@ SharedState sharedState(Ref ref) {
     stopTip: currentAppLocalizations.stopVpn,
     startTip: currentAppLocalizations.startVpn,
     setupParams: SetupParams(selectedMap: selectedMap, testUrl: testUrl),
-    vpnOptions: settingsVpnOptions(ref.watch(configProvider)),
+    vpnOptions: settingsVpnOptions(ref.watch(configProvider).copyWith(
+      patchClashConfig: ref.watch(effectivePatchProvider),
+    )),
   );
 }
 
@@ -760,8 +764,8 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
   final scriptId = profile?.scriptId;
   final profileLastUpdateDate = profile?.lastUpdateDate?.millisecondsSinceEpoch;
   final overwriteType = profile?.overwriteType ?? OverwriteType.standard;
-  final dns = ref.watch(patchClashConfigProvider.select((state) => state.dns));
-  final overrideDns = ref.watch(overrideDnsProvider);
+  final dns = ref.watch(effectivePatchProvider.select((state) => state.dns));
+  final overrideDns = ref.watch(scopedOverrideDnsProvider);
   List<ProxyGroup> proxyGroups = [];
   List<Rule> rules = [];
   List<Rule> addedRules = [];

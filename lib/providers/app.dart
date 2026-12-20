@@ -569,6 +569,8 @@ class NetworkDetection extends _$NetworkDetection
   static const _hardTimeout = Duration(seconds: 13);
 
   bool? _preIsStart;
+  Stopwatch? _lastGoodLookup;
+  int? _lastLookupRevision;
   CancelToken? _cancelToken;
   Timer? _timeoutTimer;
   Timer? _loadingWatchdog;
@@ -576,6 +578,11 @@ class NetworkDetection extends _$NetworkDetection
 
   @override
   NetworkDetectionState build() {
+    ref.listen(appForegroundProvider, (previous, next) {
+      if (next || !state.isLoading) return;
+      _resetCheckSession(null);
+      state = state.copyWith(isLoading: false, hasChecked: true);
+    });
     ref.onDispose(() {
       _resetCheckSession(null);
     });
@@ -584,6 +591,16 @@ class NetworkDetection extends _$NetworkDetection
       ipInfo: null,
       hasChecked: false,
     );
+  }
+
+  void onDashboardVisible(int revision) {
+    if (_lastLookupRevision == revision &&
+        _lastGoodLookup != null &&
+        _lastGoodLookup!.elapsed < const Duration(seconds: 45) &&
+        state.ipInfo != null) {
+      return;
+    }
+    startCheck(force: true);
   }
 
   void startCheck({bool force = false}) {
@@ -598,11 +615,13 @@ class NetworkDetection extends _$NetworkDetection
       return;
     }
     final isStart = ref.read(isStartProvider);
+    if (!ref.read(appForegroundProvider)) return;
     if (!force && !isStart && _preIsStart == false && state.ipInfo != null) {
       return;
     }
     final cancelToken = CancelToken();
     final version = _resetCheckSession(cancelToken);
+    final revision = ref.read(checkIpNumProvider);
     commonPrint.log('checkIp start');
     state = state.copyWith(isLoading: true, ipInfo: null, hasChecked: false);
     _preIsStart = isStart;
@@ -631,6 +650,8 @@ class NetworkDetection extends _$NetworkDetection
         return;
       }
       _stopLoadingWatchdog();
+      _lastGoodLookup = Stopwatch()..start();
+      _lastLookupRevision = revision;
       state = state.copyWith(
         isLoading: false,
         ipInfo: ipInfo,

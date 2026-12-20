@@ -67,7 +67,7 @@ class DnsSourcePanel extends ConsumerWidget {
     final hasProfile = ref.watch(currentProfileProvider) != null;
     final state = ref.watch(dnsPanelSourceProvider);
     final source = state.asData?.value;
-    final override = ref.watch(overrideDnsProvider);
+    final override = ref.watch(scopedOverrideDnsProvider);
     final retry = hasProfile && source == null && !state.isLoading;
     final (title, description) = switch (source) {
       DnsSettingsSource.subscription => (
@@ -105,7 +105,7 @@ class DnsSourcePanel extends ConsumerWidget {
             : 'Could not read DNS settings for the selected subscription.',
       ),
     };
-    void toggle() => ref.read(overrideDnsProvider.notifier).value = !override;
+    void toggle() => ref.read(overrideDnsProvider.notifier).setForProfile(!override);
     return ListView(
       padding: EdgeInsets.only(
         top: 8,

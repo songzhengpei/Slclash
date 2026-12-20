@@ -19,6 +19,7 @@ Future<String> _generateYaml(int id) async {
       .read(setupActionProvider.notifier)
       .getProfile(
         setupState: setup,
+        preview: true,
         patchConfig: container.read(patchClashConfigProvider),
       );
   return config.a;

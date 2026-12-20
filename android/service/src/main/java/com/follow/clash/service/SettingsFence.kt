@@ -44,6 +44,7 @@ internal data class SettingsReceipt(
     val operationId: String? = null,
     val selection: String? = null,
     val sequenceFloor: Long? = null,
+    val vpn: Map<String, Any>? = null,
 )
 
 // All reads and mutations except sessionChanged() run under State.runLock.

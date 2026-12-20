@@ -131,6 +131,10 @@ func handleAction(action *Action, result ActionResult) {
 		data := action.Data.(bool)
 		result.success(handleGetTrafficSnapshot(data))
 		return
+	case "getEffectiveRuntime":
+		digest, _ := action.Data.(string)
+		result.success(effectiveRuntime(digest))
+		return
 	case getDashboardRuntimeMethod:
 		if fields, ok := action.Data.(string); ok && fields != "" {
 			result.success(handleDashboardInsights(fields))

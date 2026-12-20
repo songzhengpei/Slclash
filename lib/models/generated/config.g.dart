@@ -318,6 +318,9 @@ const _$DynamicSchemeVariantEnumMap = {
 
 _Config _$ConfigFromJson(Map<String, dynamic> json) => _Config(
   currentProfileId: (json['currentProfileId'] as num?)?.toInt(),
+  runtimeOverrides:
+      json['runtimeOverrides'] as Map<String, dynamic>? ??
+      const <String, dynamic>{},
   overrideDns: json['overrideDns'] as bool? ?? false,
   hotKeyActions:
       (json['hotKeyActions'] as List<dynamic>?)
@@ -358,6 +361,7 @@ _Config _$ConfigFromJson(Map<String, dynamic> json) => _Config(
 
 Map<String, dynamic> _$ConfigToJson(_Config instance) => <String, dynamic>{
   'currentProfileId': instance.currentProfileId,
+  'runtimeOverrides': instance.runtimeOverrides,
   'overrideDns': instance.overrideDns,
   'hotKeyActions': instance.hotKeyActions,
   'appSettingProps': instance.appSettingProps,

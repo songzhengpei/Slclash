@@ -45,7 +45,7 @@ Future<void> _checkClearMark(WidgetTester tester, Finder mark) async {
   final height = (size.height * 2).round();
   int rgba(int x, int y) => pixels!.getUint32((y * width + x) * 4);
   final center = rgba(width ~/ 2, height ~/ 2);
-  expect(center & 255, inInclusiveRange(6, 21));
+  expect(center & 255, closeTo(decoration.color!.a * 255, 1));
   expect(rgba(width ~/ 2, 0) & 255, greaterThan(center & 255));
   // All four corners should match the center just inside the hairline.
   final shape = RRect.fromRectAndRadius(
@@ -281,11 +281,18 @@ void main() {
         );
         final markDecoration =
             tester.widget<DecoratedBox>(mark).decoration as BoxDecoration;
-        expect(markDecoration.color!.a, lightGlass ? .035 : .06);
+        expect(
+          markDecoration.color!.a,
+          dark
+              ? .16
+              : lightGlass
+              ? .072
+              : .09,
+        );
         expect(markDecoration.border!.top.width, .6);
         expect(
           markDecoration.border!.top.color,
-          Color(dark ? 0x22C5DCF1 : 0x22738BA4),
+          Color(dark ? 0x40C5DCF1 : 0x22738BA4),
         );
         if (safe == 0 || safe == 24) {
           await _checkClearMark(tester, mark);

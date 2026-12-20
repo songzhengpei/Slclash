@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fl_clash/core/interface.dart' show CoreWaitContext;
 
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
@@ -31,7 +32,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     WidgetsBinding.instance.addObserver(this);
     ref.listenManual(checkIpProvider, (prev, next) {
       if (prev != next && next.a && next.c) {
-        ref.read(networkDetectionProvider.notifier).startCheck();
+        ref.read(networkDetectionProvider.notifier).onDashboardVisible(next.b);
       }
     });
     ref.listenManual(configProvider, (prev, next) {
@@ -108,6 +109,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     final setupAction = container.read(setupActionProvider.notifier);
     if (state == AppLifecycleState.resumed) {
       StartupTrace.mark('lifecycle_foreground', extras: {'state': state.name});
+      CoreWaitContext.foreground(true);
       container.read(appForegroundProvider.notifier).set(true);
       if (container.read(initProvider)) {
         await setupAction.reconcileNativeSession();
@@ -157,6 +159,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       StartupTrace.mark('lifecycle_background', extras: {'state': state.name});
+      CoreWaitContext.foreground(false);
       container.read(appForegroundProvider.notifier).set(false);
       container
           .read(healthObservationSchedulerProvider.notifier)

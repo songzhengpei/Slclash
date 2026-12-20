@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../mihomo_config/runtime_document.dart';
 import 'package:fl_clash/models/models.dart';
 
 /// Last acknowledged materialization, not merely the current preferences.
@@ -9,11 +10,21 @@ class SettingsRuntimeRecord {
     this.savedEditRevision = 0,
     this.configRevision,
     this.profileOwner,
+    this.document,
   });
   final int savedEditRevision;
   final String? configRevision;
   final String? profileOwner;
   final Config config;
+  final RuntimeDocument? document;
+  Config get effective => document == null
+      ? config
+      : config.copyWith(
+          patchClashConfig: projectPatch(
+            document!.submitted,
+            config.patchClashConfig,
+          ),
+        );
   final String yaml;
 }
 

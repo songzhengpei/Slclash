@@ -94,7 +94,7 @@ class GlobalState {
   }
 
   String get ua => container
-      .read(patchClashConfigProvider.select((state) => state.globalUa))
+      .read(effectivePatchProvider.select((state) => state.globalUa))
       .takeFirstValid([packageInfo.ua]);
 
   Future<ProviderContainer> _initData(int version) async {

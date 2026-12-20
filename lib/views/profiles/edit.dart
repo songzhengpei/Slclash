@@ -53,6 +53,15 @@ class _EditProfileViewState extends State<EditProfileView> {
     _updateFileInfo();
   }
 
+  bool get _dirty => _fileData != null ||
+      _urlController.text != widget.profile.url ||
+      _labelController.text != widget.profile.label ||
+      _autoUpdate != widget.profile.autoUpdate ||
+      _autoUpdateDurationController.text != widget.profile.autoUpdateDuration.inMinutes.toString();
+
+  String get _discardText => Localizations.localeOf(context).languageCode == 'zh'
+      ? '放弃修改' : 'Discard';
+
   Future<void> _updateFileInfo() async {
     final file = await widget.profile.file;
     if (!await file.exists()) {
@@ -89,6 +98,7 @@ class _EditProfileViewState extends State<EditProfileView> {
           title: appLocalizations.tip,
           message: TextSpan(text: appLocalizations.profileHasUpdate),
         );
+        if (res == null || !mounted) return;
         if (res == true) {
           profile = profile.copyWith(autoUpdate: false);
         }
@@ -121,7 +131,8 @@ class _EditProfileViewState extends State<EditProfileView> {
       final message = await coreController.validateConfigWithData(data);
       return message;
     }, silence: false);
-    if (message?.isNotEmpty == true) {
+    if (message == null || !context.mounted) return;
+    if (message.isNotEmpty) {
       globalState.showMessage(
         title: currentAppLocalizations.tip,
         message: TextSpan(text: message),
@@ -135,15 +146,15 @@ class _EditProfileViewState extends State<EditProfileView> {
 
   Future<void> _editProfileFile() async {
     if (_rawText == null) {
-      final profilePath = await appPath.getProfilePath(
-        widget.profile.id.toString(),
-      );
-      final file = File(profilePath);
-      if (await file.exists()) {
-        _rawText = await file.readAsString();
-      }
+      final pending = _fileData;
+      final text = await globalState.safeRun<String>(() async {
+        if (pending != null) return utf8.decode(pending);
+        final path = await appPath.getProfilePath(widget.profile.id.toString());
+        return File(path).readAsString();
+      });
+      if (!mounted || text == null || !identical(pending, _fileData)) return;
+      _rawText = text;
     }
-    if (!mounted) return;
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
     ]);
@@ -159,18 +170,19 @@ class _EditProfileViewState extends State<EditProfileView> {
         }
         final res = await globalState.showMessage(
           title: title,
+          cancelText: _discardText,
           message: TextSpan(text: context.appLocalizations.hasCacheChange),
         );
         if (res == true && context.mounted) {
-          _handleSaveEdit(context, content);
+          await _handleSaveEdit(context, content);
         } else {
-          return true;
+          return res == false;
         }
         return false;
       },
     );
     final data = await BaseNavigator.push<String>(context, editorPage);
-    if (data == null) {
+    if (!mounted || data == null) {
       return;
     }
     _rawText = data;
@@ -185,6 +197,7 @@ class _EditProfileViewState extends State<EditProfileView> {
     final platformFile = await globalState.safeRun(picker.pickerFile);
     if (platformFile?.bytes == null) return;
     _fileData = platformFile?.bytes;
+    _rawText = null;
     if (!mounted) {
       return;
     }
@@ -198,10 +211,12 @@ class _EditProfileViewState extends State<EditProfileView> {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       title: appLocalizations.tip,
-      message: TextSpan(text: appLocalizations.fileIsUpdate),
+      cancelText: _discardText,
+      message: TextSpan(text: appLocalizations.saveChanges),
     );
+    if (res == null || !mounted) return;
     if (res == true) {
-      _handleConfirm();
+      await _handleConfirm();
     } else {
       if (mounted) {
         Navigator.of(context).pop();
@@ -242,7 +257,7 @@ class _EditProfileViewState extends State<EditProfileView> {
     );
     return CommonPopScope(
       onPop: (context) {
-        if (_fileData == null) {
+        if (!_dirty) {
           return true;
         }
         _handleBack();
@@ -252,7 +267,7 @@ class _EditProfileViewState extends State<EditProfileView> {
         materialPreview: useR38,
         title: appLocalizations.edit,
         backAction: () {
-          if (_fileData == null) {
+          if (!_dirty) {
             Navigator.of(context).pop();
             return;
           }

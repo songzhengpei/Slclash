@@ -52,7 +52,7 @@ class TrackerInfoItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final surge = SurgeTheme.of(context);
     final showProcessIcon = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) =>
             state.findProcessMode == FindProcessMode.always && system.isAndroid,
       ),

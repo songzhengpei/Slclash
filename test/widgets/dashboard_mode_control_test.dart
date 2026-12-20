@@ -625,8 +625,9 @@ void main() {
 
           final thumbBox =
               tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
-          expect(thumbBox.boxShadow, hasLength(1));
-          expect(thumbBox.gradient, isA<LinearGradient>());
+          expect(thumbBox.boxShadow, isNull);
+          expect(thumbBox.gradient, isNull);
+          expect(thumbBox.color?.a, 1);
           expect(tester.takeException(), isNull);
         }
       }

@@ -49,7 +49,7 @@ final class CurrentGroupsStateProvider
 }
 
 String _$currentGroupsStateHash() =>
-    r'4ae9be4505a5e5aecc16a9f0f1a9724ef4f3f14e';
+    r'e7a319d1888330cba07687dbd71aa093e1ece399';
 
 @ProviderFor(navigationItemsState)
 final navigationItemsStateProvider = NavigationItemsStateProvider._();
@@ -187,7 +187,7 @@ final class UpdateParamsProvider
   }
 }
 
-String _$updateParamsHash() => r'012df72ab0e769a51c573f4692031506d7b1f1b4';
+String _$updateParamsHash() => r'f20f638dff38ed95453659cb84942853327e4a55';
 
 @ProviderFor(vpnState)
 final vpnStateProvider = VpnStateProvider._();
@@ -228,7 +228,7 @@ final class VpnStateProvider
   }
 }
 
-String _$vpnStateHash() => r'128ddad03ce045ad1f8204e47aec3cb6cfa29f6e';
+String _$vpnStateHash() => r'8cc598bf8808ab7e032a5fc472ce48a7ba91da5c';
 
 @ProviderFor(navigationState)
 final navigationStateProvider = NavigationStateProvider._();
@@ -1692,7 +1692,7 @@ final class CheckIpProvider
   }
 }
 
-String _$checkIpHash() => r'61adc94a04476636fe9da50504fb1aa790333b0c';
+String _$checkIpHash() => r'473da1d316dc5cf1db633874dad3c46bd14f3c54';
 
 @ProviderFor(genColorScheme)
 final genColorSchemeProvider = GenColorSchemeFamily._();
@@ -1916,7 +1916,7 @@ final class SharedStateProvider
   }
 }
 
-String _$sharedStateHash() => r'e7fb05e5577566e98d7c9673f60c509aa0fcb553';
+String _$sharedStateHash() => r'49e8716d8f7474640956a25ff2e17aba6bf8bfff';
 
 @ProviderFor(overlayTopOffset)
 final overlayTopOffsetProvider = OverlayTopOffsetProvider._();
@@ -2747,7 +2747,7 @@ final class SetupStateProvider
   }
 }
 
-String _$setupStateHash() => r'69e69aea042907d294d30f6fea1f3c31702272c4';
+String _$setupStateHash() => r'5edaac25fa8eb5a932f9d59d07f20b0d618434dc';
 
 final class SetupStateFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<SetupState>, int?> {

@@ -45,7 +45,7 @@ class TUNButton extends StatelessWidget {
         child: Consumer(
           builder: (_, ref, _) {
             final enable = ref.watch(
-              patchClashConfigProvider.select((state) => state.tun.enable),
+              effectivePatchProvider.select((state) => state.tun.enable),
             );
             return SurgeSwitch(
               value: enable,

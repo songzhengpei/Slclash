@@ -82,7 +82,9 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                   );
                   if (!mounted || confirmed != true ||
                       ref.read(setupActionProvider.notifier).lifecycleGeneration != session ||
-                      ref.read(currentProfileIdProvider) != profile) return;
+                      ref.read(currentProfileIdProvider) != profile) {
+                    return;
+                  }
                   final ok = await coreController.closeConnections();
                   if (!mounted) return;
                   if (!ok) context.showNotifier(zh ? '未能确认全部断开' : 'Could not confirm all connections closed');

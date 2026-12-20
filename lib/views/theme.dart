@@ -1141,7 +1141,9 @@ class _ThemeChoices<T> extends StatelessWidget {
                 heightFactor: 1,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: surge.elevatedCard,
+                    color: surge.background.computeLuminance() < .2
+                        ? Color.alphaBlend(surge.textPrimary.withValues(alpha: .15), surge.fill)
+                        : surge.elevatedCard,
                     // Keep the selection concentric with the inset track.
                     borderRadius: radius - const BorderRadius.all(Radius.circular(3)),
                     border: Border.all(width: 0.5, color: surge.separator),

@@ -14,8 +14,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<ProviderContainer> _mount(
+Future<ProviderContainer> mountTools(
   WidgetTester tester, {
+  Widget? page,
   bool shortcuts = true,
   bool renewal = true,
   bool dark = false,
@@ -78,7 +79,7 @@ Future<ProviderContainer> _mount(
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: ToolsView(renewal: renewal),
+            child: page ?? ToolsView(renewal: renewal),
           ),
         ),
       ),
@@ -92,7 +93,7 @@ void main() {
   testWidgets('groups keep all Android entries above bottom navigation', (
     tester,
   ) async {
-    await _mount(tester);
+    await mountTools(tester);
     expect(find.byType(ToolsShortcuts), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('运行工具')).dx,
@@ -111,6 +112,7 @@ void main() {
     final entries = [
       '运行工具',
       '网络与内核',
+      '运行配置',
       '网络',
       'DNS',
       '基本配置',
@@ -137,7 +139,7 @@ void main() {
   testWidgets(
     'empty shortcuts collapse; provider changes update labels and developer visibility',
     (tester) async {
-      final container = await _mount(tester, shortcuts: false);
+      final container = await mountTools(tester, shortcuts: false);
       expect(find.byType(ToolsShortcuts), findsNothing);
       expect(find.text('运行工具'), findsNothing);
       expect(
@@ -170,7 +172,7 @@ void main() {
   testWidgets(
     'settings continue to open the existing destination and locale picker',
     (tester) async {
-      final container = await _mount(tester);
+      final container = await mountTools(tester);
       await tester.tap(find.text('进阶配置'));
       await tester.pumpAndSettle();
       expect(find.byType(AdvancedConfigView), findsOneWidget);
@@ -199,7 +201,7 @@ void main() {
   testWidgets(
     'large English labels reflow and last item can scroll above the nav',
     (tester) async {
-      await _mount(
+      await mountTools(
         tester,
         width: 320,
         scale: 1.8,
@@ -221,7 +223,7 @@ void main() {
     tester,
   ) async {
     expect(const ToolsView().renewal, isFalse);
-    await _mount(tester, renewal: false);
+    await mountTools(tester, renewal: false);
     expect(find.text('更多'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
     expect(find.byType(ToolsShortcuts), findsNothing);

@@ -175,6 +175,10 @@ enum DiagnosticEvent {
   diagnosticWrite,
   diagnosticQueue,
   diagnosticWriteFailed,
+  coreWaitDelayed,
+  coreWaitBackground,
+  coreWaitRead,
+  coreWaitChange,
 }
 
 enum DiagnosticOperation {
@@ -551,7 +555,8 @@ abstract final class BetaDiagnostics {
   };
 
   static void record(DiagnosticEvent event, {int? durationMs, int count = 1}) {
-    if (event.index >= DiagnosticEvent.vpnStarted.index ||
+    if ((event.index >= DiagnosticEvent.vpnStarted.index &&
+            event.index <= DiagnosticEvent.diagnosticWriteFailed.index) ||
         count < 1 ||
         count > 1000000 ||
         (count != 1 && !_bulk.contains(event))) {

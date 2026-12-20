@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -86,19 +88,23 @@ Future<List<Group>> _toGroupsTask(ComputeGroupsState state) async {
 }
 
 Future<VM2<String, String>> makeRealProfileTask(
-  MakeRealProfileState data,
-) async {
-  return compute<MakeRealProfileState, VM2<String, String>>(
-    _makeRealProfileTask,
-    data,
-  );
+  MakeRealProfileState data, {
+  RuntimeInput? input,
+  void Function(RuntimeDocument)? onDocument,
+}) async {
+  final result = await compute(_makeRealProfileTask, (data, input));
+  if (result.$2 != null) onDocument?.call(result.$2!);
+  return result.$1;
 }
 
-Future<VM2<String, String>> _makeRealProfileTask(
-  MakeRealProfileState data,
+Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
+  (MakeRealProfileState, RuntimeInput?) request,
 ) async {
-  final rawConfig = Map<String, dynamic>.from(data.rawConfig);
-  final realPatchConfig = data.realPatchConfig;
+  final (data, input) = request;
+  var rawConfig = Map<String, dynamic>.from(data.rawConfig);
+  final realPatchConfig = input == null
+      ? data.realPatchConfig
+      : inheritedPatch(input, rawConfig, data.realPatchConfig);
   final profilesPath = data.profilesPath;
   final profileId = data.profileId;
   final overrideDns = data.overrideDns;
@@ -148,36 +154,6 @@ Future<VM2<String, String>> _makeRealProfileTask(
   if (rawConfig['profile'] == null) {
     rawConfig['profile'] = {};
   }
-  if (rawConfig['proxy-providers'] != null) {
-    final proxyProviders = rawConfig['proxy-providers'] as Map;
-    for (final key in proxyProviders.keys) {
-      final proxyProvider = proxyProviders[key];
-      if (proxyProvider['type'] != 'http') {
-        continue;
-      }
-      if (proxyProvider['url'] != null) {
-        proxyProvider['path'] = getProvidersFilePathInner(
-          'proxies',
-          proxyProvider['url'],
-        );
-      }
-    }
-  }
-  if (rawConfig['rule-providers'] != null) {
-    final ruleProviders = rawConfig['rule-providers'] as Map;
-    for (final key in ruleProviders.keys) {
-      final ruleProvider = ruleProviders[key];
-      if (ruleProvider['type'] != 'http') {
-        continue;
-      }
-      if (ruleProvider['url'] != null) {
-        ruleProvider['path'] = getProvidersFilePathInner(
-          'rules',
-          ruleProvider['url'],
-        );
-      }
-    }
-  }
   rawConfig['profile']['store-selected'] = false;
   applyOwnedGeoXUrlPatch(rawConfig, realPatchConfig.geoXUrl.toJson());
   rawConfig['global-ua'] = realPatchConfig.globalUa ?? defaultUA;
@@ -217,7 +193,9 @@ Future<VM2<String, String>> _makeRealProfileTask(
       };
     applyOwnedDnsPatch(rawConfig, dnsPatch);
   }
-  alignDnsIpv6WithCore(rawConfig, coreIpv6: realPatchConfig.ipv6);
+  if (input == null) {
+    alignDnsIpv6WithCore(rawConfig, coreIpv6: realPatchConfig.ipv6);
+  }
   if (appendSystemDns) {
     final List<String> nameserver = List<String>.from(
       rawConfig['dns']['nameserver'] ?? [],
@@ -272,11 +250,46 @@ Future<VM2<String, String>> _makeRealProfileTask(
     rules = data.rules.map((item) => item.rawValue).toList();
   }
   if (data.proxyGroups.isNotEmpty) {
-    rawConfig['proxy-groups'] = data.proxyGroups;
+    rawConfig['proxy-groups'] = data.proxyGroups.map((g) => g.toJson()).toList();
   }
   rawConfig['rules'] = rules;
+  final document = input == null ? null : RuntimeDocument.compose(
+    input, rawConfig, data.rawConfig, isEnableDns,
+  );
+  if (document != null) rawConfig = document.submitted;
+  if (rawConfig['proxy-providers'] != null) {
+    final proxyProviders = rawConfig['proxy-providers'] as Map;
+    for (final key in proxyProviders.keys) {
+      final proxyProvider = proxyProviders[key];
+      if (proxyProvider['type'] != 'http') {
+        continue;
+      }
+      if (proxyProvider['url'] != null) {
+        proxyProvider['path'] = getProvidersFilePathInner(
+          'proxies',
+          proxyProvider['url'],
+        );
+      }
+    }
+  }
+  if (rawConfig['rule-providers'] != null) {
+    final ruleProviders = rawConfig['rule-providers'] as Map;
+    for (final key in ruleProviders.keys) {
+      final ruleProvider = ruleProviders[key];
+      if (ruleProvider['type'] != 'http') {
+        continue;
+      }
+      if (ruleProvider['url'] != null) {
+        ruleProvider['path'] = getProvidersFilePathInner(
+          'rules',
+          ruleProvider['url'],
+        );
+      }
+    }
+  }
+
   final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
-  return VM2(yaml, yaml.toMd5());
+  return (VM2(yaml, yaml.toMd5()), document);
 }
 
 Future<List<String>> shakingProfileTask(

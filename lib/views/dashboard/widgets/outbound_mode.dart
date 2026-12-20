@@ -24,7 +24,7 @@ class OutboundMode extends StatelessWidget {
       child: Consumer(
         builder: (_, ref, _) {
           final mode = ref.watch(
-            patchClashConfigProvider.select((state) => state.mode),
+            effectivePatchProvider.select((state) => state.mode),
           );
           return SurgeDashboardCard(
             title: appLocalizations.outboundMode,
@@ -67,7 +67,7 @@ class OutboundModeV2 extends StatelessWidget {
       child: Consumer(
         builder: (_, ref, _) {
           final mode = ref.watch(
-            patchClashConfigProvider.select((state) => state.mode),
+            effectivePatchProvider.select((state) => state.mode),
           );
           return SurgeDashboardCard(
             title: appLocalizations.outboundMode,

@@ -163,7 +163,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
 
   void _migrateGeoXUrls() {
     if (!mounted) return;
-    final config = ref.read(patchClashConfigProvider);
+    final config = ref.read(effectivePatchProvider);
     final map = Map<String, Object?>.from(config.geoXUrl.toJson());
     var changed = false;
     for (final entry in _oldDefaultGeoXUrls.entries) {
@@ -440,7 +440,7 @@ class _ResourceItemCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final surge = SurgeTheme.of(context);
     final url = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.geoXUrl.toJson()[item.key],
       ),
     );

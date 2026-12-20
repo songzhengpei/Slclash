@@ -28,6 +28,9 @@ import 'package:fl_clash/services/settings/settings_commit.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
@@ -1892,10 +1895,16 @@ class SetupAction extends _$SetupAction {
       final error = validateRouteCidr(route);
       if (error != null) throw SettingsApplyFailure(error);
     }
+    late RuntimeDocument resolved;
     final materialized = await getProfile(
+      onDocument: (doc) => resolved = doc,
+      owner: profileOwner,
       setupState: setupState,
       patchConfig: candidate.patchClashConfig.copyWith.tun(enable: false),
       settingsSnapshot: candidate,
+    );
+    final effective = candidate.copyWith(
+      patchClashConfig: projectPatch(resolved.submitted, candidate.patchClashConfig),
     );
     final validation = await coreController.validateConfigWithData(materialized.a);
     if (!active() || !isLatest() || !ref.read(isStartProvider)) {
@@ -1920,8 +1929,14 @@ class SetupAction extends _$SetupAction {
             initial: initial,
             previous: previous,
             profileOwner: profileOwner,
-            kind: kind,
-            candidate: candidate,
+            kind: previous != null &&
+                    !deepConfigEquals(vpnInstanceKey(previous.effective), vpnInstanceKey(effective))
+                ? SettingsApplyKind.vpn
+                : kind == SettingsApplyKind.reload && previous != null &&
+                        previous.config.runtimeOverrides != candidate.runtimeOverrides
+                    ? SettingsApplyKind.hot
+                    : kind,
+            candidate: effective,
             materialized: materialized.a,
             configFile: configFile,
             setupData: jsonEncode(_setupParams),
@@ -1937,11 +1952,12 @@ class SetupAction extends _$SetupAction {
             acknowledge: (config, yaml, revision) {
               globalState.lastConfigMd5 = yaml.toMd5();
               settingsRuntimeRecord.value = SettingsRuntimeRecord(
-                config,
+                identical(config, effective) ? candidate : config,
                 yaml,
+                document: identical(config, effective) ? resolved : previous?.document,
                 configRevision: revision,
                 profileOwner: profileOwner,
-                savedEditRevision: identical(config, candidate)
+                savedEditRevision: identical(config, effective)
                     ? savedRevision
                     : previous?.savedEditRevision ?? 0,
               );
@@ -2020,10 +2036,28 @@ class SetupAction extends _$SetupAction {
     required PatchClashConfig patchConfig,
     Config? settingsSnapshot,
     void Function(bool enabled)? onDnsSource,
+    void Function(RuntimeDocument document)? onDocument,
+    String? owner,
+    bool preview = false,
   }) async {
     final profileId = setupState.profileId;
     if (profileId == null) return const VM2('', '');
     final defaultUA = globalState.packageInfo.ua;
+    final Document store = settingsSnapshot == null
+        ? ref.read(runtimeOverridesProvider)
+        : settingsSnapshot.runtimeOverrides;
+    final identity = owner ?? await captureProfileOwner(await appPath.homeDirPath, profileId);
+    MihomoSnapshotParts? parts;
+    if (preview && setupState.overwriteType == OverwriteType.script) {
+      final previous = settingsRuntimeRecord.value;
+      if (previous?.profileOwner != identity || previous?.config.currentProfileId != profileId ||
+          previous?.document == null || !previous!.document!.input.script) {
+        throw StateError('Script result unavailable');
+      }
+      onDocument?.call(previous.document!);
+      onDnsSource?.call(previous.document!.sourceDns);
+      return VM2(previous.yaml, previous.yaml.toMd5());
+    }
     final networkVM2 = settingsSnapshot != null
         ? VM2(settingsSnapshot.networkProps.appendSystemDns, settingsSnapshot.networkProps.routeMode)
         : ref.read(
@@ -2031,8 +2065,9 @@ class SetupAction extends _$SetupAction {
         (state) => VM2(state.appendSystemDns, state.routeMode),
       ),
     );
-    final bool overrideDns = settingsSnapshot == null
-        ? ref.read(overrideDnsProvider) : settingsSnapshot.overrideDns;
+    final scope = profileScope(profileId,identity);
+    final overrideDns = useDnsTemplate(store,scope,settingsSnapshot == null
+        ? ref.read(overrideDnsProvider) : settingsSnapshot.overrideDns);
     final appendSystemDns = networkVM2.a;
     final routeMode = networkVM2.b;
     String? scriptContent;
@@ -2048,6 +2083,7 @@ class SetupAction extends _$SetupAction {
       rules.addAll(setupState.rules);
     }
     final realPatchConfig = patchConfig.copyWith(
+      dns: dnsTemplate(store,scope,patchConfig.dns),
       tun: patchConfig.tun.getRealTun(routeMode),
     );
     final usesScript = setupState.overwriteType == OverwriteType.script;
@@ -2100,6 +2136,7 @@ class SetupAction extends _$SetupAction {
 
     if (usesScript) {
       rawConfig = await resolveScriptSnapshotRuntimeBase(
+        onParts: (value) => parts = value,
         loadSnapshot: loadCommittedSnapshot,
         normalizeSnapshot: normalizeSnapshot,
         fallbackNormalized: () async {
@@ -2130,6 +2167,7 @@ class SetupAction extends _$SetupAction {
       // Any failure falls back to the normalized-only path without mixing
       // snapshots.
       rawConfig = await resolveSnapshotRuntimeBase(
+        onParts: (value) => parts = value,
         loadSnapshot: loadCommittedSnapshot,
         normalizeSnapshot: normalizeSnapshot,
         fallbackNormalized: loadCommittedNormalized,
@@ -2157,6 +2195,8 @@ class SetupAction extends _$SetupAction {
         addedRules: addedRules,
         defaultUA: defaultUA,
       ),
+      input: RuntimeInput(parts, store, profileScope(profileId, identity), script: usesScript),
+      onDocument: onDocument,
     );
     return res;
   }
@@ -2168,6 +2208,7 @@ class SetupAction extends _$SetupAction {
       final res = await getProfile(
         setupState: setupState,
         patchConfig: patchClashConfig,
+        preview: true,
       );
       return res.a;
     } catch (e) {
@@ -2298,12 +2339,10 @@ class SetupAction extends _$SetupAction {
       final realPatchConfig = patchConfig.copyWith.tun(enable: realTunEnable);
       final savedRevision = settingsSavedEditRevision;
       final setupState = await ref.read(setupStateProvider(profile?.id).future);
-      if (system.isAndroid) {
-        globalState.lastVpnState = ref.read(vpnStateProvider);
-        final sharedState = ref.read(sharedStateProvider);
-        preferences.saveShareState(sharedState);
-      }
+      RuntimeDocument? document;
       final vm2 = await getProfile(
+        owner: profileOwner,
+        onDocument: (doc) => document = doc,
         setupState: setupState,
         patchConfig: realPatchConfig,
         settingsSnapshot: settingsSnapshot,
@@ -2348,6 +2387,8 @@ class SetupAction extends _$SetupAction {
                 currentProfileId: desiredSettings.currentProfileId,
               );
               final updated = await getProfile(
+                owner: profileOwner,
+                onDocument: (doc) => document = doc,
                 setupState: setupState,
                 patchConfig: settingsSnapshot.patchClashConfig.copyWith.tun(
                   enable: realTunEnable,
@@ -2384,6 +2425,7 @@ class SetupAction extends _$SetupAction {
               settingsRuntimeRecord.value = SettingsRuntimeRecord(
                 settingsSnapshot,
                 yamlString,
+                document: document,
                 configRevision: remote?.configRevision,
                 profileOwner: profileOwner,
                 savedEditRevision: savedRevision,
@@ -2406,88 +2448,134 @@ class SetupAction extends _$SetupAction {
                 throw StateError('Runtime configuration ownership unavailable');
               }
               final setupData = jsonEncode(_setupParams);
-              var result = await writeRuntimeYaml(
-                channel: channel,
-                profileId: profileId,
-                profileOwner: profileOwner,
-                setupData: setupData,
-                expected: remote,
-                operation: 'profileSetup',
-                data: setupData,
-                materialized: yamlString,
-                configFile: File(configFilePath),
+              // A running Android HTTP proxy captures the port at VPN creation.
+              // Profile refreshes and switches that move that port require the
+              // same guarded VPN handover as an explicit port edit.
+              final active = document == null ? null : settingsSnapshot.copyWith(
+                patchClashConfig: projectPatch(document!.submitted, settingsSnapshot.patchClashConfig),
               );
-              bool mayStart() =>
-                  allowProfileFallback &&
-                  isCurrentLifecycle(lifecycle) &&
-                  _runtimeConfigCommitOwner.isLatest(requestGeneration) &&
-                  frozenRuntimeIdentity != null &&
-                  proxiesAction.isRuntimeIdentityCurrent(frozenRuntimeIdentity);
-              if (result.message.isNotEmpty && preloadInvoke != null) {
-                final fallback = await retryConfirmedProfile(
+              if (active != null && preloadInvoke == null &&
+                  remote.state == 'RUNNING' && proxyPortChanged(remote.vpn, active)) {
+                final same = current?.profileOwner == profileOwner &&
+                    current?.config.currentProfileId == profileId;
+                await commitRunningSettings(
                   channel: channel,
-                  rejected: result,
                   initial: remote,
+                  previous: same ? current : null,
+                  profileOwner: profileOwner,
+                  kind: SettingsApplyKind.vpn,
+                  candidate: active,
+                  materialized: yamlString,
+                  configFile: File(configFilePath),
+                  setupData: setupData,
+                  syncData: (config) => jsonEncode(ref.read(sharedStateProvider).copyWith(
+                    vpnOptions: settingsVpnOptions(config),
+                  )),
+                  active: () => isCurrentLifecycle(lifecycle) && ref.read(isStartProvider),
+                  invalidateDigest: () => globalState.lastConfigMd5 = null,
+                  invalidateBaseline: () => settingsRuntimeRecord.value = null,
+                  replacedProviders: () {},
+                  acknowledge: (config, yaml, revision) {
+                    if (identical(config, active)) confirmedRevision = revision;
+                  },
+                );
+                if (confirmedRevision == null) {
+                  outcome = SetupConfigOutcome.failed;
+                  return;
+                }
+                message = '';
+              } else {
+                var result = await writeRuntimeYaml(
+                  channel: channel,
                   profileId: profileId,
                   profileOwner: profileOwner,
-                  mayStart: mayStart,
+                  setupData: setupData,
+                  expected: remote,
+                  operation: 'profileSetup',
+                  data: setupData,
+                  materialized: yamlString,
+                  configFile: File(configFilePath),
                 );
-                if (fallback != null) {
-                  StartupTrace.mark(
-                    'profile_fallback',
-                    extras: {'stage': result.stage},
-                  );
-                  recovered = true;
-                  result = fallback;
-                }
-              }
-              message = result.message;
-              degraded = result.degraded;
-              if (message.isEmpty) {
-                final applied = result.fence;
-                if (result.stage != 'applied' ||
-                    applied == null ||
-                    applied.configRevision.isEmpty ||
-                    applied.configRevision == remote.configRevision) {
-                  throw StateError('Profile application was not acknowledged');
-                }
-                await preloadInvoke?.call();
-                // Preloading may transition STOPPED to RUNNING. A revision
-                // issued by this exact setup must survive that transition.
-                var after = await channel.freshSettingsFence();
-                var expectedRevision = applied.configRevision;
-                if (!recovered &&
-                    preloadInvoke != null &&
-                    after?.state == 'STOPPED') {
-                  final fallback = await retryListenerFailure(
+                bool mayStart() =>
+                    allowProfileFallback &&
+                    isCurrentLifecycle(lifecycle) &&
+                    _runtimeConfigCommitOwner.isLatest(requestGeneration) &&
+                    frozenRuntimeIdentity != null &&
+                    proxiesAction.isRuntimeIdentityCurrent(frozenRuntimeIdentity);
+                if (result.message.isNotEmpty && preloadInvoke != null) {
+                  final fallback = await retryConfirmedProfile(
                     channel: channel,
-                    applied: applied,
-                    after: after,
+                    rejected: result,
+                    initial: remote,
                     profileId: profileId,
                     profileOwner: profileOwner,
                     mayStart: mayStart,
                   );
                   if (fallback != null) {
-                    recovered = true;
-                    degraded = fallback.degraded;
-                    expectedRevision = fallback.fence!.configRevision;
                     StartupTrace.mark(
                       'profile_fallback',
-                      extras: {'stage': 'listeners'},
+                      extras: {'stage': result.stage},
                     );
-                    await preloadInvoke();
-                    after = await channel.freshSettingsFence();
+                    recovered = true;
+                    result = fallback;
                   }
                 }
-                if (preloadInvoke != null && after?.state != 'RUNNING') {
-                  outcome = SetupConfigOutcome.failed;
-                  return;
+                message = result.message;
+                degraded = result.degraded;
+                if (message.isEmpty) {
+                  final applied = result.fence;
+                  if (result.stage != 'applied' ||
+                      applied == null ||
+                      applied.configRevision.isEmpty ||
+                      applied.configRevision == remote.configRevision) {
+                    throw StateError('Profile application was not acknowledged');
+                  }
+                  if (!recovered && !degraded && active != null && preloadInvoke != null) {
+                    globalState.lastVpnState = ref.read(vpnStateProvider);
+                    final shared = ref.read(sharedStateProvider).copyWith(
+                      vpnOptions: settingsVpnOptions(active),
+                    );
+                    await preferences.saveShareState(shared);
+                    await channel.syncState(shared);
+                  }
+                  await preloadInvoke?.call();
+                  // Preloading may transition STOPPED to RUNNING. A revision
+                  // issued by this exact setup must survive that transition.
+                  var after = await channel.freshSettingsFence();
+                  var expectedRevision = applied.configRevision;
+                  if (!recovered &&
+                      preloadInvoke != null &&
+                      after?.state == 'STOPPED') {
+                    final fallback = await retryListenerFailure(
+                      channel: channel,
+                      applied: applied,
+                      after: after,
+                      profileId: profileId,
+                      profileOwner: profileOwner,
+                      mayStart: mayStart,
+                    );
+                    if (fallback != null) {
+                      recovered = true;
+                      degraded = fallback.degraded;
+                      expectedRevision = fallback.fence!.configRevision;
+                      StartupTrace.mark(
+                        'profile_fallback',
+                        extras: {'stage': 'listeners'},
+                      );
+                      await preloadInvoke();
+                      after = await channel.freshSettingsFence();
+                    }
+                  }
+                  if (preloadInvoke != null && after?.state != 'RUNNING') {
+                    outcome = SetupConfigOutcome.failed;
+                    return;
+                  }
+                  if (after?.configRevision != expectedRevision) {
+                    outcome = SetupConfigOutcome.superseded;
+                    return;
+                  }
+                  confirmedRevision = expectedRevision;
                 }
-                if (after?.configRevision != expectedRevision) {
-                  outcome = SetupConfigOutcome.superseded;
-                  return;
-                }
-                confirmedRevision = expectedRevision;
               }
             } else {
               await File(configFilePath).safeWriteAsString(yamlString);
@@ -2530,6 +2618,7 @@ class SetupAction extends _$SetupAction {
                 : SettingsRuntimeRecord(
                     settingsSnapshot,
                     yamlString,
+                    document: document,
                     configRevision: confirmedRevision,
                     profileOwner: profileOwner,
                     savedEditRevision: savedRevision,
@@ -2763,6 +2852,7 @@ class BackupAction extends _$BackupAction {
           restoredConfig.networkProps;
       ref.read(themeSettingProvider.notifier).value = restoredConfig.themeProps;
       ref.read(davSettingProvider.notifier).value = restoredConfig.davProps;
+      ref.read(runtimeOverridesProvider.notifier).value = restoredConfig.runtimeOverrides;
       ref.read(overrideDnsProvider.notifier).value = restoredConfig.overrideDns;
       ref.read(hotKeyActionsProvider.notifier).value =
           restoredConfig.hotKeyActions;
@@ -3169,6 +3259,7 @@ class StoreAction extends _$StoreAction {
         .beginRuntimeProfileTransition(null);
     ref.read(currentProfileIdProvider.notifier).value = null;
     ref.read(davSettingProvider.notifier).value = null;
+    ref.read(runtimeOverridesProvider.notifier).value = const {};
     ref.read(overrideDnsProvider.notifier).value = false;
     ref.read(hotKeyActionsProvider.notifier).value = [];
     ref.read(proxiesStyleSettingProvider.notifier).value =

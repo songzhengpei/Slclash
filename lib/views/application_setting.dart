@@ -2,6 +2,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kProfileMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config/settings_groups.dart';
@@ -247,7 +248,7 @@ class ApplicationSettingView extends StatelessWidget {
           ],
           groups: const [
             [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
-            [CloseConnectionsItem(), UsageItem(), AutoCheckUpdateItem()],
+            [CloseConnectionsItem(), UsageItem(), if (!kProfileMode) AutoCheckUpdateItem()],
           ],
         ),
       );
@@ -263,7 +264,7 @@ class ApplicationSettingView extends StatelessWidget {
       const AnimateTabItem(),
       const CloseConnectionsItem(),
       const UsageItem(),
-      const AutoCheckUpdateItem(),
+      if (!kProfileMode) const AutoCheckUpdateItem(),
     ];
     return CommonScaffold(
       title: context.appLocalizations.application,

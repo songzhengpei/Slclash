@@ -53,6 +53,16 @@ VpnOptions settingsVpnOptions(Config config) {
   );
 }
 
+bool proxyPortChanged(Map<String, dynamic>? native, Config next) {
+  final options = settingsVpnOptions(next);
+  return options.enable &&
+      options.systemProxy &&
+      native?['enable'] == true &&
+      native?['systemProxyRequested'] == true &&
+      native?['port'] is int &&
+      native?['port'] != options.port;
+}
+
 Map<String, dynamic> vpnInstanceKey(Config config) {
   final options = settingsVpnOptions(config);
   if (!options.enable) return {'enable': false};
@@ -81,6 +91,7 @@ Map<String, dynamic> vpnInstanceKey(Config config) {
 /// Only these stored settings participate in network application/rollback.
 Map<String, dynamic> runtimeSettings(Config config) => {
   'patch': jsonDecode(jsonEncode(config.patchClashConfig)),
+  'overrides': config.runtimeOverrides,
   'overrideDns': config.overrideDns,
   'appendSystemDns': config.networkProps.appendSystemDns,
   'routeMode': config.networkProps.routeMode.name,
@@ -190,6 +201,7 @@ Config rollbackSettings(
     patchClashConfig: PatchClashConfig.fromJson(
       Map<String, dynamic>.from(data['patch'] as Map),
     ),
+    runtimeOverrides: Map<String, dynamic>.from(data['overrides'] as Map),
     overrideDns: data['overrideDns'] as bool,
     networkProps: now.networkProps.copyWith(
       appendSystemDns: data['appendSystemDns'] as bool,

@@ -9,6 +9,31 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, protected;
 
+// Only coarse wait context crosses into diagnostics. Never log payloads,
+// profile identifiers, query strings or individual network addresses.
+class CoreWaitContext {
+  static int _backgrounds = 0;
+  static bool _foreground = true;
+
+  static void foreground(bool active) {
+    if (_foreground && !active) _backgrounds++;
+    _foreground = active;
+  }
+
+  final int _atStart = _backgrounds;
+  final bool _startedInBackground = !_foreground;
+
+  Iterable<DiagnosticEvent> classify(ActionMethod method, int elapsedMs) sync* {
+    yield method.name.startsWith('get') || method == ActionMethod.validateConfig
+        ? DiagnosticEvent.coreWaitRead
+        : DiagnosticEvent.coreWaitChange;
+    if (_startedInBackground || _backgrounds != _atStart) {
+      yield DiagnosticEvent.coreWaitBackground;
+    }
+    if (elapsedMs > 12000) yield DiagnosticEvent.coreWaitDelayed;
+  }
+}
+
 mixin CoreInterface {
   Future<bool> init(InitParams params);
 
@@ -131,6 +156,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
       ActionMethod.getTrafficSnapshot ||
+      ActionMethod.getEffectiveRuntime ||
       ActionMethod.getDashboardRuntime ||
       ActionMethod.getMemory ||
       ActionMethod.getConnections => false,
@@ -146,6 +172,16 @@ abstract class CoreHandlerInterface with CoreInterface {
   }) async {
     final preWait = Stopwatch()..start();
     final connection = completer;
+    // Periodic reads have another sample scheduled. Never queue a stale
+    // sample behind initialization or a reconnect.
+    if (!connection.isCompleted && const {
+      ActionMethod.getDashboardRuntime,
+      ActionMethod.getTrafficSnapshot,
+      ActionMethod.getEffectiveRuntime,
+    }.contains(method)) {
+      return null;
+    }
+    final wait = connection.isCompleted ? null : CoreWaitContext();
     // Already-ready traffic and memory reads take no diagnostic slot.
     final operation = connection.isCompleted
         ? null
@@ -154,6 +190,11 @@ abstract class CoreHandlerInterface with CoreInterface {
       await connection.future.timeout(const Duration(seconds: 10));
     } catch (_) {
       preWait.stop();
+      if (wait != null) {
+        for (final event in wait.classify(method, preWait.elapsedMilliseconds)) {
+          operation?.record(event);
+        }
+      }
       operation?.finish(
         DiagnosticEvent.coreNotReady,
         durationMs: preWait.elapsedMilliseconds,
@@ -169,6 +210,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       return null;
     }
     operation?.cancel();
+    if (!identical(completer, connection)) return null;
     if (isCurrent != null && !isCurrent()) return null;
     if (!kDebugMode || !watchCoreInvocations || !_shouldLogInvoke(method)) {
       return invoke<T>(method: method, data: data, timeout: timeout);
@@ -494,6 +536,9 @@ abstract class CoreHandlerInterface with CoreInterface {
         ) ??
         '';
   }
+
+  Future<Object?> readEffectiveRuntime(String digest) =>
+      _invoke<Object>(method: ActionMethod.getEffectiveRuntime, data: digest);
 
   @override
   Future<Object?> getDashboardRuntime([String? fields]) =>

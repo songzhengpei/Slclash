@@ -296,6 +296,8 @@ ThemeProps normalizeThemeProps(ThemeProps themeProps) {
 abstract class Config with _$Config {
   const factory Config({
     int? currentProfileId,
+    // Sparse user intent only. Never store a normalized subscription here.
+    @Default(<String, dynamic>{}) Map<String, dynamic> runtimeOverrides,
     @Default(false) bool overrideDns,
     @Default([]) List<HotKeyAction> hotKeyActions,
     @JsonKey(fromJson: AppSettingProps.safeFromJson)

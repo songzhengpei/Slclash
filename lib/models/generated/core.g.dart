@@ -55,6 +55,7 @@ Map<String, dynamic> _$UpdateParamsToJson(_UpdateParams instance) =>
 const _$FindProcessModeEnumMap = {
   FindProcessMode.always: 'always',
   FindProcessMode.off: 'off',
+  FindProcessMode.strict: 'strict',
 };
 
 const _$ModeEnumMap = {
@@ -283,6 +284,7 @@ const _$ActionMethodEnumMap = {
   ActionMethod.getTotalTraffic: 'getTotalTraffic',
   ActionMethod.getTrafficSnapshot: 'getTrafficSnapshot',
   ActionMethod.getDashboardRuntime: 'getDashboardRuntime',
+  ActionMethod.getEffectiveRuntime: 'getEffectiveRuntime',
   ActionMethod.resetTraffic: 'resetTraffic',
   ActionMethod.asyncTestDelay: 'asyncTestDelay',
   ActionMethod.mediaCheck: 'mediaCheck',

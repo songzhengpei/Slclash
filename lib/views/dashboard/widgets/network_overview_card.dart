@@ -798,7 +798,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
         }
       });
       ref.listenManual(
-        patchClashConfigProvider.select(
+        effectivePatchProvider.select(
           (config) => (config.mode, config.mixedPort),
         ),
         (_, _) {
@@ -935,7 +935,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     }
     final hasProxy = _shouldUseClashRoute(ref);
     final mixedPort = hasProxy
-        ? ref.read(patchClashConfigProvider).mixedPort
+        ? ref.read(effectivePatchProvider).mixedPort
         : null;
     final path = _display?.path;
     await _session.refresh(

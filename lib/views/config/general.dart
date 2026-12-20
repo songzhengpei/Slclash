@@ -22,7 +22,7 @@ class LogLevelItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final logLevel = ref.watch(
-      patchClashConfigProvider.select((state) => state.logLevel),
+      effectivePatchProvider.select((state) => state.logLevel),
     );
     final tile = ListItem<LogLevel>.options(
       leading: const SlIcon(SurgeIcons.info),
@@ -54,7 +54,7 @@ class UaItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final globalUa = ref.watch(
-      patchClashConfigProvider.select((state) => state.globalUa),
+      effectivePatchProvider.select((state) => state.globalUa),
     );
     final tile = ListItem<String?>.options(
       leading: const SlIcon(SurgeIcons.computer),
@@ -83,7 +83,7 @@ class KeepAliveIntervalItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final keepAliveInterval = ref.watch(
-      patchClashConfigProvider.select((state) => state.keepAliveInterval),
+      effectivePatchProvider.select((state) => state.keepAliveInterval),
     );
     return ListItem.input(
       leading: const SlIcon(SurgeIcons.timer),
@@ -163,14 +163,14 @@ class PortItem extends ConsumerWidget {
 
   Future<void> handleShowPortDialog() async {
     await globalState.showCommonDialog(child: const _PortDialog());
-    // inputDelegate.onChanged(value);
+
   }
 
   @override
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final mixedPort = ref.watch(
-      patchClashConfigProvider.select((state) => state.mixedPort),
+      effectivePatchProvider.select((state) => state.mixedPort),
     );
     final tile = ListItem(
       leading: const SlIcon(SurgeIcons.selector),
@@ -179,35 +179,6 @@ class PortItem extends ConsumerWidget {
       onTap: () {
         handleShowPortDialog();
       },
-      // delegate: InputDelegate(
-      //   title: appLocalizations.port,
-      //   value: "$mixedPort",
-      //   validator: (String? value) {
-      //     if (value == null || value.isEmpty) {
-      //       return appLocalizations.emptyTip(appLocalizations.proxyPort);
-      //     }
-      //     final mixedPort = int.tryParse(value);
-      //     if (mixedPort == null) {
-      //       return appLocalizations.numberTip(appLocalizations.proxyPort);
-      //     }
-      //     if (mixedPort < 1024 || mixedPort > 49151) {
-      //       return appLocalizations.proxyPortTip;
-      //     }
-      //     return null;
-      //   },
-      //   onChanged: (String? value) {
-      //     if (value == null) {
-      //       return;
-      //     }
-      //     final mixedPort = int.parse(value);
-      //     ref.read(patchClashConfigProvider.notifier).update(
-      //           (state) => state.copyWith(
-      //             mixedPort: mixedPort,
-      //           ),
-      //         );
-      //   },
-      //   resetValue: "$defaultMixedPort",
-      // ),
     );
     return settingsRow(context, SettingsGlyph.port, tile);
   }
@@ -220,7 +191,7 @@ class HostsItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final hosts = ref.watch(
-      patchClashConfigProvider.select((state) => state.hosts),
+      effectivePatchProvider.select((state) => state.hosts),
     );
     final tile = ListItem.open(
       leading: const SlIcon(SurgeIcons.list),
@@ -254,7 +225,7 @@ class Ipv6Item extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final ipv6 = ref.watch(
-      patchClashConfigProvider.select((state) => state.ipv6),
+      effectivePatchProvider.select((state) => state.ipv6),
     );
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.water),
@@ -318,7 +289,7 @@ class AllowLanItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final allowLan = ref.watch(
-      patchClashConfigProvider.select((state) => state.allowLan),
+      effectivePatchProvider.select((state) => state.allowLan),
     );
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.localNetwork),
@@ -344,7 +315,7 @@ class UnifiedDelayItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final unifiedDelay = ref.watch(
-      patchClashConfigProvider.select((state) => state.unifiedDelay),
+      effectivePatchProvider.select((state) => state.unifiedDelay),
     );
 
     final tile = ListItem.switchItem(
@@ -371,7 +342,7 @@ class FindProcessItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final findProcess = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.findProcessMode == FindProcessMode.always,
       ),
     );
@@ -406,7 +377,7 @@ class TcpConcurrentItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final tcpConcurrent = ref.watch(
-      patchClashConfigProvider.select((state) => state.tcpConcurrent),
+      effectivePatchProvider.select((state) => state.tcpConcurrent),
     );
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.doubleArrow),
@@ -432,7 +403,7 @@ class GeodataLoaderItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final isMemconservative = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.geodataLoader == GeodataLoader.memconservative,
       ),
     );
@@ -466,7 +437,7 @@ class ExternalControllerItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final hasExternalController = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.externalController == ExternalControllerStatus.open,
       ),
     );
@@ -520,6 +491,13 @@ class _PortDialog extends ConsumerStatefulWidget {
 class _PortDialogState extends ConsumerState<_PortDialog> {
   final _formKey = GlobalKey<FormState>();
   bool _isMore = false;
+  late final int? _profileId;
+  bool _sameProfile() {
+    if (!mounted) return false;
+    if (ref.read(currentProfileIdProvider) == _profileId) return true;
+    Navigator.of(context).pop();
+    return false;
+  }
 
   late final TextEditingController _mixedPortController;
   late final TextEditingController _portController;
@@ -530,8 +508,9 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
   @override
   void initState() {
     super.initState();
+    _profileId = ref.read(currentProfileIdProvider);
     final vm5 = ref.read(
-      patchClashConfigProvider.select((state) {
+      effectivePatchProvider.select((state) {
         return VM5(
           state.mixedPort,
           state.port,
@@ -561,7 +540,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
             : context.appLocalizations.resetTip,
       ),
     );
-    if (res != true) {
+    if (res != true || !_sameProfile()) {
       return;
     }
     ref
@@ -581,7 +560,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
   }
 
   void _handleUpdate() {
-    if (_formKey.currentState?.validate() == false) return;
+    if (!_sameProfile() || _formKey.currentState?.validate() == false) return;
     ref
         .read(patchClashConfigProvider.notifier)
         .update(
@@ -728,8 +707,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                           _socksPortController.text,
                           _tProxyPortController.text,
                           _redirPortController.text,
-                        ].map((item) => item.trim());
-                        if (ports.contains(value.trim())) {
+                        ].map(int.tryParse);
+                        if (ports.contains(port)) {
                           return appLocalizations.portConflictTip;
                         }
                         return null;
@@ -804,8 +783,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _tProxyPortController.text,
                             _redirPortController.text,
-                          ].map((item) => item.trim());
-                          if (ports.contains(value.trim())) {
+                          ].map(int.tryParse);
+                          if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
                           return null;
@@ -852,8 +831,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _mixedPortController.text,
                             _tProxyPortController.text,
                             _redirPortController.text,
-                          ].map((item) => item.trim());
-                          if (ports.contains(value.trim())) {
+                          ].map(int.tryParse);
+                          if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
                           return null;
@@ -900,8 +879,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _tProxyPortController.text,
                             _mixedPortController.text,
-                          ].map((item) => item.trim());
-                          if (ports.contains(value.trim())) {
+                          ].map(int.tryParse);
+                          if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
                           return null;
@@ -948,8 +927,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _mixedPortController.text,
                             _redirPortController.text,
-                          ].map((item) => item.trim());
-                          if (ports.contains(value.trim())) {
+                          ].map(int.tryParse);
+                          if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
 

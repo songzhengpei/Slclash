@@ -119,11 +119,11 @@ void main() {
         );
         final dark = brightness == Brightness.dark;
         final glass = Color.alphaBlend(fill, surface);
-        expect(fill.a, inInclusiveRange(.025, .08));
+        expect(fill.a, dark ? .16 : inInclusiveRange(.072, .09));
         expect(ThemeData.estimateBrightnessForColor(glass), brightness);
         expect(
           _contrast(glass, surface),
-          inInclusiveRange(1.005, dark ? 1.23 : 1.13),
+          inInclusiveRange(dark ? 1.15 : 1.03, dark ? 1.65 : 1.13),
         );
         for (final ink in [icon.color!, label.style!.color!]) {
           final visible = Color.alphaBlend(ink, glass);
@@ -180,8 +180,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(lens, findsNothing);
       verifySelection(0);
-      expect(markColor().a, .06);
-      expect(clearFill, markColor().withValues(alpha: .035));
+      expect(markColor().a, brightness == Brightness.dark ? .16 : .09);
+      expect(
+        clearFill,
+        markColor().withValues(
+          alpha: brightness == Brightness.dark ? .16 : .072,
+        ),
+      );
       expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
       expect(tester.getSize(mark), const Size(80, 50));
       final center = tester.getCenter(tabs.first);

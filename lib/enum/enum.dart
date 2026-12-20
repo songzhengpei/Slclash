@@ -169,7 +169,7 @@ enum CoreEventType { log, delay, request, loaded, crash }
 
 enum InvokeMessageType { protect, process }
 
-enum FindProcessMode { always, off }
+enum FindProcessMode { always, off, strict }
 
 enum ChipType { action, delete }
 
@@ -252,6 +252,7 @@ enum ActionMethod {
   getTotalTraffic,
   getTrafficSnapshot,
   getDashboardRuntime,
+  getEffectiveRuntime,
   resetTraffic,
   asyncTestDelay,
   mediaCheck,

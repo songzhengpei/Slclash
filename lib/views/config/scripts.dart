@@ -147,7 +147,6 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final appLocalizations = context.appLocalizations;
     Script newScript =
         (script?.copyWith(label: title) ?? Script.create(label: title));
-    newScript = await newScript.save(content);
     if (newScript.label.isEmpty) {
       final res = await globalState.showCommonDialog<String>(
         child: InputDialog(
@@ -186,7 +185,11 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         return;
       }
     }
-    ref.read(scriptsProvider.notifier).put(newScript);
+    // A cancelled name prompt or duplicate label must not mutate the script.
+    if (!mounted) return;
+    final saved = await globalState.safeRun<Script>(() => newScript.save(content));
+    if (!mounted || saved == null) return;
+    ref.read(scriptsProvider.notifier).put(saved);
     if (mounted) {
       Navigator.of(context).pop();
     }
@@ -200,16 +203,17 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     Script? script,
   }) async {
     final appLocalizations = context.appLocalizations;
-    if (content == raw) {
+    if (content == raw && title == (script?.label ?? '')) {
       return true;
     }
     final res = await globalState.showMessage(
       message: TextSpan(text: appLocalizations.saveChanges),
+      cancelText: Localizations.localeOf(context).languageCode == 'zh' ? '放弃修改' : 'Discard',
     );
     if (res == true && mounted) {
-      _handleEditorSave(context, title, content, script: script);
+      await _handleEditorSave(context, title, content, script: script);
     } else {
-      return true;
+      return res == false;
     }
     return false;
   }

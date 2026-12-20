@@ -37,6 +37,7 @@ void main() {
     reads = 0;
     container = ProviderContainer(
       overrides: [
+        activeScopeProvider.overrideWith((ref) => id == null ? null : "$id/test"),
         currentProfileProvider.overrideWith((ref) {
           final current = ref.watch(currentProfileIdProvider);
           return current == null
@@ -171,7 +172,7 @@ void main() {
     await mount(
       tester,
       source: (ref) async {
-        if (ref.watch(overrideDnsProvider)) return pending.future;
+        if (ref.watch(scopedOverrideDnsProvider)) return pending.future;
         return DnsSettingsSource.automatic;
       },
     );

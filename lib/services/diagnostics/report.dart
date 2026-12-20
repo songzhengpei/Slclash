@@ -26,11 +26,17 @@ class DiagnosticReport {
     final stats = <DiagnosticEvent, _Stats>{};
     final days = <String, Map<DiagnosticEvent, int>>{};
     final hoursByDay = <String, Set<int>>{};
+    final memoryByDay = <DiagnosticEvent, Map<String, int>>{};
     for (final row in snapshot.rows) {
       if (!snapshot.enabled || row.hourMs < window || row.lastMs > now) {
         continue;
       }
       (stats[row.event] ??= _Stats(row.firstMs)).add(row);
+      if (row.peakMb > 0) {
+        final day = time(row.hourMs).substring(0, 10);
+        final peaks = memoryByDay[row.event] ??= {};
+        peaks[day] = max(peaks[day] ?? 0, row.peakMb);
+      }
       if (hours == 168) {
         final day = time(row.hourMs).substring(0, 10);
         (hoursByDay[day] ??= {}).add(row.hourMs);
@@ -82,7 +88,14 @@ class DiagnosticReport {
       final denominator = peers == null
           ? ''
           : ' / ${peers.map(count).fold(0, (a, b) => a + b)}';
+      final peaks = memoryByDay[event];
       final details = [
+        if (peaks != null && peaks.length > 1)
+          (peaks.keys.toList()..sort()).map((day) {
+            final peak = peaks[day]!;
+            final band = peak == 0x7fffffff ? '>1024' : '≤$peak';
+            return '${day.substring(5)} $band MiB';
+          }).join(' · '),
         for (final op in DiagnosticOperation.values)
           if (stat.tasks[op] case final task?)
             '${_taskName(op, zh)} × ${task.count}'
@@ -186,6 +199,16 @@ class DiagnosticReport {
       note += zh
           ? ' 内核回执异常与框架异常按类别合并，同类 10 秒内只记首次。'
           : 'Core reply and framework incidents are counted at most once per category per 10 seconds.';
+    }
+    if (stats.containsKey(DiagnosticEvent.coreWaitDelayed)) {
+      note += zh
+          ? ' 未就绪按查询或操作归类，后台与计时器晚到可能重叠。晚到时长包含应用挂起时间，不能据此判定内核卡死。'
+          : ' Wait categories overlap. A late timer can include suspension and does not establish a core hang.';
+    }
+    if (memoryByDay.isNotEmpty) {
+      note += zh
+          ? ' 内存按采样峰值档位展示，无法由此判断泄漏或推断耗电。'
+          : ' Sampled memory bands alone cannot establish leaks or battery use.';
     }
     attention = zh ? '需要关注' : 'Review';
   }
@@ -848,6 +871,22 @@ String _taskName(DiagnosticOperation task, bool zh) => switch (task) {
     DiagnosticEvent.vpnPermissionDenied => (
       vpnGroup,
       zh ? '授权未通过' : 'Permission denied',
+    ),
+    DiagnosticEvent.coreWaitDelayed => (
+      vpnGroup,
+      zh ? '10 秒计时器晚到超过 2 秒' : '10 s timer over 2 s late',
+    ),
+    DiagnosticEvent.coreWaitBackground => (
+      vpnGroup,
+      zh ? '等待期间经过后台' : 'Wait intersected background',
+    ),
+    DiagnosticEvent.coreWaitRead => (
+      vpnGroup,
+      zh ? '未就绪 · 查询' : 'Unavailable · read',
+    ),
+    DiagnosticEvent.coreWaitChange => (
+      vpnGroup,
+      zh ? '未就绪 · 操作' : 'Unavailable · operation',
     ),
     DiagnosticEvent.coreNotReady => (
       vpnGroup,

@@ -23,14 +23,14 @@ class OverrideItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
-    final override = ref.watch(overrideDnsProvider);
+    final override = ref.watch(scopedOverrideDnsProvider);
     return ListItem.switchItem(
       title: Text(appLocalizations.overrideDns),
       subtitle: Text(description ?? settingsText(context, '使用 APP DNS 预设替代订阅 DNS', 'Use APP DNS presets instead of subscription DNS')),
       delegate: SwitchDelegate(
         value: override,
         onChanged: (bool value) async {
-          ref.read(overrideDnsProvider.notifier).value = value;
+          ref.read(overrideDnsProvider.notifier).setForProfile(value);
         },
       ),
     );
@@ -44,7 +44,7 @@ class StatusItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final enable = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.enable),
+      effectivePatchProvider.select((state) => state.dns.enable),
     );
     final item = ListItem.switchItem(
       title: Text(appLocalizations.status),
@@ -69,7 +69,7 @@ class ListenItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final listen = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.listen),
+      effectivePatchProvider.select((state) => state.dns.listen),
     );
     final item = ListItem.input(
       title: Text(appLocalizations.listen),
@@ -104,7 +104,7 @@ class PreferH3Item extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final preferH3 = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.preferH3),
+      effectivePatchProvider.select((state) => state.dns.preferH3),
     );
     final item = ListItem.switchItem(
       title: const Text('PreferH3'),
@@ -128,7 +128,7 @@ class IPv6Item extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final ipv6 = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.ipv6),
+      effectivePatchProvider.select((state) => state.dns.ipv6),
     );
     final item = ListItem.switchItem(
       title: const Text('IPv6'),
@@ -153,7 +153,7 @@ class RespectRulesItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final respectRules = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.respectRules),
+      effectivePatchProvider.select((state) => state.dns.respectRules),
     );
     final item = ListItem.switchItem(
       title: Text(appLocalizations.respectRules),
@@ -178,7 +178,7 @@ class DnsModeItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final enhancedMode = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.enhancedMode),
+      effectivePatchProvider.select((state) => state.dns.enhancedMode),
     );
     final item = ListItem<DnsMode>.options(
       title: Text(appLocalizations.dnsMode),
@@ -209,7 +209,7 @@ class FakeIpRangeItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final fakeIpRange = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.fakeIpRange),
+      effectivePatchProvider.select((state) => state.dns.fakeIpRange),
     );
     final item = ListItem.input(
       title: Text(appLocalizations.fakeipRange),
@@ -244,7 +244,7 @@ class FakeIpFilterItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final fakeIpFilter = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.fakeIpFilter),
+      effectivePatchProvider.select((state) => state.dns.fakeIpFilter),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.fakeipFilter),
@@ -275,7 +275,7 @@ class DefaultNameserverItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final defaultNameserver = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.defaultNameserver),
+      effectivePatchProvider.select((state) => state.dns.defaultNameserver),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.defaultNameserver),
@@ -308,7 +308,7 @@ class NameserverItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final nameserver = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.nameserver),
+      effectivePatchProvider.select((state) => state.dns.nameserver),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.nameserver),
@@ -340,7 +340,7 @@ class UseHostsItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final useHosts = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.useHosts),
+      effectivePatchProvider.select((state) => state.dns.useHosts),
     );
     final item = ListItem.switchItem(
       title: Text(appLocalizations.useHosts),
@@ -364,7 +364,7 @@ class UseSystemHostsItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final useSystemHosts = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.useSystemHosts),
+      effectivePatchProvider.select((state) => state.dns.useSystemHosts),
     );
     final item = ListItem.switchItem(
       title: Text(appLocalizations.useSystemHosts),
@@ -388,7 +388,7 @@ class NameserverPolicyItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final nameserverPolicy = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.nameserverPolicy),
+      effectivePatchProvider.select((state) => state.dns.nameserverPolicy),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.nameserverPolicy),
@@ -422,7 +422,7 @@ class ProxyServerNameserverItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final proxyServerNameserver = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.proxyServerNameserver,
       ),
     );
@@ -457,7 +457,7 @@ class FallbackItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final fallback = ref.watch(
-      patchClashConfigProvider.select((state) => state.dns.fallback),
+      effectivePatchProvider.select((state) => state.dns.fallback),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.fallback),
@@ -488,7 +488,7 @@ class GeoipItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final geoip = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.geoip,
       ),
     );
@@ -516,7 +516,7 @@ class GeoipCodeItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final geoipCode = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.geoipCode,
       ),
     );
@@ -554,7 +554,7 @@ class GeositeItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final geosite = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.geosite,
       ),
     );
@@ -589,7 +589,7 @@ class IpcidrItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final ipcidr = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.ipcidr,
       ),
     );
@@ -623,7 +623,7 @@ class DomainItem extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
     final domain = ref.watch(
-      patchClashConfigProvider.select(
+      effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.domain,
       ),
     );

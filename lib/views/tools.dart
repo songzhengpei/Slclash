@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'config/advanced.dart';
+import 'config/runtime_view.dart';
 import 'developer.dart';
 import 'theme.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
@@ -67,6 +68,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     final items = [
       const _LocaleItem(),
       const _ThemeItem(),
+      const _RuntimeItem(),
       const _NetworkItem(),
       const _DnsItem(),
       const _BackupItem(),
@@ -274,6 +276,18 @@ class _LocaleItem extends ConsumerWidget {
       onTap: chooseLanguage,
     );
   }
+}
+
+class _RuntimeItem extends StatelessWidget {
+  const _RuntimeItem();
+
+  @override
+  Widget build(BuildContext context) => _SurgeOpenTile(
+    leading: const SlIcon(SurgeIcons.settings),
+    title: settingsText(context, '运行配置', 'Runtime config'),
+    subtitle: settingsText(context, '来源、覆写与回读', 'Sources, edits & readback'),
+    child: const RuntimeView(),
+  );
 }
 
 class _ThemeItem extends StatelessWidget {

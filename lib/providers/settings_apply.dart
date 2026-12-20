@@ -34,6 +34,7 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
             isLatest: latest,
           ),
       restorePreferences: (config) async {
+        ref.read(runtimeOverridesProvider.notifier).value = config.runtimeOverrides;
         ref.read(patchClashConfigProvider.notifier).value =
             config.patchClashConfig;
         ref.read(vpnSettingProvider.notifier).value = config.vpnProps;
@@ -89,14 +90,14 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
   }
 }
 
-/// Source resolution shares script evaluation / ownership input with the real
+/// Source resolution reuses the last script output from the real
 /// materializer. Async provider invalidation prevents a previous profile result
 /// from being published as the current profile's source.
 final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
   ref,
 ) async {
   final profile = ref.watch(currentProfileProvider);
-  final override = ref.watch(overrideDnsProvider);
+  final override = ref.watch(scopedOverrideDnsProvider);
   ref.watch(coreStatusProvider);
   if (profile == null || !coreController.isCompleted) return null;
   final snapshot = ref.read(configProvider);
@@ -108,6 +109,7 @@ final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
         setupState: setup,
         patchConfig: snapshot.patchClashConfig,
         settingsSnapshot: snapshot,
+        preview: true,
         onDnsSource: (value) {
           enabled = value;
         },

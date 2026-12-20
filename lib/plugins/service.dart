@@ -16,6 +16,7 @@ class SettingsFence {
     required this.epoch,
     required this.configRevision,
     this.listenerFailureRevision,
+    this.vpn,
   });
 
   final int sessionId;
@@ -24,10 +25,12 @@ class SettingsFence {
   final String configRevision;
   // Advisory detail on a fresh read. Native checks the full fence again.
   final String? listenerFailureRevision;
+  final Map<String, dynamic>? vpn;
 
   static SettingsFence? _decode(
     dynamic raw, {
     String? listenerFailureRevision,
+    Map<String, dynamic>? vpn,
   }) {
     if (raw case {
       'sessionId': final int id,
@@ -42,6 +45,7 @@ class SettingsFence {
         epoch: epoch,
         configRevision: revision,
         listenerFailureRevision: listenerFailureRevision,
+        vpn: vpn,
       );
     }
     return null;
@@ -140,6 +144,7 @@ class Service {
           ActionMethod.getTraffic ||
           ActionMethod.getTotalTraffic ||
           ActionMethod.getTrafficSnapshot ||
+          ActionMethod.getEffectiveRuntime ||
           ActionMethod.getDashboardRuntime ||
           ActionMethod.getMemory ||
           ActionMethod.asyncTestDelay => const Duration(seconds: 6),
@@ -224,6 +229,7 @@ class Service {
       return SettingsFence._decode(
         reply['fence'],
         listenerFailureRevision: reply['listenerFailureRevision'] as String?,
+        vpn: reply['vpn'] as Map<String, dynamic>?,
       );
     } catch (_) {
       return null;

@@ -55,6 +55,13 @@ class CoreController {
     return _instance!;
   }
 
+  Future<Map<String, dynamic>?> readEffectiveRuntime(String digest) async {
+    if (!isCompleted) return null;
+    final result = await _interface.readEffectiveRuntime(digest);
+    if (result is! Map || result['digest'] != digest) return null;
+    return Map<String, dynamic>.from(result);
+  }
+
   bool get isCompleted => _interface.completer.isCompleted;
 
   Future<String> preload() {

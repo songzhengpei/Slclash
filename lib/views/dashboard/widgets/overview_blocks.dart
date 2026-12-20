@@ -416,7 +416,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
       if (old != null && !setEquals(old.toSet(), next.toSet())) _invalidate();
     });
     ref.listenManual(
-      patchClashConfigProvider.select((p) => (p.mode, p.mixedPort)),
+      effectivePatchProvider.select((p) => (p.mode, p.mixedPort)),
       (_, _) => _revision(),
     );
   }
