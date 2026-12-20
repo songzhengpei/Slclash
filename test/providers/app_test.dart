@@ -314,9 +314,9 @@ void main() {
       request.dio.httpClientAdapter = originalAdapter;
     });
 
-    test(
+    testWidgets(
       'ignores a canceled stale check after a newer check succeeds',
-      () async {
+      (tester) async {
         request.dio.httpClientAdapter = _DelayedCancelIpAdapter();
         final container = ProviderContainer(
           overrides: [
@@ -328,17 +328,19 @@ void main() {
 
         final notifier = container.read(networkDetectionProvider.notifier);
         notifier.startCheck();
-        await Future.delayed(commonDuration + const Duration(milliseconds: 50));
+        await tester.pump(commonDuration + const Duration(milliseconds: 50));
 
         notifier.startCheck();
-        await Future.delayed(
-          commonDuration + const Duration(milliseconds: 120),
+        // Allow the same-IP metadata window to close before the old
+        // adapter reports cancellation at 500 ms.
+        await tester.pump(
+          commonDuration + const Duration(milliseconds: 250),
         );
 
         expect(container.read(networkDetectionProvider).ipInfo?.ip, '2.2.2.2');
         expect(container.read(networkDetectionProvider).isLoading, false);
 
-        await Future.delayed(const Duration(milliseconds: 620));
+        await tester.pump(const Duration(milliseconds: 620));
 
         expect(container.read(networkDetectionProvider).ipInfo?.ip, '2.2.2.2');
         expect(container.read(networkDetectionProvider).isLoading, false);
