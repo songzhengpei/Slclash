@@ -10,6 +10,23 @@ void main() {
     'search and YAML use the same account checks before native validation',
     () async {
       for (final (row, field) in <(Document, String)>[
+        for (final key in ['headers', 'Headers'])
+          for (final br in ['\n', '\r', '\r\n']) ...[
+            (
+              {
+                'type': 'http',
+                key: {'PRIVATE${br}NAME': 'value'},
+              },
+              'headers',
+            ),
+            (
+              {
+                'type': 'http',
+                key: {'key': 'PRIVATE${br}VALUE'},
+              },
+              'headers',
+            ),
+          ],
         (
           {
             'type': 'trusttunnel',

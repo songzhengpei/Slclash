@@ -55,6 +55,17 @@ String? outboundAccountIssue(Map row) {
   dynamic get(String key) => row[decoderKey(row, key).key];
   bool present(dynamic v) => v != null && v.toString().isNotEmpty;
   bool enabled(dynamic v) => v == true || v is int && v != 0;
+  if (type == 'http') {
+    // The HTTP adapter serializes CONNECT fields directly. Validate both
+    // sides even when a whole row came from YAML or a global override.
+    final headers = get('headers');
+    bool hasBreak(Object? value) =>
+        value is String && (value.contains('\r') || value.contains('\n'));
+    if (headers is Map &&
+        headers.entries.any((e) => hasBreak(e.key) || hasBreak(e.value))) {
+      return 'headers';
+    }
+  }
   if (type == 'gost-relay' || type == 'socks5' && present(get('username'))) {
     for (final key in ['username', 'password']) {
       final value = get(key);

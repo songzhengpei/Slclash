@@ -304,6 +304,11 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         model.pattern == 'proxies/*' &&
         issue.problem == ProtocolProblem.invalid) {
       switch ((model.row['type'], issue.field)) {
+        case ('http', 'headers'):
+          return t(
+            '代理请求头的名称和值不能含换行。',
+            'Proxy header names and values cannot contain line breaks.',
+          );
         case ('socks5' || 'gost-relay', 'username'):
           return t(
             '用户名不能超过 255 个 UTF-8 字节。',
