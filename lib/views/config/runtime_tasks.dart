@@ -288,9 +288,7 @@ extension _RuntimeTasks on _RuntimeViewState {
         children: [
           Text(
             '#${index + 1}  $protocol · $status',
-            style: context.typography.supporting.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+            style: context.typography.controlLabel,
           ),
           const SizedBox(height: 3),
           Wrap(
