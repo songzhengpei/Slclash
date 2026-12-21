@@ -48,3 +48,13 @@ flutter test --no-pub --dart-define-from-file=tool/ui_profile.json -r expanded -
 [独立 TUIC 监听的初值样张](screens/listeners/decoder-tuic.png)使用合成字段。未设置的解码初值仅作说明，保留原文缺省。显示时按字段所在的协议和对象取值。数值与单位整行展示，具体来源见[解码器记录](consumers.md#7352-按协议拆分)。
 
 在 [e2780722](https://github.com/songzhengpei/Slclash/commit/e2780722) 补查别名。监听项的大小写和下划线按固定内核解码器处理，策略组只合并大小写。标准键优先，只有一个兼容键时提示核对原字段，有多种拼法且缺少标准键时显示未核实。兼容键和显式 null 不再显示缺省初值。TUIC 的 1,500 是解码初值，下游还会限制为含协议开销最多 1,400 字节。预览不重写订阅。独立认证风险判断也采用同样的键名规则。
+
+## 7356 分流规则的内核验证
+
+[独立子进程测试](../../../core/runtime_rules_matrix_test.go)与 [Flutter 规则测试](../../../test/views/runtime_protocol_matrix_test.dart)使用相同的 37 个分支。每个分支先核对合法输入与缺失目标，再用固定内核的配置解析器创建实际规则。逐条调用 Match，37 个正例检查命中与出口，36 个反例检查不命中。无条件 MATCH 没有反例。子规则、布尔组合和本地规则提供方使用真实解析器。ASN 样本采用库中可匹配的编号。
+
+为避免影响用户配置，内核测试在临时目录使用仓库内置的地理与 ASN 数据副本，资源下载地址设为不可联网的 scheme。域名和 IP 仅作为匹配输入，不向对应站点发请求。此验证不改变正式试算的离线约束。手机进程名、UID、入口信息是否由系统正确提供，整份订阅的规则顺序和实际网络出口仍需另外验证。
+
+```sh
+(cd core && CGO_ENABLED=0 go test -count=1 -run '^TestBundledRuntimeRuleMatrix$' .)
+```
