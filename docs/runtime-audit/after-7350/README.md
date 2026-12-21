@@ -2,6 +2,21 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7364 工具页体验包
+
+[改前改后与日夜图](tools64.md) · [复核意见](independent.md) · [动作清单](route-results.tsv) · [构建源码 f1addc17](https://github.com/songzhengpei/Slclash/commit/f1addc17ca393b0d9c3e9f6865633d60c2310163)
+
+- DNS、网络与 VPN、端口、节点、策略组和规则都能从工具首页直接打开。默认只改当前订阅，页面顶部可改成「所有订阅」。技术依据和 YAML 保留在更多设置里。
+- 修正测速链接在节点页显示完整地址的问题。清理设备设置、备份、WebDAV 和应用更新等容易误解的说明。
+- 全仓 Flutter 2,910 项通过。52 条路径的 150 个动作匹配 224 个不重复用例。使用体验包参数另验 115 项。协议弹窗复验覆盖 58 个分支、1,242 次打开和取消。 未验证手机 VPN、实际安装与多日运行。独立包不支持正式渠道应用内更新。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7364/SlClash7364.apk)|`887e34467b049d467ca96cd03931679d145c2258dfab675e585aa556bb17c611`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7364/SlClash7364.zip)|`d6d77836aac802c735c847edcddeee15e34ea3d6a85ad4c4fecd6b315564c424`|
+
+版本码 1793167364，包名 `com.slclash.app.qa17.profile`。沿用 7363 的独立 QA17 签名。12 个 ARM64 原生库通过对齐检查。已从[下载分支](https://github.com/songzhengpei/Slclash/tree/fcb47ddcb888400c47e18f7b8c887b2a215977f3)回下载 APK、ZIP 和[摘要](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7364/SHA256.txt)，逐字节比对一致。保留旧版下载。未触发 Beta 或正式版发布。
+
 ## 7363 阶段交付
 
 [四种协议改前改后](packet-editor.md) · [剪贴板验证](surfaces.md) · [独立复核](independent.md) · [构建源码 7e758a2b](https://github.com/songzhengpei/Slclash/commit/7e758a2bb232a6108f291d2c1e187dfff91526ae)

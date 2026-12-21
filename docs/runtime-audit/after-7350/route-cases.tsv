@@ -38,6 +38,10 @@ S07	test/views/profiles/custom_validation_test.dart	rename checks	策略组改�
 S08	test/views/profiles/custom_validation_test.dart	MATCH is payload-free	规则参数与目标检查	运行中的分流结果
 S09	test/views/profiles/media_check_controls_test.dart	mode isolation	分服务、取消与大字	实际媒体服务
 T01	test/views/tools_settings_test.dart	tasks use existing pages	工具进入二级页后带查询返回	系统键盘和返回手势
+T01	test/views/tools_settings_test.dart	single category rows	每类设置只有一个主入口	不同发布渠道
+T01	test/views/tools_settings_test.dart	Broad searches	搜索用常用名称，精确查询才展示路径	输入法与联想
+T01	test/views/tools_settings_test.dart	another owner cannot	切换订阅不沿用旧首页数据	真实换源
+T01	test/views/tools_settings_test.dart	task aliases point	旧入口关键词与当前版本能力匹配	正式渠道的安装器
 T02	test/views/activity_test.dart	chains and rules wrap	长链路和规则换行、可点	快速换源和迟到回包
 T03	test/views/connection/connections_test.dart	disconnect action	断开确认失效与取消	真实断开结果
 T04	test/services/resources/resource_update_plan_test.dart	failure does not advance	失败时保留重试条件	真实资源下载
@@ -45,17 +49,23 @@ T04	test/views/backup_dialogs_test.dart	invalid resource URL	错误资源地址�
 T05	test/views/tools_review_test.dart	T05 raw export	原文导出和清空分开确认	系统分享和长日志
 T05	test/views/tool_actions_test.dart	summary exports no	摘要不带用户原文	系统分享面板
 T06	test/views/network_trigger_preview_test.dart	narrow preview	窄屏选定应用预览	VPN 授权和换网
+T06	test/views/network_evidence_test.dart	an earlier receipt	撤销授权或仅代理时清除旧状态	设备权限页
+T06	test/views/network_evidence_test.dart	a late response after backgrounding	退后台后不展示旧的 VPN 结果	进程终止与换网
 T07	test/views/smart_pause_applications_test.dart	settings launch failure	权限页打不开时提供手动步骤	系统撤权与多用户
 T07	test/views/tool_actions_test.dart	classification preserves both	保留未展示应用与两份名单	工作资料
 T07	test/views/access_clipboard_test.dart	export active package list	只导出当前模式的应用名单，平台拒绝不改名单	系统剪贴板历史
 T07	test/views/access_clipboard_test.dart	replace only the	确认导入只替换当前模式草稿	跨用户资料
 T07	test/views/access_clipboard_test.dart	a mixed batch	错误名单整批拒绝并隐藏原文	系统输入来源
 T07	test/views/access_clipboard_test.dart	ignore stale clipboard	回包迟到、确认时切换或返回不替换	进程回收
+T07	test/views/advanced_renewal_test.dart	access keeps filters	独立维护应用筛选、名单与选中态	真实多用户
 T08	test/views/dns_presets_test.dart	subscription keeps	跟随订阅时保留预设	Android DNS 实效
+T08	test/views/dns_source_test.dart	no stale edit controls	切换 DNS 来源撤下旧编辑控件	真实服务重启
 T09	test/views/settings_groups_test.dart	port edits cannot cross	端口编辑不跨来源	设备端口占用与回退
+T09	test/views/settings_groups_test.dart	standalone latency URL	测速地址只在进入编辑器后显示原文	真实网络测速
 T10	test/views/advanced_renewal_test.dart	variable height rules	变高规则的编辑、拖动和选择	服务应用与持久化
 T10	test/views/tool_actions_test.dart	script metadata failure	脚本元数据失败后回退	进程终止
 T10	test/views/tool_actions_test.dart	stale editor	过期编辑器不能覆盖新脚本	多次实际写入
+T10	test/views/advanced_renewal_test.dart	current script and temporary	区分现有脚本与临时选择	持久化及进程回收
 T11	test/common/update_channel_test.dart	only declared release	应用更新入口包型限制	自启动、统计与实际安装
 T12	test/views/tools_review_test.dart	T12 follow brightness	跟随系统、动态色回退与纯黑	实际系统色板
 T13	test/views/tool_detail_test.dart	confirmed launcher	启动图标以回读为准	启动器刷新
@@ -74,11 +84,27 @@ T17	test/common/update_test.dart	permission denial	拒权清理后重试重新�
 T17	test/common/update_test.dart	cancellation and concurrent	取消及并发调用不重复交接	系统网络中断
 T17	test/common/update_test.dart	native timeout	原生超时释放安装锁	进程回收
 T17	test/views/backup_dialogs_test.dart	update progress and cancel	大字下下载进度和取消	真实大文件
+T17	test/views/update_notice_test.dart	channel notice stays	跨通道提醒与下载按钮放在一起	真实渠道、安装与授权
+T17	test/views/update_notice_test.dart	no package links	没有安装包时只引导到发布页	真实渠道、安装与授权
+T17	test/views/update_notice_test.dart	current and incompatible	区分已是最新与无法安装	真实渠道、安装与授权
+T17	test/views/update_notice_test.dart	auto check turns	只在明确操作后停用启动检查	真实渠道、安装与授权
+T17	test/views/update_notice_test.dart	installer handoff	交给安装器后不提前报成功	真实渠道、安装与授权
+T17	test/views/update_notice_test.dart	download remains reachable	小屏大字可滚动到下载按钮	真实渠道、安装与授权
 T18	test/views/editor_renewal_test.dart	editor keeps dirty	编辑未保存内容与查找替换	系统输入法、启动错误
+T18	test/views/editor_renewal_test.dart	leaving a dirty profile	保存、返回与放弃修改含义清晰	系统返回手势
 R01	test/views/tools_settings_test.dart	search opens runtime	工具搜索进入运行配置并返回	大订阅实际耗时
 R01	test/views/runtime_account_spec_test.dart	opening TLS in search	搜索 TLS 显示关闭风险	真实账号选择
 R01	test/views/runtime_packet_controls_test.dart	search edits an inline alias	搜索编码并修改内联节点兼容键	实际提供方刷新
 R01	test/views/runtime_packet_controls_test.dart	TUIC relay alias preserves	转发模式未知值的菜单、读屏与原键保存	系统读屏焦点
+R01	test/views/runtime_sections_test.dart	settings network at	网络与 VPN切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings dns at	DNS切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings ports at	端口与局域网切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings nodes at	节点切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings groups at	策略组切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings rules at	规则切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings advanced at	高级设置切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	settings edits at	我的修改切换范围再返回，保持无修改	真机主题、订阅与字体
+R01	test/views/runtime_sections_test.dart	direct DNS and group	从 DNS 和策略组详情返回原分类	系统手势
 R02	test/views/runtime_view_test.dart	DNS subpage and search	DNS 详情和搜索读数一致	服务实际响应
 R02	test/views/runtime_protocol_editor_test.dart	credential isolation	更换协议隔离凭据并允许回退	外部节点
 R02	test/views/runtime_account_flow_test.dart	SSH shows passphrase	SSH 密钥口令按需出现并允许取消	加密私钥与输入法
@@ -92,12 +118,20 @@ R02	test/views/runtime_packet_flow_test.dart	SS provider override	提供方覆�
 R02	test/views/runtime_packet_flow_test.dart	TUIC stream hides	流式封装与认证分组同时编辑	真实服务
 R02	test/views/runtime_packet_flow_test.dart	TUIC protocol page masks	TUIC 未知转发模式不暴露给读屏或菜单	系统无障碍焦点
 R02	test/views/runtime_packet_flow_test.dart	Changing protocol rebuilds	切换协议再返回保留 UDP 旧稿	后台回收
+R02	test/views/runtime_outbound_test.dart	complete subscription renders	完整订阅只显示可对应的策略组读数	真实组切换
+R02	test/views/runtime_outbound_test.dart	320 dp chooser preserves	选择出口只有确认才改变草稿	实际请求分流
 R03	test/views/runtime_view_test.dart	DNS intent survives	受限 DNS 请求值保留	启动后的设备证据
+R03	test/views/runtime_simple_fields_test.dart	IPv6 stays simple	IPv6 开关、详情与恢复跟随	系统 IPv6
 R04	test/mihomo/runtime_trial_test.dart	recipient selection	全局目标选择和取消	跨来源实际重启
 R04	test/mihomo/runtime_trial_test.dart	local precedence	局部优先级与实际提交摘要	多订阅重启
+R04	test/views/runtime_sections_test.dart	cancel scope change	取消切换范围保留 DNS 草稿和扩展	长时间挂起
+R04	test/views/runtime_sections_test.dart	global scope never	所有订阅视图不借用单个会话读数	多设备切换
 R05	test/mihomo/runtime_evidence_test.dart	rejects late replies	拒绝旧会话和旧修订回包	后台回收重建
 R05	test/views/runtime_readings_test.dart	old submission	区分旧提交、换源和草稿	真实热切换
+R05	test/mihomo/runtime_review_test.dart	stale readback disappears	回前台撤销旧读数且保留输入	Android 进程重建
+R05	test/mihomo/runtime_review_test.dart	reordered named rows	重排后按名称显示正确的已保存类型	真实订阅重排
 R06	test/views/dns_source_test.dart	subscription DNS distinguishes	订阅 DNS 意图与限制	真实系统 DNS
+R06	test/views/runtime_simple_fields_test.dart	DNS observation is available	DNS 读数仅在本订阅详情中展示	设备 DNS
 R07	test/views/runtime_controls_test.dart	share the YAML draft	DNS 图形与 YAML 双向编辑	大文档输入法
 R07	test/views/runtime_multiline_secret_test.dart	ordinary keyboard paste	私钥保留换行和尾换行	系统输入法粘贴
 R07	test/views/runtime_multiline_secret_test.dart	empty and delayed	空剪贴板和迟到内容不覆盖新编辑	系统剪贴板拒权
@@ -106,6 +140,8 @@ R07	test/views/runtime_multiline_secret_test.dart	IME-flattened	阻止单行 PEM
 R07	test/views/runtime_multiline_secret_test.dart	HTTP header named	自定义请求头不使用多行密钥控件	服务端请求头处理
 R07	test/views/runtime_packet_controls_test.dart	quoted version remains	保留原版本字符串并在修改后写整数	第三方 YAML 解析
 R07	test/views/runtime_packet_controls_test.dart	opaque packet flags	未知开关隐藏、保留、取消及替换	异常嵌套对象
+R07	test/views/runtime_simple_fields_test.dart	translated menu options	中文模式选择写入原始键值	实机应用
+R07	test/views/runtime_simple_fields_test.dart	negative flags name	反向开关文案和实际布尔值一致	系统服务读数
 R08	test/mihomo/runtime_preflight_test.dart	recheck the owner	试算完成后重新检查来源	真实订阅换源、脚本更新
 R08	test/mihomo/runtime_account_replay_test.dart	do not merge across updates	订阅更新时不混用代理认证	外部订阅刷新
 R09	test/settings/settings_commit_test.dart	unverified rollback	未核实的回退不冒充成功	服务中断与设备级恢复

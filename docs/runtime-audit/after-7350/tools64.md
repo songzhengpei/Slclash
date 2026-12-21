@@ -84,3 +84,5 @@
 ```sh
 bash tool/runtime_consumers/test_host.sh --dart-define-from-file=tool/ui_profile.json --dart-define=SLCLASH_UI_BUILD=1793167364 tool/runtime_consumers/tools_navigation_test.dart
 ```
+
+全仓 Flutter 2,910 项通过。52 条路径的 150 个动作匹配 224 个不重复用例。使用体验包参数另验 115 项。协议弹窗复验覆盖 58 个分支、1,242 次打开和取消。 静态分析没有错误或警告，保留 95 条信息提示。
