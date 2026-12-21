@@ -72,7 +72,7 @@ class _GroupedSettings extends InheritedWidget {
   bool updateShouldNotify(_GroupedSettings oldWidget) => false;
 }
 
-String _testOrigin(String value) {
+String testUrlOrigin(String value) {
   final uri = Uri.tryParse(value);
   if (uri == null ||
       (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -218,7 +218,7 @@ Widget settingsRow<T>(
       leading: leading,
       title: title,
       subtitle: Text(
-        _testOrigin(delegate.value),
+        testUrlOrigin(delegate.value),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

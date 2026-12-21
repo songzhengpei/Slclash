@@ -99,7 +99,10 @@ void main() {
       ProviderScope(child: app(const DNSHijackingItem())),
     );
     expect(find.byType(Switch), findsNothing);
-    expect(find.textContaining('Automatic'), findsOneWidget);
+    expect(
+      find.text('Handle standard DNS requests while the VPN is on'),
+      findsOneWidget,
+    );
   });
 
   for (final source in DnsSettingsSource.values) {

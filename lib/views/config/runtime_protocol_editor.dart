@@ -760,7 +760,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
           'Unrecognized plugin. Showing existing fields only.',
         ),
       if (widget.expected case final expected?)
-        t('保存后   $expected', 'After saving   $expected'),
+        t('已保存类型 · $expected', 'Saved type · $expected'),
       if (main && excluded.isNotEmpty)
         t(
           '离开本页将清除旧稿。未迁移字段 · $excludedNames',

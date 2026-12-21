@@ -204,7 +204,8 @@ void main() {
     );
     await tester.tap(find.text('socks5').first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('预计提交   socks5'), findsOneWidget);
+    expect(find.textContaining('已保存类型 · socks5'), findsOneWidget);
+    expect(find.textContaining('已保存类型 · direct'), findsNothing);
   });
   testWidgets(
     'stale readback disappears from an open dialog without clearing input',
@@ -222,7 +223,10 @@ void main() {
           initialQuery: 'mixed-port',
         ),
       );
-      await tester.tap(find.text('8123'));
+      expect(find.text('运行中 · 8123'), findsOneWidget);
+      await tester.tap(find.text('7890'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情'));
       await tester.pumpAndSettle();
       final input = find.descendant(
         of: find.byType(AlertDialog),
@@ -239,7 +243,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('8123'), findsNothing);
       expect(find.text('9001'), findsOneWidget);
-      expect(find.textContaining('快照已过期'), findsWidgets);
+      expect(find.text('暂时无法确认当前状态'), findsOneWidget);
     },
   );
   testWidgets('an empty live section cannot certify runtime differences', (
@@ -256,8 +260,8 @@ void main() {
         initialFilter: RuntimeFilter.differences,
       ),
     );
-    expect(find.textContaining('未取得运行值'), findsOneWidget);
-    expect(find.textContaining('部分字段已回读'), findsNothing);
+    expect(find.textContaining('暂时无法确认实际使用情况。'), findsOneWidget);
+    expect(find.textContaining('实际使用的值不同'), findsNothing);
   });
   for (final key in ['tls-auth', 'tls-crypt', 'tls-crypt-v2', 'obfs']) {
     testWidgets('hide $key in protocol row, dialog, and editor', (

@@ -487,7 +487,7 @@ class RuntimeFieldControl {
         final label = Text(
           text,
           overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
-          style: selected ? const TextStyle(fontWeight: FontWeight.w600) : null,
+          style: selected ? c.typography.selectedRowTitle : null,
         );
         if (!selected) return label;
         return Semantics(

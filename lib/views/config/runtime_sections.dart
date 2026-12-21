@@ -127,6 +127,11 @@ extension _SectionContent on _RuntimeViewState {
     if (mounted && widget.preview == null && !busy && !dirty) await _load();
   }
 
+  String get _deviceSettingLabel => t(
+    '所有订阅共用 · 单独保存',
+    'All profiles · Saved separately',
+  );
+
   Widget? get _standalone => switch (widget.section) {
     RuntimeSection.network => _shortcut(
       SurgeIcons.vpn,
@@ -199,7 +204,7 @@ extension _SectionContent on _RuntimeViewState {
         }
         group('本地解析', 'Local lookup', keys.skip(1));
         if (!draft.global && widget.preview == null) {
-          rows.add(t('这台手机', 'This device'));
+          rows.add(_deviceSettingLabel);
           link(_standalone!);
         }
         if (!draft.global) {
@@ -242,7 +247,10 @@ extension _SectionContent on _RuntimeViewState {
       case RuntimeSection.nodes:
         group('节点与来源', 'Nodes & sources', keys.take(2));
         group('测速', 'Latency testing', keys.skip(2));
-        if (!draft.global && widget.preview == null) link(_standalone!);
+        if (!draft.global && widget.preview == null) {
+          rows.add(_deviceSettingLabel);
+          link(_standalone!);
+        }
       case RuntimeSection.groups:
         final list = values['proxy-groups'];
         if (list is List && list.isNotEmpty) {

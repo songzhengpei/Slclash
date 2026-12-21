@@ -23,6 +23,9 @@ List<Widget> _settings(
     return terms.every(lower.contains);
   }
 
+  final updateAliases = searching && request.updates.enabled
+      ? '检查更新 检查更新版本 关于与更新 check for updates check update'
+      : '';
   final items = <Widget>[];
   void heading(String title) {
     items.add(
@@ -316,7 +319,7 @@ List<Widget> _settings(
     if (developer && matches(labels.developerMode))
       const _ToolsEntry(_Glyph.developer, null, _DeveloperItem()),
     if (matches(
-      '${labels.about} 关于 版本 项目 检查更新 检查更新版本 关于与更新 about version check for updates check update',
+      '${labels.about} 关于 版本 项目 about version $updateAliases',
     ))
       const _ToolsEntry(_Glyph.about, null, _InfoItem()),
   ]);
@@ -330,6 +333,8 @@ List<Widget> _settings(
     if (parent.contains('*')) continue;
     for (final key in keys.keys) {
       final path = parent.isEmpty ? key : '${parent.replaceAll('/', '.')}.$key';
+      // The DNS category already matches both DNS and its Chinese alias.
+      if (path == 'dns') continue;
       final cn = runtimeFieldNames[key];
       final en =
           runtimeFieldEnglishNames[key] ??
@@ -337,7 +342,6 @@ List<Widget> _settings(
       final label = zh && cn != null ? cn : en;
       final name = switch (path) {
         'ipv6' => copy('代理 IPv6', 'Proxy IPv6'),
-        'dns' => copy('域名解析', 'DNS settings'),
         'dns.ipv6' => 'DNS IPv6',
         'dns.enable' => copy('启用 DNS', 'Enable DNS'),
         'dns.listen' => copy('DNS 监听地址', 'DNS listen address'),

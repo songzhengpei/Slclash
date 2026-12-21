@@ -3,7 +3,8 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
-import 'package:fl_clash/views/config/general.dart' show validPortSet;
+import 'package:fl_clash/views/config/general.dart'
+    show TestUrlItem, validPortSet;
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -211,6 +212,21 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'standalone latency URL hides credentials until explicit editing',
+    (tester) async {
+      final c = await _mount(tester, page: const Scaffold(body: TestUrlItem()));
+      expect(find.text('https://resolver.example.org:8443'), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      await tester.tap(find.text('https://resolver.example.org:8443'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<InputDialog>(find.byType(InputDialog)).value,
+        c.read(appSettingProvider).testUrl,
+      );
+    },
+  );
+
   testWidgets('URL and custom UA are redacted outside the original editors', (
     tester,
   ) async {

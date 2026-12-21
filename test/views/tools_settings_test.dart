@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/request.dart' show request;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -402,7 +403,8 @@ void main() {
       await mountTools(tester);
       await searchTools(tester, 'DNS');
       expect(find.text('相关设置'), findsOneWidget);
-      expect(resultNamed('域名解析'), findsOneWidget);
+      expect(resultNamed('DNS'), findsOneWidget);
+      expect(resultNamed('域名解析'), findsNothing);
       expect(find.textContaining(RegExp(r'^dns\.')), findsNothing);
       await captureAudit(tester, 'tools-dns-search');
       await searchTools(tester, 'IPv6');
@@ -505,7 +507,7 @@ void main() {
     (tester) async {
       await mountTools(tester);
       for (final (query, title) in [
-        ('检查更新', '关于'),
+        ('关于', '关于'),
         ('分应用代理', '应用范围'),
         ('访问控制', '应用范围'),
         ('绕过应用', '应用范围'),
@@ -534,6 +536,11 @@ void main() {
         );
         expect(shortcuts.items.single.label, label);
       }
+      await searchTools(tester, '检查更新');
+      expect(
+        resultNamed('关于'),
+        request.updates.enabled ? findsOneWidget : findsNothing,
+      );
       await searchTools(tester, '体检');
       expect(find.byType(ToolsShortcuts), findsNothing);
     },

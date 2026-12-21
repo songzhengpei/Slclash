@@ -210,7 +210,7 @@ void main() {
           'USERS': [],
           'LISTEN': '127.0.0.1',
         }, english),
-        'Loopback · Account authentication off',
+        'Local only · Account authentication off',
       );
       expect(
         listenerRisk({'type': 'mixed', 'Users': [], 'USERS': []}, english),
@@ -220,8 +220,8 @@ void main() {
         (null, 'No address'),
         ('0.0.0.0', 'Wildcard'),
         ('::', 'Wildcard'),
-        ('::1', 'Loopback'),
-        ('127.0.0.2', 'Loopback'),
+        ('::1', 'Local only'),
+        ('127.0.0.2', 'Local only'),
         ('192.0.2.1', 'Custom address'),
       ]) {
         final line = listenerRisk({

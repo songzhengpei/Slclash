@@ -230,7 +230,7 @@ class TestUrlItem extends ConsumerWidget {
     final tile = ListItem.input(
       leading: const SlIcon(SurgeIcons.timeline),
       title: Text(appLocalizations.testUrl),
-      subtitle: Text(testUrl),
+      subtitle: Text(testUrlOrigin(testUrl)),
       delegate: InputDelegate(
         resetValue: defaultTestUrl,
         title: appLocalizations.testUrl,
