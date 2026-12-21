@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['flutter','test','--no-pub','-r','expanded',
                         'test/views/runtime_protocol_matrix_test.dart'],
                        env={**os.environ, 'SLCLASH_DECODER_FIXTURES':str(samples)}, check=True)
+    controls = json.loads(Path(str(samples) + '.controls.json').read_text())
     generated = work / 'options.go'
     generated.write_text(dispatch())
     main = work / 'main.go'
@@ -84,14 +85,19 @@ unknown = set()
 for row in sorted(rows, key=lambda r: (r['Path'], r['Protocol'], r['Declaration'])):
     path, branch, key = row['Path'], row['Protocol'], row['Declaration']
     if path not in inventory:
-        unmatched.add(path)
+        unmatched.add((path, branch))
+    # Same key, different protocol: users can be a list or an object, and
+    # obfs can be a free string or an isolated protocol selector.
+    kinds = controls.get(path, {}).get(branch)
+    if not kinds:
+        unmatched.add((path, branch))
     refs = sites.get(key)
     if not refs:
         unknown.add(key)
     writer.writerow([path, branch, key, row['Type'],
                      '必填' if row['Required'] else '可省略', row['Initial'],
                      refs[0] if refs else '未定位',
-                     inventory[path][2] if path in inventory else '待核对'])
+                     ' / '.join(kinds) if kinds else '待核对'])
 print(len(unknown), 'declarations without a direct selector')
 assert not unmatched, sorted(unmatched)
 if '--check' in sys.argv:

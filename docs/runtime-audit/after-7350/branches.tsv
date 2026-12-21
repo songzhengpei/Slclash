@@ -54,7 +54,7 @@ listeners/*/client-auth-type	vless	listener/inbound.VlessOption.ClientAuthType	s
 listeners/*/client-auth-type	vmess	listener/inbound.VmessOption.ClientAuthType	string	可省略	zero	listener/inbound/vmess.go:73@NewVmess	文本
 listeners/*/congestion-controller	shadowquic	listener/inbound.ShadowQuicOption.CongestionController	string	可省略	"""bbr"""	listener/inbound/shadowquic.go:89@NewShadowQuic	文本
 listeners/*/congestion-controller	trusttunnel	listener/inbound.TrustTunnelOption.CongestionController	string	可省略	zero	listener/inbound/trusttunnel.go:59@NewTrustTunnel	文本
-listeners/*/congestion-controller	tuic	listener/inbound.TuicOption.CongestionController	string	可省略	"""bbr"""	listener/inbound/tuic.go:60@NewTuic	文本
+listeners/*/congestion-controller	tuic	listener/inbound.TuicOption.CongestionController	string	可省略	"""bbr"""	listener/inbound/tuic.go:60@NewTuic	选项
 listeners/*/congestion-controller	tun	listener/inbound.TunOption.CongestionController	string	可省略	zero	listener/inbound/tun.go:141@NewTun	文本
 listeners/*/custom-table	sudoku	listener/inbound.SudokuOption.CustomTable	string	可省略	zero	listener/inbound/sudoku.go:71@NewSudoku	文本
 listeners/*/custom-tables	sudoku	listener/inbound.SudokuOption.CustomTables	[]string	可省略	nil	listener/inbound/sudoku.go:72@NewSudoku	列表
@@ -354,7 +354,7 @@ listeners/*/name	vless	listener/inbound.BaseOption.NameStr	string	必填	zero	li
 listeners/*/name	vmess	listener/inbound.BaseOption.NameStr	string	必填	zero	listener/inbound/base.go:107@Name	文本
 listeners/*/network	trusttunnel	listener/inbound.TrustTunnelOption.Network	[]string	可省略	nil	listener/inbound/trusttunnel.go:58@NewTrustTunnel	列表
 listeners/*/network	tunnel	listener/inbound.TunnelOption.Network	[]string	必填	nil	listener/inbound/tunnel.go:83@Listen	列表
-listeners/*/obfs	hysteria2	listener/inbound.Hysteria2Option.Obfs	string	可省略	zero	listener/inbound/hysteria2.go:103@NewHysteria2	文本
+listeners/*/obfs	hysteria2	listener/inbound.Hysteria2Option.Obfs	string	可省略	zero	listener/inbound/hysteria2.go:103@NewHysteria2	分支切换
 listeners/*/obfs-max-packet-size	hysteria2	listener/inbound.Hysteria2Option.ObfsMaxPacketSize	int	可省略	zero	listener/inbound/hysteria2.go:106@NewHysteria2	整数
 listeners/*/obfs-min-packet-size	hysteria2	listener/inbound.Hysteria2Option.ObfsMinPacketSize	int	可省略	zero	listener/inbound/hysteria2.go:105@NewHysteria2	整数
 listeners/*/obfs-opts	snell	listener/inbound.SnellOption.ObfsOpts	inbound.SnellObfsOption	可省略	zero	listener/inbound/snell.go:62@NewSnell	对象
@@ -735,8 +735,8 @@ listeners/*/tlsmirror-config/proxy	vmess	listener/inbound.TLSMirrorConfig.Proxy	
 listeners/*/tlsmirror-config/sequence-watermarking-enabled	vmess	listener/inbound.TLSMirrorConfig.SequenceWatermarkingEnabled	bool	可省略	zero	listener/inbound/tlsmirror.go:64@Build	开关
 listeners/*/tlsmirror-config/transport-layer-padding	vmess	listener/inbound.TLSMirrorConfig.TransportLayerPadding	inbound.TLSMirrorTransportLayerPadding	可省略	zero	listener/inbound/tlsmirror.go:62@Build	对象
 listeners/*/tlsmirror-config/transport-layer-padding/enabled	vmess	listener/inbound.TLSMirrorTransportLayerPadding.Enabled	bool	可省略	zero	listener/inbound/tlsmirror.go:51@Build	开关
-listeners/*/token	hysteria2-realm	listener/inbound.Hysteria2RealmServerOption.Token	string	必填	zero	listener/inbound/hysteria2_realm.go:58@NewHysteria2RealmServer	按值类型
-listeners/*/token	tuic	listener/inbound.TuicOption.Token	[]string	可省略	nil	listener/inbound/tuic.go:53@NewTuic	按值类型
+listeners/*/token	hysteria2-realm	listener/inbound.Hysteria2RealmServerOption.Token	string	必填	zero	listener/inbound/hysteria2_realm.go:58@NewHysteria2RealmServer	文本
+listeners/*/token	tuic	listener/inbound.TuicOption.Token	[]string	可省略	nil	listener/inbound/tuic.go:53@NewTuic	列表
 listeners/*/traffic-pattern	mieru	listener/inbound.MieruOption.TrafficPattern	string	可省略	zero	listener/inbound/mieru.go:151@buildMieruServerConfig	文本
 listeners/*/transport	mieru	listener/inbound.MieruOption.Transport	string	必填	zero	listener/inbound/mieru.go:123@buildMieruServerConfig	选项
 listeners/*/trusted-proxy-header	hysteria2-realm	listener/inbound.Hysteria2RealmServerOption.TrustedProxyHeader	string	可省略	zero	listener/inbound/hysteria2_realm.go:61@NewHysteria2RealmServer	文本
@@ -750,19 +750,19 @@ listeners/*/udp-timeout	tun	listener/inbound.TunOption.UDPTimeout	int64	可省�
 listeners/*/up	hysteria2	listener/inbound.Hysteria2Option.Up	string	可省略	zero	listener/inbound/hysteria2.go:114@NewHysteria2	文本
 listeners/*/up	shadowquic	listener/inbound.ShadowQuicOption.Up	string	可省略	zero	listener/inbound/shadowquic.go:90@NewShadowQuic	文本
 listeners/*/user-hint-is-mandatory	mieru	listener/inbound.MieruOption.UserHintIsMandatory	bool	可省略	zero	listener/inbound/mieru.go:153@buildMieruServerConfig	开关
-listeners/*/users	anytls	listener/inbound.AnyTLSOption.Users	map[string]string	可省略	nil	listener/inbound/anytls.go:49@NewAnyTLS	按值类型
-listeners/*/users	http	listener/inbound.HTTPOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/http.go:68@Listen	按值类型
-listeners/*/users	hysteria2	listener/inbound.Hysteria2Option.Users	map[string]string	可省略	nil	listener/inbound/hysteria2.go:102@NewHysteria2	按值类型
-listeners/*/users	mieru	listener/inbound.MieruOption.Users	map[string]string	必填	nil	listener/inbound/mieru.go:144@buildMieruServerConfig	按值类型
-listeners/*/users	mixed	listener/inbound.MixedOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/mixed.go:72@Listen	按值类型
-listeners/*/users	shadowquic	listener/inbound.ShadowQuicOption.Users	[]inbound.ShadowQuicUser	可省略	nil	listener/inbound/shadowquic.go:84@NewShadowQuic	按值类型
-listeners/*/users	shadowsocks	listener/inbound.ShadowSocksOption.Users	map[string]string	可省略	nil	listener/inbound/shadowsocks.go:55@NewShadowSocks	按值类型
-listeners/*/users	socks	listener/inbound.SocksOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/socks.go:92@Listen	按值类型
-listeners/*/users	trojan	listener/inbound.TrojanOption.Users	[]inbound.TrojanUser	必填	nil	listener/inbound/trojan.go:59@NewTrojan	按值类型
-listeners/*/users	trusttunnel	listener/inbound.TrustTunnelOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/trusttunnel.go:43@NewTrustTunnel	按值类型
-listeners/*/users	tuic	listener/inbound.TuicOption.Users	map[string]string	可省略	nil	listener/inbound/tuic.go:54@NewTuic	按值类型
-listeners/*/users	vless	listener/inbound.VlessOption.Users	[]inbound.VlessUser	必填	nil	listener/inbound/vless.go:104@NewVless	按值类型
-listeners/*/users	vmess	listener/inbound.VmessOption.Users	[]inbound.VmessUser	必填	nil	listener/inbound/vmess.go:54@NewVmess	按值类型
+listeners/*/users	anytls	listener/inbound.AnyTLSOption.Users	map[string]string	可省略	nil	listener/inbound/anytls.go:49@NewAnyTLS	对象
+listeners/*/users	http	listener/inbound.HTTPOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/http.go:68@Listen	列表
+listeners/*/users	hysteria2	listener/inbound.Hysteria2Option.Users	map[string]string	可省略	nil	listener/inbound/hysteria2.go:102@NewHysteria2	对象
+listeners/*/users	mieru	listener/inbound.MieruOption.Users	map[string]string	必填	nil	listener/inbound/mieru.go:144@buildMieruServerConfig	对象
+listeners/*/users	mixed	listener/inbound.MixedOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/mixed.go:72@Listen	列表
+listeners/*/users	shadowquic	listener/inbound.ShadowQuicOption.Users	[]inbound.ShadowQuicUser	可省略	nil	listener/inbound/shadowquic.go:84@NewShadowQuic	列表
+listeners/*/users	shadowsocks	listener/inbound.ShadowSocksOption.Users	map[string]string	可省略	nil	listener/inbound/shadowsocks.go:55@NewShadowSocks	对象
+listeners/*/users	socks	listener/inbound.SocksOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/socks.go:92@Listen	列表
+listeners/*/users	trojan	listener/inbound.TrojanOption.Users	[]inbound.TrojanUser	必填	nil	listener/inbound/trojan.go:59@NewTrojan	列表
+listeners/*/users	trusttunnel	listener/inbound.TrustTunnelOption.Users	inbound.AuthUsers	可省略	nil	listener/inbound/trusttunnel.go:43@NewTrustTunnel	列表
+listeners/*/users	tuic	listener/inbound.TuicOption.Users	map[string]string	可省略	nil	listener/inbound/tuic.go:54@NewTuic	对象
+listeners/*/users	vless	listener/inbound.VlessOption.Users	[]inbound.VlessUser	必填	nil	listener/inbound/vless.go:104@NewVless	列表
+listeners/*/users	vmess	listener/inbound.VmessOption.Users	[]inbound.VmessUser	必填	nil	listener/inbound/vmess.go:54@NewVmess	列表
 listeners/*/users/*/alterId	vmess	listener/inbound.VmessUser.AlterID	int	可省略	zero	listener/inbound/vmess.go:59@NewVmess	整数
 listeners/*/users/*/flow	vless	listener/inbound.VlessUser.Flow	string	可省略	zero	listener/inbound/vless.go:109@NewVless	文本
 listeners/*/users/*/password	http	listener/inbound.AuthUser.Password	string	必填	zero	listener/inbound/auth.go:24@GetAuthStore	文本
@@ -893,7 +893,7 @@ proxies/*/comp-lzo	openvpn	adapter/outbound.OpenVPNOption.CompLZO	string	可省�
 proxies/*/congestion-controller	masque	adapter/outbound.MasqueOption.CongestionController	string	可省略	zero	adapter/outbound/masque.go:276@dialQuic	文本
 proxies/*/congestion-controller	shadowquic	adapter/outbound.ShadowQuicOption.CongestionController	string	可省略	zero	adapter/outbound/shadowquic.go:180@NewShadowQuic	文本
 proxies/*/congestion-controller	trusttunnel	adapter/outbound.TrustTunnelOption.CongestionController	string	可省略	zero	adapter/outbound/trusttunnel.go:128@NewTrustTunnel	文本
-proxies/*/congestion-controller	tuic	adapter/outbound.TuicOption.CongestionController	string	可省略	zero	adapter/outbound/tuic.go:127@dial	文本
+proxies/*/congestion-controller	tuic	adapter/outbound.TuicOption.CongestionController	string	可省略	zero	adapter/outbound/tuic.go:127@dial	选项
 proxies/*/control-url	tailscale	adapter/outbound.TailscaleOption.ControlURL	string	可省略	zero	adapter/outbound/tailscale.go:126@NewTailscale	文本
 proxies/*/custom-table	sudoku	adapter/outbound.SudokuOption.CustomTable	string	可省略	zero	adapter/outbound/sudoku.go:217@NewSudoku	文本
 proxies/*/custom-tables	sudoku	adapter/outbound.SudokuOption.CustomTables	[]string	可省略	nil	adapter/outbound/sudoku.go:217@NewSudoku	列表
@@ -1037,7 +1037,7 @@ proxies/*/h2-opts/host	vless	adapter/outbound.HTTP2Options.Host	[]string	可省�
 proxies/*/h2-opts/host	vmess	adapter/outbound.HTTP2Options.Host	[]string	可省略	nil	adapter/outbound/vless.go:251@StreamConnContext	列表
 proxies/*/h2-opts/path	vless	adapter/outbound.HTTP2Options.Path	string	可省略	zero	adapter/outbound/vless.go:252@StreamConnContext	文本
 proxies/*/h2-opts/path	vmess	adapter/outbound.HTTP2Options.Path	string	可省略	zero	adapter/outbound/vless.go:252@StreamConnContext	文本
-proxies/*/handshake-mode	mieru	adapter/outbound.MieruOption.HandshakeMode	string	可省略	zero	adapter/outbound/mieru.go:296@buildMieruClientConfig	文本
+proxies/*/handshake-mode	mieru	adapter/outbound.MieruOption.HandshakeMode	string	可省略	zero	adapter/outbound/mieru.go:296@buildMieruClientConfig	选项
 proxies/*/handshake-timeout	hysteria2	adapter/outbound.Hysteria2Option.HandshakeTimeout	int	可省略	zero	adapter/outbound/hysteria2.go:243@NewHysteria2	数值（s）
 proxies/*/handshake-timeout	masque	adapter/outbound.MasqueOption.HandshakeTimeout	int	可省略	zero	adapter/outbound/masque.go:110@NewMasque	数值（s）
 proxies/*/handshake-timeout	openvpn	adapter/outbound.OpenVPNOption.HandshakeTimeout	int	可省略	zero	adapter/outbound/openvpn.go:285@run	数值（s）
@@ -1045,7 +1045,7 @@ proxies/*/headers	http	adapter/outbound.HttpOption.Headers	map[string]string	可
 proxies/*/health-check	trusttunnel	adapter/outbound.TrustTunnelOption.HealthCheck	bool	可省略	zero	adapter/outbound/trusttunnel.go:131@NewTrustTunnel	开关
 proxies/*/heartbeat-interval	tuic	adapter/outbound.TuicOption.HeartbeatInterval	int	可省略	zero	adapter/outbound/tuic.go:171@NewTuic	数值（ms）
 proxies/*/hop-interval	hysteria	adapter/outbound.HysteriaOption.HopInterval	int	可省略	zero	adapter/outbound/hysteria.go:208@NewHysteria	数值（s）
-proxies/*/hop-interval	hysteria2	adapter/outbound.Hysteria2Option.HopInterval	string	可省略	zero	adapter/outbound/hysteria2.go:257@NewHysteria2	数值（s）
+proxies/*/hop-interval	hysteria2	adapter/outbound.Hysteria2Option.HopInterval	string	可省略	zero	adapter/outbound/hysteria2.go:257@NewHysteria2	秒数或范围
 proxies/*/host-key	ssh	adapter/outbound.SshOption.HostKey	[]string	可省略	nil	adapter/outbound/ssh.go:186@NewSsh	列表
 proxies/*/host-key-algorithms	ssh	adapter/outbound.SshOption.HostKeyAlgorithms	[]string	可省略	nil	adapter/outbound/ssh.go:151@NewSsh	列表
 proxies/*/hostname	easytier	adapter/outbound.EasyTierOption.Hostname	string	可省略	zero	adapter/outbound/easytier.go:99@structuredConfig	文本
@@ -1213,7 +1213,7 @@ proxies/*/mkcp-opts/seed	vmess	adapter/outbound.MKCPOptions.Seed	string	可省�
 proxies/*/mkcp-opts/tti	vmess	adapter/outbound.MKCPOptions.TTI	uint32	可省略	zero	adapter/outbound/vmess.go:107@Build	整数
 proxies/*/mkcp-opts/uplink-capacity	vmess	adapter/outbound.MKCPOptions.UplinkCapacity	uint32	可省略	zero	adapter/outbound/vmess.go:108@Build	整数
 proxies/*/mkcp-opts/write-buffer	vmess	adapter/outbound.MKCPOptions.WriteBuffer	uint32	可省略	zero	adapter/outbound/vmess.go:111@Build	整数
-proxies/*/mode	snell	adapter/outbound.SnellOption.Mode	string	可省略	zero	adapter/outbound/snell.go:278@NewSnell	文本
+proxies/*/mode	snell	adapter/outbound.SnellOption.Mode	string	可省略	zero	adapter/outbound/snell.go:278@NewSnell	选项
 proxies/*/mptcp	anytls	adapter/outbound.BasicOption.MPTCP	bool	可省略	zero	adapter/outbound/anytls.go:104@NewAnyTLS	开关
 proxies/*/mptcp	direct	adapter/outbound.BasicOption.MPTCP	bool	可省略	zero	adapter/outbound/anytls.go:104@NewAnyTLS	开关
 proxies/*/mptcp	dns	adapter/outbound.BasicOption.MPTCP	bool	可省略	zero	adapter/outbound/anytls.go:104@NewAnyTLS	开关
@@ -1248,7 +1248,7 @@ proxies/*/mtu	openvpn	adapter/outbound.OpenVPNOption.MTU	int	可省略	zero	adap
 proxies/*/mtu	wireguard	adapter/outbound.WireGuardOption.MTU	int	可省略	zero	adapter/outbound/wireguard.go:457@NewWireGuard	整数
 proxies/*/mtu	zerotier	adapter/outbound.ZeroTierOption.MTU	int	可省略	zero	adapter/outbound/zerotier.go:1052@effectiveMTU	整数
 proxies/*/multiplex	sudoku	adapter/outbound.SudokuOption.Multiplex	string	可省略	zero	adapter/outbound/sudoku.go:180@NewSudoku	文本
-proxies/*/multiplexing	mieru	adapter/outbound.MieruOption.Multiplexing	string	可省略	zero	adapter/outbound/mieru.go:291@buildMieruClientConfig	文本
+proxies/*/multiplexing	mieru	adapter/outbound.MieruOption.Multiplexing	string	可省略	zero	adapter/outbound/mieru.go:291@buildMieruClientConfig	选项
 proxies/*/mux	gost-relay	adapter/outbound.GostRelayOption.Mux	bool	可省略	zero	adapter/outbound/gost_relay.go:68@ProxyInfo	开关
 proxies/*/name	anytls	adapter/outbound.AnyTLSOption.Name	string	必填	zero	adapter/outbound/anytls.go:98@NewAnyTLS	文本
 proxies/*/name	direct	adapter/outbound.DirectOption.Name	string	必填	zero	adapter/outbound/direct.go:71@NewDirectWithOption	文本
@@ -1290,16 +1290,16 @@ proxies/*/name-cert-verify	trusttunnel	adapter/outbound.TrustTunnelOption.NameCe
 proxies/*/name-cert-verify	tuic	adapter/outbound.TuicOption.NameCertVerify	string	可省略	zero	adapter/outbound/tuic.go:153@NewTuic	文本
 proxies/*/name-cert-verify	vless	adapter/outbound.VlessOption.NameCertVerify	string	可省略	zero	adapter/outbound/vless.go:190@StreamConnContext	文本
 proxies/*/name-cert-verify	vmess	adapter/outbound.VmessOption.NameCertVerify	string	可省略	zero	adapter/outbound/vmess.go:211@StreamConnContext	文本
-proxies/*/network	masque	adapter/outbound.MasqueOption.Network	string	可省略	zero	adapter/outbound/masque.go:158@NewMasque	协议选项或网络 ID
-proxies/*/network	trojan	adapter/outbound.TrojanOption.Network	string	可省略	zero	adapter/outbound/trojan.go:214@dialContext	协议选项或网络 ID
-proxies/*/network	vless	adapter/outbound.VlessOption.Network	string	可省略	zero	adapter/outbound/vless.go:156@StreamConnContext	协议选项或网络 ID
-proxies/*/network	vmess	adapter/outbound.VmessOption.Network	string	可省略	zero	adapter/outbound/vmess.go:176@StreamConnContext	协议选项或网络 ID
-proxies/*/network	zerotier	adapter/outbound.ZeroTierOption.Network	string	必填	zero	adapter/outbound/zerotier.go:202@NewZeroTier	协议选项或网络 ID
+proxies/*/network	masque	adapter/outbound.MasqueOption.Network	string	可省略	zero	adapter/outbound/masque.go:158@NewMasque	选项
+proxies/*/network	trojan	adapter/outbound.TrojanOption.Network	string	可省略	zero	adapter/outbound/trojan.go:214@dialContext	分支切换
+proxies/*/network	vless	adapter/outbound.VlessOption.Network	string	可省略	zero	adapter/outbound/vless.go:156@StreamConnContext	分支切换
+proxies/*/network	vmess	adapter/outbound.VmessOption.Network	string	可省略	zero	adapter/outbound/vmess.go:176@StreamConnContext	分支切换
+proxies/*/network	zerotier	adapter/outbound.ZeroTierOption.Network	string	必填	zero	adapter/outbound/zerotier.go:202@NewZeroTier	文本
 proxies/*/network-name	easytier	adapter/outbound.EasyTierOption.NetworkName	string	可省略	zero	adapter/outbound/easytier.go:144@NewEasyTier	文本
 proxies/*/network-secret	easytier	adapter/outbound.EasyTierOption.NetworkSecret	string	可省略	zero	adapter/outbound/easytier.go:98@structuredConfig	文本
 proxies/*/no-listener	easytier	adapter/outbound.EasyTierOption.NoListener	*bool	可省略	nil	adapter/outbound/easytier.go:104@structuredConfig	开关
 proxies/*/obfs	hysteria	adapter/outbound.HysteriaOption.Obfs	string	可省略	zero	adapter/outbound/hysteria.go:232@NewHysteria	文本
-proxies/*/obfs	hysteria2	adapter/outbound.Hysteria2Option.Obfs	string	可省略	zero	adapter/outbound/hysteria2.go:157@NewHysteria2	文本
+proxies/*/obfs	hysteria2	adapter/outbound.Hysteria2Option.Obfs	string	可省略	zero	adapter/outbound/hysteria2.go:157@NewHysteria2	分支切换
 proxies/*/obfs	ssr	adapter/outbound.ShadowSocksROption.Obfs	string	必填	zero	adapter/outbound/shadowsocksr.go:140@NewShadowSocksR	文本
 proxies/*/obfs-max-packet-size	hysteria2	adapter/outbound.Hysteria2Option.ObfsMaxPacketSize	int	可省略	zero	adapter/outbound/hysteria2.go:167@NewHysteria2	整数
 proxies/*/obfs-min-packet-size	hysteria2	adapter/outbound.Hysteria2Option.ObfsMinPacketSize	int	可省略	zero	adapter/outbound/hysteria2.go:166@NewHysteria2	整数
@@ -1651,7 +1651,7 @@ proxies/*/udp-over-stream	tuic	adapter/outbound.TuicOption.UDPOverStream	bool	�
 proxies/*/udp-over-stream-version	tuic	adapter/outbound.TuicOption.UDPOverStreamVersion	int	可省略	zero	adapter/outbound/tuic.go:103@ListenPacketContext	整数
 proxies/*/udp-over-tcp	ss	adapter/outbound.ShadowSocksOption.UDPOverTCP	bool	可省略	zero	adapter/outbound/shadowsocks.go:200@StreamConnContext	开关
 proxies/*/udp-over-tcp-version	ss	adapter/outbound.ShadowSocksOption.UDPOverTCPVersion	int	可省略	zero	adapter/outbound/shadowsocks.go:201@StreamConnContext	整数
-proxies/*/udp-relay-mode	tuic	adapter/outbound.TuicOption.UdpRelayMode	string	可省略	zero	adapter/outbound/tuic.go:176@NewTuic	文本
+proxies/*/udp-relay-mode	tuic	adapter/outbound.TuicOption.UdpRelayMode	string	可省略	zero	adapter/outbound/tuic.go:176@NewTuic	选项
 proxies/*/up	hysteria	adapter/outbound.HysteriaOption.Up	string	必填	zero	adapter/outbound/hysteria.go:142@Speed	文本
 proxies/*/up	hysteria2	adapter/outbound.Hysteria2Option.Up	string	可省略	zero	adapter/outbound/hysteria2.go:220@NewHysteria2	文本
 proxies/*/up	shadowquic	adapter/outbound.ShadowQuicOption.Up	string	可省略	zero	adapter/outbound/shadowquic.go:181@NewShadowQuic	文本

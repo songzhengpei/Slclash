@@ -10,6 +10,8 @@ import 'package:fl_clash/views/config/runtime_field_spec.dart';
 import 'package:fl_clash/views/config/runtime_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../mihomo/runtime_control_kind.dart';
+
 String _english(String zh, String en) => en;
 
 Document _roundTrip(Document input) {
@@ -573,6 +575,7 @@ void main() {
 // by path AND decoder branch, so alternatives (users, peers, hop-interval)
 // cannot silently disappear into the union schema.
 void _leaves() {
+  final controls = <String, Map<String, Set<String>>>{};
   final catalog = File(
     'docs/runtime-audit/field-inventory.tsv',
   ).readAsLinesSync().skip(1).map((line) => line.split('\t'));
@@ -651,6 +654,12 @@ void _leaves() {
             parent = child;
             continue;
           }
+          if (protocol.isNotEmpty) {
+            final byProtocol = controls.putIfAbsent(pattern, () => {});
+            byProtocol
+                .putIfAbsent(protocol, () => {})
+                .add(runtimeControlKind(spec, schema!));
+          }
           if (schema == 'list' || schema == 'map') {
             containers.add(pattern);
             continue;
@@ -694,6 +703,21 @@ void _leaves() {
         }
       }
     }
+  }
+  expect(controls['proxies/*/obfs']?['hysteria2'], {'分支切换'});
+  expect(controls['proxies/*/obfs']?['ssr'], {'文本'});
+  expect(controls['listeners/*/users']?['tuic'], {'对象'});
+  expect(controls['listeners/*/users']?['vmess'], {'列表'});
+  expect(controls['proxies/*/handshake-mode']?['mieru'], {'选项'});
+  expect(controls['proxies/*/hop-interval']?['hysteria2'], {'秒数或范围'});
+  final export = Platform.environment['SLCLASH_DECODER_FIXTURES'];
+  if (export != null) {
+    File('$export.controls.json').writeAsStringSync(
+      jsonEncode(
+        controls,
+        toEncodable: (v) => (v as Set<String>).toList()..sort(),
+      ),
+    );
   }
   expect(
     catalog.map((e) => e[0]).toSet().difference({
