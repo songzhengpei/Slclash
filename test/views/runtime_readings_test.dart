@@ -41,6 +41,16 @@ RuntimeInspection _fixture({
       'ntp': {'enable': true, 'interval': 30, 'write-to-system': true},
       'geo-auto-update': true,
       'geo-update-interval': 24,
+      'keep-alive-interval': 30,
+      'keep-alive-idle': 20,
+      'disable-keep-alive': true,
+      'etag-support': true,
+      'global-ua': 'TEST_PRIVATE',
+      'experimental': {
+        'quic-go-disable-gso': false,
+        'quic-go-disable-ecn': false,
+        'dialer-ip4p-convert': true,
+      },
     },
     'tun': {'enable': false, 'mtu': 1400},
     'listeners': [
@@ -95,6 +105,10 @@ RuntimeInspection _fixture({
         'mixed-port': 7999,
         'ipv6': false,
         'tcp-concurrent': true,
+        if (resources) ...{
+          'disable-keep-alive': true,
+          'experimental': {'quic-go-disable-gso': true},
+        },
       },
       'parsed': {
         'dns': {'enable': true, 'ipv6': false},
@@ -230,6 +244,37 @@ void main() {
       expect(find.textContaining(hint), findsOneWidget);
       if (key == 'geo-auto-update') await captureAudit(tester, 'geo-schedule');
       expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('resource flags and Android keep-alive explain process limits', (
+    tester,
+  ) async {
+    final fixture = _fixture(resources: true);
+    fixture.draft.update(['disable-keep-alive'], false);
+    await mountTools(
+      tester,
+      width: 320,
+      scale: 1.3,
+      page: RuntimeView(preview: fixture),
+    );
+    for (final (key, hint) in [
+      ('keep-alive-interval', 'Android 版内核'),
+      ('keep-alive-idle', 'Android 版内核'),
+      ('disable-keep-alive', 'Android 版内核'),
+      ('experimental.quic-go-disable-gso', '新建 QUIC'),
+      ('experimental.quic-go-disable-ecn', '新建 QUIC'),
+      ('experimental.dialer-ip4p-convert', '提取 IPv4'),
+      ('etag-support', '条件请求'),
+      ('global-ua', '资源请求'),
+    ]) {
+      await tester.enterText(find.byType(TextField), key);
+      await tester.pumpAndSettle();
+      if (key == 'keep-alive-interval' || key.endsWith('-gso'))
+        await captureAudit(tester, key);
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining(hint), findsOneWidget);
+      expect(find.textContaining('保存后预计启用保活'), findsNothing);
     }
   });
 

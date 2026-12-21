@@ -33,6 +33,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	constant.SetHomeDir(t.TempDir())
 	isRunning = true
 	t.Run("switch", checkRuntimeSwitch)
+	t.Run("flags", checkRuntimeFlags)
 	t.Run("dns", checkResolver)
 	t.Run("dnsPaths", checkDNSPaths)
 	t.Run("hostGeneration", checkHostGeneration)

@@ -51,6 +51,9 @@ const _names = <String, String>{
   'sub-rules': '子规则',
   'tunnels': '端口转发',
   'experimental': '实验选项',
+  'dialer-ip4p-convert': '转换 IP4P 地址',
+  'quic-go-disable-gso': '禁用 QUIC 分段卸载（GSO）',
+  'quic-go-disable-ecn': '禁用 QUIC 显式拥塞通知（ECN）',
   'secret': '控制器密钥',
   'interface-name': '出口网卡',
   'lan-allowed-ips': '允许访问网段',
@@ -209,9 +212,24 @@ extension _RuntimeFields on _RuntimeViewState {
 
   bool _managed(List<String> p) => runtimeManaged(draft.values, p);
 
+  // Keep the editor's literal negative keys. In readings show the feature
+  // and its state together, so "disable = on" is never ambiguous.
+  String? _disabledFeature(List<String> p) => switch (p) {
+    ['experimental', 'quic-go-disable-gso'] => t('QUIC 分段卸载（GSO）', 'QUIC GSO'),
+    ['experimental', 'quic-go-disable-ecn'] => t(
+      'QUIC 显式拥塞通知（ECN）',
+      'QUIC ECN',
+    ),
+    ['disable-keep-alive'] => t('TCP 保活', 'TCP keep-alive'),
+    _ => null,
+  };
+
   String _summary(List<String> p, dynamic v) {
     if (v == null) return '—';
     if (v is Map || v is List) return '${v.length} ${t('项', 'items')}';
+    if (v is bool && _disabledFeature(p) != null) {
+      return v ? t('已禁用', 'Disabled') : t('未禁用', 'Not disabled');
+    }
     if (v is bool) return v ? t('开启', 'On') : t('关闭', 'Off');
     if (v == '') return t('空', 'Empty');
     if (_secret(p) || v.toString().contains('://')) return '••••••';
@@ -390,24 +408,48 @@ extension _RuntimeFields on _RuntimeViewState {
       );
     }
     if (p.length == 1 &&
-        {'keep-alive-interval', 'keep-alive-idle'}.contains(p.first)) {
-      const disabled = ['disable-keep-alive'];
-      final flag = projection.field(disabled, readback);
-      if (flag.value == true) {
+        const {
+          'keep-alive-interval',
+          'keep-alive-idle',
+          'disable-keep-alive',
+        }.contains(p.first)) {
+      lines.add(
+        t(
+          'Android 版内核始终禁用 TCP 保活。开关和秒数会保留。',
+          'The Android core always disables TCP keep-alive. Your switch and timings are retained.',
+        ),
+      );
+    }
+    if (p.length == 1 && p.first == 'global-ua') {
+      lines.add(
+        t(
+          '内核下载资源时使用的默认请求头。单独指定的资源请求头优先。',
+          'Default User-Agent for core downloads. A resource can override it.',
+        ),
+      );
+    }
+    if (p.length == 1 && p.first == 'etag-support') {
+      lines.add(
+        t(
+          '内核更新资源时可用 ETag 发起条件请求，资源未变时沿用缓存。',
+          'The core can send conditional requests using ETags and reuse unchanged resources.',
+        ),
+      );
+    }
+    if (p.length == 2 && p.first == 'experimental') {
+      if (p.last == 'dialer-ip4p-convert') {
         lines.add(
-          flag.evidence == RuntimeEvidence.live
-              ? t(
-                  '当前已禁用保活，保留秒数设置。',
-                  'Keep-alive is disabled. Timings are retained.',
-                )
-              : t('配置预计禁用保活。', 'Keep-alive is expected to be disabled.'),
+          t(
+            '连接时从 IP4P 格式的 IPv6 地址中提取 IPv4 地址和端口。',
+            'Extract the IPv4 address and port from an IP4P IPv6 address when dialing.',
+          ),
         );
-      }
-      if (dirty && projection.changed(disabled)) {
+      } else if (_disabledFeature(p) != null) {
         lines.add(
-          valueAt(projection.proposed, disabled) == true
-              ? t('保存后预计禁用保活。', 'Saving would disable keep-alive.')
-              : t('保存后预计启用保活。', 'Saving would enable keep-alive.'),
+          t(
+            '进程开关影响新建 QUIC 套接字。允许使用时仍需系统支持。',
+            'This process flag affects new QUIC sockets. Actual use also requires system support.',
+          ),
         );
       }
     }
@@ -749,7 +791,7 @@ extension _RuntimeFields on _RuntimeViewState {
     final label =
         !_secret(p) && parent is List && value is Map && value['name'] is String
         ? value['name'] as String
-        : _title(p);
+        : _disabledFeature(p) ?? _title(p);
     // Ordered collections retain the editor's identity and order. A positional
     // match across snapshots could attribute a value to a different node.
     final positional = p.any((part) => int.tryParse(part) != null);

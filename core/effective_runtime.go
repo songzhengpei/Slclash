@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"strconv"
+
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/fakeip"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -22,6 +25,16 @@ func effectiveRuntime(expected string) map[string]any {
 	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
 	addParsedEvidence(snapshot, currentConfig, actual)
 	addDNSServiceEvidence(snapshot, currentConfig.DNS)
+	// These are process flags used when opening new sockets. They cannot
+	// establish GSO or ECN capability on the device or on an existing socket.
+	if currentConfig.Experimental != nil {
+		gso, _ := strconv.ParseBool(os.Getenv(initialGSO.name))
+		ecn, _ := strconv.ParseBool(os.Getenv(initialECN.name))
+		snapshot["live"].(map[string]any)["experimental"] = map[string]any{
+			"quic-go-disable-gso": gso, "quic-go-disable-ecn": ecn,
+			"dialer-ip4p-convert": resolver.GetIP4PEnable(),
+		}
+	}
 	if currentConfig.NTP != nil {
 		running, received, writeFailed := clockService.Status()
 		snapshot["live"].(map[string]any)["ntp"] = map[string]any{"enable": running}
