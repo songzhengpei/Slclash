@@ -16,10 +16,21 @@ RuntimeInspection _fixture({
   bool previous = false,
   bool pending = false,
   bool resources = false,
+  bool morePorts = false,
 }) {
   final base = exampleRuntime().draft;
   final data = <String, dynamic>{
     ...base.values,
+    if (morePorts) ...{
+      'external-controller': '127.0.0.1:9090',
+      'ss-config': 'ss://TEST_PRIVATE',
+      'vmess-config': 'vmess://TEST_PRIVATE',
+      'tuic-server': {
+        'enable': true,
+        'token': ['TEST_PRIVATE'],
+      },
+      'tunnels': ['tcp,TEST_PRIVATE', 'udp,TEST_PRIVATE'],
+    },
     if (resources) ...{
       'ntp': {'enable': true, 'interval': 30, 'write-to-system': true},
       'geo-auto-update': true,
@@ -82,7 +93,16 @@ RuntimeInspection _fixture({
       'parsed': {
         'dns': {'enable': true, 'ipv6': false},
       },
-      'parsedCounts': {'rules': 2, 'listeners': 2},
+      'parsedCounts': {'rules': 2, 'listeners': 2, if (morePorts) 'tunnels': 2},
+      if (morePorts) ...{
+        'controllerStarted': true,
+        'legacyStarted': {
+          'ss-config': true,
+          'vmess-config': false,
+          'tuic-server': true,
+        },
+        'tunnelStarted': [true, false],
+      },
       'inboundStarted': [true, false],
       'android': {
         'enable': true,
@@ -191,6 +211,8 @@ void main() {
       page: RuntimeView(preview: _fixture(resources: true)),
     );
     for (final (key, hint) in [
+      ('external-doh-server', '控制器密钥不保护'),
+      ('external-controller', '也能访问本机端口'),
       ('ntp.interval', '间隔为零时不启动'),
       ('ntp.write-to-system', '需要系统权限'),
       ('geo-auto-update', '资源页单独设置'),
@@ -499,6 +521,38 @@ void main() {
     });
   }
 
+  for (final scenario in [
+    'previous',
+    'dirty',
+    'global',
+    'expired',
+    'malformed',
+  ]) {
+    testWidgets('service receipts stay paired $scenario', (tester) async {
+      final sample = _fixture(
+        morePorts: true,
+        previous: scenario == 'previous',
+        pending: scenario == 'dirty',
+      );
+      if (scenario == 'global') sample.draft.switchScope(true);
+      if (scenario == 'malformed') {
+        sample.readback['tunnelStarted'] = [true];
+        sample.readback['controllerStarted'] = 'TEST_PRIVATE';
+        sample.readback.remove('legacyStarted');
+      }
+      await mountTools(tester, page: RuntimeView(preview: sample));
+      await _tap(tester, '端口与监听');
+      if (scenario == 'expired') {
+        expect(find.text('内核已启动'), findsNWidgets(4));
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('启动未核实'), findsNWidgets(6));
+      expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final width in [320.0, 384.0]) {
     for (final dark in [false, true]) {
       for (final blue in [false, true]) {
@@ -507,7 +561,7 @@ void main() {
         testWidgets('runtime tasks, IPv6, Android receipt and ports $label', (
           tester,
         ) async {
-          final sample = _fixture();
+          final sample = _fixture(morePorts: true);
           await mountTools(
             tester,
             width: width,
@@ -540,6 +594,11 @@ void main() {
           expect(find.textContaining('沿用全局认证设置'), findsOneWidget);
           expect(find.textContaining('已关闭账号认证'), findsOneWidget);
           await captureAudit(tester, 'listeners-$label');
+          await tester.ensureVisible(find.text('转发 #2'));
+          await tester.pumpAndSettle();
+          expect(find.text('内核已启动'), findsNWidgets(4));
+          expect(find.text('内核未启动'), findsNWidgets(2));
+          await captureAudit(tester, 'services-$label');
           expect(find.textContaining('未指定地址，可能对外开放'), findsOneWidget);
           expect(find.textContaining('TEST_PRIVATE'), findsNothing);
           await _tap(tester, '关闭');

@@ -1099,10 +1099,10 @@ tun/sendmsgx	D1	config.RawTun.SendMsgX	config/config.go:1748@parseTun	类型访�
 tun/stack	D1	config.RawTun.Stack	config/config.go:1697@parseTun	类型访问	应用或平台管理，订阅原文保留	—	Mips	只读	解析
 tun/strict-route	D1	config.RawTun.StrictRoute	config/config.go:1715@parseTun	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	开关	解析
 tun/udp-timeout	D1	config.RawTun.UDPTimeout	config/config.go:1736@parseTun	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	数值（s）	预计
-tunnels/*/address	D3	listener/config.Tunnel.Address	listener/listener.go:573@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	监听地址	预计
-tunnels/*/network	D3	listener/config.Tunnel.Network	listener/listener.go:569@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	列表	预计
+tunnels/*/address	D3	listener/config.Tunnel.Address	listener/listener.go:580@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	监听地址	预计
+tunnels/*/network	D3	listener/config.Tunnel.Network	listener/listener.go:576@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	列表	预计
 tunnels/*/proxy	D3	listener/config.Tunnel.Proxy	config/config.go:740@ParseRawConfig	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	引用	预计
-tunnels/*/target	D3	listener/config.Tunnel.Target	listener/listener.go:574@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	监听地址	预计
+tunnels/*/target	D3	listener/config.Tunnel.Target	listener/listener.go:581@PatchTunnel	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	监听地址	预计
 authentication/*	D3	config.RawConfig.Authentication	config/config.go:735@ParseRawConfig	容器访问	声明和实际绑定分别核对，未测对外可达	—	未声明	文本	预计
 dns/default-nameserver/*	D1	config.RawDNS.DefaultNameserver	config/config.go:1467@parseDNS	容器访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	解析地址	预计
 dns/direct-nameserver/*	D1	config.RawDNS.DirectNameServer	config/config.go:1462@parseDNS	容器访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	解析地址	预计
@@ -1259,4 +1259,4 @@ tun/route-address-set/*	D1	config.RawTun.RouteAddressSet	config/config.go:1717@p
 tun/route-exclude-address/*	D1	config.RawTun.RouteExcludeAddress	config/config.go:1718@parseTun	容器访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	文本	预计
 tun/route-exclude-address-set/*	D1	config.RawTun.RouteExcludeAddressSet	config/config.go:1719@parseTun	容器访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	文本	预计
 tunnels/*	D3	config.RawConfig.Tunnels	config/config.go:737@ParseRawConfig	容器访问	声明和实际绑定分别核对，未测对外可达	—	未声明	对象	预计
-tunnels/*/network/*	D3	listener/config.Tunnel.Network	listener/listener.go:569@PatchTunnel	容器访问	声明和实际绑定分别核对，未测对外可达	—	未声明	选项	预计
+tunnels/*/network/*	D3	listener/config.Tunnel.Network	listener/listener.go:576@PatchTunnel	容器访问	声明和实际绑定分别核对，未测对外可达	—	未声明	选项	预计

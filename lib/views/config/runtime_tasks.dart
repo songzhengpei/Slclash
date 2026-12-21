@@ -282,28 +282,113 @@ extension _RuntimeTasks on _RuntimeViewState {
     if (open == true && _current(origin, scope)) _open(['tun']);
   }
 
-  // Only a matched, ordered document can identify listener ordinals.
-  // Never pair an older sample with entries from the current preview.
-  List<bool> _inboundStates(Object? items) {
-    final raw = readback['inboundStarted'];
+  // Receipts are paired with the exact committed document and order.
+  // Even an unchanged row in a different draft has no matching receipt.
+  bool _pairedPort(String key) =>
+      !draft.global &&
+      !draft.dirty &&
+      !projection.previous &&
+      projection.submitted != null &&
+      readback.isNotEmpty &&
+      deepConfigEquals(projection.saved[key], projection.submitted![key]);
+
+  List<bool> _startStates(String key, String receipt) {
+    final items = projection.saved[key];
+    final raw = readback[receipt];
     if (items is! List ||
         raw is! List ||
         raw.length != items.length ||
         raw.any((e) => e is! bool) ||
-        projection.previous ||
-        !deepConfigEquals(items, projection.submitted?['listeners']) ||
-        valueAt(readback, ['parsedCounts', 'listeners']) != items.length) {
+        !_pairedPort(key) ||
+        valueAt(readback, ['parsedCounts', key]) != items.length) {
       return const [];
     }
     return raw.cast<bool>();
   }
 
+  String _startStatus(Object? started) => switch (started) {
+    true => t('内核已启动', 'Started by core'),
+    false => t('内核未启动', 'Not started'),
+    _ => t('启动未核实', 'Start unverified'),
+  };
+
+  Iterable<Widget> _extraPorts(BuildContext c) sync* {
+    final saved = projection.saved;
+    final tunnels = saved['tunnels'];
+    final labels = {
+      'external-controller': t('本地控制器', 'Local controller'),
+      'ss-config': 'Shadowsocks',
+      'vmess-config': 'VMess',
+      'tuic-server': 'TUIC',
+    };
+    final enabled = labels.keys.where(
+      (key) => key == 'tuic-server'
+          ? valueAt(saved, [key, 'enable']) == true
+          : saved[key] is String && (saved[key] as String).isNotEmpty,
+    );
+    if (enabled.isEmpty && (tunnels is! List || tunnels.isEmpty)) return;
+    yield const Divider(height: 24);
+    yield Text(
+      t('其他服务与转发', 'Services & forwarding'),
+      style: context.typography.controlLabel,
+    );
+    yield Text(
+      t(
+        '仅核对已配置的监听，不代表认证或转发成功。',
+        'A bound socket does not confirm authentication or delivery.',
+      ),
+      style: context.typography.supporting,
+    );
+    Widget row(String key, String label, Object? started) => ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(label, style: context.typography.controlLabel),
+          Text(
+            _startStatus(started),
+            style: context.typography.supporting.copyWith(
+              color: Theme.of(c).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      onTap: () => Navigator.pop(c, [key]),
+    );
+    for (final key in enabled) {
+      final state = key == 'external-controller'
+          ? readback['controllerStarted']
+          : valueAt(readback, ['legacyStarted', key]);
+      yield row(key, labels[key]!, _pairedPort(key) ? state : null);
+    }
+    if (tunnels is List && tunnels.isNotEmpty) {
+      final states = _startStates('tunnels', 'tunnelStarted');
+      var limit = 8;
+      yield StatefulBuilder(
+        builder: (context, more) => Column(
+          children: [
+            for (var i = 0; i < tunnels.length && i < limit; i++)
+              row(
+                'tunnels',
+                t('转发 #${i + 1}', 'Forward #${i + 1}'),
+                states.isEmpty ? null : states[i],
+              ),
+            if (limit < tunnels.length)
+              TextButton(
+                onPressed: () => more(() => limit += 8),
+                child: Text(t('显示更多转发', 'More forwards')),
+              ),
+          ],
+        ),
+      );
+    }
+  }
+
   Widget _inboundRow(int index, Map item, List<bool> states) {
-    final status = states.isEmpty
-        ? t('启动未核实', 'Start unverified')
-        : states[index]
-        ? t('内核已启动', 'Started by core')
-        : t('内核未启动', 'Not started');
+    final status = _startStatus(states.isEmpty ? null : states[index]);
     final protocol = switch (item['type']) {
       'socks' => 'SOCKS',
       'mixed' => t('混合', 'Mixed'),
@@ -355,7 +440,7 @@ extension _RuntimeTasks on _RuntimeViewState {
               ),
             );
           }
-          final states = _inboundStates(items);
+          final states = _startStates('listeners', 'inboundStarted');
           return AlertDialog(
             constraints: const BoxConstraints(maxWidth: 324),
             insetPadding: const EdgeInsets.symmetric(
@@ -431,6 +516,7 @@ extension _RuntimeTasks on _RuntimeViewState {
                       ],
                     ),
                   ),
+                ..._extraPorts(c),
               ],
             ),
             actions: [
@@ -444,7 +530,8 @@ extension _RuntimeTasks on _RuntimeViewState {
       ),
     );
     if (selection == null || !_current(origin, scope)) return;
-    if (valueAt(draft.values, selection) is List) {
+    final value = valueAt(draft.values, selection);
+    if (value is List || value is Map) {
       _open(selection);
     } else {
       await _edit(selection);

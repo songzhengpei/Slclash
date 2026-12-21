@@ -287,6 +287,22 @@ extension _RuntimeFields on _RuntimeViewState {
       );
       lines.add(t('仅为本次快照，可能来自缓存。', 'Snapshot only. May be cached.'));
     }
+    if (p.length == 1 && p.first == 'external-doh-server') {
+      lines.add(
+        t(
+          '此路径使用本地控制器端口，控制器密钥不保护 DoH 请求。',
+          'This path shares the local controller port. Its API secret does not protect DoH requests.',
+        ),
+      );
+    }
+    if (p.length == 1 && p.first == 'external-controller') {
+      lines.add(
+        t(
+          '仅限本机访问。其他应用也能访问本机端口，建议设置控制器密钥。',
+          'Local apps can also access the loopback port. Set a controller secret.',
+        ),
+      );
+    }
     if (p.length == 1 &&
         const {'geo-auto-update', 'geo-update-interval'}.contains(p.first)) {
       lines.add(
