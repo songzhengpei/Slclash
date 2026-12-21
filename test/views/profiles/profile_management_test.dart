@@ -1,4 +1,5 @@
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/status_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -8,6 +9,7 @@ import 'package:fl_clash/views/profiles/profiles.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -113,6 +115,92 @@ void main() {
         );
       });
 
+      for (final denied in [false, true]) {
+        testWidgets(
+          'explicit copy sends only the chosen profile link denied=$denied',
+          (tester) async {
+            globalState.container = ProviderContainer();
+            addTearDown(globalState.container.dispose);
+            addTearDown(() => tester.binding.setSurfaceSize(null));
+            await tester.binding.setSurfaceSize(const Size(384, 854));
+            final messenger = tester.binding.defaultBinaryMessenger;
+            final writes = <String>[];
+            var reads = 0;
+            messenger.setMockMethodCallHandler(SystemChannels.platform, (
+              call,
+            ) async {
+              if (call.method == 'Clipboard.getData') reads++;
+              if (call.method == 'Clipboard.setData') {
+                writes.add((call.arguments as Map)['text'] as String);
+                if (denied) {
+                  throw PlatformException(
+                    code: 'denied',
+                    message: 'PRIVATE ${writes.last}',
+                  );
+                }
+              }
+              return null;
+            });
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(
+                SystemChannels.platform,
+                null,
+              ),
+            );
+            const url = 'https://example.invalid/test?a=PRIVATE%2B1&x=2#test';
+            await tester.pumpWidget(
+              ProviderScope(
+                overrides: [
+                  viewSizeProvider.overrideWithBuild(
+                    (_, _) => const Size(384, 854),
+                  ),
+                  profilesStateProvider.overrideWithValue(
+                    ProfilesState(
+                      profiles: [
+                        _profile(0),
+                        _profile(1).copyWith(url: url),
+                      ],
+                      currentProfileId: 0,
+                      columns: 1,
+                    ),
+                  ),
+                ],
+                child: _host(
+                  spec,
+                  const StatusManager(renewal: true, child: ProfilesView()),
+                ),
+              ),
+            );
+            final action = find.byKey(const ValueKey('menu')).last;
+            await tester.tap(action);
+            await tester.pumpAndSettle();
+            await tester.tapAt(const Offset(5, 5));
+            await tester.pumpAndSettle();
+            expect(writes, isEmpty);
+            await tester.tap(action);
+            await tester.pumpAndSettle();
+            final label = AppLocalizations.current;
+            await tester.tap(find.text(label.copyLink));
+            await tester.pumpAndSettle();
+            expect(writes, [url]);
+            expect(reads, 0);
+            expect(
+              find.textContaining('PRIVATE', findRichText: true),
+              findsNothing,
+            );
+            expect(
+              find.text(label.copySuccess),
+              denied ? findsNothing : findsOneWidget,
+            );
+            expect(
+              find.text('Could not copy the profile link.'),
+              denied ? findsOneWidget : findsNothing,
+            );
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox());
+          },
+        );
+      }
       for (final file in [true, false]) {
         testWidgets(
           'menu file=$file clears navigation and scrolls on short screens',

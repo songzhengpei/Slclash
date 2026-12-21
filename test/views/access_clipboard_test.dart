@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/status_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -32,9 +33,14 @@ Future<ProviderContainer> _mount(
   WidgetTester tester, {
   AccessControlProps selection = initial,
   required Future<String?> Function() read,
+  Future<void> Function(String)? write,
 }) async {
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      await write!((call.arguments as Map)['text'] as String);
+      return null;
+    }
     if (call.method != 'Clipboard.getData') return null;
     return {'text': await read()};
   });
@@ -62,7 +68,7 @@ Future<ProviderContainer> _mount(
         globalState.measure = Measure.of(context, 1.3);
         return UncontrolledProviderScope(
           container: local,
-          child: const AccessView(),
+          child: const StatusManager(renewal: true, child: AccessView()),
         );
       },
     ),
@@ -74,7 +80,9 @@ Future<ProviderContainer> _mount(
     await tester.tap(find.text(labels.action));
     await tester.pumpAndSettle();
   }
-  await tester.tap(find.text(labels.clipboardImport));
+  await tester.tap(
+    find.text(write == null ? labels.clipboardImport : labels.clipboardExport),
+  );
   await tester.pumpAndSettle();
   return local;
 }
@@ -115,6 +123,46 @@ void main() {
   );
 
   for (final mode in AccessControlMode.values) {
+    for (final denied in [false, true]) {
+      testWidgets('export active package list only $mode denied=$denied', (
+        tester,
+      ) async {
+        final selection = initial.copyWith(
+          mode: mode,
+          acceptList: ['app.one', 'app.two'],
+          rejectList: ['test.hidden', 'test.offline'],
+        );
+        final sent = <String>[];
+        final container = await _mount(
+          tester,
+          selection: selection,
+          read: () async => fail('Export must not read the clipboard'),
+          write: (text) async {
+            sent.add(text);
+            if (denied) {
+              throw PlatformException(code: 'denied', message: 'PRIVATE $text');
+            }
+          },
+        );
+        expect(sent, [
+          mode == AccessControlMode.acceptSelected
+              ? 'app.one\napp.two'
+              : 'test.hidden\ntest.offline',
+        ]);
+        expect(container.read(accessControlStateProvider), selection);
+        expect(
+          container.read(vpnSettingProvider).accessControlProps,
+          selection,
+        );
+        expect(
+          find.textContaining('复制失败'),
+          denied ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('PRIVATE'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
     testWidgets('replace only the $mode draft after confirmation at 320 dp', (
       tester,
     ) async {
