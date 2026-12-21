@@ -651,12 +651,6 @@ func handleGetMemory(fn func(value string)) {
 	}()
 }
 
-// normalizeRawConfig is the single normalization entry for the config API so
-// path-based reads and any future callers produce identical RawConfig.
-func normalizeRawConfig(buf []byte) (*config.RawConfig, error) {
-	return config.UnmarshalRawConfig(buf)
-}
-
 func handleGetConfig(path string) (*config.RawConfig, error) {
 	bytes, err := previews.read(path)
 	if err != nil {
@@ -763,27 +757,15 @@ func handleMaterializeProfileSnapshot(paramsString string) (ProxiesData, string)
 		return ProxiesData{}, err.Error()
 	}
 
-	// 解析 raw config 获取 proxy group names
-	rawCfg, err := config.UnmarshalRawConfig(buf)
+	// ParseRawConfig can reorder groups. Use the pre-sort manifest.
+	// ParseRawConfig temporarily changes global settings during parsing.
+	runLock.Lock()
+	cfg, groups, err := prepareDocument(buf)
+	runLock.Unlock()
 	if err != nil {
 		return ProxiesData{}, err.Error()
 	}
-
-	// 解析完整 config（包含 provider 展开），但不 ApplyConfig
-	cfg, err := config.Parse(buf)
-	if err != nil {
-		return ProxiesData{}, err.Error()
-	}
-
-	// 从 raw config 提取 proxy group names
-	nameList := make([]string, 0, len(rawCfg.ProxyGroup))
-	for _, mapping := range rawCfg.ProxyGroup {
-		name, ok := mapping["name"].(string)
-		if !ok || name == "" {
-			continue
-		}
-		nameList = append(nameList, name)
-	}
+	nameList := groups.names
 
 	// 构建 proxies map：合并 direct proxies + provider proxies
 	proxies := make(map[string]constant.Proxy, len(cfg.Proxies))

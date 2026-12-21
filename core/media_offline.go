@@ -10,7 +10,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/provider"
-	"github.com/metacubex/mihomo/config"
 )
 
 // Offline probes may only use the requested source and its own local cache.
@@ -98,7 +97,7 @@ func (b *mediaBatch) loadOffline(path string) bool {
 	if err != nil {
 		return false
 	}
-	cfg, err := config.UnmarshalRawConfig(raw)
+	cfg, err := normalizeRawConfig(raw)
 	if err != nil {
 		return false
 	}

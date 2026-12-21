@@ -268,7 +268,7 @@ func validateConfigFile(path string) error {
 	if len(buf) == 0 {
 		return fmt.Errorf("configuration file %s is empty", path)
 	}
-	raw, err := config.UnmarshalRawConfig(buf)
+	raw, err := normalizeRawConfig(buf)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ type groupManifest struct {
 
 func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 	var groups groupManifest
-	raw, err := config.UnmarshalRawConfig(buf)
+	raw, err := normalizeRawConfig(buf)
 	if err != nil {
 		return nil, groups, err
 	}
@@ -363,6 +363,9 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 }
 
 func installDocumentLocked(next *config.Config, groups groupManifest, params *SetupParams, digest string) error {
+	if err := resetProfileFlags(next); err != nil {
+		return err
+	}
 	advanceSelectionEpoch()
 	// Never inherit permission to persist from a previous runtime, even
 	// with identical YAML. Dependency verification grants it explicitly.

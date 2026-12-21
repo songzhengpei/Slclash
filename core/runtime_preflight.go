@@ -20,7 +20,7 @@ func runtimePreflight(path string) string {
 	if err != nil || len(data) == 0 {
 		return "yaml"
 	}
-	raw, err := config.UnmarshalRawConfig(data)
+	raw, err := normalizeRawConfig(data)
 	if err != nil {
 		return "yaml"
 	}

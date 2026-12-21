@@ -18,7 +18,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/common/utils"
-	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -234,7 +233,7 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	rawCfg, err := config.UnmarshalRawConfig(bytes)
+	rawCfg, err := normalizeRawConfig(bytes)
 	if err != nil {
 		return nil, err
 	}
