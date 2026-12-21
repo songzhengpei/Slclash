@@ -237,6 +237,33 @@ void main() {
     expect(draft.values['proxies'][0]['private-key'], 'updated');
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'HTTP header named key cannot enable PEM paste or accept newlines',
+    (tester) async {
+      final doc = <String, dynamic>{
+        'proxies': [
+          {
+            'type': 'http',
+            'headers': {'key': 'value'},
+          },
+        ],
+      };
+      final spec = RuntimeFieldSpec(doc, ['proxies', '0', 'headers', 'key']);
+      final control = RuntimeFieldControl(spec, 'value', (zh, en) => en);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: StatefulBuilder(builder: control.build)),
+        ),
+      );
+      expect(find.text('Paste original'), findsNothing);
+      control.text = 'new\rvalue';
+      expect(control.parse(), isNull);
+      expect(control.error, contains('line breaks'));
+      control.text = 'new';
+      expect(control.parse(), 'new');
+    },
+  );
+
   test('OpenVPN keys and certificates preserve original PEM and paths', () {
     for (final key in [
       'ca',

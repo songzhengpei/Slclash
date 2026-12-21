@@ -4,28 +4,44 @@ typedef RuntimeTranslate = String Function(String zh, String en);
 
 // The same scalar accepts a file path or an inline certificate / key.
 // Do not enable multi-line input for ordinary passwords or HTTP headers.
-bool _blockSecret(RuntimeFieldSpec spec, dynamic original) {
-  if (!_secret(spec.path)) return false;
-  if (original is String && _hasBreak(original)) return true;
+bool _headerValue(RuntimeFieldSpec spec) => spec.parent
+    .split('/')
+    .any(
+      (part) => const {
+        'header',
+        'headers',
+        'ws-headers',
+      }.contains(part.toLowerCase().replaceAll('_', '-').replaceAll('ſ', 's')),
+    );
+
+bool _blockSecret(RuntimeFieldSpec spec) {
+  if (!_secret(spec.path) || _headerValue(spec)) return false;
   final name = spec.path.last
       .toLowerCase()
       .replaceAll('_', '-')
       .replaceAll('ſ', 's');
-  return const {
-    'ca',
-    'cert',
-    'certificate',
-    'client-auth-cert',
-    'private-key',
-    'public-key',
-    'local-private-key',
-    'local-public-key',
-    'key',
-    'ech-key',
-    'tls-auth',
-    'tls-crypt',
-    'tls-crypt-v2',
-  }.contains(name);
+  // User-named members (e.g. a listener account named "key") are
+  // not certificates. Only statically declared options may accept PEM.
+  final declared = runtimeFieldsFor(
+    spec.root,
+    spec.path.sublist(0, spec.path.length - 1),
+  );
+  return declared[name] == 'string' &&
+      const {
+        'ca',
+        'cert',
+        'certificate',
+        'client-auth-cert',
+        'private-key',
+        'public-key',
+        'local-private-key',
+        'local-public-key',
+        'key',
+        'ech-key',
+        'tls-auth',
+        'tls-crypt',
+        'tls-crypt-v2',
+      }.contains(name);
 }
 
 bool _hasBreak(String value) => value.contains('\n') || value.contains('\r');
@@ -235,12 +251,18 @@ class RuntimeFieldControl {
         if (next.flags.isNotEmpty) next.flags,
       ].join(',');
     }
+    if (kind == 'string' &&
+        text != value &&
+        _hasBreak(text) &&
+        _headerValue(spec)) {
+      return fail(t('请求头不能含换行。', 'Headers must not contain line breaks.'));
+    }
     // Some IMEs commit pasted text as a single keyboard update, bypassing
     // the paste action. A single-line password field filters LF first.
     // Never accept a newly flattened PEM as if it were a file path.
     if (kind == 'string' &&
         text != value &&
-        _blockSecret(spec, value) &&
+        _blockSecret(spec) &&
         text.contains('-----BEGIN ') &&
         !text.contains('\n')) {
       return fail(
@@ -679,7 +701,7 @@ class RuntimeFieldControl {
                 text: t('保留原值', 'Keep original'),
             },
           )
-        else if (kind == 'string' && _blockSecret(spec, value))
+        else if (kind == 'string' && _blockSecret(spec))
           _RuntimeSecretBlock(
             key: ValueKey('runtime-value-$_selection'),
             initialValue: text,

@@ -1359,6 +1359,8 @@ extension _RuntimeFields on _RuntimeViewState {
                       _displayPath(p).join(' / '),
                       style: context.typography.supporting,
                     ),
+                    if (adding && spec.accountType != null && notice != null)
+                      Text(notice, style: context.typography.supporting),
                     if (!adding) ...[
                       const SizedBox(height: 8),
                       Text(
