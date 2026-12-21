@@ -2,6 +2,27 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7354 阶段交付
+
+[业务源码 8da75c9f](https://github.com/songzhengpei/Slclash/commit/8da75c9fd1c8d946cc8ddb2c7aad126284054563) · [前后对比与四张样图](dns-clock.md) · [独立复核](independent.md) · [进度表](tasks.csv)
+
+|问题|变化|
+|---|---|
+|Fake-IP 切换地址池后可能继续分配旧地址|内存与磁盘均核对地址范围。保留老版缓存，新版首次重新分配。运行配置中分别标出两个地址族的存储和启用情况。|
+|迟到的 NTP 响应清空新订阅的时钟偏移|按服务实例核对并绑定应用会话。暂停或关闭时撤销。区分正在等待、收到响应和系统写入失败。|
+|地理数据库更新周期容易混淆|在内核字段说明 Android 实际使用资源页的检查计划。|
+
+|内容|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7354/SlClash7354.apk)|`ee293202e77d4fdb9bf1275db1782ff804b272cff8afa21f8360a21588cbe67b`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7354/SlClash7354.zip)|`137adca56f3e39f83d2930b03be0da4329a22daf9634565297b9d099f669c654`|
+
+[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7354/SHA256.txt)与两份下载逐字节回查通过。包名 com.slclash.app.qa17.profile，版本码 1793167354，QA17 签名一致，旧包保留。核验 1,032 个有效载荷条目、12 个 ARM64 原生库、16 KiB 对齐及解包一致性。扫描未发现私密样本及签名私钥，确认存在地址池和校时标记。
+
+全仓首轮一处旧标签查找失败，更新测试后在隔离构建副本重新运行，Flutter 2,528 项通过，3 项既有跳过同 7353。Profile 参数专项 78 项通过。分析 95 条提示，无错误或警告。Go 四包 168 个通过事件含子测试，34 项补丁检查及 3 项 CMFA、5 项 TUN 主机检查通过。Fake-IP 和 NTP 依赖包各通过 5 轮竞争检测。未触发正式或 Beta 发布。
+
+**使用限制**　7354 的旧式 Shadowsocks、VMess、顶层转发及本地控制器在端口已被占用时可能误报成功。旧式 Shadowsocks 的 TCP 绑定失败还可能残留 UDP 端口。这些是构建期间用回环服务新复现的问题，属于第 22 项。不得将本包作为端口冲突已修复或手机系统验收的证据。
+
 ## 7353 阶段交付
 
 [应用源码 14cca559](https://github.com/songzhengpei/Slclash/commit/14cca55906edcdae27d92059c6b8395dcffce803) · [独立复核](independent.md) · [逐项进度](tasks.csv)
