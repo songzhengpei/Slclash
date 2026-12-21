@@ -26,6 +26,8 @@
 
 [`ntp-ownership.patch`](ntp-ownership.patch) prevents an old UDP response or service shutdown from overwriting the replacement clock. Cancellation alone does not invalidate a pending reply. The service checks ownership under the replacement lock and clears the previous offset on replacement or disable. Status exposes only activation, response and system-write failure flags. The wrapper's `TestRuntimeConsumers` drives two loopback servers in reverse reply order with system clock writes disabled.
 
+[`legacy-bind.patch`](legacy-bind.patch) shares the app's existing named-listener socket reservation code with the legacy listener constructors. A failed TCP bind had left a live UDP worker before the constructor returned, beyond the reach of wrapper cleanup. VMess stops its service on startup failure. Unchanged TUIC requests retain the listener even when its effective datagram limit differs from the requested one.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

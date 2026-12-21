@@ -85,6 +85,10 @@ void main() {
       for (final (input, output) in [
         ('rules[8]', 'rules[8]'),
         ('ntp.interval', 'ntp.interval'),
+        ('tunnels[1].address', 'tunnels[1].address'),
+        ('tunnels[2].PRIVATE', 'core'),
+        ('vmess-config', 'vmess-config'),
+        ('tuic-server.listen', 'tuic-server.listen'),
         ('ntp.interval.PRIVATE', 'core'),
         ('PRIVATE', 'core'),
       ]) {

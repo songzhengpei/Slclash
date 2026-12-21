@@ -31,6 +31,7 @@ class MihomoPatcher {
       'rule-snapshot.patch',
       'fake-ip-pool-scope.patch',
       'ntp-ownership.patch',
+      'legacy-bind.patch',
     ]) {
       _applyPatch(name);
     }

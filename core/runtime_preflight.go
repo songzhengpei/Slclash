@@ -49,6 +49,9 @@ func invalidClockInterval(c *config.RawConfig) bool {
 }
 
 func checkRuntimeReferences(c *config.RawConfig) string {
+	if reason := invalidBindings(c); reason != "" {
+		return reason
+	}
 	if invalidClockInterval(c) {
 		return "ntp.interval"
 	}

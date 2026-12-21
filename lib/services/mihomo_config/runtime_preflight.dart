@@ -91,9 +91,14 @@ Future<void> validatePreview(
     final safe = RegExp(
       r'^(yaml|rules|sub-rules|proxy-groups|proxies|listeners|proxy-providers|rule-providers|dns)(\[\d+\])?(\.(type|name|url|payload|behavior|empty-fallback|use|proxies|listen|nameserver|proxy-server-nameserver))?$',
     );
+    final binding = RegExp(
+      r'^(ss-config|vmess-config|tuic-server\.listen|tunnels\[\d+\]\.(network|address|target))$',
+    );
     throw InvalidDraft(
       ordinal,
-      error == 'ntp.interval' || safe.hasMatch(error) ? error : 'core',
+      error == 'ntp.interval' || binding.hasMatch(error) || safe.hasMatch(error)
+          ? error
+          : 'core',
     );
   }
 }

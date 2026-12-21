@@ -5,6 +5,16 @@ import "testing"
 func TestRuntimeOfflinePreflight(t *testing.T) {
 	active := currentConfig
 	for input, want := range map[string]string{
+		"vmess-config: bad":                                                                   "vmess-config",
+		"ss-config: bad":                                                                      "ss-config",
+		"tuic-server: {enable: true, listen: ''}":                                             "tuic-server.listen",
+		"tuic-server: {enable: false, listen: ''}":                                            "",
+		"vmess-config: 'vmess://local:PRIVATE@127.0.0.1:1234'":                                "",
+		"tunnels: [{network: [], address: '127.0.0.1:1', target: 'test.invalid:80'}]":         "tunnels[0].network",
+		"tunnels: [{network: [other], address: '127.0.0.1:1', target: 'test.invalid:80'}]":    "tunnels[0].network",
+		"tunnels: [{network: [tcp], address: '127.0.0.1:1', target: 'bad'}]":                  "tunnels[0].target",
+		"tunnels: [{network: [tcp], address: 'bad', target: 'test.invalid:80'}]":              "tunnels[0].address",
+		"tunnels: ['tcp/udp,127.0.0.1:88,test.invalid:80,DIRECT']":                            "",
 		"ntp: {enable: true, interval: 153722868}":                                            "ntp.interval",
 		"ntp: {enable: true, interval: 153722867}":                                            "",
 		"ntp: {enable: false, interval: 153722868}":                                           "",

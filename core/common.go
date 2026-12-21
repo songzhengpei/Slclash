@@ -89,7 +89,9 @@ func updateListeners() error {
 	listeners := currentConfig.Listeners
 	general := currentConfig.General
 	listener.PatchInboundListeners(listeners, tunnel.Tunnel, true)
-	listener.PatchTunnel(currentConfig.Tunnels, tunnel.Tunnel)
+	if err := startForwards(currentConfig.Tunnels); err != nil {
+		return err
+	}
 	if err := checkInbounds(currentConfig, currentGroups.inboundNames); err != nil {
 		return err
 	}
@@ -122,7 +124,7 @@ func stopListeners() {
 	clockService.ReCreateNTPService("", 0, "", nil, false)
 	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.PatchInboundListeners(map[string]constant.InboundListener{}, tunnel.Tunnel, true)
-	listener.PatchTunnel(nil, tunnel.Tunnel)
+	releaseForwards(nil)
 	listener.ReCreateHTTP(0, tunnel.Tunnel)
 	listener.ReCreateSocks(0, tunnel.Tunnel)
 	listener.ReCreateRedir(0, tunnel.Tunnel)
@@ -249,6 +251,16 @@ func verifyConfiguredListeners() error {
 	}
 	actual := listener.GetPorts()
 	wanted := currentConfig.General
+	// GetPorts contains credentials. Never include its values in errors.
+	if (wanted.ShadowSocksConfig != "") != (actual.ShadowSocksConfig != "") {
+		return errors.New("ss-config did not start")
+	}
+	if (wanted.VmessConfig != "") != (actual.VmessConfig != "") {
+		return errors.New("vmess-config did not start")
+	}
+	if wanted.TuicServer.Enable != listener.GetTuicConf().Enable {
+		return errors.New("tuic-server did not start")
+	}
 	for _, port := range []struct {
 		name           string
 		actual, wanted int
@@ -277,6 +289,9 @@ func validateConfigFile(path string) error {
 	raw, err := normalizeRawConfig(buf)
 	if err != nil {
 		return err
+	}
+	if reason := invalidBindings(raw); reason != "" {
+		return errors.New(reason)
 	}
 	if invalidClockInterval(raw) {
 		return errors.New("ntp.interval")
@@ -347,6 +362,9 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 	if err != nil {
 		return nil, groups, err
 	}
+	if reason := invalidBindings(raw); reason != "" {
+		return nil, groups, errors.New(reason)
+	}
 	if invalidClockInterval(raw) {
 		return nil, groups, errors.New("ntp.interval")
 	}
@@ -404,6 +422,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL
 	}
+	releaseForwards(next.Tunnels)
 	releaseChangedPorts(next.General)
 	observeInbounds(next)
 	currentConfig, currentGroups = next, groups
@@ -412,13 +431,14 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	// only once this document has passed listener verification.
 	staged := *next
 	staged.NTP = &config.NTP{}
+	staged.Tunnels = nil
 	if !isRunning {
 		// hub.ApplyConfig forces ports open, even when the Android session
 		// owner has not yet authorized start. Keep these for updateListeners.
 		g := *next.General
 		g.Port, g.SocksPort, g.MixedPort, g.RedirPort, g.TProxyPort = 0, 0, 0, 0, 0
 		g.ShadowSocksConfig, g.VmessConfig, g.TuicServer = "", "", LC.TuicServer{}
-		staged.General, staged.Listeners, staged.Tunnels = &g, nil, nil
+		staged.General, staged.Listeners = &g, nil
 	}
 	hub.ApplyConfig(&staged)
 	externalProviders.AdvanceLocked(true)
@@ -431,6 +451,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 		}
 	}
 	if err := updateListeners(); err != nil {
+		stopListeners()
 		return err
 	}
 	activeConfigSHA = digest

@@ -1,0 +1,219 @@
+diff --git a/listener/bind_attempt.go b/listener/bind_attempt.go
+new file mode 100644
+index 0000000..90196ac
+--- /dev/null
++++ b/listener/bind_attempt.go
+@@ -0,0 +1,92 @@
++package listener
++
++import (
++	"context"
++	"fmt"
++	C "github.com/metacubex/mihomo/constant"
++	"net"
++	"strings"
++)
++
++// A multi-address constructor can start serving its first socket before
++// asking for the next one. Reserve the entire range using the original
++// dialer (including routing marks), then hand the actual sockets to Mihomo.
++// Closing probe sockets and rebinding would leave a race. TLS setup can
++// also fail after bind and before a listener object is returned.
++type inboundAttempt struct {
++	C.InboundListenConfig
++	addresses []string
++	dual      bool
++	tcp       map[string]net.Listener
++	udp       map[string]net.PacketConn
++}
++
++func (a *inboundAttempt) reserveTCP(ctx context.Context, network string) error {
++	a.tcp = make(map[string]net.Listener)
++	for _, addr := range a.addresses {
++		if a.tcp[addr] != nil {
++			return fmt.Errorf("duplicate TCP address")
++		}
++		l, err := a.InboundListenConfig.Listen(ctx, network, addr)
++		if err != nil {
++			return err
++		}
++		a.tcp[addr] = l
++	}
++	return nil
++}
++
++func (a *inboundAttempt) Listen(ctx context.Context, network, address string) (net.Listener, error) {
++	if a.tcp == nil {
++		if err := a.reserveTCP(ctx, network); err != nil {
++			return nil, err
++		}
++	}
++	if l := a.tcp[address]; l != nil {
++		return l, nil
++	}
++	return nil, fmt.Errorf("unexpected TCP listener address")
++}
++
++func (a *inboundAttempt) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
++	if a.udp == nil {
++		// Shadowsocks starts its UDP workers before requesting TCP.
++		if a.dual && a.tcp == nil {
++			if err := a.reserveTCP(ctx, "tcp"); err != nil {
++				return nil, err
++			}
++		}
++		a.udp = make(map[string]net.PacketConn)
++		for _, addr := range a.addresses {
++			if a.udp[addr] != nil {
++				return nil, fmt.Errorf("duplicate UDP address")
++			}
++			l, err := a.InboundListenConfig.ListenPacket(ctx, network, addr)
++			if err != nil {
++				return nil, err
++			}
++			a.udp[addr] = l
++		}
++	}
++	if l := a.udp[address]; l != nil {
++		return l, nil
++	}
++	return nil, fmt.Errorf("unexpected UDP listener address")
++}
++
++// NewBindAttempt stages all addresses before any worker takes a socket.
++// Call finish after the constructor returns to release a failed attempt.
++func NewBindAttempt(lc C.InboundListenConfig, addresses string, dual bool) (C.InboundListenConfig, func(bool)) {
++	a := &inboundAttempt{InboundListenConfig: lc, addresses: strings.Split(addresses, ","), dual: dual}
++	return a, func(ok bool) {
++		if ok {
++			return
++		}
++		for _, l := range a.tcp {
++			_ = l.Close()
++		}
++		for _, l := range a.udp {
++			_ = l.Close()
++		}
++	}
++}
+diff --git a/listener/legacy_test.go b/listener/legacy_test.go
+new file mode 100644
+index 0000000..5dbe7c8
+--- /dev/null
++++ b/listener/legacy_test.go
+@@ -0,0 +1,51 @@
++package listener
++
++import (
++	"net"
++	"testing"
++
++	LC "github.com/metacubex/mihomo/listener/config"
++	"github.com/metacubex/mihomo/tunnel"
++)
++
++func TestLegacyBindFailureReleasesUDP(t *testing.T) {
++	l, err := net.Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer l.Close()
++	addr := l.Addr().String()
++	checkUDP := func() {
++		p, err := net.ListenPacket("udp4", addr)
++		if err != nil {
++			t.Fatal("occupied UDP", err)
++		}
++		p.Close()
++	}
++	checkUDP()
++	ReCreateShadowSocks("ss://aes-128-gcm:fixture@"+addr, tunnel.Tunnel)
++	defer ReCreateShadowSocks("", tunnel.Tunnel)
++	if GetPorts().ShadowSocksConfig != "" {
++		t.Fatal("reported occupied TCP listener")
++	}
++	checkUDP()
++}
++
++func TestUnchangedTuicKeepsListener(t *testing.T) {
++	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	cfg := LC.TuicServer{Enable: true, Listen: pc.LocalAddr().String(), Token: []string{"fixture"}}
++	pc.Close()
++	defer ReCreateTuic(LC.TuicServer{}, tunnel.Tunnel)
++	ReCreateTuic(cfg, tunnel.Tunnel)
++	first := tuicListener
++	if first == nil {
++		t.Fatal("TUIC not started")
++	}
++	ReCreateTuic(cfg, tunnel.Tunnel)
++	if first != tuicListener {
++		t.Fatal("unchanged request replaced active TUIC")
++	}
++}
+diff --git a/listener/listener.go b/listener/listener.go
+index 8d07a3f..07bd8fe 100644
+--- a/listener/listener.go
++++ b/listener/listener.go
+@@ -284,7 +284,9 @@ func ReCreateShadowSocks(shadowSocksConfig string, tunnel C.Tunnel) {
+ 		return
+ 	}
+ 
+-	listener, err := sing_shadowsocks.New(ssConfig, inbound.NewListenConfig(), tunnel)
++	lc, finish := NewBindAttempt(inbound.NewListenConfig(), ssConfig.Listen, true)
++	listener, err := sing_shadowsocks.New(ssConfig, lc, tunnel)
++	finish(err == nil)
+ 	if err != nil {
+ 		return
+ 	}
+@@ -336,7 +338,9 @@ func ReCreateVmess(vmessConfig string, tunnel C.Tunnel) {
+ 		return
+ 	}
+ 
+-	listener, err := sing_vmess.New(vsConfig, inbound.NewListenConfig(), tunnel)
++	lc, finish := NewBindAttempt(inbound.NewListenConfig(), vsConfig.Listen, false)
++	listener, err := sing_vmess.New(vsConfig, lc, tunnel)
++	finish(err == nil)
+ 	if err != nil {
+ 		return
+ 	}
+@@ -365,7 +369,8 @@ func ReCreateTuic(config LC.TuicServer, tunnel C.Tunnel) {
+ 	}()
+ 
+ 	if tuicListener != nil {
+-		if tuicListener.Config().String() != config.String() {
++		// Compare requests. The live server normalizes idle and packet limits.
++		if LastTuicConf.String() != config.String() {
+ 			tuicListener.Close()
+ 			tuicListener = nil
+ 		} else {
+@@ -381,7 +386,9 @@ func ReCreateTuic(config LC.TuicServer, tunnel C.Tunnel) {
+ 		return
+ 	}
+ 
+-	listener, err := tuic.New(config, inbound.NewListenConfig(), tunnel)
++	lc, finish := NewBindAttempt(inbound.NewListenConfig(), config.Listen, false)
++	listener, err := tuic.New(config, lc, tunnel)
++	finish(err == nil)
+ 	if err != nil {
+ 		return
+ 	}
+diff --git a/listener/sing_vmess/server.go b/listener/sing_vmess/server.go
+index 156432b..160020c 100644
+--- a/listener/sing_vmess/server.go
++++ b/listener/sing_vmess/server.go
+@@ -90,6 +90,12 @@ func New(config LC.VmessServer, lc C.InboundListenConfig, tunnel C.Tunnel, addit
+ 		return nil, err
+ 	}
+ 
++	// Legacy VMess may already have a background service before binding.
++	defer func() {
++		if err != nil {
++			_ = service.Close()
++		}
++	}()
+ 	sl = &Listener{false, config, nil, service}
+ 
+ 	httpServer := http.Server{

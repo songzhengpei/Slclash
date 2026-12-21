@@ -242,6 +242,12 @@ func checkRangeRollback(t *testing.T) {
 
 func TestInboundLogLine(t *testing.T) {
 	for _, s := range []string{
+		"Start Tuic server error: open /private-fixture/key",
+		"Start Vmess server error: private-fixture",
+		"Start ShadowSocks server error: private-fixture",
+		"Tuic proxy listening at: private-fixture",
+		"Vmess proxy listening at: private-fixture",
+		"ShadowSocks proxy listening at: private-fixture",
 		"Listener private-fixture listen err: invalid certificate",
 		"HTTP[private-fixture] proxy listening at: 127.0.0.1",
 		"Snell[private-fixture] inbound listening at: 127.0.0.1",

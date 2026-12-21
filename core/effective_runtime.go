@@ -6,6 +6,7 @@ import (
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/listener"
 	clockService "github.com/metacubex/mihomo/ntp/ntp"
 )
 
@@ -29,6 +30,24 @@ func effectiveRuntime(expected string) map[string]any {
 		}
 	}
 	addProviderSizes(snapshot, currentConfig, currentGroups)
+	if currentConfig.General != nil {
+		bound := listener.GetPorts()
+		tuic := listener.GetTuicConf()
+		if tuic.Enable {
+			snapshot["live"].(map[string]any)["tuic-server"] = map[string]any{
+				"enable": true, "max-idle-time": tuic.MaxIdleTime, "authentication-timeout": tuic.AuthenticationTimeout,
+				"max-udp-relay-packet-size": tuic.MaxUdpRelayPacketSize, "cwnd": tuic.CWND,
+			}
+		}
+		snapshot["legacyStarted"] = map[string]bool{
+			"ss-config":    bound.ShadowSocksConfig != "",
+			"vmess-config": bound.VmessConfig != "",
+			"tuic-server":  tuic.Enable,
+		}
+	}
+	if rows := forwardReadings(currentConfig.Tunnels); rows != nil {
+		snapshot["tunnelStarted"] = rows
+	}
 	if states := inboundReadings(currentConfig, currentGroups.inboundNames); states != nil {
 		snapshot["inboundStarted"] = states
 	}

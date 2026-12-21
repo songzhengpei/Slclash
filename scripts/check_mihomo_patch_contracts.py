@@ -70,6 +70,7 @@ CONTRACTS = {
     "rule-snapshot.patch": ("rules/provider", ("TestRuleStrategyPublication",)),
     "fake-ip-pool-scope.patch": ("component/fakeip", ("TestFakeIPPoolScope",)),
     "ntp-ownership.patch": ("ntp/ntp", ("TestClockOwnership",)),
+    "legacy-bind.patch": ("listener", ("TestLegacyBindFailureReleasesUDP","TestUnchangedTuicKeepsListener")),
 }
 
 

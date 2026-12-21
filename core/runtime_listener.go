@@ -1,15 +1,14 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"net"
 	"reflect"
 	"strings"
 
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener"
+	LC "github.com/metacubex/mihomo/listener/config"
 	IN "github.com/metacubex/mihomo/listener/inbound"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -20,66 +19,6 @@ import (
 type observedInbound struct {
 	C.InboundListener
 	started bool
-}
-
-// A multi-address constructor can start serving its first socket before
-// asking for the next one. Reserve the entire range using the original
-// dialer (including routing marks), then hand the actual sockets to Mihomo.
-// Closing probe sockets and rebinding would leave a race. TLS setup can
-// also fail after bind and before a listener object is returned.
-type inboundAttempt struct {
-	C.InboundListenConfig
-	addresses []string
-	dual      bool
-	tcp       map[string]net.Listener
-	udp       map[string]net.PacketConn
-}
-
-func (a *inboundAttempt) reserveTCP(ctx context.Context, network string) error {
-	a.tcp = make(map[string]net.Listener)
-	for _, addr := range a.addresses {
-		l, err := a.InboundListenConfig.Listen(ctx, network, addr)
-		if err != nil {
-			return err
-		}
-		a.tcp[addr] = l
-	}
-	return nil
-}
-
-func (a *inboundAttempt) Listen(ctx context.Context, network, address string) (net.Listener, error) {
-	if a.tcp == nil {
-		if err := a.reserveTCP(ctx, network); err != nil {
-			return nil, err
-		}
-	}
-	if l := a.tcp[address]; l != nil {
-		return l, nil
-	}
-	return nil, fmt.Errorf("unexpected TCP listener address")
-}
-
-func (a *inboundAttempt) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
-	if a.udp == nil {
-		// Shadowsocks starts its UDP workers before requesting TCP.
-		if a.dual && a.tcp == nil {
-			if err := a.reserveTCP(ctx, "tcp"); err != nil {
-				return nil, err
-			}
-		}
-		a.udp = make(map[string]net.PacketConn)
-		for _, addr := range a.addresses {
-			l, err := a.InboundListenConfig.ListenPacket(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			a.udp[addr] = l
-		}
-	}
-	if l := a.udp[address]; l != nil {
-		return l, nil
-	}
-	return nil, fmt.Errorf("unexpected UDP listener address")
 }
 
 func trackBind(l C.InboundListener) func(bool) {
@@ -119,18 +58,11 @@ func trackBind(l C.InboundListener) func(bool) {
 		return func(bool) {}
 	}
 	saved := base.ListenConfigForAPI
-	attempt := &inboundAttempt{InboundListenConfig: base.ListenConfig(), addresses: strings.Split(l.RawAddress(), ","), dual: dual}
-	base.ListenConfigForAPI = attempt
+	lc, finish := listener.NewBindAttempt(base.ListenConfig(), l.RawAddress(), dual)
+	base.ListenConfigForAPI = lc
 	return func(ok bool) {
 		base.ListenConfigForAPI = saved
-		if !ok {
-			for _, sock := range attempt.tcp {
-				_ = sock.Close()
-			}
-			for _, sock := range attempt.udp {
-				_ = sock.Close()
-			}
-		}
+		finish(ok)
 	}
 }
 
@@ -216,6 +148,15 @@ func releaseChangedPorts(next *config.General) {
 		return
 	}
 	old := currentConfig.General
+	if old.ShadowSocksConfig != "" && old.ShadowSocksConfig != next.ShadowSocksConfig {
+		listener.ReCreateShadowSocks("", tunnel.Tunnel)
+	}
+	if old.VmessConfig != "" && old.VmessConfig != next.VmessConfig {
+		listener.ReCreateVmess("", tunnel.Tunnel)
+	}
+	if old.TuicServer.Enable && old.TuicServer.String() != next.TuicServer.String() {
+		listener.ReCreateTuic(LC.TuicServer{}, tunnel.Tunnel)
+	}
 	rebound := old.AllowLan != next.AllowLan || old.BindAddress != next.BindAddress
 	if old.Port != 0 && (rebound || old.Port != next.Port) {
 		listener.ReCreateHTTP(0, tunnel.Tunnel)
@@ -279,6 +220,14 @@ func invalidTunnelNetwork(row map[string]any) bool {
 // Strip the pinned core's named listener announcements and error arguments
 // at the app log bridge, including tunnel destinations and TLS file names.
 func inboundLogLine(line string) string {
+	for _, name := range []string{"ShadowSocks", "Vmess", "Tuic"} {
+		if strings.HasPrefix(line, "Start "+name+" server error:") {
+			return name + " listener failed to start"
+		}
+		if strings.HasPrefix(line, name+" proxy listening at:") {
+			return name + " listener started"
+		}
+	}
 	switch {
 	case strings.HasPrefix(line, "Listener ") && strings.Contains(line, " listen err:"):
 		return "Custom listener failed to start"
