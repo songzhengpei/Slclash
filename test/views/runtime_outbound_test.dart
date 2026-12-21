@@ -19,6 +19,124 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('provider row shows its own count and expires', (tester) async {
+    final draft = (await tester.runAsync(
+      () => outboundDraft({
+        ...complete,
+        'rule-providers': {
+          'local': {
+            'type': 'inline',
+            'behavior': 'domain',
+            'payload': ['test.invalid'],
+          },
+          '0': {'type': 'inline', 'behavior': 'domain', 'payload': []},
+        },
+      }),
+    ))!;
+    await mountTools(
+      tester,
+      width: 320,
+      scale: 1.3,
+      dark: true,
+      page: RuntimeView(
+        initialFields: true,
+        initialQuery: 'rule-providers',
+        preview: RuntimeInspection(
+          draft,
+          status: InspectionStatus.received,
+          sampledAt: DateTime.now(),
+          readback: const {
+            ...observed,
+            'ruleProviderSizes': [0, 4],
+            'proxyProviderSizes': [12],
+          },
+        ),
+      ),
+    );
+    await _tap(tester, '规则提供方');
+    expect(find.textContaining('内核报告 4 条规则'), findsOneWidget);
+    expect(find.textContaining('内核报告 0 条规则'), findsOneWidget);
+    expect(find.textContaining('12 个节点'), findsNothing);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('内核报告 4 条规则'), findsNothing);
+    expect(find.textContaining('内核报告 0 条规则'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mode in ['global', 'direct']) {
+    testWidgets('zero count with $mode does not claim rule fallback', (
+      tester,
+    ) async {
+      final draft = (await tester.runAsync(
+        () => outboundDraft({...complete, 'mode': mode}),
+      ))!;
+      await mountTools(
+        tester,
+        page: RuntimeView(
+          preview: RuntimeInspection(
+            draft,
+            status: InspectionStatus.received,
+            readback: {
+              'live': {'mode': mode},
+              'ruleProviderSizes': [0],
+            },
+          ),
+        ),
+      );
+      await _tap(tester, '预计出站');
+      expect(find.textContaining('内核报告 1 个规则集为 0 条'), findsOneWidget);
+      expect(find.textContaining('引用空集时'), findsNothing);
+    });
+  }
+  for (final blue in [true, false]) {
+    for (final dark in [true, false]) {
+      testWidgets(
+        'empty provider counts and expiry at 320dp blue=$blue dark=$dark',
+        (tester) async {
+          final draft = (await tester.runAsync(() => outboundDraft(complete)))!;
+          await mountTools(
+            tester,
+            width: 320,
+            scale: 1.3,
+            dark: dark,
+            blue: blue,
+            page: RuntimeView(
+              preview: RuntimeInspection(
+                draft,
+                status: InspectionStatus.received,
+                sampledAt: DateTime.now(),
+                readback: const {
+                  ...observed,
+                  'ruleProviderSizes': [0],
+                  'proxyProviderSizes': [12],
+                },
+              ),
+            ),
+          );
+          expect(find.text('规则集计数为 0'), findsOneWidget);
+          await _tap(tester, '预计出站');
+          expect(find.textContaining('内核报告 1 个规则集为 0 条'), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.text('提供方快照'),
+            200,
+            scrollable: find.byType(Scrollable).last,
+          );
+          await tester.pumpAndSettle();
+          expect(find.textContaining('内核报告 0 条规则'), findsOneWidget);
+          expect(find.textContaining('载入 12 个节点'), findsOneWidget);
+          expect(find.textContaining('PRIVATE'), findsNothing);
+          await tester.pump(const Duration(seconds: 31));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('快照已过期'), findsOneWidget);
+          expect(find.textContaining('内核报告 0 条规则'), findsNothing);
+          expect(tester.takeException(), isNull);
+          expect(draft.dirty, isFalse);
+        },
+      );
+    }
+  }
+
   for (final blue in [true, false]) {
     for (final dark in [true, false]) {
       testWidgets(

@@ -17,6 +17,7 @@ func effectiveRuntime(expected string) map[string]any {
 	actual := executor.GetGeneral()
 	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
 	addParsedEvidence(snapshot, currentConfig, actual)
+	addProviderSizes(snapshot, currentConfig, currentGroups)
 	if states := inboundReadings(currentConfig, currentGroups.inboundNames); states != nil {
 		snapshot["inboundStarted"] = states
 	}

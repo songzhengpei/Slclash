@@ -273,6 +273,14 @@ extension _RuntimeFields on _RuntimeViewState {
   String? _notice(List<String> p, RuntimeFieldReading reading, bool edited) {
     final lines = <String>[];
     final comparison = projection.compare(p, readback);
+    if (projection.providerSizes(readback).forPath(p) case final int n) {
+      lines.add(
+        p.first == 'rule-providers'
+            ? t('内核报告 $n 条规则', 'Core reports $n rules')
+            : t('内核已载入 $n 个节点', 'Core loaded $n nodes'),
+      );
+      lines.add(t('仅为本次快照，可能来自缓存。', 'Snapshot only. May be cached.'));
+    }
     final configured = comparison.configuredCount;
     final parsed = comparison.parsedCount;
     if (parsed != null) {
@@ -675,7 +683,11 @@ extension _RuntimeFields on _RuntimeViewState {
     final positional = p.any((part) => int.tryParse(part) != null);
     final showReading = !nested && !positional;
     final reading = _reading(p);
-    final notice = showReading || filter == RuntimeFilter.differences
+    final notice =
+        showReading ||
+            filter == RuntimeFilter.differences ||
+            (p.length == 2 &&
+                projection.providerSizes(readback).forPath(p) != null)
         ? _notice(p, reading, edited)
         : null;
     final summary = parent is List && value is! Map

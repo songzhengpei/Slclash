@@ -326,10 +326,11 @@ func applyConfigLocked(params *SetupParams) error {
 }
 
 type groupManifest struct {
-	targetIndex             map[string]int
-	names                   []string
-	inboundNames            []string
-	explicitFallbackMembers map[string]bool
+	proxySources, ruleSources []string
+	targetIndex               map[string]int
+	names                     []string
+	inboundNames              []string
+	explicitFallbackMembers   map[string]bool
 }
 
 func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
@@ -343,6 +344,8 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 			return nil, groups, err
 		}
 	}
+	groups.proxySources = providerKeys(raw.ProxyProvider)
+	groups.ruleSources = providerKeys(raw.RuleProvider)
 	// ParseRawConfig sorts groups in place. Preserve the user's order first.
 	groups.names = make([]string, 0, len(raw.ProxyGroup))
 	// Match outbound_plan.dart: built-ins, declared proxies, then groups in

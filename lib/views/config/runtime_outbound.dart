@@ -159,6 +159,10 @@ class _RuntimeOutboundRowState extends State<RuntimeOutboundRow> {
         ? t('已过期', 'Expired')
         : p.conflict
         ? t('规则冲突', 'Rule conflict')
+        : p.sizes.rules.containsValue(0)
+        ? t('规则集计数为 0', 'Zero rule count')
+        : p.sizes.proxies.containsValue(0)
+        ? t('有空节点集', 'Empty proxy set')
         : p.missingDefault
         ? t('未命中直连', 'Direct fallback')
         : p.mode == 'rule' && p.match != null
@@ -345,11 +349,31 @@ class _OutboundDetail extends StatelessWidget {
     final count = p.rules == null
         ? '—'
         : t('${p.rules!.length} 条', '${p.rules!.length} rules');
+    final nodes = p.sizes.proxies.values;
+    final rules = p.sizes.rules.values;
+    final emptyNodes = nodes.where((n) => n == 0).length;
+    final emptyRules = rules.where((n) => n == 0).length;
+    int total(Iterable<int> values) => values.fold(0, (sum, n) => sum + n);
     final summary = <String>[
       if (p.conflict)
         t(
           '规则已变化，未重放冲突的覆写。请先核对规则。',
           'Rules changed. Conflicting overrides were skipped. Review the rules.',
+        ),
+      if (emptyRules > 0)
+        t(
+          '内核报告 $emptyRules 个规则集为 0 条。请到「全部字段 → 规则提供方」核对。',
+          'The core reports zero entries for $emptyRules rule sets. Check All fields → rule-providers.',
+        ),
+      if (emptyRules > 0 && (p.observedMode ?? p.mode) == 'rule')
+        t(
+          '引用空集时，请求可能继续匹配后续规则。',
+          'Requests may fall through to later rules when a set is empty.',
+        ),
+      if (emptyNodes > 0)
+        t(
+          '$emptyNodes 个节点集为空，请核对策略组成员和回退目标。',
+          '$emptyNodes empty proxy sets. Check group members and fallback targets.',
         ),
       _explain(context),
       if (p.match != null && p.mode == 'rule' && !p.matchMissing)
@@ -497,11 +521,36 @@ class _OutboundDetail extends StatelessWidget {
                         ),
                       if (p.providerCount + p.ruleProviderCount > 0)
                         line(
-                          t('提供方声明', 'Provider declarations'),
-                          t(
-                            '代理 ${p.providerCount} · 规则 ${p.ruleProviderCount}。未核实下载和可达性。',
-                            '${p.providerCount} proxy · ${p.ruleProviderCount} rule. Download and availability unverified.',
-                          ),
+                          nodes.isEmpty && rules.isEmpty
+                              ? t('提供方声明', 'Provider declarations')
+                              : t('提供方快照', 'Provider snapshot'),
+                          [
+                            if (p.providerCount > 0)
+                              nodes.isEmpty
+                                  ? t(
+                                      '${p.providerCount} 个节点集 · 未核实',
+                                      '${p.providerCount} proxy sets · Unverified',
+                                    )
+                                  : t(
+                                      '${p.providerCount} 个节点集 · 载入 ${total(nodes)} 个节点',
+                                      '${p.providerCount} proxy sets · ${total(nodes)} nodes loaded',
+                                    ),
+                            if (p.ruleProviderCount > 0)
+                              rules.isEmpty
+                                  ? t(
+                                      '${p.ruleProviderCount} 个规则集 · 未核实',
+                                      '${p.ruleProviderCount} rule sets · Unverified',
+                                    )
+                                  : t(
+                                      '${p.ruleProviderCount} 个规则集 · 内核报告 ${total(rules)} 条规则',
+                                      '${p.ruleProviderCount} rule sets · ${total(rules)} rules reported',
+                                    ),
+                            if (nodes.isNotEmpty || rules.isNotEmpty)
+                              t(
+                                '可能来自缓存，更新与可达性未核实。',
+                                'May be cached. Latest update and reachability unverified.',
+                              ),
+                          ].join('\n'),
                         ),
                     ],
                   ),

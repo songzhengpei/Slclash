@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,7 +150,25 @@ rule-providers:
   ports: {type: http, behavior: classical, url: '%s/%s', proxy: DIRECT}
 rules: ['RULE-SET,ports,pick','MATCH,DIRECT']
 `
-		installFixture(t, fmt.Sprintf(remote, port, feed.URL, feed.URL, "rules"))
+		first := installFixture(t, fmt.Sprintf(remote, port, feed.URL, feed.URL, "rules"))
+		digest := first["digest"].(string)
+		verify := func(n int) {
+			t.Helper()
+			actual := effectiveRuntime(digest)
+			if actual == nil {
+				t.Fatal("missing observation")
+			}
+			proxy, _ := actual["proxyProviderSizes"].([]int)
+			rule, _ := actual["ruleProviderSizes"].([]int)
+			if !slices.Equal(proxy, []int{1}) || !slices.Equal(rule, []int{n}) {
+				t.Fatalf("wrong sizes %v %v", proxy, rule)
+			}
+			raw, err := json.Marshal(actual)
+			if err != nil || strings.Contains(string(raw), feed.URL) || strings.Contains(string(raw), `"source"`) || strings.Contains(string(raw), `"ports"`) {
+				t.Fatal("provider details in observation")
+			}
+		}
+		verify(1)
 		expect(t, 202)
 		nodes := tunnel.Providers()["source"]
 		rules := tunnel.RuleProviders()["ports"]
@@ -171,6 +192,7 @@ rules: ['RULE-SET,ports,pick','MATCH,DIRECT']
 			t.Fatal("invalid rules reported as updated")
 		}
 		expect(t, 203)
+		verify(1)
 		// With a trailing newline the pinned parser accepts the same
 		// bytes as an empty set. The following MATCH then determines routing.
 		match.Store(-1)
@@ -178,6 +200,7 @@ rules: ['RULE-SET,ports,pick','MATCH,DIRECT']
 			t.Fatalf("expected empty set: count %d, err %v", rules.Count(), err)
 		}
 		expect(t, 204)
+		verify(0)
 		match.Store(int64(a))
 		if err := rules.Update(); err != nil {
 			t.Fatal(err)
@@ -192,7 +215,12 @@ rules: ['RULE-SET,ports,pick','MATCH,DIRECT']
 		// not treat successful installation as provider availability.
 		node.Store(int64(b))
 		match.Store(0)
-		installFixture(t, fmt.Sprintf(remote, port, feed.URL, feed.URL, "cold"))
+		next := installFixture(t, fmt.Sprintf(remote, port, feed.URL, feed.URL, "cold"))
+		if effectiveRuntime(digest) != nil {
+			t.Fatal("stale observation after switch")
+		}
+		digest = next["digest"].(string)
+		verify(0)
 		expect(t, 204)
 		match.Store(int64(dst))
 		cold := tunnel.RuleProviders()["ports"]
@@ -203,7 +231,24 @@ rules: ['RULE-SET,ports,pick','MATCH,DIRECT']
 			t.Fatal(err)
 		}
 		expect(t, 203)
-		installFixture(t, fmt.Sprintf(base, port))
+		verify(1)
+		removed := installFixture(t, fmt.Sprintf(base, port))
+		if removed["proxyProviderSizes"] != nil || removed["ruleProviderSizes"] != nil {
+			t.Fatal("phantom provider")
+		}
 		expect(t, 204)
 	})
+}
+
+func TestProviderObservationOrder(t *testing.T) {
+	m := map[string]map[string]any{"\ue000": nil, "🪐": nil, "α": nil, "例": nil, "z": nil}
+	if !slices.Equal(providerKeys(m), []string{"z", "α", "例", "\ue000", "🪐"}) {
+		t.Fatal("provider order differs from Unicode code point order")
+	}
+	for i := 0; i < 513; i++ {
+		m[fmt.Sprint(i)] = nil
+	}
+	if providerKeys(m) != nil {
+		t.Fatal("unbounded provider reply")
+	}
 }

@@ -5,6 +5,50 @@ import 'runtime_draft.dart';
 import 'runtime_edits.dart';
 import 'structural_config_diff.dart';
 
+// Go sorts UTF-8 keys by bytes. Dart's default UTF-16 comparison puts
+// supplementary characters before some BMP keys, so compare scalar values.
+int _providerOrder(String a, String b) {
+  final left = a.runes.iterator;
+  final right = b.runes.iterator;
+  while (left.moveNext()) {
+    if (!right.moveNext()) return 1;
+    final delta = left.current - right.current;
+    if (delta != 0) return delta;
+  }
+  return right.moveNext() ? -1 : 0;
+}
+
+class ProviderSizes {
+  const ProviderSizes._(this.proxies, this.rules);
+  static const unknown = ProviderSizes._({}, {});
+  final Map<String, int> proxies, rules;
+
+  static Map<String, int> _decode(dynamic declared, dynamic sizes) {
+    if (declared is! Map ||
+        declared.isEmpty ||
+        declared.length > 512 ||
+        sizes is! List ||
+        sizes.length != declared.length ||
+        sizes.any((n) => n is! int || n < 0 || n > 0x7fffffff) ||
+        declared.keys.any((name) => name is! String || name.isEmpty)) {
+      return const {};
+    }
+    final sorted = declared.keys.cast<String>().toList()..sort(_providerOrder);
+    return Map.unmodifiable({
+      for (final (i, key) in sorted.indexed) key: sizes[i] as int,
+    });
+  }
+
+  int? forPath(List<String> path) {
+    if (path.length != 2) return null;
+    return switch (path.first) {
+      'proxy-providers' => proxies[path.last],
+      'rule-providers' => rules[path.last],
+      _ => null,
+    };
+  }
+}
+
 enum RuntimeEvidence { expected, parsed, live }
 
 /// A path can be explicitly null. False, zero and an empty string are values.
@@ -89,6 +133,34 @@ class RuntimeProjection {
   late final Document intent;
   Document? proposed;
   Document? proposedIntent;
+
+  Document? _sample;
+  ProviderSizes _sizes = ProviderSizes.unknown;
+
+  // Never attach the prior document's ordinals to a draft. The service has
+  // already checked the committed digest. Cache only for this exact sample.
+  ProviderSizes providerSizes(Document readback) {
+    if (draft.global ||
+        previous ||
+        !identical(proposed, saved) ||
+        readback.isEmpty) {
+      return ProviderSizes.unknown;
+    }
+    if (!identical(_sample, readback)) {
+      _sample = readback;
+      _sizes = ProviderSizes._(
+        ProviderSizes._decode(
+          saved['proxy-providers'],
+          readback['proxyProviderSizes'],
+        ),
+        ProviderSizes._decode(
+          saved['rule-providers'],
+          readback['ruleProviderSizes'],
+        ),
+      );
+    }
+    return _sizes;
+  }
 
   DnsIpv6Outcome get dns => DnsIpv6Outcome.from(intent, saved);
   DnsIpv6Outcome? get nextDns => proposed == null || proposedIntent == null

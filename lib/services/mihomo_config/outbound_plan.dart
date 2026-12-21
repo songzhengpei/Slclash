@@ -110,6 +110,7 @@ class OutboundPlan {
     required RuntimeDocument document,
     required Document projected,
     Document readback = const {},
+    this.sizes = ProviderSizes.unknown,
     Map<String, String> selections = const {},
   }) : _snapshot = document {
     final raw = document.input.parts?.source;
@@ -237,6 +238,7 @@ class OutboundPlan {
   final RuntimeDocument _snapshot;
   late final bool sourceKnown, sourceSpecifiesRules, conflict, matchMissing;
   late final String? mode, sourceMode, observedMode;
+  final ProviderSizes sizes;
   late final int providerCount, ruleProviderCount;
   int? sourceCount, parsedCount;
   List<String>? rules;
@@ -294,6 +296,7 @@ OutboundPlan? projectedOutbound(
   return OutboundPlan(
     document: projection.draft.document,
     projected: proposed,
+    sizes: projection.providerSizes(readback),
     readback: projection.previous || !identical(proposed, projection.saved)
         ? const {}
         : readback,

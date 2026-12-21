@@ -84,6 +84,66 @@ OutboundPlan _plan(
 
 void main() {
   test(
+    'provider counts follow submitted keys, expire and never map to a draft',
+    () async {
+      final sample = <String, dynamic>{
+        'ruleProviderSizes': [0, 4],
+        'proxyProviderSizes': [3],
+      };
+      final src = {
+        ...complete,
+        'rule-providers': {
+          for (final name in ['🪐', '\ue000'])
+            name: {
+              'type': 'inline',
+              'behavior': 'domain',
+              'payload': ['test.invalid'],
+            },
+        },
+        'rules': ['MATCH,Main'],
+      };
+      final draft = await outboundDraft(src);
+      final projection = RuntimeProjection(draft);
+      final sizes = projection.providerSizes(sample);
+      expect(sizes.forPath(['proxy-providers', 'primary']), 3);
+      expect(sizes.forPath(['rule-providers', '🪐']), 4);
+      expect(sizes.forPath(['rule-providers', '\ue000']), 0);
+      expect(sizes.forPath(['rule-providers', '🪐', 'type']), isNull);
+      expect(projection.providerSizes({}).rules, isEmpty);
+      for (final invalid in [
+        [],
+        [1],
+        [1, 2, 3],
+        [-1, 0],
+        [0, 0x80000000],
+        ['1', 2],
+        [null, 2],
+        false,
+      ]) {
+        final next = projection.providerSizes({
+          ...sample,
+          'ruleProviderSizes': invalid,
+        });
+        expect(next.rules, isEmpty);
+        expect(next.proxies, {'primary': 3});
+      }
+      final other = await outboundDraft({...src, 'mode': 'global'});
+      expect(
+        RuntimeProjection(
+          other,
+          confirmed: draft.document,
+        ).providerSizes(sample).rules,
+        isEmpty,
+      );
+      draft.switchScope(true);
+      expect(_plan(draft, readback: sample).sizes.rules, isEmpty);
+      draft.switchScope(false);
+      draft.update(['mode'], 'global');
+      expect(_plan(draft, readback: sample).sizes.rules, isEmpty);
+    },
+  );
+
+  test(
     'minimal profile round trip is local, reversible and suspended on upstream change',
     () async {
       final original = jsonEncode(minimal);
