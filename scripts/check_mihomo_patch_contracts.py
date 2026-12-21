@@ -67,6 +67,7 @@ CONTRACTS = {
         "TestAutomaticPullDropsStaleReceipt",
         "TestAutomaticPullConditionalReceipt",
     )),
+    "rule-snapshot.patch": ("rules/provider", ("TestRuleStrategyPublication",)),
 }
 
 

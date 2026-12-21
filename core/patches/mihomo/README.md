@@ -20,6 +20,8 @@
 
 [`provider-observation.patch`](provider-observation.patch) gives the Android Beta process a receipt for each scheduled proxy or rule provider refresh attempt, including retries. Only the consent generation and success flag cross the bridge. Manual updates, initial reads, filesystem callbacks and superseded attempts are excluded. This patch follows the provider commit guard.
 
+[`rule-snapshot.patch`](rule-snapshot.patch) publishes a complete rule strategy atomically on refresh. Traffic matching, count queries and API serialization can overlap automatic refreshes outside the app lock. The pinned code races under `go test -race ./providerbridge -run TestRuleSnapshotDuringRefresh`. This patch keeps parsing, empty lists, rule order and failure handling unchanged.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

@@ -28,6 +28,7 @@ class MihomoPatcher {
       'provider-commit-guard.patch',
       'https-redirect-guard.patch',
       'provider-observation.patch',
+      'rule-snapshot.patch',
     ]) {
       _applyPatch(name);
     }

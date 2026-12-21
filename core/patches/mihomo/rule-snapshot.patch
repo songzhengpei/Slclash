@@ -1,0 +1,131 @@
+diff --git a/rules/provider/provider.go b/rules/provider/provider.go
+--- a/rules/provider/provider.go
++++ b/rules/provider/provider.go
+@@ -9,6 +9,7 @@
+ 	"strings"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/common/pool"
+ 	"github.com/metacubex/mihomo/common/yaml"
+ 	"github.com/metacubex/mihomo/component/resource"
+@@ -61,7 +62,9 @@
+ 
+ type baseProvider struct {
+ 	behavior P.RuleBehavior
+-	strategy ruleStrategy
++	// Fetcher publishes a new, fully parsed set on every update. Readers
++	// must load the interface once before matching or counting its rules.
++	strategy atomic.TypedValue[ruleStrategy]
+ }
+ 
+ func (bp *baseProvider) Type() P.ProviderType {
+@@ -73,15 +76,16 @@
+ }
+ 
+ func (bp *baseProvider) Count() int {
+-	return bp.strategy.Count()
++	return bp.strategy.Load().Count()
+ }
+ 
+ func (bp *baseProvider) Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool {
+-	return bp.strategy != nil && bp.strategy.Match(metadata, helper)
++	s := bp.strategy.Load()
++	return s != nil && s.Match(metadata, helper)
+ }
+ 
+ func (bp *baseProvider) Strategy() any {
+-	return bp.strategy
++	return bp.strategy.Load()
+ }
+ 
+ type ruleSetProvider struct {
+@@ -110,7 +114,7 @@
+ 			Behavior:    rp.behavior.String(),
+ 			Format:      rp.format.String(),
+ 			Name:        rp.Fetcher.Name(),
+-			RuleCount:   rp.strategy.Count(),
++			RuleCount:   rp.Count(),
+ 			Type:        rp.Type().String(),
+ 			UpdatedAt:   rp.UpdatedAt(),
+ 			VehicleType: rp.VehicleType().String(),
+@@ -131,14 +135,15 @@
+ 	}
+ 
+ 	onUpdate := func(strategy ruleStrategy) {
+-		rp.strategy = strategy
++		rp.strategy.Store(strategy)
+ 		tunnel.RuleUpdateCallback().Emit(rp)
+ 	}
+ 
+-	rp.strategy = newStrategy(behavior, parse)
++	initial := newStrategy(behavior, parse)
+ 	if len(payload) > 0 { // using as fallback rules
+-		rp.strategy = rulesParseInline(payload, rp.strategy)
+-	}
++		initial = rulesParseInline(payload, initial)
++	}
++	rp.strategy.Store(initial)
+ 	rp.Fetcher = resource.NewFetcher(name, interval, vehicle, bundleFile, func(bytes []byte) (ruleStrategy, error) {
+ 		return rulesParse(bytes, newStrategy(behavior, parse), format)
+ 	}, onUpdate)
+@@ -311,7 +316,7 @@
+ 		providerForApi{
+ 			Behavior:    i.behavior.String(),
+ 			Name:        i.Name(),
+-			RuleCount:   i.strategy.Count(),
++			RuleCount:   i.Count(),
+ 			Type:        i.Type().String(),
+ 			VehicleType: i.VehicleType().String(),
+ 			UpdatedAt:   i.updateAt,
+@@ -323,13 +328,12 @@
+ 	ip := &inlineProvider{
+ 		baseProvider: baseProvider{
+ 			behavior: behavior,
+-			strategy: newStrategy(behavior, parse),
+ 		},
+ 		payload:  payload,
+ 		name:     name,
+ 		updateAt: time.Now(),
+ 	}
+-	ip.strategy = rulesParseInline(payload, ip.strategy)
++	ip.strategy.Store(rulesParseInline(payload, newStrategy(behavior, parse)))
+ 
+ 	wrapper := &InlineProvider{
+ 		ip,
+diff --git a/rules/provider/strategy_test.go b/rules/provider/strategy_test.go
+new file mode 100644
+--- /dev/null
++++ b/rules/provider/strategy_test.go
+@@ -0,0 +1,31 @@
++package provider
++
++import (
++	"testing"
++
++	C "github.com/metacubex/mihomo/constant"
++	P "github.com/metacubex/mihomo/constant/provider"
++)
++
++// A reader holding an old strategy must keep seeing the entire old set.
++// A new read after replacement must agree with the new count and membership.
++func TestRuleStrategyPublication(t *testing.T) {
++	p := &baseProvider{behavior: P.Domain}
++	old := rulesParseInline([]string{"a.invalid"}, newStrategy(P.Domain, nil))
++	p.strategy.Store(old)
++	held := p.Strategy().(ruleStrategy)
++	next := rulesParseInline([]string{"b.invalid", "c.invalid"}, newStrategy(P.Domain, nil))
++	p.strategy.Store(next)
++	a, b := &C.Metadata{Host: "a.invalid"}, &C.Metadata{Host: "b.invalid"}
++	h := C.RuleMatchHelper{}
++	if held.Count() != 1 || !held.Match(a, h) || held.Match(b, h) {
++		t.Fatal("prior snapshot changed")
++	}
++	if p.Count() != 2 || p.Match(a, h) || !p.Match(b, h) {
++		t.Fatal("replacement not visible")
++	}
++	inline := NewInlineProvider("inline", P.Domain, []string{"a.invalid"}, nil)
++	if inline.Count() != 1 || !inline.Match(a, h) {
++		t.Fatal("inline strategy not initialized")
++	}
++}
