@@ -8,6 +8,7 @@ import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/views/config/runtime_trial.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import '../views/audit_screenshots.dart';
 import '../views/tools_settings_test.dart' show mountTools;
 import 'runtime_document_test.dart' show materialize;
 
@@ -38,6 +39,7 @@ RuntimeTrial trial(RuntimeDraft d, List<TrialImpact> impacts) => RuntimeTrial(
 );
 
 void main() {
+  configureAuditFonts();
   test(
     'legacy snapshot is idempotent, scoped, and cannot overwrite a later change',
     () async {
@@ -432,6 +434,9 @@ void main() {
         await tester.ensureVisible(find.byType(Checkbox).last);
         await tester.tap(find.byType(Checkbox).last);
         await tester.pumpAndSettle();
+        final tag =
+            '${color == Colors.blue ? 'blue' : 'gray'}-${dark ? 'dark' : 'light'}';
+        await captureAudit(tester, 'choose-$tag');
         await tester.tap(find.text('核对影响'));
         await tester.pumpAndSettle();
         expect(requested, [
@@ -441,6 +446,7 @@ void main() {
         expect(find.text('本次敏感修改仅用于'), findsOneWidget);
         expect(find.textContaining('SECRET'), findsNothing);
         expect(find.text('保存修改'), findsOneWidget);
+        await captureAudit(tester, 'confirm-$tag');
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
         expect(result, isNull);
