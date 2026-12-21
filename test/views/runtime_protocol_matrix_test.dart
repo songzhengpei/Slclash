@@ -182,6 +182,14 @@ void main() {
     String? hint(String key) =>
         RuntimeFieldSpec(root, ['listeners', '0', key]).decoderNote(_english);
     expect(hint('max-idle-time'), contains('15000 ms'));
+    row['max_idle_time'] = 5000;
+    expect(hint('max-idle-time'), contains('alias'));
+    row['MAX-IDLE-TIME'] = 4000;
+    expect(hint('max-idle-time'), contains('Multiple'));
+    row['max-idle-time'] = 0;
+    expect(hint('max-idle-time'), isNull);
+    row.removeWhere((key, _) => key != 'type');
+    expect(hint('max-udp-relay-packet-size'), contains('1400'));
     row['type'] = 'shadowquic';
     expect(hint('max-idle-time'), contains('30000 ms'));
     expect(hint('alpn'), contains('h3'));

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
@@ -122,10 +124,10 @@ class TrialImpact {
           ? [
               for (final v in listeners.whereType<Map>())
                 if (touched.contains('listeners') ||
-                    (_accountListener(v) && v['users'] == null))
+                    (_accountListener(v) && listenerOption(v, 'users') == null))
                   {
                     if (_accountListener(v)) 'type': v['type'],
-                    'listen': switch (v['listen']) {
+                    'listen': switch (listenerOption(v, 'listen')) {
                       null || '' => '',
                       '0.0.0.0' || '::' || '[::]' || '*' => '*',
                       '[::1]' => '::1',
@@ -135,11 +137,11 @@ class TrialImpact {
                         '127.0.0.1',
                       _ => 'custom',
                     },
-                    if (ifUsers(v['users']))
+                    if (ifUsers(listenerOption(v, 'users')))
                       'users': const [true]
-                    else if (v['users'] is List)
+                    else if (listenerOption(v, 'users') is List)
                       'users': const []
-                    else if (v['users'] != null)
+                    else if (listenerOption(v, 'users') != null)
                       'users': false,
                   },
             ]

@@ -367,7 +367,11 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 		if invalidTunnelNetwork(row) {
 			return nil, groups, fmt.Errorf("listeners[%d].network", i)
 		}
-		name := fmt.Sprint(row["name"])
+		value := inboundValue(row, "name")
+		if value == nil {
+			return nil, groups, fmt.Errorf("listeners[%d].name", i)
+		}
+		name := fmt.Sprint(value)
 		groups.inboundNames = append(groups.inboundNames, name)
 	}
 	next, err := config.ParseRawConfig(raw)

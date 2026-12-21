@@ -5,6 +5,9 @@ import "testing"
 func TestRuntimeOfflinePreflight(t *testing.T) {
 	active := currentConfig
 	for input, want := range map[string]string{
+		"listeners: [{type: tunnel, NAME: t, NETWORK: [tcp], target: '127.0.0.1:80'}]":        "",
+		"listeners: [{type: tunnel, name: t, Network: [tcp], NETWORK: [udp]}]":                "listeners[0].network",
+		"listeners: [{type: http, NAME: x, Name: y}]":                                         "listeners[0].name",
 		"listeners: [{type: tunnel, name: t, network: []}]":                                   "listeners[0].network",
 		"listeners: [{type: tunnel, name: t, network: [tcp, bad]}]":                           "listeners[0].network",
 		"listeners: [{type: tunnel, name: t, network: [udp, udp]}]":                           "listeners[0].network",

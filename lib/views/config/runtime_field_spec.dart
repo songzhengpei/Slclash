@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
+
 import 'package:fl_clash/services/mihomo_config/runtime_decoder_seeds.dart';
 
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
@@ -204,9 +206,30 @@ class RuntimeFieldSpec {
     }
     if (parent != 'listeners/*' && parent != 'proxy-groups/*') return null;
     final container = valueAt(root, path.take(path.length - 1));
-    if (container is! Map || container.containsKey(path.last)) return null;
+    if (container is! Map) return null;
     final initial = runtimeDecoderSeeds['${path.first}/$type/${path.last}'];
     if (initial == null) return null;
+    final match = decoderKey(
+      container,
+      path.last,
+      replaceUnderscores: parent == 'listeners/*',
+    );
+    if (match.ambiguous) {
+      return t('存在多个兼容键名，取值未核实。', 'Multiple aliases. Value unverified.');
+    }
+    if (match.key != null && match.key != path.last) {
+      return t(
+        '已使用兼容键名，请核对原字段。',
+        'An alias is present. Check the original field.',
+      );
+    }
+    final limit = type == 'tuic' && path.last == 'max-udp-relay-packet-size'
+        ? t(
+            '含协议开销最多 1400 字节。',
+            'At most 1400 bytes including protocol overhead.',
+          )
+        : null;
+    if (match.key != null) return limit;
     final label = switch (initial) {
       true => t('开启', 'On'),
       false => t('关闭', 'Off'),
@@ -214,7 +237,10 @@ class RuntimeFieldSpec {
       num() when unit != null => '$initial $unit',
       _ => initial.toString(),
     };
-    return t('内核解码初值 · $label', 'Initial decoder value when omitted · $label');
+    return [
+      t('内核解码初值 · $label', 'Initial decoder value when omitted · $label'),
+      ?limit,
+    ].join('\n');
   }
 
   String? get schema {

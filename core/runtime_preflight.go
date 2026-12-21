@@ -71,6 +71,9 @@ func checkRuntimeReferences(c *config.RawConfig) string {
 				return fmt.Sprintf("listeners[%d].network", i)
 			}
 			name, _ := row["name"].(string)
+			if section.key == "listeners" {
+				name, _ = inboundValue(row, "name").(string)
+			}
 			if name == "" || names[name] {
 				return fmt.Sprintf("%s[%d].name", section.key, i)
 			}

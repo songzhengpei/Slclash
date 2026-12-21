@@ -159,7 +159,7 @@ func checkListenerLifecycle(t *testing.T) {
 	stopListenerLocked()
 	doc := fmt.Sprintf(`port: %d
 listeners:
-  - {name: edge, type: http, listen: 127.0.0.1, port: %d}
+  - {NAME: edge, type: http, LISTEN: 127.0.0.1, port: %d}
 tunnels:
   - network: [tcp]
     address: 127.0.0.1:%d

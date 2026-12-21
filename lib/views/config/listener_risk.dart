@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
+
 /// Deliberately exclude the literal address, name and credential material.
 String listenerRisk(Map item, String Function(String, String) t) =>
     listenerRiskParts(item, t).join(' · ');
 
 List<String> listenerRiskParts(Map item, String Function(String, String) t) {
-  final host = item['listen'];
+  final host = listenerOption(item, 'listen');
   final scope = switch (host) {
     '' || null => t('未指定地址，可能对外开放', 'No address. May expose the port'),
     '0.0.0.0' || '::' || '[::]' || '*' => t('通配地址', 'Wildcard'),
@@ -15,7 +17,7 @@ List<String> listenerRiskParts(Map item, String Function(String, String) t) {
       t('仅回环地址', 'Loopback'),
     _ => t('指定地址，范围待查', 'Custom address. Check scope'),
   };
-  final users = item['users'];
+  final users = listenerOption(item, 'users');
   final accountListener = const {
     'http',
     'socks',

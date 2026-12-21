@@ -204,6 +204,18 @@ void main() {
     'listener summaries distinguish scope and never reveal users or addresses',
     () {
       String english(String _, String en) => en;
+      expect(
+        listenerRisk({
+          'type': 'http',
+          'USERS': [],
+          'LISTEN': '127.0.0.1',
+        }, english),
+        'Loopback · Account authentication off',
+      );
+      expect(
+        listenerRisk({'type': 'mixed', 'Users': [], 'USERS': []}, english),
+        contains('Authentication unverified'),
+      );
       for (final (host, label) in [
         (null, 'No address'),
         ('0.0.0.0', 'Wildcard'),

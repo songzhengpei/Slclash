@@ -234,13 +234,34 @@ func releaseChangedPorts(next *config.General) {
 	}
 }
 
+// Tracking and checks use only "name" and "network" (no hyphens).
+// Match structure.Decoder's exact-key priority and case folding. Multiple
+// aliases with no exact key would otherwise depend on map iteration order.
+func inboundValue(row map[string]any, key string) any {
+	if v, ok := row[key]; ok {
+		return v
+	}
+	var value any
+	found := false
+	for k, v := range row {
+		if strings.EqualFold(k, key) {
+			if found {
+				return nil
+			}
+			found = true
+			value = v
+		}
+	}
+	return value
+}
+
 // The tunnel implementation skips unknown networks and can return nil
 // without acquiring any socket. Only accept the transports it implements.
 func invalidTunnelNetwork(row map[string]any) bool {
 	if row["type"] != "tunnel" {
 		return false
 	}
-	items, ok := row["network"].([]any)
+	items, ok := inboundValue(row, "network").([]any)
 	if !ok || len(items) == 0 {
 		return true
 	}
