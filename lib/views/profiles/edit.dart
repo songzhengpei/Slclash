@@ -150,35 +150,19 @@ class _EditProfileViewState extends State<EditProfileView> {
     });
   }
 
-  bool _validating = false;
-
-  Future<void> _handleSaveEdit(BuildContext context, String data) async {
-    if (_validating) return;
-    _validating = true;
-    try {
-      final message = await coreController.validateConfigWithData(data);
-      if (!context.mounted || ModalRoute.isCurrentOf(context) != true) return;
-      if (message.isEmpty) {
-        Navigator.of(context).pop(data);
-        return;
-      }
-    } catch (_) {
-      // Do not expose source lines, URLs or credentials from Core.
-    } finally {
-      _validating = false;
-    }
-    if (!context.mounted || ModalRoute.isCurrentOf(context) != true) return;
-    globalState.showMessage(
-      cancelable: false,
-      message: TextSpan(
-        text: Localizations.localeOf(context).languageCode == 'zh'
-            ? '配置校验失败，请检查 YAML 格式和引用后重试'
-            : 'Validation failed. Check the YAML syntax and references.',
-      ),
-    );
-  }
+  bool _openingSource = false;
 
   Future<void> _editProfileFile() async {
+    if (_openingSource || _saving) return;
+    _openingSource = true;
+    try {
+      await _openSourceEditor();
+    } finally {
+      _openingSource = false;
+    }
+  }
+
+  Future<void> _openSourceEditor() async {
     if (_rawText == null) {
       final pending = _fileData;
       try {
@@ -192,32 +176,14 @@ class _EditProfileViewState extends State<EditProfileView> {
         return;
       }
     }
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
     ]);
     final editorPage = EditorPage(
       title: title,
       content: _rawText!,
-      onSave: (context, _, content) {
-        _handleSaveEdit(context, content);
-      },
-      onPop: (context, _, content) async {
-        if (_validating) return false;
-        if (content == _rawText) {
-          return true;
-        }
-        final res = await globalState.showMessage(
-          title: title,
-          cancelText: _discardText,
-          message: TextSpan(text: context.appLocalizations.hasCacheChange),
-        );
-        if (res == true && context.mounted) {
-          await _handleSaveEdit(context, content);
-        } else {
-          return res == false;
-        }
-        return false;
-      },
+      validateProfile: coreController.validateConfigWithData,
     );
     final data = await BaseNavigator.push<String>(context, editorPage);
     if (!mounted || data == null) {
@@ -243,7 +209,12 @@ class _EditProfileViewState extends State<EditProfileView> {
   Future<void> _uploadProfileFile() async {
     try {
       final platformFile = await picker.pickerFile();
-      if (!mounted || platformFile?.bytes == null || _saving) return;
+      if (!mounted ||
+          ModalRoute.isCurrentOf(context) != true ||
+          platformFile?.bytes == null ||
+          _saving) {
+        return;
+      }
       _fileData = platformFile?.bytes;
       _rawText = null;
     } catch (_) {

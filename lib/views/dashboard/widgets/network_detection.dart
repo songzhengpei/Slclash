@@ -10,6 +10,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'surge_dashboard_card.dart';
 
+// A completed exit lookup without an address can also mean a failed
+// request or an unusable response. Its state has no timeout reason.
+String exitCheckFailureLabel(BuildContext context) =>
+    Localizations.localeOf(context).languageCode == 'zh'
+    ? '检测失败'
+    : 'Check failed';
+
 class NetworkDetection extends ConsumerStatefulWidget {
   const NetworkDetection({super.key});
 
@@ -129,8 +136,8 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
                 )
               : hasChecked
               ? Text(
-                  key: const ValueKey('network-timeout'),
-                  appLocalizations.timeout,
+                  key: const ValueKey('network-failed'),
+                  exitCheckFailureLabel(context),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.typography.controlLabel.copyWith(

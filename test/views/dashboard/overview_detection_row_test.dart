@@ -373,13 +373,13 @@ void main() {
       }
     });
 
-    testWidgets('empty, timeout and pending remain distinct, zh=$zh', (
+    testWidgets('empty, failed and pending remain distinct, zh=$zh', (
       tester,
     ) async {
       await _pump(tester, zh: zh, width: 280, scale: 2);
       expect(find.bySemanticsLabel(zh ? '暂无数据' : 'No data'), findsOneWidget);
       await _pump(tester, zh: zh, width: 280, scale: 2, checked: true);
-      expect(find.text(zh ? '超时' : 'Timeout'), findsOneWidget);
+      expect(find.text(zh ? '检测失败' : 'Check failed'), findsOneWidget);
       await _pump(
         tester,
         zh: zh,

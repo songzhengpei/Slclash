@@ -525,7 +525,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
         : loading
         ? labels.loading
         : hasChecked
-        ? labels.timeout
+        ? exitCheckFailureLabel(context)
         : (zh ? '点按检测' : 'Tap to check');
 
     final ipText = offline

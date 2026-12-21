@@ -289,28 +289,41 @@ class ProviderItem extends StatelessWidget {
     globalState.showNotifier(context.appLocalizations.providerLoadFailed);
   }
 
-  Future<void> _handleSideLoadProvider() async {
-    final ref = globalState.container;
-    final proxiesAction = ref.read(proxiesActionProvider.notifier);
+  Future<void> _handleSideLoadProvider(BuildContext context) async {
+    final proxiesAction = globalState.container.read(proxiesActionProvider.notifier);
     final identity = proxiesAction.captureRuntimeProfileIdentity();
     if (identity == null) return;
-    var shouldRefresh = false;
-    await globalState.safeRun<void>(() async {
-      final platformFile = await picker.pickerFile();
-      final bytes = platformFile?.bytes;
-      if (bytes == null) return;
+    try {
+      final bytes = (await picker.pickerFile())?.bytes;
+      if (bytes == null ||
+          !context.mounted ||
+          ModalRoute.isCurrentOf(context) != true ||
+          !proxiesAction.isRuntimeIdentityActive(identity)) {
+        return;
+      }
       final message = await proxiesAction.sideLoadProvider(
         identity: identity,
         provider: provider,
         bytes: bytes,
       );
-      if (message == null) return;
-      if (message.isNotEmpty) throw message;
-      shouldRefresh = true;
-    });
-    if (shouldRefresh && proxiesAction.isRuntimeIdentityActive(identity)) {
-      proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
+      if (message == null || !proxiesAction.isRuntimeIdentityActive(identity)) {
+        return;
+      }
+      if (message.isEmpty) {
+        proxiesAction.updateGroupsDebounce(
+          expectedProfileId: identity.profileId,
+        );
+        return;
+      }
+    } catch (_) {
+      // A picker error may contain a file path or a source URL.
     }
+    if (!context.mounted ||
+        ModalRoute.isCurrentOf(context) != true ||
+        !proxiesAction.isRuntimeIdentityActive(identity)) {
+      return;
+    }
+    globalState.showNotifier(context.appLocalizations.providerLoadFailed);
   }
 
   String _providerDesc(BuildContext context) {
@@ -452,7 +465,7 @@ class ProviderItem extends StatelessWidget {
                         uploadLabel: context.appLocalizations.upload,
                         syncLabel: context.appLocalizations.sync,
                         canSync: provider.vehicleType == 'HTTP',
-                        onUpload: _handleSideLoadProvider,
+                        onUpload: () => _handleSideLoadProvider(context),
                         onSync: () => _handleUpdateProvider(context),
                         updatingKey: provider.updatingKey,
                       ),

@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'network_detection.dart' show exitCheckFailureLabel;
 import 'overview_latency_bar.dart';
 import 'overview_probe_display.dart';
 import 'overview_traffic_chart.dart';
@@ -1306,7 +1307,7 @@ class OverviewDetectionRow extends StatelessWidget {
               ? const Offset(0, -.75)
               : Offset.zero,
           child: Text(
-            labels.timeout,
+            exitCheckFailureLabel(context),
             maxLines: 1,
             style: style.copyWith(color: surge.red),
           ),
@@ -1501,7 +1502,7 @@ class _NetworkDetectionBar extends StatelessWidget {
       );
     } else if (hasChecked) {
       valueWidget = Text(
-        'Timeout',
+        exitCheckFailureLabel(context),
         maxLines: 1,
         style: context.typography.compactMetric.copyWith(color: dangerColor),
       );

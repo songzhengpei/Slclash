@@ -12,6 +12,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+List<Widget> aboutUpdateRows(
+  BuildContext context, {
+  required bool enabled,
+  required bool beta,
+  required ValueChanged<bool> onCheck,
+}) {
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  return [
+    if (kDebugMode || enabled)
+      ToolDetailRow(
+        ToolSymbol.update,
+        context.appLocalizations.checkUpdate,
+        detail: enabled ? (beta ? 'Beta' : (zh ? '正式版' : 'Stable')) : null,
+        onTap: () => onCheck(false),
+      ),
+    if (enabled)
+      ToolDetailRow(
+        ToolSymbol.update,
+        zh
+            ? (beta ? '检查正式版' : '检查 Beta 版')
+            : (beta ? 'Check stable channel' : 'Check Beta channel'),
+        onTap: () => onCheck(true),
+      ),
+  ];
+}
+
 class AboutView extends StatelessWidget {
   const AboutView({super.key, this.renewal = useR44});
   final bool renewal;
@@ -174,27 +200,13 @@ class AboutView extends StatelessWidget {
                 ),
                 ToolDetailGroup(
                   children: [
-                    if (kDebugMode || request.updates.enabled) ToolDetailRow(
-                      ToolSymbol.update,
-                      appLocalizations.checkUpdate,
-                      detail: request.updates.enabled
-                          ? (request.updates.beta
-                                ? 'Beta'
-                                : (Localizations.localeOf(context).languageCode == 'zh'
-                                      ? '正式版' : 'Stable'))
-                          : null,
-                      onTap: () => _checkUpdate(context),
+                    ...aboutUpdateRows(
+                      context,
+                      enabled: request.updates.enabled,
+                      beta: request.updates.beta,
+                      onCheck: (cross) =>
+                          _checkUpdate(context, switchChannel: cross),
                     ),
-                    if (request.updates.enabled)
-                      ToolDetailRow(
-                        ToolSymbol.update,
-                        Localizations.localeOf(context).languageCode == 'zh'
-                            ? (request.updates.beta ? '检查正式版' : '检查 Beta 版')
-                            : (request.updates.beta
-                                  ? 'Check stable channel'
-                                  : 'Check Beta channel'),
-                        onTap: () => _checkUpdate(context, switchChannel: true),
-                      ),
                     ToolDetailRow(
                       ToolSymbol.changes,
                       appLocalizations.changelog,

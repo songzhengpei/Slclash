@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/services/profile_operation.dart';
 import 'package:fl_clash/services/profile_order.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -1879,7 +1880,49 @@ Future<void> _confirmProfileDeletion(BuildContext context, Profile profile) asyn
     );
     return;
   }
-  await container.read(profilesActionProvider.notifier).deleteProfile(profile.id);
+  try {
+    await container.read(profilesActionProvider.notifier).deleteProfile(profile.id);
+  } catch (_) {
+    if (!context.mounted) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final removed = container.read(profileProvider(profile.id)) == null;
+    globalState.showNotifier(
+      removed
+          ? (zh ? '订阅已删除，关联文件清理未完成' : 'Profile deleted. File cleanup incomplete.')
+          : (zh ? '删除失败，请重试' : 'Could not delete profile. Try again.'),
+    );
+  }
+}
+
+Future<void> _syncProfile(Profile profile) async {
+  final container = globalState.container;
+  if (profile.type == ProfileType.file ||
+      container.read(isUpdatingProvider(profile.updatingKey))) {
+    return;
+  }
+  await globalState.loadingRun(
+    () => ProfileFailure.update.guard(
+      () => container
+          .read(profilesActionProvider.notifier)
+          .updateProfile(profile, showLoading: true, publishInput: false),
+    ),
+    tag: LoadingTag.profiles,
+  );
+}
+
+Future<void> _exportProfile(BuildContext context, Profile profile) async {
+  final labels = context.appLocalizations;
+  final saved = await globalState.safeRun<bool>(
+    () => ProfileFailure.export.guard(() async {
+      final bytes = await (await profile.file).readAsBytes();
+      if (!context.mounted) return false;
+      return await picker.saveFile(profile.realLabel, bytes) != null;
+    }),
+    title: labels.tip,
+  );
+  if (saved == true && context.mounted) {
+    context.showNotifier(labels.exportSuccess);
+  }
 }
 
 class _ProfileListItem extends StatelessWidget {
@@ -1903,15 +1946,6 @@ class _ProfileListItem extends StatelessWidget {
     BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
   }
 
-  Future<void> _updateProfile() async {
-    if (profile.type == ProfileType.file) return;
-    await globalState.loadingRun(() async {
-      await globalState.container
-          .read(profilesActionProvider.notifier)
-          .updateProfile(profile, showLoading: true, publishInput: false);
-    }, tag: LoadingTag.profiles);
-  }
-
   void _handleShowEditExtendPage(BuildContext context) {
     showSheet(
       context: context,
@@ -1930,22 +1964,6 @@ class _ProfileListItem extends StatelessWidget {
     await Clipboard.setData(ClipboardData(text: profile.url));
     if (context.mounted) {
       context.showNotifier(context.appLocalizations.copySuccess);
-    }
-  }
-
-  Future<void> _handleExportFile(BuildContext context) async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.safeRun<bool>(() async {
-      final mFile = await profile.file;
-      final value = await picker.saveFile(
-        profile.realLabel,
-        mFile.readAsBytesSync(),
-      );
-      if (value == null) return false;
-      return true;
-    }, title: appLocalizations.tip);
-    if (res == true && context.mounted) {
-      context.showNotifier(appLocalizations.exportSuccess);
     }
   }
 
@@ -1984,7 +2002,7 @@ class _ProfileListItem extends StatelessWidget {
                       _handlePreview(context);
                     },
                     onSync: profile.type == ProfileType.url
-                        ? _updateProfile
+                        ? () => _syncProfile(profile)
                         : null,
                     onOverride: () {
                       _handlePushGenProfilePage(context, profile.id);
@@ -1995,7 +2013,7 @@ class _ProfileListItem extends StatelessWidget {
                           }
                         : null,
                     onExport: () {
-                      _handleExportFile(context);
+                      _exportProfile(context, profile);
                     },
                     onDelete: () {
                       _confirmProfileDeletion(context, profile);
@@ -2083,15 +2101,6 @@ class ProfileItem extends StatelessWidget {
     BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
   }
 
-  Future updateProfile() async {
-    if (profile.type == ProfileType.file) return;
-    await globalState.loadingRun(() async {
-      await globalState.container
-          .read(profilesActionProvider.notifier)
-          .updateProfile(profile, showLoading: true, publishInput: false);
-    }, tag: LoadingTag.profiles);
-  }
-
   void _handleShowEditExtendPage(BuildContext context) {
     showSheet(
       context: context,
@@ -2139,22 +2148,6 @@ class ProfileItem extends StatelessWidget {
     await Clipboard.setData(ClipboardData(text: profile.url));
     if (context.mounted) {
       context.showNotifier(context.appLocalizations.copySuccess);
-    }
-  }
-
-  Future<void> _handleExportFile(BuildContext context) async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.safeRun<bool>(() async {
-      final mFile = await profile.file;
-      final value = await picker.saveFile(
-        profile.realLabel,
-        mFile.readAsBytesSync(),
-      );
-      if (value == null) return false;
-      return true;
-    }, title: appLocalizations.tip);
-    if (res == true && context.mounted) {
-      context.showNotifier(appLocalizations.exportSuccess);
     }
   }
 
@@ -2235,7 +2228,7 @@ class ProfileItem extends StatelessWidget {
                                       _handlePreview(context);
                                     },
                                     onSync: profile.type == ProfileType.url
-                                        ? updateProfile
+                                        ? () => _syncProfile(profile)
                                         : null,
                                     onOverride: () {
                                       _handlePushGenProfilePage(
@@ -2249,7 +2242,7 @@ class ProfileItem extends StatelessWidget {
                                           }
                                         : null,
                                     onExport: () {
-                                      _handleExportFile(context);
+                                      _exportProfile(context, profile);
                                     },
                                     onDelete: () {
                                       _confirmProfileDeletion(context, profile);

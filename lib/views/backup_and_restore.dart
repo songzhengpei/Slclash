@@ -31,6 +31,62 @@ import 'package:path/path.dart' as p;
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
+// A dialog can outlive the binding that supplied its fields.
+bool _sameAccount(BuildContext context, WidgetRef ref, DAVProps? expected) {
+  if (ref.read(davSettingProvider) == expected) return true;
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  globalState.showMessage(
+    title: context.appLocalizations.webDAVConfiguration,
+    cancelable: false,
+    message: TextSpan(
+      text: zh
+          ? '本机 WebDAV 配置已变更。未执行此操作，请关闭后重新打开。'
+          : 'The local WebDAV configuration changed. No action was taken. Close and reopen the editor.',
+    ),
+  );
+  return false;
+}
+
+Future<bool> confirmBackupAction(
+  BuildContext context, {
+  required RestoreStrategy strategy,
+  required String title,
+  required String message,
+  String? confirmLabel,
+  String? fileName,
+}) async {
+  final detail = fileName == null
+      ? message
+      : '${_backupFileLabel(fileName)}\n\n$message';
+  if (_renewDialogs) {
+    return await globalState.showMessage(
+          title: title,
+          danger: fileName == null || strategy == RestoreStrategy.override,
+          confirmText: confirmLabel,
+          message: TextSpan(text: detail),
+        ) ??
+        false;
+  }
+  return await globalState.showCommonDialog<bool>(
+        child: _SoftOsBackupDialog(
+          title: title,
+          message: detail,
+          actions: [
+            _SoftOsDialogAction(
+              label: context.appLocalizations.cancel,
+              onPressed: () => Navigator.pop(context, false),
+            ),
+            _SoftOsDialogAction(
+              label: confirmLabel ?? context.appLocalizations.confirm,
+              primary: true,
+              onPressed: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
 class BackupAndRestore extends ConsumerStatefulWidget {
   const BackupAndRestore({
     super.key,
@@ -82,45 +138,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     await globalState.showCommonDialog<String>(
       child: WebDAVFormDialog(dav: dav?.copyWith()),
     );
-  }
-
-  Future<bool> _showBackupConfirmation({
-    required String title,
-    required String message,
-    String? confirmLabel,
-    String? fileName,
-  }) async {
-    final strategy = ref.read(appSettingProvider).restoreStrategy;
-    final detail = fileName == null
-        ? message
-        : '${_backupFileLabel(fileName)}\n\n$message';
-    if (_renewDialogs) {
-      return await globalState.showMessage(
-            title: title,
-            danger: fileName == null || strategy == RestoreStrategy.override,
-            confirmText: confirmLabel,
-            message: TextSpan(text: detail),
-          ) ??
-          false;
-    }
-    return await globalState.showCommonDialog<bool>(
-          child: _SoftOsBackupDialog(
-            title: title,
-            message: detail,
-            actions: [
-              _SoftOsDialogAction(
-                label: context.appLocalizations.cancel,
-                onPressed: () => Navigator.pop(context, false),
-              ),
-              _SoftOsDialogAction(
-                label: confirmLabel ?? context.appLocalizations.confirm,
-                primary: true,
-                onPressed: () => Navigator.pop(context, true),
-              ),
-            ],
-          ),
-        ) ??
-        false;
   }
 
   Future<void> _showBackupInfo({
@@ -309,7 +326,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       replace: strategy == RestoreStrategy.override,
       zh: Localizations.localeOf(context).languageCode == 'zh',
     );
-    final confirmed = await _showBackupConfirmation(
+    final confirmed = await confirmBackupAction(
+      context,
+      strategy: strategy,
       fileName: path,
       title: labels.restore,
       message: summary,
@@ -340,8 +359,8 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     _showBackupInfo(title: appLocalizations.restore, message: message);
   }
 
-  void _handleChange(String? value, WidgetRef ref) {
-    if (value == null) {
+  void _handleChange(String? value, DAVProps expected) {
+    if (!mounted || value == null || !_sameAccount(context, ref, expected)) {
       return;
     }
     ref
@@ -365,7 +384,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 
   Future<void> _handleFactoryReset() async {
-    final res = await _showBackupConfirmation(
+    final res = await confirmBackupAction(
+      context,
+      strategy: RestoreStrategy.override,
       title: context.appLocalizations.factoryReset,
       message: Localizations.localeOf(context).languageCode == 'zh'
           ? '将清除本机订阅、脚本、规则、应用设置、WebDAV 凭据和缓存，并退出应用。外部备份和远端文件不受影响。此操作无法撤销。'
@@ -440,7 +461,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                   title: l.file,
                   value: dav.fileName,
                   resetValue: defaultDavFileName,
-                  onChanged: (value) => _handleChange(value, ref),
+                  onChanged: (value) => _handleChange(value, dav),
                 ),
               ),
               ToolDetailRow(
@@ -603,7 +624,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                           value: dav.fileName,
                           resetValue: defaultDavFileName,
                           onChanged: (value) {
-                            _handleChange(value, ref);
+                            _handleChange(value, dav);
                           },
                         ),
                       ),
@@ -1105,6 +1126,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
+    if (!_sameAccount(context, ref, widget.dav)) return;
     ref.read(davSettingProvider.notifier).value = DAVProps(
       uri: _uriController.text.trim(),
       fileName: widget.dav?.fileName ?? defaultDavFileName,
@@ -1115,6 +1137,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
   }
 
   void _delete() {
+    if (!_sameAccount(context, ref, widget.dav)) return;
     ref.read(davSettingProvider.notifier).value = null;
     Navigator.pop(context);
   }
