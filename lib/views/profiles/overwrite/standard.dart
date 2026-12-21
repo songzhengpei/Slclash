@@ -349,12 +349,12 @@ class EditGlobalAddedRules extends ConsumerWidget {
   });
   final bool renewal;
 
-  void _handleChange(WidgetRef ref, int profileId, bool status, int ruleId) {
-    if (status) {
-      ref.read(profileDisabledRuleIdsProvider(profileId).notifier).put(ruleId);
-    } else {
-      ref.read(profileDisabledRuleIdsProvider(profileId).notifier).del(ruleId);
-    }
+  Future<void> _handleChange(WidgetRef ref, int profileId, bool disabled, Rule rule) async {
+    await persistOverwrite(
+      ref.context,
+      () => ref.read(profileDisabledRuleIdsProvider(profileId).notifier)
+          .setDisabled(rule, disabled),
+    );
   }
 
   @override
@@ -381,7 +381,7 @@ class EditGlobalAddedRules extends ConsumerWidget {
                 if (renewal) {
                   final enabled = !disabledRuleIds.contains(rule.id);
                   void toggle() =>
-                      _handleChange(ref, profileId, enabled, rule.id);
+                      _handleChange(ref, profileId, enabled, rule);
                   return MergeSemantics(
                     child: Semantics(
                       toggled: enabled,
@@ -411,7 +411,7 @@ class EditGlobalAddedRules extends ConsumerWidget {
                     status: !disabledRuleIds.contains(rule.id),
                     rule: rule,
                     onChange: (status) {
-                      _handleChange(ref, profileId, !status, rule.id);
+                      _handleChange(ref, profileId, !status, rule);
                     },
                   ),
                 );

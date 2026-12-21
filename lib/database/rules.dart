@@ -395,25 +395,48 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
     _setWithBatch(b, rules, profileId: profileId, scene: RuleScene.custom);
   }
 
-  Future<int> putDisabledLink(int profileId, int ruleId) async {
-    return profileRuleLinks.insertOnConflictUpdate(
-      ProfileRuleLink(
-        ruleId: ruleId,
-        profileId: profileId,
-        scene: RuleScene.disabled,
-      ).toCompanion(),
-    );
-  }
+  // A displayed global ID can become a profile-only rule after a split.
+  // Validate the original row in the same transaction as the toggle.
+  Future<void> setGlobalRuleDisabled(
+    int profileId,
+    Rule expected, {
+    required bool disabled,
+  }) => transaction(() async {
+    await attachedDatabase.requireProfile(profileId);
+    final current = await queryGlobalAddedRules().get();
+    if (!current.contains(expected)) throw StateError('Global rule changed');
+    final links = await (select(profileRuleLinks)..where((l) =>
+        l.profileId.equals(profileId) & l.ruleId.equals(expected.id))).get();
+    final previous = links.firstWhereOrNull((l) => l.scene == RuleScene.disabled);
+    if ((previous != null) == disabled) return;
 
-  Future<bool> delDisabledLink(int profileId, int ruleId) async {
-    return profileRuleLinks.deleteOne(
-      ProfileRuleLink(
+    // Disabled links are keyed by ID. Detach an imported added rule before
+    // toggling the global one, preserving its existing visibility and order.
+    final added = links.firstWhereOrNull((l) => l.scene == RuleScene.added);
+    if (added != null) {
+      final own = expected.copyWith(id: snowflake.id);
+      await into(rules).insert(own.toCompanion());
+      await profileRuleLinks.deleteWhere((l) => l.id.equals(added.id));
+      await into(profileRuleLinks).insert(
+        added.toLink().copyWith(ruleId: own.id).toCompanion(),
+      );
+      if (previous != null) {
+        await into(profileRuleLinks).insert(
+          previous.toLink().copyWith(ruleId: own.id).toCompanion(),
+        );
+      }
+    }
+    if (disabled) {
+      await into(profileRuleLinks).insert(ProfileRuleLink(
+        ruleId: expected.id,
         profileId: profileId,
-        ruleId: ruleId,
         scene: RuleScene.disabled,
-      ).toCompanion(),
-    );
-  }
+      ).toCompanion());
+    } else {
+      final count = await profileRuleLinks.deleteWhere((l) => l.id.equals(previous!.id));
+      if (count != 1) throw StateError('Global rule setting changed');
+    }
+  });
 
   Future<void> orderGlobalRule({
     required List<Rule> snapshot,

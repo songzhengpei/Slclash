@@ -499,38 +499,10 @@ class ProfileDisabledRuleIds extends _$ProfileDisabledRuleIds
     return !intListEquality.equals(previous.value, next.value);
   }
 
-  void _put(int ruleId) {
-    final newList = List<int>.from(value);
-    final index = newList.indexWhere((item) => item == ruleId);
-    if (index != -1) {
-      newList[index] = ruleId;
-    } else {
-      newList.insert(0, ruleId);
-    }
-    value = newList;
-  }
-
-  void del(int ruleId) {
-    final previous = List<int>.from(value);
-    value = List.from(previous.where((item) => item != ruleId));
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.delDisabledLink(profileId, ruleId),
-        rollback: (v) => value = v,
-      ),
-    );
-  }
-
-  void put(int ruleId) {
-    final previous = List<int>.from(value);
-    _put(ruleId);
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.putDisabledLink(profileId, ruleId),
-        rollback: (v) => value = v,
-      ),
-    );
-  }
+  Future<void> setDisabled(Rule rule, bool disabled) =>
+      database.rulesDao.setGlobalRuleDisabled(
+        profileId,
+        rule,
+        disabled: disabled,
+      );
 }

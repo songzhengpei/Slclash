@@ -272,7 +272,13 @@ void main() {
     await db.profileRuleLinks.put(
       const ProfileRuleLink(ruleId: 50).toCompanion(),
     );
-    await db.rulesDao.putDisabledLink(1, 50);
+    await db.profileRuleLinks.put(
+      const ProfileRuleLink(
+        profileId: 1,
+        ruleId: 50,
+        scene: RuleScene.disabled,
+      ).toCompanion(),
+    );
     expect(await db.rulesDao.queryAddedRules(1).get(), isEmpty);
     final saved = await db.rulesDao.saveScopedRule(
       1,

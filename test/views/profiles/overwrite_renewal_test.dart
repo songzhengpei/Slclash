@@ -118,13 +118,10 @@ class _Disabled extends ProfileDisabledRuleIds {
   @override
   Stream<List<int>> build(int profileId) => Stream.value([2]);
   @override
-  void put(int id) {
-    value = [...value, id];
-  }
-
-  @override
-  void del(int id) {
-    value = value.where((i) => i != id).toList();
+  Future<void> setDisabled(Rule rule, bool disabled) async {
+    value = disabled
+        ? [...value, rule.id]
+        : value.where((i) => i != rule.id).toList();
   }
 }
 

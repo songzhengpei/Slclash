@@ -245,4 +245,51 @@ void main() {
       await checkScoped();
     },
   );
+
+  test(
+    'late toggle cannot hide an added rule after global split or owner deletion',
+    () async {
+      final updated = await saveEdit();
+      await expectLater(
+        db.rulesDao.setGlobalRuleDisabled(2, original, disabled: true),
+        throwsStateError,
+      );
+      expect(await db.rulesDao.queryProfileDisabledRules(2).get(), isEmpty);
+      await db.rulesDao.setGlobalRuleDisabled(2, updated, disabled: true);
+      expect(
+        (await db.rulesDao.queryProfileDisabledRules(2).get()).single.id,
+        updated.id,
+      );
+      await db.customStatement('PRAGMA foreign_keys = OFF');
+      await db.deleteProfileLifetime(2);
+      await expectLater(
+        db.rulesDao.setGlobalRuleDisabled(2, updated, disabled: true),
+        throwsStateError,
+      );
+      expect(await db.rulesDao.queryProfileDisabledRules(2).get(), isEmpty);
+    },
+  );
+
+  test(
+    'global toggle preserves visibility of shared added rows in both directions',
+    () async {
+      await db.rulesDao.setGlobalRuleDisabled(2, original, disabled: true);
+      final visible =
+          (await db.rulesDao.queryProfileAddedRules(2).get()).single;
+      expect(visible.order, 'c000');
+      expect(visible.id, isNot(original.id));
+      expect(
+        (await db.rulesDao.queryAddedRules(2).get()).map((r) => r.id),
+        contains(visible.id),
+      );
+      await db.rulesDao.setGlobalRuleDisabled(3, original, disabled: false);
+      final hidden = (await db.rulesDao.queryProfileAddedRules(3).get()).single;
+      expect(hidden.order, 'd0000');
+      expect(
+        (await db.rulesDao.queryAddedRules(3).get()).map((r) => r.id),
+        isNot(contains(hidden.id)),
+      );
+      expect(await globals(), initial);
+    },
+  );
 }
