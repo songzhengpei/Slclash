@@ -37,6 +37,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("inbound", checkInbound)
 	t.Run("lifecycle", checkListenerLifecycle)
 	t.Run("range", checkRangeRollback)
+	t.Run("routes", checkRoutes)
 }
 
 func installFixture(t *testing.T, body string) map[string]any {
