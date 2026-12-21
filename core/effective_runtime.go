@@ -6,6 +6,7 @@ import (
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
+	clockService "github.com/metacubex/mihomo/ntp/ntp"
 )
 
 // Never export the whole General: it includes authentication, tunnel and
@@ -20,6 +21,13 @@ func effectiveRuntime(expected string) map[string]any {
 	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
 	addParsedEvidence(snapshot, currentConfig, actual)
 	addDNSServiceEvidence(snapshot, currentConfig.DNS)
+	if currentConfig.NTP != nil {
+		running, received, writeFailed := clockService.Status()
+		snapshot["live"].(map[string]any)["ntp"] = map[string]any{"enable": running}
+		if running {
+			snapshot["clockService"] = map[string]bool{"received": received, "writeFailed": writeFailed}
+		}
+	}
 	addProviderSizes(snapshot, currentConfig, currentGroups)
 	if states := inboundReadings(currentConfig, currentGroups.inboundNames); states != nil {
 		snapshot["inboundStarted"] = states

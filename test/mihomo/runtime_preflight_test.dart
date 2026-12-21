@@ -84,6 +84,8 @@ void main() {
     () async {
       for (final (input, output) in [
         ('rules[8]', 'rules[8]'),
+        ('ntp.interval', 'ntp.interval'),
+        ('ntp.interval.PRIVATE', 'core'),
         ('PRIVATE', 'core'),
       ]) {
         await expectLater(

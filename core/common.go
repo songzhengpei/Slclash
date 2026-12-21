@@ -22,6 +22,7 @@ import (
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/log"
+	clockService "github.com/metacubex/mihomo/ntp/ntp"
 	rp "github.com/metacubex/mihomo/rules/provider"
 	"github.com/metacubex/mihomo/tunnel"
 	"net"
@@ -118,6 +119,7 @@ func updateListeners() error {
 }
 
 func stopListeners() {
+	clockService.ReCreateNTPService("", 0, "", nil, false)
 	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.PatchInboundListeners(map[string]constant.InboundListener{}, tunnel.Tunnel, true)
 	listener.PatchTunnel(nil, tunnel.Tunnel)
@@ -276,6 +278,9 @@ func validateConfigFile(path string) error {
 	if err != nil {
 		return err
 	}
+	if invalidClockInterval(raw) {
+		return errors.New("ntp.interval")
+	}
 	if raw.DNS.Enable && raw.DNS.Listen != "" {
 		if err := validateDNSListen(raw.DNS.Listen); err != nil {
 			return err
@@ -304,6 +309,9 @@ func releaseUnusedOSMemory() {
 func applyConfig(params *SetupParams) error {
 	runLock.Lock()
 	err := applyConfigLocked(params)
+	if err == nil {
+		startClockLocked()
+	}
 	runLock.Unlock()
 	releaseUnusedOSMemory()
 	return err
@@ -338,6 +346,9 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 	raw, err := normalizeRawConfig(buf)
 	if err != nil {
 		return nil, groups, err
+	}
+	if invalidClockInterval(raw) {
+		return nil, groups, errors.New("ntp.interval")
 	}
 	if raw.DNS.Enable && raw.DNS.Listen != "" {
 		if err := validateDNSListen(raw.DNS.Listen); err != nil {
@@ -397,18 +408,19 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	observeInbounds(next)
 	currentConfig, currentGroups = next, groups
 	activeConfigSHA = ""
-	if isRunning {
-		hub.ApplyConfig(currentConfig)
-	} else {
+	// Clear any previous clock while applying. Start the requested one
+	// only once this document has passed listener verification.
+	staged := *next
+	staged.NTP = &config.NTP{}
+	if !isRunning {
 		// hub.ApplyConfig forces ports open, even when the Android session
 		// owner has not yet authorized start. Keep these for updateListeners.
-		staged := *next
 		g := *next.General
 		g.Port, g.SocksPort, g.MixedPort, g.RedirPort, g.TProxyPort = 0, 0, 0, 0, 0
 		g.ShadowSocksConfig, g.VmessConfig, g.TuicServer = "", "", LC.TuicServer{}
 		staged.General, staged.Listeners, staged.Tunnels = &g, nil, nil
-		hub.ApplyConfig(&staged)
 	}
+	hub.ApplyConfig(&staged)
 	externalProviders.AdvanceLocked(true)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)

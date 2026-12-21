@@ -30,6 +30,7 @@ class MihomoPatcher {
       'provider-observation.patch',
       'rule-snapshot.patch',
       'fake-ip-pool-scope.patch',
+      'ntp-ownership.patch',
     ]) {
       _applyPatch(name);
     }

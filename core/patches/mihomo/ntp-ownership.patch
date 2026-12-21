@@ -1,0 +1,94 @@
+diff --git a/ntp/ntp/ownership_test.go b/ntp/ntp/ownership_test.go
+new file mode 100644
+index 0000000..b078672
+--- /dev/null
++++ b/ntp/ntp/ownership_test.go
+@@ -0,0 +1,22 @@
++package ntp
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	clock "github.com/metacubex/mihomo/ntp"
++)
++
++func TestClockOwnership(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	globalSrv = &Service{ctx: ctx, cancel: cancel, received: true}
++	clock.SetOffset(time.Second)
++	if active, received, failed := Status(); !active || !received || failed {
++		t.Fatal("missing current clock")
++	}
++	ReCreateNTPService("127.0.0.1:123", (1<<63-1)/time.Minute+1, "", nil, false)
++	if active, received, failed := Status(); active || received || failed || ctx.Err() == nil || clock.GetOffset() != 0 {
++		t.Fatal("old clock survived disabled or overflowing interval")
++	}
++}
+diff --git a/ntp/ntp/service.go b/ntp/ntp/service.go
+index a629c62..3fee954 100644
+--- a/ntp/ntp/service.go
++++ b/ntp/ntp/service.go
+@@ -25,6 +25,18 @@ type Service struct {
+ 	ctx            context.Context
+ 	cancel         context.CancelFunc
+ 	syncSystemTime bool
++	received       bool
++	writeFailed    bool
++}
++
++// Status deliberately excludes server details, timestamps and offsets.
++func Status() (running, received, writeFailed bool) {
++	globalMu.Lock()
++	defer globalMu.Unlock()
++	if globalSrv == nil {
++		return
++	}
++	return true, globalSrv.received, globalSrv.writeFailed
+ }
+ 
+ func ReCreateNTPService(server string, interval time.Duration, dialerProxy string, tunnel C.Tunnel, syncSystemTime bool) {
+@@ -32,8 +44,10 @@ func ReCreateNTPService(server string, interval time.Duration, dialerProxy strin
+ 	defer globalMu.Unlock()
+ 	if globalSrv != nil {
+ 		globalSrv.Stop()
++		globalSrv = nil
++		mihomoNtp.SetOffset(0)
+ 	}
+-	if server == "" || interval <= 0 {
++	if server == "" || interval <= 0 || interval > (1<<63-1)/time.Minute {
+ 		return
+ 	}
+ 	ctx, cancel := context.WithCancel(context.Background())
+@@ -73,6 +87,14 @@ func (srv *Service) update() error {
+ 			}
+ 			continue
+ 		}
++		// A successful UDP response can arrive after cancellation. Only the
++		// current generation can update the process offset or system clock.
++		globalMu.Lock()
++		defer globalMu.Unlock()
++		if globalSrv != srv || srv.ctx.Err() != nil {
++			return nil
++		}
++		srv.received = true
+ 		offset := response.ClockOffset
+ 		if offset > time.Duration(0) {
+ 			log.Infoln("System clock is ahead of NTP time by %s", offset)
+@@ -88,6 +110,7 @@ func (srv *Service) update() error {
+ 			} else {
+ 				log.Errorln("Write time to system: %s", syncErr)
+ 				srv.syncSystemTime = false
++				srv.writeFailed = true
+ 			}
+ 		}
+ 		return nil
+@@ -96,7 +119,6 @@ func (srv *Service) update() error {
+ }
+ 
+ func (srv *Service) loopUpdate() {
+-	defer mihomoNtp.SetOffset(0)
+ 	defer srv.ticker.Stop()
+ 	for {
+ 		err := srv.update()

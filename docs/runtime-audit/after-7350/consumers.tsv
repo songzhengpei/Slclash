@@ -18,8 +18,8 @@ external-ui	D3	config.RawConfig.ExternalUI	config/config.go:810@parseController	
 external-ui-name	D3	config.RawConfig.ExternalUIName	config/config.go:813@parseController	类型访问	控制器、证书及界面受平台和监听保护限制	—		文本	预计
 external-ui-url	D3	config.RawConfig.ExternalUIURL	config/config.go:819@parseController	类型访问	应用或平台管理，订阅原文保留	—	https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip	只读	预计
 find-process-mode	D4	config.RawConfig.FindProcessMode	config/config.go:800@parseGeneral	类型访问	运行时仍可能被后续切换	—	strict	选项	运行
-geo-auto-update	D4	config.RawConfig.GeoAutoUpdate	config/config.go:794@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	false	开关	运行
-geo-update-interval	D4	config.RawConfig.GeoUpdateInterval	config/config.go:795@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	24	数值（h）	运行
+geo-auto-update	D4	config.RawConfig.GeoAutoUpdate	config/config.go:794@parseGeneral	类型访问	内核保留设置，Android 不注册命令行定时器，应用资源检查另行设置	—	false	开关	运行
+geo-update-interval	D4	config.RawConfig.GeoUpdateInterval	config/config.go:795@parseGeneral	类型访问	内核保留设置，Android 不注册命令行定时器，应用资源检查另行设置	—	24	数值（h）	运行
 geodata-loader	D4	config.RawConfig.GeodataLoader	config/config.go:797@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	memconservative	选项	运行
 geodata-mode	D4	config.RawConfig.GeodataMode	config/config.go:796@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	false	开关	运行
 geosite-matcher	D4	config.RawConfig.GeositeMatcher	config/config.go:798@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—		文本	运行
@@ -40,7 +40,7 @@ listeners	D3	config.RawConfig.Listeners	config/config.go:1003@parseListeners	类
 log-level	D4	config.RawConfig.LogLevel	config/config.go:784@parseGeneral	类型访问	运行时仍可能被后续切换	—	info	选项	运行
 mixed-port	D3	config.RawConfig.MixedPort	config/config.go:771@parseGeneral	类型访问	声明和实际绑定分别核对，未测对外可达	—	0	端口	运行
 mode	D4	config.RawConfig.Mode	config/config.go:783@parseGeneral	类型访问	运行时仍可能被后续切换	—	rule	选项	运行
-ntp	D4	config.RawConfig.NTP	config/config.go:853@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	对象	对象	预计
+ntp	D4	config.RawConfig.NTP	config/config.go:853@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	对象	对象	预计
 port	D3	config.RawConfig.Port	config/config.go:767@parseGeneral	类型访问	声明和实际绑定分别核对，未测对外可达	—	0	端口	运行
 profile	D4	config.RawConfig.Profile	config/config.go:1546@parseDNS	类型访问	依赖功能开关及后续同步或缓存操作	—	对象	对象	预计
 proxies	D2	config.RawConfig.Proxy	config/config.go:883@parseProxies	类型访问	取决于协议、提供方装载及实际规则命中	—	列表（0）	列表	预计
@@ -424,12 +424,12 @@ listeners/*/xhttp-config/x-padding-key	D3	listener/inbound.XHTTPConfig.XPaddingK
 listeners/*/xhttp-config/x-padding-method	D3	listener/inbound.XHTTPConfig.XPaddingMethod	listener/inbound/vless.go:73@Build	类型访问	声明和实际绑定分别核对，未测对外可达	vless	未声明	文本	预计
 listeners/*/xhttp-config/x-padding-obfs-mode	D3	listener/inbound.XHTTPConfig.XPaddingObfsMode	listener/inbound/vless.go:69@Build	类型访问	声明和实际绑定分别核对，未测对外可达	vless	未声明	开关	预计
 listeners/*/xhttp-config/x-padding-placement	D3	listener/inbound.XHTTPConfig.XPaddingPlacement	listener/inbound/vless.go:72@Build	类型访问	声明和实际绑定分别核对，未测对外可达	vless	未声明	文本	预计
-ntp/dialer-proxy	D4	config.RawNTP.DialerProxy	config/config.go:857@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—		引用	预计
-ntp/enable	D4	config.RawNTP.Enable	config/config.go:853@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	false	开关	解析
-ntp/interval	D4	config.RawNTP.Interval	config/config.go:856@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	30	数值（min）	解析
-ntp/port	D4	config.RawNTP.Port	config/config.go:855@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	123	端口	解析
-ntp/server	D4	config.RawNTP.Server	config/config.go:854@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	time.apple.com	文本	预计
-ntp/write-to-system	D4	config.RawNTP.WriteToSystem	config/config.go:858@parseNTP	类型访问	依赖功能开关及后续同步或缓存操作	—	false	开关	解析
+ntp/dialer-proxy	D4	config.RawNTP.DialerProxy	config/config.go:857@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—		引用	预计
+ntp/enable	D4	config.RawNTP.Enable	config/config.go:853@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	false	开关	解析
+ntp/interval	D4	config.RawNTP.Interval	config/config.go:856@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	30	数值（min）	解析
+ntp/port	D4	config.RawNTP.Port	config/config.go:855@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	123	端口	解析
+ntp/server	D4	config.RawNTP.Server	config/config.go:854@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	time.apple.com	文本	预计
+ntp/write-to-system	D4	config.RawNTP.WriteToSystem	config/config.go:858@parseNTP	类型访问	正间隔且已启用才启动。收到响应与系统写入分别核实	—	false	开关	解析
 profile/store-fake-ip	D4	config.RawProfile.StoreFakeIP	config/config.go:1546@parseDNS	类型访问	依赖功能开关及后续同步或缓存操作	—	false	开关	解析
 profile/store-selected	D4	config.RawProfile.StoreSelected	config/config.go:864@parseProfile	类型访问	应用或平台管理，订阅原文保留	—	true	只读	解析
 proxies/*/accept-dns	D2	adapter/outbound.EasyTierOption.AcceptDNS	adapter/outbound/easytier.go:109@structuredConfig	类型访问	取决于协议、提供方装载及实际规则命中	easytier	未声明	开关	预计

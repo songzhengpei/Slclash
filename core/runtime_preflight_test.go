@@ -5,6 +5,10 @@ import "testing"
 func TestRuntimeOfflinePreflight(t *testing.T) {
 	active := currentConfig
 	for input, want := range map[string]string{
+		"ntp: {enable: true, interval: 153722868}":                                            "ntp.interval",
+		"ntp: {enable: true, interval: 153722867}":                                            "",
+		"ntp: {enable: false, interval: 153722868}":                                           "",
+		"ntp: {enable: true, interval: 0}":                                                    "",
 		"listeners: [{type: tunnel, NAME: t, NETWORK: [tcp], target: '127.0.0.1:80'}]":        "",
 		"listeners: [{type: tunnel, name: t, Network: [tcp], NETWORK: [udp]}]":                "listeners[0].network",
 		"listeners: [{type: http, NAME: x, Name: y}]":                                         "listeners[0].name",

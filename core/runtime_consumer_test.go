@@ -40,6 +40,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("lifecycle", checkListenerLifecycle)
 	t.Run("range", checkRangeRollback)
 	t.Run("routes", checkRoutes)
+	t.Run("clock", checkClockSwitch) // shuts down the child
 }
 
 func installFixture(t *testing.T, body string) map[string]any {
@@ -59,6 +60,7 @@ func installFixture(t *testing.T, body string) map[string]any {
 	if err = verifyConfiguredListeners(); err != nil {
 		t.Fatal(err)
 	}
+	startClockLocked()
 	result := effectiveRuntime(digest)
 	if result == nil || effectiveRuntime("wrong") != nil {
 		t.Fatal("wrong document identity")

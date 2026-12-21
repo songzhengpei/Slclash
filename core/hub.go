@@ -21,6 +21,7 @@ import (
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/log"
+	clockService "github.com/metacubex/mihomo/ntp/ntp"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/exp/slices"
@@ -77,6 +78,19 @@ func handleStartListener() error {
 	return startListenerLocked()
 }
 
+// Only submit an NTP request after the session owns the listeners and
+// the selected proxy is available. Repeated listener starts are idempotent.
+func startClockLocked() {
+	if !isRunning || currentConfig == nil || activeConfigSHA == "" || currentConfig.NTP == nil {
+		return
+	}
+	n := currentConfig.NTP
+	if running, _, _ := clockService.Status(); running || !n.Enable || n.Interval <= 0 {
+		return
+	}
+	clockService.ReCreateNTPService(net.JoinHostPort(n.Server, strconv.Itoa(n.Port)), time.Duration(n.Interval), n.DialerProxy, tunnel.Tunnel, n.WriteToSystem)
+}
+
 func startListenerLocked() error {
 	isRunning = true
 	if err := updateListeners(); err != nil {
@@ -84,6 +98,7 @@ func startListenerLocked() error {
 		return err
 	}
 	resolver.ResetConnection()
+	startClockLocked()
 	return nil
 }
 
@@ -734,6 +749,7 @@ func setupConfigLocked(bytes []byte) string {
 	if err != nil {
 		return err.Error()
 	}
+	startClockLocked()
 	return ""
 }
 
@@ -878,6 +894,7 @@ func handleQuickSetup(initParams, setupParams string) string {
 	// Android opts in with a one-use ticket on the wire only. Legacy callers
 	// still receive empty success, even when using an explicit empty fallback.
 	selectionTemporaryOnly = degraded
+	startClockLocked()
 	if degraded && request.DegradedTicket != "" {
 		return "slclash-degraded:" + request.DegradedTicket
 	}

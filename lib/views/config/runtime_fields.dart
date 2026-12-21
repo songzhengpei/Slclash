@@ -229,6 +229,11 @@ extension _RuntimeFields on _RuntimeViewState {
     if (display != p.last) return display;
     if (p.length == 1 && p.first == 'ipv6') return t('内核 IPv6', 'Core IPv6');
     if (deepConfigEquals(p, dnsIpv6Path)) return 'DNS IPv6';
+    if (p.first == 'ntp' && p.length == 2) {
+      if (p.last == 'interval') return t('校时间隔', 'Sync interval');
+      if (p.last == 'write-to-system') return t('写入系统时钟', 'Set system clock');
+      if (p.last == 'dialer-proxy') return t('校时代理', 'Time server proxy');
+    }
     if (p.length > 1 && p.last == 'port') return t('端口', 'Port');
     if (p.length > 1 && p.last == 'mode') return t('模式', 'Mode');
     if (p.first == 'proxy-groups' && p.last == 'proxies') {
@@ -281,6 +286,56 @@ extension _RuntimeFields on _RuntimeViewState {
             : t('内核已载入 $n 个节点', 'Core loaded $n nodes'),
       );
       lines.add(t('仅为本次快照，可能来自缓存。', 'Snapshot only. May be cached.'));
+    }
+    if (p.length == 1 &&
+        const {'geo-auto-update', 'geo-update-interval'}.contains(p.first)) {
+      lines.add(
+        t(
+          '内核保留此值。Android 的检查周期由资源页单独设置。',
+          'The core keeps this value. Android uses the schedule on the Resources page.',
+        ),
+      );
+    }
+    if (p.first == 'ntp' && p.length == 2) {
+      if (p.last == 'interval') {
+        lines.add(t('间隔为零时不启动校时服务。', 'A zero interval disables the service.'));
+      }
+      if (p.last == 'write-to-system') {
+        lines.add(
+          t(
+            '写入系统时钟需要系统权限。应用内校时可独立生效。',
+            'Setting the device clock requires system privileges. Core time correction works independently.',
+          ),
+        );
+      }
+      if (p.last == 'enable' &&
+          !draft.global &&
+          !dirty &&
+          !projection.previous &&
+          reading.evidence == RuntimeEvidence.live &&
+          reading.value == true) {
+        final state = readback['clockService'];
+        if (state case {
+          'received': final bool received,
+          'writeFailed': final bool failed,
+        }) {
+          if (received) {
+            lines.add(
+              failed
+                  ? t(
+                      '已收到校时响应，写入系统时钟失败。',
+                      'Time response received. Could not set the device clock.',
+                    )
+                  : t(
+                      '本次服务已收到校时响应。',
+                      'This service has received a time response.',
+                    ),
+            );
+          } else if (!failed) {
+            lines.add(t('已启动，尚未收到校时响应。', 'Running. No time response yet.'));
+          }
+        }
+      }
     }
     final configured = comparison.configuredCount;
     final parsed = comparison.parsedCount;
@@ -739,7 +794,11 @@ extension _RuntimeFields on _RuntimeViewState {
                 child: Row(
                   children: [
                     Expanded(
-                      flex: right.length <= 8 ? 5 : 3,
+                      flex: right.length <= 2
+                          ? 8
+                          : right.length <= 8
+                          ? 5
+                          : 3,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

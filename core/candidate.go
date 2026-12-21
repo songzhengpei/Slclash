@@ -88,6 +88,7 @@ func applyCandidateLocked(req candidateRequest) candidateResult {
 	}
 	if err == nil {
 		selectionTemporaryOnly = degraded
+		startClockLocked()
 		return candidateResult{Stage: "applied", Rollback: "none", Degraded: degraded}
 	}
 	activeConfigSHA = ""
@@ -116,6 +117,7 @@ func restoreDocumentLocked(digest string, params *SetupParams) bool {
 		return false
 	}
 	selectionTemporaryOnly = false
+	startClockLocked()
 	return true
 }
 

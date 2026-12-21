@@ -24,6 +24,8 @@
 
 [`fake-ip-pool-scope.patch`](fake-ip-pool-scope.patch) prevents DNS replies and reverse mappings from using addresses outside the active pool. Mihomo clones pools and opens the shared cache while preparing a new configuration, before an app-level cleanup would be safe. Candidate creation is read-only. Memory reuse requires matching allocation bounds. Persistent records use masked prefix sub-buckets within the existing address family. A cache miss rechecks and commits both directions and the cursor in one transaction. Unscoped entries have no trustworthy prefix, so the first run starts cold and leaves the older cache intact. An explicit family flush clears all its scopes. A failed allocation returns DNS SERVFAIL without invalidating old mappings. Run `go test -race ./component/fakeip` and the wrapper's `TestRuntimeConsumers` to check switching, persistence and reloads.
 
+[`ntp-ownership.patch`](ntp-ownership.patch) prevents an old UDP response or service shutdown from overwriting the replacement clock. Cancellation alone does not invalidate a pending reply. The service checks ownership under the replacement lock and clears the previous offset on replacement or disable. Status exposes only activation, response and system-write failure flags. The wrapper's `TestRuntimeConsumers` drives two loopback servers in reverse reply order with system clock writes disabled.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

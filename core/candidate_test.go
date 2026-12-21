@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/listener"
+	clockService "github.com/metacubex/mihomo/ntp/ntp"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -195,7 +196,20 @@ func TestCandidateRecovery(t *testing.T) {
 		}
 		// The running fallback B was deliberately not published. A on disk
 		// cannot prove B was restored when a subsequent candidate fails.
-		apply(request(candidateSource+candidateGroup, ""), "dependencies", "failed")
+		endpoint, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer endpoint.Close()
+		clock := fmt.Sprintf("ntp: {enable: true, server: 127.0.0.1, port: %d, write-to-system: false}\n", endpoint.LocalAddr().(*net.UDPAddr).Port)
+		apply(request(clock+candidateSource+candidateGroup, ""), "dependencies", "failed")
+		if running, _, _ := clockService.Status(); running {
+			t.Fatal("failed candidate started NTP")
+		}
+		_ = endpoint.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if _, _, err := endpoint.ReadFrom(make([]byte, 48)); err == nil || !os.IsTimeout(err) {
+			t.Fatalf("unexpected NTP request: %v", err)
+		}
 		if activeConfigSHA != "" {
 			t.Fatal("claimed an unverified generation after failed recovery")
 		}

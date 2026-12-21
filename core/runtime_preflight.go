@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
@@ -42,7 +43,15 @@ const listenerKinds = "socks http tproxy redir mixed tunnel tun shadowsocks snel
 const groupKinds = "url-test select fallback load-balance"
 const ruleKinds = "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX DOMAIN-WILDCARD GEOSITE GEOIP SRC-GEOIP IP-ASN SRC-IP-ASN IP-CIDR IP-CIDR6 SRC-IP-CIDR IP-SUFFIX SRC-IP-SUFFIX SRC-PORT DST-PORT IN-PORT DSCP PROCESS-NAME PROCESS-PATH PROCESS-NAME-REGEX PROCESS-PATH-REGEX PROCESS-NAME-WILDCARD PROCESS-PATH-WILDCARD NETWORK UID IN-TYPE IN-USER IN-NAME REMATCH-NAME SUB-RULE AND OR NOT RULE-SET MATCH"
 
+// The embedded timer multiplies the minute count by time.Minute.
+func invalidClockInterval(c *config.RawConfig) bool {
+	return c.NTP.Enable && c.NTP.Interval > int((1<<63-1)/time.Minute)
+}
+
 func checkRuntimeReferences(c *config.RawConfig) string {
+	if invalidClockInterval(c) {
+		return "ntp.interval"
+	}
 	d := c.DNS
 	if d.Enable && d.Listen != "" && validateDNSListen(d.Listen) != nil {
 		return "dns.listen"

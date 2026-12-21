@@ -91,6 +91,9 @@ Future<void> validatePreview(
     final safe = RegExp(
       r'^(yaml|rules|sub-rules|proxy-groups|proxies|listeners|proxy-providers|rule-providers|dns)(\[\d+\])?(\.(type|name|url|payload|behavior|empty-fallback|use|proxies|listen|nameserver|proxy-server-nameserver))?$',
     );
-    throw InvalidDraft(ordinal, safe.hasMatch(error) ? error : 'core');
+    throw InvalidDraft(
+      ordinal,
+      error == 'ntp.interval' || safe.hasMatch(error) ? error : 'core',
+    );
   }
 }

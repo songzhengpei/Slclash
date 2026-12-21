@@ -12,10 +12,19 @@ import 'audit_screenshots.dart';
 import 'runtime_view_test.dart' show exampleRuntime;
 import 'tools_settings_test.dart' show mountTools;
 
-RuntimeInspection _fixture({bool previous = false, bool pending = false}) {
+RuntimeInspection _fixture({
+  bool previous = false,
+  bool pending = false,
+  bool resources = false,
+}) {
   final base = exampleRuntime().draft;
   final data = <String, dynamic>{
     ...base.values,
+    if (resources) ...{
+      'ntp': {'enable': true, 'interval': 30, 'write-to-system': true},
+      'geo-auto-update': true,
+      'geo-update-interval': 24,
+    },
     'tun': {'enable': false, 'mtu': 1400},
     'listeners': [
       {'type': 'socks', 'name': 'TEST_PRIVATE', 'port': 8070},
@@ -110,6 +119,90 @@ Future<void> _tap(WidgetTester tester, String label) async {
 
 void main() {
   configureAuditFonts();
+
+  for (final scenario in [
+    'waiting',
+    'received',
+    'failed',
+    'previous',
+    'draft',
+    'stopped',
+    'unknown',
+    'timeout',
+  ]) {
+    testWidgets('NTP receipt and system write are distinct $scenario', (
+      tester,
+    ) async {
+      final sample = _fixture(
+        resources: true,
+        previous: scenario == 'previous',
+        pending: scenario == 'draft',
+      );
+      sample.readback['live']['ntp'] = {'enable': scenario != 'stopped'};
+      sample.readback['clockService'] = {
+        'received': scenario == 'unknown'
+            ? 'PRIVATE_RESPONSE'
+            : scenario != 'waiting',
+        'writeFailed': scenario == 'failed',
+      };
+      await mountTools(
+        tester,
+        width: 320,
+        scale: 1.3,
+        dark: scenario == 'failed',
+        page: RuntimeView(
+          preview: sample,
+          initialFields: true,
+          initialQuery: 'ntp.enable',
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (scenario == 'timeout') {
+        expect(find.textContaining('已收到校时响应'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.textContaining('已收到校时响应'),
+        {'received', 'failed'}.contains(scenario)
+            ? findsOneWidget
+            : findsNothing,
+      );
+      expect(
+        find.textContaining('写入系统时钟失败'),
+        scenario == 'failed' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('尚未收到校时响应'),
+        scenario == 'waiting' ? findsOneWidget : findsNothing,
+      );
+      expect(find.textContaining('PRIVATE_RESPONSE'), findsNothing);
+      if (scenario == 'failed') await captureAudit(tester, 'ntp-failed');
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('resource schedule and clock controls explain Android behavior', (
+    tester,
+  ) async {
+    await mountTools(
+      tester,
+      width: 320,
+      scale: 1.3,
+      page: RuntimeView(preview: _fixture(resources: true)),
+    );
+    for (final (key, hint) in [
+      ('ntp.interval', '间隔为零时不启动'),
+      ('ntp.write-to-system', '需要系统权限'),
+      ('geo-auto-update', '资源页单独设置'),
+      ('geo-update-interval', '资源页单独设置'),
+    ]) {
+      await tester.enterText(find.byType(TextField), key);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(hint), findsOneWidget);
+      if (key == 'geo-auto-update') await captureAudit(tester, 'geo-schedule');
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   testWidgets('direct field route returns to the caller in one back action', (
     tester,
