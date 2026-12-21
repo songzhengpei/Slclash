@@ -35,3 +35,5 @@
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).
+
+[`relay-trust.patch`](relay-trust.patch) carries the originating profile's root certificate pool from the GOST Relay adapter into its deferred TCP and UDP TLS handshakes. Without it, an offline check can use the active profile's trust settings. The field is internal to the dialer. Recheck [both directions of a profile switch](../../runtime_relay_test.go) after changing the pinned adapter or transport.

@@ -39,6 +39,7 @@ class MihomoPatcher {
       'plugin-trust.patch',
       'dns-trust.patch',
       'provider-identity.patch',
+      'relay-trust.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

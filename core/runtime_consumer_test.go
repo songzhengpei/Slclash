@@ -36,6 +36,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("flags", checkRuntimeFlags)
 	t.Run("tlsTrust", checkTLSTrust)
 	t.Run("datagramAdapters", checkDatagramAdapters)
+	t.Run("relayTrust", checkRelayTrust)
 	t.Run("dns", checkResolver)
 	t.Run("dnsPaths", checkDNSPaths)
 	t.Run("encryptedDNS", checkEncryptedDNS)

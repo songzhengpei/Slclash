@@ -1,0 +1,69 @@
+diff --git a/adapter/outbound/gost_relay.go b/adapter/outbound/gost_relay.go
+index b6b6674..9d8f84a 100644
+--- a/adapter/outbound/gost_relay.go
++++ b/adapter/outbound/gost_relay.go
+@@ -92,6 +92,7 @@ func NewGostRelay(option GostRelayOption) (*GostRelay, error) {
+ 	}
+ 
+ 	relay.dialer = gost.NewRelayDialer(option.NewDialer(relay.DialOptions()), &gost.RelayOption{
++		RootCAs:           option.TrustRoots,
+ 		Server:            option.Server,
+ 		Port:              option.Port,
+ 		Forward:           option.Forward,
+diff --git a/transport/gost/relay.go b/transport/gost/relay.go
+index 7064ef0..fd693a3 100644
+--- a/transport/gost/relay.go
++++ b/transport/gost/relay.go
+@@ -2,6 +2,7 @@ package gost
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"encoding/binary"
+ 	"fmt"
+ 	"io"
+@@ -49,6 +50,8 @@ const (
+ 
+ // RelayOption is the common gost relay transport configuration that can wrap any TCP outbound dial.
+ type RelayOption struct {
++	RootCAs *x509.CertPool `proxy:"-" json:"-" yaml:"-"`
++
+ 	Server            string `proxy:"server,omitempty"`
+ 	Port              int    `proxy:"port,omitempty"`
+ 	Forward           bool   `proxy:"forward,omitempty"`
+@@ -174,6 +177,7 @@ func (d *relayDialer) dialRelayServer(ctx context.Context, fallbackAddress strin
+ 
+ 	if d.option.TLS {
+ 		tlsConn, err := mihomoVMess.StreamTLSConn(ctx, conn, &mihomoVMess.TLSConfig{
++			RootCAs:           d.option.RootCAs,
+ 			Host:              d.serverName(relayAddress),
+ 			SkipCertVerify:    d.option.SkipCertVerify,
+ 			NameCertVerify:    d.option.NameCertVerify,
+diff --git a/transport/gost/relay_roots_test.go b/transport/gost/relay_roots_test.go
+new file mode 100644
+index 0000000..bb2101b
+--- /dev/null
++++ b/transport/gost/relay_roots_test.go
+@@ -0,0 +1,22 @@
++package gost
++
++import (
++	"crypto/x509"
++	"testing"
++
++	"github.com/metacubex/mihomo/common/structure"
++)
++
++func TestRelayRootsBelongToDialer(t *testing.T) {
++	first, second := x509.NewCertPool(), x509.NewCertPool()
++	option := RelayOption{RootCAs: first, TLS: true}
++	decoder := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer})
++	if err := decoder.Decode(map[string]any{"RootCAs": "not-an-option", "root-cas": "not-an-option"}, &option); err != nil {
++		t.Fatal(err)
++	}
++	wrapped := NewRelayDialer(nil, &option).(*relayDialer)
++	option.RootCAs = second
++	if wrapped.option.RootCAs != first {
++		t.Fatal("relay lost its profile's certificate pool")
++	}
++}
