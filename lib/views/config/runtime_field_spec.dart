@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_accounts.dart';
 
 import 'package:fl_clash/services/mihomo_config/runtime_decoder_seeds.dart';
 
@@ -17,6 +18,8 @@ part 'runtime_plugin_spec.dart';
 part 'runtime_transport_validation.dart';
 part 'runtime_datagram_spec.dart';
 part 'runtime_datagram_validation.dart';
+part 'runtime_account_spec.dart';
+part 'runtime_account_validation.dart';
 
 const _policies = {
   'dns/nameserver-policy',
@@ -189,6 +192,7 @@ class RuntimeFieldSpec {
   /// Describe decoding separately from the submitted value. Explicit null,
   /// false, empty and zero must not be replaced with a constructor seed.
   String? decoderNote(String Function(String, String) t) {
+    if (_accountNote(t) case final note?) return note;
     if (_datagramNote(t) case final note?) return note;
     if (path.length < 3 || !decoder) return null;
     final type = _owner(root, path, 'type');
@@ -370,6 +374,7 @@ class RuntimeFieldSpec {
   }
 
   List<String>? get choices {
+    if (accountChoices case final options?) return options;
     if (_datagramOptions case final options?) return options;
     if (pattern.endsWith('/type') && namedParent) {
       return runtimeProtocolFields[parent]!.keys.toList();

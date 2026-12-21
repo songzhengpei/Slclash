@@ -8,6 +8,7 @@ bool _matchesTransport(String field, Object? network) =>
     field == 'ws-headers' && network == 'ws';
 
 bool _proxyFieldAvailable(Map row, String key) {
+  if (!_accountFieldAvailable(row, key)) return false;
   if (!_datagramFieldAvailable(row, key, listener: false)) return false;
   final type = row['type'];
   if (key == 'plugin-opts') return _filled(row['plugin']);
@@ -341,7 +342,12 @@ class RuntimeProtocolDraft {
     return [
       'type',
       if (spec.named) 'name',
-      if (pattern == 'proxies/*') ...?_outboundNeeds[type],
+      if (pattern == 'proxies/*')
+        for (final key in _outboundNeeds[type] ?? const <String>[])
+          if (type == 'ssh' && key == 'username')
+            decoderKey(row, key).key ?? key
+          else
+            key,
       if (pattern == 'listeners/*') ...?_listenerNeeds[type],
       if (spec.provider) ...[
         if (pattern == 'rule-providers/*') 'behavior',
@@ -388,6 +394,8 @@ class RuntimeProtocolDraft {
     ]) => (field: key, problem: problem);
     bool has(String key) => _filled(data[key]);
     if (!spec.protocols.contains(type)) return issue('type');
+    final accountIssue = _validateAccount();
+    if (accountIssue != null) return accountIssue;
     for (final k in requiredFields) {
       if (!has(k)) return issue(k, ProtocolProblem.missing);
     }

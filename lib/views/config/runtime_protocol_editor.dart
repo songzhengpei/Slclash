@@ -140,6 +140,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   // Reordering the visible keys must never add/remove values in the draft.
   ({String title, String hint, List<String> keys})? get _alternatives {
     if (!main) return null;
+    if (model.accountGroup(t) case final group?) return group;
     return switch ((model.pattern, model.row['type'])) {
       ('proxies/*', 'hysteria2') => (
         title: t('连接端口', 'Server ports'),
@@ -255,10 +256,10 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     if (key == 'proxies' && p.first == 'proxy-groups') {
       return t('组内成员', 'Members');
     }
-    if (_datagramLabel(RuntimeFieldSpec(model.root, p), t) case final label?) {
-      return label;
-    }
-    return t(_names[key] ?? key, key);
+    final spec = RuntimeFieldSpec(model.root, p);
+    return _accountLabel(spec, t) ??
+        _datagramLabel(spec, t) ??
+        t(_names[key] ?? key, key);
   }
 
   String _summary(List<String> p, dynamic value) {
@@ -293,6 +294,38 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   }
 
   String _issue(ProtocolIssue issue) {
+    if (main && model.ambiguousAuth) {
+      return t(
+        '存在多个同名认证字段，请在 YAML 中核对并只保留一项。',
+        'Duplicate authentication fields. Review the YAML and keep only one spelling of each field.',
+      );
+    }
+    if (main &&
+        model.pattern == 'proxies/*' &&
+        issue.problem == ProtocolProblem.invalid) {
+      switch ((model.row['type'], issue.field)) {
+        case ('socks5' || 'gost-relay', 'username'):
+          return t(
+            '用户名不能超过 255 个 UTF-8 字节。',
+            'The username cannot exceed 255 UTF-8 bytes.',
+          );
+        case ('socks5' || 'gost-relay', 'password'):
+          return t(
+            '密码不能超过 255 个 UTF-8 字节。',
+            'The password cannot exceed 255 UTF-8 bytes.',
+          );
+        case ('trusttunnel', 'alpn'):
+          return t(
+            '自定义 ALPN 列表在开启 QUIC 时须包含 h3，关闭时须包含 h2。',
+            'A custom ALPN list must include h3 with QUIC enabled, or h2 with QUIC disabled.',
+          );
+        case (_, 'certificate / private-key'):
+          return t(
+            'TLS 客户端证书和私钥需成对填写，或同时留空。',
+            'Provide both a TLS client certificate and its private key, or leave both unset.',
+          );
+      }
+    }
     if (main && model.row['type'] == 'tuic') {
       switch (issue.field) {
         case 'token / uuid + password':

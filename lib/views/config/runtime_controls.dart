@@ -2,6 +2,34 @@ part of 'runtime_view.dart';
 
 typedef RuntimeTranslate = String Function(String zh, String en);
 
+// The same scalar accepts a file path or an inline certificate / key.
+// Do not enable multi-line input for ordinary passwords or HTTP headers.
+bool _blockSecret(RuntimeFieldSpec spec, dynamic original) {
+  if (!_secret(spec.path)) return false;
+  if (original is String && _hasBreak(original)) return true;
+  final name = spec.path.last
+      .toLowerCase()
+      .replaceAll('_', '-')
+      .replaceAll('ſ', 's');
+  return const {
+    'ca',
+    'cert',
+    'certificate',
+    'client-auth-cert',
+    'private-key',
+    'public-key',
+    'local-private-key',
+    'local-public-key',
+    'key',
+    'ech-key',
+    'tls-auth',
+    'tls-crypt',
+    'tls-crypt-v2',
+  }.contains(name);
+}
+
+bool _hasBreak(String value) => value.contains('\n') || value.contains('\r');
+
 /// Dialog-local values are copied into the shared RuntimeDraft only on Apply.
 class RuntimeFieldControl {
   RuntimeFieldControl(
@@ -206,6 +234,21 @@ class RuntimeFieldControl {
         if (!noTarget) next.target,
         if (next.flags.isNotEmpty) next.flags,
       ].join(',');
+    }
+    // Some IMEs commit pasted text as a single keyboard update, bypassing
+    // the paste action. A single-line password field filters LF first.
+    // Never accept a newly flattened PEM as if it were a file path.
+    if (kind == 'string' &&
+        text != value &&
+        _blockSecret(spec, value) &&
+        text.contains('-----BEGIN ') &&
+        !text.contains('\n')) {
+      return fail(
+        t(
+          '缺少换行。请用“粘贴原文”重新粘贴，或显示后逐行编辑。',
+          'Missing line breaks. Use Paste original or show the text to edit multiple lines.',
+        ),
+      );
     }
     final raw = text.trim();
     if (spec.resolver) {
@@ -507,11 +550,14 @@ class RuntimeFieldControl {
             onChanged: (v) => change(() => flag = v),
           )
         else if (kind == 'bool')
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(flag == true ? t('开启', 'On') : t('关闭', 'Off')),
-            value: flag!,
-            onChanged: (v) => change(() => flag = v),
+          Material(
+            type: MaterialType.transparency,
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(flag == true ? t('开启', 'On') : t('关闭', 'Off')),
+              value: flag!,
+              onChanged: (v) => change(() => flag = v),
+            ),
           )
         else if (kind != 'null' && spec.rule) ...[
           select(t('规则类型', 'Rule type'), type, ruleTypes, selectRule),
@@ -625,10 +671,22 @@ class RuntimeFieldControl {
             (v) => text = v,
             labels: {
               if (spec.datagramObfs) '': t('无', 'None'),
-              if ((_secret(spec.path) || spec.datagramChoice) &&
+              if ((_secret(spec.path) ||
+                      spec.datagramChoice ||
+                      spec.accountChoices != null) &&
                   text.isNotEmpty &&
                   !options.contains(text))
                 text: t('保留原值', 'Keep original'),
+            },
+          )
+        else if (kind == 'string' && _blockSecret(spec, value))
+          _RuntimeSecretBlock(
+            key: ValueKey('runtime-value-$_selection'),
+            initialValue: text,
+            t: t,
+            onChanged: (v) {
+              text = v;
+              if (error != null) change(() {});
             },
           )
         else if (kind != 'null')
@@ -743,4 +801,179 @@ class RuntimeFieldControl {
   }
 
   int _selection = 0;
+}
+
+// Flutter requires obscureText fields to be single-line, and runs its LF
+// filter before custom formatters. Route paste through the local controller.
+// A masked multiline block is never sent to the IME as an editable path.
+class _RuntimeSecretBlock extends StatefulWidget {
+  const _RuntimeSecretBlock({
+    super.key,
+    required this.initialValue,
+    required this.t,
+    required this.onChanged,
+  });
+
+  final String initialValue;
+  final RuntimeTranslate t;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_RuntimeSecretBlock> createState() => _RuntimeSecretBlockState();
+}
+
+class _RuntimeSecretBlockState extends State<_RuntimeSecretBlock> {
+  bool _hidden = true;
+  String? _notice;
+  late String _raw = widget.initialValue;
+  bool get _maskedBlock => _hidden && _hasBreak(_raw);
+  String get _display => _maskedBlock ? '••••••' : _raw;
+  late final _controller = TextEditingController(text: _display);
+  int _revision = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _show(bool visible) {
+    setState(() {
+      _revision++;
+      _hidden = !visible;
+      _notice = null;
+      _controller.value = TextEditingValue(
+        text: _display,
+        selection: TextSelection.collapsed(offset: _display.length),
+      );
+    });
+  }
+
+  Future<void> _paste({bool replaceAll = false}) async {
+    // Read only after a user gesture. Discard late responses if the sheet
+    // closed, the user moved the cursor, or a newer edit won the race.
+    final revision = ++_revision;
+    final selection = _controller.selection;
+    String? data;
+    try {
+      data = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } catch (_) {
+      // An OS denial must not replace the previous value or expose details.
+    }
+    if (!mounted ||
+        revision != _revision ||
+        _controller.selection != selection ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    if (data == null || data.isEmpty) {
+      setState(
+        () => _notice = widget.t(
+          '未读取到文本，原值保留。',
+          'No text available. Original retained.',
+        ),
+      );
+      return;
+    }
+    final replace = replaceAll || _maskedBlock || !selection.isValid;
+    _raw = replace
+        ? data
+        : _raw.replaceRange(selection.start, selection.end, data);
+    widget.onChanged(_raw);
+    if (replaceAll || _hidden) {
+      _show(false);
+    } else {
+      _controller.value = TextEditingValue(
+        text: _raw,
+        selection: TextSelection.collapsed(
+          offset: replace ? _raw.length : selection.start + data.length,
+        ),
+      );
+      setState(() => _notice = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.t;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Actions(
+          actions: {
+            PasteTextIntent: CallbackAction<PasteTextIntent>(
+              onInvoke: (_) {
+                unawaited(_paste());
+                return null;
+              },
+            ),
+          },
+          child: TextField(
+            controller: _controller,
+            key: ValueKey((_hidden, _maskedBlock)),
+            obscureText: _hidden,
+            readOnly: _maskedBlock,
+            enableSuggestions: false,
+            autocorrect: false,
+            enableIMEPersonalizedLearning: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
+            maxLines: _hidden ? 1 : 6,
+            minLines: _hidden ? 1 : 2,
+            keyboardType: _hidden
+                ? TextInputType.text
+                : TextInputType.multiline,
+            decoration: InputDecoration(
+              labelText: t('设置值', 'Value'),
+              helperText:
+                  _notice ??
+                  (_maskedBlock
+                      ? t(
+                          '已保留换行，显示后可编辑。',
+                          'Line breaks preserved. Show to edit.',
+                        )
+                      : null),
+              helperMaxLines: 3,
+              suffixIcon: IconButton(
+                tooltip: _hidden ? t('显示', 'Show') : t('隐藏', 'Hide'),
+                icon: SlIcon(
+                  _hidden ? SurgeIcons.visibility : SurgeIcons.visibilityOff,
+                ),
+                onPressed: () => _show(_hidden),
+              ),
+            ),
+            contextMenuBuilder: (c, state) =>
+                AdaptiveTextSelectionToolbar.buttonItems(
+                  anchors: state.contextMenuAnchors,
+                  buttonItems: [
+                    for (final item in state.contextMenuButtonItems)
+                      if (item.type == ContextMenuButtonType.paste)
+                        item.copyWith(
+                          onPressed: () {
+                            state.hideToolbar();
+                            unawaited(_paste());
+                          },
+                        )
+                      else
+                        item,
+                  ],
+                ),
+            onChanged: (value) {
+              _revision++;
+              _raw = value;
+              widget.onChanged(value);
+              if (_notice != null) setState(() => _notice = null);
+            },
+          ),
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TextButton(
+            onPressed: () => _paste(replaceAll: true),
+            child: Text(t('粘贴原文', 'Paste original')),
+          ),
+        ),
+      ],
+    );
+  }
 }

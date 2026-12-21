@@ -133,8 +133,9 @@ void main() {
     test('HTTP custom $key and Basic do not merge across updates', () {
       Document http(Document fields) {
         final doc = _doc('http', {'tls': true, ...fields});
-        if (!fields.containsKey('password'))
+        if (!fields.containsKey('password')) {
           doc['proxies'][0].remove('password');
+        }
         return doc;
       }
 

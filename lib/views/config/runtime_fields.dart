@@ -207,6 +207,50 @@ const _groups = [
 
 bool _secret(List<String> p) => p.any(privateOptionName);
 
+const _accountNames = <String, (String, String)>{
+  'username': ('用户名', 'Username'),
+  'password': ('密码', 'Password'),
+  'tls': ('启用 TLS', 'Enable TLS'),
+  'forward': ('由中继指定目标', 'Relay destination'),
+  'mux': ('连接复用', 'Multiplexing'),
+  'headers': ('代理请求头', 'Proxy headers'),
+  'sni': ('服务器名称（SNI）', 'Server name (SNI)'),
+  'name-cert-verify': ('证书校验名称', 'Certificate verification name'),
+  'skip-cert-verify': ('跳过证书验证', 'Skip certificate verification'),
+  'fingerprint': ('服务器证书指纹', 'Server certificate fingerprint'),
+  'client-fingerprint': ('客户端指纹', 'Client fingerprint'),
+  'certificate': ('客户端证书', 'Client certificate'),
+  'private-key': ('客户端私钥', 'Client private key'),
+  'private-key-passphrase': ('私钥口令', 'Key passphrase'),
+  'host-key': ('服务器公钥', 'Server host keys'),
+  'host-key-algorithms': ('服务器公钥算法', 'Host key algorithms'),
+  'alpn': ('应用层协议（ALPN）', 'Application protocols (ALPN)'),
+  'quic': ('启用 QUIC', 'Enable QUIC'),
+  'ech-opts': ('ECH 设置', 'ECH settings'),
+  'enable': ('启用 ECH', 'Enable ECH'),
+  'config': ('静态 ECH 配置', 'Static ECH configuration'),
+  'query-server-name': ('ECH 查询域名', 'ECH query name'),
+  'health-check': ('连接健康检查', 'Connection health check'),
+  'congestion-controller': ('拥塞控制', 'Congestion control'),
+  'cwnd': ('初始拥塞窗口', 'Initial congestion window'),
+  'bbr-profile': ('BBR 策略', 'BBR profile'),
+  'max-connections': ('最大连接数', 'Maximum connections'),
+  'min-streams': ('最小流数', 'Minimum streams'),
+  'max-streams': ('最大流数', 'Maximum streams'),
+};
+
+String? _accountLabel(RuntimeFieldSpec spec, RuntimeTranslate t) {
+  final key = spec.path.last;
+  final name = _accountNames[key];
+  if (name == null) return null;
+  final type = spec.accountType;
+  if (type == null) return null;
+  if (type == 'ssh' && key == 'private-key') {
+    return t('登录私钥', 'Login private key');
+  }
+  return t(name.$1, name.$2);
+}
+
 String? _datagramLabel(RuntimeFieldSpec spec, RuntimeTranslate t) {
   final key = spec.path.last;
   final english = const {
@@ -247,6 +291,9 @@ String? _datagramSummary(
   RuntimeTranslate t,
 ) {
   if (value == null) return null;
+  if (spec.accountChoices case final known?) {
+    if (!known.contains(value)) return '••••';
+  }
   if (spec.datagramChoice) {
     if (value == '') {
       return spec.datagramObfs ? t('无', 'None') : t('空', 'Empty');
@@ -283,7 +330,11 @@ extension _RuntimeFields on _RuntimeViewState {
       if (result[i].contains('://')) {
         result[i] = '••••••';
       } else if (i > 0 &&
-          const {'users', 'header', 'headers'}.contains(p[i - 1])) {
+          const {
+            'users',
+            'header',
+            'headers',
+          }.contains(p[i - 1].toLowerCase().replaceAll('ſ', 's'))) {
         final users = valueAt(draft.values, p.take(i));
         if (users is Map) {
           final index = users.keys.toList().indexOf(p[i]);
@@ -332,10 +383,9 @@ extension _RuntimeFields on _RuntimeViewState {
   String _title(List<String> p) {
     final display = _displayPath(p).last;
     if (display != p.last) return display;
-    if (_datagramLabel(RuntimeFieldSpec(draft.values, p), t)
-        case final label?) {
-      return label;
-    }
+    final spec = RuntimeFieldSpec(draft.values, p);
+    final label = _accountLabel(spec, t) ?? _datagramLabel(spec, t);
+    if (label != null) return label;
     if (p.length == 1 && p.first == 'ipv6') return t('内核 IPv6', 'Core IPv6');
     if (deepConfigEquals(p, dnsIpv6Path)) return 'DNS IPv6';
     if (p.first == 'ntp' && p.length == 2) {
@@ -667,7 +717,10 @@ extension _RuntimeFields on _RuntimeViewState {
         'Removed by this core. Set client-fingerprint on the proxy.',
       );
     }
-    final note = RuntimeFieldSpec(draft.values, p).decoderNote(t);
+    final spec = RuntimeFieldSpec(draft.values, p);
+    final note = spec.accountType != null
+        ? spec.accountNotice(t)
+        : spec.decoderNote(t);
     if (note != null) return note;
     if (pattern.startsWith('experimental/fingerprints')) {
       return t('内核保留此字段，但未核实实际用途。', 'Declared by the core. Use is unverified.');
@@ -774,9 +827,17 @@ extension _RuntimeFields on _RuntimeViewState {
         for (final k in names) {
           final p = [...base, k];
           final value = valueAt(draft.values, p);
-          if (('${p.join('.')} ${_names[k] ?? ''}').toLowerCase().contains(
-            query,
-          )) {
+          final account =
+              _accountNames.containsKey(k) &&
+                  (p.first == 'proxies' || p.first == 'proxy-providers')
+              ? _accountLabel(
+                  RuntimeFieldSpec(draft.values, p),
+                  (zh, en) => '$zh $en',
+                )
+              : null;
+          if (('${p.join('.')} ${_names[k] ?? ''} ${account ?? ''}')
+              .toLowerCase()
+              .contains(query)) {
             result.add(p);
           } else if (value is Map) {
             scan(p, {
@@ -881,6 +942,7 @@ extension _RuntimeFields on _RuntimeViewState {
 
   Widget _row(List<String> p, bool first, bool last) {
     final k = _displayPath(p).last;
+    final spec = RuntimeFieldSpec(draft.values, p);
     final parent = valueAt(draft.values, p.take(p.length - 1));
     final value = valueAt(draft.values, p);
     final nested = value is Map || value is List;
@@ -901,8 +963,10 @@ extension _RuntimeFields on _RuntimeViewState {
             (p.length == 2 &&
                 projection.providerSizes(readback).forPath(p) != null)
         ? _notice(p, reading, edited)
-        : RuntimeFieldSpec(draft.values, p).tuicDisableSni
-        ? RuntimeFieldSpec(draft.values, p).decoderNote(t)
+        : spec.tuicDisableSni
+        ? spec.decoderNote(t)
+        : const {'host-key', 'skip-cert-verify', 'headers', 'udp'}.contains(k)
+        ? spec.accountNotice(t)
         : null;
     final summary = parent is List && value is! Map
         ? _summary(p, value)
@@ -1099,6 +1163,8 @@ extension _RuntimeFields on _RuntimeViewState {
                       autofocus: true,
                       autocorrect: false,
                       enableSuggestions: false,
+                      obscureText: _secret(path),
+                      enableIMEPersonalizedLearning: !_secret(path),
                       decoration: InputDecoration(errorText: error),
                       onSubmitted: (_) => next(),
                       onChanged: (v) => text = v,
