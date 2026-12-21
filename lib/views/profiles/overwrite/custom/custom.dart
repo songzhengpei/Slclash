@@ -36,8 +36,9 @@ bool canFillCustomData(ClashConfig source, Map<String, dynamic> raw) {
     final submitted = source.rules[i].rawValue
         .split(',')
         .map((field) => field.trim());
-    if (!const IterableEquality<String>().equals(fields, submitted))
+    if (!const IterableEquality<String>().equals(fields, submitted)) {
       return false;
+    }
   }
   for (var i = 0; i < groups.length; i++) {
     final group = source.proxyGroups[i].toJson()
