@@ -27,6 +27,7 @@ P04	test/views/proxies/delay_lifecycle_test.dart	double taps share	连续点击�
 P04	test/views/proxies/proxy_delay_pill_test.dart	delay ink clears	延迟文字对比度	真实混合端口
 S01	test/views/profiles/profile_management_test.dart	menu file=	短屏下打开菜单并滚动	系统文件授权
 S01	test/views/profiles/profile_yaml_actions_test.dart	never forward source exceptions	导入、更新、导出错误脱敏	系统文件选择器
+S01	test/views/profiles/profile_management_test.dart	explicit copy sends	只在主动复制时交付选定链接，拒绝时隐藏错误原文	系统剪贴板历史
 S02	test/views/profiles/profile_form_test.dart	URL form	导入与编辑地址表单	文件重选与远端失败
 S03	test/views/editor_renewal_test.dart	invalid QR	空码、错误码与有效地址	相机权限和真实扫码
 S04	test/views/profiles/yaml_preview_test.dart	same ID different source	同编号换源拒绝旧 YAML	大型实际来源与脚本
@@ -46,6 +47,10 @@ T05	test/views/tool_actions_test.dart	summary exports no	摘要不带用户原�
 T06	test/views/network_trigger_preview_test.dart	narrow preview	窄屏选定应用预览	VPN 授权和换网
 T07	test/views/smart_pause_applications_test.dart	settings launch failure	权限页打不开时提供手动步骤	系统撤权与多用户
 T07	test/views/tool_actions_test.dart	classification preserves both	保留未展示应用与两份名单	工作资料
+T07	test/views/access_clipboard_test.dart	export active package list	只导出当前模式的应用名单，平台拒绝不改名单	系统剪贴板历史
+T07	test/views/access_clipboard_test.dart	replace only the	确认导入只替换当前模式草稿	跨用户资料
+T07	test/views/access_clipboard_test.dart	a mixed batch	错误名单整批拒绝并隐藏原文	系统输入来源
+T07	test/views/access_clipboard_test.dart	ignore stale clipboard	回包迟到、确认时切换或返回不替换	进程回收
 T08	test/views/dns_presets_test.dart	subscription keeps	跟随订阅时保留预设	Android DNS 实效
 T09	test/views/settings_groups_test.dart	port edits cannot cross	端口编辑不跨来源	设备端口占用与回退
 T10	test/views/advanced_renewal_test.dart	variable height rules	变高规则的编辑、拖动和选择	服务应用与持久化
@@ -72,12 +77,21 @@ T17	test/views/backup_dialogs_test.dart	update progress and cancel	大字下下�
 T18	test/views/editor_renewal_test.dart	editor keeps dirty	编辑未保存内容与查找替换	系统输入法、启动错误
 R01	test/views/tools_settings_test.dart	search opens runtime	工具搜索进入运行配置并返回	大订阅实际耗时
 R01	test/views/runtime_account_spec_test.dart	opening TLS in search	搜索 TLS 显示关闭风险	真实账号选择
+R01	test/views/runtime_packet_controls_test.dart	search edits an inline alias	搜索编码并修改内联节点兼容键	实际提供方刷新
+R01	test/views/runtime_packet_controls_test.dart	TUIC relay alias preserves	转发模式未知值的菜单、读屏与原键保存	系统读屏焦点
 R02	test/views/runtime_view_test.dart	DNS subpage and search	DNS 详情和搜索读数一致	服务实际响应
 R02	test/views/runtime_protocol_editor_test.dart	credential isolation	更换协议隔离凭据并允许回退	外部节点
 R02	test/views/runtime_account_flow_test.dart	SSH shows passphrase	SSH 密钥口令按需出现并允许取消	加密私钥与输入法
 R02	test/views/runtime_account_flow_test.dart	HTTP keeps TLS	关闭 TLS 保留原证书内容	服务端实际策略
 R02	test/views/runtime_account_flow_test.dart	TrustTunnel switches	切换 QUIC 检查协商协议	外部 QUIC
 R02	test/views/runtime_account_flow_test.dart	TUIC ambiguous	重名令牌提示原文核对	完整来源
+R02	test/views/runtime_packet_flow_test.dart	VMess switches encoding	切换 VMess 编码并取消	远端封装协商
+R02	test/views/runtime_packet_flow_test.dart	VLESS saves explicit	VLESS 显式自动模式与旧开关共存	实际远端兼容性
+R02	test/views/runtime_packet_flow_test.dart	SS hides a version	关闭流式封装时保留显式版本	外部节点
+R02	test/views/runtime_packet_flow_test.dart	SS provider override	提供方覆写允许编辑版本且不改节点开关	外部文件加载
+R02	test/views/runtime_packet_flow_test.dart	TUIC stream hides	流式封装与认证分组同时编辑	真实服务
+R02	test/views/runtime_packet_flow_test.dart	TUIC protocol page masks	TUIC 未知转发模式不暴露给读屏或菜单	系统无障碍焦点
+R02	test/views/runtime_packet_flow_test.dart	Changing protocol rebuilds	切换协议再返回保留 UDP 旧稿	后台回收
 R03	test/views/runtime_view_test.dart	DNS intent survives	受限 DNS 请求值保留	启动后的设备证据
 R04	test/mihomo/runtime_trial_test.dart	recipient selection	全局目标选择和取消	跨来源实际重启
 R04	test/mihomo/runtime_trial_test.dart	local precedence	局部优先级与实际提交摘要	多订阅重启
@@ -90,9 +104,12 @@ R07	test/views/runtime_multiline_secret_test.dart	empty and delayed	空剪贴板
 R07	test/views/runtime_multiline_secret_test.dart	ordinary selection	菜单粘贴保留证书链	系统剪贴板粘贴
 R07	test/views/runtime_multiline_secret_test.dart	IME-flattened	阻止单行 PEM 误写入	各输入法行为
 R07	test/views/runtime_multiline_secret_test.dart	HTTP header named	自定义请求头不使用多行密钥控件	服务端请求头处理
+R07	test/views/runtime_packet_controls_test.dart	quoted version remains	保留原版本字符串并在修改后写整数	第三方 YAML 解析
+R07	test/views/runtime_packet_controls_test.dart	opaque packet flags	未知开关隐藏、保留、取消及替换	异常嵌套对象
 R08	test/mihomo/runtime_preflight_test.dart	recheck the owner	试算完成后重新检查来源	真实订阅换源、脚本更新
 R08	test/mihomo/runtime_account_replay_test.dart	do not merge across updates	订阅更新时不混用代理认证	外部订阅刷新
 R09	test/settings/settings_commit_test.dart	unverified rollback	未核实的回退不冒充成功	服务中断与设备级恢复
 R09	test/mihomo/runtime_preflight_test.dart	search and YAML	单字段和 YAML 账号校验	真实设备与外部账号
+R09	test/mihomo/runtime_preflight_test.dart	packet versions share	试算按提供方入选条件核对封装版本	远端筛选和覆写表达式
 R09	test/settings/settings_commit_test.dart	owned compensation restores	失败补偿恢复 YAML 和修订	进程重建
 R09	test/settings/settings_commit_test.dart	replacement file cannot	回退不得覆盖新文件	存储中断

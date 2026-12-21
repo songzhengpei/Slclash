@@ -1,6 +1,6 @@
 # 从解码器到使用位置
 
-[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。7362 使用[补丁清单](../../../core/patches/mihomo/README.md)中的 24 个补丁。UDP 的实际分流和流量计数见[分组验证](udp.md)。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 executor.ApplyConfig。应用会话单独管理控制器、转发与对外 DNS 监听。
+[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。7363 使用[补丁清单](../../../core/patches/mihomo/README.md)中的 24 个补丁。UDP 的实际分流和流量计数见[分组验证](udp.md)，配置与构造检查见[UDP 编辑](packet-editor.md)。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 executor.ApplyConfig。应用会话单独管理控制器、转发与对外 DNS 监听。
 
 ## 读表
 

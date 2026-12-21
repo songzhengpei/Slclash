@@ -2,6 +2,20 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7363 阶段交付
+
+[四种协议改前改后](packet-editor.md) · [剪贴板验证](surfaces.md) · [独立复核](independent.md) · [构建源码 7e758a2b](https://github.com/songzhengpei/Slclash/commit/7e758a2bb232a6108f291d2c1e187dfff91526ae)
+
+- VMess、VLESS、Shadowsocks 和 TUIC 的 UDP 设置集中展示，说明当前选择预计使用哪种方式。修复提供方筛选后仍可能误报不支持版本的问题。
+- 全仓 Flutter 2,835 项通过，52 条路径中核对 114 个动作，匹配 164 个不重复用例。按体验包参数复验 86 项。此包为工具页重整之前的版本。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7363/SlClash7363.apk)|`398cc4041989d27353e85d92daee41872a58f67fbaaa4206c4c6b0d811222b7e`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7363/SlClash7363.zip)|`1e40e6c9cb45c7868780df0a9eca8474c0da7a03de62d92b0e1593711af654d9`|
+
+版本码 1793167363，包名 `com.slclash.app.qa17.profile`。与 7362 的独立 QA17 签名相同，12 个 ARM64 原生库通过对齐检查。已从[下载分支](https://github.com/songzhengpei/Slclash/tree/44da899195fbc722e567eb4067ec9d76161ac4c2)回下载两份文件和[摘要](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7363/SHA256.txt)，逐字节比对一致。旧版下载保留。没有触发 Beta 或正式版发布。
+
 ## 7362 阶段交付
 
 [改前改后与验证范围](udp.md) · [独立复核](independent.md) · [构建源码 1929aac2](https://github.com/songzhengpei/Slclash/commit/1929aac2d3284d66cceac71dfe5c8b4d56052b70)
