@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart'
@@ -111,19 +112,48 @@ class RuntimeOverrides extends _$RuntimeOverrides
   Map<String, dynamic> build() => const {};
 
   int _saveGeneration = 0;
+  Future<bool>? _writing;
+  Document? _confirmed;
+  int _writtenGeneration = 0;
+  int _outstanding = 0;
+
+  // A published optimistic change may still be rejected by preferences.
+  // No runtime apply may consume it until its own write is acknowledged.
+  Future<bool> persisted(Document snapshot) async {
+    final pending = _writing;
+    if (pending == null) return deepConfigEquals(value, snapshot);
+    return await pending && ref.mounted && deepConfigEquals(snapshot, value);
+  }
 
   Future<void> persist(Document store, Future<void> Function() save) async {
-    final prior = value;
+    if (_outstanding++ == 0) _confirmed = value;
     final generation = ++_saveGeneration;
-    value = store;
+    final receipt = Completer<bool>();
+    _writing = receipt.future;
     try {
+      value = store;
       await save();
+      if (generation > _writtenGeneration) {
+        _writtenGeneration = generation;
+        final baseline = _confirmed;
+        _confirmed = store;
+        if (generation < _saveGeneration && _writing == null &&
+            ref.mounted && identical(value, baseline)) {
+          value = store;
+        }
+      }
+      receipt.complete(generation == _saveGeneration);
     } catch (_) {
       if (ref.mounted &&
           generation == _saveGeneration &&
-          deepConfigEquals(value, store))
-        value = prior;
+          deepConfigEquals(value, store)) {
+        value = _confirmed!;
+      }
+      receipt.complete(false);
       rethrow;
+    } finally {
+      if (generation == _saveGeneration) _writing = null;
+      if (--_outstanding == 0) _confirmed = null;
     }
   }
 
@@ -254,10 +284,23 @@ final effectivePatchProvider = Provider<PatchClashConfig>((ref) {
   final record = ref.watch(runtimeRecordProvider);
   final store = ref.watch(runtimeOverridesProvider);
   final scope = ref.watch(activeScopeProvider);
+  final matched = _matchingRecord(record, scope);
+  // Legacy consumers can read an explicitly fixed override before a
+  // submission exists. Editors and HTTP use their own verified sources.
+  if (matched == null && scope != null && id != null) {
+    final key = jsonEncode(['mixed-port']);
+    final edit = store[scope]?[key] ?? store[globalScope]?[key];
+    if (edit case {'set': final int port} when port > 0 && port <= 65535) {
+      return raw.copyWith(
+        mixedPort: port,
+        dns: dnsTemplate(store, scope, raw.dns),
+      );
+    }
+  }
   return _project(
     raw.copyWith(dns: dnsTemplate(store, scope, raw.dns)),
     id,
-    _matchingRecord(record, scope),
+    matched,
     store,
   );
 });

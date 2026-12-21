@@ -77,7 +77,7 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
     null,
     const RuntimeView(initialFilter: RuntimeFilter.differences),
   );
-  group(copy('内核与覆写', 'Core & overrides'), [
+  final current = <Widget>[
     if (!searching)
       LayoutBuilder(
         builder: (context, constraints) {
@@ -116,10 +116,33 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
         },
       )
     else ...[
-      if (matches('运行配置 来源 回读 内核 runtime config sources core readback'))
+      if (matches(
+        '运行配置 当前运行 来源 回读 内核 会话 状态 当前订阅 runtime config sources core readback session status',
+      ))
         runtime,
-      if (matches('运行差异 runtime differences')) differences,
+      if (matches('运行差异 上一版 偏差 未核实 runtime differences previous unverified'))
+        differences,
     ],
+    if (searching &&
+        matches(
+          'Android VPN 接管状态 建立回执 仅代理模式 手机限制 绑定失败 系统代理状态 interface MTU tun.mtu receipt proxy only',
+        ))
+      link(
+        _Glyph.network,
+        copy('接管状态', 'VPN status'),
+        copy('运行配置', 'Runtime config'),
+        const RuntimeView(),
+      ),
+  ];
+  final edits = <Widget>[
+    if (searching &&
+        matches('覆写与修改 全部字段 YAML 草稿 源文件 原文 规范化 all fields draft source file'))
+      link(
+        _Glyph.runtime,
+        copy('全部字段', 'All fields'),
+        'YAML',
+        const RuntimeView(initialFields: true),
+      ),
     if (searching)
       for (final (filter, zh, en, keywords) in [
         (RuntimeFilter.supplied, '订阅已提供', 'Supplied', '订阅提供 profile values'),
@@ -133,7 +156,7 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
           RuntimeFilter.overrides,
           '已存覆写',
           'Overrides',
-          '已覆写 全局 局部 global local',
+          '覆写与修改 我的修改 已覆写 全局 局部 恢复跟随 取消覆写 冲突 待处理 global local edits conflicts inherit reset',
         ),
       ])
         if (matches('运行配置 runtime config $zh $en $keywords'))
@@ -143,8 +166,10 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
             copy('运行配置', 'Runtime config'),
             RuntimeView(initialFilter: filter),
           ),
+  ];
+  final basic = <Widget>[
     if (matches(
-      '${labels.basicConfig} 基本配置 内核 端口 日志 局域网 测速 主机映射 控制器 进程 IPv6 TCP UA port basic config test URL LAN log level',
+      '${labels.basicConfig} 基本配置 网络与解析 内核 混合端口 自动端口 固定端口 端口占用 日志 局域网 测速 主机映射 控制器 进程 IPv6 TCP UA port basic config test URL LAN log level',
     ))
       _ToolsEntry(
         _Glyph.config,
@@ -152,13 +177,15 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
         const _ConfigItem(),
       ),
     if (matches(
-      'DNS 域名解析 来源 预设 模板 覆写 IPv6 fake-ip nameserver preset resolver override',
+      'DNS 网络与解析 域名解析 来源 预设 模板 覆写 自动补全 系统解析 解析限制 IPv6 AAAA fake-ip nameserver preset resolver override fallback',
     ))
       _ToolsEntry(
         _Glyph.dns,
         copy('来源与预设', 'Source & presets'),
         const _DnsItem(),
       ),
+  ];
+  final advanced = <Widget>[
     if (matches(
       '${labels.advancedConfig} 进阶配置 规则 脚本 模板 advanced config rules scripts',
     ))
@@ -181,10 +208,10 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
         labels.advancedConfig,
         const ScriptsView(),
       ),
-  ]);
-  group(copy('Android 网络', 'Android network'), [
+  ];
+  final network = <Widget>[
     if (matches(
-      '${labels.network} Android VPN IPv6 智能暂停 可信网络 触发应用 路由 局域网 绕过 排除域名 系统代理 协议栈 smart pause network route bypass system proxy stack',
+      '${labels.network} 网络与解析 Android VPN 仅代理模式 接管 IPv6 智能暂停 可信网络 触发应用 路由 局域网 绕过 排除域名 系统代理 协议栈 smart pause network route bypass system proxy stack',
     ))
       _ToolsEntry(
         _Glyph.network,
@@ -200,7 +227,45 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
         labels.advancedConfig,
         const AccessView(),
       ),
-  ]);
+  ];
+  if (searching) {
+    group(copy('当前运行', 'Current session'), current);
+    group(copy('网络与解析', 'Network & DNS'), [
+      ...basic,
+      ...network,
+      if (matches(
+        '端口与监听 监听器 监听地址 入站 认证风险 实际端口 实际监听 通配地址 ports listeners inbound',
+      ))
+        link(
+          _Glyph.runtime,
+          copy('端口与监听', 'Ports & listeners'),
+          copy('运行配置', 'Runtime config'),
+          const RuntimeView(),
+        ),
+    ]);
+    group(copy('代理与规则', 'Proxies & rules'), [
+      if (matches(
+        '代理与规则 出站与规则 当前出站 默认出站 指定出口 分流规则 兜底规则 空规则 只有节点 直连 规则链 匹配 无规则 MATCH DIRECT routing default route fallback',
+      ))
+        link(
+          _Glyph.runtime,
+          copy('出站与规则', 'Routing and rules'),
+          copy('运行配置', 'Runtime config'),
+          const RuntimeView(),
+        ),
+      for (final (title, path) in _protocolMatches(query, zh))
+        link(_Glyph.runtime, title, path, RuntimeView(initialQuery: path)),
+      ...advanced,
+    ]);
+    group(copy('覆写与修改', 'Overrides & edits'), edits);
+  } else {
+    group(copy('内核与覆写', 'Core & overrides'), [
+      ...current,
+      ...basic,
+      ...advanced,
+    ]);
+    group(copy('Android 网络', 'Android network'), network);
+  }
   group(copy('应用与维护', 'App & maintenance'), [
     if (matches(
       '${labels.application} 应用程序 启动 统计 自动更新 application startup usage statistics',
@@ -244,7 +309,7 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
   // Match the public schema only. Values, dynamic keys and source attribution
   // belong to RuntimeView and are resolved only when the user opens it.
   final fields = <(String, String)>[];
-  final dottedQuery = terms.join('.');
+  final dottedQuery = terms.join('.').replaceAll('/', '.');
   for (final MapEntry(key: parent, value: keys) in runtimeSchema.entries) {
     if (parent.contains('*')) continue;
     for (final key in keys.keys) {
@@ -254,7 +319,7 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
         'dns.ipv6' => 'DNS IPv6',
         _ => runtimeFieldNames[key] ?? '',
       };
-      if (path == dottedQuery || name.toLowerCase() == query) {
+      if (path.toLowerCase() == dottedQuery || name.toLowerCase() == query) {
         fields.insert(0, (path, name));
       } else if (matches('$path $name')) {
         fields.add((path, name));
@@ -290,6 +355,56 @@ List<Widget> _settings(WidgetRef ref, bool developer, String query) {
     heading(copy('没有匹配的工具或字段', 'No matching tools or fields'));
   }
   return items;
+}
+
+// A protocol belongs to a collection, not to a particular named object.
+// Search only public templates. RuntimeView handles the selected subscription
+// after navigation, including the empty and unavailable cases.
+Iterable<(String, String)> _protocolMatches(String query, bool zh) sync* {
+  final words = query.split(RegExp(r'[./\s]+'));
+  if (words.length == 1 && const {'dns', 'direct', 'reject'}.contains(query)) {
+    return;
+  }
+  for (final (path, cn, en) in [
+    ('proxies', '节点', 'Proxy'),
+    ('listeners', '监听器', 'Listener'),
+    ('proxy-groups', '代理组', 'Group'),
+  ]) {
+    final pattern = '$path/*';
+    if (words.length == 3 &&
+        words.first == path &&
+        words[1] == '*' &&
+        runtimeSchema[pattern]?.containsKey(words.last) == true) {
+      yield (words.join('.'), path);
+      continue;
+    }
+    for (final MapEntry(key: type, value: fields)
+        in runtimeProtocolFields[pattern]!.entries) {
+      final aliases = <String>{
+        type,
+        if (type == 'ss') 'shadowsocks',
+        if (type == 'shadowsocks') 'ss',
+        if (type == 'hysteria2') 'hy2',
+        if (type == 'wireguard') 'wg',
+      };
+      if (!words.any(aliases.contains)) continue;
+      final terms = {
+        ...aliases,
+        path,
+        cn,
+        en.toLowerCase(),
+        '协议',
+        '模板',
+        'protocol',
+        'template',
+        '*',
+        ...fields.keys,
+      };
+      if (words.every(terms.contains)) {
+        yield ('${type.toUpperCase()} · ${zh ? cn : en}', path);
+      }
+    }
+  }
 }
 
 class _SettingsGroup extends StatelessWidget {

@@ -36,6 +36,8 @@ class EditorPage extends ConsumerStatefulWidget {
   final bool profilePreview;
   final bool previewStatusRenewal;
   final VoidCallback? onPreviewRetry;
+  final Widget? previewHeader;
+  final Future<String> Function(String)? validateProfile;
   final Function(BuildContext context, String title, String content)? onSave;
   final Future<bool> Function(
     BuildContext context,
@@ -53,6 +55,8 @@ class EditorPage extends ConsumerStatefulWidget {
     this.profilePreview = false,
     this.previewStatusRenewal = useR54,
     this.onPreviewRetry,
+    this.previewHeader,
+    this.validateProfile,
     this.onSave,
     this.onPop,
     this.supportRemoteDownload = false,
@@ -68,13 +72,65 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   late CodeFindController _findController;
   late TextEditingController _titleController;
   late FocusNode _focusNode;
+  bool _validatingProfile = false;
   late bool readOnly = false;
   late final SelectionToolbarController _toolbarController;
+
+  Future<void> _saveProfile() async {
+    if (_validatingProfile) return;
+    final data = _controller.text;
+    _validatingProfile = true;
+    var valid = false;
+    try {
+      valid = (await widget.validateProfile!(data)).isEmpty;
+    } catch (_) {
+      // Core errors may contain source lines and credentials.
+    } finally {
+      _validatingProfile = false;
+    }
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    final changed = _controller.text != data;
+    if (!changed && valid) {
+      Navigator.of(context).pop(data);
+      return;
+    }
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    await globalState.showMessage(
+      context: context,
+      cancelable: false,
+      message: TextSpan(
+        text: changed
+            ? (zh
+                  ? '校验期间内容已变更，请再次保存'
+                  : 'The profile changed during validation. Save again.')
+            : (zh
+                  ? '配置校验失败，请检查 YAML 格式和引用后重试'
+                  : 'Validation failed. Check the YAML syntax and references.'),
+      ),
+    );
+  }
+
+  Future<bool> _leaveProfile() async {
+    if (_validatingProfile) return false;
+    final content = _controller.text;
+    if (content == widget.content) return true;
+    final res = await globalState.showMessage(
+      context: context,
+      title: widget.title,
+      cancelText: Localizations.localeOf(context).languageCode == 'zh'
+          ? '放弃修改'
+          : 'Discard',
+      message: TextSpan(text: context.appLocalizations.hasCacheChange),
+    );
+    if (!mounted || _controller.text != content) return false;
+    if (res == true) await _saveProfile();
+    return res == false;
+  }
 
   @override
   void initState() {
     super.initState();
-    readOnly = widget.onSave == null;
+    readOnly = widget.onSave == null && widget.validateProfile == null;
     _toolbarController = ContextMenuControllerImpl(readOnly);
     _focusNode = FocusNode();
     _controller = CodeLineEditingController.fromText(widget.content);
@@ -265,6 +321,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         title: widget.title,
         content: widget.content,
         retry: widget.onPreviewRetry,
+        header: widget.previewHeader,
         statusRenewal: widget.previewStatusRenewal,
         controller: _findController,
         editor: codeEditor,
@@ -278,6 +335,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
           _findController.close();
           return false;
         }
+        if (widget.validateProfile != null) return _leaveProfile();
         if (widget.onPop == null) {
           return true;
         }
@@ -335,13 +393,15 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                     final save = SlAppBarIconAction(
                       icon: SurgeIcons.save,
                       tooltip: appLocalizations.save,
-                      onPressed: dirty
-                          ? () => widget.onSave!(
+                      onPressed: !dirty
+                          ? null
+                          : widget.validateProfile != null
+                          ? _saveProfile
+                          : () => widget.onSave!(
                               context,
                               _titleController.text,
                               _controller.text,
-                            )
-                          : null,
+                            ),
                     );
                     return SlAppBarActionsRenderer(
                       softOs: writing,

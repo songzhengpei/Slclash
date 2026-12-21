@@ -231,7 +231,7 @@ class RuntimeDocument {
       ? inherited
       : overlayEdits(
           inherited,
-          editsIn(store, globalScope),
+          globalFor(store, input.scope),
           conflicts: conflicts,
           global: true,
           ownerScope: input.scope,

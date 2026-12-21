@@ -25,6 +25,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
     required this.title,
     required this.content,
     required this.retry,
+    required this.header,
     required this.statusRenewal,
     required this.controller,
     required this.editor,
@@ -33,6 +34,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
   final String title;
   final String? content;
   final VoidCallback? retry;
+  final Widget? header;
   final bool statusRenewal;
   final CodeFindController controller;
   final Widget editor;
@@ -145,6 +147,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
             body: Column(
               children: [
                 if (searching) _options(context, value, zh),
+                if (!searching && ready && header != null) header!,
                 Divider(
                   height: surge.spacing.hairline,
                   thickness: surge.spacing.hairline,

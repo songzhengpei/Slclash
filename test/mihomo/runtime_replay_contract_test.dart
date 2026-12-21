@@ -225,4 +225,31 @@ void main() {
     d.reset(['proxies', '2']);
     expect(d.values['proxies'], hasLength(2));
   });
+
+  test(
+    'a retained deletion and colliding addition survive an unrelated edit',
+    () async {
+      final edited = source(false);
+      edited['proxies'].removeAt(0);
+      edited['proxies'].add({'name': 'C', 'type': 'direct'});
+      final store = {'42/owner': makeEdits(source(false), edited)};
+      final upstream = source(false);
+      upstream['proxies'].removeAt(0);
+      upstream['proxies'].add({'name': 'C', 'type': 'http'});
+      final d = RuntimeDraft(
+        await materialize(upstream, store),
+        Config(
+          currentProfileId: 42,
+          themeProps: const ThemeProps(),
+          runtimeOverrides: store,
+        ),
+      )..update(['proxies', '0', 'udp'], false);
+      final conflicts = <String>{};
+      overlayEdits(upstream, d.pending, conflicts: conflicts);
+      expect(conflicts, isNotEmpty);
+      final replay = overlayEdits(source(false), d.pending);
+      expect(valueAt(replay, ['proxies', '0', 'name']), 'B');
+      expect(valueAt(replay, ['proxies', '1', 'name']), 'C');
+    },
+  );
 }

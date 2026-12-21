@@ -1,3 +1,4 @@
+import '../views/basic_fixture.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
@@ -28,6 +29,8 @@ Future<ProviderContainer> _mount(
   PatchClashConfig patch = const PatchClashConfig(),
   bool dark = false,
   bool selected = true,
+  bool accept = true,
+  bool ready = true,
   Locale locale = const Locale('zh', 'CN'),
   double width = 384,
   double scale = 1,
@@ -51,6 +54,11 @@ Future<ProviderContainer> _mount(
   }
   final container = ProviderContainer(
     overrides: [
+      if (ready)
+        ...basicFixture(
+          accept: accept,
+          base: {'global-ua': patch.globalUa, 'hosts': patch.hosts},
+        ),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
       appSettingProvider.overrideWithBuild(
         (_, _) => const AppSettingProps(
@@ -164,7 +172,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   testWidgets(
-    'Android core settings retain all entries and direct provider updates',
+    'Android core settings retain all entries after draft confirmation',
     (tester) async {
       final c = await _mount(tester);
       expect(find.byType(SurgeListSurface), findsNWidgets(3));
@@ -260,7 +268,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.read(effectivePatchProvider).mixedPort, 8100);
       expect(c.read(effectivePatchProvider).port, 8101);
-      expect(find.text('8100'), findsOneWidget);
+      expect(find.text('预计 8100'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

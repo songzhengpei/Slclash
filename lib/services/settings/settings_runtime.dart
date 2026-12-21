@@ -36,6 +36,10 @@ class SettingsApplyCancelled implements Exception {
   const SettingsApplyCancelled();
 }
 
+class SettingsPartiallyApplied implements Exception {
+  const SettingsPartiallyApplied();
+}
+
 class SettingsApplyFailure implements Exception {
   const SettingsApplyFailure(
     this.cause, {

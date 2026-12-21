@@ -1,3 +1,5 @@
+import 'package:fl_clash/providers/basic_preview.dart';
+import 'dns_review.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -21,16 +23,24 @@ class OverrideItem extends ConsumerWidget {
   final String? description;
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final override = ref.watch(scopedOverrideDnsProvider);
     return ListItem.switchItem(
       title: Text(appLocalizations.overrideDns),
-      subtitle: Text(description ?? settingsText(context, '使用 APP DNS 预设替代订阅 DNS', 'Use APP DNS presets instead of subscription DNS')),
+      subtitle: Text(
+        description ??
+            settingsText(
+              context,
+              '使用 APP DNS 预设替代订阅 DNS',
+              'Use APP DNS presets instead of subscription DNS',
+            ),
+      ),
       delegate: SwitchDelegate(
         value: override,
         onChanged: (bool value) async {
-          ref.read(overrideDnsProvider.notifier).setForProfile(value);
+          await reviewDnsToggle(ref, doc, value);
         },
       ),
     );
@@ -41,7 +51,8 @@ class StatusItem extends ConsumerWidget {
   const StatusItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final enable = ref.watch(
       effectivePatchProvider.select((state) => state.dns.enable),
@@ -53,9 +64,7 @@ class StatusItem extends ConsumerWidget {
         value: enable,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(enable: value));
+          reviewDnsPreset(ref, doc, (state) => state.copyWith(enable: value));
         },
       ),
     );
@@ -67,7 +76,8 @@ class ListenItem extends ConsumerWidget {
   const ListenItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final listen = ref.watch(
       effectivePatchProvider.select((state) => state.dns.listen),
@@ -89,9 +99,7 @@ class ListenItem extends ConsumerWidget {
             return;
           }
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(listen: value));
+          reviewDnsPreset(ref, doc, (state) => state.copyWith(listen: value));
         },
       ),
     );
@@ -103,7 +111,8 @@ class PreferH3Item extends ConsumerWidget {
   const PreferH3Item({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final preferH3 = ref.watch(
       effectivePatchProvider.select((state) => state.dns.preferH3),
@@ -115,9 +124,7 @@ class PreferH3Item extends ConsumerWidget {
         value: preferH3,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(preferH3: value));
+          reviewDnsPreset(ref, doc, (state) => state.copyWith(preferH3: value));
         },
       ),
     );
@@ -129,20 +136,25 @@ class IPv6Item extends ConsumerWidget {
   const IPv6Item({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final ipv6 = ref.watch(
       effectivePatchProvider.select((state) => state.dns.ipv6),
     );
     final item = ListItem.switchItem(
       title: const Text('IPv6'),
-      subtitle: Text(settingsText(context, '允许 DNS 返回 IPv6 地址（AAAA）', 'Allow DNS IPv6 answers (AAAA)')),
+      subtitle: Text(
+        settingsText(
+          context,
+          '允许 DNS 返回 IPv6 地址（AAAA）',
+          'Allow DNS IPv6 answers (AAAA)',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: ipv6,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(ipv6: value));
+          reviewDnsPreset(ref, doc, (state) => state.copyWith(ipv6: value));
         },
       ),
     );
@@ -154,7 +166,8 @@ class RespectRulesItem extends ConsumerWidget {
   const RespectRulesItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final respectRules = ref.watch(
       effectivePatchProvider.select((state) => state.dns.respectRules),
@@ -166,9 +179,11 @@ class RespectRulesItem extends ConsumerWidget {
         value: respectRules,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(respectRules: value));
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(respectRules: value),
+          );
         },
       ),
     );
@@ -180,7 +195,8 @@ class DnsModeItem extends ConsumerWidget {
   const DnsModeItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final enhancedMode = ref.watch(
       effectivePatchProvider.select((state) => state.dns.enhancedMode),
@@ -196,9 +212,11 @@ class DnsModeItem extends ConsumerWidget {
             return;
           }
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(enhancedMode: value));
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(enhancedMode: value),
+          );
         },
         textBuilder: (dnsMode) => dnsMode.name,
         value: enhancedMode,
@@ -212,7 +230,8 @@ class FakeIpRangeItem extends ConsumerWidget {
   const FakeIpRangeItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final fakeIpRange = ref.watch(
       effectivePatchProvider.select((state) => state.dns.fakeIpRange),
@@ -234,9 +253,11 @@ class FakeIpRangeItem extends ConsumerWidget {
             return;
           }
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(fakeIpRange: value));
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(fakeIpRange: value),
+          );
         },
       ),
     );
@@ -248,7 +269,8 @@ class FakeIpFilterItem extends ConsumerWidget {
   const FakeIpFilterItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final fakeIpFilter = ref.watch(
       effectivePatchProvider.select((state) => state.dns.fakeIpFilter),
@@ -264,11 +286,11 @@ class FakeIpFilterItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns(fakeIpFilter: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(fakeIpFilter: List.from(items)),
+          );
         },
       ),
     );
@@ -280,7 +302,8 @@ class DefaultNameserverItem extends ConsumerWidget {
   const DefaultNameserverItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final defaultNameserver = ref.watch(
       effectivePatchProvider.select((state) => state.dns.defaultNameserver),
@@ -297,12 +320,11 @@ class DefaultNameserverItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) =>
-                    state.copyWith.dns(defaultNameserver: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(defaultNameserver: List.from(items)),
+          );
         },
       ),
     );
@@ -314,7 +336,8 @@ class NameserverItem extends ConsumerWidget {
   const NameserverItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final nameserver = ref.watch(
       effectivePatchProvider.select((state) => state.dns.nameserver),
@@ -331,11 +354,11 @@ class NameserverItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns(nameserver: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(nameserver: List.from(items)),
+          );
         },
       ),
     );
@@ -347,7 +370,8 @@ class UseHostsItem extends ConsumerWidget {
   const UseHostsItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final useHosts = ref.watch(
       effectivePatchProvider.select((state) => state.dns.useHosts),
@@ -358,9 +382,7 @@ class UseHostsItem extends ConsumerWidget {
         value: useHosts,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(useHosts: value));
+          reviewDnsPreset(ref, doc, (state) => state.copyWith(useHosts: value));
         },
       ),
     );
@@ -372,7 +394,8 @@ class UseSystemHostsItem extends ConsumerWidget {
   const UseSystemHostsItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final useSystemHosts = ref.watch(
       effectivePatchProvider.select((state) => state.dns.useSystemHosts),
@@ -383,9 +406,11 @@ class UseSystemHostsItem extends ConsumerWidget {
         value: useSystemHosts,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(useSystemHosts: value));
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(useSystemHosts: value),
+          );
         },
       ),
     );
@@ -397,7 +422,8 @@ class NameserverPolicyItem extends ConsumerWidget {
   const NameserverPolicyItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final nameserverPolicy = ref.watch(
       effectivePatchProvider.select((state) => state.dns.nameserverPolicy),
@@ -418,9 +444,11 @@ class NameserverPolicyItem extends ConsumerWidget {
         ),
         onChanged: (value) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.dns(nameserverPolicy: value));
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(nameserverPolicy: value),
+          );
         },
       ),
     );
@@ -432,12 +460,11 @@ class ProxyServerNameserverItem extends ConsumerWidget {
   const ProxyServerNameserverItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final proxyServerNameserver = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.dns.proxyServerNameserver,
-      ),
+      effectivePatchProvider.select((state) => state.dns.proxyServerNameserver),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.proxyNameserver),
@@ -451,12 +478,11 @@ class ProxyServerNameserverItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) =>
-                    state.copyWith.dns(proxyServerNameserver: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(proxyServerNameserver: List.from(items)),
+          );
         },
       ),
     );
@@ -468,7 +494,8 @@ class FallbackItem extends ConsumerWidget {
   const FallbackItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final fallback = ref.watch(
       effectivePatchProvider.select((state) => state.dns.fallback),
@@ -485,11 +512,11 @@ class FallbackItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns(fallback: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith(fallback: List.from(items)),
+          );
         },
       ),
     );
@@ -501,11 +528,10 @@ class GeoipItem extends ConsumerWidget {
   const GeoipItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final geoip = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.dns.fallbackFilter.geoip,
-      ),
+      effectivePatchProvider.select((state) => state.dns.fallbackFilter.geoip),
     );
     final item = ListItem.switchItem(
       title: const Text('Geoip'),
@@ -513,11 +539,11 @@ class GeoipItem extends ConsumerWidget {
         value: geoip,
         onChanged: (bool value) async {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns.fallbackFilter(geoip: value),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith.fallbackFilter(geoip: value),
+          );
         },
       ),
     );
@@ -529,7 +555,8 @@ class GeoipCodeItem extends ConsumerWidget {
   const GeoipCodeItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final geoipCode = ref.watch(
       effectivePatchProvider.select(
@@ -553,11 +580,11 @@ class GeoipCodeItem extends ConsumerWidget {
             return;
           }
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns.fallbackFilter(geoipCode: value),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith.fallbackFilter(geoipCode: value),
+          );
         },
       ),
     );
@@ -569,7 +596,8 @@ class GeositeItem extends ConsumerWidget {
   const GeositeItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final geosite = ref.watch(
       effectivePatchProvider.select(
         (state) => state.dns.fallbackFilter.geosite,
@@ -586,13 +614,11 @@ class GeositeItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith.dns.fallbackFilter(
-                  geosite: List.from(items),
-                ),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith.fallbackFilter(geosite: List.from(items)),
+          );
         },
       ),
     );
@@ -604,12 +630,11 @@ class IpcidrItem extends ConsumerWidget {
   const IpcidrItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final ipcidr = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.dns.fallbackFilter.ipcidr,
-      ),
+      effectivePatchProvider.select((state) => state.dns.fallbackFilter.ipcidr),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.ipcidr),
@@ -622,12 +647,11 @@ class IpcidrItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) =>
-                    state.copyWith.dns.fallbackFilter(ipcidr: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith.fallbackFilter(ipcidr: List.from(items)),
+          );
         },
       ),
     );
@@ -639,12 +663,11 @@ class DomainItem extends ConsumerWidget {
   const DomainItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
     final appLocalizations = context.appLocalizations;
     final domain = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.dns.fallbackFilter.domain,
-      ),
+      effectivePatchProvider.select((state) => state.dns.fallbackFilter.domain),
     );
     final item = ListItem.open(
       title: Text(appLocalizations.domain),
@@ -657,12 +680,11 @@ class DomainItem extends ConsumerWidget {
         ),
         onChanged: (items) {
           if (!context.mounted) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) =>
-                    state.copyWith.dns.fallbackFilter(domain: List.from(items)),
-              );
+          reviewDnsPreset(
+            ref,
+            doc,
+            (state) => state.copyWith.fallbackFilter(domain: List.from(items)),
+          );
         },
       ),
     );
@@ -733,32 +755,79 @@ class DnsListView extends ConsumerWidget {
   final bool renewal;
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (renewal) {
       return DnsSourcePanel(
         presetsBuilder: (editable) => _DnsPresets(editable: editable),
       );
     }
     final source = ref.watch(dnsSettingsSourceProvider);
-    final value = source.asData?.value;
-    final editable = ref.watch(activeScopeProvider)!=null &&
-        (value == DnsSettingsSource.override || value == DnsSettingsSource.automatic);
+    final value = source.isLoading ? null : source.asData?.value;
+    final editable =
+        ref.watch(activeScopeProvider) != null &&
+        (value == DnsSettingsSource.override ||
+            value == DnsSettingsSource.automatic);
     final label = switch (value) {
-      DnsSettingsSource.subscription => settingsText(context, '当前采用订阅 DNS，开启覆写可编辑下方预设', 'Using subscription DNS. Enable override to edit APP presets.'),
-      DnsSettingsSource.override => settingsText(context, '当前采用 APP DNS，可编辑下方预设', 'Using APP DNS override; changes apply automatically.'),
-      DnsSettingsSource.automatic => settingsText(context, '订阅未启用 DNS，当前由 APP 自动补全', 'Source DNS is disabled: APP fallback includes system DNS.'),
-      null when ref.watch(currentProfileIdProvider) == null => settingsText(context, '请先添加订阅，再配置 DNS 覆写', 'Add a subscription before configuring DNS override'),
-      null => settingsText(context, source.isLoading ? '正在确认 DNS 来源…' : 'DNS 来源暂不可用，请选择订阅并等待内核就绪。', source.isLoading ? 'Resolving DNS source…' : 'DNS source unavailable; select a profile and wait for the core.'),
+      DnsSettingsSource.subscription => settingsText(
+        context,
+        '当前采用订阅 DNS，开启覆写可编辑下方预设',
+        'Using subscription DNS. Enable override to edit APP presets.',
+      ),
+      DnsSettingsSource.override => settingsText(
+        context,
+        '当前采用 APP DNS，可编辑下方预设',
+        'Using APP DNS override; changes apply automatically.',
+      ),
+      DnsSettingsSource.automatic => settingsText(
+        context,
+        '订阅未启用 DNS，当前由 APP 自动补全',
+        'Source DNS is disabled: APP fallback includes system DNS.',
+      ),
+      null when ref.watch(currentProfileIdProvider) == null => settingsText(
+        context,
+        '请先添加订阅，再配置 DNS 覆写',
+        'Add a subscription before configuring DNS override',
+      ),
+      null => settingsText(
+        context,
+        source.isLoading ? '正在确认 DNS 来源…' : 'DNS 来源暂不可用，请选择订阅并等待内核就绪。',
+        source.isLoading
+            ? 'Resolving DNS source…'
+            : 'DNS source unavailable; select a profile and wait for the core.',
+      ),
     };
     return generateListView([
-      OverrideItem(description: label),
+      if (value != null)
+        OverrideItem(description: label)
+      else
+        ListItem(title: Text(label)),
       if (source.hasError || (value == null && !source.isLoading))
-        TextButton(onPressed: () => ref.invalidate(dnsSettingsSourceProvider),
-          child: Text(settingsText(context, '重试', 'Retry'))),
-      IgnorePointer(ignoring: !editable, child: ExcludeSemantics(excluding: !editable,
-        child: Opacity(opacity: editable ? 1 : 0.45, child: const DnsOptions()))),
-      IgnorePointer(ignoring: !editable, child: ExcludeSemantics(excluding: !editable,
-        child: Opacity(opacity: editable ? 1 : 0.45, child: const FallbackFilterOptions()))),
+        TextButton(
+          onPressed: () => ref.invalidate(dnsSettingsSourceProvider),
+          child: Text(settingsText(context, '重试', 'Retry')),
+        ),
+      if (value != null)
+        IgnorePointer(
+          ignoring: !editable,
+          child: ExcludeSemantics(
+            excluding: !editable,
+            child: Opacity(
+              opacity: editable ? 1 : 0.45,
+              child: const DnsOptions(),
+            ),
+          ),
+        ),
+      if (value != null)
+        IgnorePointer(
+          ignoring: !editable,
+          child: ExcludeSemantics(
+            excluding: !editable,
+            child: Opacity(
+              opacity: editable ? 1 : 0.45,
+              child: const FallbackFilterOptions(),
+            ),
+          ),
+        ),
     ]);
   }
 }

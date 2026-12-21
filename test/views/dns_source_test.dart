@@ -1,3 +1,4 @@
+import '../views/basic_fixture.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
 import 'dart:async';
 
@@ -39,9 +40,10 @@ void main() {
     reads = 0;
     container = ProviderContainer(
       overrides: [
+        ...basicFixture(),
         dnsInspectionProvider.overrideWith((_) async => outcome),
         activeScopeProvider.overrideWith(
-          (ref) => id == null ? null : "$id/test",
+          (ref) => id == null ? null : '$id/test',
         ),
         currentProfileProvider.overrideWith((ref) {
           final current = ref.watch(currentProfileIdProvider);

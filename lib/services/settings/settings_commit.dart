@@ -373,11 +373,14 @@ Future<void> commitRunningSettings({
 
   Future<void> confirm() async {
     final expected = owner;
-    if (expected == null ||
-        await channel.freshSettingsFence() != expected ||
-        !active()) {
+    final current = await channel.freshSettingsFence();
+    if (expected == null || current != expected || !active()) {
       owner = null;
       throw const SettingsApplyCancelled();
+    }
+    if (current?.listenerFailureRevision != null &&
+        current?.listenerFailureRevision == expected.configRevision) {
+      degraded = true;
     }
   }
 
@@ -404,6 +407,10 @@ Future<void> commitRunningSettings({
     try {
       await confirm();
       if (coreRetainedPrevious) {
+        if (degraded) {
+          invalidateBaseline();
+          throw StateError('unverified recovery');
+        }
         acknowledge(baseline.config, baseline.yaml, owner!.configRevision);
       } else {
         replacedProviders();
@@ -423,6 +430,7 @@ Future<void> commitRunningSettings({
         await write('sync', syncData(baseline.effective));
         await confirm();
         publish(baseline.config, baseline.yaml);
+        if (degraded) throw StateError('degraded recovery');
       }
     } on SettingsApplyCancelled {
       throw const SettingsApplyCancelled();

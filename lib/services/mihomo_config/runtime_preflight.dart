@@ -34,20 +34,7 @@ Future<void> preflightProfiles({
               !deepConfigEquals(preview.inherited, original.inherited))) {
         throw StaleDraft();
       }
-      if (input.version == null || input.parts == null) {
-        throw InvalidDraft(i + 1, 'source');
-      }
-      if (preview.conflicts.isNotEmpty) {
-        throw InvalidDraft(i + 1, 'conflict');
-      }
-      final error = await validate(preview.submitted);
-      if (error.isNotEmpty) {
-        // Never interpolate transport errors, source contents or parser messages.
-        final safe = RegExp(
-          r'^(yaml|rules|sub-rules|proxy-groups|proxies|listeners|proxy-providers|rule-providers|dns)(\[\d+\])?(\.(type|name|url|payload|behavior|empty-fallback|use|proxies|listen|nameserver|proxy-server-nameserver))?$',
-        );
-        throw InvalidDraft(i + 1, safe.hasMatch(error) ? error : 'core');
-      }
+      await validatePreview(preview, i + 1, validate);
       checked[id] = (input.scope, input.version!);
     } on StaleDraft {
       rethrow;
@@ -83,5 +70,27 @@ Future<void> preflightProfiles({
     if (!await current(item.key, item.value.$1, item.value.$2)) {
       throw StaleDraft();
     }
+  }
+}
+
+Future<void> validatePreview(
+  RuntimeDocument preview,
+  int ordinal,
+  Future<String> Function(Document) validate,
+) async {
+  final input = preview.input;
+  if (input.version == null || input.parts == null) {
+    throw InvalidDraft(ordinal, 'source');
+  }
+  if (preview.conflicts.isNotEmpty) {
+    throw InvalidDraft(ordinal, 'conflict');
+  }
+  final error = await validate(preview.submitted);
+  if (error.isNotEmpty) {
+    // Never interpolate transport errors, source contents or parser messages.
+    final safe = RegExp(
+      r'^(yaml|rules|sub-rules|proxy-groups|proxies|listeners|proxy-providers|rule-providers|dns)(\[\d+\])?(\.(type|name|url|payload|behavior|empty-fallback|use|proxies|listen|nameserver|proxy-server-nameserver))?$',
+    );
+    throw InvalidDraft(ordinal, safe.hasMatch(error) ? error : 'core');
   }
 }

@@ -158,6 +158,41 @@ dynamic rollbackSettingsLeaves(dynamic before, dynamic attempted, dynamic now) {
           now.containsKey(key) &&
           deepConfigEquals(now[key], attempted[key])) {
         result.remove(key);
+      } else if (!before.containsKey(key) &&
+          attempted[key] is Map &&
+          now[key] is Map) {
+        final retained =
+            rollbackSettingsLeaves(const {}, attempted[key], now[key]) as Map;
+        // A newer edit in a newly-created node needs the matching identity
+        // metadata. Do not leave a detached owner list or a bare value.
+        if (retained.containsKey('nodes') ||
+            retained.containsKey('add') ||
+            retained.containsKey('removed') ||
+            retained.containsKey('order') ||
+            retained.containsKey('set') ||
+            retained.containsKey('remove')) {
+          for (final meta in const [
+            'version',
+            'identities',
+            'owners',
+            'base',
+            'allowMissing',
+            'newProvider',
+            'existingProvider',
+            'providerOrigin',
+            'providerType',
+            'providerRow',
+          ]) {
+            if ((now[key] as Map).containsKey(meta)) {
+              retained[meta] = now[key][meta];
+            }
+          }
+        }
+        if (retained.isEmpty) {
+          result.remove(key);
+        } else {
+          result[key as String] = retained;
+        }
       } else if (before.containsKey(key)) {
         final value = rollbackSettingsLeaves(
           before[key],

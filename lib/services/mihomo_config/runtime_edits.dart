@@ -19,6 +19,21 @@ Document putEdits(Document store, String scope, Document edits) {
   return result;
 }
 
+// Keep restricted edits physically separate from the shared defaults. The
+// owner token changes on replace/re-import even if the profile id is reused.
+String restrictedScope(String owner) => 'restricted/$owner';
+
+Document globalFor(Document store, String owner) {
+  final common = editsIn(store, globalScope);
+  common.removeWhere(
+    (key, value) =>
+        value is Map &&
+        value['owners'] is List &&
+        !(value['owners'] as List).contains(owner),
+  );
+  return {...common, ...editsIn(store, restrictedScope(owner))};
+}
+
 List<String> pathOf(String key) => List<String>.from(jsonDecode(key) as List);
 dynamic valueAt(dynamic root, Iterable<String> path) {
   for (final part in path) {
@@ -94,15 +109,17 @@ String? namedRow(Document values, List<String> path) {
   return name;
 }
 
-final _credentialKey = RegExp(
-  r'(^|[-_])(auth|authentication|pass|password|passwd|users?|username|secret|token|uuid|key|psk|certificate|cert|cookie|headers?|tls-crypt|obfs|url|private|ss-config|vmess-config|global-ua|override-expr)([-_]|$)',
+final privateFieldPattern = RegExp(
+  r'(^|[-_])(seed|short-id|ca|auth|authentication|pass|password|passwd|users?|username|secret|token|uuid|key|psk|certificate|cert|cookie|headers?|tls-crypt|obfs|url|private|ss-config|vmess-config|global-ua|override-expr)([-_]|$)',
   caseSensitive: false,
 );
 
 bool _privateData(dynamic v) {
   if (v is Map) {
     return v.entries.any(
-      (e) => _credentialKey.hasMatch(e.key.toString()) || _privateData(e.value),
+      (e) =>
+          privateFieldPattern.hasMatch(e.key.toString()) ||
+          _privateData(e.value),
     );
   }
   if (v is List) return v.any(_privateData);
@@ -122,7 +139,8 @@ bool sensitiveOverride(String key, dynamic edit) {
               ),
         );
   }
-  return pathOf(key).any(_credentialKey.hasMatch) || _privateData(edit['set']);
+  return pathOf(key).any(privateFieldPattern.hasMatch) ||
+      _privateData(edit['set']);
 }
 
 bool _hasSecrets(Document edits) =>
@@ -143,7 +161,8 @@ bool _redirects(Document changes) => changes.keys.any(
 );
 String _authFingerprint(Document row) => _fingerprint({
   for (final e in row.entries)
-    if (_credentialKey.hasMatch(e.key) || _privateData(e.value)) e.key: e.value,
+    if (privateFieldPattern.hasMatch(e.key) || _privateData(e.value))
+      e.key: e.value,
 });
 
 // Never store an unedited endpoint or any original credential in the delta.
@@ -254,11 +273,50 @@ Document mergeNamedIntent({
     final choices = Document.from(nodes[name] as Map? ?? {});
     choices[jsonEncode(path)] = {'set': valueAt(now[name], path)};
     nodes[name] = choices;
-    if (!suspended.contains(name))
+    if (!suspended.contains(name)) {
       identities[name] = _identity(base[name]!, choices);
+    }
   }
-  if (nodes.isEmpty && fresh.isEmpty) return {};
-  return {...fresh, 'version': 2, 'nodes': nodes, 'identities': identities};
+  // A missing upstream row does not revoke an explicit removal. Preserve
+  // conflicting local additions until the user explicitly resets them.
+  final removed = <String>{
+    ...List<String>.from(fresh['removed'] as List? ?? []),
+  };
+  final added = Document.from(fresh['add'] as Map? ?? {});
+  for (final name in List<String>.from(previous['removed'] as List? ?? [])) {
+    if (reset.any((p) => p.length == 2 && p[1] == name) ||
+        now.containsKey(name)) {
+      continue;
+    }
+    removed.add(name);
+    if (oldIdentities.containsKey(name)) identities[name] = oldIdentities[name];
+  }
+  for (final e in (previous['add'] as Map? ?? {}).entries) {
+    if (reset.any((p) => p.length == 2 && p[1] == e.key)) continue;
+    if (base.containsKey(e.key)) added[e.key as String] = e.value;
+  }
+  final oldOrder = previous['order'] as List?;
+  final preserveOrder =
+      oldOrder != null &&
+      deepConfigEquals(start.keys.toList(), now.keys.toList());
+  if (nodes.isEmpty &&
+      fresh.isEmpty &&
+      removed.isEmpty &&
+      added.isEmpty &&
+      !preserveOrder) {
+    return {};
+  }
+  return {
+    ...fresh,
+    'version': 2,
+    'nodes': nodes,
+    'identities': identities,
+    if (removed.isNotEmpty) 'removed': removed.toList(),
+    if (added.isNotEmpty) 'add': added,
+    if (preserveOrder) 'order': oldOrder,
+    if (previous['allowMissing'] == true) 'allowMissing': true,
+    if (previous['owners'] != null) 'owners': previous['owners'],
+  };
 }
 
 /// Persist only changed leaves. A node edit follows its name through provider

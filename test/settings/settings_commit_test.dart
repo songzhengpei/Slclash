@@ -301,6 +301,21 @@ void main() {
     expect(skip(document('B'), channel.current), isFalse);
   });
 
+  test('degraded recovery cannot confirm a previous session', () async {
+    channel.degraded = true;
+    channel.failSync = true;
+    await expectLater(
+      apply(group: 'B'),
+      throwsA(
+        isA<SettingsApplyFailure>()
+            .having((e) => e.previousConfirmed, 'confirmed', false)
+            .having((e) => e.restoreError, 'restore', isNotNull),
+      ),
+    );
+    expect(confirmed, isNull);
+    expect(baselineInvalidated, isTrue);
+  });
+
   test(
     'degraded B keeps A on disk and forces full reload on next edit',
     () async {

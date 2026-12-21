@@ -2,6 +2,11 @@ import 'dart:io';
 
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
+
+part 'runtime_rule_tree.dart';
+part 'runtime_protocol_model.dart';
 
 const _policies = {
   'dns/nameserver-policy',
@@ -13,6 +18,10 @@ const _stacks = ['gvisor', 'system', 'mixed', 'mips'];
 const _providers = ['file', 'http', 'inline'];
 
 const _choices = {
+  'proxies/*/transport': ['TCP', 'UDP'],
+  'listeners/*/transport': ['TCP', 'UDP'],
+  'proxies/*/ip-stack/mode': ['auto', 'gvisor', 'mips'],
+  'proxies/*/ip-stack/congestion-controller': ['cubic', 'reno', 'bbr', 'bbr3'],
   'mode': ['rule', 'global', 'direct'],
   'log-level': ['silent', 'error', 'warning', 'info', 'debug'],
   'geodata-loader': ['memconservative', 'standard'],
@@ -29,6 +38,7 @@ const _choices = {
   'rule-providers/*/type': _providers,
   'rule-providers/*/behavior': ['domain', 'ipcidr', 'classical'],
   'rule-providers/*/format': ['yaml', 'text', 'mrs'],
+  'proxy-groups/*/hash-key': ['', 'in-user'],
   'proxy-groups/*/strategy': [
     'consistent-hashing',
     'round-robin',
@@ -216,6 +226,8 @@ class RuntimeFieldSpec {
           (v) => !{'MATCH', 'RULE-SET', 'SUB-RULE'}.contains(v),
         )
       : runtimeRuleTypes;
+  Iterable<String> get conditionTypes =>
+      runtimeRuleTypes.where((v) => v != 'SUB-RULE' && v != 'MATCH');
   bool get resolver => {
     'dns/nameserver/*',
     'dns/default-nameserver/*',
@@ -289,11 +301,19 @@ class RuntimeFieldSpec {
         'vmess' => ['tcp', 'ws', 'http', 'h2', 'grpc', 'mekya', 'mkcp', 'kcp'],
         'vless' => ['tcp', 'ws', 'http', 'h2', 'grpc', 'xhttp'],
         'trojan' => ['tcp', 'ws', 'grpc'],
+        'masque' => ['h2', 'h3', 'h3-l4proxy'],
         _ => null,
       };
     }
     return _choices[pattern];
   }
+
+  bool get protocolSelector =>
+      path.last == 'type' && (namedParent || _providersPath.contains(parent)) ||
+      pattern == 'proxies/*/plugin' ||
+      pattern == 'rule-providers/*/behavior' ||
+      pattern == 'proxies/*/network' &&
+          _transportFields.containsKey(_owner(root, path, 'type'));
 
   bool get namedParent =>
       {'proxies/*', 'proxy-groups/*', 'listeners/*'}.contains(parent);
@@ -304,6 +324,8 @@ class RuntimeFieldSpec {
     'REJECT',
     'REJECT-DROP',
     'PASS',
+    'PASS-RULE',
+    if (rule) 'GLOBAL',
     'COMPATIBLE',
     for (final key in [
       'proxies',
@@ -357,6 +379,8 @@ bool validRuntimeRanges(String raw, {int max = 65535, int min = 1}) {
   }
   return true;
 }
+
+bool validRuntimeIp(String raw) => InternetAddress.tryParse(raw) != null;
 
 bool validRuntimeCidr(String raw, {int? version}) {
   final parts = raw.split('/');

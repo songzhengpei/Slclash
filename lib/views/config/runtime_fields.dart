@@ -171,12 +171,7 @@ const _groups = [
   ],
 ];
 
-final _credential = RegExp(
-  r'global-ua|tls-auth|tls-crypt|^obfs$|secret|password|^pass$|token|^auth(-str)?$|^authentication$|uuid|key|url|header|certificate|cookie|ss-config|vmess-config|private|psk|username|^users$|^cert$|^ca$|override-expr',
-  caseSensitive: false,
-);
-
-bool _secret(List<String> p) => p.any(_credential.hasMatch);
+bool _secret(List<String> p) => p.any(privateFieldPattern.hasMatch);
 
 extension _RuntimeFields on _RuntimeViewState {
   List<String> _displayPath(List<String> p) {
@@ -184,7 +179,8 @@ extension _RuntimeFields on _RuntimeViewState {
     for (int i = 0; i < result.length; i++) {
       if (result[i].contains('://')) {
         result[i] = '••••••';
-      } else if (i > 0 && p[i - 1] == 'users') {
+      } else if (i > 0 &&
+          const {'users', 'header', 'headers'}.contains(p[i - 1])) {
         final users = valueAt(draft.values, p.take(i));
         if (users is Map) {
           final index = users.keys.toList().indexOf(p[i]);
@@ -195,12 +191,7 @@ extension _RuntimeFields on _RuntimeViewState {
     return result;
   }
 
-  bool _managed(List<String> p) {
-    for (int i = 1; i <= p.length; i++) {
-      if (platformField(p.sublist(0, i), draft.values)) return true;
-    }
-    return false;
-  }
+  bool _managed(List<String> p) => runtimeManaged(draft.values, p);
 
   String _summary(List<String> p, dynamic v) {
     if (v == null) return '—';
@@ -235,8 +226,10 @@ extension _RuntimeFields on _RuntimeViewState {
   }
 
   String _evidence(RuntimeEvidence value) => switch (value) {
-    RuntimeEvidence.live => t('内核运行', 'Live'),
-    RuntimeEvidence.parsed => t('内核解析', 'Parsed'),
+    RuntimeEvidence.live =>
+      projection.previous ? t('上一版运行', 'Previous runtime') : t('内核运行', 'Live'),
+    RuntimeEvidence.parsed =>
+      projection.previous ? t('上一版解析', 'Previous parse') : t('内核解析', 'Parsed'),
     RuntimeEvidence.expected => t('预计提交', 'Expected'),
   };
 
@@ -264,6 +257,43 @@ extension _RuntimeFields on _RuntimeViewState {
 
   String? _notice(List<String> p, RuntimeFieldReading reading, bool edited) {
     final lines = <String>[];
+    final comparison = projection.compare(p, readback);
+    final configured = comparison.configuredCount;
+    final parsed = comparison.parsedCount;
+    if (parsed != null) {
+      lines.add(
+        configured == null
+            ? t('解析 $parsed 项', 'Parsed $parsed')
+            : p.length == 1 && p.first == 'rules'
+            ? t(
+                '配置 $configured 条 · 解析 $parsed 条',
+                'Configured $configured rules · Parsed $parsed',
+              )
+            : t(
+                '配置 $configured 项 · 解析 $parsed 项',
+                'Configured $configured · Parsed $parsed',
+              ),
+      );
+      lines.add(
+        t(
+          '仅核对数量，内容与实际使用情况未核实。',
+          'Count only. Contents and use are unverified.',
+        ),
+      );
+    }
+    if (projection.previous &&
+        (reading.evidence != RuntimeEvidence.expected ||
+            parsed != null ||
+            comparison.reasons.contains(RuntimeDifference.version))) {
+      final submitted = _detailValue(p, projection.baseline);
+      final expected = _detailValue(p, projection.saved);
+      lines.add(
+        t(
+          '上一版提交 $submitted · 当前预计 $expected',
+          'Previous submission $submitted · Now expected $expected',
+        ),
+      );
+    }
     if (p.length == 1 &&
         {'keep-alive-interval', 'keep-alive-idle'}.contains(p.first)) {
       const disabled = ['disable-keep-alive'];
@@ -304,8 +334,9 @@ extension _RuntimeFields on _RuntimeViewState {
         ),
       );
     }
-    if (reading.evidence != RuntimeEvidence.expected &&
-        !deepConfigEquals(valueAt(projection.saved, p), reading.value)) {
+    if (!projection.previous &&
+        (comparison.reasons.contains(RuntimeDifference.live) ||
+            comparison.reasons.contains(RuntimeDifference.parsed))) {
       final saved = _summary(p, valueAt(projection.saved, p));
       lines.add(t('已保存配置预计$saved', 'Saved setting expects $saved'));
     }
@@ -327,7 +358,12 @@ extension _RuntimeFields on _RuntimeViewState {
         ),
       );
     }
-    if (edited) {
+    if (projection.pinned.contains(jsonEncode(p))) {
+      lines.add(t('草稿已固定设置值', 'Request pinned in draft'));
+    }
+    if (edited &&
+        (projection.proposed == null ||
+            !deepConfigEquals(request, valueAt(projection.proposed, p)))) {
       final value = _summary(p, request);
       lines.add(t('草稿设置为$value', 'Draft setting $value'));
     }
@@ -377,6 +413,40 @@ extension _RuntimeFields on _RuntimeViewState {
 
   String? _reason(List<String> p) {
     final origin = fieldOrigin(draft.document, draft.values, p);
+    final pattern = runtimePattern(p);
+    if (p.first == 'clash-for-android') {
+      return t(
+        '兼容字段。SlClash 使用自己的 Android 设置，不读取此区块。',
+        'Compatibility only. SlClash uses its Android settings instead.',
+      );
+    }
+    if (p.first == 'iptables') {
+      return t(
+        '仅 Linux 使用，Android 不执行此规则。',
+        'Linux only. Not applied on Android.',
+      );
+    }
+    if (p.first == 'global-client-fingerprint') {
+      return t(
+        '当前内核已移除此项。请在节点中设置 client-fingerprint。',
+        'Removed by this core. Set client-fingerprint on the proxy.',
+      );
+    }
+    if (pattern.startsWith('proxies/*/ws-headers') &&
+        p.length > 1 &&
+        valueAt(draft.values, [
+              ...p.take(p.length - (pattern.endsWith('/*') ? 2 : 1)),
+              'type',
+            ]) ==
+            'vless') {
+      return t(
+        '当前 VLESS 使用 ws-opts.headers，未发现此旧字段被读取。',
+        'VLESS reads ws-opts.headers. This legacy field has no verified consumer.',
+      );
+    }
+    if (pattern.startsWith('experimental/fingerprints')) {
+      return t('内核保留此字段，但未核实实际用途。', 'Declared by the core. Use is unverified.');
+    }
     if (origin == FieldOrigin.managed) {
       return t(
         '由 Android 网络设置、监听保护或应用缓存路径管理。',
@@ -387,9 +457,17 @@ extension _RuntimeFields on _RuntimeViewState {
       return t('默认不向局域网开放服务。', 'LAN exposure is off by default.');
     }
     if (origin == FieldOrigin.automaticPort) {
+      final port = projection.saved['mixed-port'];
+      if (port is int && port > 7890) {
+        final skipped = port == 7891 ? '7890' : '7890–${port - 1}';
+        return t(
+          '配置中 $skipped 已占用，已顺延至可用端口。',
+          'Skipped configured ports $skipped.',
+        );
+      }
       return t(
-        '从 7890 起避让配置内已占用的端口。',
-        'Starts at 7890 and skips configured ports.',
+        '未固定端口，从 7890 起自动选择。',
+        'No fixed port. Automatic selection starts at 7890.',
       );
     }
     if (origin == FieldOrigin.dnsFallback) {
@@ -456,7 +534,9 @@ extension _RuntimeFields on _RuntimeViewState {
     final data = valueAt(draft.values, path);
     final result = <Object>[];
     if (filter != RuntimeFilter.all && path.isEmpty) {
-      return _prioritize(_filteredRows());
+      return filter == RuntimeFilter.differences
+          ? _filteredRows()
+          : _prioritize(_filteredRows());
     }
     final keys = <String>{
       if (data is Map) ...data.keys.cast<String>(),
@@ -543,6 +623,26 @@ extension _RuntimeFields on _RuntimeViewState {
               ),
           ],
         ),
+        if (path.length == 1 && path.first == 'dns')
+          Text(
+            _dnsStatus,
+            style: context.typography.supporting.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+        if (!_managed(path) &&
+            content is Map &&
+            const {
+              'proxies/*',
+              'listeners/*',
+              'proxy-groups/*',
+              'rule-providers/*',
+              'proxy-providers/*',
+            }.contains(runtimePattern(path)))
+          TextButton(
+            onPressed: () => _editProtocol(path),
+            child: Text(t('协议编辑器', 'Protocol editor')),
+          ),
         if (content is List && content.length > 1)
           Text(
             t('长按条目可调整顺序', 'Hold an item to move it'),
@@ -570,7 +670,9 @@ extension _RuntimeFields on _RuntimeViewState {
     final positional = p.any((part) => int.tryParse(part) != null);
     final showReading = !nested && !positional;
     final reading = _reading(p);
-    final notice = showReading ? _notice(p, reading, edited) : null;
+    final notice = showReading || filter == RuntimeFilter.differences
+        ? _notice(p, reading, edited)
+        : null;
     final summary = parent is List && value is! Map
         ? _summary(p, value)
         : label;
@@ -784,6 +886,86 @@ extension _RuntimeFields on _RuntimeViewState {
     }
   }
 
+  Widget _sourceSteps(List<String> p) {
+    final before = draft.document.input.parts;
+    final layers = <String, dynamic>{
+      if (before != null) t('订阅源值', 'Source'): before.source,
+      if (before != null) t('规范化', 'Normalized'): before.normalized,
+      if (draft.document.input.scriptResult case final Document script)
+        t('脚本处理后', 'Script result'): script,
+      t('应用补全后', 'After app defaults'): draft.document.inherited,
+      t('含全局覆写', 'With global edits'): projection.withGlobal,
+      t('含本订阅覆写', 'With local edits'): projection.intent,
+      t('预计提交', 'Expected submission'): projection.saved,
+      if (dirty && projection.proposed != null)
+        t('保存后预计', 'After save'): projection.proposed,
+      if (projection.submitted != null)
+        t('上次提交', 'Last submission'): projection.submitted,
+      if (containsPath(readback['parsed'], p))
+        _evidence(RuntimeEvidence.parsed): readback['parsed'],
+      if (containsPath(readback['live'], p))
+        _evidence(RuntimeEvidence.live): readback['live'],
+    };
+    // Never compare redacted strings or list lengths for equality.
+    final changed = <Widget>[], repeated = <Widget>[];
+    dynamic previous;
+    bool? present;
+    for (final layer in layers.entries) {
+      final path = correspondingPath(draft.values, layer.value, p);
+      final exists = path != null && containsPath(layer.value, path);
+      final value = exists ? valueAt(layer.value, path) : null;
+      final same = present == exists && deepConfigEquals(previous, value);
+      (same ? repeated : changed).add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            '${layer.key}   ${_detailValue(p, layer.value)}',
+            style: context.typography.supporting,
+          ),
+        ),
+      );
+      previous = value;
+      present = exists;
+    }
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: Text(
+        t('值从哪来', 'Value history'),
+        style: context.typography.supporting,
+      ),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (before == null)
+          Text(
+            t('缺少订阅源值', 'Source unavailable'),
+            style: context.typography.supporting,
+          ),
+        ...changed,
+        if (repeated.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              t(
+                '相同值 · ${repeated.length} 层',
+                'Unchanged · ${repeated.length} stages',
+              ),
+              style: context.typography.supporting,
+            ),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: repeated,
+          ),
+        if (containsPath(runtimeDefaults, p))
+          Text(
+            t(
+              '内核缺省参考   ${_detailValue(p, runtimeDefaults)}',
+              'Default reference   ${_detailValue(p, runtimeDefaults)}',
+            ),
+            style: context.typography.supporting,
+          ),
+      ],
+    );
+  }
+
   Future<void> _edit(List<String> p, {bool adding = false}) async {
     final origin = draft;
     final scope = origin.scope;
@@ -792,9 +974,28 @@ extension _RuntimeFields on _RuntimeViewState {
     final name = p.last;
     final spec = RuntimeFieldSpec(draft.values, p);
     final locked = _managed(p);
+    if (!locked && spec.protocolSelector && container is Map) {
+      await _editProtocol(p.sublist(0, p.length - 1));
+      return;
+    }
     final list = container is List;
-    final before = draft.document.input.parts;
-    final control = _RuntimeControl(spec, value, t);
+    final owns =
+        fieldOrigin(draft.document, draft.values, p) ==
+        (draft.global ? FieldOrigin.global : FieldOrigin.local);
+    final canReset =
+        !list &&
+        (owns || _edited(p) || projection.pinned.contains(jsonEncode(p))) &&
+        correspondingPath(draft.values, draft.inherited, p) != null;
+    final canPin =
+        !list &&
+        !owns &&
+        !projection.pinned.contains(jsonEncode(p)) &&
+        containsPath(draft.values, p) &&
+        value is! List &&
+        value is! Map &&
+        (!p.any((part) => int.tryParse(part) != null) ||
+            namedRow(draft.values, p) != null);
+    final control = RuntimeFieldControl(spec, value, t);
     final choice = await showDialog<(String, dynamic)>(
       context: context,
       builder: (c) => ValueListenableBuilder<int>(
@@ -817,25 +1018,6 @@ extension _RuntimeFields on _RuntimeViewState {
               ],
             );
           }
-          final details = <String, dynamic>{
-            if (before != null) t('订阅原始值', 'Source'): before.source,
-            if (containsPath(runtimeDefaults, p))
-              t('内核缺省值', 'Core default'): runtimeDefaults,
-            if (before != null) t('规范化', 'Normalized'): before.normalized,
-            if (draft.document.input.scriptResult case final Document script)
-              t('脚本处理后', 'Script result'): script,
-            t('应用补全后', 'After app defaults'): draft.document.inherited,
-            if (!draft.global) t('含全局覆写', 'With global edits'): draft.inherited,
-            if (snapshot!.confirmed != null)
-              t('上次提交', 'Submitted'): snapshot!.confirmed!.document?.submitted,
-            t('预计提交', 'Expected submission'): projection.saved,
-            if (dirty && projection.proposed != null)
-              t('保存后预计', 'After save'): projection.proposed,
-            if (valueAt(readback['parsed'], p) != null)
-              t('内核解析', 'Parsed'): readback['parsed'],
-            if (valueAt(readback['live'], p) != null)
-              t('内核运行', 'Live'): readback['live'],
-          };
           final reading = _reading(p);
           final notice = _notice(p, reading, _edited(p));
           return StatefulBuilder(
@@ -852,7 +1034,15 @@ extension _RuntimeFields on _RuntimeViewState {
 
               return AlertDialog(
                 scrollable: true,
-                title: Text(_title(p)),
+                constraints: const BoxConstraints(maxWidth: 324),
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 24,
+                ),
+                titlePadding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                actionsPadding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+                title: Text(_title(p), textAlign: TextAlign.center),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -876,35 +1066,22 @@ extension _RuntimeFields on _RuntimeViewState {
                         ),
                       if (notice != null)
                         Text(notice, style: context.typography.supporting),
-                      ExpansionTile(
-                        tilePadding: EdgeInsets.zero,
-                        title: Text(
-                          t('来源与提交记录', 'Sources and submissions'),
+                      Text(
+                        [_origin(p), ?_reason(p)].join(' · '),
+                        style: context.typography.supporting,
+                      ),
+                      if (projection
+                          .compare(p, readback)
+                          .reasons
+                          .contains(RuntimeDifference.noBaseline))
+                        Text(
+                          t(
+                            '只有读数，缺少可比基准。',
+                            'Reading only. No comparable baseline.',
+                          ),
                           style: context.typography.supporting,
                         ),
-                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            [_origin(p), ?_reason(p)].join(' · '),
-                            style: context.typography.supporting,
-                          ),
-                          const SizedBox(height: 8),
-                          if (valueAt(readback['parsedCounts'], p)
-                              case final int count)
-                            Text(
-                              t('内核解析 · $count 项', 'Parsed · $count items'),
-                              style: context.typography.supporting,
-                            ),
-                          for (final e in details.entries)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                '${e.key}   ${_detailValue(p, e.value)}',
-                                style: context.typography.supporting,
-                              ),
-                            ),
-                        ],
-                      ),
+                      _sourceSteps(p),
                       if (!locked)
                         Text(
                           t('编辑设置值', 'Edit requested value'),
@@ -921,20 +1098,38 @@ extension _RuntimeFields on _RuntimeViewState {
                       )
                     else ...[
                       control.build(c, redraw),
+                      if (!adding && canPin)
+                        Text(
+                          t(
+                            '写入草稿只记录改动。固定则保留原值，不再跟随上层变化。',
+                            'Apply records edits. Pin keeps the original value even if the inherited value changes.',
+                          ),
+                          style: context.typography.supporting,
+                        ),
                       if (!adding)
                         Wrap(
                           children: [
-                            if (!list &&
-                                correspondingPath(
-                                      draft.values,
-                                      draft.inherited,
-                                      p,
-                                    ) !=
-                                    null)
+                            if (canReset)
                               TextButton(
                                 onPressed: () =>
                                     Navigator.pop(c, ('reset', null)),
-                                child: Text(t('恢复继承', 'Inherit')),
+                                child: Text(
+                                  t(
+                                    '恢复跟随 · ${_detailValue(p, draft.inherited)}',
+                                    'Inherit · ${_detailValue(p, draft.inherited)}',
+                                  ),
+                                ),
+                              ),
+                            if (canPin)
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(c, ('pin', null)),
+                                child: Text(
+                                  t(
+                                    '固定设置值 · ${_detailValue(p, draft.values)}',
+                                    'Pin request · ${_detailValue(p, draft.values)}',
+                                  ),
+                                ),
                               ),
                             if (list) ...[
                               if (int.parse(name) > 0)
@@ -952,10 +1147,21 @@ extension _RuntimeFields on _RuntimeViewState {
                             ],
                             if (list ||
                                 container is Map && container.containsKey(name))
-                              TextButton(
-                                onPressed: () =>
-                                    Navigator.pop(c, ('remove', null)),
-                                child: Text(t('移除', 'Remove')),
+                              PopupMenuButton<String>(
+                                tooltip: t('移除操作', 'Removal options'),
+                                icon: const SlIcon(SurgeIcons.more),
+                                onSelected: (action) =>
+                                    Navigator.pop(c, (action, null)),
+                                itemBuilder: (c) => [
+                                  PopupMenuItem(
+                                    value: 'remove',
+                                    child: Text(
+                                      list
+                                          ? t('删除此条目', 'Delete entry')
+                                          : t('显式移除键', 'Remove key explicitly'),
+                                    ),
+                                  ),
+                                ],
                               ),
                           ],
                         ),
@@ -980,8 +1186,24 @@ extension _RuntimeFields on _RuntimeViewState {
       ),
     );
     if (choice == null || !_current(origin, scope)) return;
+    if (choice.$1 == 'remove' &&
+        (!await _confirm(
+              list
+                  ? t('删除此条目？', 'Delete entry?')
+                  : t('从草稿移除键？', 'Remove this key?'),
+              t(
+                '保存后会尝试移除此项，不再跟随上层值。内核仍可能使用缺省值。',
+                'Saving requests removal. The core may apply a default.',
+              ),
+              t('从草稿移除', 'Remove from draft'),
+            ) ||
+            !_current(origin, scope))) {
+      return;
+    }
     _update(() {
       switch (choice.$1) {
+        case 'pin':
+          draft.pin(p);
         case 'reset':
           draft.reset(p);
         case 'remove':
@@ -998,12 +1220,6 @@ extension _RuntimeFields on _RuntimeViewState {
             }
           }
           draft.update(p, choice.$2);
-          if (!adding &&
-              !list &&
-              deepConfigEquals(choice.$2, value) &&
-              containsPath(draft.initial, p)) {
-            draft.pin(p);
-          }
       }
     });
     if (choice.$1 == 'set' && (choice.$2 is Map || choice.$2 is List)) _open(p);

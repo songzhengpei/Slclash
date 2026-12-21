@@ -29,7 +29,7 @@ import 'config/scripts.dart';
 import 'developer.dart';
 import 'theme.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
-import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/views/config/dns_review.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 
 import 'tools_shortcuts.dart';
@@ -392,7 +392,9 @@ class _DnsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appLocalizations = context.appLocalizations;
-    final editable = !useR42 || ref.watch(dnsPanelSourceProvider).editable;
+    final editable = useR42
+        ? ref.watch(dnsPanelSourceProvider).editable
+        : ref.watch(dnsSettingsSourceProvider).editable;
     return CommonScaffold(
       title: 'DNS',
       appBarActions: [
@@ -400,45 +402,7 @@ class _DnsPage extends ConsumerWidget {
           SlAppBarIconAction(
             icon: SurgeIcons.replay,
             tooltip: appLocalizations.reset,
-            onPressed: () async {
-              final container = ProviderScope.containerOf(
-                context,
-                listen: false,
-              );
-              if (useR42 && !container.read(dnsPanelSourceProvider).editable) {
-                return;
-              }
-              final profileId = container.read(currentProfileIdProvider);
-              final source = container
-                  .read(dnsSettingsSourceProvider)
-                  .asData
-                  ?.value;
-              if (source == null || source == DnsSettingsSource.subscription) {
-                globalState.showNotifier(
-                  settingsText(
-                    context,
-                    '当前未采用 APP DNS，请先确认来源或开启覆写。',
-                    'APP DNS is not active; resolve the source or enable override first.',
-                  ),
-                );
-                return;
-              }
-              final res = await globalState.showMessage(
-                danger: true,
-                confirmText: useR50 ? appLocalizations.reset : null,
-                title: appLocalizations.reset,
-                message: TextSpan(text: appLocalizations.resetTip),
-              );
-              if (res != true || !context.mounted) return;
-              if (useR42 &&
-                  (profileId != container.read(currentProfileIdProvider) ||
-                      !container.read(dnsPanelSourceProvider).editable)) {
-                return;
-              }
-              container
-                  .read(patchClashConfigProvider.notifier)
-                  .update((state) => state.copyWith(dns: defaultDns));
-            },
+            onPressed: () => reviewDnsReset(ref),
           ),
       ],
       body: const DnsListView(),

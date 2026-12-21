@@ -153,12 +153,44 @@ void main() {
       expect(notifier.value, isEmpty);
       final gate = Completer<void>();
       final failed = notifier.persist({'a': 1}, () => gate.future);
+      final notCommitted = notifier.persisted({'a': 1});
       await notifier.persist({'a': 2}, () async {});
       gate.completeError(StateError('failed'));
       await expectLater(failed, throwsStateError);
       expect(notifier.value, {'a': 2});
+      expect(await notCommitted, isFalse);
+      final success = Completer<void>();
+      final saving = notifier.persist({'a': 3}, () => success.future);
+      final gateResult = notifier.persisted({'a': 3});
+      success.complete();
+      await saving;
+      expect(await gateResult, isTrue);
     },
   );
+  for (final firstSuccess in [false, true]) {
+    test(
+      'delayed read and overlapping saves, first persisted=$firstSuccess',
+      () async {
+        final c = ProviderContainer();
+        addTearDown(c.dispose);
+        final n = c.read(runtimeOverridesProvider.notifier);
+        final first = Completer<void>(), second = Completer<void>();
+        final one = n.persist({'a': 1}, () => first.future);
+        final two = n.persist({'a': 2}, () => second.future);
+        if (firstSuccess) {
+          first.complete();
+          await one;
+        } else {
+          first.completeError(StateError('first'));
+          await expectLater(one, throwsStateError);
+        }
+        second.completeError(StateError('second'));
+        await expectLater(two, throwsStateError);
+        expect(await n.persisted({'a': 2}), isFalse);
+        expect(n.value, firstSuccess ? {'a': 1} : {});
+      },
+    );
+  }
   testWidgets('reordered named rows show the right expected value in details', (
     tester,
   ) async {

@@ -60,6 +60,10 @@ class SettingsApplyFeedback extends ConsumerWidget {
           '设置已提交，运行结果待核对',
           'Settings submitted. Check runtime results.',
         ),
+        SettingsApplyPhase.partial => text(
+          '设置仅部分生效，请核对监听或提供方状态',
+          'Partially applied. Check listeners and providers.',
+        ),
         SettingsApplyPhase.deferred => text(
           '设置待应用，启动或恢复后核对',
           'Pending. Check after start or resume.',
@@ -121,7 +125,11 @@ class SettingsApplyFailureDialog extends StatelessWidget {
         ),
         SurgeDialogActionRow(
           cancelLabel: settingsText(context, '关闭', 'Close'),
-          submitLabel: settingsText(context, '重试', 'Retry'),
+          submitLabel: settingsText(
+            context,
+            '应用当前设置',
+            'Apply current settings',
+          ),
           onCancel: () => Navigator.of(context).pop(false),
           onSubmit: () => Navigator.of(context).pop(true),
         ),

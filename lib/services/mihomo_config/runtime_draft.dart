@@ -44,7 +44,8 @@ class RuntimeDraft {
   bool resetAll = false;
   bool get global => scope == globalScope;
   Document get store => settings.runtimeOverrides;
-  Document get existing => editsIn(store, scope);
+  Document get existing =>
+      global ? globalFor(store, document.input.scope) : editsIn(store, scope);
 
   void _load() {
     inherited = document.forScope(scope, store);
@@ -86,8 +87,9 @@ class RuntimeDraft {
       // Ambiguous upstream names cannot be treated as an insertion.
       if (mapped == null &&
           rows is List &&
-          rows.any((r) => r is Map && r['name'] == name))
+          rows.any((r) => r is Map && r['name'] == name)) {
         return;
+      }
       resetKeys.add(jsonEncode(path));
       update(
         path,
@@ -236,6 +238,68 @@ class RuntimeDraft {
   }
 
   bool get dirty => !deepConfigEquals(existing, pending);
-  Document get proposed => putEdits(store, scope, pending);
+  Document get proposed => global
+      ? forRecipients({document.input.scope})
+      : putEdits(store, scope, pending);
+
+  // Reassignment is only possible for a newly entered sensitive key.
+  // An existing password inside a named collection is never re-authorized
+  // by editing another row (even when both profiles share a server and name).
+  bool allowsRecipient(String target) {
+    if (target == document.input.scope) return true;
+    final prior = existing;
+    final other = globalFor(store, target);
+    return !pending.entries.any(
+      (e) =>
+          sensitiveOverride(e.key, e.value) &&
+          !deepConfigEquals(prior[e.key], e.value) &&
+          (prior.containsKey(e.key) && sensitiveOverride(e.key, prior[e.key]) ||
+              other.containsKey(e.key) &&
+                  sensitiveOverride(e.key, other[e.key])),
+    );
+  }
+
+  Document forRecipients(Set<String> recipients) {
+    final owner = document.input.scope;
+    final prior = existing;
+    final next = pending;
+    var result = store;
+    final common = editsIn(store, globalScope);
+    final priv = editsIn(store, restrictedScope(owner));
+    for (final key in {...prior.keys, ...next.keys}) {
+      if (deepConfigEquals(prior[key], next[key])) continue;
+      final edited = next[key];
+      final wasBound = priv.containsKey(key);
+      if (edited == null) {
+        if (wasBound) {
+          priv.remove(key);
+        } else {
+          common.remove(key);
+        }
+        continue;
+      }
+      if (!sensitiveOverride(key, edited) && !wasBound) {
+        common[key] = edited;
+        continue;
+      }
+      final targets = sensitiveOverride(key, edited) ? recipients : {owner};
+      for (final target in targets) {
+        if (!allowsRecipient(target)) throw StateError('restricted target');
+        final keyScope = restrictedScope(target);
+        final bucket = target == owner ? priv : editsIn(result, keyScope);
+        bucket[key] = {
+          ...Document.from(edited as Map),
+          'owners': [target],
+        };
+        if (target != owner) result = putEdits(result, keyScope, bucket);
+      }
+    }
+    return putEdits(
+      putEdits(result, globalScope, common),
+      restrictedScope(owner),
+      priv,
+    );
+  }
+
   Document get resolved => document.resolve(proposed);
 }

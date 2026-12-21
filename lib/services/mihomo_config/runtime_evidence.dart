@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'runtime_document.dart';
 import 'runtime_draft.dart';
 import 'runtime_edits.dart';
 import 'structural_config_diff.dart';
@@ -49,7 +52,12 @@ class RuntimeFieldReading {
 /// Compute once per edit, never per row. Applying local edits a second time
 /// to a global draft would lose the distinction between scope and result.
 class RuntimeProjection {
-  RuntimeProjection(RuntimeDraft draft) {
+  RuntimeProjection(this.draft, {RuntimeDocument? confirmed}) {
+    submitted = confirmed?.submitted;
+    previous =
+        confirmed != null &&
+        (confirmed.input.version != draft.document.input.version ||
+            !deepConfigEquals(confirmed.submitted, draft.document.submitted));
     final document = draft.document;
     saved = document.submitted;
     intent = document.intent(document.input.store);
@@ -69,6 +77,14 @@ class RuntimeProjection {
     }
   }
 
+  final RuntimeDraft draft;
+  late final Document? submitted;
+  late final Set<String> pinned = draft.pinned;
+  late final bool previous;
+  late final Document withGlobal = draft.document.forScope(
+    draft.document.input.scope,
+    draft.store,
+  );
   late final Document saved;
   late final Document intent;
   Document? proposed;
@@ -90,8 +106,166 @@ class RuntimeProjection {
     return RuntimeFieldReading(expected, RuntimeEvidence.expected);
   }
 
+  /// Compare a sample only against the document acknowledged for that
+  /// session. Without a record, callers may supply a synthetic paired sample
+  /// in tests. The production reader withholds unpaired samples.
+  Document get baseline => submitted ?? saved;
+
+  RuntimeComparison compare(List<String> path, Document readback) {
+    final key = jsonEncode(path);
+    final reasons = <RuntimeDifference>{};
+    final source = draft.document.input.parts?.source;
+    final submittedValue = valueAt(baseline, path);
+    final reading = field(path, readback);
+    final matches = valueAt(readback['matchesParsed'], path);
+    final count = valueAt(readback['parsedCounts'], path);
+    final configured = submittedValue is Map || submittedValue is List
+        ? submittedValue.length as int
+        : null;
+    if (draft.document.conflicts.contains(key)) {
+      reasons.add(RuntimeDifference.conflict);
+    }
+    if (matches == false) reasons.add(RuntimeDifference.parsedMismatch);
+    if (matches == true && !containsPath(baseline, path)) {
+      reasons.add(RuntimeDifference.noBaseline);
+    }
+    if (reading.evidence != RuntimeEvidence.expected) {
+      final observed = reading.value;
+      if (!_comparable(submittedValue, observed)) {
+        reasons.add(RuntimeDifference.noBaseline);
+      } else if (!equivalentValue(path, submittedValue, observed)) {
+        reasons.add(
+          reading.evidence == RuntimeEvidence.live
+              ? RuntimeDifference.live
+              : RuntimeDifference.parsed,
+        );
+      }
+    } else if (count is int && count >= 0) {
+      reasons.add(
+        configured == null
+            ? RuntimeDifference.noBaseline
+            : configured != count
+            ? RuntimeDifference.count
+            : RuntimeDifference.countOnly,
+      );
+    } else if (matches is! bool) {
+      reasons.add(RuntimeDifference.unverified);
+    }
+    if (previous && _different(baseline, saved, path)) {
+      reasons.add(RuntimeDifference.version);
+    }
+    if (changed(path) ||
+        _different(draft.initial, draft.values, path) ||
+        pinned.contains(key) ||
+        draft.resetKeys.contains(key) ||
+        draft.resetAll && draft.existing.containsKey(key)) {
+      reasons.add(RuntimeDifference.draft);
+    }
+    if (containsPath(source, path) && _different(source!, saved, path) ||
+        _different(draft.document.inherited, intent, path) ||
+        _different(intent, saved, path)) {
+      reasons.add(RuntimeDifference.configuration);
+    }
+    return RuntimeComparison(
+      reasons,
+      configured,
+      count is int && count >= 0 ? count : null,
+    );
+  }
+
   bool changed(List<String> path) =>
       proposed != null &&
       (containsPath(proposed, path) != containsPath(saved, path) ||
           !deepConfigEquals(valueAt(saved, path), valueAt(proposed, path)));
+}
+
+enum RuntimeDifference {
+  conflict,
+  live,
+  parsedMismatch,
+  parsed,
+  count,
+  noBaseline,
+  version,
+  draft,
+  configuration,
+  countOnly,
+  unverified,
+}
+
+class RuntimeComparison {
+  const RuntimeComparison(this.reasons, this.configuredCount, this.parsedCount);
+  final Set<RuntimeDifference> reasons;
+  final int? configuredCount;
+  final int? parsedCount;
+
+  RuntimeDifference? get main {
+    for (final reason in RuntimeDifference.values) {
+      if (reasons.contains(reason)) return reason;
+    }
+    return null;
+  }
+}
+
+bool _comparable(dynamic a, dynamic b) =>
+    a is num && b is num ||
+    a is String && b is String ||
+    a is bool && b is bool;
+
+bool _different(Document a, Document b, List<String> path) =>
+    containsPath(a, path) != containsPath(b, path) ||
+    !equivalentValue(path, valueAt(a, path), valueAt(b, path));
+
+/// Compare only known enum and set fields semantically. Go reports fixed
+/// durations in the same scalar units as YAML. Avoid parsing free-form
+/// strings or sorting ordered rules, group members or DNS fallbacks.
+bool equivalentValue(List<String> path, dynamic a, dynamic b) {
+  if (deepConfigEquals(a, b)) return true;
+  final name = path.join('/');
+  if (a is String &&
+      b is String &&
+      const {
+        'mode',
+        'log-level',
+        'find-process-mode',
+        'geodata-loader',
+        'geosite-matcher',
+        'tun/stack',
+        'dns/enhanced-mode',
+        'dns/cache-algorithm',
+      }.contains(name)) {
+    return a.toLowerCase() == b.toLowerCase();
+  }
+  if (a is List && b is List) {
+    if (const {
+      'lan-allowed-ips',
+      'lan-disallowed-ips',
+      'skip-auth-prefixes',
+      'tun/include-uid',
+      'tun/exclude-uid',
+      'tun/include-package',
+      'tun/exclude-package',
+    }.contains(name)) {
+      final left = a.toSet(), right = b.toSet();
+      return left.length == right.length && left.containsAll(right);
+    }
+    if (const {'proxies', 'proxy-groups', 'listeners'}.contains(name)) {
+      Map<String, dynamic>? index(List rows) {
+        final named = <String, dynamic>{};
+        for (final row in rows) {
+          if (row is! Map ||
+              row['name'] is! String ||
+              named.containsKey(row['name'])) {
+            return null;
+          }
+          named[row['name'] as String] = row;
+        }
+        return named;
+      }
+
+      final left = index(a);
+      return left != null && deepConfigEquals(left, index(b));
+    }
+  }
+  return false;
 }

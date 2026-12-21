@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:fl_clash/services/mihomo_config/runtime_origin.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_defaults.dart';
@@ -20,10 +21,18 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'listener_risk.dart';
+import 'runtime_trial.dart';
+import 'network_evidence.dart';
 import 'runtime_field_spec.dart';
+import 'runtime_outbound.dart';
+import 'runtime_task_row.dart';
 
 part 'runtime_fields.dart';
 part 'runtime_controls.dart';
+part 'runtime_tasks.dart';
+part 'runtime_protocol_editor.dart';
+part 'runtime_rule_editor.dart';
 
 const runtimeFieldNames = _names;
 
@@ -34,9 +43,11 @@ class RuntimeView extends ConsumerStatefulWidget {
     super.key,
     this.preview,
     this.initialFilter = RuntimeFilter.all,
+    this.initialFields = false,
     this.initialQuery = '',
   });
   final RuntimeFilter initialFilter;
+  final bool initialFields;
   final String initialQuery;
   final RuntimeInspection? preview;
   @override
@@ -49,18 +60,75 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   RuntimeDraft get draft => snapshot!.draft;
   bool busy = false, failed = false, dirty = false, stale = false;
   int generation = 0;
+  bool _foreground = true;
+  Timer? _expiry;
+  void _armExpiry() {
+    _expiry?.cancel();
+    if (!_foreground || snapshot?.sampledAt == null || readback.isEmpty) return;
+    _expiry = Timer(const Duration(seconds: 30), () async {
+      if (!mounted || !_foreground || stale) return;
+      final previous = snapshot!;
+      final ticket = generation;
+      // Never re-materialize, start the core or rerun a script on a timer.
+      // Expire the old sample first, including open details and draft inputs.
+      setState(_expireEvidence);
+      if (widget.preview != null ||
+          busy ||
+          previous.confirmed == null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final (status, data) = await readRuntimeEvidence(previous.confirmed);
+      if (!mounted ||
+          !_foreground ||
+          busy ||
+          ticket != generation ||
+          previous != snapshot ||
+          previous.confirmed != settingsRuntimeRecord.value) {
+        return;
+      }
+      setState(() {
+        stale = false;
+        snapshot = RuntimeInspection(
+          draft,
+          confirmed: previous.confirmed,
+          profileName: previous.profileName,
+          status: status,
+          readback: data,
+          sampledAt: status == InspectionStatus.received
+              ? DateTime.now()
+              : null,
+        );
+        _evidenceRevision.value++;
+      });
+      _armExpiry();
+    });
+  }
+
   final _evidenceRevision = ValueNotifier<int>(0);
   void _expireEvidence() {
+    _expiry?.cancel();
     stale = true;
     _evidenceRevision.value++;
   }
 
   RuntimeProjection? _projection;
-  RuntimeProjection get projection => _projection ??= RuntimeProjection(draft);
+  RuntimeProjection get projection => _projection ??= RuntimeProjection(
+    draft,
+    confirmed: snapshot!.confirmed?.document,
+  );
   bool refreshPending = false;
   final suspended = <String, RuntimeDraft>{};
   List<String> path = [];
   late RuntimeFilter filter;
+  bool fieldsOpen = false;
+  bool get _returnToOverview =>
+      fieldsOpen && !widget.initialFields && snapshot != null;
+  bool get _home =>
+      path.isEmpty &&
+      query.isEmpty &&
+      filter == RuntimeFilter.all &&
+      !fieldsOpen;
   String query = '';
   final search = TextEditingController();
   final scroll = ScrollController();
@@ -80,10 +148,13 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   void initState() {
     super.initState();
     filter = widget.initialFilter;
+    fieldsOpen = widget.initialFields;
     search.text = widget.initialQuery;
     query = search.text.toLowerCase().trim();
     snapshot = widget.preview;
+    dirty = snapshot?.draft.dirty ?? false;
     WidgetsBinding.instance.addObserver(this);
+    _armExpiry();
     if (snapshot == null) {
       settingsRuntimeRecord.addListener(_changed);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -95,6 +166,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   @override
   void dispose() {
     generation++;
+    _expiry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     settingsRuntimeRecord.removeListener(_changed);
     _evidenceRevision.dispose();
@@ -105,20 +177,22 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
       _changed();
-    } else if (state == AppLifecycleState.paused && mounted) {
+    } else if (mounted) {
       setState(_expireEvidence);
     }
   }
 
   void _changed() {
-    if (!mounted) return;
+    if (!mounted || !_foreground) return;
     if (busy) {
       refreshPending = true;
       return;
     }
     if (dirty || ModalRoute.of(context)?.isCurrent == false) {
+      generation++;
       setState(_expireEvidence);
     } else {
       _load();
@@ -133,7 +207,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     setState(() {
       busy = true;
       failed = false;
-      stale = true;
+      _expireEvidence();
     });
     try {
       final data = await inspectRuntime(ref);
@@ -148,9 +222,10 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                 status: InspectionStatus.stale,
               );
         _projection = null;
-        stale = restored != null;
+        stale = restored != null || !_foreground || refreshPending;
         dirty = restored != null;
       });
+      _armExpiry();
       final target = valueAt(draft.values, path);
       if (previousScope != null &&
               previousScope != data.draft.document.input.scope ||
@@ -223,6 +298,14 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       _open(path.sublist(0, path.length - 1));
       return;
     }
+    if (_returnToOverview) {
+      setState(() {
+        fieldsOpen = false;
+        filter = RuntimeFilter.all;
+      });
+      _open([]);
+      return;
+    }
     if (suspended.isNotEmpty &&
         !await _confirm(
           t('离开并放弃暂存草稿？', 'Discard other drafts?'),
@@ -243,6 +326,66 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       ..showSnackBar(SnackBar(content: Text(value)));
   }
 
+  Future<void> _reviewConflicts() async {
+    final selected = draft;
+    final scope = selected.scope;
+    final issues = <String>{};
+    overlayEdits(
+      selected.inherited,
+      selected.pending,
+      conflicts: issues,
+      global: selected.global,
+      ownerScope: selected.document.input.scope,
+    );
+    if (issues.isEmpty) {
+      _message(
+        t(
+          '当前范围无待处理项。请核对另一范围或保存草稿。',
+          'No pending conflicts here. Check the other scope or save the draft.',
+        ),
+      );
+      return;
+    }
+    final key = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text(t('待核对的覆写', 'Review skipped edits')),
+        children: [
+          for (final item in issues)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, item),
+              child: Text(_displayPath(pathOf(item)).join(' · ')),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c),
+            child: Text(t('稍后处理', 'Review later')),
+          ),
+        ],
+      ),
+    );
+    if (key == null || !_current(selected, scope)) return;
+    final p = pathOf(key);
+    final whole = p.length == 1 && namedCollections.contains(p.first);
+    if (await _confirm(
+          whole
+              ? t('恢复此列表的所有覆写？', 'Reset all edits in this list?')
+              : t('恢复此项跟随？', 'Inherit this field?'),
+          whole
+              ? t(
+                  '对象已无法唯一匹配。恢复会清除此范围整张列表的修改。可取消并保留原稿。',
+                  'The object cannot be identified. This clears all edits to the list in this scope. Cancel to keep them.',
+                )
+              : t(
+                  '来源、协议或上游内容已变化，或此项只允许在本订阅设置。此操作只写入草稿，之后可重新编辑。',
+                  'The source, protocol or upstream changed, or this field requires a local edit. Reset in the draft, then edit again.',
+                ),
+          t('写入草稿', 'Update draft'),
+        ) &&
+        _current(selected, scope)) {
+      _update(() => selected.reset(p));
+    }
+  }
+
   Future<void> _save() async {
     if (busy) return;
     final origin = draft;
@@ -254,6 +397,19 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       final from = valueAt(draft.initial, p);
       final after = change.value;
       if (from is List && after is List) {
+        if (p.length == 1 && namedCollections.contains(p.first)) {
+          final rows = describeNamedChanges(
+            from,
+            after,
+            field: (i, path) =>
+                _displayPath([...p, '$i', ...path]).skip(2).join('.'),
+            t: t,
+          );
+          if (rows != null) {
+            lines.add([p.first, ...rows].join('\n'));
+            continue;
+          }
+        }
         final affected = <String>[];
         for (int i = 0; i < from.length || i < after.length; i++) {
           if (i >= from.length || i >= after.length) {
@@ -282,13 +438,29 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         '${_displayPath(p).join('.')}\n${_summary(p, from)} → ${change.type == StructuralChangeType.remove ? t('移除', 'Remove') : _summary(p, change.value)}',
       );
     }
+    if (draft.resetAll) {
+      lines.add(t('清除本层覆写，重新跟随上层配置', 'Clear overrides at this scope'));
+    } else {
+      for (final key in draft.resetKeys) {
+        final p = pathOf(key);
+        if (draft.isPinned(p)) continue;
+        final mapped = correspondingPath(draft.values, draft.inherited, p);
+        if (mapped != null &&
+            !deepConfigEquals(
+              valueAt(draft.values, p),
+              valueAt(draft.inherited, mapped),
+            )) {
+          continue;
+        }
+        final field = _displayPath(p).join('.');
+        lines.add(t('恢复跟随 · $field', 'Inherit · $field'));
+      }
+    }
     for (final key in draft.pinned) {
-      lines.add(
-        t(
-          '固定当前值 · ${_displayPath(pathOf(key)).join('.')}',
-          'Pin value · ${_displayPath(pathOf(key)).join('.')}',
-        ),
-      );
+      final p = pathOf(key);
+      final field = _displayPath(p).join('.');
+      final value = _detailValue(p, draft.values);
+      lines.add(t('固定当前值 · $field · $value', 'Pin value · $field · $value'));
     }
     if (projection.changed(dnsIpv6Path)) {
       final from = _summary(
@@ -317,69 +489,27 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         t('清除所选覆写并重新跟随上层配置', 'Clear selected overrides and inherit again'),
       );
     }
-    if (draft.global) {
-      lines.insert(
-        0,
-        t(
-          '逐份校验所有订阅，单独覆写优先。检查协议类型、引用和端口，不会联网测试。',
-          'Checks types, references and ports across profiles offline. Local edits win.',
-        ),
+    if (widget.preview != null) {
+      await _confirm(
+        t('确认修改', 'Review changes'),
+        lines.join('\n\n'),
+        t('返回草稿', 'Back to draft'),
       );
-    }
-    if (!await _confirm(
-          t('确认修改', 'Review changes'),
-          lines.join('\n\n'),
-          t('校验并保存', 'Validate & save'),
-        ) ||
-        !mounted) {
       return;
     }
     if (!_current(origin, scope)) return;
     setState(() => busy = true);
     try {
-      await commitDraft(
-        ref,
-        origin,
-        acceptUnverified: (indices) async {
-          if (!_current(origin, scope)) return false;
-          final labels = indices.map((i) => '#$i').join(', ');
-          return _confirm(
-            t('部分脚本未校验', 'Unchecked scripts'),
-            t(
-              '订阅 $labels 缺少匹配的脚本结果，未运行脚本。全局覆写也会影响它们，可能在启用时失败。',
-              'Profiles $labels have no matching script result. Scripts were not run. These edits may fail when applied.',
-            ),
-            t('仍保存全局覆写', 'Save global edits anyway'),
-          );
-        },
-      );
+      final saved = await reviewRuntimeDraft(ref, origin, changes: lines);
       if (!mounted || !identical(snapshot?.draft, origin)) return;
-      _message(t('覆写已保存，生效状态以回读为准', 'Saved. Check readback for activation.'));
-      await _load();
-    } catch (e) {
-      if (!mounted || !identical(snapshot?.draft, origin)) return;
-      setState(() {
-        busy = false;
-        if (refreshPending || e is StaleDraft) stale = true;
-      });
-      _message(
-        e is InvalidDraft
-            ? t(
-                '未保存 · 订阅 #${e.ordinal} · ${e.field}，请核对该项或清除冲突覆写。',
-                'Not saved · Profile #${e.ordinal} · ${e.field}. Check this field or clear conflicting edits.',
-              )
-            : e is UnverifiedScript
-            ? t('已取消保存，草稿保留', 'Cancelled. Draft kept.')
-            : e is StaleDraft
-            ? t(
-                '订阅或设置已变化，请刷新后重新编辑',
-                'Profile or settings changed. Refresh before editing.',
-              )
-            : t(
-                '未保存。请检查字段类型、端口冲突和规则引用。',
-                'Could not save. Check field types, ports and rule references.',
-              ),
-      );
+      if (saved) await _load();
+    } finally {
+      if (mounted && identical(snapshot?.draft, origin)) {
+        setState(() {
+          busy = false;
+          if (refreshPending) stale = true;
+        });
+      }
     }
   }
 
@@ -408,6 +538,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     }
     if (!_current(origin, scope)) return;
     final data = readOnly ?? origin.values;
+    final sourceUnknown = origin.document.input.parts == null;
     var text = yaml.encode(data);
     try {
       if (!deepConfigEquals(parseMihomoSourceConfig(text), data)) {
@@ -420,7 +551,11 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       context,
       MaterialPageRoute<void>(
         builder: (_) => EditorPage(
-          title: title ?? t('YAML 草稿', 'YAML draft'),
+          title:
+              title ??
+              (sourceUnknown
+                  ? t('仅规范化值 · 只读', 'Normalized values · Read only')
+                  : t('YAML 草稿', 'YAML draft')),
           content: text,
           onPop: (_, _, content) async =>
               content == text ||
@@ -432,7 +567,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                 ),
                 t('放弃', 'Discard'),
               ),
-          onSave: readOnly != null
+          onSave: readOnly != null || sourceUnknown
               ? null
               : (c, _, content) {
                   if (!_current(origin, scope)) return;
@@ -486,12 +621,34 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         }
       });
       ref.listen(isStartProvider, (_, _) => _changed());
+      ref.listen(isSmartStoppedProvider, (_, _) => _changed());
+      ref.listen(suspendProvider, (_, _) => _changed());
+      ref.listen(activeScopeProvider, (_, _) => _changed());
+      ref.listen(runtimeOverridesProvider, (_, _) => _changed());
+      ref.listen(patchClashConfigProvider, (_, _) => _changed());
+      ref.listen(networkSettingProvider, (_, _) => _changed());
+      final id = ref.watch(currentProfileIdProvider);
+      if (id != null) {
+        ref.listen(setupStateProvider(id), (before, after) {
+          if (before?.hasValue == true &&
+              (after.isLoading || before?.value != after.value)) {
+            _changed();
+          }
+        });
+      }
     }
+    final missingProfile =
+        widget.preview == null && ref.watch(currentProfileIdProvider) == null;
     final title = path.isEmpty || snapshot == null
         ? t('运行配置', 'Runtime config')
         : _displayPath(path).last;
     return PopScope(
-      canPop: !dirty && suspended.isEmpty && path.isEmpty && !busy,
+      canPop:
+          !dirty &&
+          suspended.isEmpty &&
+          path.isEmpty &&
+          !_returnToOverview &&
+          !busy,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
@@ -507,10 +664,15 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              t(
-                                '暂时无法读取配置。请选择有效订阅，脚本订阅需要先成功应用一次。',
-                                'Choose an available profile. Scripts need one successful application.',
-                              ),
+                              missingProfile
+                                  ? t(
+                                      '请先在配置页添加或选择订阅。',
+                                      'Add or select a profile on the Profiles page first.',
+                                    )
+                                  : t(
+                                      '暂时无法读取配置。请选择有效订阅，脚本订阅需要先成功应用一次。',
+                                      'Choose an available profile. Scripts need one successful application.',
+                                    ),
                               textAlign: TextAlign.center,
                             ),
                             TextButton(
@@ -582,13 +744,35 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       projection.saved,
       draft.values,
       projection.intent,
+      ?projection.proposed,
+      ?projection.submitted,
+      for (final section in ['parsed', 'live', 'matchesParsed', 'parsedCounts'])
+        if (readback[section] case final Map data) Document.from(data),
     ]);
     final edits = <String>{
-      for (final scope in [globalScope, doc.input.scope])
-        ...editsIn(draft.store, scope).keys,
+      for (final scope
+          in filter == RuntimeFilter.overrides
+              ? [draft.scope]
+              : [globalScope, doc.input.scope])
+        ...(scope == globalScope
+                ? globalFor(draft.store, doc.input.scope)
+                : editsIn(draft.store, scope))
+            .keys,
     };
     final seen = <String>{};
-    for (final p in [...paths, ...edits.map(pathOf)]) {
+    final groups = <RuntimeDifference, List<List<String>>>{};
+    final counts = readback['parsedCounts'];
+    for (final p in [
+      ...paths,
+      ...edits.map(pathOf),
+      ...doc.conflicts.map(pathOf),
+      if (filter == RuntimeFilter.differences) ...[
+        ...projection.pinned.map(pathOf),
+        ...draft.resetKeys.map(pathOf),
+      ],
+      if (counts is Map)
+        for (final key in counts.keys) [key as String],
+    ]) {
       if (!seen.add(jsonEncode(p))) continue;
       if (query.isNotEmpty &&
           !('${p.join('.')} ${_names[p.last] ?? ''}').toLowerCase().contains(
@@ -597,10 +781,10 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         continue;
       }
       final present = containsPath(raw, p);
-      final origin = fieldOrigin(doc, draft.values, p);
-      bool differs(dynamic other) =>
-          containsPath(other, p) != containsPath(projection.saved, p) ||
-          !deepConfigEquals(valueAt(other, p), valueAt(projection.saved, p));
+      final origin =
+          filter == RuntimeFilter.additions || filter == RuntimeFilter.overrides
+          ? fieldOrigin(doc, draft.values, p)
+          : null;
       final include = switch (filter) {
         RuntimeFilter.all => true,
         RuntimeFilter.supplied => present,
@@ -617,31 +801,67 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   }.contains(origin)),
         RuntimeFilter.overrides =>
           edits.contains(jsonEncode(p)) ||
-              {
-                FieldOrigin.local,
-                FieldOrigin.global,
-                FieldOrigin.conflict,
-              }.contains(origin),
-        RuntimeFilter.differences =>
-          valueAt(readback['matchesParsed'], p) == false ||
-              doc.conflicts.contains(jsonEncode(p)) ||
-              differs(projection.intent) ||
-              projection.changed(p) ||
-              (present && differs(raw)) ||
-              (snapshot!.confirmed?.document != null &&
-                  differs(snapshot!.confirmed!.document!.submitted)) ||
-              !deepConfigEquals(
-                projection.field(p, readback).value,
-                valueAt(projection.saved, p),
-              ),
+              origin == (draft.global ? FieldOrigin.global : FieldOrigin.local),
+        RuntimeFilter.differences => false,
       };
       if (include) result.add(p);
+      if (filter == RuntimeFilter.differences) {
+        final reason = projection.compare(p, readback).main;
+        if (reason != null) (groups[reason] ??= []).add(p);
+      }
+    }
+    for (final reason in RuntimeDifference.values) {
+      final items = groups[reason];
+      if (items == null) continue;
+      result.add(reason);
+      result.addAll(_prioritize(items.cast<Object>()));
     }
     return result;
   }
 
+  String _differenceLabel(RuntimeDifference reason) => switch (reason) {
+    RuntimeDifference.conflict => t('覆写冲突', 'Conflicting edits'),
+    RuntimeDifference.live => t('提交与运行不同', 'Submission vs runtime'),
+    RuntimeDifference.parsedMismatch => t('解析与运行不同', 'Parsed vs runtime'),
+    RuntimeDifference.parsed => t('提交与解析不同', 'Submission vs parsed'),
+    RuntimeDifference.count => t('数量待核对', 'Check counts'),
+    RuntimeDifference.noBaseline => t('缺少可比基准', 'No comparable baseline'),
+    RuntimeDifference.version => t('上次提交与当前预计不同', 'Submitted vs expected'),
+    RuntimeDifference.draft => t('未保存草稿', 'Unsaved draft'),
+    RuntimeDifference.configuration => t('配置合成变化', 'Composition changes'),
+    RuntimeDifference.countOnly => t('仅数量相同', 'Only counts match'),
+    RuntimeDifference.unverified => t('缺少回读', 'No reading'),
+  };
+
+  bool _hasComparableMatch() {
+    for (final section in ['live', 'parsed', 'matchesParsed']) {
+      final values = readback[section];
+      if (values is! Map) continue;
+      for (final p in auditPaths([Document.from(values)])) {
+        if (('${p.join('.')} ${_names[p.last] ?? ''}').toLowerCase().contains(
+              query,
+            ) &&
+            projection.compare(p, readback).main == null) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  int _differenceCount(List<Object> rows) {
+    return rows
+        .takeWhile(
+          (item) =>
+              item != RuntimeDifference.unverified &&
+              item != RuntimeDifference.countOnly,
+        )
+        .whereType<List<String>>()
+        .length;
+  }
+
   Widget _body() {
-    final rows = _rows();
+    final rows = _home ? const <Object>[] : _rows();
     return ListView.builder(
       controller: scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -675,7 +895,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                         hintStyle: context.typography.supporting.copyWith(
                           color: colors.textSecondary,
                         ),
-                        hintText: t('搜索配置或 YAML 键', 'Search settings or YAML'),
+                        hintText: t('搜索配置或键', 'Search fields'),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(16),
                           borderSide: BorderSide.none,
@@ -688,7 +908,10 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                       tooltip: t('筛选配置', 'Filter fields'),
                       icon: const SlIcon(SurgeIcons.filter),
                       initialValue: filter,
-                      onSelected: (next) => setState(() => filter = next),
+                      onSelected: (next) => setState(() {
+                        fieldsOpen = true;
+                        filter = next;
+                      }),
                       itemBuilder: (context) => [
                         for (final option in RuntimeFilter.values)
                           CheckedPopupMenuItem(
@@ -710,7 +933,9 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     icon: const SlIcon(SurgeIcons.close, size: 16),
-                    label: Text('${_filterLabel(filter)} · ${rows.length}'),
+                    label: Text(
+                      '${_filterLabel(filter)} · ${filter == RuntimeFilter.differences ? _differenceCount(rows) : rows.length}',
+                    ),
                     onPressed: () => setState(() => filter = RuntimeFilter.all),
                   ),
                 ),
@@ -720,33 +945,49 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   !_hasLive)
                 Text(
                   t(
-                    '仅显示配置差异，未取得运行值。',
-                    'Configuration differences only. Live values unavailable.',
+                    '未取得运行值，解析和预计值仅供参考。',
+                    'No live values. Parsed and expected values are shown separately.',
                   ),
                   style: context.typography.supporting,
                 ),
-              if (rows.isEmpty)
+              if (_home) ...[const SizedBox(height: 12), _tasks()],
+              if (!_home && rows.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Center(child: Text(t('没有匹配项', 'No entries'))),
+                  child: Center(
+                    child: Text(
+                      filter == RuntimeFilter.differences &&
+                              _hasComparableMatch()
+                          ? t(
+                              '可比项未见差异',
+                              'No differences among comparable values',
+                            )
+                          : t('没有匹配项', 'No entries'),
+                    ),
+                  ),
                 ),
             ],
           );
         }
         final item = rows[index - 1];
-        if (item is String) {
+        if (item is String || item is RuntimeDifference) {
           return Padding(
             padding: const EdgeInsets.fromLTRB(5, 17, 4, 7),
             child: Text(
-              item,
+              switch (item) {
+                RuntimeDifference.countOnly || RuntimeDifference.unverified =>
+                  '${_differenceLabel(item as RuntimeDifference)} · ${t('未计入差异', 'not counted')}',
+                RuntimeDifference() => _differenceLabel(item),
+                _ => item as String,
+              },
               style: context.typography.sectionTitle.copyWith(
                 color: colors.textSecondary,
               ),
             ),
           );
         }
-        final first = index == 1 || rows[index - 2] is String;
-        final last = index == rows.length || rows[index] is String;
+        final first = index == 1 || rows[index - 2] is! List<String>;
+        final last = index == rows.length || rows[index] is! List<String>;
         return _row(item as List<String>, first, last);
       },
     );
@@ -754,11 +995,13 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
 
   bool get _hasLive {
     final live = readback['live'];
-    return live is Map && live.isNotEmpty;
+    bool hasScalar(dynamic value) => value is Map
+        ? value.values.any(hasScalar)
+        : value is bool || value is num || value is String;
+    return live is Map && hasScalar(live);
   }
 
   Widget _overview() {
-    final live = readback['live'];
     final parsed = readback['parsed'];
     final verified = _hasLive;
     final info = stale || snapshot!.status == InspectionStatus.stale
@@ -774,218 +1017,187 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         : snapshot!.status == InspectionStatus.stopped
         ? t('未运行 · 配置预览', 'Stopped · Preview')
         : t('配置预览', 'Preview');
-    final facts = <String>[
-      if (live is Map && live['mode'] is String) live['mode'] as String,
-      if (live is Map && live['mixed-port'] is int)
-        "${t('混合端口', 'Mixed port')} ${live['mixed-port']}",
-      if (live is Map && live['ipv6'] is bool)
-        "IPv6 ${live['ipv6'] == true ? t('开', 'on') : t('关', 'off')}",
-    ];
     final doc = draft.document;
-    final count = draft.existing.length;
-    final pending =
-        snapshot!.confirmed != null &&
-        !deepConfigEquals(
-          snapshot!.confirmed!.document?.submitted,
-          doc.submitted,
-        );
-    return SurgeListSurface(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 8, 10, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final time = snapshot!.sampledAt?.toLocal();
+    final checked = time == null || readback.isEmpty
+        ? _hasLive
+              ? t('核对时间未知', 'Sample time unknown')
+              : t('未核对', 'Unchecked')
+        : t(
+            '核对 ${time.toString().substring(11, 19)}',
+            'Checked ${time.toString().substring(11, 19)}',
+          );
+    final count = widget.preview == null && draft.global
+        ? ref.read(profilesProvider).length
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                SlIcon(
-                  SurgeIcons.fallback,
-                  size: 8,
-                  color: verified ? colors.green : colors.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: Text(info, style: context.typography.rowTitle)),
-                TextButton(
-                  onPressed: () => _yaml(),
-                  child: Text(
-                    'YAML',
-                    style: context.typography.rowTitle.copyWith(
-                      color: colors.primary,
-                    ),
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: t('配置操作', 'Options'),
-                  onSelected: _menu,
-                  itemBuilder: (c) => [
-                    PopupMenuItem(
-                      value: 'refresh',
-                      child: Text(t('重新读取', 'Refresh')),
-                    ),
-                    if (doc.input.parts != null)
-                      PopupMenuItem(
-                        value: 'source',
-                        child: Text(t('订阅原始值', 'Source values')),
-                      ),
-                    if (doc.input.parts != null)
-                      PopupMenuItem(
-                        value: 'normalized',
-                        child: Text(t('内核规范化', 'Normalized values')),
-                      ),
-                    PopupMenuItem(
-                      value: 'resolved',
-                      child: Text(t('预览合成结果', 'Preview effective draft')),
-                    ),
-                    if (snapshot!.confirmed != null)
-                      PopupMenuItem(
-                        value: 'submitted',
-                        child: Text(t('上次提交', 'Last submission')),
-                      ),
-                    if (readback.isNotEmpty)
-                      PopupMenuItem(
-                        value: 'live',
-                        child: Text(
-                          t('内核与 Android 回读', 'Core & Android readback'),
-                        ),
-                      ),
-                    PopupMenuItem(
-                      value: 'legacy',
-                      child: Text(t('已存的旧版设置', 'Stored legacy settings')),
-                    ),
-                    PopupMenuItem(
-                      value: 'reset',
-                      child: Text(t('清除此范围的字段覆写', 'Reset field edits')),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            if (snapshot!.profileName case final String name)
-              Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.typography.rowTitle,
-              ),
-            if (facts.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text(
-                  facts.join('   ·   '),
-                  style: context.typography.supporting.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ),
-            if (suspended.isNotEmpty)
-              Text(
-                t(
-                  '其他订阅的草稿已暂存，切回后可继续编辑。',
-                  'Other drafts are kept until you leave.',
-                ),
-                style: context.typography.supporting,
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 6),
-              child: Text(
-                t('编辑范围', 'Editing scope'),
-                style: context.typography.supporting.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: colors.fill,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Row(
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final global in [false, true])
-                    Expanded(
-                      child: Semantics(
-                        selected: global == draft.global,
-                        button: true,
-                        child: GestureDetector(
-                          onTap: () async {
-                            if (global == draft.global) return;
-                            if (await _discard() && mounted) {
-                              _update(() => draft.switchScope(global));
-                            }
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 9,
-                              horizontal: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              color: global == draft.global
-                                  ? _selectedColor(colors)
-                                  : Colors.transparent,
-                            ),
-                            child: Text(
-                              global
-                                  ? t('全局', 'Global')
-                                  : t('当前订阅', 'This profile'),
-                              textAlign: TextAlign.center,
-                              style: context.typography.rowTitle.copyWith(
-                                color: global == draft.global
-                                    ? colors.textPrimary
-                                    : colors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                  Text(info, style: context.typography.rowTitle),
+                  Text(
+                    [
+                      if (snapshot!.profileName case final String name) name,
+                      checked,
+                    ].join(' · '),
+                    style: context.typography.supporting.copyWith(
+                      color: colors.textSecondary,
                     ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 10),
-            Text(
-              '${t('已存覆写', 'Saved edits')} $count  ·  ${draft.global ? t('单独覆写优先', 'Local edits win') : t('订阅更新后保留', 'Kept on refresh')}',
+            TextButton(
+              onPressed: () => _yaml(),
+              child: Text(
+                'YAML',
+                style: context.typography.rowTitle.copyWith(
+                  color: colors.primary,
+                ),
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: t('配置操作', 'Options'),
+              onSelected: _menu,
+              itemBuilder: (c) => [
+                PopupMenuItem(
+                  value: 'refresh',
+                  child: Text(t('重新读取', 'Refresh')),
+                ),
+                if (doc.input.parts != null)
+                  PopupMenuItem(
+                    value: 'source',
+                    child: Text(t('订阅源值 · 重新编码', 'Re-encoded source')),
+                  ),
+                if (doc.input.parts != null)
+                  PopupMenuItem(
+                    value: 'normalized',
+                    child: Text(t('内核规范化', 'Normalized values')),
+                  ),
+                PopupMenuItem(
+                  value: 'resolved',
+                  child: Text(t('预览合成结果', 'Preview effective draft')),
+                ),
+                if (snapshot!.confirmed?.document != null)
+                  PopupMenuItem(
+                    value: 'submitted',
+                    child: Text(t('上次提交', 'Last submission')),
+                  ),
+                if (readback.isNotEmpty)
+                  PopupMenuItem(
+                    value: 'live',
+                    child: Text(t('内核与 Android 回读', 'Core & Android readback')),
+                  ),
+                PopupMenuItem(
+                  value: 'legacy',
+                  child: Text(t('已存的旧版设置', 'Stored legacy settings')),
+                ),
+                PopupMenuItem(
+                  value: 'reset',
+                  child: Text(t('清除此范围的字段覆写', 'Reset field edits')),
+                ),
+              ],
+            ),
+          ],
+        ),
+        if (doc.conflicts.isNotEmpty)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              icon: const SlIcon(SurgeIcons.warning, size: 17),
+              onPressed: _reviewConflicts,
+              label: Text(
+                t(
+                  '检查冲突 · ${doc.conflicts.length} 项覆写未应用',
+                  'Review conflicts · ${doc.conflicts.length} edits skipped',
+                ),
+              ),
+            ),
+          )
+        else if (_priority() case final String message)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              message,
               style: context.typography.supporting.copyWith(
                 color: colors.textSecondary,
               ),
             ),
-            for (final skipped in doc.conflicts)
-              if (draft.existing.containsKey(skipped) &&
-                  !draft.resetAll &&
-                  !draft.resetKeys.contains(skipped))
-                TextButton(
-                  onPressed: () => _update(() => draft.reset(pathOf(skipped))),
-                  child: Text(
-                    t(
-                      '清除失效覆写 · ${_displayPath(pathOf(skipped)).join('.')}',
-                      'Remove conflict · ${_displayPath(pathOf(skipped)).join('.')}',
+          ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: colors.fill,
+            borderRadius: BorderRadius.circular(15),
+          ),
+          child: Row(
+            children: [
+              for (final global in [false, true])
+                Expanded(
+                  child: Semantics(
+                    selected: global == draft.global,
+                    button: true,
+                    child: GestureDetector(
+                      onTap: () async {
+                        if (global == draft.global) return;
+                        if (await _discard() && mounted) {
+                          _update(() => draft.switchScope(global));
+                        }
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 9,
+                          horizontal: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: global == draft.global
+                              ? _selectedColor(colors)
+                              : Colors.transparent,
+                        ),
+                        child: Text(
+                          global
+                              ? t('全局', 'Global')
+                              : t('当前订阅', 'This profile'),
+                          textAlign: TextAlign.center,
+                          style: context.typography.rowTitle.copyWith(
+                            color: global == draft.global
+                                ? colors.textPrimary
+                                : colors.textSecondary,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-            if (stale ||
-                pending ||
-                doc.input.script ||
-                doc.conflicts.isNotEmpty)
-              Text(
-                [
-                  if (stale || pending)
-                    t('有变化待核对，请刷新', 'Changes pending confirmation'),
-                  if (doc.input.script)
-                    t('沿用上次脚本结果', 'Using last script result'),
-                  if (doc.conflicts.isNotEmpty)
-                    t('源列表已变化，部分覆写已跳过', 'Changed lists caused skipped edits'),
-                  for (final key in doc.conflicts)
-                    _displayPath(pathOf(key)).join('.'),
-                ].join(' · '),
-                style: context.typography.supporting.copyWith(
-                  color: colors.orange,
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
+
+        if (draft.global)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              count == null
+                  ? t('影响全部订阅，单独覆写优先。', 'All profiles. Local overrides win.')
+                  : t(
+                      '影响 $count 份订阅，单独覆写优先。',
+                      'Applies to $count profiles. Local overrides win.',
+                    ),
+              style: context.typography.supporting.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -994,11 +1206,25 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       case 'refresh':
         if (await _discard() && mounted) await _load();
       case 'reset':
-        _update(() => draft.reset());
+        final origin = draft;
+        final scope = origin.scope;
+        if (await _confirm(
+              draft.global
+                  ? t('清除全局字段覆写？', 'Clear global overrides?')
+                  : t('清除本订阅字段覆写？', 'Clear profile overrides?'),
+              t(
+                '草稿将恢复上层配置，订阅原文不变。确认保存前可撤销。',
+                'The draft will inherit again. Source values stay intact. You can discard before saving.',
+              ),
+              t('恢复到草稿', 'Reset draft'),
+            ) &&
+            _current(origin, scope)) {
+          _update(() => draft.reset());
+        }
       case 'source':
         await _yaml(
           readOnly: draft.document.input.parts!.source,
-          title: t('订阅原始值', 'Source values'),
+          title: t('订阅源值 · 重新编码', 'Re-encoded source'),
         );
       case 'normalized':
         await _yaml(

@@ -1,0 +1,376 @@
+import 'package:fl_clash/providers/runtime_editor.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/views/config/runtime_view.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'audit_screenshots.dart';
+import 'runtime_view_test.dart' show exampleRuntime;
+import 'tools_settings_test.dart' show mountTools;
+
+RuntimeInspection _fixture({bool previous = false, bool pending = false}) {
+  final base = exampleRuntime().draft;
+  final data = <String, dynamic>{
+    ...base.values,
+    'tun': {'enable': false, 'mtu': 1400},
+    'listeners': [
+      {'type': 'socks', 'name': 'TEST_PRIVATE', 'port': 8070},
+      {
+        'type': 'mixed',
+        'name': 'TEST_PRIVATE',
+        'listen': '127.0.0.1',
+        'port': 8071,
+      },
+    ],
+  };
+  final doc = RuntimeDocument(
+    RuntimeInput(
+      (
+        source: {'mode': 'rule', 'port': 7890, 'socks-port': 7891},
+        normalized: {...data, 'mixed-port': 0},
+      ),
+      {},
+      '1/owner',
+      version: 'v2',
+    ),
+    data,
+    data,
+    {},
+    true,
+    true,
+  );
+  final draft = RuntimeDraft(doc, base.settings);
+  if (pending) draft.update(['mixed-port'], 8411);
+  final old = {...data, 'mixed-port': 7999, 'old-field': 4};
+  final confirmed = previous
+      ? RuntimeDocument(
+          const RuntimeInput(null, {}, '1/owner', version: 'v1'),
+          old,
+          old,
+          {},
+          true,
+          false,
+        )
+      : doc;
+  return RuntimeInspection(
+    draft,
+    profileName: '示例订阅',
+    status: InspectionStatus.received,
+    sampledAt: DateTime(2026, 5, 6, 11, 30, 45),
+    confirmed: SettingsRuntimeRecord(base.settings, '', document: confirmed),
+    readback: {
+      'live': {
+        'mode': 'Rule',
+        'mixed-port': 7999,
+        'ipv6': false,
+        'tcp-concurrent': true,
+      },
+      'parsed': {
+        'dns': {'enable': true, 'ipv6': false},
+      },
+      'parsedCounts': {'rules': 2, 'listeners': 2},
+      'android': {
+        'enable': true,
+        'ipv6': true,
+        'mtu': 9000,
+        'systemProxyRequested': true,
+        'stack': 'mixed',
+        'accessMode': 'all',
+        'receipt': {
+          'instance': 1,
+          'enable': true,
+          'ipv6': true,
+          'mtu': 9000,
+          'established': true,
+          'tunStarted': true,
+          'proxy': 'associated',
+          'stack': 'mixed',
+          'accessMode': 'all',
+          'routeCount': 3,
+          'dnsServerCount': 1,
+        },
+      },
+    },
+  );
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  final target = find.text(label).first;
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  configureAuditFonts();
+
+  testWidgets('direct field route returns to the caller in one back action', (
+    tester,
+  ) async {
+    await mountTools(
+      tester,
+      page: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    RuntimeView(preview: _fixture(), initialFields: true),
+              ),
+            ),
+            child: const Text('字段入口'),
+          ),
+        ),
+      ),
+    );
+    await _tap(tester, '字段入口');
+    expect(find.byType(RuntimeView), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('字段入口'), findsOneWidget);
+    expect(find.byType(RuntimeView), findsNothing);
+  });
+
+  test(
+    'enum and set semantics never reorder rules or silently merge duplicate names',
+    () {
+      expect(equivalentValue(['mode'], 'Rule', 'rule'), isTrue);
+      expect(equivalentValue(['tun', 'stack'], 'gVisor', 'gvisor'), isTrue);
+      expect(equivalentValue(['tun', 'include-uid'], [1, 2], [2, 1]), isTrue);
+      expect(equivalentValue(['rules'], ['A', 'B'], ['B', 'A']), isFalse);
+      const a = {'name': 'alpha', 'type': 'socks5'};
+      const b = {'name': 'beta', 'type': 'http'};
+      expect(equivalentValue(['proxies'], [a, b], [b, a]), isTrue);
+      expect(equivalentValue(['proxies'], [a, b, a], [b, a, a]), isFalse);
+    },
+  );
+  test('old submission, changed source and unsaved change are independent', () {
+    final snapshot = _fixture(previous: true, pending: true);
+    final projection = RuntimeProjection(
+      snapshot.draft,
+      confirmed: snapshot.confirmed!.document,
+    );
+    expect(projection.previous, isTrue);
+    final reasons = projection.compare([
+      'mixed-port',
+    ], snapshot.readback).reasons;
+    expect(
+      reasons,
+      containsAll([RuntimeDifference.draft, RuntimeDifference.version]),
+    );
+    expect(reasons, isNot(contains(RuntimeDifference.live)));
+    expect(
+      projection.compare(['old-field'], snapshot.readback).main,
+      RuntimeDifference.version,
+    );
+    expect(
+      projection.compare(['listeners'], snapshot.readback).main,
+      RuntimeDifference.countOnly,
+    );
+    expect(
+      projection.compare(['port'], snapshot.readback).main,
+      RuntimeDifference.unverified,
+    );
+    expect(projection.compare(['mode'], snapshot.readback).main, isNull);
+    expect(
+      projection
+          .compare(
+            ['global-ua'],
+            {
+              'matchesParsed': {'global-ua': false},
+            },
+          )
+          .main,
+      RuntimeDifference.parsedMismatch,
+    );
+    expect(
+      projection.compare(['dns', 'ipv6'], snapshot.readback).main,
+      RuntimeDifference.noBaseline,
+    );
+  });
+
+  testWidgets(
+    'render previous reading alongside latest expectation and draft',
+    (tester) async {
+      await mountTools(
+        tester,
+        page: RuntimeView(
+          preview: _fixture(previous: true, pending: true),
+          initialFilter: RuntimeFilter.differences,
+          initialQuery: 'mixed-port',
+        ),
+      );
+      expect(find.textContaining('上一版仍在运行'), findsOneWidget);
+      expect(find.textContaining('上一版提交 7999 · 当前预计 7892'), findsOneWidget);
+      expect(find.textContaining('保存后预计8411'), findsOneWidget);
+      expect(find.text('提交与运行不同'), findsNothing);
+      await captureAudit(tester, 'previous');
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('快照已过期'), findsOneWidget);
+      expect(find.textContaining('上一版运行'), findsNothing);
+      expect(find.textContaining('保存后预计8411'), findsOneWidget);
+    },
+  );
+
+  testWidgets('pinning is explicit and source history folds repeated stages', (
+    tester,
+  ) async {
+    final sample = _fixture();
+    await mountTools(
+      tester,
+      page: RuntimeView(preview: sample, initialQuery: 'mixed-port'),
+    );
+    await _tap(tester, '混合端口');
+    expect(find.textContaining('配置中 7890–7891 已占用'), findsOneWidget);
+    expect(find.text('显式移除键'), findsNothing);
+    await captureAudit(tester, 'port');
+    await _tap(tester, '值从哪来');
+    expect(find.textContaining('相同值 ·'), findsOneWidget);
+    await _tap(tester, '值从哪来');
+    await _tap(tester, '固定设置值 · 7892');
+    expect(sample.draft.pinned, contains('["mixed-port"]'));
+    expect(sample.draft.values['mixed-port'], 7892);
+    await _tap(tester, '混合端口');
+    await _tap(tester, '恢复跟随 · 7892');
+    expect(sample.draft.pinned, isEmpty);
+    expect(sample.draft.dirty, isFalse);
+  });
+
+  testWidgets(
+    'differences separate counts and value-only evidence from mismatches',
+    (tester) async {
+      await mountTools(
+        tester,
+        page: RuntimeView(
+          preview: _fixture(),
+          initialFilter: RuntimeFilter.differences,
+        ),
+      );
+      expect(find.text('提交与运行不同'), findsOneWidget);
+      expect(find.text('数量待核对'), findsOneWidget);
+      expect(find.text('缺少可比基准'), findsOneWidget);
+      await captureAudit(tester, 'differences');
+      await tester.enterText(find.byType(TextField), 'listeners');
+      await tester.pumpAndSettle();
+      expect(find.text('仅数量相同 · 未计入差异'), findsOneWidget);
+      expect(find.textContaining('内容与实际使用情况未核实'), findsOneWidget);
+      expect(find.text('运行差异 · 0'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'same-value pin in a named row reaches review and can inherit again',
+    (tester) async {
+      final base = exampleRuntime().draft;
+      final data = <String, dynamic>{
+        ...base.values,
+        'proxies': [
+          {'type': 'socks5', 'name': 'Example', 'udp': true},
+        ],
+      };
+      final doc = RuntimeDocument(
+        RuntimeInput((source: data, normalized: data), {}, '1/owner'),
+        data,
+        data,
+        {},
+        true,
+        true,
+      );
+      final draft = RuntimeDraft(doc, base.settings);
+      await mountTools(
+        tester,
+        page: RuntimeView(
+          preview: RuntimeInspection(draft),
+          initialQuery: 'proxies.0.udp',
+        ),
+      );
+      await _tap(tester, 'udp');
+      await _tap(tester, '固定设置值 · 开启');
+      expect(draft.isPinned(['proxies', '0', 'udp']), isTrue);
+      await _tap(tester, '查看修改');
+      expect(find.textContaining('固定当前值 · proxies.0.udp · 开启'), findsOneWidget);
+      await _tap(tester, '取消');
+      await _tap(tester, 'udp');
+      await _tap(tester, '恢复跟随 · 开启');
+      expect(draft.dirty, isFalse);
+    },
+  );
+
+  testWidgets(
+    'English narrow layout distinguishes missing readings from no filter matches',
+    (tester) async {
+      final sample = _fixture();
+      await mountTools(
+        tester,
+        width: 320,
+        scale: 1.3,
+        locale: const Locale('en', 'US'),
+        page: RuntimeView(preview: sample),
+      );
+      await _tap(tester, 'Differences');
+      await tester.enterText(find.byType(TextField), 'missing-key');
+      await tester.pumpAndSettle();
+      expect(find.text('No entries'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'socks-port');
+      await tester.pumpAndSettle();
+      expect(find.text('No reading · not counted'), findsOneWidget);
+      expect(find.textContaining('No differences'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final width in [320.0, 384.0]) {
+    for (final dark in [false, true]) {
+      for (final blue in [false, true]) {
+        final label =
+            '${blue ? 'blue' : 'gray'}-${dark ? 'dark' : 'light'}-${width.toInt()}';
+        testWidgets('runtime tasks, IPv6, Android receipt and ports $label', (
+          tester,
+        ) async {
+          final sample = _fixture();
+          await mountTools(
+            tester,
+            width: width,
+            scale: width == 320 ? 1.3 : 1.0,
+            dark: dark,
+            blue: blue,
+            page: RuntimeView(preview: sample),
+          );
+          expect(find.textContaining('核对 11:30:45'), findsOneWidget);
+          await captureAudit(tester, label);
+          await _tap(tester, '域名解析');
+          expect(find.textContaining('VPN IPv6 · 已接管'), findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          await _tap(tester, 'Android VPN');
+          expect(find.textContaining('TUN 配置块 · MTU 1400'), findsOneWidget);
+          expect(
+            find.textContaining('Android 接口计划 · MTU 9000'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('未附加 · 检测到关联用户'), findsOneWidget);
+          if (label == 'gray-dark-384') await captureAudit(tester, 'vpn');
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          await _tap(tester, '端口与监听');
+          expect(find.textContaining('未指定地址，可能对外开放'), findsOneWidget);
+          expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+          await _tap(tester, '关闭');
+          await _tap(tester, '全部字段');
+          expect(find.text('常用'), findsOneWidget);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.text('域名解析'), findsOneWidget);
+          expect(sample.draft.dirty, isFalse);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+}

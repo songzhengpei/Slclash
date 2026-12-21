@@ -11,9 +11,10 @@ import 'package:fl_clash/views/config/runtime_field_spec.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 String _policy(List<String> p) {
-  if (platformField(p)) return '平台托管';
-  if (p.length == 3 && p.first.endsWith('-providers') && p.last == 'path')
+  if (runtimeManaged(const {}, p)) return '平台托管';
+  if (p.length == 3 && p.first.endsWith('-providers') && p.last == 'path') {
     return 'HTTP 缓存托管';
+  }
   if (p.first == 'dns' &&
       p.length > 1 &&
       slclashOwnedDnsFields.contains(p[1])) {
@@ -30,10 +31,81 @@ String _policy(List<String> p) {
   return '继承';
 }
 
+// Show the applicable parent protocol for nested fields as well. Path
+// segments and protocol names come from the pinned schema, never a profile.
+String _variants(List<String> p) {
+  if (p.length < 2) return '';
+  if (p.first.endsWith('-providers')) {
+    return switch (p.elementAtOrNull(2)) {
+      'header' || 'proxy' || 'url' || 'size-limit' => 'http',
+      'interval' || 'path-in-bundle' => 'file,http',
+      _ => 'file,http,inline',
+    };
+  }
+  final root = '${p.first}/*';
+  final variants = runtimeProtocolFields[root];
+  if (variants == null) return '';
+  if (p.length == 2) return variants.keys.join(',');
+  final branch = p[2];
+  if (root == 'proxies/*' && branch == 'peers' && p.length > 4) {
+    return 'wireguard';
+  }
+  if (root == 'listeners/*' && branch == 'users' && p.length > 4) {
+    return runtimeProtocolFields['listeners/*/users/*']!.entries
+        .where((e) => e.value.containsKey(p[4]))
+        .map((e) => e.key)
+        .join(',');
+  }
+  if (root == 'proxies/*' && branch == 'plugin-opts' && p.length > 3) {
+    return runtimeProtocolFields['proxies/*/plugin-opts']!.entries
+        .where((e) => e.value.containsKey(p[3]))
+        .map((e) => 'ss / ${e.key}')
+        .join(',');
+  }
+  return variants.entries
+      .where((e) => e.value.containsKey(branch))
+      .map((e) => e.key)
+      .join(',');
+}
+
 void main() {
+  test('managed parents lock every collection descendant', () {
+    for (final path in [
+      ['tun', 'dns-hijack', '0'],
+      ['proxy-providers', 'k/a.b', 'path', '0'],
+    ]) {
+      final root = {
+        'proxy-providers': {
+          'k/a.b': {'type': 'http'},
+        },
+      };
+      expect(runtimeManaged(root, path), isTrue);
+    }
+    expect(
+      runtimeManaged(
+        {
+          'proxy-providers': {
+            'k/a.b': {'type': 'file'},
+          },
+        },
+        ['proxy-providers', 'k/a.b', 'path'],
+      ),
+      isFalse,
+    );
+  });
   test(
     'field-by-field inventory matches decoders, controls and Go evidence',
     () {
+      expect(_variants('listeners/*/users/*/uuid'.split('/')), 'vmess,vless');
+      expect(_variants('proxies/*/peers/*/port'.split('/')), 'wireguard');
+      expect(
+        _variants('proxies/*/ws-opts/headers/*'.split('/')),
+        'vmess,vless,trojan',
+      );
+      expect(
+        _variants('rule-providers/*/payload/*'.split('/')),
+        'file,http,inline',
+      );
       final data = jsonDecode(
         File('core/testdata/runtime_contract.json').readAsStringSync(),
       )['evidence'];
@@ -49,7 +121,17 @@ void main() {
         final control = policy == '平台托管'
             ? '只读'
             : spec.rule
-            ? '规则'
+            ? '规则条件与引用'
+            : spec.protocolSelector
+            ? '分支切换'
+            : spec.pattern == 'proxies/*/network'
+            ? '协议选项或网络 ID'
+            : spec.pattern == 'proxies/*/server'
+            ? '主机名或 IP'
+            : spec.pattern == 'listeners/*/listen'
+            ? '监听 IP'
+            : spec.pattern == 'rule-providers/*/payload/*'
+            ? '按行为选择域名、CIDR 或规则'
             : spec.resolver
             ? '解析地址'
             : spec.port
@@ -65,7 +147,7 @@ void main() {
             : spec.references != null
             ? '引用'
             : spec.named || spec.provider
-            ? '具名对象'
+            ? '协议编辑器'
             : const {
                     'bool': '开关',
                     'string': '文本',
@@ -97,13 +179,7 @@ void main() {
             : fallback is List
             ? '列表（${fallback.length}）'
             : jsonEncode(fallback);
-        final variants = runtimeProtocolFields[p.take(p.length - 1).join('/')];
-        final protocols =
-            variants?.entries
-                .where((e) => e.value.containsKey(p.last))
-                .map((e) => e.key)
-                .join(',') ??
-            '';
+        final protocols = _variants(p);
         out.writeln(
           [
             path,
@@ -129,8 +205,9 @@ void main() {
         add('${item.key}/*', item.value);
       }
       final file = File('docs/runtime-audit/field-inventory.tsv');
-      if (Platform.environment['SLCLASH_RECORD_FIELDS'] == '1')
+      if (Platform.environment['SLCLASH_RECORD_FIELDS'] == '1') {
         file.writeAsStringSync(out.toString());
+      }
       expect(file.readAsStringSync(), out.toString());
     },
   );

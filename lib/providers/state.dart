@@ -761,11 +761,25 @@ bool customOverwriteGroupIsValid(
 @riverpod
 Future<SetupState> setupState(Ref ref, int? profileId) async {
   final profile = ref.watch(profileProvider(profileId));
+  return readProfileSetup(
+    profileId,
+    profile,
+    ref.watch(effectivePatchProvider.select((state) => state.dns)),
+    ref.watch(scopedOverrideDnsProvider),
+  );
+}
+
+// The confirmation gate must query policies again without invalidating the
+// provider observed by the editor or changing a running profile.
+Future<SetupState> readProfileSetup(
+  int? profileId,
+  Profile? profile,
+  Dns dns,
+  bool overrideDns,
+) async {
   final scriptId = profile?.scriptId;
   final profileLastUpdateDate = profile?.lastUpdateDate?.millisecondsSinceEpoch;
   final overwriteType = profile?.overwriteType ?? OverwriteType.standard;
-  final dns = ref.watch(effectivePatchProvider.select((state) => state.dns));
-  final overrideDns = ref.watch(scopedOverrideDnsProvider);
   List<ProxyGroup> proxyGroups = [];
   List<Rule> rules = [];
   List<Rule> addedRules = [];

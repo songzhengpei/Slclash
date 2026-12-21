@@ -1,3 +1,4 @@
+import '../views/basic_fixture.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -31,6 +32,10 @@ Future<ProviderContainer> _mount(
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
       currentProfileProvider.overrideWith(
         (ref) => const Profile(id: 9, autoUpdateDuration: Duration.zero),
+      ),
+      ...basicFixture(
+        sourceDns: source != DnsSettingsSource.automatic,
+        template: source == DnsSettingsSource.override,
       ),
       currentProfileIdProvider.overrideWithBuild((_, _) => 9),
       activeScopeProvider.overrideWithValue('9/fixture'),

@@ -1,0 +1,208 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/service.dart';
+import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'runtime_edits.dart';
+import 'runtime_draft.dart';
+import 'runtime_document.dart';
+import 'runtime_preflight.dart';
+import 'structural_config_diff.dart';
+
+enum TrialEffect { changed, unchanged, shadowed, unchecked, conflict, invalid }
+
+class TrialImpact {
+  const TrialImpact(
+    this.ordinal,
+    this.effect, {
+    this.field,
+    this.updates = 0,
+    this.listeners = const [],
+    this.lan = false,
+    this.independent = false,
+    this.dnsListener = false,
+    this.controller = false,
+  });
+  final int ordinal;
+  final TrialEffect effect;
+  final String? field;
+  final int updates;
+  final List<Map<String, dynamic>> listeners;
+  final bool lan, independent, dnsListener, controller;
+  bool get blocked =>
+      effect == TrialEffect.invalid || effect == TrialEffect.conflict;
+
+  factory TrialImpact.compare(
+    int ordinal,
+    RuntimeDocument before,
+    RuntimeDocument after, {
+    required bool global,
+  }) {
+    final doc = after.submitted;
+    final changes = diffStructuralChanges(before.submitted, doc);
+    final withoutLocal = global
+        ? putEdits(after.input.store, after.input.scope, {})
+        : null;
+    final hidden =
+        global &&
+        changes.isEmpty &&
+        editsIn(after.input.store, after.input.scope).isNotEmpty &&
+        !deepConfigEquals(
+          before.intent(putEdits(before.input.store, before.input.scope, {})),
+          after.intent(withoutLocal!),
+        );
+    final touched = {for (final change in changes) change.path.first};
+    // Do not keep names, addresses, credentials or raw YAML for other profiles.
+    final listeners = doc['listeners'];
+    final dns = valueAt(doc, ['dns', 'listen']);
+    return TrialImpact(
+      ordinal,
+      changes.isNotEmpty
+          ? TrialEffect.changed
+          : hidden
+          ? TrialEffect.shadowed
+          : TrialEffect.unchanged,
+      updates: changes.length,
+      lan:
+          doc['allow-lan'] == true &&
+          touched.any(
+            {
+              'allow-lan',
+              'bind-address',
+              'port',
+              'socks-port',
+              'redir-port',
+              'tproxy-port',
+              'ss-config',
+              'vmess-config',
+              'mixed-port',
+              'authentication',
+              'skip-auth-prefixes',
+              'lan-allowed-ips',
+              'lan-disallowed-ips',
+            }.contains,
+          ),
+      independent: touched.any(
+        const {
+          'tunnels',
+          'tuic-server',
+          'ss-config',
+          'vmess-config',
+          'redir-port',
+          'tproxy-port',
+        }.contains,
+      ),
+      controller:
+          touched.any(
+            const {
+              'secret',
+              'external-controller',
+              'external-controller-cors',
+              'external-doh-server',
+            }.contains,
+          ) &&
+          (doc['external-controller'] ?? '') != '',
+      dnsListener:
+          touched.contains('dns') &&
+          valueAt(doc, ['dns', 'enable']) == true &&
+          dns is String &&
+          dns.isNotEmpty,
+      listeners: touched.contains('listeners') && listeners is List
+          ? [
+              for (final v in listeners.whereType<Map>())
+                {
+                  'listen': switch (v['listen']) {
+                    null || '' => '',
+                    '0.0.0.0' || '::' || '[::]' || '*' => '*',
+                    '[::1]' => '::1',
+                    final String addr
+                        when InternetAddress.tryParse(addr)?.isLoopback ==
+                            true =>
+                      '127.0.0.1',
+                    _ => 'custom',
+                  },
+                  'users': ifUsers(v['users']) ? const [true] : const [],
+                },
+            ]
+          : const [],
+    );
+  }
+}
+
+bool ifUsers(dynamic users) =>
+    users is List && users.isNotEmpty || users is Map && users.isNotEmpty;
+
+String policyRevision(SetupState state) => sha256
+    .convert(
+      utf8.encode(
+        jsonEncode([
+          state.profileId,
+          state.overwriteType.name,
+          state.profileLastUpdateDate,
+          state.script?.id,
+          state.rules.map((r) => r.rawValue).toList(),
+          state.addedRules.map((r) => r.rawValue).toList(),
+          state.proxyGroups.map((g) => g.toJson()).toList(),
+        ]),
+      ),
+    )
+    .toString();
+
+bool needsOwnerSelection(RuntimeDraft draft) =>
+    draft.global &&
+    draft.pending.entries.any(
+      (e) =>
+          sensitiveOverride(e.key, e.value) &&
+          !deepConfigEquals(draft.existing[e.key], e.value),
+    );
+
+class RuntimeTrial {
+  const RuntimeTrial({
+    required this.sourceTicket,
+    required this.store,
+    required this.profiles,
+    required this.guard,
+    required this.impacts,
+    required this.fence,
+    required this.kind,
+    required this.settingsRevision,
+    required this.eligible,
+    required this.requested,
+    required this.scope,
+  });
+  final int sourceTicket, settingsRevision;
+  final Document store, requested;
+  final String scope;
+  final List<Profile> profiles;
+  final SettingsFence? fence;
+  final Map<int, ({String scope, String version, String policy})> guard;
+  final List<TrialImpact> impacts;
+  final SettingsApplyKind kind;
+  final Map<int, String> eligible;
+  bool get blocked => impacts.any((e) => e.blocked);
+  List<int> get skipped => [
+    for (final row in impacts)
+      if (row.effect == TrialEffect.unchecked) row.ordinal,
+  ];
+
+  void verify(
+    RuntimeDraft draft,
+    Config live,
+    List<Profile> current,
+    int revision,
+  ) {
+    if (blocked ||
+        scope != draft.scope ||
+        revision != settingsRevision ||
+        !deepConfigEquals(profiles, current) ||
+        draft.settings.currentProfileId != live.currentProfileId ||
+        !deepConfigEquals(
+          runtimeSettings(live),
+          runtimeSettings(draft.settings),
+        ) ||
+        !deepConfigEquals(requested, draft.proposed)) {
+      throw StaleDraft();
+    }
+  }
+}

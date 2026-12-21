@@ -1,10 +1,8 @@
-import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'basic_preview.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
-import 'runtime_editor.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
@@ -55,7 +53,8 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
           extras: {
             'phase': next.phase.name,
             'reconnect': next.reconnect,
-            if (next.error != null) 'error': next.error,
+            if (next.phase == SettingsApplyPhase.failed)
+              'recovery': next.recovery.name,
           },
         );
         state = next;
@@ -110,40 +109,17 @@ typedef DnsInspection = ({
 final dnsInspectionProvider = FutureProvider.autoDispose<DnsInspection?>((
   ref,
 ) async {
-  final profile = ref.watch(currentProfileProvider);
-  final override = ref.watch(scopedOverrideDnsProvider);
-  ref.watch(coreStatusProvider);
-  if (profile == null || !coreController.isCompleted) return null;
-  ref.watch(runtimeOverridesProvider);
-  ref.watch(isStartProvider);
-  ref.watch(patchClashConfigProvider);
-  ref.watch(networkSettingProvider.select((v) => v.appendSystemDns));
-  final snapshot = ref.read(configProvider);
-  final setup = await ref.read(setupStateProvider(profile.id).future);
-  if (!ref.mounted) return null;
-  late RuntimeDocument doc;
-  await ref
-      .read(setupActionProvider.notifier)
-      .getProfile(
-        setupState: setup,
-        patchConfig: snapshot.patchClashConfig,
-        settingsSnapshot: snapshot,
-        preview: true,
-        onDocument: (value) => doc = value,
-      );
-  if (!ref.mounted) return null;
-  final record = settingsRuntimeRecord.value;
-  final confirmed =
-      record?.config.currentProfileId == profile.id &&
-          record?.document?.input.scope == doc.input.scope
-      ? record
+  final doc = await ref.watch(basicPreviewProvider.future);
+  if (!ref.mounted || doc == null) return null;
+  final evidence = ref.watch(basicEvidenceProvider);
+  final sample = evidence.isLoading ? null : evidence.asData?.value;
+  final parsed = sample != null && !sample.previous
+      ? valueAt(sample.data['parsed'], dnsIpv6Path)
       : null;
-  final evidence = await readRuntimeEvidence(confirmed);
-  final parsed = valueAt(evidence.$2['parsed'], dnsIpv6Path);
   return (
     source: dnsSettingsSource(
       sourceEnabled: doc.sourceDns,
-      overrideDns: override,
+      overrideDns: doc.input.template,
     ),
     ipv6: DnsIpv6Outcome.from(doc.intent(doc.input.store), doc.submitted),
     parsed: parsed is bool ? parsed : null,
@@ -151,8 +127,14 @@ final dnsInspectionProvider = FutureProvider.autoDispose<DnsInspection?>((
   );
 });
 
-final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
-  ref,
-) async {
-  return (await ref.watch(dnsInspectionProvider.future))?.source;
-});
+final dnsSettingsSourceProvider =
+    FutureProvider.autoDispose<DnsSettingsSource?>((ref) async {
+      // Evidence expiry can change a readout but never the editing gate.
+      final doc = await ref.watch(basicPreviewProvider.future);
+      return doc == null
+          ? null
+          : dnsSettingsSource(
+              sourceEnabled: doc.sourceDns,
+              overrideDns: doc.input.template,
+            );
+    });

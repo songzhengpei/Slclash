@@ -173,7 +173,10 @@ Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
       DnsSettingsSource.subscription) {
     final dns = switch (!isEnableDns) {
       true => realPatchConfig.dns.copyWith(
-        nameserver: [...realPatchConfig.dns.nameserver, systemDns],
+        nameserver: [
+          ...realPatchConfig.dns.nameserver,
+          if (!realPatchConfig.dns.nameserver.contains(systemDns)) systemDns,
+        ],
       ),
       false => realPatchConfig.dns,
     };

@@ -1,0 +1,626 @@
+part of 'runtime_view.dart';
+
+enum _ProtocolAction { follow }
+
+extension _RuntimeProtocolEditing on _RuntimeViewState {
+  Future<void> _editProtocol(List<String> path) async {
+    final origin = draft;
+    final scope = origin.scope;
+    if (runtimeManaged(origin.values, path) ||
+        valueAt(origin.values, path) is! Map) {
+      return;
+    }
+    final model = RuntimeProtocolDraft(origin.values, path);
+    final expected = _detailValue([...path, 'type'], projection.saved);
+    final mapped = correspondingPath(origin.values, origin.inherited, path);
+    final inherited = mapped == null ? null : valueAt(origin.inherited, mapped);
+    final name = namedRow(origin.values, path);
+    final rows = origin.inherited[path.first];
+    final unique =
+        name != null &&
+        (rows is! List ||
+            rows.whereType<Map>().where((e) => e['name'] == name).length <= 1);
+    final canFollow =
+        path.length == 2 &&
+        (model.spec.provider || unique) &&
+        (fieldOrigin(origin.document, origin.values, path) ==
+                (origin.global ? FieldOrigin.global : FieldOrigin.local) ||
+            !deepConfigEquals(model.original, inherited) ||
+            origin.pinned
+                .map(pathOf)
+                .any((p) => deepConfigEquals(p.take(2).toList(), path)));
+    final result = await Navigator.of(context).push<Object>(
+      MaterialPageRoute(
+        builder: (c) => RuntimeProtocolEditor(
+          model: model,
+          expected: expected,
+          onFollow: !canFollow
+              ? null
+              : () async {
+                  final ok = await _confirm(
+                    t('整项恢复跟随？', 'Restore the whole item?'),
+                    inherited is Map
+                        ? t(
+                            '此对象的所有修改将从草稿中撤销，重新跟随上层设置。',
+                            'Discard all changes to this item and follow the inherited settings.',
+                          )
+                        : t(
+                            '上层没有这一项，恢复后将从草稿移除。',
+                            'No inherited item exists. Restoring removes it from the draft.',
+                          ),
+                    t('恢复跟随', 'Restore'),
+                  );
+                  if (ok && c.mounted) Navigator.pop(c, _ProtocolAction.follow);
+                },
+        ),
+      ),
+    );
+    if (result == null || !_current(origin, scope)) return;
+    if (!deepConfigEquals(model.original, valueAt(origin.values, path)) ||
+        changesManagedFields(origin.values, model.root)) {
+      _message(
+        t('配置或托管字段已变化，请重新打开', 'Configuration changed. Reopen this editor.'),
+      );
+      return;
+    }
+    if (result == _ProtocolAction.follow) {
+      _update(() => origin.reset(path));
+      if (inherited is! Map &&
+          deepConfigEquals(this.path.take(2).toList(), path)) {
+        _open([path.first]);
+      }
+      return;
+    }
+    if (result is! Document) return;
+    _update(() {
+      if (model.original['type'] != result['type'] ||
+          model.original['name'] != result['name']) {
+        origin.update(path, result);
+        return;
+      }
+      // A sibling-only edit must not clear an explicit same-value pin.
+      for (final change in diffStructuralChanges(model.original, result)) {
+        origin.update(
+          [...path, ...change.path],
+          change.value,
+          remove: change.type == StructuralChangeType.remove,
+        );
+      }
+    });
+  }
+}
+
+class RuntimeProtocolEditor extends StatefulWidget {
+  const RuntimeProtocolEditor({
+    super.key,
+    required this.model,
+    this.section,
+    this.expected,
+    this.onFollow,
+  });
+  final RuntimeProtocolDraft model;
+  final List<String>? section;
+  final String? expected;
+  final VoidCallback? onFollow;
+  @override
+  State<RuntimeProtocolEditor> createState() => _RuntimeProtocolEditorState();
+}
+
+class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
+  RuntimeProtocolDraft get model => widget.model;
+  List<String> get path => widget.section ?? model.path;
+  dynamic get current => valueAt(model.root, path);
+  bool get main => widget.section == null;
+  String t(String zh, String en) => settingsText(context, zh, en);
+
+  String _label(List<String> p) {
+    final key = p.last;
+    if (_secret(p.take(p.length - 1).toList()) &&
+        !runtimeFieldsFor(
+          model.root,
+          p.sublist(0, p.length - 1),
+        ).containsKey(key)) {
+      return t('私密条目', 'Private item');
+    }
+    if (key == 'payload' && model.fallbackPayload) {
+      return t('本地备用内容', 'Local fallback');
+    }
+    if (key == 'udp') return 'UDP';
+    if (key == 'tfo') return 'TCP Fast Open';
+    if (key == 'mptcp') return 'Multipath TCP';
+    if (key == 'smux') return t('多路复用', 'Multiplexing');
+    if (key == 'skip-cert-verify') {
+      return t('跳过证书验证', 'Skip certificate verification');
+    }
+    if (key == 'port') return t('端口', 'Port');
+    if (key == 'proxies' && p.first == 'proxy-groups') {
+      return t('组内成员', 'Members');
+    }
+    return t(_names[key] ?? key, key);
+  }
+
+  String _summary(List<String> p, dynamic value) {
+    if (value == null) return t('未设置', 'Unset');
+    if (value is Map || value is List) {
+      return '${value.length} ${t("项", "items")}';
+    }
+    if (_secret(p) || value.toString().contains('://')) return '••••';
+    if (value is bool) return value ? t('开启', 'On') : t('关闭', 'Off');
+    final unit = RuntimeFieldSpec(model.root, p).unit;
+    if (unit != null) return '$value $unit';
+    return value.toString();
+  }
+
+  String _issue(ProtocolIssue issue) {
+    final field = issue.field;
+    return switch (issue.problem) {
+      ProtocolProblem.missing => t('请填写 $field', 'Required · $field'),
+      ProtocolProblem.conflict => t('$field 不能同时使用', 'Incompatible · $field'),
+      ProtocolProblem.alternative => t(
+        '至少选择一项 · $field',
+        'Choose at least one · $field',
+      ),
+      ProtocolProblem.duplicate => t('名称已占用', 'Name already in use'),
+      ProtocolProblem.tls => t('$field 需要开启 TLS', 'Enable TLS for $field'),
+      ProtocolProblem.cycle => t(
+        '成员会使代理组循环引用',
+        'This member creates a group cycle',
+      ),
+      ProtocolProblem.reference => t(
+        '$field 引用已失效',
+        'Reference unavailable · $field',
+      ),
+      ProtocolProblem.invalid => t('请检查 $field', 'Check $field'),
+    };
+  }
+
+  Future<void> _open(List<String> p, {bool justAdded = false}) async {
+    if (model.managed(p)) return;
+    final value = valueAt(model.root, p);
+    final spec = RuntimeFieldSpec(model.root, p);
+    if (value is Map || value is List) {
+      final copy = RuntimeProtocolDraft(
+        model.root,
+        spec.named ? p : model.path,
+      );
+      final result = await Navigator.of(context).push<dynamic>(
+        MaterialPageRoute(
+          builder: (_) => RuntimeProtocolEditor(
+            model: copy,
+            section: spec.named ? null : p,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (result != null) {
+        _assign(p, result);
+      } else if (justAdded) {
+        _assign(p, null, remove: true);
+      }
+      return;
+    }
+    final control = RuntimeFieldControl(spec, value, t);
+    final existing = containsPath(model.root, p);
+    final result = await showSheet<(String, dynamic)>(
+      context: context,
+      props: const SheetProps(materialPreview: true, isScrollControlled: true),
+      builder: (_) => StatefulBuilder(
+        builder: (c, redraw) {
+          void finish() {
+            final parsed = control.parse();
+            if (control.error != null) {
+              redraw(() {});
+              control.revealError();
+              return;
+            }
+            Navigator.pop(c, ('set', parsed));
+          }
+
+          return AdaptiveSheetScaffold(
+            title: _label(p),
+            materialPreview: true,
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  control.build(c, redraw),
+                  if (existing && !{'type', 'name'}.contains(p.last))
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(c).colorScheme.error,
+                      ),
+                      onPressed: () => Navigator.pop(c, ('remove', null)),
+                      child: Text(t('移除', 'Remove')),
+                    ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: control.ready ? finish : null,
+                    child: Text(t('确定', 'Done')),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || result == null) return;
+    final remove = result.$1 == 'remove';
+    if (main && spec.protocolSelector) {
+      setState(
+        () => model.select(p.last, remove ? null : result.$2 as String?),
+      );
+      return;
+    }
+    _assign(p, result.$2, remove: remove);
+    if (!remove && !existing && (result.$2 is List || result.$2 is Map)) {
+      await _open(p, justAdded: true);
+    }
+  }
+
+  void _assign(List<String> p, dynamic value, {bool remove = false}) {
+    setState(() {
+      final parent = current;
+      if (parent is List) {
+        final index = int.parse(p.last);
+        if (remove) {
+          parent.removeAt(index);
+        } else if (index == parent.length) {
+          parent.add(value);
+        } else {
+          parent[index] = value;
+        }
+      } else if (parent is Map) {
+        if (remove) {
+          parent.remove(p.last);
+        } else {
+          parent[p.last] = value;
+        }
+      }
+    });
+  }
+
+  Future<void> _add() async {
+    final parent = current;
+    if (parent is List) {
+      await _open([...path, '${parent.length}']);
+      return;
+    }
+    if (parent is! Map) return;
+    String key = '';
+    final next = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, redraw) => AlertDialog(
+          title: Text(t('新字段', 'New field')),
+          content: TextField(
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            obscureText: _secret(path),
+            onChanged: (v) => redraw(() => key = v.trim()),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(t('取消', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: key.isEmpty || parent.containsKey(key)
+                  ? null
+                  : () => Navigator.pop(c, key),
+              child: Text(t('下一步', 'Next')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (next != null && mounted) await _open([...path, next]);
+  }
+
+  Widget _row(String key, int index, int length, Set<String> required) {
+    final p = [...path, key];
+    final parent = current;
+    final value = valueAt(model.root, p);
+    final locked = model.managed(p);
+    final colors = SurgeTheme.of(context);
+    final list = parent is List;
+    final nested = value is Map || value is List;
+    final title = list && !nested && !_secret(p)
+        ? _summary(p, value)
+        : list
+        ? '#${index + 1}'
+        : _label(p);
+    final subtitle = locked
+        ? t('由应用托管', 'Managed by app')
+        : main && !model.available(key)
+        ? t('此分支未使用，保留原值', 'Inactive. Original retained')
+        : null;
+    final summary = list && !nested && !_secret(p) ? '' : _summary(p, value);
+    final groupStart = index == 0 || index == required.length;
+    final groupEnd = index == length - 1 || index + 1 == required.length;
+    final radius = BorderRadius.vertical(
+      top: Radius.circular(groupStart ? 19 : 0),
+      bottom: Radius.circular(groupEnd ? 19 : 0),
+    );
+    final menu = !locked && (list || nested);
+    return Material(
+      color: colors.card,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('protocol-field-$key'),
+        onTap: locked ? null : () => _open(p),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 16, end: 6),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: context.typography.rowTitle.copyWith(
+                              color: locked
+                                  ? colors.textSecondary
+                                  : colors.textPrimary,
+                            ),
+                          ),
+                          if (subtitle != null)
+                            Text(
+                              subtitle,
+                              style: context.typography.supporting.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (summary.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        summary,
+                        textAlign: TextAlign.end,
+                        maxLines: _secret(p) ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.supporting.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (menu)
+                    PopupMenuButton<String>(
+                      icon: const SlIcon(SurgeIcons.more),
+                      tooltip: t('更多操作', 'More actions'),
+                      itemBuilder: (_) => [
+                        if (list && index > 0)
+                          PopupMenuItem(
+                            value: 'up',
+                            child: Text(t('上移', 'Move up')),
+                          ),
+                        if (list && index + 1 < length)
+                          PopupMenuItem(
+                            value: 'down',
+                            child: Text(t('下移', 'Move down')),
+                          ),
+                        PopupMenuItem(
+                          value: 'remove',
+                          child: Text(t('移除', 'Remove')),
+                        ),
+                      ],
+                      onSelected: (command) {
+                        if (command == 'remove') {
+                          _assign(p, null, remove: true);
+                        } else if (parent is List) {
+                          setState(
+                            () => parent.insert(
+                              index + (command == 'up' ? -1 : 1),
+                              parent.removeAt(index),
+                            ),
+                          );
+                        }
+                      },
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: SlIcon(
+                        locked ? SurgeIcons.lock : SurgeIcons.chevronRight,
+                        size: 17,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
+              if (!groupEnd)
+                Divider(
+                  height: 1,
+                  thickness: colors.spacing.hairline,
+                  color: colors.separator,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = current;
+    final required = main ? model.requiredFields.toSet() : <String>{};
+    final fields = runtimeFieldsFor(model.root, path);
+    final keys = <String>{
+      ...required,
+      if (data is Map) ...data.keys.cast<String>(),
+      if (data is Map)
+        ...fields.keys.where((key) => !main || model.available(key)),
+    }.toList();
+    final count = data is List ? data.length : keys.length;
+    final issue = main ? model.validate() : null;
+    final colors = SurgeTheme.of(context);
+    final excluded = model.excluded;
+    final known = runtimeFieldsFor(
+      {
+        path.first: [model.original],
+      },
+      [path.first, '0'],
+    );
+    final names = excluded.where(
+      (k) => fields.containsKey(k) || known.containsKey(k),
+    );
+    final excludedNames = [
+      ...names,
+      if (names.length < excluded.length)
+        t('其他私密或扩展字段', 'Private or extension fields'),
+    ].join(', ');
+    final notes = [
+      if (widget.expected case final expected?)
+        t('预计提交   $expected', 'Expected   $expected'),
+      if (main && excluded.isNotEmpty)
+        t(
+          '离开本页将清除旧稿。未迁移字段 · $excludedNames',
+          'Leaving discards previous drafts. Fields left behind · $excludedNames',
+        ),
+      if (main && model.spec.provider)
+        t(
+          '只编辑本地声明，不读取远端内容。',
+          'Local declaration only. Remote content is not fetched.',
+        ),
+      if (main &&
+          model.pattern == 'listeners/*' &&
+          model.row['type'] != 'tun' &&
+          (model.row['listen'] ?? '') == '')
+        t('未指定监听地址时可能对外开放。', 'An unset listen address may expose the service.'),
+      if (main &&
+          model.pattern == 'proxy-groups/*' &&
+          model.row['type'] != 'select')
+        t(
+          '使用静态成员且间隔为零或未指定时，默认每 300 秒检查一次。',
+          'With static members, a zero or unset interval defaults to 300 seconds.',
+        ),
+    ];
+    return CommonScaffold(
+      backgroundColor: colors.background,
+      appBarActions: [
+        if (widget.onFollow case final follow?)
+          SlAppBarIconAction(
+            icon: SurgeIcons.undo,
+            tooltip: t('整项恢复跟随', 'Restore whole item'),
+            onPressed: follow,
+          ),
+      ],
+      title: main ? t('协议编辑器', 'Protocol editor') : _label(path),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                itemCount: count + 2,
+                itemBuilder: (c, i) {
+                  if (i == 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final line in notes)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                            child: Text(
+                              line,
+                              style: c.typography.supporting.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  }
+                  if (i == count + 1) {
+                    return main
+                        ? const SizedBox.shrink()
+                        : TextButton(
+                            onPressed: _add,
+                            child: Text(t('添加条目', 'Add item')),
+                          );
+                  }
+                  final index = i - 1;
+                  final row = _row(
+                    data is List ? '$index' : keys[index],
+                    index,
+                    count,
+                    required,
+                  );
+                  if (!main || index != 0 && index != required.length) {
+                    return row;
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          index == 0 ? 0 : 18,
+                          12,
+                          8,
+                        ),
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            index == 0
+                                ? t('必填项', 'Required')
+                                : t('其他设置', 'Options'),
+                            style: c.typography.sectionTitle.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      row,
+                    ],
+                  );
+                },
+              ),
+            ),
+            if (issue != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+                child: Text(
+                  _issue(issue),
+                  style: context.typography.supporting.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: issue == null
+                      ? () => Navigator.pop(context, current)
+                      : null,
+                  child: Text(
+                    main ? t('写入草稿', 'Apply to draft') : t('完成', 'Done'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -48,8 +48,10 @@ FieldOrigin fieldOrigin(
   if (platformField(path, values)) return FieldOrigin.managed;
   if (doc.conflicts.contains(jsonEncode(path))) return FieldOrigin.conflict;
   for (final scope in [input.scope, globalScope]) {
-    final edits = input.store[scope];
-    if (edits is Map && _owns(edits, path, values)) {
+    final edits = scope == globalScope
+        ? globalFor(input.store, input.scope)
+        : editsIn(input.store, scope);
+    if (_owns(edits, path, values)) {
       return scope == globalScope ? FieldOrigin.global : FieldOrigin.local;
     }
   }

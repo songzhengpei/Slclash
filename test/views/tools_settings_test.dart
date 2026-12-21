@@ -6,6 +6,8 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/config/advanced.dart';
+import 'package:fl_clash/views/config/config.dart';
+import 'package:fl_clash/views/config/dns.dart';
 import 'package:fl_clash/views/config/rules.dart';
 import 'package:fl_clash/views/config/runtime_view.dart';
 import 'package:fl_clash/views/config/scripts.dart';
@@ -34,6 +36,7 @@ Future<ProviderContainer> mountTools(
   addTearDown(tester.view.resetPhysicalSize);
   final container = ProviderContainer(
     overrides: [
+      profilesProvider.overrideWithBuild((_, _) => const []),
       scriptsProvider.overrideWithBuild((_, _) => Stream.value([])),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
@@ -278,7 +281,7 @@ void main() {
         tester.widget<RuntimeView>(find.byType(RuntimeView)).initialQuery,
         'dns.ipv6',
       );
-      expect(find.textContaining('请选择有效订阅'), findsOneWidget);
+      expect(find.textContaining('请先在配置页添加或选择订阅'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('DNS IPv6'), findsOneWidget);
@@ -344,6 +347,87 @@ void main() {
       await tester.tap(find.byTooltip('退出'));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('T01 tasks use existing pages and return with the query intact', (
+    tester,
+  ) async {
+    final container = await mountTools(tester);
+    final original = container.read(configProvider);
+    for (final (query, result, page) in [
+      ('自动端口', '基本配置', ConfigView),
+      ('AAAA', 'DNS', DnsListView),
+      ('默认出站', '出站与规则', RuntimeView),
+      ('通配地址', '端口与监听', RuntimeView),
+      ('建立回执', '接管状态', RuntimeView),
+      ('我的修改', '已存覆写', RuntimeView),
+      ('YAML', '全部字段', RuntimeView),
+      ('上一版', '运行差异', RuntimeView),
+    ]) {
+      await searchTools(tester, query);
+      await tester.tap(resultNamed(result));
+      await tester.pumpAndSettle();
+      expect(find.byType(page), findsOneWidget);
+      if (page == RuntimeView) {
+        final view = tester.widget<RuntimeView>(find.byType(page));
+        expect(view.initialFields, query == 'YAML');
+        expect(view.initialFilter, switch (query) {
+          '上一版' => RuntimeFilter.differences,
+          '我的修改' => RuntimeFilter.overrides,
+          _ => RuntimeFilter.all,
+        });
+        expect(find.textContaining('请先在配置页添加或选择订阅'), findsOneWidget);
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(resultNamed(result), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        query,
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.byTooltip('退出'));
+    await tester.pumpAndSettle();
+    expect(container.read(configProvider), original);
+  });
+
+  testWidgets(
+    'T01 public protocol templates and YAML aliases never index dynamic keys',
+    (tester) async {
+      await mountTools(tester);
+      for (final (query, result, path) in [
+        ('VLESS uuid', 'VLESS · 节点', 'proxies'),
+        ('监听器 hy2', 'HYSTERIA2 · 监听器', 'listeners'),
+        ('WG', 'WIREGUARD · 节点', 'proxies'),
+        ('proxy-groups.url-test', 'URL-TEST · 代理组', 'proxy-groups'),
+        ('proxies/*/uuid', 'proxies.*.uuid', 'proxies'),
+        ('DNS/IPV6', 'dns.ipv6', 'dns.ipv6'),
+      ]) {
+        await searchTools(tester, query);
+        await tester.tap(resultNamed(result));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<RuntimeView>(find.byType(RuntimeView)).initialQuery,
+          path,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(resultNamed(result), findsOneWidget);
+      }
+      await searchTools(tester, 'VLESS');
+      expect(resultNamed('VLESS · 节点'), findsOneWidget);
+      expect(resultNamed('VLESS · 监听器'), findsOneWidget);
+      for (final query in [
+        'proxies.SYNTHETIC_PRIVATE.uuid',
+        'private.example.invalid',
+        'hy2 SYNTHETIC_PRIVATE',
+      ]) {
+        await searchTools(tester, query);
+        expect(find.text('没有匹配的工具或字段'), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
     },
   );

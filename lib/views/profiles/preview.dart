@@ -2,7 +2,10 @@ import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/config/runtime_outbound.dart';
+import 'package:fl_clash/views/config/runtime_view.dart';
 import 'package:flutter/material.dart';
 
 import 'profile_form.dart' show useR38;
@@ -10,33 +13,43 @@ import 'profile_form.dart' show useR38;
 Future<bool> _ensurePreviewCore() =>
     globalState.container.read(coreActionProvider.notifier).ensureCoreReady();
 
-Future<String> _generateYaml(int id) async {
+typedef ProfilePreview = ({String yaml, RuntimeDocument document});
+
+Future<ProfilePreview> _generatePreview(int id) async {
   // Mirror getProfileWithId without presenting raw configuration errors.
   // getProfile already returns the materialized YAML and its digest.
   final container = globalState.container;
+  final settings = container
+      .read(configProvider)
+      .copyWith(currentProfileId: id);
   final setup = await container.read(setupStateProvider(id).future);
+  late RuntimeDocument snapshot;
   final config = await container
       .read(setupActionProvider.notifier)
       .getProfile(
         setupState: setup,
         preview: true,
-        patchConfig: container.read(patchClashConfigProvider),
+        settingsSnapshot: settings,
+        patchConfig: settings.patchClashConfig.copyWith.tun(enable: false),
+        onDocument: (doc) => snapshot = doc,
       );
-  return config.a;
+  return (yaml: config.a, document: snapshot);
 }
 
 class PreviewProfileView extends StatefulWidget {
   final Profile profile;
   final bool previewStyle;
   final Future<bool> Function() ensureCoreReady;
-  final Future<String> Function(int) generateYaml;
+  final Future<String> Function(int)? generateYaml;
+  final Future<ProfilePreview> Function(int) generatePreview;
 
   const PreviewProfileView({
     super.key,
     required this.profile,
     this.previewStyle = useR38,
     this.ensureCoreReady = _ensurePreviewCore,
-    this.generateYaml = _generateYaml,
+    this.generateYaml,
+    this.generatePreview = _generatePreview,
   });
 
   @override
@@ -47,6 +60,21 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
   final contentNotifier = ValueNotifier<String?>(null);
   int _request = 0;
   bool _failed = false;
+  RuntimeDocument? _document;
+
+  Future<void> _openRuntime() async {
+    if (globalState.container.read(currentProfileIdProvider) !=
+        widget.profile.id) {
+      return;
+    }
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => const RuntimeView()));
+    if (!mounted) return;
+    _document = null;
+    contentNotifier.value = null;
+    await _generate();
+  }
 
   Future<void> _generate() async {
     final request = ++_request;
@@ -59,8 +87,14 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
         setState(() => _failed = true);
         return;
       }
-      final yaml = await widget.generateYaml(widget.profile.id);
+      final id = widget.profile.id;
+      final generate = widget.generateYaml;
+      final preview = generate == null
+          ? await widget.generatePreview(id)
+          : null;
+      final yaml = preview?.yaml ?? await generate!(id);
       if (!mounted || request != _request) return;
+      _document = preview?.document;
       contentNotifier.value = yaml.trim().isEmpty ? '' : yaml;
     } catch (_) {
       if (mounted && request == _request) setState(() => _failed = true);
@@ -72,6 +106,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
     super.didUpdateWidget(oldWidget);
     if (widget.previewStyle && oldWidget.profile != widget.profile) {
       _failed = false;
+      _document = null;
       contentNotifier.value = null;
       _generate();
     }
@@ -114,6 +149,17 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
           return EditorPage(
             key: ValueKey((widget.profile.id, content != null)),
             profilePreview: true,
+            previewHeader: _document == null || content?.isNotEmpty != true
+                ? null
+                : RuntimeOutboundRow.preview(
+                    document: _document!,
+                    selections: widget.profile.selectedMap,
+                    openRuntime:
+                        globalState.container.read(currentProfileIdProvider) ==
+                            widget.profile.id
+                        ? _openRuntime
+                        : null,
+                  ),
             title: title,
             content: content,
             onPreviewRetry: _failed || content == ''

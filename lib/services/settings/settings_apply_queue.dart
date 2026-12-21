@@ -6,7 +6,15 @@ import 'settings_contract.dart';
 import 'settings_runtime.dart';
 import '../mihomo_config/structural_config_diff.dart';
 
-enum SettingsApplyPhase { idle, pending, applying, applied, deferred, failed }
+enum SettingsApplyPhase {
+  idle,
+  pending,
+  applying,
+  applied,
+  partial,
+  deferred,
+  failed,
+}
 
 enum RuntimeRecovery { unknown, confirmed, failed }
 
@@ -221,6 +229,14 @@ class SettingsApplyQueue {
         _forceRecovery = false;
         if (revision == _revision) {
           onStatus(const SettingsApplyStatus(SettingsApplyPhase.applied));
+        }
+      }
+    } on SettingsPartiallyApplied {
+      if (valid()) {
+        result = DiagnosticEvent.settingsDeferred;
+        _forceRecovery = true;
+        if (revision == _revision) {
+          onStatus(const SettingsApplyStatus(SettingsApplyPhase.partial));
         }
       }
     } on SettingsApplyCancelled {

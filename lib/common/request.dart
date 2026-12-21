@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:intl/intl.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/redirect_adapter.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -55,6 +56,11 @@ class Request {
         'network-download:error ${_failureSummary(e)}',
         logLevel: LogLevel.warning,
       );
+      if (e is ProxyUnavailable || e is DioException && e.error is ProxyUnavailable) {
+        throw Intl.getCurrentLocale().startsWith('zh')
+            ? '代理端口尚未核实，本次请求已暂停。请稍后重试。'
+            : 'Proxy port unverified. Request paused. Try again later.';
+      }
       throw currentAppLocalizations.networkException;
     }
   }

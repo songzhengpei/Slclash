@@ -31,6 +31,7 @@ import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
+import 'package:fl_clash/services/profile_operation.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
@@ -39,11 +40,11 @@ import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
+import 'package:fl_clash/widgets/update_failure.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:yaml/yaml.dart';
@@ -582,13 +583,11 @@ class CommonAction extends _$CommonAction {
       while (status == UpdateStatus.manual || status == UpdateStatus.failed) {
         if (!isUser) return;
         final beta = request.updates.beta != switchChannel;
-        final retry = await globalState.showMessage(
+        final retry = await confirmUpdateCheckRetry(
           title: currentAppLocalizations.checkUpdate,
-          message: TextSpan(text: status == UpdateStatus.failed
-              ? (zh ? '无法核实官方版本信息，请稍后重试。' : 'Could not verify the official release. Try again later.')
-              : (zh ? '无法核实版本码或安装包信息，已暂停应用内下载。' : 'The build or APK could not be verified. In-app download is unavailable.')),
-          confirmText: zh ? '重试' : 'Retry',
-          cancelText: zh ? '查看发布页' : 'Releases',
+          beta: beta,
+          zh: zh,
+          status: status,
         );
         if (retry == false) {
           await launchUrl(Uri.parse(beta ? 'https://github.com/$repository/releases' : officialReleasesPage));
@@ -1937,6 +1936,16 @@ class SetupAction extends _$SetupAction {
     final effective = candidate.copyWith(
       patchClashConfig: projectPatch(resolved.submitted, candidate.patchClashConfig),
     );
+    final last = settingsRuntimeRecord.value;
+    if (last != null &&
+        !deepConfigEquals(last.config.runtimeOverrides, candidate.runtimeOverrides) &&
+        resolved.input.script &&
+        (last.document?.input.scope != resolved.input.scope ||
+            last.document?.input.version != resolved.input.version ||
+            !deepConfigEquals(last.document?.input.scriptResult, resolved.input.scriptResult))) {
+      throw const SettingsApplyFailure('script result changed');
+    }
+    var partial = false;
     final validation = await coreController.validateConfigWithData(materialized.a);
     if (!active() || !isLatest() || !ref.read(isStartProvider)) {
       throw const SettingsApplyCancelled();
@@ -1978,7 +1987,10 @@ class SetupAction extends _$SetupAction {
             ),
             active: () => active() && ref.read(isStartProvider),
             invalidateDigest: () => globalState.lastConfigMd5 = null,
-            invalidateBaseline: () => settingsRuntimeRecord.value = null,
+            invalidateBaseline: () {
+              partial = true;
+              settingsRuntimeRecord.value = null;
+            },
             replacedProviders: () => providersReplaced = true,
             acknowledge: (config, yaml, revision) {
               globalState.lastConfigMd5 = yaml.toMd5();
@@ -2016,6 +2028,7 @@ class SetupAction extends _$SetupAction {
     if (result == RuntimeConfigCommitOutcome.superseded) {
       throw const SettingsApplyCancelled();
     }
+    if (partial) throw const SettingsPartiallyApplied();
   }
 
   Future<void> applyProfileForDisplay({bool silence = true}) async {
@@ -2077,6 +2090,11 @@ class SetupAction extends _$SetupAction {
     final Document store = settingsSnapshot == null
         ? ref.read(runtimeOverridesProvider)
         : settingsSnapshot.runtimeOverrides;
+    if (!preview &&
+        !await ref.read(runtimeOverridesProvider.notifier).persisted(store) &&
+        !identical(settingsRuntimeRecord.value?.config.runtimeOverrides, store)) {
+      throw const SettingsApplyCancelled();
+    }
     final identity = owner ?? await captureProfileOwner(await appPath.homeDirPath, profileId);
     MihomoSnapshotParts? parts;
     String? version;
@@ -2188,7 +2206,7 @@ class SetupAction extends _$SetupAction {
     }
     onDnsSource?.call(rawConfig['dns']?['enable'] == true);
     final directory = await appPath.profilesPath;
-    final res = makeRealProfileTask(
+    final res = await makeRealProfileTask(
       MakeRealProfileState(
         rules: rules,
         proxyGroups: proxyGroups,
@@ -2206,6 +2224,12 @@ class SetupAction extends _$SetupAction {
         template: overrideDns),
       onDocument: onDocument,
     );
+    // Other script profiles may have been deliberately skipped during review.
+    // Check the actual result offline on activation, before publishing any file.
+    if (!preview && usesScript && globalFor(store, scope).isNotEmpty) {
+      final issue = await coreController.validateConfigWithData(res.a, preflight: true);
+      if (issue.isNotEmpty) throw const SettingsApplyFailure('script preflight');
+    }
     return res;
   }
 
@@ -4715,8 +4739,11 @@ class ProfilesAction extends _$ProfilesAction {
       refresh: (profile) async {
         await updateProfile(profile, publishInput: false, automatic: true);
       },
-      onError: (error) {
-        commonPrint.log(error.toString(), logLevel: LogLevel.warning);
+      onError: (_) {
+        commonPrint.log(
+          'Automatic profile refresh failed',
+          logLevel: LogLevel.warning,
+        );
       },
     );
   }
@@ -4987,7 +5014,9 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> addProfileFormFile() async {
-    final platformFile = await globalState.safeRun(picker.pickerFile);
+    final platformFile = await globalState.safeRun(
+      () => ProfileFailure.pick.guard(picker.pickerFile),
+    );
     final bytes = platformFile?.bytes;
     if (bytes == null) return;
     globalState.navigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -4995,9 +5024,11 @@ class ProfilesAction extends _$ProfilesAction {
     final profile = await globalState.loadingRun(
       tag: LoadingTag.profiles,
       () async {
-        return _addSource(
-          Profile.normal(label: platformFile?.name),
-          fileData: bytes,
+        return ProfileFailure.add.guard(
+          () => _addSource(
+            Profile.normal(label: platformFile?.name),
+            fileData: bytes,
+          ),
         );
       },
       title: currentAppLocalizations.addProfile,
@@ -5031,7 +5062,7 @@ class ProfilesAction extends _$ProfilesAction {
               autoUpdate: autoUpdate,
               autoUpdateDuration: autoUpdateDuration,
             );
-        return _addSource(profile);
+        return ProfileFailure.add.guard(() => _addSource(profile));
       },
       title: currentAppLocalizations.addProfile,
     );
@@ -5048,9 +5079,11 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> addProfileFormQrCode() async {
-    final url = await globalState.safeRun(picker.pickerConfigQRCode);
+    final url = await globalState.safeRun(
+      () => ProfileFailure.qr.guard(picker.pickerConfigQRCode),
+    );
     if (url == null) return;
-    addProfileFormURL(url);
+    await addProfileFormURL(url);
   }
 
   void reorder(List<Profile> profiles) {

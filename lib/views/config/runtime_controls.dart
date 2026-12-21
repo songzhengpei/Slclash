@@ -1,10 +1,15 @@
 part of 'runtime_view.dart';
 
-typedef _Translate = String Function(String zh, String en);
+typedef RuntimeTranslate = String Function(String zh, String en);
 
-// Dialog-local values are copied into the shared RuntimeDraft only on Apply.
-class _RuntimeControl {
-  _RuntimeControl(this.spec, this.value, this.t) {
+/// Dialog-local values are copied into the shared RuntimeDraft only on Apply.
+class RuntimeFieldControl {
+  RuntimeFieldControl(
+    this.spec,
+    this.value,
+    this.t, {
+    this.predicateDepth = 0,
+  }) {
     final schema = spec.schema;
     kind = switch (value) {
       bool _ => 'bool',
@@ -34,7 +39,7 @@ class _RuntimeControl {
       text = value.toString();
     }
     if (spec.rule) {
-      final rule = splitRuntimeRule(text, classical: spec.classical);
+      final rule = splitRuntimeRule(text, classical: noTarget);
       type = rule.type;
       match = rule.match;
       target = rule.target;
@@ -59,8 +64,40 @@ class _RuntimeControl {
   late String? timeUnit = spec.unit;
   int get factor => _factors[timeUnit]! ~/ _factors[spec.unit]!;
   final RuntimeFieldSpec spec;
+  final int predicateDepth;
+  bool get noTarget => predicateDepth > 0 || spec.classical;
+  Iterable<String> get ruleTypes =>
+      predicateDepth == 0 ? spec.ruleTypes : spec.conditionTypes;
+  RuntimeRuleError? get unsupported {
+    if (!spec.rule || value is! String) return null;
+    final rule = splitRuntimeRule(value, classical: noTarget);
+    final reason = runtimeRuleError(spec, rule, depth: predicateDepth);
+    return reason == RuntimeRuleError.unsupported ||
+            reason == RuntimeRuleError.parameters
+        ? reason
+        : null;
+  }
+
+  final _ruleDrafts = <String, RuntimeRule>{};
+  void selectRule(String next) {
+    _ruleDrafts[type] = (
+      type: type,
+      match: match,
+      target: target,
+      flags: flags,
+    );
+    final previous = _ruleDrafts[next];
+    match = previous?.match ?? '';
+    flags = previous?.flags ?? '';
+    target =
+        previous?.target ??
+        (type == 'SUB-RULE' || next == 'SUB-RULE' ? '' : target);
+    type = next;
+    _selection++;
+  }
+
   final dynamic value;
-  final _Translate t;
+  final RuntimeTranslate t;
   late String kind;
   bool? flag;
   bool hidden = true;
@@ -77,7 +114,7 @@ class _RuntimeControl {
 
   bool get create =>
       kind == 'map' && value == null && (spec.named || spec.provider);
-  bool get ready => kind != 'bool' || flag != null;
+  bool get ready => unsupported == null && (kind != 'bool' || flag != null);
   String get _required => t('请填写此项', 'Required');
   String get _invalidPort =>
       t('请输入 1 至 65535 的端口', 'Enter a port from 1 to 65535');
@@ -147,47 +184,27 @@ class _RuntimeControl {
       return value;
     }
     if (spec.rule) {
-      if (!spec.ruleTypes.contains(type)) {
+      if (unsupported case final issue?) return fail(_ruleMessage(t, issue));
+      if (!ruleTypes.contains(type)) {
         return fail(t('请选择规则类型', 'Choose a rule type'));
       }
-      final payload = match.trim();
-      if (type != 'MATCH' && payload.isEmpty) {
-        return fail(t('请输入匹配条件', 'Enter a match'));
-      }
-      if (!spec.classical && (target.trim().isEmpty || target.contains(','))) {
-        return fail(t('请填写有效目标', 'Enter a target'));
-      }
-      if (spec.fakeIpRule &&
-          !{'fake-ip', 'real-ip'}.contains(target.toLowerCase())) {
-        return fail(t('请选择地址类型', 'Choose an address type'));
-      }
-      if (!compositeRules.contains(type) &&
-          type != 'MATCH' &&
-          payload.contains(',')) {
-        return fail(t('匹配条件中不能有逗号', 'Unexpected comma in match'));
-      }
-      if ({'SRC-PORT', 'DST-PORT', 'IN-PORT'}.contains(type) &&
-          payload != '*' &&
-          !validRuntimeRanges(payload, min: 0)) {
-        return fail(t('端口范围无效', 'Invalid port range'));
-      }
-      if ({'IP-CIDR', 'IP-CIDR6', 'SRC-IP-CIDR'}.contains(type) &&
-          !validRuntimeCidr(payload)) {
-        return fail(t('请输入有效的 CIDR 网段', 'Enter a valid CIDR'));
-      }
-      final next = (type: type, match: match, target: target, flags: flags);
+      final next = (
+        type: type,
+        match: match.trim(),
+        target: target.trim(),
+        flags: flags.trim(),
+      );
+      final issue = runtimeRuleError(spec, next, depth: predicateDepth);
+      if (issue != null) return fail(_ruleMessage(t, issue));
       if (value is String &&
-          next == splitRuntimeRule(value, classical: spec.classical)) {
+          next == splitRuntimeRule(value, classical: noTarget)) {
         return value;
       }
       return [
         type,
-        if (type != 'MATCH') payload,
-        if (!spec.classical) target.trim(),
-        if (!compositeRules.contains(type) &&
-            type != 'MATCH' &&
-            flags.trim().isNotEmpty)
-          flags.trim(),
+        if (type != 'MATCH') next.match,
+        if (!noTarget) next.target,
+        if (next.flags.isNotEmpty) next.flags,
       ].join(',');
     }
     final raw = text.trim();
@@ -215,18 +232,18 @@ class _RuntimeControl {
       }
       return text;
     }
-    if (spec.endpoint && raw.isNotEmpty) {
-      final split = raw.lastIndexOf(':');
-      final port = int.tryParse(raw.substring(split + 1), radix: 10);
-      if (split < 0 ||
-          port == null ||
-          port < 1 ||
-          port > 65535 ||
-          (raw.substring(0, split).contains(':') && !raw.startsWith('['))) {
-        return fail(
-          t('请填写地址和端口，例如 127.0.0.1:1053', 'Use host:port, e.g. 127.0.0.1:1053'),
-        );
-      }
+    if (spec.endpoint && raw.isNotEmpty && !validRuntimeEndpoint(raw)) {
+      return fail(
+        t('请填写地址和端口，例如 127.0.0.1:1053', 'Use host:port, e.g. 127.0.0.1:1053'),
+      );
+    }
+    if (spec.pattern == 'proxies/*/server' && !validRuntimeHost(raw)) {
+      return fail(t('请输入主机名或 IP 地址', 'Enter a hostname or IP address'));
+    }
+    if (spec.pattern == 'listeners/*/listen' &&
+        raw.isNotEmpty &&
+        !validRuntimeIp(raw)) {
+      return fail(t('请输入监听 IP 地址', 'Enter a listen IP address'));
     }
     if (spec.tunRange) {
       if (!RegExp(r'^\d+:\d+$').hasMatch(raw) ||
@@ -317,6 +334,13 @@ class _RuntimeControl {
       }
       return number;
     }
+    if (groupReferenceProblem(spec, text) case final problem?) {
+      return fail(
+        problem == ProtocolProblem.cycle
+            ? t('成员会使代理组循环引用', 'This member creates a group cycle')
+            : t('请从草稿中选择有效引用', 'Choose an available reference from this draft'),
+      );
+    }
     if ((spec.references != null ||
             spec.namedParent && spec.path.last == 'name') &&
         raw.isEmpty) {
@@ -376,6 +400,7 @@ class _RuntimeControl {
       obscureText: secret && hidden,
       enableSuggestions: false,
       autocorrect: false,
+      enableIMEPersonalizedLearning: !secret,
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -406,6 +431,9 @@ class _RuntimeControl {
       onChanged: assign,
     );
 
+    if (unsupported case final reason?) {
+      return Text(_ruleMessage(t, reason), style: c.typography.supporting);
+    }
     final types = {
       'string': t('文本', 'String'),
       'bool': t('开关', 'Boolean'),
@@ -482,15 +510,57 @@ class _RuntimeControl {
             onChanged: (v) => change(() => flag = v),
           )
         else if (kind != 'null' && spec.rule) ...[
-          select(t('规则类型', 'Rule type'), type, spec.ruleTypes, (v) => type = v),
-          if (type != 'MATCH')
+          select(t('规则类型', 'Rule type'), type, ruleTypes, selectRule),
+          if (logicalRules.contains(type) && predicateDepth < 64)
+            TextButton(
+              onPressed: () async {
+                final children = runtimeConditions(type, match);
+                if (match.isNotEmpty && children == null) {
+                  redraw(
+                    () => error = _ruleMessage(t, RuntimeRuleError.unsupported),
+                  );
+                  return;
+                }
+                final updated = await Navigator.of(c).push<String>(
+                  MaterialPageRoute(
+                    builder: (_) => _ConditionPage(this, children ?? []),
+                  ),
+                );
+                if (updated == null || !c.mounted) return;
+                change(() {
+                  match = updated;
+                  _selection++;
+                });
+              },
+              child: Text(t('编辑条件', 'Edit conditions')),
+            ),
+          if (type == 'NETWORK')
+            select(t('网络', 'Network'), match, ['TCP', 'UDP'], (v) => match = v)
+          else if (type != 'MATCH')
             input(
               'match-$_selection',
-              t('匹配条件', 'Match'),
+              switch (type) {
+                'IN-PORT' ||
+                'SRC-PORT' ||
+                'DST-PORT' => t('端口或范围', 'Port or range'),
+                'IP-CIDR' ||
+                'IP-CIDR6' ||
+                'SRC-IP-CIDR' ||
+                'IP-SUFFIX' ||
+                'SRC-IP-SUFFIX' => t('CIDR 网段', 'CIDR'),
+                'RULE-SET' => t('规则提供方', 'Rule provider'),
+                'DOMAIN-REGEX' ||
+                'PROCESS-PATH-REGEX' ||
+                'PROCESS-NAME-REGEX' => t('正则表达式', 'Regular expression'),
+                'DSCP' => 'DSCP · 0–63',
+                _ => t('匹配条件', 'Match'),
+              },
               match,
               (v) => match = v,
               suggestions: type == 'RULE-SET'
                   ? spec.names('rule-providers')
+                  : type == 'IN-TYPE'
+                  ? runtimeInboundTypes
                   : null,
             ),
           if (spec.fakeIpRule)
@@ -498,7 +568,7 @@ class _RuntimeControl {
               'fake-ip',
               'real-ip',
             ], (v) => target = v)
-          else if (!spec.classical)
+          else if (!noTarget)
             input(
               'target-$_selection',
               t('目标', 'Target'),
@@ -508,17 +578,25 @@ class _RuntimeControl {
                   ? spec.names('sub-rules')
                   : spec.targets,
             ),
-          if (!spec.fakeIpRule &&
-                  type != 'MATCH' &&
-                  !compositeRules.contains(type) ||
-              flags.isNotEmpty)
-            input(
-              'flags',
-              t('附加参数', 'Parameters'),
-              flags,
-              (v) => flags = v,
-              hint: 'no-resolve',
-            ),
+          if (!spec.fakeIpRule && parameterRules.contains(type))
+            for (final option in const ['no-resolve', 'src'])
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: flags.split(',').contains(option),
+                title: Text(option),
+                onChanged: (enabled) => change(() {
+                  final options = flags
+                      .split(',')
+                      .where((s) => s.isNotEmpty)
+                      .toSet();
+                  if (enabled == true) {
+                    options.add(option);
+                  } else {
+                    options.remove(option);
+                  }
+                  flags = options.join(',');
+                }),
+              ),
         ] else if (kind != 'null' && spec.resolver) ...[
           select(
             t('解析协议', 'DNS transport'),
@@ -546,6 +624,10 @@ class _RuntimeControl {
                 ? t('端口或范围', 'Port or range')
                 : spec.endpoint
                 ? t('地址与端口', 'Host and port')
+                : spec.pattern == 'proxies/*/server'
+                ? t('主机名或 IP 地址', 'Hostname or IP')
+                : spec.pattern == 'listeners/*/listen'
+                ? t('监听 IP 地址', 'Listen IP address')
                 : t('设置值', 'Value'),
             text,
             (v) => text = v,

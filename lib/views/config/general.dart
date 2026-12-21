@@ -1,3 +1,10 @@
+import 'listener_risk.dart';
+import 'package:fl_clash/providers/basic_preview.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_origin.dart';
+import 'basic_review.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -12,6 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 
 import 'settings_groups.dart';
+
+part 'port_dialog.dart';
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
@@ -31,16 +40,85 @@ bool canEditProfileSetting(BuildContext context, WidgetRef ref, String? scope) {
   return false;
 }
 
+Widget _unavailable(
+  BuildContext context,
+  WidgetRef ref,
+  String title,
+  SettingsGlyph glyph,
+) {
+  final missing = ref.watch(currentProfileIdProvider) == null;
+  final loading = ref.watch(basicPreviewProvider).isLoading;
+  final text = missing
+      ? settingsText(context, '未选择订阅', 'No subscription')
+      : loading
+      ? settingsText(context, '读取中', 'Reading')
+      : settingsText(context, '未核实 · 重试', 'Unverified · Retry');
+  return settingsRow(
+    context,
+    glyph,
+    ListItem(
+      title: Text(title),
+      subtitle: Text(text),
+      onTap: () {
+        if (missing) {
+          canEditProfileSetting(context, ref, null);
+        } else if (!loading) {
+          ref.invalidate(basicPreviewProvider);
+        }
+      },
+    ),
+  );
+}
+
+Future<void> _changeSetting(
+  WidgetRef ref,
+  RuntimeDocument doc,
+  String key,
+  dynamic value,
+) async {
+  if (!ref.context.mounted ||
+      !identical(doc, ref.read(basicDocumentProvider))) {
+    return;
+  }
+  final draft = RuntimeDraft(doc, ref.read(configProvider));
+  if (key == 'hosts') {
+    // Preserve untouched lists, unknown value types and the original order.
+    final before = ref.read(basicPatchProvider)!.hosts;
+    final after = Map<String, String>.from(value as Map);
+    final original = draft.values['hosts'];
+    draft.update(
+      [key],
+      {
+        for (final host in after.entries)
+          host.key: before[host.key] == host.value && original is Map
+              ? original[host.key]
+              : host.value.splitByMultipleSeparators,
+      },
+    );
+  } else {
+    draft.update([key], value);
+    draft.pin([key]);
+  }
+  if (draft.dirty) await reviewBasic(ref, draft);
+}
+
 class LogLevelItem extends ConsumerWidget {
   const LogLevelItem({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.logLevel,
+        SettingsGlyph.logs,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final logLevel = ref.watch(
-      effectivePatchProvider.select((state) => state.logLevel),
-    );
+    final logLevel = patch.logLevel;
     final tile = ListItem<LogLevel>.options(
       leading: const SlIcon(SurgeIcons.info),
       title: Text(appLocalizations.logLevel),
@@ -52,10 +130,7 @@ class LogLevelItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(logLevel: value));
+          _changeSetting(ref, doc, 'log-level', value.name);
         },
         textBuilder: (logLevel) => logLevel.name,
         value: logLevel,
@@ -70,11 +145,13 @@ class UaItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(context, ref, 'UA', SettingsGlyph.ua);
+    }
     final appLocalizations = context.appLocalizations;
-    final globalUa = ref.watch(
-      effectivePatchProvider.select((state) => state.globalUa),
-    );
+    final globalUa = patch.globalUa;
     final tile = ListItem<String?>.options(
       leading: const SlIcon(SurgeIcons.computer),
       title: const Text('UA'),
@@ -84,10 +161,7 @@ class UaItem extends ConsumerWidget {
         options: [null, 'clash-verge/v2.4.2', 'ClashforWindows/0.19.23'],
         value: globalUa,
         onChanged: (value) {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(globalUa: value));
+          _changeSetting(ref, doc, 'global-ua', value);
         },
         textBuilder: (ua) => ua ?? appLocalizations.defaultText,
       ),
@@ -101,11 +175,18 @@ class KeepAliveIntervalItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.keepAliveIntervalDesc,
+        SettingsGlyph.logs,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final keepAliveInterval = ref.watch(
-      effectivePatchProvider.select((state) => state.keepAliveInterval),
-    );
+    final keepAliveInterval = patch.keepAliveInterval;
     return ListItem.input(
       leading: const SlIcon(SurgeIcons.timer),
       title: Text(appLocalizations.keepAliveIntervalDesc),
@@ -130,10 +211,7 @@ class KeepAliveIntervalItem extends ConsumerWidget {
             return;
           }
           final intValue = int.parse(value);
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(keepAliveInterval: intValue));
+          _changeSetting(ref, doc, 'keep-alive-interval', intValue);
         },
       ),
     );
@@ -183,27 +261,29 @@ class TestUrlItem extends ConsumerWidget {
 class PortItem extends ConsumerWidget {
   const PortItem({super.key});
 
-  Future<void> handleShowPortDialog() async {
-    await globalState.showCommonDialog(child: const _PortDialog());
-  }
-
   @override
-  Widget build(BuildContext context, ref) {
-    final appLocalizations = context.appLocalizations;
-    final mixedPort = ref.watch(
-      effectivePatchProvider.select((state) => state.mixedPort),
-    );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    final title = context.appLocalizations.port;
+    if (doc == null || patch == null) {
+      return _unavailable(context, ref, title, SettingsGlyph.port);
+    }
+    final sample = ref.watch(basicEvidenceProvider);
+    final verified = sample.isLoading ? null : sample.asData?.value;
+    final observed = valueAt(verified?.data['live'], ['mixed-port']);
+    final live = observed == patch.mixedPort && verified?.previous == false;
+    final prefix = live
+        ? settingsText(context, '回读', 'Read')
+        : settingsText(context, '预计', 'Expected');
     final tile = ListItem(
       leading: const SlIcon(SurgeIcons.selector),
-      title: Text(appLocalizations.port),
-      subtitle: Text('$mixedPort'),
+      title: Text(title),
+      subtitle: Text('$prefix ${patch.mixedPort}'),
       onTap: () {
-        if (canEditProfileSetting(
-          context,
-          ref,
-          ref.read(activeScopeProvider),
-        )) {
-          handleShowPortDialog();
+        if (canEditProfileSetting(context, ref, doc.input.scope) &&
+            identical(ref.read(basicDocumentProvider), doc)) {
+          globalState.showCommonDialog(child: _PortDialog(doc, patch));
         }
       },
     );
@@ -216,11 +296,13 @@ class HostsItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(context, ref, 'Hosts', SettingsGlyph.hosts);
+    }
     final appLocalizations = context.appLocalizations;
-    final hosts = ref.watch(
-      effectivePatchProvider.select((state) => state.hosts),
-    );
+    final hosts = patch.hosts;
     final tile = ListItem.open(
       leading: const SlIcon(SurgeIcons.list),
       title: const Text('Hosts'),
@@ -237,10 +319,7 @@ class HostsItem extends ConsumerWidget {
           subtitleBuilder: (item) => Text(item.value),
         ),
         onChanged: (value) {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(hosts: value));
+          _changeSetting(ref, doc, 'hosts', value);
         },
       ),
     );
@@ -253,10 +332,12 @@ class Ipv6Item extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
-    final ipv6 = ref.watch(
-      effectivePatchProvider.select((state) => state.ipv6),
-    );
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(context, ref, 'IPv6', SettingsGlyph.ipv6);
+    }
+    final ipv6 = patch.ipv6;
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.water),
       title: const Text('IPv6'),
@@ -270,10 +351,7 @@ class Ipv6Item extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: ipv6,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(ipv6: value));
+          _changeSetting(ref, doc, 'ipv6', value);
         },
       ),
     );
@@ -318,11 +396,18 @@ class AllowLanItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.allowLan,
+        SettingsGlyph.lan,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final allowLan = ref.watch(
-      effectivePatchProvider.select((state) => state.allowLan),
-    );
+    final allowLan = patch.allowLan;
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.localNetwork),
       title: Text(appLocalizations.allowLan),
@@ -330,10 +415,7 @@ class AllowLanItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: allowLan,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(allowLan: value));
+          _changeSetting(ref, doc, 'allow-lan', value);
         },
       ),
     );
@@ -346,11 +428,18 @@ class UnifiedDelayItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.unifiedDelay,
+        SettingsGlyph.delay,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final unifiedDelay = ref.watch(
-      effectivePatchProvider.select((state) => state.unifiedDelay),
-    );
+    final unifiedDelay = patch.unifiedDelay;
 
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.compress),
@@ -359,10 +448,7 @@ class UnifiedDelayItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: unifiedDelay,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(unifiedDelay: value));
+          _changeSetting(ref, doc, 'unified-delay', value);
         },
       ),
     );
@@ -375,13 +461,18 @@ class FindProcessItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.findProcessMode,
+        SettingsGlyph.process,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final findProcess = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.findProcessMode == FindProcessMode.always,
-      ),
-    );
+    final findProcess = patch.findProcessMode == FindProcessMode.always;
 
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.polymer),
@@ -390,16 +481,12 @@ class FindProcessItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: findProcess,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith(
-                  findProcessMode: value
-                      ? FindProcessMode.always
-                      : FindProcessMode.off,
-                ),
-              );
+          _changeSetting(
+            ref,
+            doc,
+            'find-process-mode',
+            value ? FindProcessMode.always.name : FindProcessMode.off.name,
+          );
         },
       ),
     );
@@ -412,11 +499,18 @@ class TcpConcurrentItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.tcpConcurrent,
+        SettingsGlyph.tcp,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final tcpConcurrent = ref.watch(
-      effectivePatchProvider.select((state) => state.tcpConcurrent),
-    );
+    final tcpConcurrent = patch.tcpConcurrent;
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.doubleArrow),
       title: Text(appLocalizations.tcpConcurrent),
@@ -424,10 +518,7 @@ class TcpConcurrentItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: tcpConcurrent,
         onChanged: (value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith(tcpConcurrent: value));
+          _changeSetting(ref, doc, 'tcp-concurrent', value);
         },
       ),
     );
@@ -440,13 +531,19 @@ class GeodataLoaderItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.geodataLoader,
+        SettingsGlyph.geo,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final isMemconservative = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.geodataLoader == GeodataLoader.memconservative,
-      ),
-    );
+    final isMemconservative =
+        patch.geodataLoader == GeodataLoader.memconservative;
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.memory),
       title: Text(appLocalizations.geodataLoader),
@@ -454,16 +551,14 @@ class GeodataLoaderItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: isMemconservative,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith(
-                  geodataLoader: value
-                      ? GeodataLoader.memconservative
-                      : GeodataLoader.standard,
-                ),
-              );
+          _changeSetting(
+            ref,
+            doc,
+            'geodata-loader',
+            value
+                ? GeodataLoader.memconservative.name
+                : GeodataLoader.standard.name,
+          );
         },
       ),
     );
@@ -476,13 +571,19 @@ class ExternalControllerItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(activeScopeProvider);
+    final doc = ref.watch(basicDocumentProvider);
+    final patch = ref.watch(basicPatchProvider);
+    if (doc == null || patch == null) {
+      return _unavailable(
+        context,
+        ref,
+        context.appLocalizations.externalController,
+        SettingsGlyph.controller,
+      );
+    }
     final appLocalizations = context.appLocalizations;
-    final hasExternalController = ref.watch(
-      effectivePatchProvider.select(
-        (state) => state.externalController == ExternalControllerStatus.open,
-      ),
-    );
+    final hasExternalController =
+        patch.externalController == ExternalControllerStatus.open;
     final tile = ListItem.switchItem(
       leading: const SlIcon(SurgeIcons.api),
       title: Text(appLocalizations.externalController),
@@ -490,16 +591,14 @@ class ExternalControllerItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: hasExternalController,
         onChanged: (bool value) async {
-          if (!canEditProfileSetting(context, ref, scope)) return;
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update(
-                (state) => state.copyWith(
-                  externalController: value
-                      ? ExternalControllerStatus.open
-                      : ExternalControllerStatus.close,
-                ),
-              );
+          _changeSetting(
+            ref,
+            doc,
+            'external-controller',
+            value
+                ? ExternalControllerStatus.open.value
+                : ExternalControllerStatus.close.value,
+          );
         },
       ),
     );
@@ -534,500 +633,4 @@ bool validPortSet(List<String> values) {
     }
   }
   return true;
-}
-
-class _PortDialog extends ConsumerStatefulWidget {
-  const _PortDialog();
-
-  @override
-  ConsumerState<_PortDialog> createState() => _PortDialogState();
-}
-
-class _PortDialogState extends ConsumerState<_PortDialog> {
-  final _formKey = GlobalKey<FormState>();
-  bool _isMore = false;
-  late final String? _scope;
-  bool _sameProfile() {
-    if (!mounted) return false;
-    if (canEditProfileSetting(context, ref, _scope)) return true;
-    Navigator.of(context).pop();
-    return false;
-  }
-
-  late final TextEditingController _mixedPortController;
-  late final TextEditingController _portController;
-  late final TextEditingController _socksPortController;
-  late final TextEditingController _redirPortController;
-  late final TextEditingController _tProxyPortController;
-
-  @override
-  void initState() {
-    super.initState();
-    _scope = ref.read(activeScopeProvider);
-    final vm5 = ref.read(
-      effectivePatchProvider.select((state) {
-        return VM5(
-          state.mixedPort,
-          state.port,
-          state.socksPort,
-          state.redirPort,
-          state.tproxyPort,
-        );
-      }),
-    );
-    _mixedPortController = TextEditingController(text: vm5.a.toString());
-    _portController = TextEditingController(text: vm5.b.toString());
-    _socksPortController = TextEditingController(text: vm5.c.toString());
-    _redirPortController = TextEditingController(text: vm5.d.toString());
-    _tProxyPortController = TextEditingController(text: vm5.e.toString());
-  }
-
-  Future<void> _handleReset() async {
-    final res = await globalState.showMessage(
-      danger: _renewDialogs,
-      title: _renewDialogs ? context.appLocalizations.port : null,
-      confirmText: _renewDialogs ? context.appLocalizations.reset : null,
-      message: TextSpan(
-        text: _renewDialogs
-            ? (Localizations.localeOf(context).languageCode == 'zh'
-                  ? '混合端口将恢复为 7890，其他端口将重置为 0。'
-                  : 'Reset the mixed port to 7890 and all other ports to 0?')
-            : context.appLocalizations.resetTip,
-      ),
-    );
-    if (res != true || !_sameProfile()) {
-      return;
-    }
-    ref
-        .read(patchClashConfigProvider.notifier)
-        .update(
-          (state) => state.copyWith(
-            mixedPort: 7890,
-            port: 0,
-            socksPort: 0,
-            redirPort: 0,
-            tproxyPort: 0,
-          ),
-        );
-    if (mounted) {
-      Navigator.of(context).pop();
-    }
-  }
-
-  void _handleUpdate() {
-    if (!_sameProfile()) return;
-    final port = int.tryParse(_mixedPortController.text, radix: 10);
-    if (port == null || port < 1024 || port > 49151) {
-      _formKey.currentState?.validate();
-      return;
-    }
-    if (!_isMore &&
-        !validPortSet([
-          _mixedPortController.text,
-          _portController.text,
-          _socksPortController.text,
-          _redirPortController.text,
-          _tProxyPortController.text,
-        ])) {
-      // Collapsing the advanced section removes its validators from the form.
-      setState(() => _isMore = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _formKey.currentState?.validate();
-      });
-      return;
-    }
-    if (_formKey.currentState?.validate() != true) return;
-    ref
-        .read(patchClashConfigProvider.notifier)
-        .update(
-          (state) => state.copyWith(
-            mixedPort: int.parse(_mixedPortController.text),
-            port: int.parse(_portController.text),
-            socksPort: int.parse(_socksPortController.text),
-            redirPort: int.parse(_redirPortController.text),
-            tproxyPort: int.parse(_tProxyPortController.text),
-          ),
-        );
-    Navigator.of(context).pop();
-  }
-
-  void _handleMore() {
-    setState(() {
-      _isMore = !_isMore;
-    });
-  }
-
-  @override
-  void dispose() {
-    _mixedPortController.dispose();
-    _portController.dispose();
-    _socksPortController.dispose();
-    _redirPortController.dispose();
-    _tProxyPortController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    final surge = SurgeTheme.of(context);
-    return CommonDialog(
-      wide: true,
-      title: appLocalizations.port,
-      actions: _renewDialogs
-          ? [
-              DialogActions(
-                cancel: appLocalizations.cancel,
-                onCancel: () => Navigator.pop(context),
-                confirm: appLocalizations.save,
-                onConfirm: _handleUpdate,
-              ),
-            ]
-          : null,
-      child: Form(
-        autovalidateMode: AutovalidateMode.onUserInteraction,
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 18,
-          children: [
-            if (!_renewDialogs)
-              Row(
-                children: [
-                  SizedBox.square(
-                    dimension: 28,
-                    child: IconButton.filledTonal(
-                      onPressed: _handleMore,
-                      style: IconButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size.square(28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: IconTheme.merge(
-                        data: const IconThemeData(size: 17),
-                        child: CommonExpandIcon(expand: _isMore),
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  SizedBox(
-                    height: 28,
-                    child: OutlinedButton.icon(
-                      onPressed: _handleReset,
-                      icon: const SlIcon(SurgeIcons.replay, size: 15),
-                      label: Text(appLocalizations.reset),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        minimumSize: const Size(0, 28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        visualDensity: VisualDensity.compact,
-                        foregroundColor: surge.textPrimary,
-                        side: BorderSide(
-                          color: surge.separator.withValues(alpha: 0.9),
-                          width: surge.spacing.hairline,
-                        ),
-                        textStyle: context.typography.controlLabel,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(
-                            surge.radii.button,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            AnimatedSize(
-              duration: SurgeMotion.container,
-              curve: SurgeMotion.stateCurve,
-              alignment: Alignment.topCenter,
-              child: Column(
-                spacing: _renewDialogs ? 6 : 16,
-                children: [
-                  SurgeField(
-                    label: appLocalizations.mixedPort,
-                    child: TextFormField(
-                      keyboardType: TextInputType.number,
-                      maxLines: 1,
-                      minLines: 1,
-                      controller: _mixedPortController,
-                      onFieldSubmitted: (_) {
-                        _handleUpdate();
-                      },
-                      decoration: surgeInputDecoration(
-                        context,
-                        dialogGlass: _renewDialogs,
-                        hintText: appLocalizations.mixedPort,
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return appLocalizations.emptyTip(
-                            appLocalizations.mixedPort,
-                          );
-                        }
-                        final port = int.tryParse(value, radix: 10);
-                        if (port == null) {
-                          return appLocalizations.numberTip(
-                            appLocalizations.mixedPort,
-                          );
-                        }
-                        if (port < 1024 || port > 49151) {
-                          return appLocalizations.portTip(
-                            appLocalizations.mixedPort,
-                          );
-                        }
-                        final ports = [
-                          _portController.text,
-                          _socksPortController.text,
-                          _tProxyPortController.text,
-                          _redirPortController.text,
-                        ].map((text) => int.tryParse(text, radix: 10));
-                        if (ports.contains(port)) {
-                          return appLocalizations.portConflictTip;
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                  if (_renewDialogs)
-                    SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        children: [
-                          TextButton.icon(
-                            onPressed: _handleMore,
-                            icon: SlIcon(
-                              _isMore
-                                  ? SurgeIcons.expandLess
-                                  : SurgeIcons.expandMore,
-                            ),
-                            label: Text(
-                              _isMore
-                                  ? appLocalizations.collapse
-                                  : appLocalizations.more,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _handleReset,
-                            icon: const SlIcon(SurgeIcons.replay),
-                            label: Text(appLocalizations.reset),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (_isMore) ...[
-                    SurgeField(
-                      label: appLocalizations.port,
-                      child: TextFormField(
-                        keyboardType: TextInputType.number,
-                        maxLines: 1,
-                        minLines: 1,
-                        controller: _portController,
-                        onFieldSubmitted: (_) {
-                          _handleUpdate();
-                        },
-                        decoration: surgeInputDecoration(
-                          context,
-                          dialogGlass: _renewDialogs,
-                          hintText: appLocalizations.port,
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return appLocalizations.emptyTip(
-                              appLocalizations.port,
-                            );
-                          }
-                          final port = int.tryParse(value, radix: 10);
-                          if (port == null) {
-                            return appLocalizations.numberTip(
-                              appLocalizations.port,
-                            );
-                          }
-                          if (port == 0) {
-                            return null;
-                          }
-                          if (port < 1024 || port > 49151) {
-                            return appLocalizations.portTip(
-                              appLocalizations.port,
-                            );
-                          }
-                          final ports = [
-                            _mixedPortController.text,
-                            _socksPortController.text,
-                            _tProxyPortController.text,
-                            _redirPortController.text,
-                          ].map((text) => int.tryParse(text, radix: 10));
-                          if (ports.contains(port)) {
-                            return appLocalizations.portConflictTip;
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    SurgeField(
-                      label: appLocalizations.socksPort,
-                      child: TextFormField(
-                        keyboardType: TextInputType.number,
-                        maxLines: 1,
-                        minLines: 1,
-                        controller: _socksPortController,
-                        onFieldSubmitted: (_) {
-                          _handleUpdate();
-                        },
-                        decoration: surgeInputDecoration(
-                          context,
-                          dialogGlass: _renewDialogs,
-                          hintText: appLocalizations.socksPort,
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return appLocalizations.emptyTip(
-                              appLocalizations.socksPort,
-                            );
-                          }
-                          final port = int.tryParse(value, radix: 10);
-                          if (port == null) {
-                            return appLocalizations.numberTip(
-                              appLocalizations.socksPort,
-                            );
-                          }
-                          if (port == 0) {
-                            return null;
-                          }
-                          if (port < 1024 || port > 49151) {
-                            return appLocalizations.portTip(
-                              appLocalizations.socksPort,
-                            );
-                          }
-                          final ports = [
-                            _portController.text,
-                            _mixedPortController.text,
-                            _tProxyPortController.text,
-                            _redirPortController.text,
-                          ].map((text) => int.tryParse(text, radix: 10));
-                          if (ports.contains(port)) {
-                            return appLocalizations.portConflictTip;
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    SurgeField(
-                      label: appLocalizations.redirPort,
-                      child: TextFormField(
-                        keyboardType: TextInputType.number,
-                        maxLines: 1,
-                        minLines: 1,
-                        controller: _redirPortController,
-                        onFieldSubmitted: (_) {
-                          _handleUpdate();
-                        },
-                        decoration: surgeInputDecoration(
-                          context,
-                          dialogGlass: _renewDialogs,
-                          hintText: appLocalizations.redirPort,
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return appLocalizations.emptyTip(
-                              appLocalizations.redirPort,
-                            );
-                          }
-                          final port = int.tryParse(value, radix: 10);
-                          if (port == null) {
-                            return appLocalizations.numberTip(
-                              appLocalizations.redirPort,
-                            );
-                          }
-                          if (port == 0) {
-                            return null;
-                          }
-                          if (port < 1024 || port > 49151) {
-                            return appLocalizations.portTip(
-                              appLocalizations.redirPort,
-                            );
-                          }
-                          final ports = [
-                            _portController.text,
-                            _socksPortController.text,
-                            _tProxyPortController.text,
-                            _mixedPortController.text,
-                          ].map((text) => int.tryParse(text, radix: 10));
-                          if (ports.contains(port)) {
-                            return appLocalizations.portConflictTip;
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    SurgeField(
-                      label: appLocalizations.tproxyPort,
-                      child: TextFormField(
-                        keyboardType: TextInputType.number,
-                        maxLines: 1,
-                        minLines: 1,
-                        controller: _tProxyPortController,
-                        onFieldSubmitted: (_) {
-                          _handleUpdate();
-                        },
-                        decoration: surgeInputDecoration(
-                          context,
-                          dialogGlass: _renewDialogs,
-                          hintText: appLocalizations.tproxyPort,
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return appLocalizations.emptyTip(
-                              appLocalizations.tproxyPort,
-                            );
-                          }
-                          final port = int.tryParse(value, radix: 10);
-                          if (port == null) {
-                            return appLocalizations.numberTip(
-                              appLocalizations.tproxyPort,
-                            );
-                          }
-                          if (port == 0) {
-                            return null;
-                          }
-                          if (port < 1024 || port > 49151) {
-                            return appLocalizations.portTip(
-                              appLocalizations.tproxyPort,
-                            );
-                          }
-                          final ports = [
-                            _portController.text,
-                            _socksPortController.text,
-                            _mixedPortController.text,
-                            _redirPortController.text,
-                          ].map((text) => int.tryParse(text, radix: 10));
-                          if (ports.contains(port)) {
-                            return appLocalizations.portConflictTip;
-                          }
-
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (!_renewDialogs)
-              SurgeDialogActionRow(
-                cancelLabel: appLocalizations.cancel,
-                submitLabel: appLocalizations.submit,
-                onCancel: () {
-                  Navigator.of(context).pop();
-                },
-                onSubmit: _handleUpdate,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }

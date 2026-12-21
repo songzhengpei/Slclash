@@ -1,3 +1,4 @@
+import '../views/basic_fixture.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/providers/app.dart';
@@ -84,7 +85,7 @@ void main() {
       expect(find.byType(SurgeDialogActionRow), findsOneWidget);
       expect(find.byType(InputDecorator), findsOneWidget);
       expect(find.text('Native recovery failed'), findsOneWidget);
-      await tester.tap(find.text(retry ? 'Retry' : 'Close'));
+      await tester.tap(find.text(retry ? 'Apply current settings' : 'Close'));
       await tester.pumpAndSettle();
       expect(result, retry);
       expect(tester.takeException(), isNull);
@@ -106,6 +107,10 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...basicFixture(
+              sourceDns: source != DnsSettingsSource.automatic,
+              template: source == DnsSettingsSource.override,
+            ),
             currentProfileIdProvider.overrideWithBuild((_, _) => 9),
             activeScopeProvider.overrideWithValue('9/fixture'),
             dnsSettingsSourceProvider.overrideWith((ref) async => source),
@@ -167,17 +172,24 @@ void main() {
       );
       stub.publish(const SettingsApplyStatus(SettingsApplyPhase.applied));
       await tester.pump();
-      expect(messages.last, 'Settings applied');
-      expect(find.text('Settings applied'), findsNothing);
+      expect(messages.last, 'Settings submitted. Check runtime results.');
+      expect(
+        find.text('Settings submitted. Check runtime results.'),
+        findsNothing,
+      );
       expect(find.text('Page content'), findsOneWidget);
       stub.publish(
         const SettingsApplyStatus(
           SettingsApplyPhase.failed,
-          error: 'restore failed: native unavailable',
+          error: 'private-token',
+          recovery: RuntimeRecovery.failed,
+          preferencesRestored: false,
         ),
       );
       await tester.pump();
-      expect(messages.last, contains('restore failed'));
+      expect(messages.last, contains('Service restore failed'));
+      expect(messages.last, contains('Local restore failed'));
+      expect(messages.last, isNot(contains('private-token')));
       retry!();
       expect(stub.retries, 1);
       stub.publish(
