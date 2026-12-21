@@ -1,0 +1,449 @@
+diff --git a/component/fakeip/cachefile.go b/component/fakeip/cachefile.go
+index 2ebb0d5..a1f6131 100644
+--- a/component/fakeip/cachefile.go
++++ b/component/fakeip/cachefile.go
+@@ -8,11 +8,12 @@ import (
+ 
+ type cachefileStore struct {
+ 	cache *cachefile.FakeIpStore
++	scope []byte
+ }
+ 
+ // GetByHost implements store.GetByHost
+ func (c *cachefileStore) GetByHost(host string) (netip.Addr, bool) {
+-	return c.cache.GetByHost(host)
++	return netip.AddrFromSlice(c.cache.ScopedValue(c.scope, []byte("h"+host)))
+ }
+ 
+ // PutByHost implements store.PutByHost
+@@ -22,7 +23,8 @@ func (c *cachefileStore) PutByHost(host string, ip netip.Addr) {
+ 
+ // GetByIP implements store.GetByIP
+ func (c *cachefileStore) GetByIP(ip netip.Addr) (string, bool) {
+-	return c.cache.GetByIP(ip)
++	v := c.cache.ScopedValue(c.scope, append([]byte("i"), ip.AsSlice()...))
++	return string(v), v != nil
+ }
+ 
+ // PutByIP implements store.PutByIP
+@@ -51,9 +53,10 @@ func (c *cachefileStore) FlushFakeIP() error {
+ }
+ 
+ func newCachefileStore(cache *cachefile.CacheFile, prefix netip.Prefix) *cachefileStore {
++	scope := []byte("\x00scope:" + prefix.Masked().String())
+ 	if prefix.Addr().Is6() {
+-		return &cachefileStore{cache.FakeIpStore6()}
++		return &cachefileStore{cache.FakeIpStore6(), scope}
+ 	} else {
+-		return &cachefileStore{cache.FakeIpStore()}
++		return &cachefileStore{cache.FakeIpStore(), scope}
+ 	}
+ }
+diff --git a/component/fakeip/pool.go b/component/fakeip/pool.go
+index 5392869..45811a8 100644
+--- a/component/fakeip/pool.go
++++ b/component/fakeip/pool.go
+@@ -11,11 +11,6 @@ import (
+ 	"go4.org/netipx"
+ )
+ 
+-const (
+-	offsetKey = "key-offset-fake-ip"
+-	cycleKey  = "key-cycle-fake-ip"
+-)
+-
+ type store interface {
+ 	GetByHost(host string) (netip.Addr, bool)
+ 	PutByHost(host string, ip netip.Addr)
+@@ -46,13 +41,15 @@ func (p *Pool) Lookup(host string) netip.Addr {
+ 
+ 	// RFC4343: DNS Case Insensitive, we SHOULD return result with all cases.
+ 	host = strings.ToLower(host)
+-	if ip, exist := p.store.GetByHost(host); exist {
++	if ip, exist := p.store.GetByHost(host); exist && p.allocatable(ip) {
+ 		return ip
+ 	}
+ 
+-	ip := p.get(host)
+-	p.store.PutByHost(host, ip)
+-	return ip
++	return p.get(host)
++}
++
++func (p *Pool) allocatable(ip netip.Addr) bool {
++	return !ip.Less(p.first) && ip.Less(p.last)
+ }
+ 
+ // LookBack return host with the fake ip
+@@ -60,6 +57,9 @@ func (p *Pool) LookBack(ip netip.Addr) (string, bool) {
+ 	p.mux.Lock()
+ 	defer p.mux.Unlock()
+ 
++	if !p.allocatable(ip) {
++		return "", false
++	}
+ 	return p.store.GetByIP(ip)
+ }
+ 
+@@ -68,7 +68,7 @@ func (p *Pool) Exist(ip netip.Addr) bool {
+ 	p.mux.Lock()
+ 	defer p.mux.Unlock()
+ 
+-	return p.store.Exist(ip)
++	return p.allocatable(ip) && p.store.Exist(ip)
+ }
+ 
+ // Gateway return gateway ip
+@@ -86,6 +86,12 @@ func (p *Pool) IPNet() netip.Prefix {
+ 	return p.ipnet
+ }
+ 
++// Persistent reports the selected storage backend, not write success.
++func (p *Pool) Persistent() bool {
++	_, disk := p.store.(*cachefileStore)
++	return disk
++}
++
+ // CloneFrom clone cache from old pool
+ func (p *Pool) CloneFrom(o *Pool) {
+ 	p.mux.Lock()
+@@ -94,15 +100,23 @@ func (p *Pool) CloneFrom(o *Pool) {
+ 	o.mux.Lock()
+ 	defer o.mux.Unlock()
+ 
+-	o.store.CloneTo(p.store)
+-
+-	// the allocation state only matches the cloned entries if both pools cover the same range
+-	if o.first == p.first && o.last == p.last {
+-		p.offset, p.cycle = o.offset, o.cycle
++	// A cursor is only valid for the mappings and range that produced it.
++	if o.first != p.first || o.last != p.last || p.Persistent() || o.Persistent() {
++		return
+ 	}
++	o.store.CloneTo(p.store)
++	p.offset, p.cycle = o.offset, o.cycle
+ }
+ 
+ func (p *Pool) get(host string) netip.Addr {
++	if s, ok := p.store.(*cachefileStore); ok {
++		ip, err := s.cache.AllocateIP(s.scope, host, p.first, p.last)
++		if err == nil {
++			return ip
++		}
++		// Never issue an address without a committed reverse mapping.
++		return netip.Addr{}
++	}
+ 	p.offset = p.offset.Next()
+ 
+ 	if !p.offset.Less(p.last) {
+@@ -115,10 +129,13 @@ func (p *Pool) get(host string) netip.Addr {
+ 	}
+ 
+ 	p.store.PutByIP(p.offset, host)
++	p.store.PutByHost(host, p.offset)
+ 	return p.offset
+ }
+ 
+ func (p *Pool) FlushFakeIP() error {
++	p.mux.Lock()
++	defer p.mux.Unlock()
+ 	err := p.store.FlushFakeIP()
+ 	if err == nil {
+ 		p.cycle = false
+@@ -127,32 +144,8 @@ func (p *Pool) FlushFakeIP() error {
+ 	return err
+ }
+ 
+-func (p *Pool) StoreState() {
+-	if s, ok := p.store.(*cachefileStore); ok {
+-		s.PutByHost(offsetKey, p.offset)
+-		if p.cycle {
+-			s.PutByHost(cycleKey, p.offset)
+-		}
+-	}
+-}
+-
+-func (p *Pool) restoreState() {
+-	if s, ok := p.store.(*cachefileStore); ok {
+-		if _, exist := s.GetByHost(cycleKey); exist {
+-			p.cycle = true
+-		}
+-
+-		if offset, exist := s.GetByHost(offsetKey); exist {
+-			if p.ipnet.Contains(offset) {
+-				p.offset = offset
+-			} else {
+-				_ = p.FlushFakeIP()
+-			}
+-		} else if s.Exist(p.first) {
+-			_ = p.FlushFakeIP()
+-		}
+-	}
+-}
++// The persistent cursor commits atomically with each new mapping.
++func (p *Pool) StoreState() {}
+ 
+ type Options struct {
+ 	IPNet netip.Prefix
+@@ -187,13 +180,11 @@ func New(options Options) (*Pool, error) {
+ 		cycle:   false,
+ 		ipnet:   options.IPNet,
+ 	}
+-	if options.Persistence {
++	if options.Persistence && cachefile.Cache().DB != nil {
+ 		pool.store = newCachefileStore(cachefile.Cache(), options.IPNet)
+ 	} else {
+ 		pool.store = newMemoryStore(options.Size)
+ 	}
+ 
+-	pool.restoreState()
+-
+ 	return pool, nil
+ }
+diff --git a/component/fakeip/range_test.go b/component/fakeip/range_test.go
+new file mode 100644
+index 0000000..0c99e70
+--- /dev/null
++++ b/component/fakeip/range_test.go
+@@ -0,0 +1,145 @@
++package fakeip
++
++import (
++	"fmt"
++	"net/netip"
++	"sync"
++	"testing"
++
++	"github.com/metacubex/bbolt"
++	"github.com/metacubex/mihomo/component/profile/cachefile"
++)
++
++func TestFakeIPPoolScope(t *testing.T) {
++	db, err := bbolt.Open(t.TempDir()+"/cache", 0600, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = db.Close() }()
++	db.MaxBatchDelay = 0
++	pool := func(prefix string, disk bool) *Pool {
++		t.Helper()
++		p, err := New(Options{IPNet: netip.MustParsePrefix(prefix), Size: 32})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if disk {
++			p.store = newCachefileStore(&cachefile.CacheFile{DB: db}, p.ipnet)
++
++		}
++		return p
++	}
++	for _, disk := range []bool{false, true} {
++		a := pool("198.18.0.0/24", disk)
++		if a.Persistent() != disk {
++			t.Fatal("wrong storage backend")
++		}
++		first := a.Lookup("one.invalid")
++		last := a.Lookup("two.invalid")
++		same := pool("198.18.0.1/24", disk)
++		if host, ok := a.LookBack(first); !ok || host != "one.invalid" {
++			t.Fatal("candidate cleared live entries")
++		}
++		same.CloneFrom(a)
++		third := same.Lookup("three.invalid")
++		if same.Lookup("one.invalid") != first || same.Lookup("two.invalid") != last || third == last || third == first {
++			t.Fatal("same subnet lost allocation state")
++		}
++		same.StoreState()
++		b := pool("198.19.0.0/24", disk)
++		if host, ok := same.LookBack(last); !ok || host != "two.invalid" {
++			t.Fatal("different candidate changed active state")
++		}
++		b.CloneFrom(same)
++		other := b.Lookup("two.invalid")
++		if !b.IPNet().Contains(other) || b.Exist(last) {
++			t.Fatal("old pool still visible")
++		}
++		if _, ok := b.LookBack(last); ok {
++			t.Fatal("reverse entry leaked")
++		}
++		again := pool("198.18.0.0/24", disk)
++		again.CloneFrom(b)
++		if disk {
++			if h, ok := again.LookBack(last); !ok || h != "two.invalid" {
++				t.Error("original pool should retain its mapping")
++			}
++			if one := again.Lookup("one.invalid"); one == again.Lookup("new.invalid") {
++				t.Error("reissued a just-returned address")
++			}
++			old := again.Lookup("late.invalid")
++			sameIP := same.Lookup("late.invalid")
++			if old != sameIP || old == same.Lookup("fresh.invalid") {
++				t.Error("same subnet instances allocated independently")
++			}
++			live := b.Lookup("active.invalid")
++			again.Lookup("active.invalid")
++			if h, ok := b.LookBack(live); !ok || h != "active.invalid" {
++				t.Error("late old-pool request changed new pool")
++			}
++		}
++		current := again.Lookup("two.invalid")
++		next := again.Lookup("four.invalid")
++		if next == current || !again.IPNet().Contains(current) {
++			t.Fatal("wrong allocation after rollback")
++		}
++		if host, ok := again.LookBack(current); !ok || host != "two.invalid" {
++			t.Fatal("round trip failed")
++		}
++		if err := again.FlushFakeIP(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	// A valid address in the wide pool can be reserved in a smaller subnet.
++	wide := pool("198.18.0.0/23", true)
++	for i := 0; i < 252; i++ {
++		wide.Lookup(fmt.Sprint(i, ".invalid"))
++	}
++	wide.StoreState()
++	small := pool("198.18.0.128/25", true)
++	small.CloneFrom(wide)
++	for _, host := range []string{"124.invalid", "125.invalid", "126.invalid", "127.invalid", "251.invalid"} {
++		addr := small.Lookup(host)
++		if addr.Less(small.first) || !addr.Less(small.last) {
++			t.Fatalf("reserved address %v", addr)
++		}
++	}
++	small.StoreState()
++	restored := pool("198.18.0.128/25", true)
++	restored.CloneFrom(pool("198.18.0.128/25", false))
++	if addr := restored.Lookup("next.invalid"); addr != netip.MustParseAddr("198.18.0.137") {
++		t.Fatal("memory pool replaced persistent cursor")
++	}
++	// Metadata cannot be read as a host or overwrite a hostname mapping.
++	meta := restored.Lookup("key-offset-fake-ip")
++	restored.Lookup("another.invalid")
++	if got := restored.Lookup("key-offset-fake-ip"); got != meta {
++		t.Fatal("metadata collision")
++	}
++	var wg sync.WaitGroup
++	for i := 0; i < 5; i++ {
++		wg.Add(3)
++		go func() { defer wg.Done(); restored.StoreState() }()
++		go func() { defer wg.Done(); restored.Lookup("concurrent.invalid") }()
++		go func() { defer wg.Done(); _ = restored.FlushFakeIP() }()
++	}
++	wg.Wait()
++
++	one := restored.Lookup("survives.invalid")
++	path := db.Path()
++	if err := db.Close(); err != nil {
++		t.Fatal(err)
++	}
++	ro, err := bbolt.Open(path, 0600, &bbolt.Options{ReadOnly: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	db = ro
++	readOnly := pool("198.18.0.128/25", true)
++	if got := readOnly.Lookup("cannot-save.invalid"); got.IsValid() {
++		t.Fatal("issued uncommitted address")
++	}
++	if host, ok := readOnly.LookBack(one); !ok || host != "survives.invalid" {
++		t.Fatal("write failure lost previous mapping")
++	}
++}
+diff --git a/component/profile/cachefile/scoped_fakeip.go b/component/profile/cachefile/scoped_fakeip.go
+new file mode 100644
+index 0000000..450fc4f
+--- /dev/null
++++ b/component/profile/cachefile/scoped_fakeip.go
+@@ -0,0 +1,66 @@
++package cachefile
++
++import (
++	"bytes"
++	"net/netip"
++
++	"github.com/metacubex/bbolt"
++)
++
++// Unscoped cache entries have no reliable prefix. Leave them for older
++// versions. Explicit family-wide FlushFakeIP still deletes every scope.
++func (c *FakeIpStore) ScopedValue(scope, key []byte) []byte {
++	if c.DB == nil {
++		return nil
++	}
++	var value []byte
++	_ = c.DB.View(func(tx *bbolt.Tx) error {
++		if family := tx.Bucket(c.bucketName); family != nil {
++			if b := family.Bucket(scope); b != nil {
++				value = bytes.Clone(b.Get(key))
++			}
++		}
++		return nil
++	})
++	return value
++}
++
++// AllocateIP rechecks a cache miss and advances the shared cursor inside
++// a single writer transaction. Overlapping old and new DNS services may
++// still be resolving names in the same or different subnets.
++func (c *FakeIpStore) AllocateIP(scope []byte, host string, first, last netip.Addr) (ip netip.Addr, err error) {
++	name := []byte("h" + host)
++	cursor := []byte("cursor")
++	err = c.DB.Batch(func(tx *bbolt.Tx) error {
++		family, err := tx.CreateBucketIfNotExists(c.bucketName)
++		if err != nil {
++			return err
++		}
++		b, err := family.CreateBucketIfNotExists(scope)
++		if err != nil {
++			return err
++		}
++		if saved, ok := netip.AddrFromSlice(b.Get(name)); ok && !saved.Less(first) && saved.Less(last) {
++			ip = saved
++			return nil
++		}
++		ip = first
++		if prev, ok := netip.AddrFromSlice(b.Get(cursor)); ok && !prev.Less(first) && prev.Less(last.Prev()) {
++			ip = prev.Next()
++		}
++		reverse := append([]byte("i"), ip.AsSlice()...)
++		if old := b.Get(reverse); old != nil {
++			if err = b.Delete(append([]byte("h"), old...)); err != nil {
++				return err
++			}
++		}
++		if err = b.Put(reverse, []byte(host)); err != nil {
++			return err
++		}
++		if err = b.Put(name, ip.AsSlice()); err != nil {
++			return err
++		}
++		return b.Put(cursor, ip.AsSlice())
++	})
++	return
++}
+diff --git a/dns/middleware.go b/dns/middleware.go
+index fa6cb68..75ee492 100644
+--- a/dns/middleware.go
++++ b/dns/middleware.go
+@@ -163,6 +163,9 @@ func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakei
+ 					return handleMsgWithEmptyAnswer(r), nil
+ 				}
+ 				ip := fakePool.Lookup(host)
++				if !ip.IsValid() {
++					return new(D.Msg).SetRcode(r, D.RcodeServerFailure), nil
++				}
+ 				rr = &D.A{
+ 					Hdr: D.RR_Header{Name: q.Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: dnsDefaultTTL},
+ 					A:   ip.AsSlice(),
+@@ -172,6 +175,9 @@ func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakei
+ 					return handleMsgWithEmptyAnswer(r), nil
+ 				}
+ 				ip := fakePool6.Lookup(host)
++				if !ip.IsValid() {
++					return new(D.Msg).SetRcode(r, D.RcodeServerFailure), nil
++				}
+ 				rr = &D.AAAA{
+ 					Hdr:  D.RR_Header{Name: q.Name, Rrtype: D.TypeAAAA, Class: D.ClassINET, Ttl: dnsDefaultTTL},
+ 					AAAA: ip.AsSlice(),

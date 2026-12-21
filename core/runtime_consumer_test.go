@@ -34,6 +34,8 @@ func TestRuntimeConsumers(t *testing.T) {
 	isRunning = true
 	t.Run("switch", checkRuntimeSwitch)
 	t.Run("dns", checkResolver)
+	t.Run("dnsPaths", checkDNSPaths)
+	t.Run("fakeIPChange", checkFakeIPChange)
 	t.Run("inbound", checkInbound)
 	t.Run("lifecycle", checkListenerLifecycle)
 	t.Run("range", checkRangeRollback)
@@ -42,7 +44,10 @@ func TestRuntimeConsumers(t *testing.T) {
 
 func installFixture(t *testing.T, body string) map[string]any {
 	t.Helper()
-	buf := []byte("profile: {store-selected: false}\n" + body)
+	if !strings.HasPrefix(body, "profile:") {
+		body = "profile: {store-selected: false}\n" + body
+	}
+	buf := []byte(body)
 	next, groups, err := prepareDocument(buf)
 	if err != nil {
 		t.Fatal(err)

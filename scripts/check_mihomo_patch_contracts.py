@@ -68,6 +68,7 @@ CONTRACTS = {
         "TestAutomaticPullConditionalReceipt",
     )),
     "rule-snapshot.patch": ("rules/provider", ("TestRuleStrategyPublication",)),
+    "fake-ip-pool-scope.patch": ("component/fakeip", ("TestFakeIPPoolScope",)),
 }
 
 

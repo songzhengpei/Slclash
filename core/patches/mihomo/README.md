@@ -22,6 +22,8 @@
 
 [`rule-snapshot.patch`](rule-snapshot.patch) publishes a complete rule strategy atomically on refresh. Traffic matching, count queries and API serialization can overlap automatic refreshes outside the app lock. The pinned code races under `go test -race ./providerbridge -run TestRuleSnapshotDuringRefresh`. This patch keeps parsing, empty lists, rule order and failure handling unchanged.
 
+[`fake-ip-pool-scope.patch`](fake-ip-pool-scope.patch) prevents DNS replies and reverse mappings from using addresses outside the active pool. Mihomo clones pools and opens the shared cache while preparing a new configuration, before an app-level cleanup would be safe. Candidate creation is read-only. Memory reuse requires matching allocation bounds. Persistent records use masked prefix sub-buckets within the existing address family. A cache miss rechecks and commits both directions and the cursor in one transaction. Unscoped entries have no trustworthy prefix, so the first run starts cold and leaves the older cache intact. An explicit family flush clears all its scopes. A failed allocation returns DNS SERVFAIL without invalidating old mappings. Run `go test -race ./component/fakeip` and the wrapper's `TestRuntimeConsumers` to check switching, persistence and reloads.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

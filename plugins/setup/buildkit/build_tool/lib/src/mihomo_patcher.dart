@@ -29,6 +29,7 @@ class MihomoPatcher {
       'https-redirect-guard.patch',
       'provider-observation.patch',
       'rule-snapshot.patch',
+      'fake-ip-pool-scope.patch',
     ]) {
       _applyPatch(name);
     }
