@@ -4,7 +4,7 @@
 
 ## 如何核对
 
-在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。表中行号对应 14cca559 的应用源码。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
+在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。表中行号已随 7354 刷新，对应 8da75c9f 的应用源码。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
 
 430 个文件中，71 个文件含 264 个需核对的调用。97 处对话框、25 处弹层、45 处页面跳转、26 处系统交接、71 处提示或可能展示错误的共用调用。同一条路径可以包含多处调用。静态分析包含共用控件、旧布局和非 Android 分支，无法遍历动态回调、所有插件内部弹窗及系统 UI。表中数字不计入已通过的页面或动作数。
 
