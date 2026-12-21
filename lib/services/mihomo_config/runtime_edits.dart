@@ -128,9 +128,29 @@ bool sensitiveOverride(String key, dynamic edit) {
 bool _hasSecrets(Document edits) =>
     edits.entries.any((e) => sensitiveOverride(e.key, e.value));
 
+bool _changesTransport(Document changes) => changes.keys.any(
+  (key) => const {
+    'type',
+    'network',
+    'plugin',
+    'url',
+    'path',
+  }.contains(pathOf(key).first),
+);
+
+bool _redirects(Document changes) => changes.keys.any(
+  (key) => const {'server', 'port', 'listen'}.contains(pathOf(key).first),
+);
+String _authFingerprint(Document row) => _fingerprint({
+  for (final e in row.entries)
+    if (_credentialKey.hasMatch(e.key) || _privateData(e.value)) e.key: e.value,
+});
+
 // Never store an unedited endpoint or any original credential in the delta.
 Document _identity(Document before, Document changes) => {
   'type': before['type'],
+  if (_redirects(changes)) 'sourceAuth': _authFingerprint(before),
+  if (_changesTransport(changes)) 'sourceRow': _fingerprint(before),
   if (_hasSecrets(changes))
     'peer': _fingerprint([before['server'], before['port'], before['listen']]),
 };
@@ -138,6 +158,13 @@ Document _identity(Document before, Document changes) => {
 bool _matchesIdentity(dynamic identity, Document row, Document changes) {
   if (identity is! Map) return row['type'] == null && !_hasSecrets(changes);
   if (identity['type'] != row['type']) return false;
+  if (_changesTransport(changes) &&
+      identity['sourceRow'] != _fingerprint(row)) {
+    return false;
+  }
+  if (_redirects(changes) && identity['sourceAuth'] != _authFingerprint(row)) {
+    return false;
+  }
   return !_hasSecrets(changes) ||
       identity['peer'] == _identity(row, changes)['peer'];
 }
@@ -189,6 +216,7 @@ Document mergeNamedIntent({
   final nodes = Document.from(fresh['nodes'] as Map? ?? {});
   final identities = Document.from(fresh['identities'] as Map? ?? {});
   final oldIdentities = previous['identities'] as Map? ?? {};
+  final suspended = <String>{};
   bool prefix(List<String> a, List<String> b) =>
       a.length <= b.length && deepConfigEquals(a, b.take(a.length).toList());
   final reset = resets.map(pathOf).where((p) => p.first == section).toList();
@@ -198,25 +226,25 @@ Document mergeNamedIntent({
     if (start.containsKey(name) && !now.containsKey(name)) continue;
     final touched = diffStructuralChanges(start[name] ?? {}, now[name] ?? {});
     final choices = Document.from(nodes[name] as Map? ?? {});
+    final retained = <String, dynamic>{};
     for (final leaf in (entry.value as Map).entries) {
       final path = pathOf(leaf.key as String);
       if (reset.any((r) => prefix(r, [section, name, ...path])) ||
           touched.any((c) => prefix(c.path, path) || prefix(path, c.path))) {
         continue;
       }
+      retained[leaf.key as String] = leaf.value;
       choices[leaf.key as String] = leaf.value;
     }
     if (choices.isEmpty) continue;
     nodes[name] = choices;
-    if (oldIdentities.containsKey(name)) {
-      final guard = oldIdentities[name] as Map;
-      if (!identities.containsKey(name) ||
-          guard['type'] != base[name]?['type'] ||
-          guard.containsKey('peer') && _hasSecrets(choices)) {
-        identities[name] = guard;
-      }
-    } else if (previous['version'] != 2) {
-      identities.remove(name);
+    if (retained.isNotEmpty &&
+        (base[name] == null ||
+            !_matchesIdentity(oldIdentities[name], base[name]!, retained))) {
+      suspended.add(name);
+      identities[name] = oldIdentities[name];
+    } else if (base[name] != null) {
+      identities[name] = _identity(base[name]!, choices);
     }
   }
   for (final pin in pins.map(pathOf).where((p) => p.first == section)) {
@@ -226,7 +254,8 @@ Document mergeNamedIntent({
     final choices = Document.from(nodes[name] as Map? ?? {});
     choices[jsonEncode(path)] = {'set': valueAt(now[name], path)};
     nodes[name] = choices;
-    identities[name] = _identity(base[name]!, choices);
+    if (!suspended.contains(name))
+      identities[name] = _identity(base[name]!, choices);
   }
   if (nodes.isEmpty && fresh.isEmpty) return {};
   return {...fresh, 'version': 2, 'nodes': nodes, 'identities': identities};
@@ -252,6 +281,19 @@ Iterable<StructuralChange> _leafChanges(StructuralChange change) sync* {
   } else {
     yield change;
   }
+}
+
+Document providerGuard(Document inherited, List<String> path) {
+  final row = valueAt(inherited, path.take(2));
+  return {
+    'existingProvider': true,
+    if (row is Map) ...{
+      'providerType': row['type'],
+      'providerOrigin': _fingerprint([row['url'], row['path']]),
+      if (const {'type', 'url', 'path'}.contains(path[2]))
+        'providerRow': _fingerprint(row),
+    },
+  };
 }
 
 Document makeEdits(Document inherited, Document draft) {
@@ -303,7 +345,7 @@ Document makeEdits(Document inherited, Document draft) {
         'newProvider': true,
       if (path.length > 2 &&
           const {'rule-providers', 'proxy-providers'}.contains(path.first))
-        'existingProvider': true,
+        ...providerGuard(inherited, path),
       if (change.type == StructuralChangeType.remove)
         'remove': true
       else
@@ -323,6 +365,7 @@ Document overlayEdits(
   Document edits, {
   Set<String>? conflicts,
   bool global = false,
+  String? ownerScope,
 }) {
   if (edits.isEmpty) return base;
   final changes = <StructuralChange>[];
@@ -331,17 +374,30 @@ Document overlayEdits(
     final edit = entry.value as Map;
     final old = valueAt(base, path);
     if (global && sensitiveOverride(entry.key, edit)) {
-      conflicts?.add(entry.key);
-      continue;
+      final owners = edit['owners'];
+      if (owners is! List || owners.isEmpty) {
+        conflicts?.add(entry.key);
+        continue;
+      }
+      if (ownerScope == null || !owners.contains(ownerScope)) continue;
     }
     if (edit['newProvider'] == true && old != null) {
       conflicts?.add(entry.key);
       continue;
     }
-    if (edit['existingProvider'] == true &&
-        valueAt(base, path.take(2)) is! Map) {
-      conflicts?.add(entry.key);
-      continue;
+    if (edit['existingProvider'] == true) {
+      final provider = valueAt(base, path.take(2));
+      final guard = providerGuard(base, path);
+      final transport = guard.containsKey('providerRow');
+      if (provider is! Map ||
+          edit.containsKey('providerType') &&
+              edit['providerType'] != guard['providerType'] ||
+          transport && edit['providerRow'] != guard['providerRow'] ||
+          sensitiveOverride(entry.key, edit) &&
+              edit['providerOrigin'] != guard['providerOrigin']) {
+        conflicts?.add(entry.key);
+        continue;
+      }
     }
     if (edit.containsKey('base') && edit['base'] != _fingerprint(old)) {
       conflicts?.add(entry.key);
@@ -461,4 +517,40 @@ class RuntimeInput {
   final Document store;
   final String scope;
   final bool script;
+}
+
+// Names are lookup keys only. Keep user-supplied identifiers out of review text.
+List<String>? describeNamedChanges(
+  List before,
+  List after, {
+  required String Function(int, List<String>) field,
+  required String Function(String, String) t,
+}) {
+  final from = _byName(before), to = _byName(after);
+  if (from == null || to == null) return null;
+  final positions = {for (final (i, key) in from.keys.indexed) key: i};
+  final rows = <String>[];
+  for (final (i, key) in from.keys.indexed) {
+    if (!to.containsKey(key)) rows.add('#${i + 1} ${t("移除", "Remove")}');
+  }
+  for (final (i, key) in to.keys.indexed) {
+    final old = positions[key];
+    if (old == null) {
+      rows.add('#${i + 1} ${t("新增", "Add")}');
+      continue;
+    }
+    final fields = diffStructuralChanges(
+      from[key]!,
+      to[key]!,
+    ).map((ch) => field(i, ch.path));
+    if (old == i && fields.isEmpty) continue;
+    rows.add(
+      [
+        if (old != i) '#${old + 1} →',
+        '#${i + 1}',
+        if (fields.isNotEmpty) fields.join(', '),
+      ].join(' '),
+    );
+  }
+  return rows;
 }

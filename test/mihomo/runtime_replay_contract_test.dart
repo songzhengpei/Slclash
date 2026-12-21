@@ -165,4 +165,64 @@ void main() {
       expect(overlayEdits(original, delta, global: true), original);
     },
   );
+
+  test('a pin cannot unquarantine a secret or point to an old index', () async {
+    final changed = source(false);
+    changed['proxies'][0]['password'] = 'private';
+    final store = {'42/owner': makeEdits(source(false), changed)};
+    final refreshed = source(false);
+    refreshed['proxies'][0]['server'] = 'new.invalid';
+    final d = RuntimeDraft(
+      await materialize(refreshed, store),
+      Config(
+        currentProfileId: 42,
+        themeProps: const ThemeProps(),
+        runtimeOverrides: store,
+      ),
+    )..pin(['proxies', '0', 'udp']);
+    d.values['proxies'] = (d.values['proxies'] as List).reversed.toList();
+    expect(d.isPinned(['proxies', '1', 'udp']), true);
+    expect(d.isPinned(['proxies', '0', 'udp']), false);
+    expect(
+      jsonEncode(overlayEdits(refreshed, d.pending)),
+      isNot(contains('private')),
+    );
+  });
+  test('upstream credentials cannot enter an explicitly changed transport', () {
+    final edit = makeEdits(source(false), source(false, kind: 'http'));
+    final upstream = source(false);
+    upstream['proxies'][0]['password'] = 'new';
+    final bad = <String>{};
+    expect(overlayEdits(upstream, edit, conflicts: bad), upstream);
+    expect(bad, isNotEmpty);
+    Document provider(String type, {bool changed = false}) => {
+      'proxy-providers': {
+        'a.b/c': {
+          'type': type,
+          if (changed)
+            'header': {
+              'Authorization': ['private'],
+            },
+        },
+      },
+    };
+    final delta = makeEdits(provider('http'), provider('file'));
+    final next = provider('http', changed: true);
+    expect(overlayEdits(next, delta), next);
+  });
+
+  test('reset a whole row by name, including a new insertion', () async {
+    final d = RuntimeDraft(
+      await materialize(source(false), {}),
+      const Config(currentProfileId: 42, themeProps: ThemeProps()),
+    );
+    d.values['proxies'] = (d.values['proxies'] as List).reversed.toList();
+    d.update(['proxies', '0', 'port'], 42);
+    d.reset(['proxies', '0']);
+    expect(valueAt(d.values, ['proxies', '0', 'name']), 'B');
+    expect(valueAt(d.values, ['proxies', '0', 'port']), 1081);
+    d.update(['proxies', '2'], {'name': 'C', 'type': 'direct'});
+    d.reset(['proxies', '2']);
+    expect(d.values['proxies'], hasLength(2));
+  });
 }

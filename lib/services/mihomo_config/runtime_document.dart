@@ -234,6 +234,7 @@ class RuntimeDocument {
           editsIn(store, globalScope),
           conflicts: conflicts,
           global: true,
+          ownerScope: input.scope,
         );
 
   Document intent(Document store, {Set<String>? skipped}) {

@@ -21,7 +21,22 @@ class RuntimeDraft {
   late Document initial;
   late Document values;
   final Set<String> resetKeys = {};
-  final Set<String> pinned = {};
+  final Set<String> _fixed = {};
+  Set<String> get pinned {
+    final keys = {..._fixed};
+    for (final pin in _namedPins.map(pathOf)) {
+      final rows = values[pin.first];
+      if (rows is! List) continue;
+      final i = rows.indexWhere((r) => r is Map && r['name'] == pin[1]);
+      final path = [pin.first, '$i', ...pin.skip(2)];
+      if (i >= 0 && namedRow(values, path) == pin[1]) {
+        keys.add(jsonEncode(path));
+      }
+    }
+    return keys;
+  }
+
+  bool isPinned(List<String> path) => pinned.contains(jsonEncode(path));
   final Set<String> _namedPins = {};
   final Set<String> _namedResets = {};
   bool get changesTemplate => false;
@@ -33,13 +48,18 @@ class RuntimeDraft {
 
   void _load() {
     inherited = document.forScope(scope, store);
-    initial = overlayEdits(inherited, existing, global: global);
+    initial = overlayEdits(
+      inherited,
+      existing,
+      global: global,
+      ownerScope: document.input.scope,
+    );
     values = deepCopyConfigValue(initial) as Document;
     resetAll = false;
     resetKeys.clear();
     _namedResets.clear();
     _namedPins.clear();
-    pinned.clear();
+    _fixed.clear();
   }
 
   void switchScope(bool all) {
@@ -52,7 +72,7 @@ class RuntimeDraft {
       resetAll = true;
       _namedResets.clear();
       _namedPins.clear();
-      pinned.clear();
+      _fixed.clear();
       values = deepCopyConfigValue(inherited) as Document;
       return;
     }
@@ -61,10 +81,25 @@ class RuntimeDraft {
       _namedResets.add(jsonEncode([path.first, name, ...path.skip(2)]));
     }
     final mapped = correspondingPath(values, inherited, path);
+    if (name != null && path.length == 2) {
+      final rows = inherited[path.first];
+      // Ambiguous upstream names cannot be treated as an insertion.
+      if (mapped == null &&
+          rows is List &&
+          rows.any((r) => r is Map && r['name'] == name))
+        return;
+      resetKeys.add(jsonEncode(path));
+      update(
+        path,
+        mapped == null ? null : deepCopyConfigValue(valueAt(inherited, mapped)),
+        remove: mapped == null,
+      );
+      return;
+    }
     if (mapped == null) return;
     final key = jsonEncode(path);
     resetKeys.add(key);
-    pinned.removeWhere(
+    _fixed.removeWhere(
       (k) => deepConfigEquals(pathOf(k).take(path.length).toList(), path),
     );
     final parent = valueAt(inherited, mapped.take(mapped.length - 1));
@@ -98,7 +133,7 @@ class RuntimeDraft {
       parent = parent[field];
     }
     if (parent is List || parent is Map) return;
-    pinned.add(jsonEncode(path));
+    _fixed.add(jsonEncode(path));
   }
 
   void update(List<String> path, dynamic value, {bool remove = false}) {
@@ -109,7 +144,7 @@ class RuntimeDraft {
         (k) => deepConfigEquals(pathOf(k).take(stable.length).toList(), stable),
       );
     }
-    pinned.removeWhere(
+    _fixed.removeWhere(
       (k) => deepConfigEquals(pathOf(k).take(path.length).toList(), path),
     );
     final parent = valueAt(values, path.take(path.length - 1));
@@ -183,7 +218,7 @@ class RuntimeDraft {
         edits[entry.key] = entry.value;
       }
     }
-    for (final key in pinned) {
+    for (final key in _fixed) {
       final path = pathOf(key);
       final parent = valueAt(values, path.take(path.length - 1));
       if (parent is Map &&
@@ -192,7 +227,7 @@ class RuntimeDraft {
         edits[key] = {
           if (path.length > 2 &&
               {'proxy-providers', 'rule-providers'}.contains(path.first))
-            'existingProvider': true,
+            ...providerGuard(inherited, path),
           'set': parent[path.last],
         };
       }
