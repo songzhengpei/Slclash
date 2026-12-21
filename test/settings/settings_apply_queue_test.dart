@@ -101,6 +101,40 @@ void main() {
     });
   }
 
+  for (final failed in [false, true]) {
+    test(
+      'redacted service recovery is independent of disk, failed=$failed',
+      () {
+        fakeAsync((clock) {
+          final statuses = <SettingsApplyStatus>[];
+          final queue = SettingsApplyQueue(
+            baseline: initial,
+            read: () => initial,
+            canApply: () => true,
+            apply: (_, _, _) async => throw SettingsApplyFailure(
+              'private',
+              restoreError: failed ? 'private' : null,
+              previousConfirmed: !failed,
+            ),
+            restorePreferences: (_) async {},
+            onStatus: statuses.add,
+          );
+          queue.savedEdit(() async {});
+          clock.elapse(const Duration(seconds: 1));
+          clock.flushMicrotasks();
+          expect(statuses.last.phase, SettingsApplyPhase.failed);
+          expect(statuses.last.preferencesRestored, true);
+          expect(
+            statuses.last.recovery,
+            failed ? RuntimeRecovery.failed : RuntimeRecovery.confirmed,
+          );
+          expect(statuses.last.error, isNot(contains('private')));
+          queue.dispose();
+        });
+      },
+    );
+  }
+
   test('a rejected preference write reports compensation failure', () {
     final events = <DiagnosticEvent>[];
     BetaDiagnostics.observerForTesting = (event, _) => events.add(event);
@@ -125,6 +159,9 @@ void main() {
       expect(statuses.last.phase, SettingsApplyPhase.failed);
       expect(statuses.last.error, contains('preference restore failed'));
       expect(statuses.last.error, contains('not acknowledged'));
+      expect(statuses.last.preferencesRestored, false);
+      expect(statuses.last.recovery, RuntimeRecovery.unknown);
+      expect(statuses.last.error, isNot(contains('apply error')));
       expect(events, [
         DiagnosticEvent.preferenceRestoreFailed,
         DiagnosticEvent.settingsRejected,

@@ -8,8 +8,18 @@ import '../mihomo_config/structural_config_diff.dart';
 
 enum SettingsApplyPhase { idle, pending, applying, applied, deferred, failed }
 
+enum RuntimeRecovery { unknown, confirmed, failed }
+
 class SettingsApplyStatus {
-  const SettingsApplyStatus(this.phase, {this.reconnect = false, this.error});
+  const SettingsApplyStatus(
+    this.phase, {
+    this.reconnect = false,
+    this.error,
+    this.recovery = RuntimeRecovery.unknown,
+    this.preferencesRestored,
+  });
+  final RuntimeRecovery recovery;
+  final bool? preferencesRestored;
   final SettingsApplyPhase phase;
   final bool reconnect;
   final String? error;
@@ -230,6 +240,11 @@ class SettingsApplyQueue {
             DiagnosticEvent.settingsRolledBack,
           _ => DiagnosticEvent.settingsRejected,
         };
+        final recovery = switch (result) {
+          DiagnosticEvent.settingsRollbackFailed => RuntimeRecovery.failed,
+          DiagnosticEvent.settingsRolledBack => RuntimeRecovery.confirmed,
+          _ => RuntimeRecovery.unknown,
+        };
         // The runtime may have re-acknowledged A as part of compensating B.
         // That does not acknowledge the preference rollback below. Replaying
         // it in finally would overwrite a persistence failure with idle.
@@ -260,13 +275,15 @@ class SettingsApplyQueue {
           _restoring = false;
           await persistence;
           if (!valid()) return;
-        } catch (restoreError) {
+        } catch (_) {
           if (!valid()) return;
           operation.record(DiagnosticEvent.preferenceRestoreFailed);
           onStatus(
             SettingsApplyStatus(
               SettingsApplyPhase.failed,
-              error: '$error; preference restore failed: $restoreError',
+              error: 'preference restore failed: not acknowledged',
+              recovery: recovery,
+              preferencesRestored: false,
             ),
           );
           return;
@@ -274,7 +291,12 @@ class SettingsApplyQueue {
           _restoring = false;
         }
         onStatus(
-          SettingsApplyStatus(SettingsApplyPhase.failed, error: '$error'),
+          SettingsApplyStatus(
+            SettingsApplyPhase.failed,
+            error: result.name,
+            recovery: recovery,
+            preferencesRestored: true,
+          ),
         );
       }
     } finally {

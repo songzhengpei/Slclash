@@ -29,14 +29,43 @@ class SettingsApplyFeedback extends ConsumerWidget {
       final zh =
           Localizations.maybeLocaleOf(localContext)?.languageCode == 'zh';
       String text(String cn, String en) => zh ? cn : en;
+      final recovery = [
+        switch (status.recovery) {
+          RuntimeRecovery.confirmed => text(
+            '服务已确认恢复到上次提交。',
+            'The service confirmed the previous configuration.',
+          ),
+          RuntimeRecovery.failed => text(
+            '服务回退失败，请重连并核对运行配置。',
+            'Service restore failed. Reconnect and check runtime settings.',
+          ),
+          RuntimeRecovery.unknown => text(
+            '当前服务状态尚未核实。',
+            'Service state is unverified.',
+          ),
+        },
+        if (status.preferencesRestored == false)
+          text(
+            '本地设置恢复失败，请核对已保存的内容。',
+            'Local restore failed. Check saved settings.',
+          )
+        else if (status.preferencesRestored == true)
+          text(
+            '本地设置已回退，后续修改保留。',
+            'Local settings rolled back. Later edits were kept.',
+          ),
+      ].join('\n');
       final message = switch (status.phase) {
-        SettingsApplyPhase.applied => text('设置已生效', 'Settings applied'),
+        SettingsApplyPhase.applied => text(
+          '设置已提交，运行结果待核对',
+          'Settings submitted. Check runtime results.',
+        ),
         SettingsApplyPhase.deferred => text(
-          '设置已保存，下次启动或恢复时生效',
-          'Saved; applies on next start or resume',
+          '设置待应用，启动或恢复后核对',
+          'Pending. Check after start or resume.',
         ),
         SettingsApplyPhase.failed =>
-          "${text('设置应用失败', 'Settings application failed')}\n${status.error ?? ''}",
+          "${text('设置应用失败', 'Settings application failed')}\n$recovery",
         SettingsApplyPhase.applying when status.reconnect => text(
           '正在应用设置，VPN 将短暂重连',
           'Applying settings; VPN will briefly reconnect',
@@ -56,9 +85,7 @@ class SettingsApplyFeedback extends ConsumerWidget {
       } else if (status.phase == SettingsApplyPhase.failed) {
         globalState
             .showCommonDialog<bool>(
-              child: SettingsApplyFailureDialog(
-                message: status.error ?? message,
-              ),
+              child: SettingsApplyFailureDialog(message: recovery),
             )
             .then((value) {
               if (value == true) retry();
