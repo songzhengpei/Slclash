@@ -2,6 +2,10 @@
 
 [`proxy-only-traffic.patch`](proxy-only-traffic.patch) adds separate upload and download counters for proxied traffic while retaining the existing totals. It excludes direct and compatible outbounds from the proxy counters.
 
+[`udp-payload.patch`](udp-payload.patch) caps UDP upload counters at the submitted payload length when a stream adapter reports additional framing bytes. The adapter result and error are preserved. It follows the proxy traffic patch.
+
+[`udp-inbound-address.patch`](udp-inbound-address.patch) carries the actual listener address into VMess and VLESS XUDP and Sudoku UDP packets so IN-PORT can match. Peer and destination addresses keep their own meaning.
+
 [`vpn-runtime-hooks.patch`](vpn-runtime-hooks.patch) lets Android publish its VPN socket and application lookup callbacks safely. A socket keeps the callback selected when its dial or listen operation was prepared.
 
 [`anytls-network-handover.patch`](anytls-network-handover.patch) retires AnyTLS transports from the previous Android network. An active stream may finish on its existing transport. A later stream will only reuse a session from the current network generation.

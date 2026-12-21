@@ -1,0 +1,82 @@
+diff --git a/listener/sing_vless/server.go b/listener/sing_vless/server.go
+index f9d6a0b..da9d97b 100644
+--- a/listener/sing_vless/server.go
++++ b/listener/sing_vless/server.go
+@@ -327,6 +327,8 @@ func (l *Listener) AddrList() (addrList []net.Addr) {
+ 
+ func (l *Listener) HandleConn(conn net.Conn, tunnel C.Tunnel, additions ...inbound.Addition) {
+ 	ctx := sing.WithAdditions(context.TODO(), additions...)
++	// XUDP virtual connections do not expose the accepted socket address.
++	ctx = sing.WithInAddr(ctx, conn.LocalAddr())
+ 	if l.decryption != nil {
+ 		c, err := l.decryption.Handshake(conn, nil)
+ 		if err != nil {
+diff --git a/listener/sing_vmess/server.go b/listener/sing_vmess/server.go
+index 160020c..dd402b3 100644
+--- a/listener/sing_vmess/server.go
++++ b/listener/sing_vmess/server.go
+@@ -339,6 +339,8 @@ func (l *Listener) AddrList() (addrList []net.Addr) {
+ 
+ func (l *Listener) HandleConn(conn net.Conn, tunnel C.Tunnel, additions ...inbound.Addition) {
+ 	ctx := sing.WithAdditions(context.TODO(), additions...)
++	// XUDP virtual connections do not expose the accepted socket address.
++	ctx = sing.WithInAddr(ctx, conn.LocalAddr())
+ 	err := l.service.NewConnection(ctx, conn, metadata.Metadata{
+ 		Protocol: "vmess",
+ 		Source:   metadata.SocksaddrFromNet(conn.RemoteAddr()),
+diff --git a/listener/sudoku/server.go b/listener/sudoku/server.go
+index 0e9371a..a7c7b58 100644
+--- a/listener/sudoku/server.go
++++ b/listener/sudoku/server.go
+@@ -187,6 +187,7 @@ func (l *Listener) handleUoTSession(conn net.Conn, tunnel C.Tunnel, additions ..
+ 			payload: payload,
+ 			writer:  writer,
+ 			rAddr:   remoteAddr,
++			lAddr:   conn.LocalAddr(),
+ 		}
+ 		cPacket.rAddr = N.NewCustomAddr(C.SUDOKU.String(), connID, cPacket.rAddr) // for tunnel's handleUDPConn
+ 		tunnel.HandleUDPPacket(inbound.NewPacket(target, cPacket, C.SUDOKU, additions...))
+@@ -197,6 +198,7 @@ type uotPacket struct {
+ 	payload []byte
+ 	writer  *sudoku.UoTPacketConn
+ 	rAddr   net.Addr
++	lAddr   net.Addr
+ }
+ 
+ func (p *uotPacket) Data() []byte {
+@@ -212,6 +214,8 @@ func (p *uotPacket) Drop() {
+ 	p.payload = nil
+ }
+ 
++func (p *uotPacket) InAddr() net.Addr { return p.lAddr }
++
+ func (p *uotPacket) LocalAddr() net.Addr {
+ 	return p.rAddr
+ }
+diff --git a/listener/sudoku/udp_address_test.go b/listener/sudoku/udp_address_test.go
+new file mode 100644
+index 0000000..29aedeb
+--- /dev/null
++++ b/listener/sudoku/udp_address_test.go
+@@ -0,0 +1,21 @@
++package sudoku
++
++import (
++	"net"
++	"testing"
++
++	"github.com/metacubex/mihomo/adapter/inbound"
++	C "github.com/metacubex/mihomo/constant"
++	"github.com/metacubex/mihomo/transport/socks5"
++)
++
++func TestUDPKeepsListenerAddress(t *testing.T) {
++	p := &uotPacket{
++		rAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 12345},
++		lAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 9999},
++	}
++	_, m := inbound.NewPacket(socks5.ParseAddr("127.0.0.3:53"), p, C.SUDOKU)
++	if m.SrcPort != 12345 || m.InPort != 9999 || m.DstPort != 53 || m.InIP.String() != "127.0.0.1" {
++		t.Fatalf("unexpected UDP ports %d / %d / %d, listener address %v", m.SrcPort, m.InPort, m.DstPort, m.InIP)
++	}
++}

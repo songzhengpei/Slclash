@@ -1,0 +1,67 @@
+diff --git a/tunnel/statistic/tracker.go b/tunnel/statistic/tracker.go
+index 706d0ef..bb5a40f 100644
+--- a/tunnel/statistic/tracker.go
++++ b/tunnel/statistic/tracker.go
+@@ -191,7 +191,12 @@ func (ut *udpTracker) WaitReadFrom() (data []byte, put func(), addr net.Addr, er
+ 
+ func (ut *udpTracker) WriteTo(b []byte, addr net.Addr) (int, error) {
+ 	n, err := ut.PacketConn.WriteTo(b, addr)
++	// Some UDP-over-stream writers report the frame length including the
++	// address and length header. Count at most the submitted payload.
+ 	upload := int64(n)
++	if n > len(b) {
++		upload = int64(len(b))
++	}
+ 	if ut.pushToManager {
+ 		ut.manager.PushUploaded(ut.OutboundType(), upload)
+ 	}
+diff --git a/tunnel/statistic/udp_payload_test.go b/tunnel/statistic/udp_payload_test.go
+new file mode 100644
+index 0000000..a7c098d
+--- /dev/null
++++ b/tunnel/statistic/udp_payload_test.go
+@@ -0,0 +1,44 @@
++package statistic
++
++import (
++	"io"
++	"net"
++	"testing"
++
++	C "github.com/metacubex/mihomo/constant"
++)
++
++type framedWriter struct {
++	C.PacketConn
++	n   int
++	err error
++}
++
++func (f framedWriter) WriteTo([]byte, net.Addr) (int, error) { return f.n, f.err }
++func (framedWriter) OutboundType() C.AdapterType             { return C.Shadowsocks }
++func (framedWriter) RemoteDestination() string               { return "" }
++func (framedWriter) Chains() C.Chain                         { return nil }
++func (framedWriter) ProviderChains() C.Chain                 { return nil }
++
++func TestUDPTracksPayloadBytes(t *testing.T) {
++	for _, tc := range []struct {
++		size int
++		n    int
++		err  error
++		want int64
++	}{
++		{13, 22, nil, 13}, {13, 13, nil, 13}, {13, 4, io.ErrShortWrite, 4},
++		{13, 0, io.ErrClosedPipe, 0}, {13, 22, io.ErrShortWrite, 13}, {0, 9, nil, 0},
++	} {
++		m := new(Manager)
++		c := NewUDPTracker(framedWriter{n: tc.n, err: tc.err}, m, &C.Metadata{}, nil, 0, 0, true)
++		if n, err := c.WriteTo(make([]byte, tc.size), nil); n != tc.n || err != tc.err {
++			t.Fatalf("adapter result changed: %d %v", n, err)
++		}
++		all, _ := m.Total()
++		proxied, _ := m.ProxyTotal()
++		if all != tc.want || proxied != tc.want || c.UploadTotal.Load() != tc.want {
++			t.Errorf("writer returned %d, want %d, got %d total %d proxied %d connection", tc.n, tc.want, all, proxied, c.UploadTotal.Load())
++		}
++	}
++}

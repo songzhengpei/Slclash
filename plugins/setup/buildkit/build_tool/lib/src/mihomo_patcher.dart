@@ -40,6 +40,8 @@ class MihomoPatcher {
       'dns-trust.patch',
       'provider-identity.patch',
       'relay-trust.patch',
+      'udp-payload.patch',
+      'udp-inbound-address.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

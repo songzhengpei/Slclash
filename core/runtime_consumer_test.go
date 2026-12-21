@@ -36,6 +36,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("flags", checkRuntimeFlags)
 	t.Run("tlsTrust", checkTLSTrust)
 	t.Run("datagramAdapters", checkDatagramAdapters)
+	t.Run("udpPackets", checkUDPExchanges)
 	t.Run("relayTrust", checkRelayTrust)
 	t.Run("accountWire", checkAccountWire)
 	t.Run("sshIdentity", checkSSHIdentity)

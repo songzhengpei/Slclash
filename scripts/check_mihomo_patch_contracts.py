@@ -79,6 +79,8 @@ CONTRACTS = {
     "dns-trust.patch": ("dns", ("TestDNSProfileRoots",)),
     "provider-identity.patch": ("component/resource", ("TestProviderDownloadIdentity", "TestProviderCloseBeforeCommit")),
     "relay-trust.patch": ("transport/gost", ("TestRelayRootsBelongToDialer",)),
+    "udp-payload.patch": ("tunnel/statistic", ("TestUDPTracksPayloadBytes",)),
+    "udp-inbound-address.patch": ("listener/sudoku", ("TestUDPKeepsListenerAddress",)),
 }
 
 
