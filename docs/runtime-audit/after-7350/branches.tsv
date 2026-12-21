@@ -1251,7 +1251,7 @@ proxies/*/multiplex	sudoku	adapter/outbound.SudokuOption.Multiplex	string	可省
 proxies/*/multiplexing	mieru	adapter/outbound.MieruOption.Multiplexing	string	可省略	zero	adapter/outbound/mieru.go:291@buildMieruClientConfig	文本
 proxies/*/mux	gost-relay	adapter/outbound.GostRelayOption.Mux	bool	可省略	zero	adapter/outbound/gost_relay.go:68@ProxyInfo	开关
 proxies/*/name	anytls	adapter/outbound.AnyTLSOption.Name	string	必填	zero	adapter/outbound/anytls.go:98@NewAnyTLS	文本
-proxies/*/name	direct	adapter/outbound.DirectOption.Name	string	必填	zero	adapter/outbound/direct.go:70@NewDirectWithOption	文本
+proxies/*/name	direct	adapter/outbound.DirectOption.Name	string	必填	zero	adapter/outbound/direct.go:71@NewDirectWithOption	文本
 proxies/*/name	dns	adapter/outbound.DnsOption.Name	string	必填	zero	adapter/outbound/dns.go:159@NewDnsWithOption	文本
 proxies/*/name	easytier	adapter/outbound.EasyTierOption.Name	string	必填	zero	adapter/outbound/easytier.go:137@NewEasyTier	文本
 proxies/*/name	gost-relay	adapter/outbound.GostRelayOption.Name	string	必填	zero	adapter/outbound/gost_relay.go:74@NewGostRelay	文本

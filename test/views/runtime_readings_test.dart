@@ -17,11 +17,17 @@ RuntimeInspection _fixture({
   bool pending = false,
   bool resources = false,
   bool morePorts = false,
+  String dnsListen = '127.0.0.1:1053',
 }) {
   final base = exampleRuntime().draft;
   final data = <String, dynamic>{
     ...base.values,
     if (morePorts) ...{
+      'dns': {
+        ...?base.values['dns'] as Map?,
+        'enable': true,
+        'listen': dnsListen,
+      },
       'external-controller': '127.0.0.1:9090',
       'ss-config': 'ss://TEST_PRIVATE',
       'vmess-config': 'vmess://TEST_PRIVATE',
@@ -95,6 +101,7 @@ RuntimeInspection _fixture({
       },
       'parsedCounts': {'rules': 2, 'listeners': 2, if (morePorts) 'tunnels': 2},
       if (morePorts) ...{
+        'dnsListenerStarted': true,
         'controllerStarted': true,
         'legacyStarted': {
           'ss-config': true,
@@ -539,19 +546,30 @@ void main() {
         sample.readback['tunnelStarted'] = [true];
         sample.readback['controllerStarted'] = 'TEST_PRIVATE';
         sample.readback.remove('legacyStarted');
+        sample.readback.remove('dnsListenerStarted');
       }
       await mountTools(tester, page: RuntimeView(preview: sample));
       await _tap(tester, '端口与监听');
       if (scenario == 'expired') {
-        expect(find.text('内核已启动'), findsNWidgets(4));
+        expect(find.text('内核已启动'), findsNWidgets(5));
         await tester.pump(const Duration(seconds: 31));
         await tester.pumpAndSettle();
       }
-      expect(find.text('启动未核实'), findsNWidgets(6));
+      expect(find.text('启动未核实'), findsNWidgets(7));
       expect(find.textContaining('TEST_PRIVATE'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('DNS port zero does not advertise a public listener', (
+    tester,
+  ) async {
+    final sample = _fixture(morePorts: true, dnsListen: '127.0.0.1:0');
+    await mountTools(tester, page: RuntimeView(preview: sample));
+    await _tap(tester, '端口与监听');
+    expect(find.text('DNS 监听'), findsNothing);
+    expect(find.text('内核已启动'), findsNWidgets(4));
+  });
 
   for (final width in [320.0, 384.0]) {
     for (final dark in [false, true]) {
@@ -596,8 +614,10 @@ void main() {
           await captureAudit(tester, 'listeners-$label');
           await tester.ensureVisible(find.text('转发 #2'));
           await tester.pumpAndSettle();
-          expect(find.text('内核已启动'), findsNWidgets(4));
+          expect(find.text('内核已启动'), findsNWidgets(5));
           expect(find.text('内核未启动'), findsNWidgets(2));
+          expect(find.text('DNS 监听'), findsOneWidget);
+          expect(find.textContaining('127.0.0.1:1053'), findsNothing);
           await captureAudit(tester, 'services-$label');
           expect(find.textContaining('未指定地址，可能对外开放'), findsOneWidget);
           expect(find.textContaining('TEST_PRIVATE'), findsNothing);

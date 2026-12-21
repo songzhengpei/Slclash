@@ -316,15 +316,24 @@ extension _RuntimeTasks on _RuntimeViewState {
     final saved = projection.saved;
     final tunnels = saved['tunnels'];
     final labels = {
+      'dns': t('DNS 监听', 'DNS listener'),
       'external-controller': t('本地控制器', 'Local controller'),
       'ss-config': 'Shadowsocks',
       'vmess-config': 'VMess',
       'tuic-server': 'TUIC',
     };
     final enabled = labels.keys.where(
-      (key) => key == 'tuic-server'
-          ? valueAt(saved, [key, 'enable']) == true
-          : saved[key] is String && (saved[key] as String).isNotEmpty,
+      (key) => switch (key) {
+        'tuic-server' => valueAt(saved, [key, 'enable']) == true,
+        'dns' =>
+          valueAt(saved, [key, 'enable']) == true &&
+              switch (valueAt(saved, [key, 'listen'])) {
+                final String s =>
+                  s.isNotEmpty && int.tryParse(s.split(':').last) != 0,
+                _ => false,
+              },
+        _ => saved[key] is String && (saved[key] as String).isNotEmpty,
+      },
     );
     if (enabled.isEmpty && (tunnels is! List || tunnels.isEmpty)) return;
     yield const Divider(height: 24);
@@ -359,9 +368,11 @@ extension _RuntimeTasks on _RuntimeViewState {
       onTap: () => Navigator.pop(c, [key]),
     );
     for (final key in enabled) {
-      final state = key == 'external-controller'
-          ? readback['controllerStarted']
-          : valueAt(readback, ['legacyStarted', key]);
+      final state = switch (key) {
+        'external-controller' => readback['controllerStarted'],
+        'dns' => readback['dnsListenerStarted'],
+        _ => valueAt(readback, ['legacyStarted', key]),
+      };
       yield row(key, labels[key]!, _pairedPort(key) ? state : null);
     }
     if (tunnels is List && tunnels.isNotEmpty) {

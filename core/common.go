@@ -326,15 +326,20 @@ func validateConfigFile(path string) error {
 }
 
 func validateDNSListen(address string) error {
+	_, err := dnsListenPort(address)
+	return err
+}
+
+func dnsListenPort(address string) (int, error) {
 	_, portText, err := net.SplitHostPort(address)
 	if err != nil {
-		return fmt.Errorf("invalid DNS listen address: %w", err)
+		return 0, errors.New("invalid dns.listen address")
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 0 || port > 65535 {
-		return fmt.Errorf("invalid DNS listen port: %s", portText)
+		return 0, errors.New("invalid dns.listen port")
 	}
-	return nil
+	return port, nil
 }
 
 func releaseUnusedOSMemory() {

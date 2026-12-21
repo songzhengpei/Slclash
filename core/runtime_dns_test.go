@@ -217,12 +217,18 @@ dns:
 func checkHostGeneration(t *testing.T) {
 	const doc = "hosts: {case.invalid: '%s'}\ndns: {enable: true, use-hosts: true, nameserver: [127.0.0.1:1]}\n"
 	installFixture(t, fmt.Sprintf(doc, "192.0.2.1"))
-	held := resolver.CurrentDNS().DefaultService
+	held := resolver.CurrentDNS()
 	installFixture(t, fmt.Sprintf(doc, "192.0.2.2"))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	for i, s := range []resolver.Service{held, resolver.CurrentDNS().DefaultService} {
-		m, err := s.ServeMsg(ctx, new(dns.Msg).SetQuestion("case.invalid.", dns.TypeA))
+	for i, state := range []*resolver.DNSState{held, resolver.CurrentDNS()} {
+		for _, role := range []resolver.Resolver{state.DefaultResolver, state.ProxyServerHostResolver, state.DirectHostResolver} {
+			ip, err := resolver.LookupIPv4WithResolver(ctx, "case.invalid", role)
+			if err != nil || len(ip) != 1 || ip[0].String() != fmt.Sprintf("192.0.2.%d", i+1) {
+				t.Fatal("lookup used a different generation")
+			}
+		}
+		m, err := state.DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion("case.invalid.", dns.TypeA))
 		if err != nil || m == nil || len(m.Answer) != 1 || m.Answer[0].(*dns.A).A.String() != fmt.Sprintf("192.0.2.%d", i+1) {
 			t.Fatal("mixed hosts generations")
 		}
@@ -233,6 +239,12 @@ func checkHostGeneration(t *testing.T) {
 func checkDNSListen(t *testing.T) {
 	const doc = "hosts: {case.invalid: '%s'}\ndns: {enable: true, listen: '%s', use-hosts: true, nameserver: [127.0.0.1:1]}\n"
 	const ip = "192.0.2.1"
+	for _, off := range []string{"127.0.0.1:0", "127.0.0.1:00"} {
+		sample := installFixture(t, fmt.Sprintf(doc, ip, off))
+		if boundDNS != nil || sample["dnsListenerStarted"] != false || resolver.CurrentDNS().DefaultService == nil {
+			t.Fatal("DNS port zero must only disable public sockets")
+		}
+	}
 	l, _ := loopbackSocket(t)
 	addr := l.Addr().String()
 	checkFree := func() {

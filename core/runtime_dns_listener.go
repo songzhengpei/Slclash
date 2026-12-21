@@ -66,6 +66,16 @@ func reserveDNS() error {
 		closeDNSBinding()
 		return nil
 	}
+	port, err := dnsListenPort(c.Listen)
+	if err != nil {
+		return err
+	}
+	// Mihomo treats port zero as disabled. net.Listen would assign random
+	// and potentially different public ports for TCP and UDP.
+	if port == 0 {
+		closeDNSBinding()
+		return nil
+	}
 	if boundDNS != nil && boundDNS.workers.Load() == 2 {
 		return nil
 	}
