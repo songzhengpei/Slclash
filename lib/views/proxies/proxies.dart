@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/views/proxies/list.dart';
 import 'package:fl_clash/views/proxies/providers.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -56,9 +57,34 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     return runtimeHasProviders || profileHasProviders;
   }
 
+  bool _openingProviders = false;
+
   Future<void> _handleProvidersPressed(BuildContext context) async {
-    await ref.read(proxiesActionProvider.notifier).ensureCurrentProfileReady();
-    if (!context.mounted) return;
+    if (_openingProviders) return;
+    _openingProviders = true;
+    final profileId = ref.read(currentProfileIdProvider);
+    ProviderReadinessStatus status;
+    try {
+      final ready = await ref
+          .read(proxiesActionProvider.notifier)
+          .ensureCurrentProfileReady();
+      status = ready.status;
+    } catch (_) {
+      status = ProviderReadinessStatus.failed;
+    } finally {
+      _openingProviders = false;
+    }
+    if (!context.mounted ||
+        ModalRoute.isCurrentOf(context) != true ||
+        profileId != ref.read(currentProfileIdProvider) ||
+        status == ProviderReadinessStatus.profileChanged) {
+      return;
+    }
+    if (status != ProviderReadinessStatus.ready &&
+        status != ProviderReadinessStatus.noProviders) {
+      context.showNotifier(context.appLocalizations.providerLoadFailed);
+      return;
+    }
     showSheet(
       context: context,
       props: const SheetProps(
@@ -134,6 +160,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
       ref.read(proxiesStyleSettingProvider.notifier).update((state) {
         return state.copyWith(type: ProxiesType.list);
       });

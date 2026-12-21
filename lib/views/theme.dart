@@ -537,9 +537,10 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
             : context.appLocalizations.resetTip,
       ),
     );
-    if (res != true) {
+    if (!mounted || res != true) {
       return;
     }
+    setState(() => _removablePrimaryColor = null);
     ref.read(themeSettingProvider.notifier).update((state) {
       return state.copyWith(
         primaryColors: defaultPrimaryColors,
@@ -566,7 +567,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
         ),
       ),
     );
-    if (res != true) {
+    if (!mounted || res != true) {
       return;
     }
     ref.read(themeSettingProvider.notifier).update((state) {
@@ -595,13 +596,13 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
     final res = await globalState.showCommonDialog<int>(
       child: const _PaletteDialog(),
     );
-    if (res == null) {
+    if (!mounted || res == null) {
       return;
     }
     final isExists = ref.read(
       themeSettingProvider.select((state) => state.primaryColors.contains(res)),
     );
-    if (isExists && mounted) {
+    if (isExists) {
       context.showNotifier(
         appLocalizations.existsTip(appLocalizations.colorSchemes),
       );
@@ -626,7 +627,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
         value: schemeVariant,
       ),
     );
-    if (value == null) {
+    if (!mounted || value == null) {
       return;
     }
     ref.read(themeSettingProvider.notifier).update((state) {

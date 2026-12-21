@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -8,7 +7,8 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/editor.dart';
-import 'package:fl_clash/providers/action.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -63,20 +63,23 @@ class _EditProfileViewState extends State<EditProfileView> {
       ? '放弃修改' : 'Discard';
 
   Future<void> _updateFileInfo() async {
-    final file = await widget.profile.file;
-    if (!await file.exists()) {
-      return;
+    try {
+      final file = await widget.profile.file;
+      if (!await file.exists()) return;
+      final lastModified = await file.lastModified();
+      final size = await file.length();
+      if (!mounted || _fileData != null) return;
+      _fileInfoNotifier.value = FileInfo(size: size, lastModified: lastModified);
+    } catch (_) {
+      _fileReadFailed();
     }
-    final lastModified = await file.lastModified();
-    final size = await file.length();
-    if (!mounted) {
-      return;
-    }
-    _fileInfoNotifier.value = FileInfo(size: size, lastModified: lastModified);
   }
 
+  bool _saving = false;
+  bool _applyOnExit = false;
+
   Future<void> _handleConfirm() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_saving || !_formKey.currentState!.validate()) return;
     var profile = widget.profile.copyWith(
       url: _urlController.text,
       label: _labelController.text,
@@ -87,35 +90,56 @@ class _EditProfileViewState extends State<EditProfileView> {
         fallback: widget.profile.autoUpdateDuration,
       ),
     );
-    final profilesAction = globalState.container.read(
-      profilesActionProvider.notifier,
-    );
-    final hasUpdate = widget.profile.url != profile.url;
-    if (_fileData != null) {
-      if (profile.type == ProfileType.url && _autoUpdate) {
-        final appLocalizations = context.appLocalizations;
+    final container = globalState.container;
+    final profilesAction = container.read(profilesActionProvider.notifier);
+    final bytes = _fileData;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    try {
+      if (bytes != null && profile.type == ProfileType.url && _autoUpdate) {
+        final labels = context.appLocalizations;
         final res = await globalState.showMessage(
-          title: appLocalizations.tip,
-          message: TextSpan(text: appLocalizations.profileHasUpdate),
+          title: labels.tip,
+          confirmText: zh ? '关闭并保存' : 'Disable and save',
+          cancelText: zh ? '保留并保存' : 'Keep and save',
+          message: TextSpan(text: labels.profileHasUpdate),
         );
         if (res == null || !mounted) return;
-        if (res == true) {
-          profile = profile.copyWith(autoUpdate: false);
-        }
+        if (res) profile = profile.copyWith(autoUpdate: false);
       }
-      await profilesAction.replaceProfileSource(profile, _fileData!);
-    } else if (!hasUpdate) {
-      profilesAction.putProfile(profile);
-    } else {
-      globalState.safeRun(() async {
-        await Future.delayed(commonDuration);
-        if (hasUpdate) {
-          await profilesAction.updateProfile(profile, publishInput: true);
+      final current = container.read(profileProvider(profile.id));
+      if (current == null || current.url != widget.profile.url ||
+          (bytes != null && current.lastUpdateDate != widget.profile.lastUpdateDate)) {
+        throw const ProfileSourceMutationSuperseded();
+      }
+      if (bytes != null || widget.profile.url != profile.url) {
+        final outcome = bytes != null
+            ? await profilesAction.replaceProfileSource(profile, bytes)
+            : await profilesAction.updateProfile(profile, publishInput: true);
+        if (outcome != ProfileSourceMutationOutcome.committed) {
+          throw const ProfileSourceMutationSuperseded();
         }
-      });
-    }
-    if (mounted) {
-      Navigator.of(context).pop();
+      } else {
+        profilesAction.putProfile(profile);
+      }
+      // A URL change already schedules apply after its source commit.
+      _applyOnExit = bytes != null || widget.profile.url == profile.url;
+      if (mounted) Navigator.of(context).pop();
+    } on ProfileSourceMutationSuperseded {
+      if (mounted) {
+        globalState.showNotifier(zh
+            ? '订阅已变更，请重新打开后编辑'
+            : 'Profile changed. Reopen it before editing.');
+      }
+    } catch (_) {
+      if (mounted) {
+        globalState.showNotifier(zh
+            ? '保存失败，已保留修改。请检查订阅或文件后重试'
+            : 'Could not save. Check the source or file and retry.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -126,34 +150,47 @@ class _EditProfileViewState extends State<EditProfileView> {
     });
   }
 
+  bool _validating = false;
+
   Future<void> _handleSaveEdit(BuildContext context, String data) async {
-    final message = await globalState.safeRun<String>(() async {
+    if (_validating) return;
+    _validating = true;
+    try {
       final message = await coreController.validateConfigWithData(data);
-      return message;
-    }, silence: false);
-    if (message == null || !context.mounted) return;
-    if (message.isNotEmpty) {
-      globalState.showMessage(
-        title: currentAppLocalizations.tip,
-        message: TextSpan(text: message),
-      );
-      return;
+      if (!context.mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (message.isEmpty) {
+        Navigator.of(context).pop(data);
+        return;
+      }
+    } catch (_) {
+      // Do not expose source lines, URLs or credentials from Core.
+    } finally {
+      _validating = false;
     }
-    if (context.mounted) {
-      Navigator.of(context).pop(data);
-    }
+    if (!context.mounted || ModalRoute.isCurrentOf(context) != true) return;
+    globalState.showMessage(
+      cancelable: false,
+      message: TextSpan(
+        text: Localizations.localeOf(context).languageCode == 'zh'
+            ? '配置校验失败，请检查 YAML 格式和引用后重试'
+            : 'Validation failed. Check the YAML syntax and references.',
+      ),
+    );
   }
 
   Future<void> _editProfileFile() async {
     if (_rawText == null) {
       final pending = _fileData;
-      final text = await globalState.safeRun<String>(() async {
-        if (pending != null) return utf8.decode(pending);
-        final path = await appPath.getProfilePath(widget.profile.id.toString());
-        return File(path).readAsString();
-      });
-      if (!mounted || text == null || !identical(pending, _fileData)) return;
-      _rawText = text;
+      try {
+        final text = pending == null
+            ? await (await widget.profile.file).readAsString()
+            : utf8.decode(pending);
+        if (!mounted || !identical(pending, _fileData) || _saving) return;
+        _rawText = text;
+      } catch (_) {
+        _fileReadFailed();
+        return;
+      }
     }
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
@@ -165,6 +202,7 @@ class _EditProfileViewState extends State<EditProfileView> {
         _handleSaveEdit(context, content);
       },
       onPop: (context, _, content) async {
+        if (_validating) return false;
         if (content == _rawText) {
           return true;
         }
@@ -193,12 +231,23 @@ class _EditProfileViewState extends State<EditProfileView> {
     );
   }
 
+  void _fileReadFailed() {
+    if (!mounted) return;
+    globalState.showNotifier(
+      Localizations.localeOf(context).languageCode == 'zh'
+          ? '无法读取配置文件，请检查文件后重试'
+          : 'Could not read the profile. Check the file and retry.',
+    );
+  }
+
   Future<void> _uploadProfileFile() async {
-    final platformFile = await globalState.safeRun(picker.pickerFile);
-    if (platformFile?.bytes == null) return;
-    _fileData = platformFile?.bytes;
-    _rawText = null;
-    if (!mounted) {
+    try {
+      final platformFile = await picker.pickerFile();
+      if (!mounted || platformFile?.bytes == null || _saving) return;
+      _fileData = platformFile?.bytes;
+      _rawText = null;
+    } catch (_) {
+      _fileReadFailed();
       return;
     }
     _fileInfoNotifier.value = _fileInfoNotifier.value?.copyWith(
@@ -231,7 +280,9 @@ class _EditProfileViewState extends State<EditProfileView> {
     _fileInfoNotifier.dispose();
     _autoUpdateDurationController.dispose();
     super.dispose();
-    globalState.container.read(setupActionProvider.notifier).autoApplyProfile();
+    if (_applyOnExit) {
+      globalState.container.read(setupActionProvider.notifier).autoApplyProfile();
+    }
   }
 
   @override
@@ -257,6 +308,7 @@ class _EditProfileViewState extends State<EditProfileView> {
     );
     return CommonPopScope(
       onPop: (context) {
+        if (_saving) return false;
         if (!_dirty) {
           return true;
         }
@@ -265,8 +317,9 @@ class _EditProfileViewState extends State<EditProfileView> {
       },
       child: AdaptiveSheetScaffold(
         materialPreview: useR38,
-        title: appLocalizations.edit,
+        title: _saving ? appLocalizations.loading : appLocalizations.edit,
         backAction: () {
+          if (_saving) return;
           if (!_dirty) {
             Navigator.of(context).pop();
             return;
@@ -277,12 +330,14 @@ class _EditProfileViewState extends State<EditProfileView> {
           SlAppBarIconAction(
             icon: SurgeIcons.confirm,
             tooltip: appLocalizations.confirm,
-            onPressed: _handleConfirm,
+            onPressed: _saving ? null : _handleConfirm,
           ),
         ],
         body: Form(
           key: _formKey,
-          child: useR38
+          child: AbsorbPointer(
+            absorbing: _saving,
+            child: useR38
               ? ProfileFormFields(
                   label: _labelController,
                   url: widget.profile.type == ProfileType.url
@@ -311,7 +366,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                           hintText: appLocalizations.name,
                         ),
                         validator: (String? value) {
-                          if (value == null || value.isEmpty) {
+                          if (value == null || value.trim().isEmpty) {
                             return appLocalizations
                                 .profileNameNullValidationDesc;
                           }
@@ -338,7 +393,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                               return appLocalizations
                                   .profileUrlNullValidationDesc;
                             }
-                            if (!value.isUrl) {
+                            if (!validProfileUrl(value)) {
                               return appLocalizations
                                   .profileUrlInvalidValidationDesc;
                             }
@@ -372,9 +427,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                                   return appLocalizations
                                       .profileAutoUpdateIntervalNullValidationDesc;
                                 }
-                                try {
-                                  int.parse(value);
-                                } catch (_) {
+                                if (parseProfileMinutes(value) == null) {
                                   return appLocalizations
                                       .profileAutoUpdateIntervalInvalidValidationDesc;
                                 }
@@ -389,6 +442,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                     fileActions,
                   ],
                 ),
+          ),
         ),
       ),
     );

@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:fl_clash/services/profile_source_mutation.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_preflight.dart';
+export 'package:fl_clash/services/mihomo_config/runtime_preflight.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/common.dart';
@@ -127,17 +131,20 @@ Future<RuntimeInspection> inspectRuntime(WidgetRef ref) async {
   );
 }
 
-class StaleDraft implements Exception {}
-
-class InvalidDraft implements Exception {}
-
-Future<void> commitDraft(WidgetRef ref, RuntimeDraft draft) async {
+Future<void> commitDraft(
+  WidgetRef ref,
+  RuntimeDraft draft, {
+  required Future<bool> Function(List<int>) acceptUnverified,
+}) async {
   final id = draft.settings.currentProfileId!;
   final store = draft.proposed;
+  final profiles = ref.read(profilesProvider);
+  final targets = draft.global ? profiles.map((p) => p.id).toList() : [id];
   void check() {
     if (!ref.context.mounted) throw StaleDraft();
     final now = ref.read(configProvider);
-    if (now.currentProfileId != id ||
+    if (!deepConfigEquals(profiles, ref.read(profilesProvider)) ||
+        now.currentProfileId != id ||
         !deepConfigEquals(
           runtimeSettings(now),
           runtimeSettings(draft.settings),
@@ -147,31 +154,63 @@ Future<void> commitDraft(WidgetRef ref, RuntimeDraft draft) async {
   }
 
   check();
-  final fresh = await _preview(
-    ref,
-    draft.settings.copyWith(runtimeOverrides: store),
+  final ticket = await profileSourceMutationOwner.readAllCommitted(
+    (revision) async => revision,
   );
-  if (fresh.input.scope != draft.document.input.scope ||
-      !deepConfigEquals(fresh.inherited, draft.document.inherited)) {
-    throw StaleDraft();
-  }
-  final result = fresh.input.script ? fresh.resolve(store) : fresh.submitted;
-  projectPatch(result, draft.settings.patchClashConfig);
-  final error = await coreController.validateConfigWithData(
-    yaml.encode(result),
+  await preflightProfiles(
+    profiles: targets,
+    active: id,
+    original: draft.document,
+    acceptUnverified: acceptUnverified,
+    materialize: (target) {
+      check();
+      return _preview(
+        ref,
+        draft.settings.copyWith(
+          currentProfileId: target,
+          runtimeOverrides: store,
+        ),
+      );
+    },
+    validate: (result) {
+      projectPatch(result, draft.settings.patchClashConfig);
+      return coreController.validateConfigWithData(
+        yaml.encode(result),
+        preflight: true,
+      );
+    },
+    current: (target, scope, version) async {
+      check();
+      final setup = await ref.read(setupStateProvider(target).future);
+      final script = await setup.script?.content;
+      final home = await appPath.homeDirPath;
+      final owner = await captureProfileOwner(home, target);
+      if (profileScope(target, owner) != scope) return false;
+      return profileSourceMutationOwner.readCommitted(target, () async {
+        await requireSettledProfileSource(home, target);
+        final file = File(await appPath.getProfilePath(target.toString()));
+        return version == sourceVersion(await file.readAsBytes(), script);
+      });
+    },
   );
-  if (error.isNotEmpty) throw InvalidDraft();
-  final owner = await captureProfileOwner(await appPath.homeDirPath, id);
-  if (profileScope(id, owner) != fresh.input.scope) throw StaleDraft();
-  check();
-  final notifier = ref.read(runtimeOverridesProvider.notifier);
-  notifier.value = store;
-  try {
-    await requireConfigSave(preferences.saveConfig(ref.read(configProvider)));
-  } catch (_) {
-    if (ref.context.mounted && deepConfigEquals(notifier.value, store)) {
-      notifier.value = draft.settings.runtimeOverrides;
-    }
-    rethrow;
-  }
+  late Future<void> saving;
+  await publishRuntimeEdits(profileSourceMutationOwner, ticket, () {
+    check();
+    final notifier = ref.read(runtimeOverridesProvider.notifier);
+    saving = notifier.persist(
+      store,
+      () => requireConfigSave(preferences.saveConfig(ref.read(configProvider))),
+    );
+  });
+  await saving;
 }
+
+// Do not call the core or wait for preference IO inside the source gate.
+Future<void> publishRuntimeEdits(
+  ProfileSourceMutationOwner owner,
+  int ticket,
+  void Function() publish,
+) => owner.readAllCommitted((revision) async {
+  if (revision != ticket) throw StaleDraft();
+  publish();
+});

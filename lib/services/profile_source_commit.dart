@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -65,7 +66,13 @@ Future<void> deleteProfileAndOwner(
   );
 }
 
+// A restore can keep the numeric ID and replace its owner while an
+// acknowledged materialization is still visible. Invalidate cached lookups.
+final profileOwnerRevisions = ValueNotifier<Map<int, int>>({});
+
 Future<void> invalidateProfileOwner(String home, int id) async {
+  final revisions = profileOwnerRevisions.value;
+  profileOwnerRevisions.value = {...revisions, id: (revisions[id] ?? 0) + 1};
   final marker = profileOwnerFile(home, id);
   if (await marker.exists()) await marker.delete();
 }

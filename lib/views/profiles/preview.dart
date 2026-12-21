@@ -70,7 +70,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
   @override
   void didUpdateWidget(PreviewProfileView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.previewStyle && oldWidget.profile.id != widget.profile.id) {
+    if (widget.previewStyle && oldWidget.profile != widget.profile) {
       _failed = false;
       contentNotifier.value = null;
       _generate();

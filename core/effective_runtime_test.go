@@ -49,3 +49,31 @@ func TestRuntimeEvidenceSeparatesGeneralAndDNS(t *testing.T) {
 		t.Fatal("missing DNS must be absent")
 	}
 }
+
+func TestAdditionalParsedEvidenceHasNoSecrets(t *testing.T) {
+	const sentinel = "SECRET_CHECK"
+	g := &config.General{GlobalUA: sentinel, GeoXUrl: config.GeoXUrl{ASN: sentinel}}
+	g.Tun.MTU = 1500
+	g.TuicServer.Token = []string{sentinel}
+	cfg := &config.Config{General: g, Profile: &config.Profile{StoreFakeIP: true}, NTP: &config.NTP{Port: 123, Server: sentinel}, Controller: &config.Controller{Secret: sentinel}, Experimental: &config.Experimental{IP4PEnable: true}}
+	actual := &config.General{GlobalUA: sentinel}
+	snap := runtimeSnapshot("test", actual, nil)
+	addParsedEvidence(snap, cfg, actual)
+	p := snap["parsed"].(map[string]any)
+	for _, test := range []struct {
+		k, v     string
+		expected any
+	}{{"profile", "store-fake-ip", true}, {"tun", "mtu", uint32(1500)}, {"ntp", "port", 123}, {"experimental", "dialer-ip4p-convert", true}} {
+		if p[test.k].(map[string]any)[test.v] != test.expected {
+			t.Fatal(test.k)
+		}
+	}
+	m := snap["matchesParsed"].(map[string]any)
+	if m["global-ua"] != true || m["geox-url"].(map[string]any)["asn"] != false || p["sniffer"] != nil {
+		t.Fatal("match or absence")
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil || strings.Contains(string(raw), sentinel) {
+		t.Fatal("sensitive value crossed bridge")
+	}
+}

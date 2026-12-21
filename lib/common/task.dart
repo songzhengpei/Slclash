@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'dart:convert';
@@ -101,7 +102,7 @@ Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
   (MakeRealProfileState, RuntimeInput?) request,
 ) async {
   final (data, input) = request;
-  var rawConfig = Map<String, dynamic>.from(data.rawConfig);
+  var rawConfig = deepCopyConfigValue(data.rawConfig) as Document;
   final realPatchConfig = input == null
       ? data.realPatchConfig
       : inheritedPatch(input, rawConfig, data.realPatchConfig);

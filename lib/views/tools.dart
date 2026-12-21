@@ -3,7 +3,9 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/application_setting.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
@@ -20,7 +22,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'config/advanced.dart';
+import 'config/advanced_renewal.dart';
+import 'config/rules.dart';
 import 'config/runtime_view.dart';
+import 'config/scripts.dart';
 import 'developer.dart';
 import 'theme.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
@@ -43,6 +48,15 @@ class ToolsView extends ConsumerStatefulWidget {
 }
 
 class _ToolViewState extends ConsumerState<ToolsView> {
+  String _query = '';
+  int _searchRevision = 0;
+  late final _search = AppBarSearchState(
+    onSearch: (value) => setState(() {
+      _query = value.trim().toLowerCase();
+      _searchRevision++;
+    }),
+  );
+
   Widget _buildNavigationMenuItem(NavigationItem navigationItem) {
     return _SurgeOpenTile(
       leading: navigationItem.icon,
@@ -99,7 +113,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ),
     );
     final items = widget.renewal
-        ? _settings(ref, vm2.b)
+        ? _settings(ref, vm2.b, _query)
         : [
             Consumer(
               builder: (_, ref, _) {
@@ -119,10 +133,13 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     return CommonScaffold(
       backgroundColor: surge.background,
       title: context.appLocalizations.tools,
-      appBarActions: const [],
+      searchState: widget.renewal ? _search : null,
       titleVariant: SlAppBarTitleVariant.root,
       body: ListView.builder(
-        key: toolsStoreKey,
+        key: widget.renewal && _query.isNotEmpty
+            ? ValueKey(_searchRevision)
+            : toolsStoreKey,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         itemCount: items.length,
         itemBuilder: (_, index) => items[index],
         padding: EdgeInsets.only(
@@ -243,13 +260,17 @@ class _LocaleItem extends ConsumerWidget {
     final locale = ref.watch(
       appSettingProvider.select((state) => state.locale),
     );
-    final subTitle = locale ?? context.appLocalizations.defaultText;
-    final currentLocale = utils.getLocaleForString(locale);
+    final supported = AppLocalizations.delegate.supportedLocales;
+    final currentLocale = locale == null || locale.isEmpty
+        ? null
+        : basicLocaleListResolution([
+            utils.getLocaleForString(locale) ?? supported.first,
+          ], supported);
     Future<void> chooseLanguage() async {
       final choice = await globalState.showCommonDialog<(Locale?,)>(
         child: OptionsDialog<(Locale?,)>(
           title: context.appLocalizations.language,
-          options: [(null,), for (final item in AppLocalizations.delegate.supportedLocales) (item,)],
+          options: [(null,), for (final item in supported) (item,)],
           textBuilder: (item) => _getLocaleString(context, item.$1),
           value: (currentLocale,),
         ),
@@ -272,7 +293,7 @@ class _LocaleItem extends ConsumerWidget {
     return _SurgeActionTile(
       leading: const SlIcon(SurgeIcons.language),
       title: context.appLocalizations.language,
-      subtitle: Intl.message(subTitle),
+      subtitle: _getLocaleString(context, currentLocale),
       onTap: chooseLanguage,
     );
   }
@@ -380,7 +401,10 @@ class _DnsPage extends ConsumerWidget {
             icon: SurgeIcons.replay,
             tooltip: appLocalizations.reset,
             onPressed: () async {
-              final container = ProviderScope.containerOf(context, listen: false);
+              final container = ProviderScope.containerOf(
+                context,
+                listen: false,
+              );
               if (useR42 && !container.read(dnsPanelSourceProvider).editable) {
                 return;
               }

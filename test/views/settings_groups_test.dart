@@ -1,4 +1,8 @@
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/views/config/general.dart' show validPortSet;
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -23,12 +27,28 @@ Future<ProviderContainer> _mount(
   Widget page = const ConfigView(renewal: true),
   PatchClashConfig patch = const PatchClashConfig(),
   bool dark = false,
+  bool selected = true,
   Locale locale = const Locale('zh', 'CN'),
   double width = 384,
   double scale = 1,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
   addTearDown(() => tester.binding.setSurfaceSize(null));
+  if (selected) {
+    const config = Config(currentProfileId: 1, themeProps: ThemeProps());
+    const input = RuntimeInput(null, {}, '1/sample');
+    final base = <String, dynamic>{
+      'hosts': patch.hosts,
+      'global-ua': patch.globalUa,
+    };
+    settingsRuntimeRecord.value = SettingsRuntimeRecord(
+      config,
+      '',
+      profileOwner: 'sample',
+      document: RuntimeDocument(input, base, base, {}, false, true),
+    );
+    addTearDown(() => settingsRuntimeRecord.value = null);
+  }
   final container = ProviderContainer(
     overrides: [
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
@@ -38,6 +58,7 @@ Future<ProviderContainer> _mount(
               'https://login:private1@resolver.example.org:8443/private2?key=private3#private4',
         ),
       ),
+      currentProfileIdProvider.overrideWithBuild((_, _) => selected ? 1 : null),
       patchClashConfigProvider.overrideWithBuild((_, _) => patch),
     ],
   );
@@ -90,6 +111,58 @@ Future<void> _open(WidgetTester tester, String name) async {
 }
 
 void main() {
+  test('decimal ports, disabled values and bounds', () {
+    expect(validPortSet(['07890', '0', '0', '1024', '49151']), isTrue);
+    expect(validPortSet(['07890', '7890', '0', '0', '0']), isFalse);
+    for (final value in ['80', '49152', '0x2020', '']) {
+      expect(validPortSet(['7890', '0', '0', '0', value]), isFalse);
+    }
+    expect(validPortSet(['0', '0', '0', '0', '0']), isFalse);
+  });
+  testWidgets('missing subscription cannot create a global edit', (
+    tester,
+  ) async {
+    final c = await _mount(tester, selected: false);
+    await _open(tester, '端口');
+    expect(find.byType(TextFormField), findsNothing);
+    await _open(tester, '内核 IPv6');
+    expect(c.read(runtimeOverridesProvider), isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+  testWidgets('port edits cannot cross a source change under the same id', (
+    tester,
+  ) async {
+    final c = await _mount(tester);
+    await _open(tester, '端口');
+    await tester.enterText(find.byType(TextFormField).first, '8200');
+    settingsRuntimeRecord.value = const SettingsRuntimeRecord(
+      Config(currentProfileId: 1, themeProps: ThemeProps()),
+      '',
+      profileOwner: 'changed',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('提交'));
+    await tester.pumpAndSettle();
+    expect(c.read(runtimeOverridesProvider), isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+  });
+  testWidgets('collapsed advanced fields still block an invalid save', (
+    tester,
+  ) async {
+    final c = await _mount(tester);
+    await _open(tester, '端口');
+    await tester.tap(find.byType(CommonExpandIcon));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(1), '');
+    await tester.tap(find.byType(CommonExpandIcon));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('提交'));
+    await tester.pumpAndSettle();
+    expect(fields, findsNWidgets(5));
+    expect(c.read(runtimeOverridesProvider), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'Android core settings retain all entries and direct provider updates',
     (tester) async {
@@ -99,7 +172,7 @@ void main() {
       expect(find.byIcon(SurgeIcons.chevronRight), findsNWidgets(3));
       expect(find.byIcon(SurgeIcons.expand), findsNWidgets(2));
       expect(find.textContaining('127.0.0.1:9090'), findsOneWidget);
-      final original = c.read(patchClashConfigProvider);
+      final original = c.read(effectivePatchProvider);
       final vpn = c.read(vpnSettingProvider);
       final network = c.read(networkSettingProvider);
       for (final label in [
@@ -114,7 +187,7 @@ void main() {
       ]) {
         await _open(tester, label);
       }
-      final current = c.read(patchClashConfigProvider);
+      final current = c.read(effectivePatchProvider);
       expect(current.allowLan, !original.allowLan);
       expect(current.externalController, isNot(original.externalController));
       expect(current.ipv6, !original.ipv6);
@@ -160,9 +233,7 @@ void main() {
     expect(find.byType(MapInputPage), findsOneWidget);
     globalState.navigatorKey.currentState!.pop({'host.example': '192.0.2.2'});
     await tester.pumpAndSettle();
-    expect(c.read(patchClashConfigProvider).hosts, {
-      'host.example': '192.0.2.2',
-    });
+    expect(c.read(effectivePatchProvider).hosts, {'host.example': '192.0.2.2'});
     expect(tester.takeException(), isNull);
   });
   testWidgets(
@@ -174,7 +245,7 @@ void main() {
       await tester.enterText(ports.first, '80');
       await tester.tap(find.text('提交'));
       await tester.pumpAndSettle();
-      expect(c.read(patchClashConfigProvider).mixedPort, 7890);
+      expect(c.read(effectivePatchProvider).mixedPort, 7890);
       await tester.enterText(ports.first, '8100');
       await tester.tap(find.byType(CommonExpandIcon));
       await tester.pumpAndSettle();
@@ -187,8 +258,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('提交'));
       await tester.pumpAndSettle();
-      expect(c.read(patchClashConfigProvider).mixedPort, 8100);
-      expect(c.read(patchClashConfigProvider).port, 8101);
+      expect(c.read(effectivePatchProvider).mixedPort, 8100);
+      expect(c.read(effectivePatchProvider).port, 8101);
       expect(find.text('8100'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -200,11 +271,11 @@ void main() {
     await _open(tester, '日志等级');
     await tester.tap(find.text('warning').last);
     await tester.pumpAndSettle();
-    expect(c.read(patchClashConfigProvider).logLevel, LogLevel.warning);
+    expect(c.read(effectivePatchProvider).logLevel, LogLevel.warning);
     await _open(tester, 'UA');
     await tester.tap(find.text('clash-verge/v2.4.2'));
     await tester.pumpAndSettle();
-    expect(c.read(patchClashConfigProvider).globalUa, 'clash-verge/v2.4.2');
+    expect(c.read(effectivePatchProvider).globalUa, 'clash-verge/v2.4.2');
     expect(find.text('clash-verge/v2.4.2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

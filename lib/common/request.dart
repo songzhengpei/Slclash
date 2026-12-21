@@ -86,9 +86,10 @@ class Request {
     return MemoryImage(data);
   }
 
-  late final updates = AndroidUpdates(
-    stable: kReleaseMode && !globalState.isPre,
-    beta: kReleaseMode && const String.fromEnvironment('APP_ENV') == 'beta',
+  late final updates = AndroidUpdates.forBuild(
+    release: kReleaseMode,
+    packageName: kReleaseMode ? globalState.packageInfo.packageName : '',
+    environment: const String.fromEnvironment('APP_ENV'),
   );
 
   Future<UpdateCheck> checkForUpdate({bool switchChannel = false}) async {

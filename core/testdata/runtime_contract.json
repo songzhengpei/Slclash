@@ -1,0 +1,309 @@
+{
+  "evidence": {
+    "digest": "",
+    "live": {
+      "allow-lan": false,
+      "bind-address": "",
+      "disable-keep-alive": false,
+      "etag-support": false,
+      "find-process-mode": "strict",
+      "geo-auto-update": false,
+      "geo-update-interval": 0,
+      "geodata-loader": "",
+      "geodata-mode": false,
+      "geosite-matcher": "",
+      "inbound-mptcp": false,
+      "inbound-tfo": false,
+      "interface-name": "",
+      "ipv6": false,
+      "keep-alive-idle": 0,
+      "keep-alive-interval": 0,
+      "log-level": "debug",
+      "mixed-port": 0,
+      "mode": "global",
+      "port": 0,
+      "redir-port": 0,
+      "routing-mark": 0,
+      "sniffer": {
+        "enable": false
+      },
+      "socks-port": 0,
+      "tcp-concurrent": false,
+      "tproxy-port": 0,
+      "unified-delay": false
+    },
+    "matchesParsed": {
+      "geox-url": {
+        "asn": true,
+        "geoip": true,
+        "geosite": true,
+        "mmdb": true
+      },
+      "global-ua": true
+    },
+    "parsed": {
+      "dns": {
+        "cache-algorithm": "",
+        "cache-max-size": 0,
+        "direct-nameserver-follow-policy": false,
+        "enable": false,
+        "enhanced-mode": "normal",
+        "fake-ip-ttl": 0,
+        "fallback-lazy-query": false,
+        "ipv6": false,
+        "ipv6-timeout": 0,
+        "listen": "",
+        "listen-routing-mark": 0,
+        "prefer-h3": false,
+        "use-hosts": false,
+        "use-system-hosts": false
+      },
+      "experimental": {
+        "dialer-ip4p-convert": false,
+        "quic-go-disable-ecn": false,
+        "quic-go-disable-gso": false
+      },
+      "external-controller-cors": {
+        "allow-private-network": false
+      },
+      "external-controller-routing-mark": 0,
+      "iptables": {
+        "dns-redirect": false,
+        "enable": false
+      },
+      "ntp": {
+        "enable": false,
+        "interval": 0,
+        "port": 0,
+        "write-to-system": false
+      },
+      "profile": {
+        "store-fake-ip": false,
+        "store-selected": false
+      },
+      "sniffer": {
+        "force-dns-mapping": false,
+        "parse-pure-ip": false
+      },
+      "tuic-server": {
+        "authentication-timeout": 0,
+        "enable": false,
+        "max-idle-time": 0
+      },
+      "tun": {
+        "auto-detect-interface": false,
+        "auto-redirect": false,
+        "auto-route": false,
+        "enable": false,
+        "gso": false,
+        "gso-max-size": 0,
+        "mtu": 0,
+        "stack": "gVisor",
+        "strict-route": false
+      }
+    },
+    "parsedCounts": {
+      "listeners": 0,
+      "rule-providers": 0,
+      "rules": 0,
+      "sub-rules": 0,
+      "tunnels": 0
+    }
+  },
+  "rawDefaults": {
+    "allow-lan": false,
+    "authentication": [],
+    "bind-address": "*",
+    "clash-for-android": {
+      "append-system-dns": false,
+      "ui-subtitle-pattern": ""
+    },
+    "disable-keep-alive": false,
+    "dns": {
+      "cache-algorithm": "",
+      "cache-max-size": 0,
+      "default-nameserver": [
+        "114.114.114.114",
+        "223.5.5.5",
+        "8.8.8.8",
+        "1.0.0.1"
+      ],
+      "direct-nameserver": null,
+      "direct-nameserver-follow-policy": false,
+      "enable": false,
+      "enhanced-mode": "redir-host",
+      "fake-ip-filter": [
+        "dns.msftnsci.com",
+        "www.msftnsci.com",
+        "www.msftconnecttest.com"
+      ],
+      "fake-ip-filter-mode": "blacklist",
+      "fake-ip-range": "198.18.0.1/16",
+      "fake-ip-range6": "",
+      "fake-ip-ttl": 1,
+      "fallback": null,
+      "fallback-filter": {
+        "domain": null,
+        "geoip": true,
+        "geoip-code": "CN",
+        "geosite": [],
+        "ipcidr": []
+      },
+      "fallback-lazy-query": false,
+      "ipv6": false,
+      "ipv6-timeout": 100,
+      "listen": "",
+      "listen-routing-mark": 0,
+      "nameserver": [
+        "https://doh.pub/dns-query",
+        "tls://223.5.5.5:853"
+      ],
+      "nameserver-policy": null,
+      "prefer-h3": false,
+      "proxy-server-nameserver": null,
+      "proxy-server-nameserver-policy": null,
+      "respect-rules": false,
+      "use-hosts": true,
+      "use-system-hosts": true
+    },
+    "etag-support": true,
+    "experimental": {
+      "dialer-ip4p-convert": false,
+      "fingerprints": null,
+      "quic-go-disable-ecn": true,
+      "quic-go-disable-gso": false
+    },
+    "external-controller": "",
+    "external-controller-cors": {
+      "allow-origins": [
+        "*"
+      ],
+      "allow-private-network": true
+    },
+    "external-controller-pipe": "",
+    "external-controller-routing-mark": 0,
+    "external-controller-tls": "",
+    "external-controller-unix": "",
+    "external-doh-server": "",
+    "external-ui": "",
+    "external-ui-name": "",
+    "external-ui-url": "https://github.com/MetaCubeX/metacubexd/archive/refs/heads/gh-pages.zip",
+    "find-process-mode": "strict",
+    "geo-auto-update": false,
+    "geo-update-interval": 24,
+    "geodata-loader": "memconservative",
+    "geodata-mode": false,
+    "geosite-matcher": "",
+    "geox-url": {
+      "asn": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
+      "geoip": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+      "geosite": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+      "mmdb": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
+    },
+    "global-client-fingerprint": "",
+    "global-ua": "clash.meta/1.10.0",
+    "hosts": {},
+    "inbound-mptcp": false,
+    "inbound-tfo": false,
+    "interface-name": "",
+    "iptables": {
+      "bypass": [],
+      "dns-redirect": true,
+      "enable": false,
+      "inbound-interface": "lo"
+    },
+    "ipv6": true,
+    "keep-alive-idle": 0,
+    "keep-alive-interval": 0,
+    "lan-allowed-ips": [
+      "0.0.0.0/0",
+      "::/0"
+    ],
+    "lan-disallowed-ips": null,
+    "listeners": null,
+    "log-level": "info",
+    "mixed-port": 0,
+    "mode": "rule",
+    "ntp": {
+      "dialer-proxy": "",
+      "enable": false,
+      "interval": 30,
+      "port": 123,
+      "server": "time.apple.com",
+      "write-to-system": false
+    },
+    "port": 0,
+    "profile": {
+      "store-fake-ip": false,
+      "store-selected": true
+    },
+    "proxies": [],
+    "proxy-groups": [],
+    "proxy-providers": null,
+    "redir-port": 0,
+    "routing-mark": 0,
+    "rule-providers": null,
+    "rules": [],
+    "secret": "",
+    "skip-auth-prefixes": null,
+    "sniffer": {
+      "enable": false,
+      "force-dns-mapping": true,
+      "force-domain": [],
+      "override-destination": true,
+      "parse-pure-ip": true,
+      "port-whitelist": [],
+      "skip-domain": [],
+      "skip-dst-address": null,
+      "skip-src-address": null,
+      "sniff": {},
+      "sniffing": null
+    },
+    "socks-port": 0,
+    "ss-config": "",
+    "sub-rules": null,
+    "tcp-concurrent": false,
+    "tls": {
+      "certificate": "",
+      "client-auth-cert": "",
+      "client-auth-type": "",
+      "custom-certifactes": null,
+      "ech-key": "",
+      "private-key": ""
+    },
+    "tproxy-port": 0,
+    "tuic-server": {
+      "alpn": [
+        "h3"
+      ],
+      "authentication-timeout": 1000,
+      "certificate": "",
+      "enable": false,
+      "listen": "",
+      "max-idle-time": 15000,
+      "max-udp-relay-packet-size": 1500,
+      "private-key": "",
+      "token": null
+    },
+    "tun": {
+      "auto-detect-interface": true,
+      "auto-route": true,
+      "device": "",
+      "dns-hijack": [
+        "0.0.0.0:53"
+      ],
+      "dns-mode": "",
+      "enable": false,
+      "file-descriptor": 0,
+      "inet6-address": [
+        "fdfe:dcba:9876::1/126"
+      ],
+      "processors-per-channel": 1,
+      "recvmsgx": true,
+      "stack": "Mips"
+    },
+    "tunnels": null,
+    "unified-delay": false,
+    "vmess-config": ""
+  }
+}

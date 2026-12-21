@@ -66,6 +66,10 @@ func handleAction(action *Action, result ActionResult) {
 	case shutdownMethod:
 		result.success(handleShutdown())
 		return
+	case "preflightRuntime":
+		path, _ := action.Data.(string)
+		result.success(runtimePreflight(path))
+		return
 	case validateConfigMethod:
 		path := action.Data.(string)
 		result.success(handleValidateConfig(path))

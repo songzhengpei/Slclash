@@ -134,14 +134,33 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     _findController.findMode();
   }
 
-  Future<void> _handleImportFormFile() async {
-    final file = await picker.pickerFile();
-    if (file == null) {
-      return;
+  int _importRequest = 0;
+
+  Future<void> _importDraft(Future<String?> Function() load) async {
+    final request = ++_importRequest;
+    final original = _controller.text;
+    try {
+      final text = await load();
+      if (!mounted || request != _importRequest || text == null) return;
+      if (text.isEmpty || _controller.text != original) {
+        throw const FormatException();
+      }
+      _controller.text = text;
+    } catch (_) {
+      if (!mounted || request != _importRequest) return;
+      globalState.showNotifier(
+        Localizations.localeOf(context).languageCode == 'zh'
+            ? '导入未完成，已保留当前内容'
+            : 'Import failed. The current text was kept.',
+      );
     }
-    final res = utf8.decode(file.bytes?.toList() ?? []);
-    _controller.text = res;
   }
+
+  Future<void> _handleImportFormFile() => _importDraft(() async {
+    final file = await picker.pickerFile();
+    if (file == null) return null;
+    return utf8.decode(file.bytes ?? const []);
+  });
 
   Future<void> _handleImportFormUrl() async {
     final appLocalizations = context.appLocalizations;
@@ -161,11 +180,8 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         },
       ),
     );
-    if (url == null) {
-      return;
-    }
-    final res = await request.getTextResponseForUrl(url);
-    _controller.text = res.data ?? '';
+    if (url == null || !mounted) return;
+    await _importDraft(() async => (await request.getTextResponseForUrl(url)).data);
   }
 
   @override
@@ -256,6 +272,12 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     }
     return CommonPopScope(
       onPop: (context) async {
+        if (_findController.value != null) {
+          _findController.findInputFocusNode.unfocus();
+          _findController.replaceInputFocusNode.unfocus();
+          _findController.close();
+          return false;
+        }
         if (widget.onPop == null) {
           return true;
         }

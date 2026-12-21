@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:fl_clash/services/mihomo_config/runtime_origin.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_defaults.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 
 import 'package:fl_clash/common/common.dart';
@@ -9,7 +11,6 @@ import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
-import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
@@ -19,10 +20,24 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'runtime_field_spec.dart';
+
 part 'runtime_fields.dart';
+part 'runtime_controls.dart';
+
+const runtimeFieldNames = _names;
+
+enum RuntimeFilter { all, supplied, additions, overrides, differences }
 
 class RuntimeView extends ConsumerStatefulWidget {
-  const RuntimeView({super.key, this.preview});
+  const RuntimeView({
+    super.key,
+    this.preview,
+    this.initialFilter = RuntimeFilter.all,
+    this.initialQuery = '',
+  });
+  final RuntimeFilter initialFilter;
+  final String initialQuery;
   final RuntimeInspection? preview;
   @override
   ConsumerState<RuntimeView> createState() => _RuntimeViewState();
@@ -34,11 +49,18 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   RuntimeDraft get draft => snapshot!.draft;
   bool busy = false, failed = false, dirty = false, stale = false;
   int generation = 0;
+  final _evidenceRevision = ValueNotifier<int>(0);
+  void _expireEvidence() {
+    stale = true;
+    _evidenceRevision.value++;
+  }
+
   RuntimeProjection? _projection;
   RuntimeProjection get projection => _projection ??= RuntimeProjection(draft);
   bool refreshPending = false;
   final suspended = <String, RuntimeDraft>{};
   List<String> path = [];
+  late RuntimeFilter filter;
   String query = '';
   final search = TextEditingController();
   final scroll = ScrollController();
@@ -57,9 +79,12 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   @override
   void initState() {
     super.initState();
+    filter = widget.initialFilter;
+    search.text = widget.initialQuery;
+    query = search.text.toLowerCase().trim();
     snapshot = widget.preview;
+    WidgetsBinding.instance.addObserver(this);
     if (snapshot == null) {
-      WidgetsBinding.instance.addObserver(this);
       settingsRuntimeRecord.addListener(_changed);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
@@ -72,6 +97,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     generation++;
     WidgetsBinding.instance.removeObserver(this);
     settingsRuntimeRecord.removeListener(_changed);
+    _evidenceRevision.dispose();
     scroll.dispose();
     search.dispose();
     super.dispose();
@@ -82,7 +108,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     if (state == AppLifecycleState.resumed) {
       _changed();
     } else if (state == AppLifecycleState.paused && mounted) {
-      setState(() => stale = true);
+      setState(_expireEvidence);
     }
   }
 
@@ -93,7 +119,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       return;
     }
     if (dirty || ModalRoute.of(context)?.isCurrent == false) {
-      setState(() => stale = true);
+      setState(_expireEvidence);
     } else {
       _load();
     }
@@ -126,7 +152,8 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         dirty = restored != null;
       });
       final target = valueAt(draft.values, path);
-      if (previousScope != data.draft.document.input.scope ||
+      if (previousScope != null &&
+              previousScope != data.draft.document.input.scope ||
           (target is! Map && target is! List)) {
         _open([]);
       }
@@ -222,17 +249,13 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     final scope = origin.scope;
     final diff = draft.changes;
     final lines = <String>[];
-    for (final change in diff.take(30)) {
+    for (final change in diff) {
       final p = change.path;
       final from = valueAt(draft.initial, p);
       final after = change.value;
       if (from is List && after is List) {
         final affected = <String>[];
         for (int i = 0; i < from.length || i < after.length; i++) {
-          if (affected.length >= 8) {
-            affected.add('…');
-            break;
-          }
           if (i >= from.length || i >= after.length) {
             affected.add('#${i + 1} ${i >= from.length ? '+' : '−'}');
             continue;
@@ -240,18 +263,31 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
           final old = from[i], next = after[i];
           if (deepConfigEquals(old, next)) continue;
           final fields = old is Map && next is Map
-              ? diffStructuralChanges(
-                  Document.from(old),
-                  Document.from(next),
-                ).map((item) => item.path.join('.')).take(6).join(', ')
+              ? diffStructuralChanges(Document.from(old), Document.from(next))
+                    .map(
+                      (item) => _displayPath([
+                        ...p,
+                        '$i',
+                        ...item.path,
+                      ]).skip(p.length + 1).join('.'),
+                    )
+                    .join(', ')
               : '${_summary(p, old)} → ${_summary(p, next)}';
           affected.add('#${i + 1} $fields');
         }
-        lines.add([p.join('.'), ...affected].join('\n'));
+        lines.add([_displayPath(p).join('.'), ...affected].join('\n'));
         continue;
       }
       lines.add(
-        '${p.join('.')}\n${_summary(p, from)} → ${change.type == StructuralChangeType.remove ? t('移除', 'Remove') : _summary(p, change.value)}',
+        '${_displayPath(p).join('.')}\n${_summary(p, from)} → ${change.type == StructuralChangeType.remove ? t('移除', 'Remove') : _summary(p, change.value)}',
+      );
+    }
+    for (final key in draft.pinned) {
+      lines.add(
+        t(
+          '固定当前值 · ${_displayPath(pathOf(key)).join('.')}',
+          'Pin value · ${_displayPath(pathOf(key)).join('.')}',
+        ),
       );
     }
     if (projection.changed(dnsIpv6Path)) {
@@ -275,7 +311,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         ),
       );
     }
-    if (diff.length > 30) lines.add('+ ${diff.length - 30}');
+
     if (lines.isEmpty) {
       lines.add(
         t('清除所选覆写并重新跟随上层配置', 'Clear selected overrides and inherit again'),
@@ -285,8 +321,8 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       lines.insert(
         0,
         t(
-          '应用于所有订阅。当前订阅的单独覆写优先。仅校验当前订阅。',
-          'Applies to all profiles. Local overrides win. Only this profile is validated.',
+          '逐份校验所有订阅，单独覆写优先。检查协议类型、引用和端口，不会联网测试。',
+          'Checks types, references and ports across profiles offline. Local edits win.',
         ),
       );
     }
@@ -301,7 +337,22 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     if (!_current(origin, scope)) return;
     setState(() => busy = true);
     try {
-      await commitDraft(ref, origin);
+      await commitDraft(
+        ref,
+        origin,
+        acceptUnverified: (indices) async {
+          if (!_current(origin, scope)) return false;
+          final labels = indices.map((i) => '#$i').join(', ');
+          return _confirm(
+            t('部分脚本未校验', 'Unchecked scripts'),
+            t(
+              '订阅 $labels 缺少匹配的脚本结果，未运行脚本。全局覆写也会影响它们，可能在启用时失败。',
+              'Profiles $labels have no matching script result. Scripts were not run. These edits may fail when applied.',
+            ),
+            t('仍保存全局覆写', 'Save global edits anyway'),
+          );
+        },
+      );
       if (!mounted || !identical(snapshot?.draft, origin)) return;
       _message(t('覆写已保存，生效状态以回读为准', 'Saved. Check readback for activation.'));
       await _load();
@@ -312,7 +363,14 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         if (refreshPending || e is StaleDraft) stale = true;
       });
       _message(
-        e is StaleDraft
+        e is InvalidDraft
+            ? t(
+                '未保存 · 订阅 #${e.ordinal} · ${e.field}，请核对该项或清除冲突覆写。',
+                'Not saved · Profile #${e.ordinal} · ${e.field}. Check this field or clear conflicting edits.',
+              )
+            : e is UnverifiedScript
+            ? t('已取消保存，草稿保留', 'Cancelled. Draft kept.')
+            : e is StaleDraft
             ? t(
                 '订阅或设置已变化，请刷新后重新编辑',
                 'Profile or settings changed. Refresh before editing.',
@@ -380,10 +438,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   if (!_current(origin, scope)) return;
                   try {
                     final next = parseMihomoSourceConfig(content);
-                    if (diffStructuralChanges(
-                      draft.values,
-                      next,
-                    ).any((e) => platformField(e.path, next))) {
+                    if (changesManagedFields(draft.values, next)) {
                       throw const FormatException();
                     }
                     _update(() => draft.values = next);
@@ -422,6 +477,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
             if (dirty && snapshot != null) {
               suspended[draft.document.input.scope] = draft;
             }
+            _expireEvidence();
             snapshot = null;
             _projection = null;
             dirty = false;
@@ -431,7 +487,9 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       });
       ref.listen(isStartProvider, (_, _) => _changed());
     }
-    final title = path.isEmpty ? t('运行配置', 'Runtime config') : path.last;
+    final title = path.isEmpty || snapshot == null
+        ? t('运行配置', 'Runtime config')
+        : _displayPath(path).last;
     return PopScope(
       canPop: !dirty && suspended.isEmpty && path.isEmpty && !busy,
       onPopInvokedWithResult: (popped, _) {
@@ -507,6 +565,81 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     );
   }
 
+  String _filterLabel(RuntimeFilter value) => switch (value) {
+    RuntimeFilter.all => t('全部字段', 'All fields'),
+    RuntimeFilter.supplied => t('订阅已提供', 'Supplied'),
+    RuntimeFilter.additions => t('默认与补全', 'Defaults & additions'),
+    RuntimeFilter.overrides => t('已存覆写', 'Overrides'),
+    RuntimeFilter.differences => t('运行差异', 'Differences'),
+  };
+
+  List<Object> _filteredRows() {
+    final doc = draft.document;
+    final raw = doc.input.parts?.source;
+    final result = <Object>[];
+    final paths = auditPaths([
+      ?raw,
+      projection.saved,
+      draft.values,
+      projection.intent,
+    ]);
+    final edits = <String>{
+      for (final scope in [globalScope, doc.input.scope])
+        ...editsIn(draft.store, scope).keys,
+    };
+    final seen = <String>{};
+    for (final p in [...paths, ...edits.map(pathOf)]) {
+      if (!seen.add(jsonEncode(p))) continue;
+      if (query.isNotEmpty &&
+          !('${p.join('.')} ${_names[p.last] ?? ''}').toLowerCase().contains(
+            query,
+          )) {
+        continue;
+      }
+      final present = containsPath(raw, p);
+      final origin = fieldOrigin(doc, draft.values, p);
+      bool differs(dynamic other) =>
+          containsPath(other, p) != containsPath(projection.saved, p) ||
+          !deepConfigEquals(valueAt(other, p), valueAt(projection.saved, p));
+      final include = switch (filter) {
+        RuntimeFilter.all => true,
+        RuntimeFilter.supplied => present,
+        RuntimeFilter.additions =>
+          containsPath(doc.inherited, p) &&
+              (raw != null && !present ||
+                  {
+                    FieldOrigin.app,
+                    FieldOrigin.dnsPreset,
+                    FieldOrigin.dnsFallback,
+                    FieldOrigin.automaticPort,
+                    FieldOrigin.managed,
+                    FieldOrigin.safety,
+                  }.contains(origin)),
+        RuntimeFilter.overrides =>
+          edits.contains(jsonEncode(p)) ||
+              {
+                FieldOrigin.local,
+                FieldOrigin.global,
+                FieldOrigin.conflict,
+              }.contains(origin),
+        RuntimeFilter.differences =>
+          valueAt(readback['matchesParsed'], p) == false ||
+              doc.conflicts.contains(jsonEncode(p)) ||
+              differs(projection.intent) ||
+              projection.changed(p) ||
+              (present && differs(raw)) ||
+              (snapshot!.confirmed?.document != null &&
+                  differs(snapshot!.confirmed!.document!.submitted)) ||
+              !deepConfigEquals(
+                projection.field(p, readback).value,
+                valueAt(projection.saved, p),
+              ),
+      };
+      if (include) result.add(p);
+    }
+    return result;
+  }
+
   Widget _body() {
     final rows = _rows();
     return ListView.builder(
@@ -550,6 +683,21 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                       ),
                     ),
                   ),
+                  if (path.isEmpty)
+                    PopupMenuButton<RuntimeFilter>(
+                      tooltip: t('筛选配置', 'Filter fields'),
+                      icon: const SlIcon(SurgeIcons.filter),
+                      initialValue: filter,
+                      onSelected: (next) => setState(() => filter = next),
+                      itemBuilder: (context) => [
+                        for (final option in RuntimeFilter.values)
+                          CheckedPopupMenuItem(
+                            value: option,
+                            checked: filter == option,
+                            child: Text(_filterLabel(option)),
+                          ),
+                      ],
+                    ),
                   IconButton(
                     onPressed: _add,
                     tooltip: t('添加字段', 'Add field'),
@@ -557,7 +705,26 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   ),
                 ],
               ),
+              if (path.isEmpty && filter != RuntimeFilter.all)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const SlIcon(SurgeIcons.close, size: 16),
+                    label: Text('${_filterLabel(filter)} · ${rows.length}'),
+                    onPressed: () => setState(() => filter = RuntimeFilter.all),
+                  ),
+                ),
               if (query.isNotEmpty) const SizedBox(height: 12),
+              if (path.isEmpty &&
+                  filter == RuntimeFilter.differences &&
+                  !_hasLive)
+                Text(
+                  t(
+                    '仅显示配置差异，未取得运行值。',
+                    'Configuration differences only. Live values unavailable.',
+                  ),
+                  style: context.typography.supporting,
+                ),
               if (rows.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
@@ -585,10 +752,15 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     );
   }
 
+  bool get _hasLive {
+    final live = readback['live'];
+    return live is Map && live.isNotEmpty;
+  }
+
   Widget _overview() {
     final live = readback['live'];
     final parsed = readback['parsed'];
-    final verified = live is Map && live.isNotEmpty;
+    final verified = _hasLive;
     final info = stale || snapshot!.status == InspectionStatus.stale
         ? t('快照已过期', 'Stale snapshot')
         : verified
@@ -779,6 +951,19 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                 color: colors.textSecondary,
               ),
             ),
+            for (final skipped in doc.conflicts)
+              if (draft.existing.containsKey(skipped) &&
+                  !draft.resetAll &&
+                  !draft.resetKeys.contains(skipped))
+                TextButton(
+                  onPressed: () => _update(() => draft.reset(pathOf(skipped))),
+                  child: Text(
+                    t(
+                      '清除失效覆写 · ${_displayPath(pathOf(skipped)).join('.')}',
+                      'Remove conflict · ${_displayPath(pathOf(skipped)).join('.')}',
+                    ),
+                  ),
+                ),
             if (stale ||
                 pending ||
                 doc.input.script ||
@@ -791,7 +976,8 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                     t('沿用上次脚本结果', 'Using last script result'),
                   if (doc.conflicts.isNotEmpty)
                     t('源列表已变化，部分覆写已跳过', 'Changed lists caused skipped edits'),
-                  for (final key in doc.conflicts) pathOf(key).join('.'),
+                  for (final key in doc.conflicts)
+                    _displayPath(pathOf(key)).join('.'),
                 ].join(' · '),
                 style: context.typography.supporting.copyWith(
                   color: colors.orange,

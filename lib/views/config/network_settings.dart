@@ -116,7 +116,7 @@ Widget _networkRow<T>(
     final note = switch (glyph) {
       _NetworkGlyph.pause => item.subtitle,
       _NetworkGlyph.ipv6 => Text(
-        zh ? '接管应用的 IPv6 流量' : 'Capture app IPv6 traffic',
+        zh ? '由 Android VPN 接管 IPv6 流量，内核 IPv6 单独设置' : 'Capture IPv6 via Android VPN. Core IPv6 is set separately.',
       ),
       _NetworkGlyph.vpn => Text(
         zh ? '通过 VPN 接管设备流量' : 'Route device traffic through VPN',

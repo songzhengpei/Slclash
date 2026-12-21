@@ -130,22 +130,20 @@ class OverviewTrafficBlock extends ConsumerWidget {
     final totals = sample
         ? const Traffic(up: 90596966, down: 1857574666)
         : ref.watch(totalTrafficProvider);
-    final bool only = sample
-        ? true
-        : ref.watch(overviewTotalScopeProvider) ??
-              ref.watch(
-                appSettingProvider.select(
-                  (settings) => settings.onlyStatisticsProxy,
-                ),
-              );
+    final reportedScope = sample ? true : ref.watch(overviewTotalScopeProvider);
+    final bool only =
+        reportedScope ??
+        ref.watch(
+          appSettingProvider.select((settings) => settings.onlyStatisticsProxy),
+        );
     final labels = context.appLocalizations;
     final surge = SurgeTheme.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final up = dark ? const Color(0xffe4ac70) : const Color(0xff9f5521);
     final down = dark ? const Color(0xff8dcc94) : const Color(0xff387542);
-    Widget amount(num n, bool upload, {bool rate = false}) {
-      final v = n.traffic;
-      final ink = rate && !active
+    Widget amount(num? n, bool upload, {bool rate = false}) {
+      final v = n?.traffic;
+      final ink = v == null
           ? surge.textSecondary
           : upload
           ? up
@@ -164,8 +162,8 @@ class OverviewTrafficBlock extends ConsumerWidget {
               ),
               const SizedBox(width: 2),
               overviewMetricText(
-                number: v.value,
-                unit: rate ? '${v.unit}/s' : v.unit,
+                number: v?.value ?? '—',
+                unit: rate ? '${v?.unit ?? 'B'}/s' : v?.unit ?? 'B',
                 gap: 2.5,
                 style: context.typography
                     .dashboardTraffic(rate: rate)
@@ -194,9 +192,7 @@ class OverviewTrafficBlock extends ConsumerWidget {
         DashboardBentoTileScope.present(context) &&
         !DashboardBentoTileScope.browsingOf(context);
     Widget trend(List<Traffic> samples, {required bool bounded}) {
-      final speed = active && samples.isNotEmpty
-          ? samples.last
-          : const Traffic();
+      final speed = active && samples.isNotEmpty ? samples.last : null;
       final window = visibleOverviewSamples(samples);
       final peakUp = window.fold<num>(0, (m, t) => math.max(m, t.up)).traffic;
       final peakDown = window
@@ -215,7 +211,7 @@ class OverviewTrafficBlock extends ConsumerWidget {
           Row(
             spacing: 10,
             children: [
-              amount(speed.up, true, rate: true),
+              amount(speed?.up, true, rate: true),
               if (namedTile && (bounded || !sample))
                 Flexible(
                   child: FittedBox(
@@ -229,7 +225,7 @@ class OverviewTrafficBlock extends ConsumerWidget {
                   ),
                 ),
 
-              amount(speed.down, false, rate: true),
+              amount(speed?.down, false, rate: true),
             ],
           ),
           if (active && window.isNotEmpty && !stack)
@@ -315,14 +311,14 @@ class OverviewTrafficBlock extends ConsumerWidget {
               Row(
                 spacing: 6,
                 children: [
-                  amount(totals.up, true),
+                  amount(reportedScope != null ? totals.up : null, true),
                   if (!stack)
                     scope
                   else if (bounded)
                     Flexible(
                       child: FittedBox(fit: BoxFit.scaleDown, child: scope),
                     ),
-                  amount(totals.down, false),
+                  amount(reportedScope != null ? totals.down : null, false),
                 ],
               ),
               if (stack && !bounded)
@@ -346,8 +342,14 @@ class OverviewTrafficBlock extends ConsumerWidget {
           zh ? '统计范围' : 'Scope',
           only ? labels.onlyStatisticsProxy : labels.includesDirectTraffic,
         ),
-        (zh ? '累计上传' : 'Uploaded', amountText(totals.up)),
-        (zh ? '累计下载' : 'Downloaded', amountText(totals.down)),
+        (
+          zh ? '累计上传' : 'Uploaded',
+          reportedScope != null ? amountText(totals.up) : '—',
+        ),
+        (
+          zh ? '累计下载' : 'Downloaded',
+          reportedScope != null ? amountText(totals.down) : '—',
+        ),
         if (active && window.isNotEmpty) ...[
           (zh ? '图内样本' : 'Visible samples', '${window.length}'),
           for (final upload in [true, false])
@@ -410,6 +412,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
     if (widget.sample) return;
     NetworkDiagnosticsRevision.addListener(_revision);
     ref.listenManual(currentProfileIdProvider, (_, _) => _invalidate());
+    ref.listenManual(checkIpNumProvider, (_, _) => _invalidate());
     ref.listenManual(isStartProvider, (_, _) => _invalidate());
     ref.listenManual(isSmartStoppedProvider, (_, _) => _invalidate());
     ref.listenManual(connectivityResultsProvider, (old, next) {
@@ -429,6 +432,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
 
   void _invalidate() {
     if (!mounted || _routeChanged) return;
+    ref.read(networkDetectionProvider.notifier).invalidatePath();
     setState(() {
       _previous = null;
       _routeChanged = true;
@@ -449,18 +453,24 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
         !preview &&
         ref.watch(appForegroundProvider) &&
         ref.watch(currentPageLabelProvider) == PageLabel.dashboard;
-    if (_routeChanged && visible && !_scheduled && ref.watch(initProvider)) {
+    final offline =
+        !sample &&
+        ref.watch(connectivityResultsProvider.select(dashboardNetworkOffline));
+    if (_routeChanged &&
+        visible &&
+        !offline &&
+        !_scheduled &&
+        ref.watch(initProvider)) {
       _scheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _scheduled = false;
         if (!mounted ||
             widget.preview ||
+            dashboardNetworkOffline(ref.read(connectivityResultsProvider)) ||
             !ref.read(appForegroundProvider) ||
             ref.read(currentPageLabelProvider) != PageLabel.dashboard) {
           return;
         }
-        // Cancel the previous path's in-flight request before accepting data.
-        ref.invalidate(networkDetectionProvider);
         setState(() => _routeChanged = false);
         ref.read(networkDetectionProvider.notifier).startCheck(force: true);
       });
@@ -472,7 +482,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
     final shortTitle = zh ? '出口' : 'Exit';
 
     final result = sample ? null : ref.watch(networkDetectionProvider);
-    final current = _routeChanged ? null : result?.ipInfo;
+    final current = _routeChanged || offline ? null : result?.ipInfo;
     if (current != null) _previous = current;
     final loading = !_routeChanged && result?.isLoading == true;
     final hasChecked = !_routeChanged && result?.hasChecked == true;
@@ -504,7 +514,9 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
             ),
           );
 
-    final regionText = sample
+    final regionText = offline
+        ? (zh ? '网络不可用' : 'Offline')
+        : sample
         ? _region('SG', zh)
         : info != null
         ? (info.countryCode.isNotEmpty
@@ -516,7 +528,9 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
         ? labels.timeout
         : (zh ? '点按检测' : 'Tap to check');
 
-    final ipText = sample
+    final ipText = offline
+        ? (zh ? '联网后检测' : 'Waiting for network')
+        : sample
         ? '203.0.113.27'
         : info?.ip ??
               (loading
@@ -697,7 +711,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
     return SurgePressable(
       compact: true,
       borderRadius: BorderRadius.circular(18),
-      enabled: visible && !loading,
+      enabled: visible && !offline && !loading,
       onTap: () =>
           ref.read(networkDetectionProvider.notifier).startCheck(force: true),
       semanticLabel: preview ? null : labels.networkDetection,

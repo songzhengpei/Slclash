@@ -31,6 +31,12 @@ class ScriptContent extends ConsumerWidget {
       profileProvider(profileId).select((state) => state?.scriptId),
     );
     final scripts = ref.watch(scriptsProvider).value ?? [];
+    final counts = <String, int>{};
+    for (final script in scripts) {
+      counts.update(script.label, (n) => n + 1, ifAbsent: () => 1);
+    }
+    String label(String text, int id) =>
+        counts[text] == 1 ? text : '$text · #$id';
     if (renewal) {
       final active = scripts.where((s) => s.id == scriptId).firstOrNull;
       return SliverToBoxAdapter(
@@ -57,7 +63,7 @@ class ScriptContent extends ConsumerWidget {
                         selected: script.id == scriptId,
                         child: ListItem(
                           minTileHeight: 52,
-                          title: Text(script.label),
+                          title: Text(label(script.label, script.id)),
                           trailing: script.id == scriptId
                               ? const SlIcon(SurgeIcons.confirm, size: 18)
                               : null,
@@ -126,7 +132,7 @@ class ScriptContent extends ConsumerWidget {
                   else
                     for (var index = 0; index < scripts.length; index++) ...[
                       _ScriptOptionRow(
-                        label: scripts[index].label,
+                        label: label(scripts[index].label, scripts[index].id),
                         selected: scripts[index].id == scriptId,
                         onPressed: () {
                           _handleChange(ref, profileId, scripts[index].id);

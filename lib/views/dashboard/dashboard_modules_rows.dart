@@ -109,7 +109,7 @@ class DashboardReadout {
   DashboardNodes? _nodes;
   DashboardArchive? _archive;
   int? _session;
-  (int?, int?)? _owner;
+  DashboardRuntimeSource? _owner;
   bool? _onlyProxy;
 }
 
@@ -200,7 +200,11 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
           rules: false,
         ));
         final generation = overviewTrafficHistory.sessionGeneration;
-        if (cache._session != generation) cache._insights = null;
+        final owner = ref.watch(dashboardRuntimeSourceProvider);
+        if (cache._session != generation || cache._owner != owner) {
+          cache._insights = null;
+        }
+        cache._owner = owner;
         cache._session = generation;
         if (!preview && _visible) {
           final read = ref.watch(source);
@@ -236,10 +240,7 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
         );
       case DashboardModule.health:
         {
-          final owner = (
-            ref.watch(currentProfileIdProvider),
-            ref.watch(groupsOwnerProfileIdProvider),
-          );
+          final owner = ref.watch(dashboardRuntimeSourceProvider);
           if (cache._owner != owner) cache._nodes = null;
           cache._owner = owner;
           if (!preview && _visible) {
@@ -288,7 +289,10 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
           cache._onlyProxy = scope;
           if (!preview && _visible) {
             final read = ref.watch(dashboardArchiveProvider);
-            if (!read.isLoading) cache._archive = read.asData?.value;
+            if (!read.isLoading) {
+              final value = read.asData?.value;
+              cache._archive = value?.onlyProxy == scope ? value : null;
+            }
           }
         }
         final archive = cache._archive;

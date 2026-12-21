@@ -11,6 +11,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'glass.dart';
+import 'validation.dart';
 import '../renewal.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
@@ -74,9 +75,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
       ),
     );
-    if (res != true) {
-      return;
-    }
+    if (res != true || !mounted) return;
     final selectedRules = ref.read(itemsProvider(key));
     ref
         .read(profileCustomRulesProvider(_profileId).notifier)
@@ -278,7 +277,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
                     animation,
                   );
                 },
-                onReorder: _handleReorder,
+                onReorderItem: _handleReorder,
               ),
             ),
     );
@@ -330,12 +329,11 @@ class _AddOrEditRuleNestedSheetState
       return;
     }
     final res = await globalState.showMessage(
+      cancelText: overwriteCopy(context, '放弃修改', 'Discard'),
       message: TextSpan(text: context.appLocalizations.dataChangedSave),
     );
-    if (!mounted) {
-      return;
-    }
-    if (res != true) {
+    if (!mounted || res == null) return;
+    if (!res) {
       Navigator.of(context).pop();
       return;
     }
@@ -572,7 +570,9 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
             children: [
               if (invalid)
                 InfoMessageButton(
-                  message: appLocalizations.invalidPolicy(target!),
+                  message: target == null
+                      ? appLocalizations.splitStrategyNotEmpty
+                      : appLocalizations.invalidPolicy(target),
                 ),
               Flexible(
                 flex: 1,
@@ -676,7 +676,19 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     }
   }
 
-  void _handleDelete() {}
+  Future<void> _handleDelete() async {
+    final profileId = ProfileIdProvider.of(context)!.profileId;
+    final id = ref.read(ruleProvider).id;
+    final labels = context.appLocalizations;
+    final confirmed = await globalState.showMessage(
+      danger: true,
+      confirmText: labels.delete,
+      message: TextSpan(text: labels.deleteTip(labels.rule)),
+    );
+    if (!mounted || confirmed != true) return;
+    ref.read(profileCustomRulesProvider(profileId).notifier).delAll([id]);
+    context.safeNestedPop();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1128,29 +1140,32 @@ class _SubRuleSelectedView extends ConsumerWidget {
 bool _handleSaveRule(BuildContext context, WidgetRef ref) {
   final rule = ref.read(ruleProvider);
   final appLocalizations = context.appLocalizations;
-  if (rule.realContent?.isNotEmpty != true) {
-    globalState.showMessage(
-      cancelable: false,
-      message: TextSpan(
-        text: rule.ruleAction == RuleAction.RULE_SET
-            ? appLocalizations.proxyProvidersNotEmpty
-            : appLocalizations.contentNotEmpty,
-      ),
-    );
-    return false;
-  }
-  if (rule.realTarget?.isNotEmpty != true) {
-    globalState.showMessage(
-      cancelable: false,
-      message: TextSpan(
-        text: rule.ruleAction == RuleAction.SUB_RULE
-            ? appLocalizations.subRuleNotEmpty
-            : appLocalizations.splitStrategyNotEmpty,
-      ),
-    );
-    return false;
-  }
   final profileId = ProfileIdProvider.of(context)!.profileId;
+  final config = ref.read(clashConfigProvider(profileId)).asData?.value;
+  final problem = config == null || !ref.read(proxyGroupsProvider(profileId)).hasValue
+      ? appLocalizations.notReady
+      : switch (checkRuleDraft(
+          rule,
+          ref.read(customOverwriteDateProvider(profileId)),
+          config.ruleProviders,
+        )) {
+          RuleIssue.content => rule.ruleAction == RuleAction.RULE_SET
+              ? appLocalizations.proxyProvidersNotEmpty
+              : appLocalizations.contentNotEmpty,
+          RuleIssue.target => rule.ruleAction == RuleAction.SUB_RULE
+              ? appLocalizations.subRuleNotEmpty
+              : overwriteCopy(context, '请选择有效的分流策略', 'Select a valid target.'),
+          RuleIssue.provider => overwriteCopy(
+            context, '请选择有效的规则集', 'Select a valid rule set.'),
+          null => null,
+        };
+  if (problem != null) {
+    globalState.showMessage(
+      cancelable: false,
+      message: TextSpan(text: problem),
+    );
+    return false;
+  }
   Rule addedRule = rule;
   if (rule.id == -1) {
     addedRule = rule.copyWith(id: snowflake.id);

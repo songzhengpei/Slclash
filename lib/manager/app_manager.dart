@@ -23,6 +23,7 @@ class AppStateManager extends ConsumerStatefulWidget {
 
 class _AppStateManagerState extends ConsumerState<AppStateManager>
     with WidgetsBindingObserver {
+  int _lifecycleEpoch = 0;
   DateTime? _lastGcOnBackground;
   DateTime? _lastProfileCatchUp;
 
@@ -31,8 +32,11 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ref.listenManual(checkIpProvider, (prev, next) {
-      if (prev != next && next.a && next.c) {
+      if (prev == next) return;
+      if (next.a && next.c) {
         ref.read(networkDetectionProvider.notifier).onDashboardVisible(next.b);
+      } else if (prev?.c == true && !next.c) {
+        ref.read(networkDetectionProvider.notifier).invalidatePath();
       }
     });
     ref.listenManual(configProvider, (prev, next) {
@@ -104,21 +108,30 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
 
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
+    final epoch = ++_lifecycleEpoch;
+    bool current() => mounted && epoch == _lifecycleEpoch;
     commonPrint.log('$state');
     final container = globalState.container;
     final setupAction = container.read(setupActionProvider.notifier);
     if (state == AppLifecycleState.resumed) {
       StartupTrace.mark('lifecycle_foreground', extras: {'state': state.name});
       CoreWaitContext.foreground(true);
-      container.read(appForegroundProvider.notifier).set(true);
-      if (container.read(initProvider)) {
-        await setupAction.reconcileNativeSession();
-        if (system.isAndroid) {
-          await container
-              .read(smartAutoStopManagerProvider.notifier)
-              .reevaluateNow();
+      // Do not wake samplers against a session left over from before pause.
+      // Another lifecycle transition may supersede either native round trip.
+      try {
+        if (container.read(initProvider)) {
+          await setupAction.reconcileNativeSession();
+          if (!current()) return;
+          if (system.isAndroid) {
+            await container
+                .read(smartAutoStopManagerProvider.notifier)
+                .reevaluateNow();
+          }
         }
+      } finally {
+        if (current()) container.read(appForegroundProvider.notifier).set(true);
       }
+      if (!current()) return;
       render?.resume();
       container
           .read(healthObservationSchedulerProvider.notifier)
@@ -132,6 +145,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         );
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!current()) return;
         setupAction.tryCheckIp();
         final isStart = container.read(isStartProvider);
         final hasGroups = container.read(groupsProvider).isNotEmpty;
@@ -154,6 +168,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
           );
         }
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||

@@ -30,6 +30,22 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
     const TrackerInfosState(),
   );
   List<TrackerInfo> _requests = [];
+  int _epoch = 0;
+  bool get _active =>
+      ref.read(appForegroundProvider) &&
+      ref.read(isStartProvider) &&
+      !ref.read(suspendProvider);
+
+  void _resync() {
+    _epoch++;
+    // The provider contains request history. A one-off live snapshot does not.
+    _requests = ref.read(requestsProvider).list;
+    _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
+      trackerInfos: _requests,
+    );
+    if (_active) unawaited(_primeRuntimeRequests());
+  }
+
   late final ScrollController _scrollController;
 
   void _onSearch(String value) {
@@ -59,6 +75,11 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
       _requests = next.a;
       updateRequestsThrottler();
     });
+    ref.listenManual(appForegroundProvider, (_, _) => _resync());
+    ref.listenManual(isStartProvider, (_, _) => _resync());
+    ref.listenManual(suspendProvider, (_, _) => _resync());
+    ref.listenManual(currentProfileIdProvider, (_, _) => _resync());
+    ref.listenManual(activeScopeProvider, (_, _) => _resync());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_primeRuntimeRequests());
@@ -101,31 +122,42 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
     }
     try {
       await coreController.startListener();
-    } catch (e) {
+    } catch (_) {
       commonPrint.log(
-        'start listener for requests failed: $e',
+        'start listener for requests failed',
         logLevel: LogLevel.warning,
       );
     }
   }
 
   Future<void> _primeRuntimeRequests() async {
+    if (!_active) return;
+    final epoch = _epoch;
+    final generation = ref
+        .read(setupActionProvider.notifier)
+        .lifecycleGeneration;
+    bool current() =>
+        mounted &&
+        epoch == _epoch &&
+        _active &&
+        generation ==
+            ref.read(setupActionProvider.notifier).lifecycleGeneration;
     await _ensureRuntimeListener();
-    if (!mounted || _requests.isNotEmpty || !ref.read(isStartProvider)) {
+    if (!current() || _requests.isNotEmpty) {
       return;
     }
     try {
       final trackerInfos = await coreController.getConnections();
-      if (!mounted || trackerInfos.isEmpty || _requests.isNotEmpty) {
+      if (!current() || trackerInfos.isEmpty || _requests.isNotEmpty) {
         return;
       }
       _requests = trackerInfos;
       _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
         trackerInfos: _requests,
       );
-    } catch (e) {
+    } catch (_) {
       commonPrint.log(
-        'prime runtime requests failed: $e',
+        'prime runtime requests failed',
         logLevel: LogLevel.warning,
       );
     }

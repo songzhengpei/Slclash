@@ -99,7 +99,7 @@ final class UpdateCheck {
   final AndroidUpdateApk? apk;
 }
 
-/// Constructed exclusively from the official stable release response.
+/// Constructed exclusively from the official release response.
 final class AndroidUpdateApk {
   const AndroidUpdateApk._(
     this.url,
@@ -155,11 +155,24 @@ HttpClient createUpdateHttpClient() =>
     HttpClient()..badCertificateCallback = null;
 
 class AndroidUpdates {
+  factory AndroidUpdates.forBuild({
+    required bool release,
+    required String packageName,
+    required String environment,
+  }) {
+    final official = release && packageName == 'com.slclash.app';
+    return AndroidUpdates(
+      stable: official && environment == 'stable',
+      beta: official && environment == 'beta',
+    );
+  }
+
   AndroidUpdates({
     Dio? client,
     required this.stable,
     this.beta = false,
     this.launchTimeout = const Duration(seconds: 45),
+    this.downloadTimeout = const Duration(minutes: 5),
   }) : _client =
            client ??
            (Dio(BaseOptions(connectTimeout: const Duration(seconds: 8)))
@@ -172,6 +185,7 @@ class AndroidUpdates {
   final bool beta;
   bool get enabled => stable != beta;
   final Duration launchTimeout;
+  final Duration downloadTimeout;
   bool _busy = false;
 
   Future<UpdateCheck> check(
@@ -302,9 +316,16 @@ class AndroidUpdates {
     if (_busy) return UpdateInstallOutcome.busy;
     _busy = true;
     File? pending;
-    final deadline = Timer(const Duration(minutes: 5), () => cancel.cancel());
+    var expired = false;
+    final deadline = Timer(downloadTimeout, () {
+      if (cancel.isCancelled) return;
+      expired = true;
+      cancel.cancel();
+    });
+    UpdateInstallOutcome stopped() =>
+        expired ? UpdateInstallOutcome.failed : UpdateInstallOutcome.cancelled;
     try {
-      if (cancel.isCancelled) return UpdateInstallOutcome.cancelled;
+      if (cancel.isCancelled) return stopped();
       final directory = Directory(p.join(cache.path, 'updates'));
       await directory.create();
       if (await FileSystemEntity.type(directory.path, followLinks: false) !=
@@ -321,7 +342,7 @@ class AndroidUpdates {
       await file.create(exclusive: true);
       pending = file;
       for (final url in githubReleaseDownloadUrls(apk.url)) {
-        if (cancel.isCancelled) return UpdateInstallOutcome.cancelled;
+        if (cancel.isCancelled) return stopped();
         try {
           final response = await _client.download(
             url,
@@ -338,10 +359,10 @@ class AndroidUpdates {
             continue;
           }
         } catch (_) {
-          if (cancel.isCancelled) return UpdateInstallOutcome.cancelled;
+          if (cancel.isCancelled) return stopped();
           continue;
         }
-        if (cancel.isCancelled) return UpdateInstallOutcome.cancelled;
+        if (cancel.isCancelled) return stopped();
         // The plugin claims this file under a unique name. Never reuse the
         // claimed path or convert an ambiguous install response into a retry.
         deadline.cancel();
@@ -357,9 +378,7 @@ class AndroidUpdates {
       }
       return UpdateInstallOutcome.failed;
     } catch (_) {
-      return cancel.isCancelled
-          ? UpdateInstallOutcome.cancelled
-          : UpdateInstallOutcome.failed;
+      return cancel.isCancelled ? stopped() : UpdateInstallOutcome.failed;
     } finally {
       deadline.cancel();
       try {

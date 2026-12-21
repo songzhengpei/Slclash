@@ -106,6 +106,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            currentProfileIdProvider.overrideWithBuild((_, _) => 9),
+            activeScopeProvider.overrideWithValue('9/fixture'),
             dnsSettingsSourceProvider.overrideWith((ref) async => source),
           ],
           child: app(const DnsListView()),
@@ -127,11 +129,11 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.byType(DnsListView)),
       );
-      final before = container.read(patchClashConfigProvider).dns.enable;
+      final before = container.read(effectivePatchProvider).dns.enable;
       await tester.tap(find.byType(StatusItem), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(
-        container.read(patchClashConfigProvider).dns.enable,
+        container.read(effectivePatchProvider).dns.enable,
         source == DnsSettingsSource.subscription ? before : !before,
       );
       expect(tester.takeException(), isNull);

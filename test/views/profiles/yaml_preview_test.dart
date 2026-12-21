@@ -66,6 +66,32 @@ void main() {
     addTearDown(globalState.container.dispose);
   });
 
+  testWidgets(
+    'same ID different source drops late YAML and retains unknown fields',
+    (tester) async {
+      final pending = Completer<String>();
+      await tester.pumpWidget(_preview((_) => pending.future));
+      await tester.pump();
+      const replacement = 'x-unknown:\n  value: true';
+      await tester.pumpWidget(
+        _host(
+          PreviewProfileView(
+            profile: _profile.copyWith(url: 'https://example.org/changed'),
+            previewStyle: true,
+            ensureCoreReady: () async => true,
+            generateYaml: (_) async => replacement,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      pending.complete('old: true');
+      await tester.pumpAndSettle();
+      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      expect(editor.controller!.text, replacement);
+      expect(editor.readOnly, isTrue);
+    },
+  );
+
   for (final dark in [true, false]) {
     testWidgets(
       'read-only YAML preserves indentation and search space, dark=$dark',

@@ -536,6 +536,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     });
     final diagnostics = ProbeDiagnostics(runMode.cacheKey, automatic: false);
     var preparing = true;
+    var failed = false;
     try {
       MediaProbeBatch? fixture;
       assert(() {
@@ -558,6 +559,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         // the final queued owner check and write of completed samples.
       );
       if (batch == null) {
+        failed = true;
         if (current() && !stop.isCompleted) diagnostics.preparationFailed();
         return;
       }
@@ -642,14 +644,27 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       }
     } catch (_) {
       if (preparing && current() && !stop.isCompleted) diagnostics.preparationFailed();
-      rethrow;
+      failed = true;
     } finally {
       diagnostics.cancel();
       if (current()) {
-        final latest = await _cacheStore.load(source: _source);
-        if (current()) {
+        MediaCheckCache? latest;
+        try {
+          latest = await _cacheStore.load(source: _source);
+        } catch (_) {
+          failed = true;
+        }
+        if (mounted && generation == _generation) {
+          if (failed && !stop.isCompleted &&
+              ModalRoute.isCurrentOf(context) == true) {
+            globalState.showNotifier(
+              Localizations.localeOf(context).languageCode == 'zh'
+                  ? '检测未完成，请重试'
+                  : 'Check incomplete. Try again.',
+            );
+          }
           setState(() {
-            _displayCache(latest);
+            if (latest != null) _displayCache(latest);
             _checking = false;
             _healthSampling = false;
             _stop = null;

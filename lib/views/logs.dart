@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
@@ -13,6 +15,18 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
+
+String logLevelSummary(Iterable<Log> logs) {
+  final counts = <LogLevel, int>{};
+  for (final log in logs) {
+    counts.update(log.logLevel, (n) => n + 1, ifAbsent: () => 1);
+  }
+  return [
+    'level,count',
+    for (final level in LogLevel.values)
+      if (counts.containsKey(level)) '${level.name},${counts[level]}',
+  ].join('\n');
+}
 
 class LogsView extends ConsumerStatefulWidget {
   const LogsView({super.key});
@@ -52,6 +66,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
   }
 
   List<SlAppBarAction> _buildActions() {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     return [
       SlAppBarOverflowAction(
         tooltip: context.appLocalizations.more,
@@ -65,7 +80,21 @@ class _LogsViewState extends ConsumerState<LogsView> {
             PopupMenuItemData(
               icon: SurgeIcons.save,
               label: context.appLocalizations.exportLogs,
-              onPressed: _handleExport,
+              subItems: [
+                PopupMenuItemData(
+                  label: zh ? '导出级别统计' : 'Export level counts',
+                  onPressed: () => _handleExport(raw: false),
+                ),
+                PopupMenuItemData(
+                  label: zh ? '导出原始日志' : 'Export raw logs',
+                  onPressed: () => _handleExport(raw: true),
+                ),
+              ],
+            ),
+            PopupMenuItemData(
+              icon: SurgeIcons.delete,
+              label: zh ? '清空日志' : 'Clear logs',
+              onPressed: _clearLogs,
             ),
           ],
         ),
@@ -90,16 +119,56 @@ class _LogsViewState extends ConsumerState<LogsView> {
     super.dispose();
   }
 
-  Future<void> _handleExport() async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.safeRun<bool>(() async {
-      return globalState.container.read(logsProvider.notifier).exportLogs();
-    }, title: appLocalizations.exportLogs);
-    if (res != true) return;
-    globalState.showMessage(
-      title: appLocalizations.tip,
-      message: TextSpan(text: appLocalizations.exportSuccess),
+  Future<void> _clearLogs() async {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final confirmed = await globalState.showMessage(
+      danger: true,
+      title: zh ? '清空日志' : 'Clear logs',
+      message: TextSpan(
+        text: zh
+            ? '清空内存中的全部日志，包括筛选隐藏的记录。已导出的文件不受影响。'
+            : 'Clear all logs in memory, including hidden entries. Exported files are unaffected.',
+      ),
+      confirmText: zh ? '清空' : 'Clear',
     );
+    if (!mounted || confirmed != true) return;
+    final logs = ref.read(logsProvider.notifier)..flushNow();
+    logs.value = FixedList<Log>(logs.value.maxLength);
+    _logs = [];
+    _logsStateNotifier.value = _logsStateNotifier.value.copyWith(logs: []);
+  }
+
+  Future<void> _handleExport({required bool raw}) async {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final l = context.appLocalizations;
+    if (raw) {
+      final confirmed = await globalState.showMessage(
+        danger: true,
+        title: l.exportLogs,
+        message: TextSpan(
+          text: zh
+              ? '原始日志包含筛选隐藏的记录，可能含网址、IP、节点名称或凭据。请仅保存到可信位置。'
+              : 'Raw logs include hidden entries and may contain URLs, IPs, proxy names or credentials. Save only to a trusted location.',
+        ),
+        confirmText: zh ? '导出原文' : 'Export raw logs',
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    try {
+      final logs = ref.read(logsProvider.notifier)..flushNow();
+      final saved = raw
+          ? await logs.exportLogs()
+          : await picker.saveFile(
+                  'SlClash-log-summary.csv',
+                  utf8.encode(logLevelSummary(logs.value.list)),
+                ) !=
+                null;
+      if (mounted && saved) context.showNotifier(l.exportSuccess);
+    } catch (_) {
+      if (mounted) {
+        context.showNotifier(zh ? '导出失败，请重试' : 'Export failed. Try again.');
+      }
+    }
   }
 
   void updateLogsThrottler() {
@@ -208,7 +277,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
                       }
                       final log = logs[index];
                       return LogItem(
-                        key: Key(log.dateTime),
+                        key: ValueKey((log.dateTime, index)),
                         log: log,
                         showDivider: index != logs.length - 1,
                         onClick: (value) {

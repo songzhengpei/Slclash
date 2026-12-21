@@ -66,6 +66,7 @@ class DnsSourcePanel extends ConsumerWidget {
     final surge = SurgeTheme.of(context);
     final type = context.typography;
     final hasProfile = ref.watch(currentProfileProvider) != null;
+    final scope = ref.watch(activeScopeProvider);
     final state = ref.watch(dnsPanelSourceProvider);
     final source = state.asData?.value;
     final observation = source == null
@@ -112,8 +113,10 @@ class DnsSourcePanel extends ConsumerWidget {
             : 'Could not read DNS settings for the selected subscription.',
       ),
     };
-    void toggle() =>
-        ref.read(overrideDnsProvider.notifier).setForProfile(!override);
+    void toggle() {
+      if (scope == null || ref.read(activeScopeProvider) != scope) return;
+      ref.read(overrideDnsProvider.notifier).setForProfile(!override);
+    }
     return ListView(
       padding: EdgeInsets.only(
         top: 8,
@@ -176,14 +179,14 @@ class DnsSourcePanel extends ConsumerWidget {
                   ],
                 ),
               ),
-              Divider(
+              if (scope != null) Divider(
                 height: 0,
                 thickness: surge.spacing.hairline,
                 indent: 52,
                 endIndent: 16,
                 color: surge.separator,
               ),
-              Semantics(
+              if (scope != null) Semantics(
                 toggled: override,
                 child: SurgePressable(
                   scaleFeedback: false,
@@ -218,7 +221,10 @@ class DnsSourcePanel extends ConsumerWidget {
             ],
           ),
         ),
-        if (source != null) presetsBuilder(state.editable),
+        if (source != null) KeyedSubtree(
+          key: ValueKey((scope,source)),
+          child: presetsBuilder(scope != null && state.editable),
+        ),
       ],
     );
   }

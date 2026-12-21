@@ -4,13 +4,23 @@ import 'dart:math';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/color.dart';
 import 'package:fl_clash/common/icons.dart';
-import 'package:fl_clash/providers/action.dart';
+import 'package:fl_clash/common/picker.dart';
+import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/views/profiles/profile_form.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/activate_box.dart';
 import 'package:fl_clash/widgets/editor_renewal.dart';
 import 'package:fl_clash/theme/typography/typography_context.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+
+String? scannedProfileUrl(Iterable<Barcode> barcodes) {
+  for (final barcode in barcodes) {
+    final value = barcode.rawValue?.trim();
+    if (value != null && validProfileUrl(value)) return value;
+  }
+  return null;
+}
 
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
@@ -25,43 +35,80 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     formats: const [BarcodeFormat.qrCode],
   );
 
-  StreamSubscription<Object?>? _subscription;
+  bool _picking = false;
+  bool _returned = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _subscription = controller.barcodes.listen(_handleBarcode);
-    unawaited(controller.start());
   }
 
-  void _handleBarcode(BarcodeCapture barcodeCapture) {
-    final barcode = barcodeCapture.barcodes.first;
-    if (barcode.type == BarcodeType.url) {
-      Navigator.pop<String>(context, barcode.rawValue);
-    } else {
-      Navigator.pop(context);
+  void _complete(String? value) {
+    if (!mounted || _returned || ModalRoute.isCurrentOf(context) != true) return;
+    if (value == null || !validProfileUrl(value)) {
+      globalState.showNotifier(AppLocalizations.of(context).pleaseUploadValidQrcode);
+      return;
+    }
+    _returned = true;
+    Navigator.pop<String>(context, value);
+  }
+
+  void _handleBarcode(BarcodeCapture capture) {
+    if (_picking || capture.barcodes.isEmpty) return;
+    _complete(scannedProfileUrl(capture.barcodes));
+  }
+
+  Future<void> _pick() async {
+    if (_picking || _returned) return;
+    _picking = true;
+    try {
+      final value = await picker.pickerConfigQRCode();
+      if (value != null) _complete(value.trim());
+    } catch (_) {
+      _complete(null);
+    } finally {
+      _picking = false;
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    switch (state) {
-      case AppLifecycleState.detached:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.paused:
-        return;
-      case AppLifecycleState.resumed:
-        _subscription = controller.barcodes.listen(_handleBarcode);
-
-        unawaited(controller.start());
-      case AppLifecycleState.inactive:
-        unawaited(_subscription?.cancel());
-        _subscription = null;
-        unawaited(controller.stop());
+    // MobileScanner owns the initial start and barcode subscription. Permission
+    // prompts can emit inactive/resumed before that first start completes.
+    if (_returned || !controller.value.hasCameraPermission ||
+        controller.value.isStarting) {
+      return;
+    }
+    if (state == AppLifecycleState.resumed) {
+      unawaited(controller.start());
+    } else if (state == AppLifecycleState.inactive) {
+      unawaited(controller.stop());
     }
   }
+
+  Widget _camera(Rect scanWindow) => MobileScanner(
+    controller: controller,
+    scanWindow: scanWindow,
+    onDetect: _handleBarcode,
+    errorBuilder: (context, error) {
+      final zh = Localizations.localeOf(context).languageCode == 'zh';
+      final denied = error.errorCode == MobileScannerErrorCode.permissionDenied;
+      return Center(
+        child: FractionallySizedBox(
+          widthFactor: .6,
+          child: Text(
+            denied
+                ? (zh ? '请在系统设置中允许使用相机，或从相册选择' : 'Allow camera access in Settings or choose from the gallery.')
+                : (zh ? '相机不可用，请从相册选择' : 'Camera unavailable. Choose from the gallery.'),
+            textAlign: TextAlign.center,
+            style: context.typography.itemLabel.copyWith(color: Colors.white),
+          ),
+        ),
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +124,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (useR48) {
       return ScanViewfinder(
         scanWindow: scanWindow,
-        camera: MobileScanner(controller: controller, scanWindow: scanWindow),
+        camera: _camera(scanWindow),
         torch: ValueListenableBuilder<MobileScannerState>(
           valueListenable: controller,
           builder: (context, state, _) => ScanTorchButton(
@@ -85,19 +132,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             onTap: controller.toggleTorch,
           ),
         ),
-        onPick: globalState.container
-            .read(profilesActionProvider.notifier)
-            .addProfileFormQrCode,
+        onPick: _pick,
       );
     }
     return Scaffold(
       body: Stack(
         children: [
           Center(
-            child: MobileScanner(
-              controller: controller,
-              scanWindow: scanWindow,
-            ),
+            child: _camera(scanWindow),
           ),
           CustomPaint(painter: ScannerOverlay(scanWindow: scanWindow)),
           AppBar(
@@ -163,9 +205,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               ),
               padding: const EdgeInsets.all(16),
               iconSize: 32.0,
-              onPressed: globalState.container
-                  .read(profilesActionProvider.notifier)
-                  .addProfileFormQrCode,
+              onPressed: _pick,
               icon: const SlIcon(SurgeIcons.camera),
             ),
           ),
@@ -175,11 +215,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   @override
-  Future<void> dispose() async {
+  void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_subscription?.cancel());
-    _subscription = null;
-    await controller.dispose();
+    unawaited(controller.dispose());
     super.dispose();
   }
 }

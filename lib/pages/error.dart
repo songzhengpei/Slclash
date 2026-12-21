@@ -30,6 +30,27 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   bool _copying = false;
 
+  // Exception messages may contain the entire input, including credentials.
+  // Keep only the type and Dart frame symbols, both on screen and on copy.
+  String get _errorType {
+    final error = widget.error;
+    if (error is! String) return error.runtimeType.toString();
+    return RegExp(
+          r'^[a-zA-Z_][a-zA-Z0-9_]*(?:Exception|Error)(?=:|$)',
+        ).firstMatch(error)?.group(0) ??
+        'Error';
+  }
+
+  String get _frames {
+    final symbol = RegExp(r'^#\d+\s+[\w$.<>]+(?=\s+\(|$)', multiLine: true);
+    final frames = symbol
+        .allMatches(widget.stack.toString())
+        .take(30)
+        .map((match) => match.group(0)!)
+        .join('\n');
+    return frames.isEmpty ? '—' : frames;
+  }
+
   @override
   Widget build(BuildContext context) =>
       ScaffoldMessenger(key: _messenger, child: _buildScreen(context));
@@ -99,15 +120,9 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
                 ),
                 child: Column(
                   children: [
-                    details(
-                      l?.errorDetails ?? 'Error details',
-                      widget.error.toString(),
-                    ),
+                    details(l?.errorDetails ?? 'Error details', _errorType),
                     Divider(height: 32, color: ink.withValues(alpha: .12)),
-                    details(
-                      l?.stackTrace ?? 'Stack trace',
-                      widget.stack.toString(),
-                    ),
+                    details(l?.stackTrace ?? 'Stack trace', _frames),
                   ],
                 ),
               ),
@@ -174,7 +189,7 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
                   border: Border.all(color: colorScheme.error.opacity50),
                 ),
                 child: SelectableText(
-                  widget.error.toString(),
+                  _errorType,
                   style: context.typography.technical.copyWith(
                     color: colorScheme.onErrorContainer,
                   ),
@@ -193,7 +208,7 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
                   border: Border.all(color: Colors.grey.opacity50),
                 ),
                 child: SelectableText(
-                  widget.stack.toString(),
+                  _frames,
                   style: context.typography.technical,
                 ),
               ),
@@ -225,7 +240,7 @@ class _InitErrorScreenState extends State<InitErrorScreen> {
     var copied = false;
     try {
       final text =
-          '=== ERROR ===\n${widget.error}\n\n=== STACK TRACE ===\n${widget.stack}';
+          '=== ERROR ===\n$_errorType\n\n=== STACK TRACE ===\n$_frames';
       await Clipboard.setData(ClipboardData(text: text));
       copied = true;
     } catch (_) {

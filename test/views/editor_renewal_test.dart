@@ -80,9 +80,9 @@ Widget _scan(VoidCallback onPick, VoidCallback onTorch) => ScanViewfinder(
 );
 Widget _error() => InitErrorScreen(
   renewal: true,
-  error: 'FormatException: Invalid configuration',
+  error: 'FormatException: https://example.org/private?key=SENTINEL',
   stack: StackTrace.fromString(
-    '#0      Settings.load (settings.dart:31)\n#1      App.initialize (app.dart:23)\n#2      main (main.dart:12)',
+    '#0      Settings.load (file:///private/SENTINEL/settings.dart:31)\n#1      App.initialize (app.dart:23)\n#2      main (main.dart:12)',
   ),
 );
 
@@ -227,9 +227,28 @@ void main() {
       await tester.tap(find.byTooltip('切换替换'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('全部替换'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('全部替换'), findsNothing);
+      expect(editor.controller!.text, 'edited');
       expect(tester.takeException(), isNull);
     },
   );
+  test(
+    'empty and invalid QR captures stay open, valid text URL is accepted',
+    () {
+      expect(scannedProfileUrl(const []), isNull);
+      expect(scannedProfileUrl(const [Barcode(rawValue: 'not a URL')]), isNull);
+      expect(
+        scannedProfileUrl(const [
+          Barcode(rawValue: 'ftp://example.org'),
+          Barcode(rawValue: ' https://example.org/test '),
+        ]),
+        'https://example.org/test',
+      );
+    },
+  );
+
   testWidgets('viewfinder actions without a camera', (tester) async {
     var actions = 0;
     await _mount(tester, _scan(() => actions++, () => actions++));
@@ -256,6 +275,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, contains('FormatException'));
       expect(copied, contains('Settings.load'));
+      expect(copied, isNot(contains('SENTINEL')));
+      expect(find.textContaining('SENTINEL'), findsNothing);
     },
   );
 }

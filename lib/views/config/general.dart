@@ -15,11 +15,28 @@ import 'settings_groups.dart';
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
+bool canEditProfileSetting(BuildContext context, WidgetRef ref, String? scope) {
+  if (!context.mounted) return false;
+  if (scope != null && scope == ref.read(activeScopeProvider)) return true;
+  final missing = ref.read(currentProfileIdProvider) == null;
+  context.showNotifier(
+    missing
+        ? settingsText(context, '请先选择订阅', 'Select a subscription first')
+        : settingsText(
+            context,
+            '订阅已改变或尚未就绪，请稍后重试',
+            'Subscription changed or is not ready. Try again.',
+          ),
+  );
+  return false;
+}
+
 class LogLevelItem extends ConsumerWidget {
   const LogLevelItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final logLevel = ref.watch(
       effectivePatchProvider.select((state) => state.logLevel),
@@ -35,6 +52,7 @@ class LogLevelItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(logLevel: value));
@@ -51,7 +69,8 @@ class UaItem extends ConsumerWidget {
   const UaItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final globalUa = ref.watch(
       effectivePatchProvider.select((state) => state.globalUa),
@@ -65,6 +84,7 @@ class UaItem extends ConsumerWidget {
         options: [null, 'clash-verge/v2.4.2', 'ClashforWindows/0.19.23'],
         value: globalUa,
         onChanged: (value) {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(globalUa: value));
@@ -80,7 +100,8 @@ class KeepAliveIntervalItem extends ConsumerWidget {
   const KeepAliveIntervalItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final keepAliveInterval = ref.watch(
       effectivePatchProvider.select((state) => state.keepAliveInterval),
@@ -109,6 +130,7 @@ class KeepAliveIntervalItem extends ConsumerWidget {
             return;
           }
           final intValue = int.parse(value);
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(keepAliveInterval: intValue));
@@ -163,7 +185,6 @@ class PortItem extends ConsumerWidget {
 
   Future<void> handleShowPortDialog() async {
     await globalState.showCommonDialog(child: const _PortDialog());
-
   }
 
   @override
@@ -177,7 +198,13 @@ class PortItem extends ConsumerWidget {
       title: Text(appLocalizations.port),
       subtitle: Text('$mixedPort'),
       onTap: () {
-        handleShowPortDialog();
+        if (canEditProfileSetting(
+          context,
+          ref,
+          ref.read(activeScopeProvider),
+        )) {
+          handleShowPortDialog();
+        }
       },
     );
     return settingsRow(context, SettingsGlyph.port, tile);
@@ -188,7 +215,8 @@ class HostsItem extends ConsumerWidget {
   const HostsItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final hosts = ref.watch(
       effectivePatchProvider.select((state) => state.hosts),
@@ -209,6 +237,7 @@ class HostsItem extends ConsumerWidget {
           subtitleBuilder: (item) => Text(item.value),
         ),
         onChanged: (value) {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(hosts: value));
@@ -223,7 +252,8 @@ class Ipv6Item extends ConsumerWidget {
   const Ipv6Item({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final ipv6 = ref.watch(
       effectivePatchProvider.select((state) => state.ipv6),
     );
@@ -240,6 +270,7 @@ class Ipv6Item extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: ipv6,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(ipv6: value));
@@ -286,7 +317,8 @@ class AllowLanItem extends ConsumerWidget {
   const AllowLanItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final allowLan = ref.watch(
       effectivePatchProvider.select((state) => state.allowLan),
@@ -298,6 +330,7 @@ class AllowLanItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: allowLan,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(allowLan: value));
@@ -312,7 +345,8 @@ class UnifiedDelayItem extends ConsumerWidget {
   const UnifiedDelayItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final unifiedDelay = ref.watch(
       effectivePatchProvider.select((state) => state.unifiedDelay),
@@ -325,6 +359,7 @@ class UnifiedDelayItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: unifiedDelay,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(unifiedDelay: value));
@@ -339,7 +374,8 @@ class FindProcessItem extends ConsumerWidget {
   const FindProcessItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final findProcess = ref.watch(
       effectivePatchProvider.select(
@@ -354,6 +390,7 @@ class FindProcessItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: findProcess,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -374,7 +411,8 @@ class TcpConcurrentItem extends ConsumerWidget {
   const TcpConcurrentItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final tcpConcurrent = ref.watch(
       effectivePatchProvider.select((state) => state.tcpConcurrent),
@@ -386,6 +424,7 @@ class TcpConcurrentItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: tcpConcurrent,
         onChanged: (value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith(tcpConcurrent: value));
@@ -400,7 +439,8 @@ class GeodataLoaderItem extends ConsumerWidget {
   const GeodataLoaderItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final isMemconservative = ref.watch(
       effectivePatchProvider.select(
@@ -414,6 +454,7 @@ class GeodataLoaderItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: isMemconservative,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -434,7 +475,8 @@ class ExternalControllerItem extends ConsumerWidget {
   const ExternalControllerItem({super.key});
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(activeScopeProvider);
     final appLocalizations = context.appLocalizations;
     final hasExternalController = ref.watch(
       effectivePatchProvider.select(
@@ -448,6 +490,7 @@ class ExternalControllerItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: hasExternalController,
         onChanged: (bool value) async {
+          if (!canEditProfileSetting(context, ref, scope)) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -481,6 +524,18 @@ final generalItems = <Widget>[
   const ExternalControllerItem(),
 ].separated(const Divider(height: 0)).toList();
 
+bool validPortSet(List<String> values) {
+  final used = <int>{};
+  for (final (index, text) in values.indexed) {
+    final port = int.tryParse(text, radix: 10);
+    if (index > 0 && port == 0) continue;
+    if (port == null || port < 1024 || port > 49151 || !used.add(port)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 class _PortDialog extends ConsumerStatefulWidget {
   const _PortDialog();
 
@@ -491,10 +546,10 @@ class _PortDialog extends ConsumerStatefulWidget {
 class _PortDialogState extends ConsumerState<_PortDialog> {
   final _formKey = GlobalKey<FormState>();
   bool _isMore = false;
-  late final int? _profileId;
+  late final String? _scope;
   bool _sameProfile() {
     if (!mounted) return false;
-    if (ref.read(currentProfileIdProvider) == _profileId) return true;
+    if (canEditProfileSetting(context, ref, _scope)) return true;
     Navigator.of(context).pop();
     return false;
   }
@@ -508,7 +563,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
   @override
   void initState() {
     super.initState();
-    _profileId = ref.read(currentProfileIdProvider);
+    _scope = ref.read(activeScopeProvider);
     final vm5 = ref.read(
       effectivePatchProvider.select((state) {
         return VM5(
@@ -560,7 +615,28 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
   }
 
   void _handleUpdate() {
-    if (!_sameProfile() || _formKey.currentState?.validate() == false) return;
+    if (!_sameProfile()) return;
+    final port = int.tryParse(_mixedPortController.text, radix: 10);
+    if (port == null || port < 1024 || port > 49151) {
+      _formKey.currentState?.validate();
+      return;
+    }
+    if (!_isMore &&
+        !validPortSet([
+          _mixedPortController.text,
+          _portController.text,
+          _socksPortController.text,
+          _redirPortController.text,
+          _tProxyPortController.text,
+        ])) {
+      // Collapsing the advanced section removes its validators from the form.
+      setState(() => _isMore = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _formKey.currentState?.validate();
+      });
+      return;
+    }
+    if (_formKey.currentState?.validate() != true) return;
     ref
         .read(patchClashConfigProvider.notifier)
         .update(
@@ -691,7 +767,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             appLocalizations.mixedPort,
                           );
                         }
-                        final port = int.tryParse(value);
+                        final port = int.tryParse(value, radix: 10);
                         if (port == null) {
                           return appLocalizations.numberTip(
                             appLocalizations.mixedPort,
@@ -707,7 +783,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                           _socksPortController.text,
                           _tProxyPortController.text,
                           _redirPortController.text,
-                        ].map(int.tryParse);
+                        ].map((text) => int.tryParse(text, radix: 10));
                         if (ports.contains(port)) {
                           return appLocalizations.portConflictTip;
                         }
@@ -764,7 +840,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                               appLocalizations.port,
                             );
                           }
-                          final port = int.tryParse(value);
+                          final port = int.tryParse(value, radix: 10);
                           if (port == null) {
                             return appLocalizations.numberTip(
                               appLocalizations.port,
@@ -783,7 +859,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _tProxyPortController.text,
                             _redirPortController.text,
-                          ].map(int.tryParse);
+                          ].map((text) => int.tryParse(text, radix: 10));
                           if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
@@ -812,7 +888,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                               appLocalizations.socksPort,
                             );
                           }
-                          final port = int.tryParse(value);
+                          final port = int.tryParse(value, radix: 10);
                           if (port == null) {
                             return appLocalizations.numberTip(
                               appLocalizations.socksPort,
@@ -831,7 +907,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _mixedPortController.text,
                             _tProxyPortController.text,
                             _redirPortController.text,
-                          ].map(int.tryParse);
+                          ].map((text) => int.tryParse(text, radix: 10));
                           if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
@@ -860,7 +936,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                               appLocalizations.redirPort,
                             );
                           }
-                          final port = int.tryParse(value);
+                          final port = int.tryParse(value, radix: 10);
                           if (port == null) {
                             return appLocalizations.numberTip(
                               appLocalizations.redirPort,
@@ -879,7 +955,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _tProxyPortController.text,
                             _mixedPortController.text,
-                          ].map(int.tryParse);
+                          ].map((text) => int.tryParse(text, radix: 10));
                           if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }
@@ -908,7 +984,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                               appLocalizations.tproxyPort,
                             );
                           }
-                          final port = int.tryParse(value);
+                          final port = int.tryParse(value, radix: 10);
                           if (port == null) {
                             return appLocalizations.numberTip(
                               appLocalizations.tproxyPort,
@@ -927,7 +1003,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                             _socksPortController.text,
                             _mixedPortController.text,
                             _redirPortController.text,
-                          ].map(int.tryParse);
+                          ].map((text) => int.tryParse(text, radix: 10));
                           if (ports.contains(port)) {
                             return appLocalizations.portConflictTip;
                           }

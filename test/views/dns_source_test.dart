@@ -140,14 +140,14 @@ void main() {
   );
 
   testWidgets(
-    'no profile avoids core and source lookups, keeps preference reachable',
+    'no profile avoids core and source lookups, cannot silently change global preference',
     (tester) async {
       await mount(tester, id: null, source: (_) async => null);
       expect(find.text('未选择订阅'), findsOneWidget);
       expect(find.text('重试'), findsNothing);
-      await tester.tapAt(tester.getCenter(find.byType(SurgeSwitch)));
-      await tester.pumpAndSettle();
-      expect(container.read(overrideDnsProvider), isTrue);
+      expect(find.byType(SurgeSwitch), findsNothing);
+      expect(container.read(overrideDnsProvider), isFalse);
+      expect(container.read(runtimeOverridesProvider), isEmpty);
       expect(attempts, 0);
       expect(reads, 0);
     },

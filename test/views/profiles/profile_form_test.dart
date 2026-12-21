@@ -20,9 +20,13 @@ void main() {
           final url = TextEditingController();
           final minutes = TextEditingController(text: '1440');
           final key = GlobalKey<FormState>();
-          final spec = zh
-              ? StaticThemeSpec.grayBlackLight
-              : StaticThemeSpec.grayBlackDark;
+          final spec = importing
+              ? (zh
+                    ? StaticThemeSpec.grayBlackLight
+                    : StaticThemeSpec.grayBlackDark)
+              : (zh
+                    ? StaticThemeSpec.blueWhiteLight
+                    : StaticThemeSpec.blueWhiteDark);
           final text = buildSlclashTextTheme();
           var enabled = false;
           addTearDown(label.dispose);
@@ -86,8 +90,16 @@ void main() {
             find.text('https://…'),
             importing ? findsOneWidget : findsNothing,
           );
-          url.text = 'invalid';
-          expect(key.currentState!.validate(), isFalse);
+          for (final invalid in [
+            'invalid',
+            'ftp://example.org',
+            'https://example.org:65536',
+            'https://example.org/a b',
+            'http://',
+          ]) {
+            url.text = invalid;
+            expect(key.currentState!.validate(), isFalse, reason: invalid);
+          }
           url.text = 'https://example.com';
           expect(key.currentState!.validate(), importing);
           label.text = 'Test';
@@ -101,8 +113,16 @@ void main() {
             tester.widget<TextField>(fields.last).decoration!.suffixText,
             zh ? ' 分钟' : ' min',
           );
-          minutes.text = 'invalid';
-          expect(key.currentState!.validate(), isFalse);
+          for (final invalid in [
+            'invalid',
+            '0',
+            '-5',
+            '0x10',
+            '9223372036854775807',
+          ]) {
+            minutes.text = invalid;
+            expect(key.currentState!.validate(), isFalse, reason: invalid);
+          }
           minutes.clear();
           expect(key.currentState!.validate(), isFalse);
           await tester.pumpAndSettle();

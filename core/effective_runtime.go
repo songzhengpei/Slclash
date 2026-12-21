@@ -13,7 +13,10 @@ func effectiveRuntime(expected string) map[string]any {
 	if currentConfig == nil || expected == "" || expected != activeConfigSHA {
 		return nil
 	}
-	return runtimeSnapshot(expected, executor.GetGeneral(), currentConfig.DNS)
+	actual := executor.GetGeneral()
+	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
+	addParsedEvidence(snapshot, currentConfig, actual)
+	return snapshot
 }
 
 // Keep this allowlist separate from the API models. UA, provider URLs,
@@ -45,4 +48,45 @@ func runtimeSnapshot(expected string, g *config.General, d *config.DNS) map[stri
 		}
 	}
 	return map[string]any{"digest": expected, "live": live, "parsed": parsed}
+}
+
+// Parsed settings describe the accepted document, including the core's
+// own tun section. This is not proof that Android established a VPN.
+func addParsedEvidence(snapshot map[string]any, cfg *config.Config, actual *config.General) {
+	p := snapshot["parsed"].(map[string]any)
+	if g := cfg.General; g != nil {
+		t := g.Tun
+		p["tun"] = map[string]any{
+			"enable": t.Enable, "stack": t.Stack.String(), "auto-route": t.AutoRoute,
+			"auto-detect-interface": t.AutoDetectInterface, "mtu": t.MTU, "gso": t.GSO,
+			"gso-max-size": t.GSOMaxSize, "auto-redirect": t.AutoRedirect, "strict-route": t.StrictRoute,
+		}
+		p["tuic-server"] = map[string]any{"enable": g.TuicServer.Enable, "max-idle-time": g.TuicServer.MaxIdleTime, "authentication-timeout": g.TuicServer.AuthenticationTimeout}
+		// Compare inside Go. Neither a URL, a UA nor its digest needs to cross Binder.
+		snapshot["matchesParsed"] = map[string]any{
+			"global-ua": g.GlobalUA == actual.GlobalUA,
+			"geox-url": map[string]any{"mmdb": g.GeoXUrl.Mmdb == actual.GeoXUrl.Mmdb, "asn": g.GeoXUrl.ASN == actual.GeoXUrl.ASN,
+				"geosite": g.GeoXUrl.GeoSite == actual.GeoXUrl.GeoSite, "geoip": g.GeoXUrl.GeoIp == actual.GeoXUrl.GeoIp},
+		}
+	}
+	if v := cfg.Profile; v != nil {
+		p["profile"] = map[string]any{"store-selected": v.StoreSelected, "store-fake-ip": v.StoreFakeIP}
+	}
+	if v := cfg.Controller; v != nil {
+		p["external-controller-routing-mark"] = v.ExternalControllerRoutingMark
+		p["external-controller-cors"] = map[string]any{"allow-private-network": v.Cors.AllowPrivateNetwork}
+	}
+	if v := cfg.Sniffer; v != nil {
+		p["sniffer"] = map[string]any{"force-dns-mapping": v.ForceDnsMapping, "parse-pure-ip": v.ParsePureIp}
+	}
+	if v := cfg.IPTables; v != nil {
+		p["iptables"] = map[string]any{"enable": v.Enable, "dns-redirect": v.DnsRedirect}
+	}
+	if v := cfg.Experimental; v != nil {
+		p["experimental"] = map[string]any{"quic-go-disable-gso": v.QUICGoDisableGSO, "quic-go-disable-ecn": v.QUICGoDisableECN, "dialer-ip4p-convert": v.IP4PEnable}
+	}
+	if v := cfg.NTP; v != nil {
+		p["ntp"] = map[string]any{"enable": v.Enable, "port": v.Port, "interval": v.Interval, "write-to-system": v.WriteToSystem}
+	}
+	snapshot["parsedCounts"] = map[string]int{"rules": len(cfg.Rules), "sub-rules": len(cfg.SubRules), "listeners": len(cfg.Listeners), "rule-providers": len(cfg.RuleProviders), "tunnels": len(cfg.Tunnels)}
 }

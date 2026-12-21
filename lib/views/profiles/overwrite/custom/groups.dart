@@ -12,6 +12,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'glass.dart';
+import 'validation.dart';
 import '../renewal.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -188,7 +189,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                     : globalState.measure.bodyLargeHeight +
                           globalState.measure.bodyMediumHeight +
                           16,
-                onReorder: (oldIndex, newIndex) {
+                onReorderItem: (oldIndex, newIndex) {
                   _handleReorder(oldIndex, newIndex);
                 },
               ),
@@ -310,14 +311,32 @@ class _ProxyGroupItem extends ConsumerWidget {
 bool _handleSaveProxyGroup(BuildContext context, WidgetRef ref) {
   final appLocalizations = context.appLocalizations;
   final proxyGroup = ref.read(proxyGroupProvider);
-  if (proxyGroup.name.isEmpty) {
+  final profileId = ProfileIdProvider.of(context)!.profileId;
+  final ready = ref.read(proxyGroupsProvider(profileId)).hasValue &&
+      ref.read(clashConfigProvider(profileId)).hasValue;
+  final problem = !ready
+      ? appLocalizations.notReady
+      : switch (checkGroupDraft(
+          proxyGroup,
+          ref.read(customOverwriteDateProvider(profileId)),
+        )) {
+          GroupIssue.empty => appLocalizations.proxyGroupNameEmpty,
+          GroupIssue.duplicate => appLocalizations.proxyGroupNameDuplicate,
+          GroupIssue.missingMember => overwriteCopy(
+            context, '组内有失效节点或代理组，请重新选择', 'Select valid group members.'),
+          GroupIssue.missingProvider => overwriteCopy(
+            context, '代理提供者已失效，请重新选择', 'Select valid proxy providers.'),
+          GroupIssue.cycle => overwriteCopy(
+            context, '代理组存在循环引用，请检查组内节点', 'Group cycle. Check the group members.'),
+          null => null,
+        };
+  if (problem != null) {
     globalState.showMessage(
-      message: TextSpan(text: appLocalizations.proxyGroupNameEmpty),
+      message: TextSpan(text: problem),
       cancelable: false,
     );
     return false;
   }
-  final profileId = ProfileIdProvider.of(context)!.profileId;
   final ProxyGroup newProxyGroup;
   if (proxyGroup.id == -1) {
     newProxyGroup = proxyGroup.copyWith(id: snowflake.id);
@@ -383,12 +402,11 @@ class _AddOrEditProxyGroupNestedSheetState
       return;
     }
     final res = await globalState.showMessage(
+      cancelText: overwriteCopy(context, '放弃修改', 'Discard'),
       message: TextSpan(text: currentAppLocalizations.dataChangedSave),
     );
-    if (!mounted) {
-      return;
-    }
-    if (res != true) {
+    if (!mounted || res == null) return;
+    if (!res) {
       Navigator.of(context).pop();
       return;
     }
@@ -848,14 +866,33 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     );
   }
 
-  Future<void> _handleDelete(int profileId, String name) async {
+  Future<void> _handleDelete(int profileId, int groupId) async {
     final res = await globalState.showMessage(
       danger: true,
       confirmText: useR51 ? context.appLocalizations.delete : null,
       message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
     );
     if (res == true && mounted) {
-      ref.read(proxyGroupsProvider(profileId).notifier).del(name);
+      // A rename in this sheet is still a draft. Never delete by that name.
+      final groups = ref.read(proxyGroupsProvider(profileId)).asData?.value;
+      final rules = ref.read(profileCustomRulesProvider(profileId)).asData?.value;
+      final saved = groups?.where((item) => item.id == groupId).firstOrNull;
+      if (saved == null || groups == null || rules == null) {
+        globalState.showNotifier(context.appLocalizations.notReady);
+        return;
+      }
+      if (groupInUse(saved, groups, rules)) {
+        globalState.showMessage(
+          cancelable: false,
+          message: TextSpan(text: overwriteCopy(
+            context,
+            '其他代理组或规则仍在使用此组，请先移除引用',
+            'Remove references from other groups and rules before deleting this group.',
+          )),
+        );
+        return;
+      }
+      ref.read(proxyGroupsProvider(profileId).notifier).del(saved.name);
       context.safeNestedPop();
     }
   }
@@ -942,7 +979,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                       ),
                     ),
                     onPressed: () {
-                      _handleDelete(profileId, proxyGroup.name);
+                      _handleDelete(profileId, proxyGroup.id);
                     },
                   ),
               ],

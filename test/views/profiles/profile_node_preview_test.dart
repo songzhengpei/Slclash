@@ -26,6 +26,7 @@ Widget _host(
   Future<List<Proxy>> Function(int, List<Group>) load, {
   bool expanded = true,
   int id = 1,
+  String url = '',
   int? owner,
   List<Group> groups = const [],
   double scale = 1,
@@ -57,6 +58,7 @@ Widget _host(
               width: 288,
               child: ProfileNodePreview(
                 profileId: id,
+                source: (url, null),
                 owner: owner ?? id,
                 groups: groups,
                 freshness: freshness,
@@ -72,6 +74,43 @@ Widget _host(
 }
 
 void main() {
+  testWidgets(
+    'a replacement under the same profile ID rejects the prior node list',
+    (tester) async {
+      final previous = Completer<List<Proxy>>();
+      await tester.pumpWidget(
+        _host((_, _) => previous.future, url: 'https://example.org/a'),
+      );
+      await tester.pump();
+      await tester.pumpWidget(
+        _host((_, _) async => _nodes(2), url: 'https://example.org/b'),
+      );
+      await tester.pumpAndSettle();
+      previous.complete(_nodes(4));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProxyDelayPill), findsNWidgets(2));
+    },
+  );
+  testWidgets(
+    'one latency action per runtime name, including provider leaves',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          (_, _) async => const [
+            Proxy(name: 'one', type: 'SS'),
+            Proxy(name: 'one', type: 'Trojan'),
+            Proxy(name: 'provider', type: 'Vless'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ProxyDelayPill), findsNWidgets(2));
+      final names = tester.widgetList<CompactProxyName>(
+        find.byType(CompactProxyName),
+      );
+      expect(names.map((item) => item.name), ['one', 'provider']);
+    },
+  );
   for (final scale in [1.0, 2.0]) {
     for (final delay in [null, 0, -1, 1684]) {
       testWidgets('preview first line at scale $scale, delay $delay', (

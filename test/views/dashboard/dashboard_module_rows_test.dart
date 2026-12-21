@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
+
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/common/network_diagnostics_revision.dart';
+import 'package:fl_clash/common/network_diagnostics_http.dart';
+import 'package:fl_clash/common/network_diagnostics_session.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -1177,6 +1181,376 @@ void main() {
       container.read(isSmartStoppedProvider.notifier).set(false);
       await tester.pump(const Duration(seconds: 10));
       expect(calls, 4);
+    },
+  );
+
+  testWidgets('runtime waits for the new owner and rejects late reads from A', (
+    tester,
+  ) async {
+    final lateA = Completer<DashboardInsights?>();
+    final freshB = Completer<DashboardInsights?>();
+    var reads = 0;
+    final container = ProviderContainer(
+      overrides: [
+        currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+        groupsOwnerProfileIdProvider.overrideWithBuild((_, _) => 1),
+        coreStatusProvider.overrideWithBuild((_, _) => CoreStatus.connected),
+        dashboardInsightsReaderProvider.overrideWithValue(
+          (_) async => switch (++reads) {
+            1 => const DashboardInsights(connections: 71, memoryBytes: 8192),
+            2 => lateA.future,
+            3 => freshB.future,
+            _ => const DashboardInsights(connections: 27),
+          },
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    overviewTrafficHistory.syncSession(DateTime(2026), 1);
+    container.read(runTimeProvider.notifier).value = 200;
+    await tester.pumpWidget(_app(container, _row(DashboardModule.runtime)));
+    await tester.pumpAndSettle();
+    expect(find.text('71'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(reads, 2);
+    container.read(currentProfileIdProvider.notifier).value = 2;
+    await tester.pumpAndSettle();
+    expect(find.text('71'), findsNothing);
+    expect(find.text('8 KB'), findsNothing);
+    expect(find.text('暂无数据'), findsOneWidget);
+    expect(reads, 2);
+    container.read(groupsOwnerProfileIdProvider.notifier).set(2);
+    await tester.pumpAndSettle();
+    lateA.complete(const DashboardInsights(connections: 93));
+    await tester.pumpAndSettle();
+    expect(find.text('93'), findsNothing);
+    expect(reads, 3);
+    freshB.complete(const DashboardInsights(connections: 0));
+    await tester.pumpAndSettle();
+    expect(find.text('0'), findsOneWidget);
+    expect(find.text('TCP 0 · UDP 0'), findsOneWidget);
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connecting;
+    await tester.pumpAndSettle();
+    expect(find.text('0'), findsNothing);
+    expect(reads, 3);
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+    await tester.pumpAndSettle();
+    expect(find.text('27'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('only accepted samples display a numeric rate, including zero', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final history = overviewTrafficHistory;
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320,
+      viewportHeight: 854,
+      textScaler: const TextScaler.linear(1.2),
+    );
+    final rate = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.semanticsLabel == '0B/s',
+    );
+    final total = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.semanticsLabel == '0B',
+    );
+    await tester.pumpWidget(
+      _app(
+        container,
+        SizedBox(width: 288, child: OverviewTrafficBlock(layout: layout)),
+        scale: 1.2,
+      ),
+    );
+    expect(rate, findsNothing);
+    expect(total, findsNothing);
+    history.syncSession(DateTime(2026), 1);
+    final old = history.generation;
+    container.read(runTimeProvider.notifier).value = 300;
+    await tester.pump();
+    expect(rate, findsNothing);
+    history.append(old, const Traffic());
+    container
+        .read(overviewTotalScopeProvider.notifier)
+        .publish(const Traffic(), onlyProxy: true);
+    await tester.pump();
+    expect(rate, findsNWidgets(2));
+    expect(total, findsNWidgets(2));
+    history.syncSession(DateTime(2026), 2);
+    history.append(old, const Traffic());
+    await tester.pump();
+    expect(rate, findsNothing);
+    history.append(history.generation, const Traffic());
+    await tester.pump();
+    container.read(isSmartStoppedProvider.notifier).set(true);
+    await tester.pump();
+    expect(rate, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'offline exit hides the last address and does not invite a retry',
+    (tester) async {
+      final detector = _TestDetection();
+      final container = ProviderContainer(
+        overrides: [
+          networkDetectionProvider.overrideWith(() => detector),
+          initProvider.overrideWithValue(true),
+        ],
+      );
+      addTearDown(container.dispose);
+      final layout = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 320,
+        viewportHeight: 854,
+        textScaler: const TextScaler.linear(1.2),
+      );
+      await tester.pumpWidget(
+        _app(
+          container,
+          SizedBox(
+            width: 288,
+            child: DashboardBentoGrid(
+              layout: layout,
+              modules: const [DashboardModule.exit],
+              tileBuilder: (l, m) => OverviewModuleBlock(layout: l, module: m),
+            ),
+          ),
+          scale: 1.2,
+        ),
+      );
+      detector.value = const NetworkDetectionState(
+        isLoading: false,
+        hasChecked: true,
+        ipInfo: IpInfo(ip: '203.0.113.7', countryCode: 'SG'),
+      );
+      await tester.pump();
+      expect(find.text('203.0.113.7'), findsOneWidget);
+      final network = container.read(connectivityResultsProvider.notifier);
+      network.set([ConnectivityResult.none]);
+      await tester.pumpAndSettle();
+      expect(find.text('203.0.113.7'), findsNothing);
+      expect(find.text('网络不可用'), findsOneWidget);
+      await tester.tap(find.text('网络不可用'));
+      expect(detector.checks, 0);
+      network.set([ConnectivityResult.wifi]);
+      await tester.pumpAndSettle();
+      expect(detector.checks, 1);
+    },
+  );
+
+  testWidgets('switching subscriptions never carries over a quota or expiry', (
+    tester,
+  ) async {
+    final expires = DateTime(2020, 2, 29);
+    final a = Profile.normal(label: 'Alpha', url: 'https://example.invalid/a')
+        .copyWith(
+          subscriptionInfo: SubscriptionInfo(
+            total: 4096,
+            download: 1024,
+            expire: expires.millisecondsSinceEpoch ~/ 1000,
+          ),
+        );
+    final b = Profile.normal(label: 'Beta', url: 'https://example.invalid/b')
+        .copyWith(
+          subscriptionInfo: const SubscriptionInfo(total: 0, upload: 1024),
+        );
+    final container = ProviderContainer(
+      overrides: [
+        currentProfileProvider.overrideWith(
+          (ref) => switch (ref.watch(currentProfileIdProvider)) {
+            1 => a,
+            2 => b,
+            _ => null,
+          },
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320,
+      viewportHeight: 854,
+      textScaler: const TextScaler.linear(1.2),
+    );
+    await tester.pumpWidget(
+      _app(
+        container,
+        SizedBox(
+          width: 288,
+          child: DashboardBentoGrid(
+            layout: layout,
+            modules: const [DashboardModule.subscription],
+            tileBuilder: (l, m) => OverviewModuleBlock(layout: l, module: m),
+          ),
+        ),
+        scale: 1.2,
+      ),
+    );
+    expect(find.text('未选择配置'), findsOneWidget);
+    final selection = container.read(currentProfileIdProvider.notifier);
+    selection.value = 1;
+    await tester.pumpAndSettle();
+    expect(find.text('2020-02-29'), findsOneWidget);
+    expect(find.text('3 KB'), findsOneWidget);
+    selection.value = 2;
+    await tester.pumpAndSettle();
+    expect(find.text('2020-02-29'), findsNothing);
+    expect(find.text('3 KB'), findsNothing);
+    expect(find.text('已用流量'), findsOneWidget);
+    expect(find.text('1 KB'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'three stations clear stale paths on background, offline and page changes',
+    (tester) async {
+      final calls = <Uri>[];
+      final gate = Completer<void>();
+      final session = NetworkDiagnosticsSession(
+        httpGet:
+            ({
+              required uri,
+              required timeout,
+              mixedPort,
+              headers = const {},
+              readBody = false,
+              onHeaders,
+            }) async {
+              calls.add(uri);
+              final round = (calls.length - 1) ~/ 3;
+              if (round == 0) await gate.future;
+              if (round == 1 || uri.host.contains('youtube')) return null;
+              final res = DiagnosticsHttpResponse(
+                headerMs: round == 0 ? 907 : 74,
+                statusCode: 200,
+              );
+              await onHeaders?.call(res);
+              return res;
+            },
+      );
+      final container = ProviderContainer(
+        overrides: [
+          overviewLatencySessionFactoryProvider.overrideWithValue(
+            () => session,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final layout = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 320,
+        viewportHeight: 854,
+        textScaler: const TextScaler.linear(1.2),
+      );
+      await tester.pumpWidget(
+        _app(
+          container,
+          SizedBox(
+            width: 288,
+            child: DashboardBentoGrid(
+              layout: layout,
+              modules: const [DashboardModule.latency],
+              tileBuilder: (l, m) => OverviewModuleBlock(layout: l, module: m),
+            ),
+          ),
+          scale: 1.2,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(calls, hasLength(3));
+      expect(calls.map((u) => u.host), [
+        'github.com',
+        'www.youtube.com',
+        'chatgpt.com',
+      ]);
+      final foreground = container.read(appForegroundProvider.notifier);
+      foreground.set(false);
+      gate.complete();
+      await tester.pump(const Duration(minutes: 2));
+      expect(calls, hasLength(3));
+      expect(
+        session.store.states.values.every((value) => value.latencyMs == null),
+        isTrue,
+      );
+      foreground.set(true);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(6));
+      expect(find.text('超时'), findsNWidgets(3));
+      await tester.tap(find.text('YouTube'));
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(9));
+      expect(find.text('超时'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == '74ms'),
+        findsNWidgets(2),
+      );
+      final network = container.read(connectivityResultsProvider.notifier);
+      network.set([ConnectivityResult.none]);
+      await tester.pump(const Duration(minutes: 2));
+      expect(calls, hasLength(9));
+      expect(find.text('超时'), findsNothing);
+      network.set([ConnectivityResult.wifi]);
+      final page = container.read(currentPageLabelProvider.notifier);
+      page.toPage(PageLabel.proxies);
+      await tester.pump(const Duration(minutes: 2));
+      expect(calls, hasLength(9));
+      page.toPage(PageLabel.dashboard);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(calls, hasLength(12));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 2));
+      expect(calls, hasLength(12));
+    },
+  );
+
+  testWidgets(
+    'weekly chart refuses a late proxy-only snapshot in all-traffic scope',
+    (tester) async {
+      final pending = Completer<DashboardArchive>();
+      var reads = 0;
+      const proxy = DashboardArchive(
+        onlyProxy: true,
+        usage: [null, null, null, 1024, 1024, 0, 2048],
+      );
+      const all = DashboardArchive(
+        onlyProxy: false,
+        usage: [null, null, null, null, null, 1024, 4096],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          dashboardArchiveProvider.overrideWith((ref) async {
+            ref.watch(appSettingProvider.select((s) => s.onlyStatisticsProxy));
+            return switch (++reads) {
+              1 => proxy,
+              2 => await pending.future,
+              _ => all,
+            };
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(_app(container, _row(DashboardModule.usage)));
+      await tester.pumpAndSettle();
+      expect(find.text('已记录 4/7 天'), findsOneWidget);
+      expect(find.text('4 KB'), findsOneWidget);
+      expect(find.text('0 B'), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(3));
+      container
+          .read(appSettingProvider.notifier)
+          .update((s) => s.copyWith(onlyStatisticsProxy: false));
+      await tester.pumpAndSettle();
+      expect(find.text('4 KB'), findsNothing);
+      pending.complete(proxy);
+      await tester.pumpAndSettle();
+      expect(find.text('已记录 4/7 天'), findsNothing);
+      expect(find.text('仅代理'), findsNothing);
+      container.invalidate(dashboardArchiveProvider);
+      await tester.pumpAndSettle();
+      expect(find.text('含直连'), findsOneWidget);
+      expect(find.text('已记录 2/7 天'), findsOneWidget);
+      expect(find.text('5 KB'), findsOneWidget);
+      expect(find.text('4 KB'), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(5));
     },
   );
 }

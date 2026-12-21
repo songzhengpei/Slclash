@@ -75,10 +75,7 @@ class DavSetting extends _$DavSetting with AutoDisposeNotifierMixin {
 @riverpod
 class OverrideDns extends _$OverrideDns with AutoDisposeNotifierMixin {
   void setForProfile(bool enabled) {
-    if (ref.read(currentProfileIdProvider) == null) {
-      value = enabled;
-      return;
-    }
+    if (ref.read(currentProfileIdProvider) == null) return;
     ref.read(runtimeOverridesProvider.notifier).changeDns({
       'override': enabled,
     });
@@ -113,6 +110,23 @@ class RuntimeOverrides extends _$RuntimeOverrides
   @override
   Map<String, dynamic> build() => const {};
 
+  int _saveGeneration = 0;
+
+  Future<void> persist(Document store, Future<void> Function() save) async {
+    final prior = value;
+    final generation = ++_saveGeneration;
+    value = store;
+    try {
+      await save();
+    } catch (_) {
+      if (ref.mounted &&
+          generation == _saveGeneration &&
+          deepConfigEquals(value, store))
+        value = prior;
+      rethrow;
+    }
+  }
+
   void changeDns(Document changes) {
     final scope = ref.read(activeScopeProvider);
     if (scope == null) return;
@@ -140,21 +154,19 @@ class _PatchClashConfig extends _$PatchClashConfig
         dns: dnsTemplate(ref.read(runtimeOverridesProvider), scoped, value.dns),
       ),
       ref.read(currentProfileIdProvider),
-      settingsRuntimeRecord.value,
+      _matchingRecord(settingsRuntimeRecord.value, scoped),
       ref.read(runtimeOverridesProvider),
     );
     final next = builder(current);
     if (next == current) return;
     // The Android VPN and the explicit DNS template retain their own controls.
     if (current.tun != next.tun) value = value.copyWith(tun: next.tun);
-    if (current.dns != next.dns) {
-      if (ref.read(currentProfileIdProvider) == null) {
-        value = value.copyWith(dns: next.dns);
-      } else {
-        ref.read(runtimeOverridesProvider.notifier).changeDns({
-          'preset': jsonDecode(jsonEncode(next.dns)),
-        });
-      }
+    if (current.dns != next.dns &&
+        scoped != null &&
+        ref.read(currentProfileIdProvider) != null) {
+      ref.read(runtimeOverridesProvider.notifier).changeDns({
+        'preset': jsonDecode(jsonEncode(next.dns)),
+      });
     }
     Document fields(PatchClashConfig patch) =>
         {
@@ -168,33 +180,14 @@ class _PatchClashConfig extends _$PatchClashConfig
           ..remove('tun');
     final delta = makeEdits(fields(current), fields(next));
     if (delta.isEmpty) return;
-    final id = ref.read(currentProfileIdProvider);
-    void write(String scope) {
-      final store = ref.read(runtimeOverridesProvider);
-      ref.read(runtimeOverridesProvider.notifier).value = putEdits(
-        store,
-        scope,
-        {...editsIn(store, scope), ...delta},
-      );
-    }
-
-    if (id == null) {
-      write(globalScope);
-      value = next;
-      return;
-    }
-    final record = settingsRuntimeRecord.value;
-    if (record?.config.currentProfileId == id && record?.profileOwner != null) {
-      write(profileScope(id, record!.profileOwner!));
-    } else {
-      // No acknowledged profile yet. Never fall back to writing all profiles.
-      () async {
-        final owner = await captureProfileOwner(await appPath.homeDirPath, id);
-        if (ref.mounted && ref.read(currentProfileIdProvider) == id) {
-          write(profileScope(id, owner));
-        }
-      }();
-    }
+    // An unset scope is never permission to change other profiles.
+    if (scoped == null || ref.read(currentProfileIdProvider) == null) return;
+    final store = ref.read(runtimeOverridesProvider);
+    ref.read(runtimeOverridesProvider.notifier).value = putEdits(
+      store,
+      scoped,
+      {...editsIn(store, scoped), ...delta},
+    );
   }
 }
 
@@ -221,11 +214,27 @@ final _scopeLookupProvider = FutureProvider.autoDispose.family<String?, int>((
   }
 });
 
+SettingsRuntimeRecord? _matchingRecord(
+  SettingsRuntimeRecord? record,
+  String? scope,
+) => scope != null && record?.document?.input.scope == scope ? record : null;
+
 final activeScopeProvider = Provider<String?>((ref) {
   final id = ref.watch(currentProfileIdProvider);
   if (id == null) return null;
+  final revision = profileOwnerRevisions.value[id] ?? 0;
+  void sourceChanged() {
+    if ((profileOwnerRevisions.value[id] ?? 0) == revision) return;
+    ref.invalidate(_scopeLookupProvider(id));
+    ref.invalidateSelf();
+  }
+
+  profileOwnerRevisions.addListener(sourceChanged);
+  ref.onDispose(() => profileOwnerRevisions.removeListener(sourceChanged));
   final record = ref.watch(runtimeRecordProvider);
-  if (record?.config.currentProfileId == id && record?.profileOwner != null) {
+  if (revision == 0 &&
+      record?.config.currentProfileId == id &&
+      record?.profileOwner != null) {
     return profileScope(id, record!.profileOwner!);
   }
   return ref.watch(_scopeLookupProvider(id)).asData?.value;
@@ -248,7 +257,7 @@ final effectivePatchProvider = Provider<PatchClashConfig>((ref) {
   return _project(
     raw.copyWith(dns: dnsTemplate(store, scope, raw.dns)),
     id,
-    record,
+    _matchingRecord(record, scope),
     store,
   );
 });

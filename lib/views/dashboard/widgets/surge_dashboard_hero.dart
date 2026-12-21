@@ -2018,12 +2018,23 @@ class _HeroProxySelectorBar extends ConsumerWidget {
   }
 }
 
+// Sheets keep a snapshot while open. A selection must still belong to that
+// profile generation, even if a replacement reuses both group and node names.
+bool _sameDashboardProfile(WidgetRef ref, RuntimeProfileIdentity? owner) =>
+    owner != null &&
+    ref.context.mounted &&
+    ref.read(groupsOwnerProfileIdProvider) == owner.profileId &&
+    ref.read(proxiesActionProvider.notifier).isRuntimeIdentityCurrent(owner);
+
 void _showHeroGroupSelectorSheet(
   BuildContext context,
   WidgetRef ref,
   List<Group> groups,
   String selectedGroupName,
 ) {
+  final owner = ref
+      .read(proxiesActionProvider.notifier)
+      .captureRuntimeProfileIdentity();
   showSheet(
     context: context,
     props: const SheetProps(isScrollControlled: true, materialPreview: true),
@@ -2054,7 +2065,14 @@ void _showHeroGroupSelectorSheet(
                       type: group.type.name,
                       selected: isSelected,
                       onTap: () {
-                        proxy_common.updateCurrentGroupName(group.name);
+                        if (_sameDashboardProfile(ref, owner) &&
+                            ref
+                                    .read(currentGroupsStateProvider)
+                                    .value
+                                    .getGroup(group.name) !=
+                                null) {
+                          proxy_common.updateCurrentGroupName(group.name);
+                        }
                         Navigator.of(context).pop();
                       },
                     );
@@ -2072,10 +2090,11 @@ void _showHeroNodeSelectorSheet(
   String groupName,
   String currentProxyName,
 ) {
-  final groups = ref.read(groupsProvider);
-  if (groups.isEmpty) return;
-  final matchingGroups = groups.where((g) => g.name == groupName);
-  final group = matchingGroups.isNotEmpty ? matchingGroups.first : groups.first;
+  final group = ref.read(groupsProvider).getGroup(groupName);
+  if (group == null) return;
+  final owner = ref
+      .read(proxiesActionProvider.notifier)
+      .captureRuntimeProfileIdentity();
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -2089,6 +2108,7 @@ void _showHeroNodeSelectorSheet(
       child: SheetProvider(
         type: SheetType.bottomSheet,
         child: DashboardNodeSelectionSheet(
+          owner: owner,
           group: group,
           currentProxyName: currentProxyName,
         ),
@@ -2101,11 +2121,13 @@ class DashboardNodeSelectionSheet extends ConsumerStatefulWidget {
   const DashboardNodeSelectionSheet({
     super.key,
     this.renewed = useR54,
+    this.owner,
     required this.group,
     required this.currentProxyName,
   });
 
   final bool renewed;
+  final RuntimeProfileIdentity? owner;
   final Group group;
   final String currentProxyName;
 
@@ -2128,11 +2150,23 @@ class _DashboardNodeSelectionSheetState
     super.dispose();
   }
 
+  bool _canUseGroup() {
+    if (_sameDashboardProfile(ref, widget.owner) &&
+        ref.read(groupsProvider).getGroup(widget.group.name) == widget.group) {
+      return true;
+    }
+    if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+    return false;
+  }
+
   Future<void> _delayTest() async {
-    if (_isDelayTesting) return;
+    if (_isDelayTesting || !_canUseGroup()) return;
     setState(() => _isDelayTesting = true);
-    await proxy_common.delayTest(widget.group.all, widget.group.testUrl);
-    if (mounted) setState(() => _isDelayTesting = false);
+    try {
+      await proxy_common.delayTest(widget.group.all, widget.group.testUrl);
+    } finally {
+      if (mounted) setState(() => _isDelayTesting = false);
+    }
   }
 
   void _scrollToSelected(List<Proxy> proxies) {
@@ -2307,6 +2341,7 @@ class _DashboardNodeSelectionSheetState
                               group: widget.group,
                               isSelected: proxy.name == widget.currentProxyName,
                               onTap: () {
+                                if (!_canUseGroup()) return;
                                 if (proxy_common.applyProxyGroupMemberTap(
                                   group: widget.group,
                                   tappedName: proxy.name,

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fl_clash/database/database.dart' as storage;
+
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -16,6 +18,51 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Replace the script only after the new copy has been fully written. Keep
+/// the old bytes until Drift has acknowledged the matching row.
+Future<void> commitScriptEdit({
+  required File target,
+  required String? original,
+  required String content,
+  required Future<void> Function() persist,
+}) async {
+  await target.parent.create(recursive: true);
+  final temp = await target.parent.createTemp('.edit-');
+  final staged = File('${temp.path}/next');
+  final backup = File('${temp.path}/previous');
+  var keepBackup = false;
+  try {
+    await staged.writeAsString(content, flush: true);
+    final exists = await target.exists();
+    final current = exists ? await target.readAsString() : null;
+    if (current != original) throw StateError('Script changed during edit');
+    if (exists) await target.copy(backup.path);
+    await staged.rename(target.path);
+    try {
+      await persist();
+    } catch (_) {
+      if (await target.readAsString() == content) {
+        if (exists) {
+          keepBackup = true;
+          await backup.rename(target.path);
+          keepBackup = false;
+        } else {
+          await target.delete();
+        }
+      }
+      rethrow;
+    }
+  } finally {
+    if (!keepBackup) {
+      try {
+        await temp.delete(recursive: true);
+      } on FileSystemException {
+        // Do not turn a completed commit into a failed save on cleanup.
+      }
+    }
+  }
+}
+
 class ScriptsView extends ConsumerStatefulWidget {
   const ScriptsView({super.key});
 
@@ -25,6 +72,16 @@ class ScriptsView extends ConsumerStatefulWidget {
 
 class _ScriptsViewState extends ConsumerState<ScriptsView> {
   final _key = utils.id;
+  bool _saving = false;
+
+  void _showFailure() {
+    if (!mounted) return;
+    context.showNotifier(
+      Localizations.localeOf(context).languageCode == 'zh'
+          ? '脚本读写失败或内容已改变，请重试'
+          : 'The script changed or could not be read or saved. Try again.',
+    );
+  }
 
   Future<void> _handleDelScript(int id) async {
     final appLocalizations = context.appLocalizations;
@@ -35,12 +92,32 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         text: appLocalizations.deleteTip(appLocalizations.script),
       ),
     );
-    if (res != true) {
-      return;
+    if (!mounted || res != true) return;
+    try {
+      final removed = await storage.database.transaction(() async {
+        if ((await storage.database.profilesDao.query().get()).any(
+          (profile) => profile.scriptId == id,
+        )) {
+          if (mounted) {
+            context.showNotifier(
+              Localizations.localeOf(context).languageCode == 'zh'
+                  ? '请先解除订阅对该脚本的引用'
+                  : 'Remove subscription references to this script first.',
+            );
+          }
+          return false;
+        }
+        return await storage.database.scripts.remove(
+              (row) => row.id.equals(id),
+            ) ==
+            1;
+      });
+      if (!removed) return;
+      if (mounted) ref.read(itemProvider(_key).notifier).value = null;
+      await _clearEffect(id);
+    } catch (_) {
+      _showFailure();
     }
-    ref.read(scriptsProvider.notifier).del(id);
-    ref.read(itemProvider(_key).notifier).value = null;
-    _clearEffect(id);
   }
 
   Future<void> _clearEffect(int id) async {
@@ -139,11 +216,30 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   }
 
   Future<void> _handleEditorSave(
-    BuildContext _,
+    BuildContext editor,
     String title,
     String content, {
+    required String raw,
     Script? script,
   }) async {
+    if (_saving) return;
+    _saving = true;
+    try {
+      await _save(editor, title.trim(), content, raw, script);
+    } catch (_) {
+      _showFailure();
+    } finally {
+      _saving = false;
+    }
+  }
+
+  Future<void> _save(
+    BuildContext editor,
+    String title,
+    String content,
+    String raw,
+    Script? script,
+  ) async {
     final appLocalizations = context.appLocalizations;
     Script newScript =
         (script?.copyWith(label: title) ?? Script.create(label: title));
@@ -154,7 +250,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           value: '',
           hintText: appLocalizations.pleaseEnterScriptName,
           validator: (value) {
-            if (value == null || value.isEmpty) {
+            if (value == null || value.trim().isEmpty) {
               return appLocalizations.emptyTip(appLocalizations.name);
             }
             if (value != script?.label) {
@@ -167,10 +263,10 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           },
         ),
       );
-      if (res == null || res.isEmpty) {
+      if (!mounted || res == null || res.trim().isEmpty) {
         return;
       }
-      newScript = newScript.copyWith(label: res);
+      newScript = newScript.copyWith(label: res.trim());
     }
     if (newScript.label != script?.label) {
       final isExits = ref
@@ -186,32 +282,51 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
       }
     }
     // A cancelled name prompt or duplicate label must not mutate the script.
-    if (!mounted) return;
-    final saved = await globalState.safeRun<Script>(() => newScript.save(content));
-    if (!mounted || saved == null) return;
-    ref.read(scriptsProvider.notifier).put(saved);
-    if (mounted) {
-      Navigator.of(context).pop();
+    if (!mounted || !editor.mounted) return;
+    final target = File(await newScript.path);
+    await commitScriptEdit(
+      target: target,
+      original: script == null ? null : raw,
+      content: content,
+      persist: () => storage.database.transaction(() async {
+        final rows = await storage.database.scriptsDao.query().get();
+        if (rows.get(newScript.id) != script ||
+            rows.any(
+              (row) =>
+                  row.id != newScript.id && row.label.trim() == newScript.label,
+            )) {
+          throw StateError('Stale or duplicate script');
+        }
+        await storage.database.scripts.put(
+          newScript.copyWith(lastUpdateTime: DateTime.now()).toCompanion(),
+        );
+      }),
+    );
+    if (editor.mounted && ModalRoute.isCurrentOf(editor) == true) {
+      Navigator.of(editor).pop();
     }
   }
 
   Future<bool> _handleEditorPop(
-    BuildContext _,
+    BuildContext editor,
     String title,
     String content,
     String raw, {
     Script? script,
   }) async {
     final appLocalizations = context.appLocalizations;
+    if (_saving) return false;
     if (content == raw && title == (script?.label ?? '')) {
       return true;
     }
     final res = await globalState.showMessage(
       message: TextSpan(text: appLocalizations.saveChanges),
-      cancelText: Localizations.localeOf(context).languageCode == 'zh' ? '放弃修改' : 'Discard',
+      cancelText: Localizations.localeOf(context).languageCode == 'zh'
+          ? '放弃修改'
+          : 'Discard',
     );
-    if (res == true && mounted) {
-      await _handleEditorSave(context, title, content, script: script);
+    if (res == true && mounted && editor.mounted) {
+      await _handleEditorSave(editor, title, content, raw: raw, script: script);
     } else {
       return res == false;
     }
@@ -219,9 +334,17 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   }
 
   void _handleToEditor([int? id]) async {
-    final script = await ref.read(scriptProvider(id).future);
+    final Script? script;
+    final String raw;
+    try {
+      script = await ref.read(scriptProvider(id).future);
+      if (id != null && script == null) throw StateError('Missing script');
+      raw = script == null ? scriptTemplate : (await script.content)!;
+    } catch (_) {
+      _showFailure();
+      return;
+    }
     final title = script?.label ?? '';
-    final raw = (await script?.content) ?? scriptTemplate;
     if (!mounted) {
       return;
     }
@@ -232,7 +355,13 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         title: title,
         supportRemoteDownload: true,
         onSave: (context, title, content) {
-          _handleEditorSave(context, title, content, script: script);
+          return _handleEditorSave(
+            context,
+            title,
+            content,
+            raw: raw,
+            script: script,
+          );
         },
         onPop: (context, title, content) {
           return _handleEditorPop(context, title, content, raw, script: script);

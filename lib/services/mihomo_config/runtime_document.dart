@@ -44,6 +44,42 @@ bool platformField(List<String> path, [Document? base]) {
       valueAt(base, [path.first, path[1], 'type']) == 'http';
 }
 
+// Parent replacement in YAML must not bypass leaf-level ownership. For
+// HTTP providers a changed URL is allowed, a hand-written cache path isn't.
+bool changesManagedFields(Document before, Document after) {
+  for (final key in _lockedStrings) {
+    if (before.containsKey(key) != after.containsKey(key) ||
+        !deepConfigEquals(before[key], after[key])) {
+      return true;
+    }
+  }
+  for (final (section, keys) in [
+    ('tun', slclashOwnedTunFields),
+    ('profile', {'store-selected'}),
+  ]) {
+    final a = before[section], b = after[section];
+    for (final key in keys) {
+      final had = a is Map && a.containsKey(key);
+      final has = b is Map && b.containsKey(key);
+      if (had != has || had && !deepConfigEquals(a[key], b[key])) return true;
+    }
+  }
+  for (final section in ['proxy-providers', 'rule-providers']) {
+    final rows = after[section];
+    if (rows is! Map) continue;
+    for (final e in rows.entries) {
+      final row = e.value;
+      if (row is! Map || row['type'] != 'http') continue;
+      final previous = valueAt(before, [section, e.key.toString()]);
+      if (row.containsKey('path') &&
+          (previous is! Map || previous['path'] != row['path'])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool _specified(RuntimeInput input, Document base, String key) {
   final parts = input.parts;
   return parts == null ||
@@ -124,11 +160,37 @@ void resolveMixedPort(Document doc, {required bool automatic}) {
       throw FormatException('Invalid or duplicate port · $key');
     }
   }
+  void reserve(String key, dynamic address) {
+    if (address is! String || address.isEmpty) return;
+    final port = int.tryParse(address.split(':').last);
+    if (port != null && port > 0 && !used.add(port)) {
+      throw FormatException('Invalid or duplicate port · $key');
+    }
+  }
+
+  final dns = doc['dns'];
+  if (dns is Map && dns['enable'] == true) reserve('dns.listen', dns['listen']);
+  reserve('external-controller', doc['external-controller']);
   final listeners = doc['listeners'];
   if (listeners is List) {
     for (final item in listeners.whereType<Map>()) {
-      final port = int.tryParse('${item['port']}');
-      if (port != null) used.add(port);
+      final ports = item['port'];
+      if (ports == null) continue;
+      for (final range in ports.toString().split('/')) {
+        final ends = range.split('-');
+        final start = int.tryParse(ends.first);
+        final end = int.tryParse(ends.last);
+        if (start == null ||
+            end == null ||
+            start <= 0 ||
+            end < start ||
+            end > 65535) {
+          continue;
+        }
+        for (var n = start; n <= end; n++) {
+          used.add(n);
+        }
+      }
     }
   }
   final port = doc['mixed-port'];
@@ -240,10 +302,14 @@ class RuntimeDocument {
 String dnsTemplateKey(String scope) => 'dns-template/$scope';
 
 bool useDnsTemplate(Document store, String? scope, bool legacy) =>
-    store[dnsTemplateKey(scope ?? globalScope)]?['override'] as bool? ?? legacy;
+    store[dnsTemplateKey(scope ?? globalScope)]?['override'] as bool? ??
+    store[dnsTemplateKey(globalScope)]?['override'] as bool? ??
+    legacy;
 
 Dns dnsTemplate(Document store, String? scope, Dns original) {
-  final value = store[dnsTemplateKey(scope ?? globalScope)]?['preset'];
+  final value =
+      store[dnsTemplateKey(scope ?? globalScope)]?['preset'] ??
+      store[dnsTemplateKey(globalScope)]?['preset'];
   if (value is! Map) return original;
   return Dns.safeDnsFromJson(Document.from(value));
 }

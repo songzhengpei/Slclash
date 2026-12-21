@@ -3,6 +3,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/home.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
@@ -53,6 +54,7 @@ void main() {
   Future<ProviderContainer> pumpHome(
     WidgetTester tester, {
     ValueNotifier<NavShape>? shape,
+    bool emptyProfiles = false,
   }) async {
     final pages = [
       for (final label in [
@@ -64,10 +66,12 @@ void main() {
         NavigationItem(
           icon: const Icon(Icons.home),
           label: label,
-          builder: (_) => ListView(
-            key: GlobalObjectKey(label),
-            children: const [SizedBox(height: 2000)],
-          ),
+          builder: (_) => emptyProfiles && label == PageLabel.profiles
+              ? const Center(child: Text('No profiles'))
+              : ListView(
+                  key: GlobalObjectKey(label),
+                  children: const [SizedBox(height: 2000)],
+                ),
         ),
     ];
     final container = ProviderContainer(
@@ -241,4 +245,60 @@ void main() {
     await tester.pump();
     await tester.pump();
   });
+  testWidgets(
+    'rapid taps across an empty profile page and long lists settle on the tapped page',
+    (tester) async {
+      final shape = ValueNotifier(NavShape.base);
+      addTearDown(shape.dispose);
+      final container = await pumpHome(
+        tester,
+        shape: shape,
+        emptyProfiles: true,
+      );
+      globalState.container = container;
+      final controller = tester
+          .widget<PageView>(find.byType(PageView))
+          .controller!;
+      for (final label in [
+        PageLabel.tools,
+        PageLabel.proxies,
+        PageLabel.dashboard,
+        PageLabel.profiles,
+      ]) {
+        final tabs = find.descendant(
+          of: find.byType(SurgeBottomNav),
+          matching: find.byType(InkWell),
+        );
+        await tester.tap(tabs.at(label.index));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(container.read(currentPageLabelProvider), label);
+        expect(
+          tester
+              .widget<SurgeBottomNav>(find.byType(SurgeBottomNav))
+              .currentIndex,
+          label.index,
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(controller.page, 2);
+      expect(find.text('No profiles').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('proxies').first);
+      await tester.pumpAndSettle();
+      expect(controller.page, 1);
+      final list = find.byKey(const GlobalObjectKey(PageLabel.proxies));
+      await tester.drag(list, const Offset(0, -360));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)),
+          )
+          .position;
+      expect(position.pixels, greaterThan(0));
+      await tester.tap(find.text('proxies').first);
+      await tester.pumpAndSettle();
+      expect(position.pixels, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

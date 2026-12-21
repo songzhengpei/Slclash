@@ -537,6 +537,9 @@ abstract class CoreHandlerInterface with CoreInterface {
         '';
   }
 
+  Future<String> preflightRuntime(String path) =>
+      _invokeCommandString(method: ActionMethod.preflightRuntime, data: path);
+
   Future<Object?> readEffectiveRuntime(String digest) =>
       _invoke<Object>(method: ActionMethod.getEffectiveRuntime, data: digest);
 

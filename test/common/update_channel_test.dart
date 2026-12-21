@@ -64,6 +64,26 @@ class _Releases implements HttpClientAdapter {
 }
 
 void main() {
+  test('only declared release builds of the shared package may update', () {
+    for (final env in ['stable', 'beta', '', 'qa17']) {
+      for (final pkg in [
+        'com.slclash.app',
+        'com.slclash.app.qa17.profile',
+        'com.slclash.app.dev',
+      ]) {
+        for (final release in [true, false]) {
+          final updates = AndroidUpdates.forBuild(
+            release: release,
+            environment: env,
+            packageName: pkg,
+          );
+          final official = release && pkg == 'com.slclash.app';
+          expect(updates.beta, official && env == 'beta');
+          expect(updates.stable, official && env == 'stable');
+        }
+      }
+    }
+  });
   for (final beta in [false, true]) {
     for (final cross in [false, true]) {
       test('host beta=$beta explicit channel switch=$cross', () async {
@@ -92,6 +112,13 @@ void main() {
           (await check()).status,
           cross ? UpdateStatus.incompatible : UpdateStatus.current,
         );
+        wire.code = 99;
+        final older = await check();
+        expect(
+          older.status,
+          cross ? UpdateStatus.incompatible : UpdateStatus.current,
+        );
+        expect(older.apk, isNull);
         wire.code = 102;
         wire.forged = true;
         expect((await check()).status, UpdateStatus.failed);

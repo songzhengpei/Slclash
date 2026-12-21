@@ -19,6 +19,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' hide context;
 
+import 'config/general.dart' show canEditProfileSetting;
+
 enum ResourceAutoUpdateMode {
   off,
   daily,
@@ -68,28 +70,6 @@ enum ResourceAutoUpdateMode {
     );
   }
 }
-
-const _newDefaultGeoXUrls = <String, String>{
-  'mmdb':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/geoip@release/Country.mmdb',
-  'geoip':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat',
-  'geosite':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat',
-  'asn':
-      'https://testingcf.jsdelivr.net/gh/xishang0128/geoip@release/GeoLite2-ASN.mmdb',
-};
-
-const _oldDefaultGeoXUrls = <String, String>{
-  'mmdb':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
-  'geoip':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
-  'geosite':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
-  'asn':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
-};
 
 @immutable
 class GeoItem {
@@ -141,7 +121,6 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
     resourceUpdates.mode.addListener(_modeChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _migrateGeoXUrls();
       resourceUpdates.checkOnOpen(() => mounted);
     });
   }
@@ -159,23 +138,6 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
       () => resourceUpdates.setMode(mode.name),
       silence: false,
     );
-  }
-
-  void _migrateGeoXUrls() {
-    if (!mounted) return;
-    final config = ref.read(effectivePatchProvider);
-    final map = Map<String, Object?>.from(config.geoXUrl.toJson());
-    var changed = false;
-    for (final entry in _oldDefaultGeoXUrls.entries) {
-      if (map[entry.key] == entry.value) {
-        map[entry.key] = _newDefaultGeoXUrls[entry.key];
-        changed = true;
-      }
-    }
-    if (!changed) return;
-    ref.read(patchClashConfigProvider.notifier).update((state) {
-      return state.copyWith(geoXUrl: GeoXUrl.fromJson(map));
-    });
   }
 
   Future<void> _handleUpdateItem(GeoItem item) => _manualUpdate(item.key);
@@ -403,6 +365,8 @@ class _ResourceItemCard extends ConsumerWidget {
     WidgetRef ref,
     String url,
   ) async {
+    final scope = ref.read(activeScopeProvider);
+    if (!canEditProfileSetting(context, ref, scope)) return;
     final defaultMap = defaultGeoXUrl.toJson();
     final newUrl = await globalState.showCommonDialog<String>(
       child: UpdateGeoUrlFormDialog(
@@ -411,18 +375,19 @@ class _ResourceItemCard extends ConsumerWidget {
         defaultValue: defaultMap[item.key],
       ),
     );
-    if (newUrl != null && newUrl != url) {
+    if (newUrl != null && newUrl != url &&
+        context.mounted && canEditProfileSetting(context, ref, scope)) {
       try {
-        if (!newUrl.isUrl) throw 'Invalid url';
         ref.read(patchClashConfigProvider.notifier).update((state) {
           final map = state.geoXUrl.toJson();
           map[item.key] = newUrl;
           return state.copyWith(geoXUrl: GeoXUrl.fromJson(map));
         });
-      } catch (e) {
+      } catch (_) {
         globalState.showMessage(
           title: item.label,
-          message: TextSpan(text: e.toString()),
+          message: TextSpan(text: Localizations.localeOf(context).languageCode == 'zh'
+              ? '无法保存资源地址' : 'Could not save the resource URL'),
         );
       }
     }
@@ -769,9 +734,17 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
     _urlController = TextEditingController(text: widget.url);
   }
 
-  Future<void> _handleUpdate() async {
-    final url = _urlController.value.text;
-    if (url.isEmpty) return;
+  String? _error;
+
+  void _handleUpdate() {
+    final url = _urlController.text.trim();
+    final uri = Uri.tryParse(url);
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      setState(() => _error = Localizations.localeOf(context).languageCode == 'zh'
+          ? '请输入不含账号密码的 HTTP 或 HTTPS 地址' : 'Enter an HTTP or HTTPS URL without credentials');
+      return;
+    }
     Navigator.of(context).pop<String>(url);
   }
 
@@ -801,7 +774,7 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
               decoration: surgeInputDecoration(
                 context,
                 hintText: appLocalizations.url,
-              ),
+              ).copyWith(errorText: _error, errorMaxLines: 3),
             ),
           ),
           SurgeDialogActionRow(
@@ -854,7 +827,8 @@ class ResourceScheduleRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        context.appLocalizations.autoUpdate,
+                        Localizations.localeOf(context).languageCode == 'zh'
+                            ? '应用检查周期' : 'App check interval',
                         style: context.typography.toolTileTitle.copyWith(
                           color: surge.textPrimary,
                         ),

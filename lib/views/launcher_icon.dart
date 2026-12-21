@@ -60,7 +60,7 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
   Future<void> _read() async {
     String? actual;
     try {
-      actual = await App().getLauncherIcon();
+      actual = await App().getLauncherIcon().timeout(const Duration(seconds: 8));
     } catch (_) {
       // A failed read must not make the default look like the applied icon.
     }
@@ -78,8 +78,9 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
       final actual = await App().setLauncherIcon(id);
       if (mounted) {
         setState(() => _current = _names.containsKey(actual) ? actual : null);
-        if (actual == id)
+        if (actual == id) {
           context.showNotifier(_label(context, '已更换应用图标，桌面稍后刷新'));
+        }
       }
       return actual == id;
     } catch (_) {

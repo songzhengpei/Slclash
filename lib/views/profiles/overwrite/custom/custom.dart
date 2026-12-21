@@ -23,10 +23,11 @@ class CustomContent extends ConsumerWidget {
     final res = await globalState.showMessage(
       message: TextSpan(text: currentAppLocalizations.confirmOverwriteTip),
     );
-    if (res != true) {
+    if (res != true || !ref.context.mounted) {
       return;
     }
     final clashConfig = await ref.read(clashConfigProvider(profileId).future);
+    if (!ref.context.mounted) return;
     await database.setProfileCustomData(
       profileId,
       clashConfig.proxyGroups,
@@ -60,7 +61,7 @@ class CustomContent extends ConsumerWidget {
         final clashConfig = state.value;
         return VM2(
           clashConfig?.proxyGroups.isNotEmpty ?? false,
-          clashConfig?.rules.isEmpty ?? false,
+          clashConfig?.rules.isNotEmpty ?? false,
         );
       }),
     );

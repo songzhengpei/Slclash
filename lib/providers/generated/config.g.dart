@@ -403,7 +403,7 @@ final class OverrideDnsProvider extends $NotifierProvider<OverrideDns, bool> {
   }
 }
 
-String _$overrideDnsHash() => r'b4b5574e4d2cf55c1fd2ce21f005ff87f963a167';
+String _$overrideDnsHash() => r'44eeda5082cd2e51dc51713f3d1db4015a79ee25';
 
 abstract class _$OverrideDns extends $Notifier<bool> {
   bool build();
@@ -560,7 +560,7 @@ final class RuntimeOverridesProvider
   }
 }
 
-String _$runtimeOverridesHash() => r'a6e2c0a1ead8690e838350ef8ecf6aaa35c1b7e4';
+String _$runtimeOverridesHash() => r'fb3ccf4537b1599adba7e7d384d502f21f496de6';
 
 abstract class _$RuntimeOverrides extends $Notifier<Map<String, dynamic>> {
   Map<String, dynamic> build();
@@ -612,7 +612,7 @@ final class _PatchClashConfigProvider
   }
 }
 
-String _$_patchClashConfigHash() => r'baf1d2d7014bae078848ace8257b8e42743903db';
+String _$_patchClashConfigHash() => r'd2db0fdf27b1fc8a57eb8f63767e98a218d6be24';
 
 abstract class _$PatchClashConfig extends $Notifier<PatchClashConfig> {
   PatchClashConfig build();

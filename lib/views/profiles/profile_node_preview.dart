@@ -27,6 +27,7 @@ class ProfileNodePreview extends StatefulWidget {
   const ProfileNodePreview({
     super.key,
     required this.profileId,
+    this.source,
     required this.expanded,
     required this.groups,
     required this.owner,
@@ -35,6 +36,7 @@ class ProfileNodePreview extends StatefulWidget {
   });
 
   final int profileId;
+  final (String, DateTime?)? source;
   final bool expanded;
   final List<Group> groups;
   final int? owner;
@@ -70,6 +72,7 @@ class _ProfileNodePreviewState extends State<ProfileNodePreview> {
     super.didUpdateWidget(oldWidget);
     final changed =
         widget.profileId != oldWidget.profileId ||
+        widget.source != oldWidget.source ||
         widget.groups != oldWidget.groups ||
         widget.owner != oldWidget.owner;
     // Once the runtime is fresh, replace any offline result the resolver may
@@ -109,9 +112,12 @@ class _ProfileNodePreviewState extends State<ProfileNodePreview> {
         if (nodes.isEmpty && attempt < backoff.length) continue;
         setState(() {
           _fromGroups = nodes.isEmpty && widget.groups.isNotEmpty;
-          _nodes = _fromGroups
+          final visible = _fromGroups
               ? getLeafProxiesFromGroups(widget.groups)
               : nodes;
+          // Runtime delay and selection APIs address a leaf by name.
+          final seen = <String>{};
+          _nodes = visible.where((item) => seen.add(item.name)).toList();
         });
       } catch (_) {
         if (!active()) return;

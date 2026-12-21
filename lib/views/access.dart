@@ -17,6 +17,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+AccessControlProps classifyAccessPackages(
+  AccessControlProps initial,
+  Set<String> installed,
+  Set<String> excluded,
+) {
+  // An absent package is outside the classifier's input, not a deselection.
+  return initial.copyWith(
+    acceptList: [
+      ...initial.acceptList.where((name) => !installed.contains(name)),
+      ...installed.where((name) => !excluded.contains(name)),
+    ],
+    rejectList: [
+      ...initial.rejectList.where((name) => !installed.contains(name)),
+      ...installed.where(excluded.contains),
+    ],
+  );
+}
+
 class AccessView extends ConsumerStatefulWidget {
   const AccessView({super.key});
 
@@ -43,6 +61,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         .read(vpnSettingProvider.select((state) => state.accessControlProps))
         .copyWith();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(accessControlStateProvider.notifier).value = accessControl;
       _isInit = true;
     });
@@ -134,23 +153,17 @@ class _AccessViewState extends ConsumerState<AccessView> {
     if (packageNames.isEmpty) {
       return;
     }
-    final selectedPackageNames =
-        (await globalState.loadingRun<List<String>>(() async {
-          return await app?.getChinaPackageNames() ?? [];
-        }, tag: LoadingTag.access))?.toSet() ??
-        {};
-    final acceptList = packageNames
-        .where((item) => !selectedPackageNames.contains(item))
-        .toList();
-    final rejectList = packageNames
-        .where((item) => selectedPackageNames.contains(item))
-        .toList();
-    ref
-        .read(accessControlStateProvider.notifier)
-        .update(
-          (state) =>
-              state.copyWith(acceptList: acceptList, rejectList: rejectList),
-        );
+    final initial = ref.read(accessControlStateProvider);
+    final selected = await globalState.loadingRun<List<String>>(() async {
+      return await app?.getChinaPackageNames() ?? [];
+    }, tag: LoadingTag.access);
+    if (!mounted ||
+        selected == null ||
+        initial != ref.read(accessControlStateProvider)) {
+      return;
+    }
+    ref.read(accessControlStateProvider.notifier).value =
+        classifyAccessPackages(initial, packageNames.toSet(), selected.toSet());
   }
 
   Future<void> _handleToSetting() async {
@@ -195,7 +208,11 @@ class _AccessViewState extends ConsumerState<AccessView> {
     final res = await globalState.showMessage(
       title: appLocalizations.tip,
       message: TextSpan(text: appLocalizations.saveChanges),
+      cancelText: Localizations.localeOf(context).languageCode == 'zh'
+          ? '放弃修改'
+          : 'Discard',
     );
+    if (!mounted || res == null) return;
     if (res == true) {
       _handleSave();
     }
@@ -226,7 +243,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
       final currentList = ref.read(
         accessControlStateProvider.select((state) => state.currentList),
       );
-      Clipboard.setData(ClipboardData(text: currentList.join('\n')));
+      return Clipboard.setData(ClipboardData(text: currentList.join('\n')));
     });
   }
 
@@ -234,8 +251,12 @@ class _AccessViewState extends ConsumerState<AccessView> {
     await globalState.safeRun(() async {
       final data = await Clipboard.getData('text/plain');
       final text = data?.text;
-      if (text == null) return;
-      final list = text.split('\n');
+      if (!mounted || text == null) return;
+      final list = text
+          .split('\n')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty);
+      if (list.isEmpty) return;
       ref
           .read(accessControlStateProvider.notifier)
           .update((state) => state.copyWithNewList(list.toSet().toList()));
@@ -379,7 +400,10 @@ class _AccessViewState extends ConsumerState<AccessView> {
   @override
   Widget build(BuildContext context) {
     final isLoading = ref.watch(loadingProvider(LoadingTag.access));
-    final query = ref.watch(queryProvider(QueryTag.access));
+    final query = ref
+        .watch(queryProvider(QueryTag.access))
+        .trim()
+        .toLowerCase();
     final packages = ref.watch(packagesProvider);
     final accessControl = ref.watch(accessControlStateProvider);
     if (_isInit) {
@@ -400,7 +424,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         .where(
           (package) =>
               package.label.toLowerCase().contains(query) ||
-              package.packageName.contains(query),
+              package.packageName.toLowerCase().contains(query),
         )
         .toList();
     final mode = accessControl.mode;

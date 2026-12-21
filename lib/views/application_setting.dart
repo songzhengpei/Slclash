@@ -2,7 +2,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kProfileMode;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config/settings_groups.dart';
@@ -237,6 +237,7 @@ class ApplicationSettingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final supportsUpdates = kDebugMode || request.updates.enabled;
     if (renewal && system.isAndroid) {
       final zh = Localizations.localeOf(context).languageCode == 'zh';
       return CommonScaffold(
@@ -246,9 +247,13 @@ class ApplicationSettingView extends StatelessWidget {
             zh ? '启动与显示' : 'Startup & display',
             zh ? '连接与维护' : 'Connections & maintenance',
           ],
-          groups: const [
-            [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
-            [CloseConnectionsItem(), UsageItem(), if (!kProfileMode) AutoCheckUpdateItem()],
+          groups: [
+            const [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
+            [
+              const CloseConnectionsItem(),
+              const UsageItem(),
+              if (supportsUpdates) const AutoCheckUpdateItem(),
+            ],
           ],
         ),
       );
@@ -264,7 +269,7 @@ class ApplicationSettingView extends StatelessWidget {
       const AnimateTabItem(),
       const CloseConnectionsItem(),
       const UsageItem(),
-      if (!kProfileMode) const AutoCheckUpdateItem(),
+      if (supportsUpdates) const AutoCheckUpdateItem(),
     ];
     return CommonScaffold(
       title: context.appLocalizations.application,

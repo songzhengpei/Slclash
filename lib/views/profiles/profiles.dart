@@ -132,23 +132,24 @@ class _ProfilesViewState extends State<ProfilesView> {
     }
     _isUpdating = true;
     final List<UpdatingMessage> messages = [];
+    final failure = Localizations.localeOf(context).languageCode == 'zh'
+        ? '订阅更新失败，请检查连接和订阅地址'
+        : 'Update failed. Check the connection and subscription address.';
     final updateProfiles = profiles.map<Future>((profile) async {
       if (profile.type == ProfileType.file) return;
       try {
         await globalState.container
             .read(profilesActionProvider.notifier)
             .updateProfile(profile, showLoading: true, publishInput: false);
-      } catch (e) {
-        messages.add(
-          UpdatingMessage(label: profile.realLabel, message: e.toString()),
-        );
+      } catch (_) {
+        messages.add(UpdatingMessage(label: profile.realLabel, message: failure));
       }
     });
     await Future.wait(updateProfiles);
-    if (messages.isNotEmpty) {
+    _isUpdating = false;
+    if (mounted && messages.isNotEmpty && ModalRoute.isCurrentOf(context) == true) {
       globalState.showAllUpdatingMessagesDialog(messages);
     }
-    _isUpdating = false;
   }
 
   void _showManagement(List<Profile> profiles) {
@@ -558,9 +559,9 @@ class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
       return;
     }
     final url = await BaseNavigator.push(context, const ScanPage());
-    if (url != null) {
+    if (mounted && url != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _handleAddProfileFormURL(url);
+        if (mounted) _handleAddProfileFormURL(url);
       });
     }
   }
@@ -806,7 +807,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
                           if (url == null || url.isEmpty) {
                             return appLocalizations.emptyTip('').trim();
                           }
-                          if (!url.isUrl) {
+                          if (!validProfileUrl(url)) {
                             return appLocalizations.urlTip('').trim();
                           }
                           return null;
@@ -842,9 +843,7 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
                                 return appLocalizations
                                     .profileAutoUpdateIntervalNullValidationDesc;
                               }
-                              try {
-                                int.parse(value);
-                              } catch (_) {
+                              if (parseProfileMinutes(value) == null) {
                                 return appLocalizations
                                     .profileAutoUpdateIntervalInvalidValidationDesc;
                               }
@@ -1255,6 +1254,7 @@ class _CurrentProfileSummaryState extends State<_CurrentProfileSummary> {
                     final id = widget.profile.id;
                     return ProfileNodePreview(
                       key: ValueKey(id),
+                      source: (widget.profile.url, widget.profile.lastUpdateDate),
                       profileId: id,
                       expanded: widget.expanded,
                       groups: ref.watch(groupsProvider),
@@ -1794,22 +1794,13 @@ class _ProfileDelayBadge extends ConsumerWidget {
     if (identity == null || !proxiesAction.isRuntimeIdentityActive(identity)) {
       return;
     }
-    proxiesAction.setDelayForRuntimeIdentity(
-      identity,
-      Delay(url: testUrl, name: proxy.name, value: 0),
+    await runProxyDelay(
+      identity: identity,
+      name: proxy.name,
+      url: testUrl,
+      request: coreController.getDelay,
+      publish: proxiesAction.setDelayForRuntimeIdentity,
     );
-    try {
-      proxiesAction.setDelayForRuntimeIdentity(
-        identity,
-        await coreController.getDelay(testUrl, proxy.name),
-      );
-    } catch (e) {
-      commonPrint.log('_ProfileDelayBadge test failed for ${proxy.name}: $e');
-      proxiesAction.setDelayForRuntimeIdentity(
-        identity,
-        Delay(url: testUrl, name: proxy.name, value: -1),
-      );
-    }
   }
 
   @override
@@ -1867,6 +1858,30 @@ class _ProfileListContainer extends StatelessWidget {
   }
 }
 
+Future<void> _confirmProfileDeletion(BuildContext context, Profile profile) async {
+  final labels = context.appLocalizations;
+  final confirmed = await globalState.showMessage(
+    danger: true,
+    confirmText: useR50 ? labels.delete : null,
+    title: labels.tip,
+    message: TextSpan(text: labels.deleteTip(labels.profile)),
+  );
+  if (confirmed != true || !context.mounted) return;
+  final container = globalState.container;
+  final latest = container.read(profileProvider(profile.id));
+  if (latest == null ||
+      latest.url != profile.url ||
+      latest.lastUpdateDate != profile.lastUpdateDate) {
+    globalState.showNotifier(
+      Localizations.localeOf(context).languageCode == 'zh'
+          ? '订阅已变更，请重新确认删除'
+          : 'Profile changed. Confirm deletion again.',
+    );
+    return;
+  }
+  await container.read(profilesActionProvider.notifier).deleteProfile(profile.id);
+}
+
 class _ProfileListItem extends StatelessWidget {
   const _ProfileListItem({
     required this.profile,
@@ -1883,22 +1898,6 @@ class _ProfileListItem extends StatelessWidget {
   final bool isFirst;
   final bool isLast;
   final VoidCallback onTap;
-
-  Future<void> _handleDeleteProfile(BuildContext context) async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.showMessage(
-      danger: true,
-      confirmText: useR50 ? appLocalizations.delete : null,
-      title: appLocalizations.tip,
-      message: TextSpan(
-        text: appLocalizations.deleteTip(appLocalizations.profile),
-      ),
-    );
-    if (res != true) return;
-    await globalState.container
-        .read(profilesActionProvider.notifier)
-        .deleteProfile(profile.id);
-  }
 
   Future<void> _handlePreview(BuildContext context) async {
     BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
@@ -1999,7 +1998,7 @@ class _ProfileListItem extends StatelessWidget {
                       _handleExportFile(context);
                     },
                     onDelete: () {
-                      _handleDeleteProfile(context);
+                      _confirmProfileDeletion(context, profile);
                     },
                   ),
           );
@@ -2079,24 +2078,6 @@ class ProfileItem extends StatelessWidget {
     required this.groupValue,
     required this.onChanged,
   });
-
-  Future<void> _handleDeleteProfile(BuildContext context) async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.showMessage(
-      danger: true,
-      confirmText: useR50 ? appLocalizations.delete : null,
-      title: appLocalizations.tip,
-      message: TextSpan(
-        text: appLocalizations.deleteTip(appLocalizations.profile),
-      ),
-    );
-    if (res != true) {
-      return;
-    }
-    await globalState.container
-        .read(profilesActionProvider.notifier)
-        .deleteProfile(profile.id);
-  }
 
   Future<void> _handlePreview(BuildContext context) async {
     BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
@@ -2271,7 +2252,7 @@ class ProfileItem extends StatelessWidget {
                                       _handleExportFile(context);
                                     },
                                     onDelete: () {
-                                      _handleDeleteProfile(context);
+                                      _confirmProfileDeletion(context, profile);
                                     },
                                   ),
                           );

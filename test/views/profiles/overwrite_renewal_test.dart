@@ -96,6 +96,24 @@ class _Profiles extends Profiles {
   }
 }
 
+class _MemoryRules extends ProfileCustomRules {
+  @override
+  Stream<List<Rule>> build(int profileId) => Stream.value(_custom);
+
+  @override
+  void order(int oldIndex, int newIndex) {
+    final moved = [...value];
+    final item = moved.removeAt(oldIndex);
+    moved.insert(oldIndex < newIndex ? newIndex - 1 : newIndex, item);
+    value = moved;
+  }
+
+  @override
+  void delAll(Iterable<int> ruleIds) {
+    value = value.where((r) => !ruleIds.contains(r.id)).toList();
+  }
+}
+
 class _Disabled extends ProfileDisabledRuleIds {
   @override
   Stream<List<int>> build(int profileId) => Stream.value([2]);
@@ -115,6 +133,7 @@ Future<ProviderContainer> _mount(
   Widget page, {
   double scale = 1,
   double width = 384,
+  bool duplicateScript = false,
   bool dark = false,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
@@ -129,9 +148,7 @@ Future<ProviderContainer> _mount(
       ).overrideWithBuild((_, _) => Stream.value(_rules.take(4).toList())),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value(_rules)),
       profileDisabledRuleIdsProvider(7).overrideWith(_Disabled.new),
-      profileCustomRulesProvider(
-        7,
-      ).overrideWithBuild((_, _) => Stream.value(_custom)),
+      profileCustomRulesProvider(7).overrideWith(_MemoryRules.new),
       proxyGroupsProvider(7).overrideWithBuild((_, _) => Stream.value(_groups)),
       customRulesCountProvider(
         7,
@@ -142,7 +159,11 @@ Future<ProviderContainer> _mount(
       scriptsProvider.overrideWithBuild(
         (_, _) => Stream.value([
           Script(id: 9, label: '本地分流', lastUpdateTime: DateTime(2025)),
-          Script(id: 10, label: '出行配置', lastUpdateTime: DateTime(2025)),
+          Script(
+            id: 10,
+            label: duplicateScript ? '本地分流' : '出行配置',
+            lastUpdateTime: DateTime(2025),
+          ),
         ]),
       ),
     ],
@@ -204,6 +225,47 @@ void _testPage(String name, Future<void> Function(WidgetTester) body) {
 }
 
 void main() {
+  _testPage('custom rules move to tail, cancel and confirm full deletion', (
+    tester,
+  ) async {
+    final container = await _mount(tester, _customRules);
+    final provider = profileCustomRulesProvider(7);
+    final reorder = tester.widget<ReorderableListView>(
+      find.byType(ReorderableListView),
+    );
+    reorder.onReorderItem!(0, _custom.length - 1);
+    await tester.pumpAndSettle();
+    final expected = [..._custom.skip(1), _custom.first];
+    expect(container.read(provider).value, expected);
+    await tester.tap(find.byType(SurgeSelectIndicator).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(SurgeIcons.selectAll));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(SurgeIcons.delete));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(container.read(provider).value, expected);
+    await tester.tap(find.byIcon(SurgeIcons.delete));
+    await tester.pumpAndSettle();
+    final labels = AppLocalizations.of(
+      tester.element(find.byType(CustomRulesView)),
+    );
+    await tester.tap(find.text(labels.confirm));
+    await tester.pumpAndSettle();
+    expect(container.read(provider).value, isEmpty);
+  });
+  _testPage('same-label scripts remain distinguishable and selectable by ID', (
+    tester,
+  ) async {
+    final container = await _mount(tester, _home, duplicateScript: true);
+    await tester.tap(find.text('脚本'));
+    await tester.pumpAndSettle();
+    expect(find.text('本地分流 · #9'), findsOneWidget);
+    await tester.tap(find.text('本地分流 · #10'));
+    await tester.pumpAndSettle();
+    expect(container.read(profileProvider(7))?.scriptId, 10);
+  });
   _testPage('modes display different scopes and preserve script selection', (
     tester,
   ) async {

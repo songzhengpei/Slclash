@@ -30,21 +30,44 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     final identity = proxiesAction.captureRuntimeProfileIdentity();
     if (identity == null) return;
-    final providers = ref.read(providersProvider);
+    final providers = ref
+        .read(providersProvider)
+        .where(
+          (item) =>
+              item.vehicleType == 'HTTP' &&
+              !ref.read(isUpdatingProvider(item.updatingKey)),
+        )
+        .toList();
+    if (providers.isEmpty) return;
     final messages = <UpdatingMessage>[];
-    final updateProviders = providers.map<Future>((provider) async {
-      final message = await proxiesAction.updateProvider(
-        provider,
-        identity: identity,
-      );
-      if (message?.isNotEmpty == true) {
-        messages.add(UpdatingMessage(label: provider.name, message: message!));
-      }
-    });
-    await Future.wait(updateProviders);
+    final failure = context.appLocalizations.providerLoadFailed;
+    var refreshed = false;
+    await Future.wait(
+      providers.map((provider) async {
+        try {
+          final message = await proxiesAction.updateProvider(
+            provider,
+            identity: identity,
+            showLoading: true,
+          );
+          if (message == null) return;
+          if (message.isEmpty) {
+            refreshed = true;
+            return;
+          }
+        } catch (_) {
+          // Individual providers can fail independently.
+        }
+        messages.add(UpdatingMessage(label: provider.name, message: failure));
+      }),
+    );
     if (!proxiesAction.isRuntimeIdentityActive(identity)) return;
-    proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
-    if (messages.isNotEmpty) {
+    if (refreshed) {
+      proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
+    }
+    if (mounted &&
+        ModalRoute.isCurrentOf(context) == true &&
+        messages.isNotEmpty) {
       globalState.showAllUpdatingMessagesDialog(messages);
     }
   }
@@ -65,12 +88,12 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
       materialPreview: widget.glass,
       surfaceColor: surge.background,
       appBarActions: [
-        if (!useR54 || proxyProviders.isNotEmpty || ruleProviders.isNotEmpty)
-        SlAppBarIconAction(
-          icon: SurgeIcons.sync,
-          tooltip: appLocalizations.sync,
-          onPressed: _updateProviders,
-        ),
+        if (providers.any((item) => item.vehicleType == 'HTTP'))
+          SlAppBarIconAction(
+            icon: SurgeIcons.sync,
+            tooltip: appLocalizations.sync,
+            onPressed: _updateProviders,
+          ),
       ],
       body: useR54 && proxyProviders.isEmpty && ruleProviders.isEmpty
           ? NullStatus(
@@ -233,25 +256,37 @@ class ProviderItem extends StatelessWidget {
   final bool showDivider;
   final bool glass;
 
-  Future<void> _handleUpdateProvider() async {
+  Future<void> _handleUpdateProvider(BuildContext context) async {
     if (provider.vehicleType != 'HTTP') return;
     final ref = globalState.container;
+    if (ref.read(isUpdatingProvider(provider.updatingKey))) return;
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     final identity = proxiesAction.captureRuntimeProfileIdentity();
     if (identity == null) return;
-    var shouldRefresh = false;
-    await globalState.safeRun(() async {
+    try {
       final message = await proxiesAction.updateProvider(
         provider,
         identity: identity,
+        showLoading: true,
       );
-      if (message == null) return;
-      if (message.isNotEmpty) throw message;
-      shouldRefresh = true;
-    }, silence: false);
-    if (shouldRefresh && proxiesAction.isRuntimeIdentityActive(identity)) {
-      proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
+      if (message == null || !proxiesAction.isRuntimeIdentityActive(identity)) {
+        return;
+      }
+      if (message.isEmpty) {
+        proxiesAction.updateGroupsDebounce(
+          expectedProfileId: identity.profileId,
+        );
+        return;
+      }
+    } catch (_) {
+      // Keep network details and subscription URLs out of dialogs.
     }
+    if (!context.mounted ||
+        ModalRoute.isCurrentOf(context) != true ||
+        !proxiesAction.isRuntimeIdentityActive(identity)) {
+      return;
+    }
+    globalState.showNotifier(context.appLocalizations.providerLoadFailed);
   }
 
   Future<void> _handleSideLoadProvider() async {
@@ -418,7 +453,7 @@ class ProviderItem extends StatelessWidget {
                         syncLabel: context.appLocalizations.sync,
                         canSync: provider.vehicleType == 'HTTP',
                         onUpload: _handleSideLoadProvider,
-                        onSync: _handleUpdateProvider,
+                        onSync: () => _handleUpdateProvider(context),
                         updatingKey: provider.updatingKey,
                       ),
                     ],

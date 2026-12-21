@@ -8,6 +8,7 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/services.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -399,6 +400,11 @@ class ConnectivityResults extends _$ConnectivityResults
   }
 }
 
+// An empty list is the initial unknown state. Only an explicit offline
+// signal rules out a lookup. A VPN-only report does not identify the bearer.
+bool dashboardNetworkOffline(List<ConnectivityResult> results) =>
+    results.isNotEmpty && results.every((r) => r == ConnectivityResult.none);
+
 /// Tracks the last time the user interacted with the app (touch/mouse).
 @Riverpod(keepAlive: true)
 class LastUserInteractionAt extends _$LastUserInteractionAt
@@ -572,6 +578,7 @@ class NetworkDetection extends _$NetworkDetection
   Stopwatch? _lastGoodLookup;
   int? _lastLookupRevision;
   CancelToken? _cancelToken;
+  Timer? _scheduledCheck;
   Timer? _timeoutTimer;
   Timer? _loadingWatchdog;
   int _checkVersion = 0;
@@ -579,13 +586,17 @@ class NetworkDetection extends _$NetworkDetection
   @override
   NetworkDetectionState build() {
     ref.listen(appForegroundProvider, (previous, next) {
-      if (next || !state.isLoading) return;
-      _resetCheckSession(null);
-      state = state.copyWith(isLoading: false, hasChecked: true);
+      if (!next) onDashboardHidden();
     });
-    ref.onDispose(() {
-      _resetCheckSession(null);
+    ref.listen(currentPageLabelProvider, (_, page) {
+      if (page != PageLabel.dashboard) onDashboardHidden();
     });
+    ref.listen(connectivityResultsProvider, (old, next) {
+      if (old != null && !setEquals(old.toSet(), next.toSet())) {
+        invalidatePath();
+      }
+    });
+    ref.onDispose(() => _resetCheckSession(null));
     return const NetworkDetectionState(
       isLoading: false,
       ipInfo: null,
@@ -593,7 +604,24 @@ class NetworkDetection extends _$NetworkDetection
     );
   }
 
+  void onDashboardHidden() {
+    _resetCheckSession(null);
+    if (state.isLoading) {
+      state = state.copyWith(isLoading: false, hasChecked: false);
+    }
+  }
+
+  void invalidatePath() {
+    _resetCheckSession(null);
+    _lastGoodLookup = null;
+    _lastLookupRevision = null;
+    state = const NetworkDetectionState(isLoading: false, ipInfo: null);
+  }
+
   void onDashboardVisible(int revision) {
+    if (_lastLookupRevision != null && _lastLookupRevision != revision) {
+      invalidatePath();
+    }
     if (_lastLookupRevision == revision &&
         _lastGoodLookup != null &&
         _lastGoodLookup!.elapsed < const Duration(seconds: 45) &&
@@ -604,18 +632,23 @@ class NetworkDetection extends _$NetworkDetection
   }
 
   void startCheck({bool force = false}) {
-    debouncer.call(FunctionTag.checkIp, () {
-      if (ref.mounted) _checkIp(force: force);
-    }, duration: commonDuration);
+    // Retire the previous round now, not after the debounce window.
+    _resetCheckSession(null);
+    if (!_canCheck) return;
+    _scheduledCheck = Timer(commonDuration, () {
+      _scheduledCheck = null;
+      if (ref.mounted && _canCheck) unawaited(_checkIp(force: force));
+    });
   }
 
+  bool get _canCheck =>
+      ref.read(initProvider) &&
+      ref.read(appForegroundProvider) &&
+      ref.read(currentPageLabelProvider) == PageLabel.dashboard &&
+      !dashboardNetworkOffline(ref.read(connectivityResultsProvider));
+
   Future<void> _checkIp({required bool force}) async {
-    final isInit = ref.read(initProvider);
-    if (!isInit) {
-      return;
-    }
     final isStart = ref.read(isStartProvider);
-    if (!ref.read(appForegroundProvider)) return;
     if (!force && !isStart && _preIsStart == false && state.ipInfo != null) {
       return;
     }
@@ -625,9 +658,14 @@ class NetworkDetection extends _$NetworkDetection
     commonPrint.log('checkIp start');
     state = state.copyWith(isLoading: true, ipInfo: null, hasChecked: false);
     _preIsStart = isStart;
-    _startLoadingWatchdog(version, cancelToken);
+    _startLoadingWatchdog(version);
     try {
       final res = await request.checkIp(cancelToken: cancelToken);
+      if (!ref.mounted ||
+          version != _checkVersion ||
+          cancelToken != _cancelToken) {
+        return;
+      }
       commonPrint.log(
         res.isError
             ? 'checkIp cancelled'
@@ -639,11 +677,6 @@ class NetworkDetection extends _$NetworkDetection
             : LogLevel.info,
       );
 
-      if (!ref.mounted ||
-          version != _checkVersion ||
-          cancelToken != _cancelToken) {
-        return;
-      }
       final ipInfo = res.data;
       if (ipInfo == null) {
         _delayTimeoutDisplay(version);
@@ -668,6 +701,8 @@ class NetworkDetection extends _$NetworkDetection
   }
 
   int _resetCheckSession(CancelToken? cancelToken) {
+    _scheduledCheck?.cancel();
+    _scheduledCheck = null;
     _cancelTimeoutTimer();
     _stopLoadingWatchdog();
     final version = ++_checkVersion;
@@ -677,14 +712,13 @@ class NetworkDetection extends _$NetworkDetection
     return version;
   }
 
-  void _startLoadingWatchdog(int version, CancelToken cancelToken) {
+  void _startLoadingWatchdog(int version) {
     _stopLoadingWatchdog();
     _loadingWatchdog = Timer(_hardTimeout, () {
       _loadingWatchdog = null;
       if (!ref.mounted || version != _checkVersion) return;
       commonPrint.log('checkIp watchdog: hard timeout reached');
-      cancelToken.cancel('network detection hard timeout');
-      _cancelTimeoutTimer();
+      _resetCheckSession(null);
       state = state.copyWith(
         isLoading: false,
         ipInfo: null,

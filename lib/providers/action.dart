@@ -557,6 +557,7 @@ class CommonAction extends _$CommonAction {
   Future<void> autoCheckUpdate() async {
     if (!request.updates.enabled || !ref.read(appSettingProvider).autoCheckUpdate) return;
     final res = await request.checkForUpdate();
+    if (!ref.mounted || !ref.read(appSettingProvider).autoCheckUpdate) return;
     await checkUpdateResultHandle(data: res);
   }
 
@@ -567,35 +568,36 @@ class CommonAction extends _$CommonAction {
     bool isUser = false,
     bool switchChannel = false,
   }) async {
-    if (_showingUpdate || (switchChannel && !isUser)) return;
+    if (_showingUpdate || (switchChannel && !isUser) ||
+        (data?.apk != null && data!.apk!.crossChannel != switchChannel)) {
+      return;
+    }
     _showingUpdate = true;
     try {
-      final status = data?.status ?? UpdateStatus.failed;
+      var status = data?.status ?? UpdateStatus.failed;
       final zh = _updateChinese;
       if (!request.updates.enabled) {
         if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
         return;
       }
-      if (status == UpdateStatus.manual || status == UpdateStatus.failed) {
+      while (status == UpdateStatus.manual || status == UpdateStatus.failed) {
         if (!isUser) return;
         final beta = request.updates.beta != switchChannel;
         final retry = await globalState.showMessage(
           title: currentAppLocalizations.checkUpdate,
           message: TextSpan(text: status == UpdateStatus.failed
-              ? (zh ? '无法连接官方更新服务，请检查网络后重试。' : 'Could not reach the official update service. Check your connection and retry.')
+              ? (zh ? '无法核实官方版本信息，请稍后重试。' : 'Could not verify the official release. Try again later.')
               : (zh ? '无法核实版本码或安装包信息，已暂停应用内下载。' : 'The build or APK could not be verified. In-app download is unavailable.')),
           confirmText: zh ? '重试' : 'Retry',
           cancelText: zh ? '查看发布页' : 'Releases',
         );
         if (retry == false) {
           await launchUrl(Uri.parse(beta ? 'https://github.com/$repository/releases' : officialReleasesPage));
-        } else if (retry == true) {
-          _showingUpdate = false;
-          return checkUpdateResultHandle(
-            data: await request.checkForUpdate(switchChannel: switchChannel),
-            isUser: true, switchChannel: switchChannel);
         }
-        return;
+        if (retry != true) return;
+        data = await request.checkForUpdate(switchChannel: switchChannel);
+        if (!ref.mounted) return;
+        status = data.status;
       }
       if (data == null || status != UpdateStatus.available) {
         if (isUser) {
@@ -644,6 +646,7 @@ class CommonAction extends _$CommonAction {
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     final progress = ValueNotifier<double?>(0);
+    final installing = ValueNotifier<bool>(false);
     final cancel = CancelToken();
     ModalRoute<void>? progressRoute;
     var finished = false;
@@ -653,7 +656,16 @@ class CommonAction extends _$CommonAction {
       child: Builder(
         builder: (context) {
           progressRoute = ModalRoute.of<void>(context);
-          return _UpdateDownloadProgressDialog(progress: progress);
+          return ValueListenableBuilder<bool>(
+            valueListenable: installing,
+            builder: (_, handedOff, _) => PopScope(
+              canPop: !handedOff,
+              child: UpdateDownloadProgressDialog(
+                progress: progress,
+                installing: handedOff,
+              ),
+            ),
+          );
         },
       ),
     ).whenComplete(() {
@@ -670,9 +682,12 @@ class CommonAction extends _$CommonAction {
           progress.value = total > 0 ? (received / total).clamp(0, 1) : null;
         },
         launch: (path, candidate) async {
-          if (!context.mounted || cancel.isCancelled) {
+          if (progressRoute == null) await WidgetsBinding.instance.endOfFrame;
+          if (!context.mounted || cancel.isCancelled ||
+              progressRoute?.isCurrent != true) {
             return UpdateInstallOutcome.cancelled;
           }
+          installing.value = true;
           progress.value = 1;
           return await app?.installApk(path, candidate) ??
               UpdateInstallOutcome.unavailable;
@@ -689,31 +704,40 @@ class CommonAction extends _$CommonAction {
       }
       await dialog;
       progress.dispose();
+      installing.dispose();
     }
     commonPrint.log('update-install:${outcome.name}', logLevel: LogLevel.info);
-    switch (outcome) {
-      case UpdateInstallOutcome.launched:
-      case UpdateInstallOutcome.cancelled:
-      case UpdateInstallOutcome.busy:
-        return;
-      case UpdateInstallOutcome.permissionRequired:
-        globalState.showNotifier(currentAppLocalizations.allowUnknownAppInstall);
-      case UpdateInstallOutcome.unavailable:
-      case UpdateInstallOutcome.rejected:
-      case UpdateInstallOutcome.failed:
-        final zh = _updateChinese;
-        final retry = await globalState.showMessage(
-          title: currentAppLocalizations.downloadUpdate,
-          message: TextSpan(text: switch (outcome) {
-            UpdateInstallOutcome.rejected => zh ? '安装包校验未通过，已阻止安装。' : 'Package verification failed. Installation blocked.',
-            UpdateInstallOutcome.unavailable => zh ? '无法确认安装器状态，请先检查系统提示。' : 'Installer status unknown. Check system prompts first.',
-            _ => zh ? '下载或文件校验失败，请检查网络后重试。' : 'Download or file verification failed. Check the connection and try again.',
-          }),
-          confirmText: zh ? '重新下载' : 'Download again',
-        );
-        if (retry == true) await _downloadAndInstallUpdate(apk);
+    if (context.mounted && await confirmUpdateRetry(outcome) && context.mounted) {
+      await _downloadAndInstallUpdate(apk);
     }
   }
+}
+
+Future<bool> confirmUpdateRetry(UpdateInstallOutcome outcome) async {
+  final zh = _updateChinese;
+  final message = switch (outcome) {
+    UpdateInstallOutcome.launched ||
+    UpdateInstallOutcome.cancelled ||
+    UpdateInstallOutcome.busy => null,
+    UpdateInstallOutcome.permissionRequired => zh
+        ? '需要允许本应用安装未知来源应用。授权后可重新下载，取消将保留当前版本。'
+        : 'Allow installs from this app in Android settings, then download again. Cancel to keep the current version.',
+    UpdateInstallOutcome.rejected => zh
+        ? '安装包校验未通过，已阻止安装。'
+        : 'Package verification failed. Installation blocked.',
+    UpdateInstallOutcome.unavailable => zh
+        ? '无法确认安装器状态，请先检查系统提示。'
+        : 'Installer status unknown. Check system prompts first.',
+    UpdateInstallOutcome.failed => zh
+        ? '下载或文件校验失败，请检查网络后重试。'
+        : 'Download or file verification failed. Check the connection and try again.',
+  };
+  if (message == null) return false;
+  return await globalState.showMessage(
+    title: currentAppLocalizations.downloadUpdate,
+    message: TextSpan(text: message),
+    confirmText: zh ? '重新下载' : 'Download again',
+  ) == true;
 }
 
 bool get _updateChinese {
@@ -721,17 +745,21 @@ bool get _updateChinese {
   return context != null && Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
 }
 
-class _UpdateDownloadProgressDialog extends StatelessWidget {
-  const _UpdateDownloadProgressDialog({required this.progress});
+class UpdateDownloadProgressDialog extends StatelessWidget {
+  const UpdateDownloadProgressDialog({
+    super.key,
+    required this.progress,
+    required this.installing,
+  });
 
   final ValueNotifier<double?> progress;
+  final bool installing;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       title: currentAppLocalizations.downloadUpdate,
-      overrideScroll: true,
       child: ValueListenableBuilder<double?>(
         valueListenable: progress,
         builder: (_, value, _) {
@@ -741,8 +769,8 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                height: 64,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
+                constraints: const BoxConstraints(minHeight: 64),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
                   color: surge.fill,
                   borderRadius: BorderRadius.circular(surge.radii.card),
@@ -772,12 +800,13 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        percent == null
+                        installing
+                            ? (_updateChinese ? '正交给系统安装器' : 'Opening installer')
+                            : percent == null
                             ? currentAppLocalizations.downloadingApk
                             : currentAppLocalizations.downloadingApkProgress(
                                 percent,
                               ),
-                        maxLines: 2,
                         style: context.typography.rowTitle.copyWith(
                           color: surge.textPrimary,
                         ),
@@ -803,13 +832,14 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                   color: surge.textSecondary,
                 ),
               ),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(currentAppLocalizations.cancel),
+              if (!installing)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(currentAppLocalizations.cancel),
+                  ),
                 ),
-              ),
             ],
           );
         },
@@ -1369,6 +1399,8 @@ class SetupAction extends _$SetupAction {
   /// without issuing another VPN lifecycle command.
   Future<void> reconcileNativeSession() async {
     if (!system.isAndroid) return;
+    final wasActive = startTime != null || ref.read(isSmartStoppedProvider) ||
+        ref.read(runTimeProvider) != null;
     if (!await _updateStartTime()) return;
     switch (nativeSessionUiStateFor(_sessionState)) {
       case NativeSessionUiState.running:
@@ -1397,7 +1429,7 @@ class SetupAction extends _$SetupAction {
           onlyProxy: null,
         );
         ref.read(runTimeProvider.notifier).value = null;
-        ref.read(checkIpNumProvider.notifier).add();
+        if (wasActive) ref.read(checkIpNumProvider.notifier).add();
         break;
       case NativeSessionUiState.pending:
         break;
@@ -2048,16 +2080,7 @@ class SetupAction extends _$SetupAction {
         : settingsSnapshot.runtimeOverrides;
     final identity = owner ?? await captureProfileOwner(await appPath.homeDirPath, profileId);
     MihomoSnapshotParts? parts;
-    if (preview && setupState.overwriteType == OverwriteType.script) {
-      final previous = settingsRuntimeRecord.value;
-      if (previous?.profileOwner != identity || previous?.config.currentProfileId != profileId ||
-          previous?.document == null || !previous!.document!.input.script) {
-        throw StateError('Script result unavailable');
-      }
-      onDocument?.call(previous.document!);
-      onDnsSource?.call(previous.document!.sourceDns);
-      return VM2(previous.yaml, previous.yaml.toMd5());
-    }
+    String? version;
     final networkVM2 = settingsSnapshot != null
         ? VM2(settingsSnapshot.networkProps.appendSystemDns, settingsSnapshot.networkProps.routeMode)
         : ref.read(
@@ -2126,7 +2149,9 @@ class SetupAction extends _$SetupAction {
           final profilePath = await appPath.getProfilePath(
             profileId.toString(),
           );
-          return File(profilePath).readAsBytes();
+          final bytes = await File(profilePath).readAsBytes();
+          version = sourceVersion(bytes, scriptContent);
+          return bytes;
         });
     Future<MihomoConfigMap> loadCommittedNormalized() =>
         profileSourceMutationOwner.readCommitted(profileId, () async {
@@ -2134,7 +2159,15 @@ class SetupAction extends _$SetupAction {
           return coreController.getConfig(profileId);
         });
 
-    if (usesScript) {
+    if (usesScript && preview) {
+      // Preview is read-only. Reuse only a result from these exact source
+      // bytes and script, then re-apply today's app settings and edits.
+      final previous = settingsRuntimeRecord.value?.document?.input;
+      if (previous == null) throw const UnverifiedScript();
+      await loadCommittedSnapshot();
+      rawConfig = previous.reuseScript(scope, version!);
+      parts = previous.parts;
+    } else if (usesScript) {
       rawConfig = await resolveScriptSnapshotRuntimeBase(
         onParts: (value) => parts = value,
         loadSnapshot: loadCommittedSnapshot,
@@ -2151,14 +2184,14 @@ class SetupAction extends _$SetupAction {
         onPreservationFailure: (error, _) {
           commonPrint.log(
             'script source preservation failed for profileId=$profileId: '
-            '$error; falling back to normalized-only script config',
+            'falling back to normalized-only script config',
             logLevel: LogLevel.warning,
           );
         },
         onScriptApplyFailure: (error, _) {
           commonPrint.log(
             'script preservation apply failed for profileId=$profileId: '
-            '$error; using first script evaluation result',
+            'using first script evaluation result',
             logLevel: LogLevel.warning,
           );
         },
@@ -2174,7 +2207,7 @@ class SetupAction extends _$SetupAction {
         onPreservationFailure: (error, _) {
           commonPrint.log(
             'source snapshot preservation failed for profileId=$profileId: '
-            '$error; falling back to normalized-only config',
+            'falling back to normalized-only config',
             logLevel: LogLevel.warning,
           );
         },
@@ -2195,7 +2228,9 @@ class SetupAction extends _$SetupAction {
         addedRules: addedRules,
         defaultUA: defaultUA,
       ),
-      input: RuntimeInput(parts, store, profileScope(profileId, identity), script: usesScript),
+      input: RuntimeInput(parts, store, scope, script: usesScript,
+        version: version, scriptResult: usesScript ? rawConfig : null,
+        template: overrideDns),
       onDocument: onDocument,
     );
     return res;

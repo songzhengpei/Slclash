@@ -32,6 +32,8 @@ Future<ProviderContainer> _mount(
       currentProfileProvider.overrideWith(
         (ref) => const Profile(id: 9, autoUpdateDuration: Duration.zero),
       ),
+      currentProfileIdProvider.overrideWithBuild((_, _) => 9),
+      activeScopeProvider.overrideWithValue('9/fixture'),
       dnsPanelSourceProvider.overrideWithValue(AsyncData(source)),
       patchClashConfigProvider.overrideWithBuild(
         (_, _) => PatchClashConfig(dns: dns),
@@ -158,7 +160,7 @@ void main() {
       ]) {
         await _open(tester, label);
       }
-      final changed = container.read(patchClashConfigProvider).dns;
+      final changed = container.read(effectivePatchProvider).dns;
       expect(changed.enable, isFalse);
       expect(changed.ipv6, isTrue);
       expect(changed.respectRules, isTrue);
@@ -182,14 +184,14 @@ void main() {
       await tester.tap(find.text('提交'));
       await tester.pumpAndSettle();
       expect(
-        container.read(patchClashConfigProvider).dns.listen,
+        container.read(effectivePatchProvider).dns.listen,
         '127.0.0.1:8053',
       );
       await _open(tester, 'DNS 模式');
       await tester.tap(find.text('redirHost'));
       await tester.pumpAndSettle();
       expect(
-        container.read(patchClashConfigProvider).dns.enhancedMode,
+        container.read(effectivePatchProvider).dns.enhancedMode,
         DnsMode.redirHost,
       );
       expect(tester.takeException(), isNull);
@@ -226,7 +228,7 @@ void main() {
       ]);
       globalState.navigatorKey.currentState!.pop(['192.0.2.1']);
       await tester.pumpAndSettle();
-      expect(container.read(patchClashConfigProvider).dns.nameserver, [
+      expect(container.read(effectivePatchProvider).dns.nameserver, [
         '192.0.2.1',
       ]);
       await _open(tester, '域名解析策略');
@@ -236,7 +238,7 @@ void main() {
       );
       globalState.navigatorKey.currentState!.pop({'example.org': '192.0.2.2'});
       await tester.pumpAndSettle();
-      expect(container.read(patchClashConfigProvider).dns.nameserverPolicy, {
+      expect(container.read(effectivePatchProvider).dns.nameserverPolicy, {
         'example.org': '192.0.2.2',
       });
       expect(tester.takeException(), isNull);

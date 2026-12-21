@@ -289,7 +289,7 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                     animation,
                   );
                 },
-                onReorder: (int oldIndex, int newIndex) {
+                onReorderItem: (int oldIndex, int newIndex) {
                   _handleReorder(oldIndex, newIndex);
                 },
               )

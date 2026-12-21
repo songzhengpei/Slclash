@@ -93,6 +93,7 @@ void main() {
     await tester.pumpWidget(_host([]));
     await tester.pumpAndSettle();
     expect(find.text('No data'), findsOneWidget);
+    expect(find.byIcon(SurgeIcons.sync), findsNothing);
     expect(
       tester.getSize(find.byType(AdaptiveSheetScaffold)).height,
       lessThan(300),
@@ -105,6 +106,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Rule providers'), findsOneWidget);
+    expect(find.byIcon(SurgeIcons.sync), findsNothing);
     expect(find.text('Proxy providers'), findsNothing);
     expect(find.textContaining('0 entries'), findsOneWidget);
     expect(find.byIcon(SurgeIcons.uploadFile), findsOneWidget);

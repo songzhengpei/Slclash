@@ -708,6 +708,24 @@ class OverviewLatencyHostLifecycle {
   }
 }
 
+final overviewLatencySessionFactoryProvider =
+    Provider<NetworkDiagnosticsSession Function()>(
+      (_) =>
+          () => NetworkDiagnosticsSession(
+            listConnections: () async {
+              if (!coreController.isCompleted) return [];
+              return coreController.getConnections();
+            },
+            coreCountryLookup: (ip) async {
+              if (!coreController.isCompleted) return null;
+              final info = await coreController
+                  .getCountryCode(ip)
+                  .timeout(networkDiagnosticsTimeout);
+              return info?.countryCode;
+            },
+          ),
+    );
+
 class _OverviewLatencyHost extends ConsumerStatefulWidget {
   const _OverviewLatencyHost({
     super.key,
@@ -751,13 +769,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     super.initState();
     OverviewLatencyHostLifecycle.mounts++;
     if (widget.stationRow) _usingProxy = _shouldUseClashRoute(ref);
-    _session = NetworkDiagnosticsSession(
-      listConnections: () => CoreController().getConnections(),
-      coreCountryLookup: (ip) async {
-        final info = await CoreController().getCountryCode(ip);
-        return info?.countryCode;
-      },
-    );
+    _session = ref.read(overviewLatencySessionFactoryProvider)();
     ref.listenManual(appForegroundProvider, (prev, next) {
       _syncLatencyRefreshTimer();
       if (next) {
@@ -781,8 +793,13 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     });
     ref.listenManual(checkIpNumProvider, (prev, next) {
       if (prev != next) {
+        _invalidatePath();
         _requestRefresh(reason: 'connectivity', routeChange: true);
       }
+    });
+    ref.listenManual(currentProfileIdProvider, (_, _) {
+      _invalidatePath();
+      _requestRefresh(reason: 'profile', routeChange: true);
     });
     ref.listenManual(isSmartStoppedProvider, (prev, next) {
       if (prev != next) {
@@ -790,13 +807,14 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
         _requestRefresh(reason: 'smart_stop', routeChange: true);
       }
     });
+    ref.listenManual(connectivityResultsProvider, (previous, next) {
+      if (previous != null && !setEquals(previous.toSet(), next.toSet())) {
+        _invalidatePath();
+        _syncLatencyRefreshTimer();
+        _requestRefresh(reason: 'connectivity', routeChange: true);
+      }
+    });
     if (widget.stationRow) {
-      ref.listenManual(connectivityResultsProvider, (previous, next) {
-        if (previous != null && !setEquals(previous.toSet(), next.toSet())) {
-          _invalidatePath();
-          _requestRefresh(reason: 'connectivity', routeChange: true);
-        }
-      });
       ref.listenManual(
         effectivePatchProvider.select(
           (config) => (config.mode, config.mixedPort),
@@ -820,16 +838,17 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   }
 
   void _onRevision() {
-    if (widget.stationRow && _shouldUseClashRoute(ref)) _invalidatePath();
+    if (_shouldUseClashRoute(ref)) _invalidatePath();
     _requestRefresh(reason: 'route_revision', routeChange: true);
   }
 
   void _invalidatePath() {
-    if (mounted) _latencySetState(_display!.invalidate);
+    _session.cancel();
+    if (mounted) _latencySetState(() => _display?.invalidate());
   }
 
   void _checkProxyPath() {
-    if (!widget.stationRow) return;
+    if (!widget.stationRow) return _invalidatePath();
     final proxy = _shouldUseClashRoute(ref);
     if (_usingProxy == proxy) return;
     _usingProxy = proxy;
@@ -838,6 +857,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
 
   @override
   void dispose() {
+    _session.cancel();
     OverviewLatencyHostLifecycle.disposes++;
     NetworkDiagnosticsRevision.removeListener(_onRevision);
     if (NavigationTrace.enabled) {
@@ -866,7 +886,10 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
     if (widget.preview) return false;
     final uiAutoRefresh = ref.read(uiAutoRefreshEnabledProvider);
     final isDashboardPage = ref.read(currentPageLabelProvider) == _pageLabel;
-    return uiAutoRefresh && isDashboardPage && ref.read(appForegroundProvider);
+    return uiAutoRefresh &&
+        isDashboardPage &&
+        ref.read(appForegroundProvider) &&
+        !dashboardNetworkOffline(ref.read(connectivityResultsProvider));
   }
 
   bool _shouldUseClashRoute(WidgetRef ref) {
@@ -877,6 +900,8 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
 
   void _syncLatencyRefreshTimer() {
     if (!_shouldRunLatencyRefresh(ref)) {
+      _session.cancel();
+      _display?.invalidate();
       _coalesceTimer?.cancel();
       _pendingRouteChange = false;
       if (_latencyRefreshTimer != null) {
@@ -928,6 +953,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   }) async {
     if (!mounted ||
         widget.preview ||
+        dashboardNetworkOffline(ref.read(connectivityResultsProvider)) ||
         !ref.read(appForegroundProvider) ||
         ref.read(currentPageLabelProvider) != _pageLabel ||
         (reason != 'manual' && !ref.read(uiAutoRefreshEnabledProvider))) {
@@ -976,10 +1002,16 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
         _requestRefresh(reason: 'manual', routeChange: false, immediate: true);
 
     if (widget.modern) {
+      final offline = ref.watch(
+        connectivityResultsProvider.select(dashboardNetworkOffline),
+      );
       return _StationGrid(
         layout: responsiveLayout,
         results: _previewResults ?? _display!.results,
-        onRetest: widget.preview ? null : retest,
+        onRetest:
+            widget.preview || offline || !isForeground || !isDashboardActive
+            ? null
+            : retest,
         direct: _previewDirect ?? !_usingProxy,
       );
     }

@@ -253,8 +253,14 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, option('10c'));
       checkSelection(tester, '10c');
-      expect(find.widgetWithText(FilledButton, 'Apply selected icon').hitTestable(), findsOneWidget);
-      await tap(tester, find.widgetWithText(FilledButton, 'Apply selected icon'));
+      expect(
+        find.widgetWithText(FilledButton, 'Apply selected icon').hitTestable(),
+        findsOneWidget,
+      );
+      await tap(
+        tester,
+        find.widgetWithText(FilledButton, 'Apply selected icon'),
+      );
       expect(current, '10c');
       expect(tester.takeException(), isNull);
     });
@@ -319,6 +325,24 @@ void main() {
     expect(container.read(appSettingProvider).developerMode, isTrue);
     await tester.pump(const Duration(seconds: 5));
   });
+  testWidgets('factory reset cancellation preserves local settings', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      const BackupAndRestore(renewal: true),
+    );
+    final before = container.read(appSettingProvider);
+    await tester.ensureVisible(find.text('恢复出厂设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复出厂设置'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('WebDAV 凭据', findRichText: true), findsWidgets);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(container.read(appSettingProvider), before);
+    expect(find.byType(BackupAndRestore), findsOneWidget);
+  });
   testWidgets('unbound backup groups local actions and restore options', (
     tester,
   ) async {
@@ -326,8 +350,8 @@ void main() {
     expect(find.text('未绑定'), findsOneWidget);
     final l = AppLocalizations.current;
     expect(find.text(l.bind), findsOneWidget);
-    expect(find.text(l.remoteBackupDesc), findsNothing);
-    expect(find.text(l.localBackupDesc), findsOneWidget);
+    expect(find.textContaining('上传订阅和节点到 WebDAV'), findsNothing);
+    expect(find.text('保存订阅和节点到本地，不含应用设置和本机覆写'), findsOneWidget);
     expect(find.text(l.restoreFromFileDesc), findsOneWidget);
     expect(find.text(AppLocalizations.current.restoreStrategy), findsOneWidget);
     expect(find.text('恢复出厂设置'), findsOneWidget);
@@ -353,10 +377,7 @@ void main() {
     expect(find.text('pr•••nt'), findsOneWidget);
     expect(find.text('编辑'), findsOneWidget);
     expect(find.text('连接正常'), findsOneWidget);
-    expect(
-      find.text(AppLocalizations.current.remoteBackupDesc),
-      findsOneWidget,
-    );
+    expect(find.text('上传订阅和节点到 WebDAV，不含应用设置和本机覆写'), findsOneWidget);
     expect(find.text('SlClash.zip'), findsOneWidget);
     expect(find.textContaining('private-'), findsNothing);
     expect(find.textContaining('sample.invalid'), findsNothing);

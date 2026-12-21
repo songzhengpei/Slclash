@@ -291,6 +291,58 @@ void main() {
         expect(await dir.list().length, 1);
       },
     );
+    test(
+      'permission denial leaves no file, a retry reverifies a new download',
+      () async {
+        wire.transfer = (_) async => 'valid';
+        Future<UpdateInstallOutcome> attempt(UpdateInstallOutcome outcome) {
+          return wire.updates.install(
+            apk: apk,
+            cache: root,
+            cancel: CancelToken(),
+            launch: (path, candidate) async {
+              launches.add(path);
+              expect(await fileMatchesSha256(path, candidate.sha256), isTrue);
+              return outcome;
+            },
+          );
+        }
+
+        for (final outcome in [
+          UpdateInstallOutcome.permissionRequired,
+          UpdateInstallOutcome.permissionRequired,
+          UpdateInstallOutcome.launched,
+        ]) {
+          expect(await attempt(outcome), outcome);
+          expect(await File(launches.last).exists(), isFalse);
+        }
+        expect(launches.toSet(), hasLength(3));
+        expect(wire.requests, hasLength(3));
+      },
+    );
+    test(
+      'deadline is a retryable failure and leaves no partial file',
+      () async {
+        final updates = AndroidUpdates(
+          stable: true,
+          client: Dio()..httpClientAdapter = wire,
+          downloadTimeout: const Duration(milliseconds: 20),
+        );
+        wire.transfer = (_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          return 'valid';
+        };
+        final result = await updates.install(
+          apk: apk,
+          cache: root,
+          cancel: cancel,
+          launch: (_, _) async => fail('Timed out download reached Android'),
+        );
+        expect(result, UpdateInstallOutcome.failed);
+        expect(cancel.isCancelled, isTrue);
+        expect(await Directory('${root.path}/updates').list().length, 0);
+      },
+    );
     test('cancellation and concurrent call do not retry or launch', () async {
       final started = Completer<void>();
       final pending = Completer<String>();

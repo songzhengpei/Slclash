@@ -144,28 +144,44 @@ Future<void> proxyDelayTest(
   if (state.proxyName.isEmpty) {
     return;
   }
-  ProxyTrace.delayStart(name: state.proxyName);
-  proxiesAction.setDelayForRuntimeIdentity(
-    identity,
-    Delay(url: currentTestUrl, name: state.proxyName, value: 0),
+  return runProxyDelay(
+    identity: identity,
+    name: state.proxyName,
+    url: currentTestUrl,
+    request: coreController.getDelay,
+    publish: proxiesAction.setDelayForRuntimeIdentity,
   );
-  try {
-    final delay = await coreController.getDelay(
-      currentTestUrl,
-      state.proxyName,
-    );
-    if (!proxiesAction.setDelayForRuntimeIdentity(identity, delay)) return;
-    ProxyTrace.delayFinish(name: state.proxyName, ok: true);
-  } catch (e) {
-    commonPrint.log('proxyDelayTest failed for ${state.proxyName}: $e');
-    if (!proxiesAction.setDelayForRuntimeIdentity(
-      identity,
-      Delay(url: currentTestUrl, name: state.proxyName, value: -1),
-    )) {
-      return;
+}
+
+// The same leaf can be visible in several groups and in the profile preview.
+// Reuse an in-flight test only within the same runtime epoch and test URL.
+final _delayTasks = <(RuntimeProfileIdentity, String, String), Future<void>>{};
+
+Future<void> runProxyDelay({
+  required RuntimeProfileIdentity identity,
+  required String name,
+  required String url,
+  required Future<Delay> Function(String, String) request,
+  required bool Function(RuntimeProfileIdentity, Delay) publish,
+}) {
+  final key = (identity, name, url);
+  return _delayTasks.putIfAbsent(key, () {
+    Future<void> run() async {
+      if (!publish(identity, Delay(url: url, name: name, value: 0))) return;
+      ProxyTrace.delayStart(name: name);
+      Delay result;
+      try {
+        result = await request(url, name);
+      } catch (_) {
+        result = Delay(url: url, name: name, value: -1);
+      }
+      final current = publish(identity, result);
+      ProxyTrace.delayFinish(name: name, ok: current && (result.value ?? -1) > 0);
     }
-    ProxyTrace.delayFinish(name: state.proxyName, ok: false);
-  }
+    return run().whenComplete(() {
+      _delayTasks.remove(key);
+    });
+  });
 }
 
 Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
@@ -206,7 +222,9 @@ Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
       ...CoreIpcTrace.identityExtras(),
     },
   );
-  globalState.container.read(sortNumProvider.notifier).add();
+  if (proxiesAction.isRuntimeIdentityActive(identity)) {
+    globalState.container.read(sortNumProvider.notifier).add();
+  }
 }
 
 String proxyFullDisplayName({

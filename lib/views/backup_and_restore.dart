@@ -52,6 +52,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Future<bool>? _connection;
 
   Future<void> _updateDAVClient(DAVProps? props) async {
+    if (props == _lastProps) return;
     _client = props == null ? null : DAVClient(props);
     final rawProps = props?.copyWith(fileName: '');
     final rawLastProps = _lastProps?.copyWith(fileName: '');
@@ -66,14 +67,15 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       return;
     }
     final res = await _client?.ping() ?? false;
-    if (mounted) {
+    if (mounted && _lastProps == props) {
       _isCompleter.value = res;
     }
   }
 
   @override
-  void initState() {
-    super.initState();
+  void dispose() {
+    _isCompleter.dispose();
+    super.dispose();
   }
 
   Future<void> _showAddWebDAV(DAVProps? dav) async {
@@ -88,24 +90,23 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     String? confirmLabel,
     String? fileName,
   }) async {
+    final strategy = ref.read(appSettingProvider).restoreStrategy;
+    final detail = fileName == null
+        ? message
+        : '${_backupFileLabel(fileName)}\n\n$message';
     if (_renewDialogs) {
-      final strategy = ref.read(appSettingProvider).restoreStrategy;
       return await globalState.showMessage(
             title: title,
             danger: fileName == null || strategy == RestoreStrategy.override,
             confirmText: confirmLabel,
-            message: TextSpan(
-              text: fileName == null
-                  ? message
-                  : '${p.basename(fileName)}\n\n${_strategyDetail(context, strategy)}\n$message',
-            ),
+            message: TextSpan(text: detail),
           ) ??
           false;
     }
     return await globalState.showCommonDialog<bool>(
           child: _SoftOsBackupDialog(
             title: title,
-            message: message,
+            message: detail,
             actions: [
               _SoftOsDialogAction(
                 label: context.appLocalizations.cancel,
@@ -152,40 +153,64 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         );
 
   Future<void> _backupOnWebDAV() async {
+    final client = _client;
+    if (client == null) return;
     final appLocalizations = context.appLocalizations;
+    final transferError = _webDavError;
     final res = await globalState.loadingRun<bool>(
       () async {
         final scope = BetaDiagnostics.scope();
         final path = await globalState.container
             .read(backupActionProvider.notifier)
             .backup();
-        if (path.isEmpty) {
-          return false;
+        if (path.isEmpty) return false;
+        try {
+          if (!mounted || client != _client) return false;
+          return await observeBackupTransfer(
+            scope,
+            BackupTransfer.upload,
+            () => client.backup(path),
+          );
+        } catch (_) {
+          throw transferError;
+        } finally {
+          await File(path).safeDelete();
         }
-        return observeBackupTransfer(
-          scope, BackupTransfer.upload, () => _client!.backup(path),
-        );
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.backup,
     );
-    if (res != true) return;
+    if (!mounted || client != _client || res != true) return;
     _showBackupInfo(
       title: appLocalizations.backup,
       message: appLocalizations.backupSuccess,
     );
   }
 
+  String get _webDavError =>
+      Localizations.localeOf(context).languageCode == 'zh'
+      ? 'WebDAV 操作失败，请检查网络、地址和账号权限。'
+      : 'WebDAV failed. Check the connection, address and account permissions.';
+
   Future<void> _restoreOnWebDAV() async {
     final appLocalizations = context.appLocalizations;
-    if (_client == null) return;
+    final client = _client;
+    if (client == null) return;
 
+    final transferError = _webDavError;
     final files = await globalState.loadingRun<List<DAVFileEntry>>(
-      () => _client!.listFiles(),
+      () async {
+        try {
+          return await client.listFiles();
+        } catch (_) {
+          throw transferError;
+        }
+      },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.readingBackups,
     );
-    if (files == null || files.isEmpty) {
+    if (!mounted || files == null || client != _client) return;
+    if (files.isEmpty) {
       _showBackupInfo(
         title: appLocalizations.restore,
         message: appLocalizations.noAvailableBackups,
@@ -196,9 +221,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final selected = await globalState.showCommonDialog<String>(
       child: WebDAVFileDialog(files: files),
     );
-    if (selected == null || !context.mounted) return;
+    if (selected == null || !mounted || client != _client) return;
 
-    await _previewRestore(selected, client: _client!);
+    await _previewRestore(selected, client: client);
   }
 
   Future<void> _backupOnLocal() async {
@@ -212,15 +237,20 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         if (path.isEmpty) {
           return false;
         }
-        return observeBackupSave(
-          scope,
-          () => picker.saveFileWithPath(utils.getBackupFileName(), path),
-        );
+        try {
+          if (!mounted) return false;
+          return await observeBackupSave(
+            scope,
+            () => picker.saveFileWithPath(utils.getBackupFileName(), path),
+          );
+        } finally {
+          await File(path).safeDelete();
+        }
       },
       title: appLocalizations.backup,
       tag: LoadingTag.backup_restore,
     );
-    if (res != true) return;
+    if (!mounted || res != true) return;
     _showBackupInfo(
       title: appLocalizations.backup,
       message: appLocalizations.backupSuccess,
@@ -230,23 +260,39 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Future<void> _restoreOnLocal() async {
     final file = await picker.pickerFile(withData: false);
     final path = file?.path;
-    if (path == null) return;
+    if (!mounted || path == null) return;
     await _previewRestore(path);
   }
 
   Future<void> _previewRestore(String path, {DAVClient? client}) async {
     final labels = context.appLocalizations;
+    final transferError = _webDavError;
     final scope = BetaDiagnostics.scope();
     final prepared = await globalState.loadingRun<PreparedRestore>(
       () async {
-        final temp = client == null ? null : await Directory.systemTemp.createTemp('restore-preview-');
+        final temp = client == null
+            ? null
+            : await Directory.systemTemp.createTemp('restore-preview-');
         try {
-          final file = File(temp == null ? path : p.join(temp.path, 'archive.zip'));
+          final file = File(
+            temp == null ? path : p.join(temp.path, 'archive.zip'),
+          );
           if (client != null) {
-            await observeBackupTransfer(scope, BackupTransfer.download,
-              () => client.restoreFile(path, destination: file.path));
+            try {
+              await observeBackupTransfer(
+                scope,
+                BackupTransfer.download,
+                () => client.restoreFile(path, destination: file.path),
+              );
+            } catch (_) {
+              throw transferError;
+            }
           }
-          return await observeRestoreInput(file, scope);
+          try {
+            return await observeRestoreInput(file, scope);
+          } catch (_) {
+            throw labels.restoreException;
+          }
         } finally {
           await temp?.delete(recursive: true);
         }
@@ -254,25 +300,36 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       tag: LoadingTag.backup_restore,
       title: labels.restore,
     );
-    if (!mounted || prepared == null) return;
+    if (!mounted || prepared == null || (client != null && client != _client)) {
+      return;
+    }
     final strategy = ref.read(appSettingProvider).restoreStrategy;
-    final summary = restoreScopeText(prepared,
+    final summary = restoreScopeText(
+      prepared,
       replace: strategy == RestoreStrategy.override,
-      zh: Localizations.localeOf(context).languageCode == 'zh');
+      zh: Localizations.localeOf(context).languageCode == 'zh',
+    );
     final confirmed = await _showBackupConfirmation(
       fileName: path,
       title: labels.restore,
       message: summary,
       confirmLabel: labels.restore,
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || !mounted || (client != null && client != _client)) return;
     final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
-      () => globalState.container.read(backupActionProvider.notifier)
-          .restore(prepared, strategy, scope: scope),
+      () async {
+        try {
+          return await globalState.container
+              .read(backupActionProvider.notifier)
+              .restore(prepared, strategy, scope: scope);
+        } catch (_) {
+          throw labels.restoreException;
+        }
+      },
       tag: LoadingTag.backup_restore,
       title: labels.restore,
     );
-    if (outcome != null) _showRestoreOutcome(outcome);
+    if (mounted && outcome != null) _showRestoreOutcome(outcome);
   }
 
   void _showRestoreOutcome(BackupRestoreOutcome outcome) {
@@ -299,7 +356,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final res = await globalState.showCommonDialog(
       child: RestoreStrategyDialog(value: restoreStrategy),
     );
-    if (res == null) {
+    if (!mounted || res == null) {
       return;
     }
     ref
@@ -310,15 +367,27 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Future<void> _handleFactoryReset() async {
     final res = await _showBackupConfirmation(
       title: context.appLocalizations.factoryReset,
-      message: context.appLocalizations.confirmFactoryReset,
+      message: Localizations.localeOf(context).languageCode == 'zh'
+          ? '将清除本机订阅、脚本、规则、应用设置、WebDAV 凭据和缓存，并退出应用。外部备份和远端文件不受影响。此操作无法撤销。'
+          : 'This erases local subscriptions, scripts, rules, settings, WebDAV credentials and cache, then exits the app. External backups and remote files are unaffected. This cannot be undone.',
       confirmLabel: context.appLocalizations.factoryReset,
     );
-    if (res != true) {
+    if (!mounted || res != true) {
       return;
     }
     await globalState.container
         .read(storeActionProvider.notifier)
         .handleClear();
+  }
+
+  String _exportDetail({required bool remote}) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    if (zh) {
+      return remote ? '上传订阅和节点到 WebDAV，不含应用设置和本机覆写' : '保存订阅和节点到本地，不含应用设置和本机覆写';
+    }
+    return remote
+        ? 'Upload subscriptions and nodes to WebDAV. Excludes app settings and local overrides.'
+        : 'Save subscriptions and nodes locally. Excludes app settings and local overrides.';
   }
 
   Widget _settings(DAVProps? dav) {
@@ -377,7 +446,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
               ToolDetailRow(
                 ToolSymbol.upload,
                 l.backup,
-                subtitle: l.remoteBackupDesc,
+                subtitle: _exportDetail(remote: true),
                 onTap: _backupOnWebDAV,
               ),
               ToolDetailRow(
@@ -395,7 +464,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
             ToolDetailRow(
               ToolSymbol.upload,
               l.backup,
-              subtitle: l.localBackupDesc,
+              subtitle: _exportDetail(remote: false),
               onTap: _backupOnLocal,
             ),
             ToolDetailRow(
@@ -418,7 +487,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
             ToolDetailRow(
               ToolSymbol.reset,
               l.factoryReset,
-              subtitle: l.factoryResetDesc,
+              subtitle: zh
+                  ? '清除本机数据和设置，保留外部备份'
+                  : 'Clear local data and settings. Keep external backups.',
               onTap: _handleFactoryReset,
               danger: true,
             ),
@@ -541,7 +612,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                           _backupOnWebDAV();
                         },
                         title: Text(appLocalizations.backup),
-                        subtitle: Text(appLocalizations.remoteBackupDesc),
+                        subtitle: Text(_exportDetail(remote: true)),
                       ),
                       ListItem(
                         onTap: () {
@@ -562,7 +633,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                         _backupOnLocal();
                       },
                       title: Text(appLocalizations.backup),
-                      subtitle: Text(appLocalizations.localBackupDesc),
+                      subtitle: Text(_exportDetail(remote: false)),
                     ),
                     ListItem(
                       onTap: () {
@@ -1035,7 +1106,8 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     ref.read(davSettingProvider.notifier).value = DAVProps(
-      uri: _uriController.text,
+      uri: _uriController.text.trim(),
+      fileName: widget.dav?.fileName ?? defaultDavFileName,
       user: _userController.text,
       password: _passwordController.text,
     );
@@ -1083,7 +1155,11 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
               ),
             ),
             validator: (String? value) {
-              if (value == null || value.isEmpty || !value.isUrl) {
+              final uri = Uri.tryParse(value?.trim() ?? '');
+              if (uri == null ||
+                  !{'http', 'https'}.contains(uri.scheme) ||
+                  uri.host.isEmpty ||
+                  uri.userInfo.isNotEmpty) {
                 return appLocalizations.addressTip;
               }
               return null;
@@ -1114,8 +1190,8 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
               return TextFormField(
                 controller: _passwordController,
                 obscureText: obscure,
-                autocorrect: !widget.renewal,
-                enableSuggestions: !widget.renewal,
+                autocorrect: false,
+                enableSuggestions: false,
                 decoration: surgeInputDecoration(
                   context,
                   dialogGlass: widget.renewal,
@@ -1478,7 +1554,10 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
   }
 }
 
-Future<PreparedRestore> observeRestoreInput(File file, DiagnosticScope scope) async {
+Future<PreparedRestore> observeRestoreInput(
+  File file,
+  DiagnosticScope scope,
+) async {
   late PreparedRestore prepared;
   await observeBackupTransfer(scope, BackupTransfer.read, () async {
     await validateBackupArchiveFile(file);
@@ -1488,19 +1567,35 @@ Future<PreparedRestore> observeRestoreInput(File file, DiagnosticScope scope) as
   return prepared;
 }
 
-String restoreScopeText(PreparedRestore input, {required bool replace, required bool zh}) {
+String restoreScopeText(
+  PreparedRestore input, {
+  required bool replace,
+  required bool zh,
+}) {
   final count = input.subscriptions;
   return [
     zh ? '订阅数量：$count' : 'Subscriptions: $count',
+    restoreStrategyText(replace: replace, zh: zh),
+    zh
+        ? '当前订阅将按恢复结果重新选择。'
+        : 'The current subscription will be set from the restored list.',
     if (input.includesPolicies)
       if (replace)
-        zh ? '同时替换本机脚本、规则和自定义代理组。' : 'Local scripts, rules and custom groups will also be replaced.'
+        zh
+            ? '同时替换本机脚本、规则和自定义代理组。'
+            : 'Local scripts, rules and custom groups will also be replaced.'
       else
-        zh ? '同时合并脚本、规则和自定义代理组。' : 'Scripts, rules and custom groups will also be merged.'
+        zh
+            ? '同时合并脚本、规则和自定义代理组。'
+            : 'Scripts, rules and custom groups will also be merged.'
     else
-      zh ? '保留本机脚本、规则和自定义代理组。' : 'Local scripts, rules and custom groups will be kept.',
+      zh
+          ? '不导入脚本、规则或自定义代理组。'
+          : 'No scripts, rules or custom groups will be imported.',
     if (input.includesSettings)
-      zh ? '将恢复应用设置，保留本机 WebDAV 凭据。' : 'App settings will be restored. Local WebDAV credentials are kept.'
+      zh
+          ? '将恢复应用设置，保留本机 WebDAV 凭据。'
+          : 'App settings will be restored. Local WebDAV credentials are kept.'
     else
       zh ? '保留本机应用设置。' : 'Local app settings will be kept.',
   ].join('\n');
@@ -1508,10 +1603,17 @@ String restoreScopeText(PreparedRestore input, {required bool replace, required 
 
 String _strategyDetail(BuildContext context, RestoreStrategy strategy) {
   final zh = Localizations.localeOf(context).languageCode == 'zh';
-  return strategy == RestoreStrategy.override
+  return restoreStrategyText(
+    replace: strategy == RestoreStrategy.override,
+    zh: zh,
+  );
+}
+
+String restoreStrategyText({required bool replace, required bool zh}) {
+  return replace
       ? (zh
-            ? '用备份替换本机的订阅列表。'
-            : 'Replace the local subscription list with the backup.')
+            ? '覆盖本机订阅列表，移除备份之外的订阅。'
+            : 'Replace the subscription list and remove subscriptions absent from the backup.')
       : (zh
             ? '合并备份，保留备份之外的订阅。'
             : 'Merge and keep subscriptions absent from the backup.');

@@ -1,6 +1,6 @@
 part of 'tools.dart';
 
-List<Widget> _settings(WidgetRef ref, bool developer) {
+List<Widget> _settings(WidgetRef ref, bool developer, String query) {
   final context = ref.context;
   final state = ref.watch(moreToolsSelectorStateProvider);
   final mode = ref.watch(
@@ -8,91 +8,298 @@ List<Widget> _settings(WidgetRef ref, bool developer) {
   );
   final labels = context.appLocalizations;
   String copy(String zh, String en) => settingsText(context, zh, en);
-  return [
-    if (state.navigationItems.isNotEmpty) ...[
+  final surge = SurgeTheme.of(context);
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  final searching = query.isNotEmpty;
+  final terms = query.split(RegExp(r'\s+'));
+  bool matches(String text) {
+    if (!searching) return true;
+    final lower = text.toLowerCase();
+    return terms.every(lower.contains);
+  }
+
+  final items = <Widget>[];
+  void heading(String title) {
+    items.add(
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 7),
         child: Text(
-          copy('运行工具', 'Runtime tools'),
+          title,
           style: context.typography.sectionTitle.copyWith(
-            color: SurgeTheme.of(context).textSecondary,
+            color: surge.textSecondary,
           ),
         ),
       ),
-      ToolsShortcuts(items: state.navigationItems),
+    );
+  }
+
+  final shortcuts = state.navigationItems
+      .where(
+        (item) =>
+            matches('${item.label.name} ${Intl.message(item.label.name)}'),
+      )
+      .toList();
+  if (shortcuts.isNotEmpty) {
+    heading(copy('运行工具', 'Runtime tools'));
+    items.add(ToolsShortcuts(items: shortcuts));
+  }
+
+  void group(String title, List<Widget> entries) {
+    if (entries.isEmpty) return;
+    items.add(
+      _SettingsGroup(
+        title: title,
+        top: items.isEmpty ? 0 : 8,
+        entries: entries,
+      ),
+    );
+  }
+
+  _ToolsEntry link(_Glyph glyph, String title, String? note, Widget page) =>
+      _ToolsEntry(
+        glyph,
+        note,
+        _SurgeOpenTile(
+          leading: const SlIcon(SurgeIcons.settings),
+          title: title,
+          child: page,
+        ),
+      );
+
+  final runtime = _ToolsEntry(
+    _Glyph.runtime,
+    searching ? copy('查看来源', 'Sources') : null,
+    const _RuntimeItem(),
+  );
+  final differences = link(
+    _Glyph.differences,
+    copy('运行差异', 'Differences'),
+    null,
+    const RuntimeView(initialFilter: RuntimeFilter.differences),
+  );
+  group(copy('内核与覆写', 'Core & overrides'), [
+    if (!searching)
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final textWidth =
+              MediaQuery.textScalerOf(context).scale(15) * (zh ? 4 : 8);
+          // Each half also needs its icon, chevron and row insets.
+          if (constraints.maxWidth < (84 + textWidth) * 2) {
+            return Column(
+              children: [
+                runtime,
+                Divider(
+                  height: 0,
+                  indent: 48,
+                  thickness: surge.spacing.hairline,
+                  color: surge.separator,
+                ),
+                differences,
+              ],
+            );
+          }
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: runtime),
+                VerticalDivider(
+                  width: 0,
+                  indent: 12,
+                  endIndent: 12,
+                  color: surge.separator,
+                ),
+                Expanded(child: differences),
+              ],
+            ),
+          );
+        },
+      )
+    else ...[
+      if (matches('运行配置 来源 回读 内核 runtime config sources core readback'))
+        runtime,
+      if (matches('运行差异 runtime differences')) differences,
     ],
-    _SettingsGroup(
-      title: copy('网络与内核', 'Network & core'),
-      top: state.navigationItems.isEmpty ? 0 : 16,
-      entries: [
-        _ToolsEntry(
-          _Glyph.runtime,
-          copy('来源与覆写', 'Values & edits'),
-          const _RuntimeItem(),
+    if (searching)
+      for (final (filter, zh, en, keywords) in [
+        (RuntimeFilter.supplied, '订阅已提供', 'Supplied', '订阅提供 profile values'),
+        (
+          RuntimeFilter.additions,
+          '默认与补全',
+          'Defaults & additions',
+          '应用补全 app additions',
         ),
-        _ToolsEntry(
-          _Glyph.network,
-          copy('VPN 与智能暂停', 'VPN & smart pause'),
-          const _NetworkItem(),
+        (
+          RuntimeFilter.overrides,
+          '已存覆写',
+          'Overrides',
+          '已覆写 全局 局部 global local',
         ),
-        _ToolsEntry(
-          _Glyph.dns,
-          copy('覆写与解析', 'Override & resolution'),
-          const _DnsItem(),
+      ])
+        if (matches('运行配置 runtime config $zh $en $keywords'))
+          link(
+            _Glyph.runtime,
+            copy(zh, en),
+            copy('运行配置', 'Runtime config'),
+            RuntimeView(initialFilter: filter),
+          ),
+    if (matches(
+      '${labels.basicConfig} 基本配置 内核 端口 日志 局域网 测速 主机映射 控制器 进程 IPv6 TCP UA port basic config test URL LAN log level',
+    ))
+      _ToolsEntry(
+        _Glyph.config,
+        copy('端口与日志', 'Ports & logs'),
+        const _ConfigItem(),
+      ),
+    if (matches(
+      'DNS 域名解析 来源 预设 模板 覆写 IPv6 fake-ip nameserver preset resolver override',
+    ))
+      _ToolsEntry(
+        _Glyph.dns,
+        copy('来源与预设', 'Source & presets'),
+        const _DnsItem(),
+      ),
+    if (matches(
+      '${labels.advancedConfig} 进阶配置 规则 脚本 模板 advanced config rules scripts',
+    ))
+      _ToolsEntry(
+        _Glyph.advanced,
+        copy('规则与脚本', 'Rules & scripts'),
+        const _AdvancedConfigItem(),
+      ),
+    if (searching && matches('${labels.addedRules} 附加规则 全局规则 added rules'))
+      link(
+        _Glyph.advanced,
+        labels.addedRules,
+        labels.advancedConfig,
+        const AddedRulesView(),
+      ),
+    if (searching && matches('${labels.script} 脚本 覆写 模板 script override'))
+      link(
+        _Glyph.advanced,
+        labels.script,
+        labels.advancedConfig,
+        const ScriptsView(),
+      ),
+  ]);
+  group(copy('Android 网络', 'Android network'), [
+    if (matches(
+      '${labels.network} Android VPN IPv6 智能暂停 可信网络 触发应用 路由 局域网 绕过 排除域名 系统代理 协议栈 smart pause network route bypass system proxy stack',
+    ))
+      _ToolsEntry(
+        _Glyph.network,
+        copy('VPN 与智能暂停', 'VPN & smart pause'),
+        const _NetworkItem(),
+      ),
+    if (searching &&
+        system.isAndroid &&
+        matches('${labels.accessControl} 应用范围 访问控制 access control apps'))
+      link(
+        _Glyph.network,
+        labels.accessControl,
+        labels.advancedConfig,
+        const AccessView(),
+      ),
+  ]);
+  group(copy('应用与维护', 'App & maintenance'), [
+    if (matches(
+      '${labels.application} 应用程序 启动 统计 自动更新 application startup usage statistics',
+    ))
+      _ToolsEntry(
+        _Glyph.app,
+        copy('启动与统计', 'Startup & usage'),
+        const _SettingItem(),
+      ),
+    if (matches(
+      '${labels.theme} 主题 动态色 深色 浅色 字号 字体 应用图标 theme color dark light text size font icon',
+    ))
+      _ToolsEntry(_Glyph.theme, switch (mode) {
+        ThemeMode.system => labels.auto,
+        ThemeMode.light => labels.light,
+        ThemeMode.dark => labels.dark,
+      }, const _ThemeItem()),
+    if (matches('${labels.language} 语言 中文 英语 language English Chinese'))
+      const _ToolsEntry(_Glyph.language, null, _LocaleItem()),
+    if (matches(
+      '${labels.backupAndRestore} 备份 恢复 出厂 文件 WebDAV backup restore reset file',
+    ))
+      _ToolsEntry(
+        _Glyph.backup,
+        'WebDAV / ${labels.file}',
+        const _BackupItem(),
+      ),
+    if (system.isDesktop && matches(labels.hotkeyManagement))
+      const _ToolsEntry(_Glyph.keyboard, null, _HotkeyItem()),
+    if (developer && matches(labels.developerMode))
+      const _ToolsEntry(_Glyph.developer, null, _DeveloperItem()),
+    if (matches('${labels.about} 关于 版本 项目 更新 about version update'))
+      _ToolsEntry(
+        _Glyph.about,
+        copy('版本与项目', 'Version & links'),
+        const _InfoItem(),
+      ),
+  ]);
+  if (!searching) return items;
+
+  // Match the public schema only. Values, dynamic keys and source attribution
+  // belong to RuntimeView and are resolved only when the user opens it.
+  final fields = <(String, String)>[];
+  final dottedQuery = terms.join('.');
+  for (final MapEntry(key: parent, value: keys) in runtimeSchema.entries) {
+    if (parent.contains('*')) continue;
+    for (final key in keys.keys) {
+      final path = parent.isEmpty ? key : '${parent.replaceAll('/', '.')}.$key';
+      final name = switch (path) {
+        'ipv6' => '内核 IPv6',
+        'dns.ipv6' => 'DNS IPv6',
+        _ => runtimeFieldNames[key] ?? '',
+      };
+      if (path == dottedQuery || name.toLowerCase() == query) {
+        fields.insert(0, (path, name));
+      } else if (matches('$path $name')) {
+        fields.add((path, name));
+      }
+    }
+  }
+  if (fields.isNotEmpty) {
+    if (items.isNotEmpty) items.add(const SizedBox(height: 8));
+    heading(copy('运行配置字段', 'Runtime fields'));
+    for (final (index, (path, name)) in fields.indexed) {
+      items.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: AdvancedListRow(
+            index: index,
+            count: fields.length,
+            indent: 48,
+            child: Material(
+              type: MaterialType.transparency,
+              child: link(
+                _Glyph.runtime,
+                path,
+                !zh || name.isEmpty ? null : name,
+                RuntimeView(initialQuery: path),
+              ),
+            ),
+          ),
         ),
-        _ToolsEntry(
-          _Glyph.config,
-          copy('端口与日志', 'Ports & logs'),
-          const _ConfigItem(),
-        ),
-        _ToolsEntry(
-          _Glyph.advanced,
-          copy('规则与脚本', 'Rules & scripts'),
-          const _AdvancedConfigItem(),
-        ),
-      ],
-    ),
-    _SettingsGroup(
-      title: copy('应用与维护', 'App & maintenance'),
-      entries: [
-        _ToolsEntry(
-          _Glyph.app,
-          copy('启动与统计', 'Startup & usage'),
-          const _SettingItem(),
-        ),
-        _ToolsEntry(_Glyph.theme, switch (mode) {
-          ThemeMode.system => labels.auto,
-          ThemeMode.light => labels.light,
-          ThemeMode.dark => labels.dark,
-        }, const _ThemeItem()),
-        const _ToolsEntry(_Glyph.language, null, _LocaleItem()),
-        _ToolsEntry(
-          _Glyph.backup,
-          'WebDAV / ${labels.file}',
-          const _BackupItem(),
-        ),
-        if (system.isDesktop)
-          const _ToolsEntry(_Glyph.keyboard, null, _HotkeyItem()),
-        if (developer)
-          const _ToolsEntry(_Glyph.developer, null, _DeveloperItem()),
-        _ToolsEntry(
-          _Glyph.about,
-          copy('版本与项目', 'Version & links'),
-          const _InfoItem(),
-        ),
-      ],
-    ),
-  ];
+      );
+    }
+  }
+  if (items.isEmpty) {
+    heading(copy('没有匹配的工具或字段', 'No matching tools or fields'));
+  }
+  return items;
 }
 
 class _SettingsGroup extends StatelessWidget {
   const _SettingsGroup({
     required this.title,
     required this.entries,
-    this.top = 12,
+    required this.top,
   });
   final String title;
-  final List<_ToolsEntry> entries;
+  final List<Widget> entries;
   final double top;
 
   @override
@@ -104,7 +311,7 @@ class _SettingsGroup extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 7),
+            padding: const EdgeInsets.only(left: 4, bottom: 4),
             child: Text(
               title,
               style: context.typography.sectionTitle.copyWith(
@@ -181,7 +388,7 @@ class _ToolsRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 46),
+          constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
           child: Row(
             children: [
@@ -194,30 +401,35 @@ class _ToolsRow extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    if (detail == null) return label;
-                    if (constraints.maxWidth <
-                        MediaQuery.textScalerOf(context).scale(15) * 16) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [label, const SizedBox(height: 3), detail],
-                      );
-                    }
-                    return Row(
-                      children: [
-                        Expanded(child: label),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: detail,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                child: detail == null
+                    ? label
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth <
+                              MediaQuery.textScalerOf(context).scale(15) * 16) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                label,
+                                const SizedBox(height: 3),
+                                detail,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: label),
+                              const SizedBox(width: 8),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: constraints.maxWidth / 2,
+                                ),
+                                child: detail,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
               ),
               const SizedBox(width: 5),
               SlIcon(
@@ -237,6 +449,7 @@ class _ToolsRow extends StatelessWidget {
 
 enum _Glyph {
   runtime,
+  differences,
   network,
   dns,
   config,
@@ -276,6 +489,11 @@ class _ToolIconPainter extends CustomPainter {
           pen,
         );
     switch (glyph) {
+      case _Glyph.differences:
+        line(2, 6, 17, 6);
+        line(13, 2, 17, 6);
+        line(2, 14, 17, 14);
+        line(2, 14, 6, 18);
       case _Glyph.runtime:
         for (final y in [3.0, 13.0]) {
           box(2, y, 16, 5, 2);

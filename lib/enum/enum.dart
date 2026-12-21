@@ -241,6 +241,7 @@ enum ActionMethod {
   forceGc,
   shutdown,
   validateConfig,
+  preflightRuntime,
   updateConfig,
   getConfig,
   getProxies,

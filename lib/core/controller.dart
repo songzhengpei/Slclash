@@ -113,12 +113,12 @@ class CoreController {
     return res;
   }
 
-  Future<String> validateConfigWithData(String data) async {
+  Future<String> validateConfigWithData(String data, {bool preflight = false}) async {
     final path = '${await appPath.tempFilePath}.${DateTime.now().microsecondsSinceEpoch}';
     final file = File(path);
     try {
       await file.safeWriteAsString(data);
-      return await _interface.validateConfig(path);
+      return preflight ? await _interface.preflightRuntime(path) : await _interface.validateConfig(path);
     } finally {
       await file.safeDelete();
     }

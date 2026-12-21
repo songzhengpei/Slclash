@@ -9,6 +9,30 @@ import 'url_import_decoration.dart';
 
 const bool useR38 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R38');
 
+bool validProfileUrl(String value) {
+  if (RegExp(r'\s').hasMatch(value)) return false;
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
+      uri.host.isNotEmpty &&
+      uri.port > 0 &&
+      uri.port <= 65535;
+}
+
+// The scheduler adds this duration to the last update DateTime. Guard both
+// Duration multiplication overflow and DateTime's upper bound.
+int? parseProfileMinutes(String value) {
+  final minutes = int.tryParse(value, radix: 10);
+  if (minutes == null || minutes <= 0) return null;
+  final latest = DateTime.fromMillisecondsSinceEpoch(
+    8640000000000000,
+    isUtc: true,
+  );
+  return minutes <= latest.difference(DateTime.now()).inMinutes
+      ? minutes
+      : null;
+}
+
 // The interval field can disappear before its controller is disposed.
 Duration profileUpdateDuration({
   required bool enabled,
@@ -16,7 +40,7 @@ Duration profileUpdateDuration({
   required Duration fallback,
 }) {
   if (!enabled) return fallback;
-  final value = int.tryParse(minutes);
+  final value = parseProfileMinutes(minutes);
   return value == null ? fallback : Duration(minutes: value);
 }
 
@@ -61,7 +85,7 @@ class ProfileFormFields extends StatelessWidget {
                 hintText: importing ? strings.optional : null,
               ).copyWith(errorMaxLines: 3),
               validator: (value) =>
-                  !importing && (value == null || value.isEmpty)
+                  !importing && (value == null || value.trim().isEmpty)
                   ? strings.profileNameNullValidationDesc
                   : null,
             ),
@@ -90,7 +114,7 @@ class ProfileFormFields extends StatelessWidget {
                         ? strings.emptyTip('').trim()
                         : strings.profileUrlNullValidationDesc;
                   }
-                  if (!text.isUrl) {
+                  if (!validProfileUrl(text)) {
                     return importing
                         ? strings.urlTip('').trim()
                         : strings.profileUrlInvalidValidationDesc;
@@ -255,7 +279,7 @@ class ProfileFormFields extends StatelessWidget {
                             return strings
                                 .profileAutoUpdateIntervalNullValidationDesc;
                           }
-                          if (int.tryParse(value) == null) {
+                          if (parseProfileMinutes(value) == null) {
                             return strings
                                 .profileAutoUpdateIntervalInvalidValidationDesc;
                           }

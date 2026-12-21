@@ -61,7 +61,7 @@ class _SmartPauseApplicationsPageState
   late final _search = AppBarSearchState(
     onSearch: (query) {
       if (_controller.hasClients) _controller.jumpTo(0);
-      setState(() => _query = query.toLowerCase());
+      setState(() => _query = query.trim().toLowerCase());
     },
   );
 
@@ -140,7 +140,7 @@ class _SmartPauseApplicationsPageState
       searchState: widget.renewal
           ? _search
           : AppBarSearchState(
-              onSearch: (query) => setState(() => _query = query.toLowerCase()),
+              onSearch: (query) => setState(() => _query = query.trim().toLowerCase()),
             ),
       body: LayoutBuilder(
         builder: (_, constraints) => Column(

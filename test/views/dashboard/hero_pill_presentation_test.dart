@@ -956,6 +956,64 @@ void main() {
   );
 
   testWidgets(
+    'node sheet ignores a stale selection when the same group moves to another profile',
+    (tester) async {
+      const group = Group(
+        name: 'Shared',
+        type: GroupType.Selector,
+        all: [
+          Proxy(name: 'Alpha', type: 'ss'),
+          Proxy(name: 'Beta', type: 'ss'),
+        ],
+      );
+      await tester.pumpWidget(
+        host(
+          HeroSessionPanel(
+            layout: layout,
+            session: HeroSession.idle,
+            profileLabel: 'Demo',
+            mode: Mode.rule,
+            dynamicColor: false,
+            fill: const AlwaysStoppedAnimation(1),
+            onChangeMode: (_) {},
+            onAction: () {},
+          ),
+          groups: const [group],
+          selected: 'Alpha',
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HeroSessionPanel)),
+      );
+      globalState.container = container;
+      final watch = container.listen(currentProfileIdProvider, (_, _) {});
+      addTearDown(watch.close);
+      final current = container.read(currentProfileIdProvider.notifier);
+      current.value = 1;
+      final owner = container.read(groupsOwnerProfileIdProvider.notifier);
+      owner.set(1);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('节点'));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(DashboardNodeSelectionSheet);
+      expect(
+        tester.widget<DashboardNodeSelectionSheet>(sheet).owner?.profileId,
+        1,
+      );
+      current.value = 2;
+      owner.set(2);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Beta'));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(container.read(selectionPreviewProvider), isEmpty);
+      expect(container.read(checkIpNumProvider), 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'long selectors keep numeric tails and full tooltip on narrow 1.2x',
     (tester) async {
       const groupName = '影音分流 · 东南亚专线策略 08';

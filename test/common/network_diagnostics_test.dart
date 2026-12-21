@@ -49,8 +49,10 @@ class _FakeCapture extends CoreRouteCapture {
         : null;
   }
 
+  int stops = 0;
+
   @override
-  void stop() {}
+  void stop() => stops++;
 }
 
 DiagnosticsHttpGet _scriptedHttp(
@@ -339,6 +341,109 @@ void main() {
   });
 
   group('session probes', () {
+    test(
+      'cancellation releases capture and suppresses late follow-up work',
+      () async {
+        final release = Completer<void>();
+        final calls = <Uri>[];
+        var snapshots = 0;
+        var changes = 0;
+        final captures = <_FakeCapture>[];
+        final session = NetworkDiagnosticsSession(
+          capture: () {
+            final cap = _FakeCapture();
+            captures.add(cap);
+            return cap;
+          },
+          httpGet:
+              ({
+                required uri,
+                required timeout,
+                mixedPort,
+                headers = const {},
+                readBody = false,
+                onHeaders,
+              }) async {
+                calls.add(uri);
+                await release.future;
+                const result = DiagnosticsHttpResponse(
+                  headerMs: 18,
+                  statusCode: 200,
+                );
+                await onHeaders?.call(result);
+                return result;
+              },
+          listConnections: () async {
+            snapshots++;
+            return [];
+          },
+        );
+        final pending = session.refresh(
+          mixedPort: 7890,
+          routeChange: true,
+          reason: 'test',
+          onChanged: () => changes++,
+        );
+        expect(calls, hasLength(3));
+        expect(captures, hasLength(3));
+        session.cancel();
+        expect(captures.map((capture) => capture.stops), [1, 1, 1]);
+        release.complete();
+        await pending;
+        expect(changes, 1);
+        expect(snapshots, 0);
+        expect(calls, hasLength(3));
+        expect(captures.map((capture) => capture.stops), [1, 1, 1]);
+        for (final row in session.store.states.values) {
+          expect(row.refreshing, isFalse);
+          expect(row.latencyMs, isNull);
+        }
+      },
+    );
+
+    test(
+      'country lookup failure keeps measured delay and releases retry',
+      () async {
+        final session = NetworkDiagnosticsSession(
+          httpGet: _scriptedHttp([]),
+          coreCountryLookup: (_) => throw const FormatException('failure'),
+        );
+        await session.refresh(
+          mixedPort: null,
+          routeChange: true,
+          reason: 'test',
+        );
+        final video = session.store.states['YouTube']!;
+        expect(video.refreshing, isFalse);
+        expect(video.latencyMs, 74);
+        expect(video.countryCode, isNull);
+        expect(video.routeStatus, NetworkDiagnosticRouteStatus.unavailable);
+      },
+    );
+
+    test('debug traces omit tracker and unrelated snapshot fields', () async {
+      const secret = 'test-only-private-name';
+      final output = <String>[];
+      final session = NetworkDiagnosticsSession(
+        httpGet: _scriptedHttp([]),
+        capture: () =>
+            _FakeCapture(_tracker(host: 'github.com', chains: [secret])),
+        listConnections: () async => [_tracker(host: '$secret.invalid')],
+      );
+      await runZoned(
+        () =>
+            session.refresh(mixedPort: 7890, routeChange: true, reason: 'test'),
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, message) => output.add(message),
+        ),
+      );
+      final log = output.join('\n');
+      expect(log, contains('core_request_event_hit'));
+      expect(log, contains('core_snapshot_unmatched'));
+      expect(log, isNot(contains(secret)));
+      expect(log, isNot(contains('github.com')));
+    });
+
     test('GitHub uses GET favicon only, YouTube uses generate_204 GET, no HEAD', () async {
       final uris = <Uri>[];
       final session = NetworkDiagnosticsSession(

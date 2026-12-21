@@ -1,4 +1,3 @@
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -329,64 +328,39 @@ class TrackerInfoDetailView extends StatelessWidget {
     return destinationIP;
   }
 
-  Widget _buildChains(BuildContext context) {
-    final chains = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.end,
+  Widget _buildChains(BuildContext context) => ListItem(
+    title: OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      spacing: 20,
+      overflowSpacing: 6,
+      overflowAlignment: OverflowBarAlignment.end,
       children: [
-        for (final chain in trackerInfo.chains)
-          SelectableText(chain, style: context.typography.body),
+        Text(context.appLocalizations.proxyChains),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.end,
+          children: [
+            for (final chain in trackerInfo.chains)
+              SelectableText(chain, style: context.typography.body),
+          ],
+        ),
       ],
-    );
-    return ListItem(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 20,
-        children: [
-          Text(context.appLocalizations.proxyChains),
-          Flexible(child: chains),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 
-  Widget _buildItem({
-    required String title,
-    required String desc,
-    bool quickCopy = false,
-  }) {
-    return ListItem(
-      title: Row(
-        spacing: 16,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            spacing: 4,
-            children: [
-              Text(title),
-              if (quickCopy)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    icon: const SlIcon(
-                      SurgeIcons.copy,
-                      size: SurgeIconSize.compact,
-                    ),
-                    onPressed: () {},
-                  ),
-                ),
-            ],
-          ),
-          Flexible(child: Text(desc, textAlign: TextAlign.end)),
-        ],
-      ),
-    );
-  }
+  Widget _buildItem({required String title, required String desc}) => ListItem(
+    title: OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      overflowAlignment: OverflowBarAlignment.end,
+      spacing: 16,
+      overflowSpacing: 4,
+      children: [
+        Text(title),
+        Text(desc, textAlign: TextAlign.end),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {

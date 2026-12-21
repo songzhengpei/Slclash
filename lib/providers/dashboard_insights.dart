@@ -79,9 +79,25 @@ final dashboardInsightsReaderProvider =
           ),
     );
 
+// The native VPN can stay up while a different profile or core is attached.
+// Do not reuse an old stream or its last frame across that boundary.
+typedef DashboardRuntimeSource = ({int? profile, int? owner, CoreStatus core});
+
+final dashboardRuntimeSourceProvider =
+    Provider.autoDispose<DashboardRuntimeSource>(
+      (ref) => (
+        profile: ref.watch(currentProfileIdProvider),
+        owner: ref.watch(groupsOwnerProfileIdProvider),
+        core: ref.watch(coreStatusProvider),
+      ),
+    );
+
 final dashboardInsightsProvider = StreamProvider.autoDispose
     .family<DashboardInsights?, DashboardFields>((ref, selection) {
+      final source = ref.watch(dashboardRuntimeSourceProvider);
       final enabled =
+          source.profile == source.owner &&
+          source.core != CoreStatus.connecting &&
           ref.watch(appForegroundProvider) &&
           ref.watch(currentPageLabelProvider) == PageLabel.dashboard &&
           ref.watch(isStartProvider) &&
@@ -183,8 +199,13 @@ final dashboardHealthProvider = FutureProvider.autoDispose<DashboardNodes?>((
       ref.watch(currentPageLabelProvider) != PageLabel.dashboard) {
     return null;
   }
-  final id = ref.watch(currentProfileIdProvider);
-  if (id == null || id != ref.watch(groupsOwnerProfileIdProvider)) return null;
+  final runtime = ref.watch(dashboardRuntimeSourceProvider);
+  final id = runtime.profile;
+  if (id == null ||
+      id != runtime.owner ||
+      runtime.core != CoreStatus.connected) {
+    return null;
+  }
   void changed() {
     if (ref.mounted) ref.invalidateSelf();
   }

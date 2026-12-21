@@ -9,7 +9,7 @@ import 'package:fl_clash/widgets/scaffold.dart';
 import 'package:fl_clash/widgets/changelog_dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kProfileMode;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AboutView extends StatelessWidget {
@@ -57,7 +57,7 @@ class AboutView extends StatelessWidget {
       () => request.checkForUpdate(switchChannel: switchChannel),
       title: context.appLocalizations.checkUpdate,
     );
-    if (!context.mounted) return;
+    if (!context.mounted || ModalRoute.isCurrentOf(context) == false) return;
     await globalState.container
         .read(commonActionProvider.notifier)
         .checkUpdateResultHandle(
@@ -80,7 +80,7 @@ class AboutView extends StatelessWidget {
       margin: EdgeInsets.zero,
       showDividers: true,
       children: [
-        if (!kProfileMode) _AboutLinkItem(
+        if (kDebugMode || request.updates.enabled) _AboutLinkItem(
           icon: SurgeIcons.systemUpdate,
           title: appLocalizations.checkUpdate,
           onTap: () => _checkUpdate(context),
@@ -174,9 +174,15 @@ class AboutView extends StatelessWidget {
                 ),
                 ToolDetailGroup(
                   children: [
-                    if (!kProfileMode) ToolDetailRow(
+                    if (kDebugMode || request.updates.enabled) ToolDetailRow(
                       ToolSymbol.update,
                       appLocalizations.checkUpdate,
+                      detail: request.updates.enabled
+                          ? (request.updates.beta
+                                ? 'Beta'
+                                : (Localizations.localeOf(context).languageCode == 'zh'
+                                      ? '正式版' : 'Stable'))
+                          : null,
                       onTap: () => _checkUpdate(context),
                     ),
                     if (request.updates.enabled)

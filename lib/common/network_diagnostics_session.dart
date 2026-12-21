@@ -37,6 +37,24 @@ class NetworkDiagnosticsSession {
   var getConnectionsCalls = 0;
   var snapshotFallbacks = 0;
   var routeMisses = 0;
+  final _captures = <CoreRouteCapture>{};
+
+  // HTTP reads already in progress have their own deadlines. Release event
+  // leases now and prevent follow-up requests or callbacks on a stale path.
+  void cancel() {
+    store.generation++;
+    _releaseCaptures();
+    store.states.updateAll(
+      (_, state) => NetworkDiagnosticTargetState(target: state.target),
+    );
+  }
+
+  void _releaseCaptures() {
+    for (final cap in _captures) {
+      cap.stop();
+    }
+    _captures.clear();
+  }
 
   Future<void> refresh({
     required int? mixedPort,
@@ -44,6 +62,7 @@ class NetworkDiagnosticsSession {
     required String reason,
     void Function()? onChanged,
   }) async {
+    _releaseCaptures();
     final generation = store.beginRefresh(routeChange: routeChange);
     StartupTrace.mark(
       'diagnostics_refresh_begin',
@@ -53,14 +72,34 @@ class NetworkDiagnosticsSession {
     final port = mixedPort != null && mixedPort > 0 ? mixedPort : null;
     await Future.wait(
       NetworkDiagnosticTarget.all.map((target) async {
-        await _probeTarget(
-          target: target,
-          generation: generation,
-          mixedPort: port,
-          routeChange: routeChange,
-          reason: reason,
-          onChanged: onChanged,
-        );
+        if (store.generation != generation) return;
+        try {
+          await _probeTarget(
+            target: target,
+            generation: generation,
+            mixedPort: port,
+            routeChange: routeChange,
+            reason: reason,
+            onChanged: onChanged,
+          );
+        } on Exception {
+          // A transport or country-lookup failure must not leave all three
+          // rows disabled. Preserve a latency already measured this round.
+          if (store.generation != generation) return;
+          final state = store.states[target.name]!;
+          final measured =
+              state.latencyStatus == NetworkDiagnosticLatencyStatus.fresh;
+          store.states[target.name] = NetworkDiagnosticTargetState(
+            target: target,
+            generation: generation,
+            latencyMs: measured ? state.latencyMs : null,
+            latencyStatus: measured
+                ? NetworkDiagnosticLatencyStatus.fresh
+                : NetworkDiagnosticLatencyStatus.unavailable,
+            routeStatus: NetworkDiagnosticRouteStatus.unavailable,
+          );
+          onChanged?.call();
+        }
       }),
     );
     StartupTrace.mark(
@@ -88,7 +127,6 @@ class NetworkDiagnosticsSession {
     );
     final armedAt = DateTime.now();
     final cap = mixedPort != null ? capture() : null;
-    cap?.start(target: target, armedAt: armedAt);
 
     TrackerInfo? tracker;
     var routeSource = 'none';
@@ -106,7 +144,7 @@ class NetworkDiagnosticsSession {
       if (eventHit != null) {
         tracker = eventHit;
         routeSource = 'event';
-        _markTracker('core_request_event_hit', target, generation, eventHit);
+        _markTracker('core_request_event_hit', target, generation);
         return;
       }
       if (mixedPort == null || listConnections == null) {
@@ -115,7 +153,10 @@ class NetworkDiagnosticsSession {
       getConnectionsCalls += 1;
       snapshotFallbacks += 1;
       try {
-        final conns = await listConnections!();
+        final conns = await listConnections!().timeout(
+          networkDiagnosticsTimeout,
+        );
+        if (generation != store.generation) return;
         tracker = pickFallbackConnection(
           connections: conns,
           target: target,
@@ -123,21 +164,14 @@ class NetworkDiagnosticsSession {
         );
         if (tracker != null) {
           routeSource = 'snapshot';
-          _markTracker('core_snapshot_fallback', target, generation, tracker!);
+          _markTracker('core_snapshot_fallback', target, generation);
         } else if (conns.isNotEmpty) {
-          final sample = conns
-              .take(4)
-              .map(
-                (c) =>
-                    '${c.metadata.host}|${c.metadata.destinationIP}|${c.metadata.remoteDestination}|${c.rulePayload}|${c.chains.join('>')}',
-              )
-              .join(' ;; ');
           StartupTrace.mark(
             'core_snapshot_unmatched',
             extras: {
               'target': target.name,
               'generation': generation,
-              'sample': sample,
+              'count': conns.length,
             },
           );
         }
@@ -146,6 +180,10 @@ class NetworkDiagnosticsSession {
 
     DiagnosticsHttpResponse? latencyRes;
     try {
+      if (cap != null) {
+        _captures.add(cap);
+        cap.start(target: target, armedAt: armedAt);
+      }
       final probeHeaders = target.id == NetworkDiagnosticTargetId.github
           ? const {HttpHeaders.rangeHeader: 'bytes=0-0'}
           : const <String, String>{};
@@ -176,14 +214,15 @@ class NetworkDiagnosticsSession {
             );
             onChanged?.call();
           }
-          if (mixedPort != null) {
+          if (generation == store.generation && mixedPort != null) {
             await captureLiveRoute();
           }
         },
       );
     } finally {
-      cap?.stop();
+      if (cap != null && _captures.remove(cap)) cap.stop();
     }
+    if (generation != store.generation) return;
 
     if (latencyRes == null) {
       store.commitLatency(
@@ -224,6 +263,7 @@ class NetworkDiagnosticsSession {
         }
         break;
       case NetworkDiagnosticTargetId.youtube:
+        if (latencyRes == null) break;
         final mappingRes = await httpGet(
           uri: Uri.parse(youtubeMappingUrl),
           timeout: networkDiagnosticsTimeout,
@@ -231,6 +271,7 @@ class NetworkDiagnosticsSession {
           headers: const {},
           readBody: true,
         );
+        if (generation != store.generation) return;
         if (mappingRes == null || mappingRes.statusCode != HttpStatus.ok) break;
         final mapping = parseGoogleReportMapping(mappingRes.body);
         if (mapping.ip != null) {
@@ -265,6 +306,7 @@ class NetworkDiagnosticsSession {
         break;
     }
 
+    if (generation != store.generation) return;
     final gotRoute =
         country.isNotEmpty || (routeName != null && routeName.isNotEmpty);
     if (store.commitRoute(
@@ -283,7 +325,6 @@ class NetworkDiagnosticsSession {
           'target': target.name,
           'generation': generation,
           'reason': reason,
-          'country': country,
           'country_source': source.name,
           'confidence': confidence.name,
           'route_source': routeSource,
@@ -294,6 +335,7 @@ class NetworkDiagnosticsSession {
       );
       onChanged?.call();
     }
+    if (generation != store.generation) return;
     store.finishTarget(
       target: target.name,
       generation: generation,
@@ -315,20 +357,10 @@ class NetworkDiagnosticsSession {
     String mark,
     NetworkDiagnosticTarget target,
     int generation,
-    TrackerInfo tracker,
   ) {
     StartupTrace.mark(
       mark,
-      extras: {
-        'target': target.name,
-        'generation': generation,
-        'host': tracker.metadata.host,
-        'destinationIP': tracker.metadata.destinationIP,
-        'remoteDestination': tracker.metadata.remoteDestination,
-        'rule': tracker.rule,
-        'rulePayload': tracker.rulePayload,
-        'chains': tracker.chains.join('>'),
-      },
+      extras: {'target': target.name, 'generation': generation},
     );
   }
 }

@@ -82,6 +82,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(
           disable
               ? (zh ? '关闭并清空记录？' : 'Stop and erase records?')
@@ -99,6 +100,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: SurgeTheme.of(context).red),
             child: Text(zh ? '确认清空' : 'Erase'),
           ),
         ],

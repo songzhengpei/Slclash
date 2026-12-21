@@ -21,6 +21,7 @@ Profile _profile(int id, {bool file = false}) => Profile(
 Widget _host(StaticThemeSpec spec, Widget body) {
   final text = buildSlclashTextTheme();
   return MaterialApp(
+    navigatorKey: globalState.navigatorKey,
     localizationsDelegates: const [AppLocalizations.delegate],
     theme: ThemeData(
       colorScheme: spec.colorScheme,
@@ -124,6 +125,9 @@ void main() {
             await tester.pumpWidget(
               ProviderScope(
                 overrides: [
+                  viewSizeProvider.overrideWithBuild(
+                    (_, _) => const Size(384, 854),
+                  ),
                   profilesStateProvider.overrideWithValue(
                     ProfilesState(
                       profiles: profiles,
@@ -194,6 +198,17 @@ void main() {
               await tester.pumpAndSettle();
               expect(delete, findsNothing);
             }
+            await tester.tap(actions.first);
+            await tester.pumpAndSettle();
+            await tester.tap(delete);
+            await tester.pumpAndSettle();
+            expect(find.text('Cancel'), findsOneWidget);
+            await tester.tap(find.text('Cancel'));
+            await tester.pumpAndSettle();
+            expect(actions, findsNWidgets(5));
+            expect(find.text('Subscription 0'), findsWidgets);
+            expect(tester.takeException(), isNull);
+
             await tester.binding.setSurfaceSize(const Size(300, 285));
             await tester.pumpAndSettle();
             await tester.ensureVisible(actions.last);

@@ -31,6 +31,20 @@ bool shouldRefreshConnectionsView({
           (isMobileView && currentPageLabel == PageLabel.tools));
 }
 
+typedef ConnectionSession = ({
+  int lifecycle,
+  int? profile,
+  String? scope,
+  int epoch,
+});
+
+bool mayDisconnectAll({
+  required bool? confirmed,
+  required bool active,
+  required ConnectionSession selected,
+  required ConnectionSession current,
+}) => confirmed == true && active && selected == current;
+
 class ConnectionsView extends ConsumerStatefulWidget {
   const ConnectionsView({super.key});
 
@@ -52,6 +66,30 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
 
   bool _disconnecting = false;
   bool _refreshPending = false;
+  int _epoch = 0;
+  ConnectionSession? _snapshot;
+
+  ConnectionSession get _session => (
+    lifecycle: ref.read(setupActionProvider.notifier).lifecycleGeneration,
+    profile: ref.read(currentProfileIdProvider),
+    scope: ref.read(activeScopeProvider),
+    epoch: _epoch,
+  );
+
+  void _invalidate() {
+    _epoch++;
+    _snapshot = null;
+    _connectionsStateNotifier.value = _connectionsStateNotifier.value.copyWith(
+      trackerInfos: const [],
+    );
+  }
+
+  void _resync() {
+    _invalidate();
+    _timer?.cancel();
+    _timer = null;
+    _syncRefreshTimer();
+  }
 
   List<SlAppBarAction> _buildActions() {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
@@ -66,8 +104,13 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
               label: title,
               onPressed: () async {
                 if (_disconnecting || !mounted) return;
-                final session = ref.read(setupActionProvider.notifier).lifecycleGeneration;
-                final profile = ref.read(currentProfileIdProvider);
+                final session = _snapshot;
+                if (!_shouldRefresh ||
+                    session == null ||
+                    session != _session ||
+                    _connectionsStateNotifier.value.trackerInfos.isEmpty) {
+                  return;
+                }
                 _disconnecting = true;
                 try {
                   final confirmed = await globalState.showMessage(
@@ -80,15 +123,31 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                     ),
                     danger: true,
                   );
-                  if (!mounted || confirmed != true ||
-                      ref.read(setupActionProvider.notifier).lifecycleGeneration != session ||
-                      ref.read(currentProfileIdProvider) != profile) {
+                  if (!mounted ||
+                      !mayDisconnectAll(
+                        confirmed: confirmed,
+                        active: _shouldRefresh,
+                        selected: session,
+                        current: _session,
+                      )) {
                     return;
                   }
                   final ok = await coreController.closeConnections();
-                  if (!mounted) return;
-                  if (!ok) context.showNotifier(zh ? '未能确认全部断开' : 'Could not confirm all connections closed');
+                  if (!mounted || session != _session) return;
+                  if (!ok) {
+                    context.showNotifier(
+                      zh
+                          ? '未能确认全部断开'
+                          : 'Could not confirm all connections closed',
+                    );
+                  }
                   await _updateConnections(force: true);
+                } catch (_) {
+                  if (mounted && session == _session) {
+                    context.showNotifier(
+                      zh ? '断开失败，请重试' : 'Failed to disconnect. Try again.',
+                    );
+                  }
                 } finally {
                   _disconnecting = false;
                 }
@@ -128,9 +187,9 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
     }
     try {
       await coreController.startListener();
-    } catch (e) {
+    } catch (_) {
       commonPrint.log(
-        'start listener for connections failed: $e',
+        'start listener for connections failed',
         logLevel: LogLevel.warning,
       );
     }
@@ -157,30 +216,22 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual(currentProfileIdProvider, (_, _) => _resync());
+    ref.listenManual(activeScopeProvider, (_, _) => _resync());
     ref.listenManual(appForegroundProvider, (prev, next) {
-      if (prev != next) {
-        _syncRefreshTimer();
-      }
+      if (prev != next) _resync();
     });
     ref.listenManual(currentPageLabelProvider, (prev, next) {
-      if (prev != next) {
-        _syncRefreshTimer();
-      }
+      if (prev != next) _resync();
     });
     ref.listenManual(isStartProvider, (prev, next) {
-      if (prev != next) {
-        _syncRefreshTimer();
-      }
+      if (prev != next) _resync();
     });
     ref.listenManual(isMobileViewProvider, (prev, next) {
-      if (prev != next) {
-        _syncRefreshTimer();
-      }
+      if (prev != next) _resync();
     });
     ref.listenManual(suspendProvider, (prev, next) {
-      if (prev != next) {
-        _syncRefreshTimer();
-      }
+      if (prev != next) _resync();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -190,21 +241,23 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   }
 
   Future<void> _updateConnections({bool force = false}) async {
-    if (!mounted) return;
+    if (!mounted || !_shouldRefresh) return;
+    final session = _session;
     if (_isUpdating) {
       if (force) _refreshPending = true;
       return;
     }
-    if (!force && !_shouldRefresh) return;
+    if (_snapshot != null && _snapshot != session) {
+      _invalidate();
+      return;
+    }
     _isUpdating = true;
     final List<TrackerInfo> trackerInfos;
     try {
       trackerInfos = await coreController.getConnections();
-    } catch (e) {
-      commonPrint.log(
-        'update connections failed: $e',
-        logLevel: LogLevel.warning,
-      );
+    } catch (_) {
+      if (mounted && session == _session) _invalidate();
+      commonPrint.log('update connections failed', logLevel: LogLevel.warning);
       return;
     } finally {
       _isUpdating = false;
@@ -213,16 +266,36 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
         unawaited(_updateConnections(force: true));
       }
     }
-    if (!mounted) return;
-    if (!force && !_shouldRefresh) return;
+    if (!mounted || !_shouldRefresh || session != _session) return;
+    _snapshot = session;
     _connectionsStateNotifier.value = _connectionsStateNotifier.value.copyWith(
       trackerInfos: trackerInfos,
     );
   }
 
   Future<void> _handleBlockConnection(String id) async {
-    await coreController.closeConnection(id);
-    await _updateConnections(force: true);
+    final session = _snapshot;
+    if (_disconnecting ||
+        !_shouldRefresh ||
+        session == null ||
+        session != _session ||
+        !_connectionsStateNotifier.value.trackerInfos.any(
+          (row) => row.id == id,
+        )) {
+      return;
+    }
+    try {
+      await coreController.closeConnection(id);
+      if (mounted && session == _session) await _updateConnections(force: true);
+    } catch (_) {
+      if (mounted && session == _session) {
+        context.showNotifier(
+          Localizations.localeOf(context).languageCode == 'zh'
+              ? '断开失败，请重试'
+              : 'Failed to disconnect. Try again.',
+        );
+      }
+    }
   }
 
   @override

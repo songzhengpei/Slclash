@@ -52,6 +52,7 @@ class StatusItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: enable,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(enable: value));
@@ -87,6 +88,7 @@ class ListenItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(listen: value));
@@ -112,6 +114,7 @@ class PreferH3Item extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: preferH3,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(preferH3: value));
@@ -136,6 +139,7 @@ class IPv6Item extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: ipv6,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(ipv6: value));
@@ -161,6 +165,7 @@ class RespectRulesItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: respectRules,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(respectRules: value));
@@ -190,6 +195,7 @@ class DnsModeItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(enhancedMode: value));
@@ -227,6 +233,7 @@ class FakeIpRangeItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(fakeIpRange: value));
@@ -256,6 +263,7 @@ class FakeIpFilterItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -288,6 +296,7 @@ class DefaultNameserverItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -321,6 +330,7 @@ class NameserverItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -347,6 +357,7 @@ class UseHostsItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: useHosts,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(useHosts: value));
@@ -371,6 +382,7 @@ class UseSystemHostsItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: useSystemHosts,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(useSystemHosts: value));
@@ -405,6 +417,7 @@ class NameserverPolicyItem extends ConsumerWidget {
           subtitleBuilder: (item) => Text(item.value),
         ),
         onChanged: (value) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update((state) => state.copyWith.dns(nameserverPolicy: value));
@@ -437,6 +450,7 @@ class ProxyServerNameserverItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -470,6 +484,7 @@ class FallbackItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -497,6 +512,7 @@ class GeoipItem extends ConsumerWidget {
       delegate: SwitchDelegate(
         value: geoip,
         onChanged: (bool value) async {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -536,6 +552,7 @@ class GeoipCodeItem extends ConsumerWidget {
           if (value == null) {
             return;
           }
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -568,6 +585,7 @@ class GeositeItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -603,6 +621,7 @@ class IpcidrItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -637,6 +656,7 @@ class DomainItem extends ConsumerWidget {
           titleBuilder: (item) => Text(item),
         ),
         onChanged: (items) {
+          if (!context.mounted) return;
           ref
               .read(patchClashConfigProvider.notifier)
               .update(
@@ -721,7 +741,8 @@ class DnsListView extends ConsumerWidget {
     }
     final source = ref.watch(dnsSettingsSourceProvider);
     final value = source.asData?.value;
-    final editable = value == DnsSettingsSource.override || value == DnsSettingsSource.automatic;
+    final editable = ref.watch(activeScopeProvider)!=null &&
+        (value == DnsSettingsSource.override || value == DnsSettingsSource.automatic);
     final label = switch (value) {
       DnsSettingsSource.subscription => settingsText(context, '当前采用订阅 DNS，开启覆写可编辑下方预设', 'Using subscription DNS. Enable override to edit APP presets.'),
       DnsSettingsSource.override => settingsText(context, '当前采用 APP DNS，可编辑下方预设', 'Using APP DNS override; changes apply automatically.'),
