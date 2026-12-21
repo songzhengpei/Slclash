@@ -252,4 +252,27 @@ void main() {
       expect(valueAt(replay, ['proxies', '1', 'name']), 'C');
     },
   );
+
+  test(
+    'a skipped deletion on a protocol change stays visible after editing B',
+    () async {
+      final edited = source(false);
+      edited['proxies'].removeAt(0);
+      final store = {'42/owner': makeEdits(source(false), edited)};
+      final upstream = source(false, kind: 'http');
+      final d = RuntimeDraft(
+        await materialize(upstream, store),
+        Config(
+          currentProfileId: 42,
+          themeProps: const ThemeProps(),
+          runtimeOverrides: store,
+        ),
+      )..update(['proxies', '1', 'udp'], false);
+      final conflicts = <String>{};
+      final out = overlayEdits(upstream, d.pending, conflicts: conflicts);
+      expect(conflicts, contains('["proxies"]'));
+      expect(valueAt(out, ['proxies', '0', 'name']), 'A');
+      expect(valueAt(out, ['proxies', '1', 'udp']), false);
+    },
+  );
 }

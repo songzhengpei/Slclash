@@ -4,6 +4,7 @@ import 'package:fl_clash/providers/runtime_editor.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 import 'package:fl_clash/views/config/runtime_trial.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +38,75 @@ RuntimeTrial trial(RuntimeDraft d, List<TrialImpact> impacts) => RuntimeTrial(
 );
 
 void main() {
+  test(
+    'legacy snapshot is idempotent, scoped, and cannot overwrite a later change',
+    () async {
+      const key = '["proxies"]';
+      final old = {
+        '42/owner': {
+          key: {
+            'nodes': {
+              'a': {
+                '["udp"]': {'set': true},
+              },
+            },
+          },
+        },
+      };
+      final d = RuntimeDraft(
+        await materialize({}, old),
+        settings.copyWith(runtimeOverrides: old),
+      );
+      final newer = {
+        '42/owner': {
+          key: {'version': 2, 'nodes': {}},
+        },
+      };
+      final saved = checkpointEdits(d, newer, 0);
+      expect(checkpointEdits(d, saved, 0), saved);
+      expect(previousEdits(saved, '42/owner'), old);
+      expect(previousEdits(saved, '42/replaced'), isNull);
+      expect(
+        previousEdits({
+          ...saved,
+          '42/owner': {
+            '["port"]': {'set': 99},
+          },
+        }, '42/owner'),
+        isNull,
+      );
+      d.reset();
+      expect(
+        checkpointEdits(d, saved, 0).containsKey(legacyCopyKey('42/owner')),
+        isFalse,
+      );
+      d.switchScope(true);
+      expect(checkpointEdits(d, {}, 2)[lastGlobalReview]['unchecked'], 2);
+    },
+  );
+  test(
+    'failed deletion restores last key even after a later scope recreation',
+    () {
+      const port = {
+        '["mixed-port"]': {'set': 8181},
+      };
+      const ipv6 = {
+        '["ipv6"]': {'set': true},
+      };
+      final original = settings.copyWith(runtimeOverrides: {'42/owner': port});
+      final later = settings.copyWith(runtimeOverrides: {'42/owner': ipv6});
+      final recovered = rollbackSettings(
+        original,
+        settings,
+        later,
+        newerChanges: diffStructuralChanges(
+          runtimeSettings(settings),
+          runtimeSettings(later),
+        ),
+      );
+      expect(recovered.runtimeOverrides['42/owner'], {...port, ...ipv6});
+    },
+  );
   test(
     'first failed scope removes failed rows only and retains later identity',
     () {
@@ -155,6 +225,45 @@ void main() {
         jsonEncode(globalFor(b.proposed, '43/other')),
         contains('only-in-A'),
       );
+      final combined = globalFor(b.proposed, '43/other');
+      final effective = overlayEdits(
+        source,
+        combined,
+        global: true,
+        ownerScope: '43/other',
+      );
+      expect(valueAt(effective, ['proxies', '0', 'udp']), true);
+      expect(valueAt(effective, ['proxies', '0', 'password']), 'only-in-A');
+      // Opposite orders of entry must both leave B's intent intact.
+      final portChange =
+          RuntimeDraft(
+              await materialize(source, store),
+              settings.copyWith(runtimeOverrides: store),
+            )
+            ..switchScope(true)
+            ..update(['proxies', '0', 'port'], 2000);
+      final errors = <String>{};
+      final restricted = overlayEdits(
+        source,
+        globalFor(portChange.proposed, '43/other'),
+        ownerScope: '43/other',
+        global: true,
+        conflicts: errors,
+      );
+      expect(errors, isNotEmpty);
+      expect(jsonEncode(restricted), isNot(contains('only-in-A')));
+      final public = RuntimeDraft(await materialize(source, {}), settings)
+        ..switchScope(true)
+        ..update(['proxies', '0', 'port'], 2000);
+      final second =
+          RuntimeDraft(
+              await materialize(source, public.proposed),
+              settings.copyWith(runtimeOverrides: public.proposed),
+            )
+            ..switchScope(true)
+            ..update(['proxies', '0', 'password'], 'new');
+      expect(second.endpointConflicts, isNotEmpty);
+      expect(second.proposed, public.proposed);
       final mine = a.forRecipients({'42/owner'});
       final edit =
           RuntimeDraft(

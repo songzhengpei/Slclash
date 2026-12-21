@@ -4,7 +4,6 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/basic_preview.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/runtime_editor.dart';
-import 'package:fl_clash/providers/smart_auto_stop.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
@@ -16,7 +15,7 @@ void main() {
   testWidgets(
     'retire old readings on expiry, background, owner change and late replies',
     (tester) async {
-      final cfg = Config(currentProfileId: 9, themeProps: const ThemeProps());
+      const cfg = Config(currentProfileId: 9, themeProps: ThemeProps());
       RuntimeDocument doc(String scope, String version) => RuntimeDocument(
         RuntimeInput(null, const {}, scope, version: version),
         {},

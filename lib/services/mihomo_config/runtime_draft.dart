@@ -259,6 +259,35 @@ class RuntimeDraft {
     );
   }
 
+  // A credential cannot be moved onto another profile's edited endpoint.
+  // Keep the public entry intact and surface the collision in the trial.
+  Set<String> get endpointConflicts {
+    if (!global) return const {};
+    final shared = editsIn(store, globalScope);
+    final changes = pending;
+    final keys = <String>{};
+    for (final key in changes.keys) {
+      final old = shared[key];
+      final edit = changes[key];
+      if (old is! Map || edit is! Map || !sensitiveOverride(key, edit)) {
+        continue;
+      }
+      if (edit['nodes'] is! Map || old['nodes'] is! Map) continue;
+      for (final node in (edit['nodes'] as Map).entries) {
+        final existing = old['nodes'][node.key];
+        if (existing is! Map || !changesEndpoint(Document.from(existing))) {
+          continue;
+        }
+        if ((node.value as Map).entries.any(
+          (e) => sensitiveOverride(e.key as String, e.value),
+        )) {
+          keys.add(key);
+        }
+      }
+    }
+    return keys;
+  }
+
   Document forRecipients(Set<String> recipients) {
     final owner = document.input.scope;
     final prior = existing;
@@ -266,17 +295,33 @@ class RuntimeDraft {
     var result = store;
     final common = editsIn(store, globalScope);
     final priv = editsIn(store, restrictedScope(owner));
+    final incompatible = endpointConflicts;
     for (final key in {...prior.keys, ...next.keys}) {
       if (deepConfigEquals(prior[key], next[key])) continue;
-      final edited = next[key];
+      if (incompatible.contains(key)) continue;
+      dynamic edited = next[key];
       final wasBound = priv.containsKey(key);
       if (edited == null) {
         if (wasBound) {
           priv.remove(key);
+          if (resetAll || resetKeys.contains(key)) common.remove(key);
         } else {
           common.remove(key);
         }
         continue;
+      }
+      final parts = splitNamedEdits(edited);
+      if (parts != null && (wasBound || parts.restricted.isNotEmpty)) {
+        if (parts.shared.isEmpty) {
+          common.remove(key);
+        } else {
+          common[key] = parts.shared;
+        }
+        if (parts.restricted.isEmpty) {
+          priv.remove(key);
+          continue;
+        }
+        edited = parts.restricted;
       }
       if (!sensitiveOverride(key, edited) && !wasBound) {
         common[key] = edited;

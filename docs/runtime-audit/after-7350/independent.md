@@ -27,3 +27,28 @@
 ## 复核入口
 
 [重放](../../../lib/services/mihomo_config/runtime_edits.dart) · [草稿](../../../lib/services/mihomo_config/runtime_draft.dart) · [试算](../../../lib/services/mihomo_config/runtime_trial.dart) · [提交](../../../lib/providers/runtime_editor.dart) · [冲突对话框](../../../lib/views/config/runtime_view.dart) · [偏好写入](../../../lib/providers/config.dart) · [叶子回退](../../../lib/services/settings/settings_contract.dart) · [服务补偿](../../../lib/services/settings/settings_commit.dart)
+
+## 第二轮复核 · f894e560
+
+核对 b9a29193 至 f894e560 的实现、分支与测试断言。本轮未执行构建、未重跑用例，以下“有用例”仅说明已找到相应测试。初审中的密码跨来源传播和降级回退误报已有针对性保护。I04、I06 的延伸反例仍会静默丢失用户意图，修复并回归之前保留交付阻断。
+
+|条目|已核对的行为和证据|复核后的遗留项|
+|---|---|---|
+|I01|新增 `restricted/<owner>` 分区，`globalFor` 只加载本来源的私有编辑。已有敏感集合经 `allowsRecipient` 限制，不能因另一行的修改重新分配。[试算测试](../../../test/mihomo/runtime_trial_test.dart) 覆盖同名同地址、换 owner 和对其他来源重新授权受阻。|隔离已经改善。公共和私有数据仍按整张集合覆盖。A 限定了 X 的密码，B 对 Y 的 UDP 作全局修改时，A 的私有 proxies 会遮住 Y 的新值。试算只在有局部覆写时判遮蔽。需按叶处理或向用户明确说明该范围被覆盖，并验证不会误传 X 的密码。|
+|I02|`TrialImpact.compare` 新增独立监听告警，覆盖转发、TUIC、SS、VMess、redir 和 tproxy。控制器开启后改变密钥也会提醒。[试算测试](../../../test/mihomo/runtime_trial_test.dart) 有禁用局域网仍警告通配转发的用例。|原通配转发反例已有保护。未见所有入口逐一操作的自动断言，告警本身不能证明实际绑定。|
+|I03|`persisted` 在没有待写任务时核对现值，重叠写入分别维护最近成功值和回调世代。[保存测试](../../../test/mihomo/runtime_review_test.dart) 检查旧失败新成功、两次失败、旧成功新失败和迟到读取。|后台刷新例外仍依赖 `identical`。生成的 Config 对普通 Map 每次读取都可能重新包装，内容相同的旧回执会被拒绝。需核对实际确认记录身份与内容，并补后台持有 A、前台保存 B 的测试。|
+|I04|[试算测试](../../../test/mihomo/runtime_trial_test.dart) 新增首次建立作用域后的叶子回退，覆盖新 IPv6 和保留具名行类型。|**仍阻断**。原有作用域只有混合端口 8181，本次删除最后一条导致整个作用域消失。应用尚未返回时又写入 IPv6。若删除失败，`rollbackSettingsLeaves` 以 null 作为中间态，直接保留当前对象，未恢复 8181。应同时保留两个值，并测试后续显式更改或再次删除端口。|
+|I05|`_reviewConflicts` 已传当前 owner，`fieldOrigin` 统一从 `globalFor` 查询。|原遗漏参数已修。未见“已授权来源端点变化 → 打开冲突 → 恢复单项 → 再试算”的完整组件断言。|
+|I06|[重放测试](../../../test/mihomo/runtime_replay_contract_test.dart) 覆盖来源暂缺、保留旧删除和同名新增碰撞。|**仍阻断**。曾删除 http A，来源改成同名 socks5 A，初始重放按身份不匹配跳过删除并报冲突。只编辑 B 后，`mergeNamedIntent` 因 A 在当前列表就丢弃旧删除，导致冲突自行消失。需区分跳过删除与用户明确恢复，并保留原身份依据。|
+|I07|[提交测试](../../../test/settings/settings_commit_test.dart) 的 `degraded recovery cannot confirm a previous session` 断言降级恢复不能报告已确认。当前修订的监听失败也会置为降级。正常提交降级时清除基线，经 `SettingsPartiallyApplied` 通知部分生效。|原恢复误报已有保护。队列到前端的“部分生效”状态及真实服务回执仍需独立验证。|
+
+上述判断对应第二轮检查时的代码。后续修订应单列新增断言和运行结果。
+
+### 第二轮修订复查 · f894e560 后工作区
+
+- I03 已确认旧快照的例外改为同时核对订阅 ID、来源身份和覆写内容，避免依赖生成类 getter 返回的集合包装对象身份。
+- I04 已补中间层缺失时恢复被删对象，以及重建作用域时逐键重放后续编辑。新增 `failed deletion restores last key even after a later scope recreation` 同时断言 8181 和 IPv6。
+- I06 已区分用户明确重新添加与初始重放被跳过，新增 `a skipped deletion on a protocol change stays visible after editing B` 断言 A 的冲突和 B 的新值均保留。
+- I01 已补兼容叶子合并，普通 UDP 修改与受限密码并存有新增断言。还要验证公共传输字段和受限凭据的冲突。例如已全局修改 X 的端口，随后只给 A 写入 X 的密码。若直接把两者移入 A 的私有分区并清空公共键，B 已有的公共端口会被撤销。反向操作也要覆盖，禁止公共端点变化重定向受限凭据。此组合需要保留公共意图或明确阻止不兼容提交。
+
+此处只记录当时查看到的源文件和新增断言。测试通过情况以实际运行记录为准。

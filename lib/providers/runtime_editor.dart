@@ -165,11 +165,10 @@ Future<RuntimeTrial> trialDraft(
   final targets = draft.global ? profiles.map((p) => p.id).toList() : [id];
   if (!targets.contains(id)) throw StaleDraft();
   final revision = settingsSavedEditRevision;
+  final incompatible = draft.endpointConflicts.isNotEmpty;
   final requiredOwners = needsOwnerSelection(draft);
   final proposed = deepCopyConfigValue(draft.proposed) as Document;
-  final store = requiredOwners
-      ? draft.forRecipients(owners ?? {})
-      : proposed;
+  final store = requiredOwners ? draft.forRecipients(owners ?? {}) : proposed;
   final ticket = await profileSourceMutationOwner.readAllCommitted(
     (r) async => r,
   );
@@ -210,6 +209,12 @@ Future<RuntimeTrial> trialDraft(
         eligible[ordinal] = input.scope;
       }
       if (requiredOwners && owners == null) continue;
+      if (incompatible) {
+        impacts.add(
+          TrialImpact(ordinal, TrialEffect.conflict, field: 'shared-endpoint'),
+        );
+        continue;
+      }
       check();
       final after = await _preview(
         ref,
@@ -371,7 +376,7 @@ Future<void> commitDraft(
       check();
       final notifier = ref.read(runtimeOverridesProvider.notifier);
       saving = notifier.persist(
-        result.store,
+        checkpointEdits(draft, result.store, result.skipped.length),
         () =>
             requireConfigSave(preferences.saveConfig(ref.read(configProvider))),
       );

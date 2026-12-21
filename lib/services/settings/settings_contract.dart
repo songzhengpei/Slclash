@@ -196,7 +196,9 @@ dynamic rollbackSettingsLeaves(dynamic before, dynamic attempted, dynamic now) {
       } else if (before.containsKey(key)) {
         final value = rollbackSettingsLeaves(
           before[key],
-          attempted[key],
+          !attempted.containsKey(key) && before[key] is Map && now[key] is Map
+              ? const <String, dynamic>{}
+              : attempted[key],
           now[key],
         );
         if (value != null || before[key] == null) result[key as String] = value;
@@ -220,10 +222,20 @@ Config rollbackSettings(
             runtimeSettings(now),
           )
           as Map;
-  final data = applyStructuralChanges(
-    Map<String, dynamic>.from(rolledBack),
-    newerChanges,
-  );
+  // A later edit may recreate a scope that the failed save had entirely
+  // removed. Replay its keys, not a replacement of the just-restored map.
+  final data = applyStructuralChanges(Map<String, dynamic>.from(rolledBack), [
+    for (final change in newerChanges)
+      if (change.path.length == 2 &&
+          change.path.first == 'overrides' &&
+          change.value is Map &&
+          !attempted.runtimeOverrides.containsKey(change.path.last) &&
+          before.runtimeOverrides.containsKey(change.path.last))
+        for (final item in (change.value as Map).entries)
+          StructuralChange.set([...change.path, item.key as String], item.value)
+      else
+        change,
+  ]);
   final access =
       Map<String, dynamic>.from(now.vpnProps.accessControlProps.toJson())
         ..addAll(

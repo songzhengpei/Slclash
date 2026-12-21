@@ -296,7 +296,6 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(isSmartStoppedProvider, (_, _) => _invalidate());
     ref.listen(isStartProvider, (_, _) => _invalidate());
     ref.listen(isSmartStoppedProvider, (_, _) => _invalidate());
     ref.listen(runtimeOverridesProvider, (_, _) => _invalidate());

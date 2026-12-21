@@ -31,7 +31,86 @@ Document globalFor(Document store, String owner) {
         value['owners'] is List &&
         !(value['owners'] as List).contains(owner),
   );
-  return {...common, ...editsIn(store, restrictedScope(owner))};
+  for (final entry in editsIn(store, restrictedScope(owner)).entries) {
+    final shared = common[entry.key], limited = entry.value;
+    if (shared is Map &&
+        shared['nodes'] is Map &&
+        limited is Map &&
+        limited['nodes'] is Map) {
+      final nodes = Document.from(shared['nodes'] as Map);
+      final ids = Document.from(shared['identities'] as Map? ?? {});
+      for (final row in (limited['nodes'] as Map).entries) {
+        final name = row.key as String;
+        final guard = limited['identities']?[name];
+        final public = Document.from(nodes[name] as Map? ?? {});
+        // A shared transport change cannot redirect a restricted credential.
+        final compatible =
+            guard is Map &&
+            ids[name] is Map &&
+            guard['type'] == ids[name]['type'] &&
+            !_redirects(public) &&
+            !_changesTransport(public);
+        nodes[name] = {
+          if (compatible) ...public,
+          ...Document.from(row.value as Map),
+        };
+        ids[name] = public.isNotEmpty && !compatible
+            ? {'incompatible': true}
+            : guard;
+      }
+      common[entry.key] = {
+        ...Document.from(shared),
+        ...Document.from(limited),
+        'nodes': nodes,
+        'identities': ids,
+      };
+    } else {
+      common[entry.key] = limited;
+    }
+  }
+  return common;
+}
+
+// Partition leaf updates before binding a recipient. Private additions,
+// removals, protocol switches and endpoint changes stay atomic.
+({Document shared, Document restricted})? splitNamedEdits(dynamic edit) {
+  if (edit is! Map ||
+      edit['nodes'] is! Map ||
+      ['add', 'removed', 'order'].any(edit.containsKey)) {
+    return null;
+  }
+  final regular = <String, dynamic>{}, private = <String, dynamic>{};
+  for (final node in (edit['nodes'] as Map).entries) {
+    final name = node.key as String;
+    final leaves = Document.from(node.value as Map);
+    final guarded =
+        (_changesTransport(leaves) || _redirects(leaves)) &&
+        _hasSecrets(leaves);
+    for (final leaf in leaves.entries) {
+      final group = guarded || sensitiveOverride(leaf.key, leaf.value)
+          ? private
+          : regular;
+      (group[name] ??= <String, dynamic>{})[leaf.key] = leaf.value;
+    }
+  }
+  Document part(Document nodes, {required bool limited}) => nodes.isEmpty
+      ? {}
+      : {
+          'version': 2,
+          'nodes': nodes,
+          if (edit['allowMissing'] == true) 'allowMissing': true,
+          'identities': {
+            for (final name in nodes.keys)
+              name: !limited && edit['identities']?[name] is Map
+                  ? (Document.from(edit['identities'][name] as Map)
+                      ..remove('peer'))
+                  : edit['identities']?[name],
+          },
+        };
+  return (
+    shared: part(regular, limited: false),
+    restricted: part(private, limited: true),
+  );
 }
 
 List<String> pathOf(String key) => List<String>.from(jsonDecode(key) as List);
@@ -156,6 +235,9 @@ bool _changesTransport(Document changes) => changes.keys.any(
   }.contains(pathOf(key).first),
 );
 
+bool changesEndpoint(Document changes) =>
+    _redirects(changes) || _changesTransport(changes);
+
 bool _redirects(Document changes) => changes.keys.any(
   (key) => const {'server', 'port', 'listen'}.contains(pathOf(key).first),
 );
@@ -176,7 +258,9 @@ Document _identity(Document before, Document changes) => {
 
 bool _matchesIdentity(dynamic identity, Document row, Document changes) {
   if (identity is! Map) return row['type'] == null && !_hasSecrets(changes);
-  if (identity['type'] != row['type']) return false;
+  if (identity['incompatible'] == true || identity['type'] != row['type']) {
+    return false;
+  }
   if (_changesTransport(changes) &&
       identity['sourceRow'] != _fingerprint(row)) {
     return false;
@@ -285,7 +369,7 @@ Document mergeNamedIntent({
   final added = Document.from(fresh['add'] as Map? ?? {});
   for (final name in List<String>.from(previous['removed'] as List? ?? [])) {
     if (reset.any((p) => p.length == 2 && p[1] == name) ||
-        now.containsKey(name)) {
+        !start.containsKey(name) && now.containsKey(name)) {
       continue;
     }
     removed.add(name);

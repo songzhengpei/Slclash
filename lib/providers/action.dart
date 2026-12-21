@@ -2090,12 +2090,15 @@ class SetupAction extends _$SetupAction {
     final Document store = settingsSnapshot == null
         ? ref.read(runtimeOverridesProvider)
         : settingsSnapshot.runtimeOverrides;
-    if (!preview &&
-        !await ref.read(runtimeOverridesProvider.notifier).persisted(store) &&
-        !identical(settingsRuntimeRecord.value?.config.runtimeOverrides, store)) {
-      throw const SettingsApplyCancelled();
-    }
     final identity = owner ?? await captureProfileOwner(await appPath.homeDirPath, profileId);
+    if (!preview && !await ref.read(runtimeOverridesProvider.notifier).persisted(store)) {
+      final confirmed = settingsRuntimeRecord.value;
+      if (confirmed == null || confirmed.config.currentProfileId != profileId ||
+          confirmed.profileOwner != identity ||
+          !deepConfigEquals(confirmed.config.runtimeOverrides, store)) {
+        throw const SettingsApplyCancelled();
+      }
+    }
     MihomoSnapshotParts? parts;
     String? version;
     final networkVM2 = settingsSnapshot != null

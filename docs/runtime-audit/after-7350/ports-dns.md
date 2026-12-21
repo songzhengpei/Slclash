@@ -19,12 +19,15 @@
 - T13 语言选择使用设置页原有弹窗。切换英语后取消不会改写语言，选择默认恢复系统设置。旧值 `zh_TW` 和 `fr_FR` 只显示受支持的回退文案，取消不会重写偏好。启动器图标另见[图标验证](../tools-results.md)。
 - T08、T09 的基本配置和 DNS 共享一次会话回读。之前刷新时 Riverpod 可以保留上一份值。现在统一撤下旧值，30 秒失效后重新采样，不重新执行脚本。切后台、智能暂停或者来源不匹配时不发回读，前台恢复后要求新回包。当前预览与上一次提交的版本不同，标为上一版。[时效测试](../../../test/providers/basic_readback_test.dart)使用模拟时钟和异步回包，覆盖失效、倒序返回、后台迟到、智能暂停先于运行时间清空、恢复和同 ID 换源。实际设备跨进程定时、系统省电和回收仍待复验。
 
+[端口弹窗实操](../../../test/views/ports_dns_contract_test.dart)以合成回读 7892 打开弹窗，输入 8190 后让回读过期。切至后台时到达的 7777 不进入界面，恢复只接受新回包，智能暂停时撤下读数，8190 留在输入框，返回没有写入。工具、时效和端口三份测试在普通参数下共 39 项通过，另按 UI Profile 参数筛选 28 项通过，含四主题大字、八个任务的搜索往返、语言回退和两个时效测试。参数模拟不覆盖实际 APK 的签名、权限和原生通信。
+
 ## 图形与复现
 
 [交互样张测试](../../../test/views/ports_dns_contract_test.dart) 显式启用基本配置和 DNS 新版布局，灰黑、蓝白各两种明暗，320 dp × 1.6 和 384 dp × 1 两组字号，均高 830 dp。每组包含基本配置、端口弹窗和 DNS，合计 24 张。加载覆盖所需字形的中文字体后重新截图，已复查按钮与正文。使用 Flutter 测试渲染和调试模式的通用弹窗，未采集系统状态栏、真实键盘或设备截图。
 
 ```sh
 flutter test --no-pub --concurrency=1 test/views/{tools_settings,tools_shortcuts}_test.dart test/common/{http_listener,http_trust}_test.dart test/providers/{basic_preview,basic_readback,dns_port_matrix}_test.dart test/views/{ports_dns_contract,dns_presets,dns_source,settings_groups}_test.dart test/settings/settings_ui_test.dart
+flutter test --no-pub --concurrency=1 --dart-define=dart.vm.profile=true --dart-define-from-file=tool/ui_profile.json --name='port dialog retires|retire old readings|T01|320 dp at 180|language picker shows|R4 |DNS cancellation|port preview, explanation|DNS source, independent' test/views/ports_dns_contract_test.dart test/providers/basic_readback_test.dart test/views/tools_settings_test.dart
 flutter test --no-pub --dart-define-from-file=tool/ui_profile.json --dart-define=PORT_SHOTS="$OUT" --dart-define=PORT_FONT="$CJK_FONT" test/views/ports_dns_contract_test.dart
 ```
 

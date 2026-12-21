@@ -1105,6 +1105,17 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
             ),
           ],
         ),
+        if (draft.store[lastGlobalReview]?['unchecked'] case final int count)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              t(
+                '上次全局试算有 $count 份脚本订阅未核实，启用时会再检查。',
+                'Last global review skipped $count script profiles. Checked on activation.',
+              ),
+              style: context.typography.supporting,
+            ),
+          ),
         if (doc.conflicts.isNotEmpty)
           Align(
             alignment: AlignmentDirectional.centerStart,

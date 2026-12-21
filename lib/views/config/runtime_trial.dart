@@ -303,6 +303,10 @@ class TrialSummary extends StatelessWidget {
                 TrialEffect.unchanged => t('预计配置不变', 'No change expected'),
                 TrialEffect.shadowed => t('已有单独覆写', 'Overridden locally'),
                 TrialEffect.unchecked => t('脚本未核实', 'Script not verified'),
+                TrialEffect.conflict when row.field == 'shared-endpoint' => t(
+                  '公共端点已有覆写。请仅在当前订阅修改凭据，或先恢复端点。',
+                  'Shared endpoint edited. Change credentials locally or reset the endpoint first.',
+                ),
                 TrialEffect.conflict => t(
                   '覆写冲突，请回到该订阅核对',
                   'Review conflicting edits in this profile',

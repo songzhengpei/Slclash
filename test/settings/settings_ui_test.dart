@@ -178,6 +178,9 @@ void main() {
         findsNothing,
       );
       expect(find.text('Page content'), findsOneWidget);
+      stub.publish(const SettingsApplyStatus(SettingsApplyPhase.partial));
+      await tester.pump();
+      expect(messages.last, contains('Partially applied'));
       stub.publish(
         const SettingsApplyStatus(
           SettingsApplyPhase.failed,

@@ -157,6 +157,57 @@ bool needsOwnerSelection(RuntimeDraft draft) =>
           !deepConfigEquals(draft.existing[e.key], e.value),
     );
 
+const lastGlobalReview = 'last-global-review';
+String legacyCopyKey(String scope) => 'legacy-copy/$scope';
+String _revision(Document value) =>
+    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+
+/// Only retain the already-saved old delta, never a copy of the subscription.
+/// Explicit erasure takes priority. Unbound credentials are never duplicated.
+Document checkpointEdits(RuntimeDraft draft, Document proposed, int unchecked) {
+  final scope = draft.scope;
+  final store = {...proposed};
+  if (draft.global && !draft.changesTemplate) {
+    if (unchecked == 0) {
+      store.remove(lastGlobalReview);
+    } else {
+      store[lastGlobalReview] = {'unchecked': unchecked};
+    }
+  }
+  final backup = legacyCopyKey(scope);
+  if (draft.resetAll || draft.resetKeys.isNotEmpty) {
+    store.remove(backup);
+    return store;
+  }
+  if (store.containsKey(backup)) return store;
+  final old = editsIn(draft.store, scope);
+  final next = editsIn(proposed, scope);
+  final legacy = old.entries.any(
+    (e) =>
+        e.value is Map &&
+        e.value['nodes'] is Map &&
+        e.value['version'] == null &&
+        !deepConfigEquals(e.value, next[e.key]),
+  );
+  if (legacy && !old.entries.any((e) => sensitiveOverride(e.key, e.value))) {
+    store[backup] = {'version': 1, 'edits': old, 'after': _revision(next)};
+  }
+  return store;
+}
+
+/// Rollback to the *protected reader* only. Never hand a v2 edit to v1.
+Document? previousEdits(Document store, String scope) {
+  final copy = store[legacyCopyKey(scope)];
+  if (copy is! Map ||
+      copy['version'] != 1 ||
+      copy['edits'] is! Map ||
+      copy['after'] != _revision(editsIn(store, scope))) {
+    return null;
+  }
+  return putEdits(store, scope, Document.from(copy['edits'] as Map))
+    ..remove(legacyCopyKey(scope));
+}
+
 class RuntimeTrial {
   const RuntimeTrial({
     required this.sourceTicket,

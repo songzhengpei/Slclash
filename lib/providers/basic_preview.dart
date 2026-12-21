@@ -11,7 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'providers.dart';
 import 'runtime_editor.dart';
-import 'smart_auto_stop.dart';
 
 /// One document per visit and source revision. A submission may still be
 /// running after an upstream refresh, so it cannot seed this editor.
