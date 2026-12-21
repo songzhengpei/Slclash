@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,7 +31,18 @@ func checkEncryptedDNS(t *testing.T) {
 			return nil, nil
 		}
 	}
+	type pending struct {
+		started, release chan struct{}
+		once             sync.Once
+	}
+	var gate atomic.Pointer[pending]
 	answer := func(q *dns.Msg) *dns.Msg {
+		if len(q.Question) == 1 && q.Question[0].Name == "inflight.invalid." {
+			if g := gate.Load(); g != nil {
+				g.once.Do(func() { close(g.started) })
+				<-g.release
+			}
+		}
 		r := new(dns.Msg).SetReply(q)
 		if len(q.Question) == 1 && q.Question[0].Qtype == dns.TypeA {
 			r.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.IPv4(192, 0, 2, 44)}}
@@ -126,6 +138,49 @@ func checkEncryptedDNS(t *testing.T) {
 					query(t, current, "delayed.invalid.", !trust)
 				})
 			}
+			t.Run("in-flight", func(t *testing.T) {
+				next := newDNSEndpoint(t, "192.0.2.77")
+				old := apply(true)
+				g := &pending{started: make(chan struct{}), release: make(chan struct{})}
+				gate.Store(g)
+				release := sync.OnceFunc(func() { gate.Store(nil); close(g.release) })
+				defer release()
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				done := make(chan bool, 1)
+				go func() {
+					r, err := old.ServeMsg(ctx, new(dns.Msg).SetQuestion("inflight.invalid.", dns.TypeA))
+					ok := false
+					if err == nil && r != nil && len(r.Answer) == 1 {
+						if a, isA := r.Answer[0].(*dns.A); isA {
+							ok = a.A.String() == "192.0.2.44"
+						}
+					}
+					done <- ok
+				}()
+				select {
+				case <-g.started:
+				case <-ctx.Done():
+					t.Fatal("old request did not reach the encrypted server")
+				}
+				installFixture(t, fmt.Sprintf("dns: {enable: true, use-hosts: false, use-system-hosts: false, default-nameserver: [127.0.0.1], nameserver: [%q]}\n", next.address))
+				if serviceA(t, "inflight.invalid").A.String() != next.ip {
+					t.Fatal("new resolver waited for or reused old request")
+				}
+				release()
+				select {
+				case ok := <-done:
+					if !ok {
+						t.Fatal("old caller lost its in-flight answer")
+					}
+				case <-ctx.Done():
+					t.Fatal("old request did not complete")
+				}
+				if serviceA(t, "inflight.invalid").A.String() != next.ip || next.count.Load() != 1 {
+					t.Fatal("late answer replaced the current cache")
+				}
+			})
+
 		})
 	}
 }
