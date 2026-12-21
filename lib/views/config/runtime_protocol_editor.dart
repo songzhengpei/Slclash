@@ -7,6 +7,8 @@ String _selectorAliasWarning(RuntimeTranslate t) => t(
 
 enum _ProtocolAction { follow }
 
+typedef _ProtocolGroup = ({String title, String hint, List<String> keys});
+
 extension _RuntimeProtocolEditing on _RuntimeViewState {
   Future<void> _editProtocol(List<String> path) async {
     final origin = draft;
@@ -138,7 +140,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
 
   // Alternatives belong together without becoming individually mandatory.
   // Reordering the visible keys must never add/remove values in the draft.
-  ({String title, String hint, List<String> keys})? get _alternatives {
+  _ProtocolGroup? get _alternatives {
     if (!main) return null;
     if (model.accountGroup(t) case final group?) return group;
     return switch ((model.pattern, model.row['type'])) {
@@ -703,22 +705,24 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         ? model.requiredFields.toSet()
         : <String>{if (snell || plugin) ...pluginRequired(selectedPlugin)};
     final fields = runtimeFieldsFor(model.root, path);
-    final alternatives = _alternatives;
-    final groupedKeys = {
-      for (final key in alternatives?.keys ?? const <String>[])
-        if (!required.contains(key) &&
-            (model.row.containsKey(key) ||
-                fields.containsKey(key) && _available(key)))
-          key,
-    };
-    final starts = <int>{
-      0,
-      required.length,
-      required.length + groupedKeys.length,
-    };
+    final leading = {...required};
+    final groups = <int, _ProtocolGroup>{};
+    // A protocol may have both authentication and transport settings.
+    // Only suggestions are conditional. Keep existing values reachable.
+    for (final group in [_alternatives, if (main) model.packetGroup(t)]) {
+      if (group == null) continue;
+      final start = leading.length;
+      for (final key in group.keys) {
+        if (model.row.containsKey(key) ||
+            fields.containsKey(key) && _available(key)) {
+          leading.add(key);
+        }
+      }
+      if (leading.length > start) groups[start] = group;
+    }
+    final starts = <int>{0, ...groups.keys, leading.length};
     final keys = <String>{
-      ...required,
-      ...groupedKeys,
+      ...leading,
       if (snell) 'mode',
       if (data is Map) ...data.keys.cast<String>(),
       if (data is Map) ...fields.keys.where(_available),
@@ -832,10 +836,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                   if ((!main && required.isEmpty) || !starts.contains(index)) {
                     return row;
                   }
-                  final group =
-                      index == required.length && groupedKeys.isNotEmpty
-                      ? alternatives
-                      : null;
+                  final group = groups[index];
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

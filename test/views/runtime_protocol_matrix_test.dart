@@ -752,6 +752,7 @@ dynamic _value(RuntimeFieldSpec spec, bool second) {
     return second ? '192.0.2.1' : '192.0.2.2';
   }
   if (spec.endpoint) return second ? '127.0.0.1:8080' : '[::1]:8081';
+  if (spec.packetVersion) return second ? 2 : 0;
   if (spec.choices case final options?) {
     return second ? options.last : options.first;
   }

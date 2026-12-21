@@ -26,9 +26,6 @@ bool _datagramFieldAvailable(Map row, String key, {required bool listener}) {
             _decoded(row, 'congestion-controller') ?? (listener ? 'bbr' : '');
         return cc == 'bbr' || cc == 'bbr_meta_v2';
       }
-      if (!listener && key == 'udp-over-stream-version') {
-        return _enabled(_decoded(row, 'udp-over-stream'));
-      }
       if (!listener && key == 'request-timeout') {
         return _transportPresent(_decoded(row, 'token'));
       }
@@ -116,15 +113,6 @@ ProtocolIssue? _validateDatagram(Map row, {required bool listener}) {
           'token / uuid + password' => ProtocolProblem.alternative,
           _ => ProtocolProblem.invalid,
         });
-      }
-      // NewTuic validates this option even when UDP over stream is off.
-      if (!listener &&
-          !const {
-            0,
-            1,
-            2,
-          }.contains(_transportInt(read('udp-over-stream-version')))) {
-        return issue('udp-over-stream-version');
       }
   }
   return null;

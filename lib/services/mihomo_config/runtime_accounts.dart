@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'decoder_key.dart';
+import 'runtime_provider_selection.dart';
 import 'runtime_tuic.dart';
 
 const optionalTlsAccounts = {'http', 'socks5', 'gost-relay'};
@@ -95,10 +96,20 @@ String? outboundAccountIssue(Map row) {
 /// Check only materialized rows. Remote payloads must never be fetched during
 /// preview. Use an ordinal, never a provider or account name, in diagnostics.
 String? authenticationIssue(Map doc) {
-  String? rows(dynamic values, String section, {bool listener = false}) {
+  String? rows(
+    dynamic values,
+    String section, {
+    bool listener = false,
+    Map? provider,
+  }) {
+    final selection = provider == null
+        ? null
+        : ProviderSelectionCheck(provider);
     if (values is! List) return null;
     for (final (index, row) in values.indexed) {
       if (row is! Map) continue;
+      // Keep credential checks for possible matches, including regex filters.
+      if (selection?.next(row) == ProviderSelection.excluded) continue;
       final key = row['type'] == 'tuic'
           ? tuicAuthIssue(row, listener: listener)
           : listener
@@ -122,7 +133,11 @@ String? authenticationIssue(Map doc) {
   if (providers is Map) {
     for (final (i, source) in providers.values.indexed) {
       if (source is! Map) continue;
-      final issue = rows(source['payload'], 'proxy-providers[$i].payload');
+      final issue = rows(
+        source['payload'],
+        'proxy-providers[$i].payload',
+        provider: source,
+      );
       if (issue != null) return issue;
     }
   }

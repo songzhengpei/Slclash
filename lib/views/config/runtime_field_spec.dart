@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_accounts.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_packets.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_provider_selection.dart';
 
 import 'package:fl_clash/services/mihomo_config/runtime_decoder_seeds.dart';
 
@@ -17,6 +19,7 @@ part 'runtime_protocol_model.dart';
 part 'runtime_plugin_spec.dart';
 part 'runtime_transport_validation.dart';
 part 'runtime_datagram_spec.dart';
+part 'runtime_packet_spec.dart';
 part 'runtime_datagram_validation.dart';
 part 'runtime_account_spec.dart';
 part 'runtime_account_validation.dart';
@@ -193,6 +196,7 @@ class RuntimeFieldSpec {
   /// false, empty and zero must not be replaced with a constructor seed.
   String? decoderNote(String Function(String, String) t) {
     if (_accountNote(t) case final note?) return note;
+    if (_packetNote(t) case final note?) return note;
     if (_datagramNote(t) case final note?) return note;
     if (path.length < 3 || !decoder) return null;
     final type = _owner(root, path, 'type');
@@ -261,6 +265,9 @@ class RuntimeFieldSpec {
   }
 
   String? get schema {
+    if (packetFlag) return 'bool';
+    if (packetVersion) return 'int';
+    if (packetEncoding || packetRelay) return 'string';
     if (parent == 'listeners/*/users') {
       return valueAt(root, path.take(path.length - 1)) is Map
           ? 'string'
@@ -375,6 +382,9 @@ class RuntimeFieldSpec {
 
   List<String>? get choices {
     if (accountChoices case final options?) return options;
+    if (packetRelay) return const ['native', 'quic'];
+    if (packetVersion) return const ['0', '1', '2'];
+    if (packetEncoding) return const ['', 'xudp', 'packetaddr', 'packet'];
     if (_datagramOptions case final options?) return options;
     if (pattern.endsWith('/type') && namedParent) {
       return runtimeProtocolFields[parent]!.keys.toList();

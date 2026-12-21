@@ -7,6 +7,65 @@ void main() {
   const source = (source: <String, dynamic>{}, normalized: <String, dynamic>{});
   const input = RuntimeInput(source, {}, '1/a', version: 'first');
   test(
+    'packet versions share the preflight gate and respect provider selection',
+    () async {
+      final invalid = <String, dynamic>{
+        'name': 'PRIVATE',
+        'type': 'ss',
+        'UDP_OVER_TCP_VERSION': 'PRIVATE',
+      };
+      final source = <String, dynamic>{
+        'type': 'inline',
+        'payload': [
+          {'type': 'socks5', 'name': 'sample'},
+          invalid,
+        ],
+      };
+      final doc = RuntimeDocument(
+        input,
+        {},
+        {
+          'proxy-providers': {'PRIVATE': source},
+        },
+        {},
+        false,
+        false,
+      );
+      await expectLater(
+        validatePreview(doc, 1, (_) async => fail('invalid version forwarded')),
+        throwsA(
+          isA<InvalidDraft>().having(
+            (e) => e.field,
+            'field',
+            'proxy-providers[0].payload[1].udp-over-tcp-version',
+          ),
+        ),
+      );
+      var calls = 0;
+      source['exclude-type'] = 'SS';
+      await validatePreview(doc, 1, (_) async {
+        calls++;
+        return '';
+      });
+      source.remove('exclude-type');
+      source['filter'] = '^sample';
+      await validatePreview(doc, 1, (_) async {
+        calls++;
+        return '';
+      });
+      source.remove('filter');
+      source['exclude-type'] = 'tuic';
+      invalid
+        ..['type'] = 'tuic'
+        ..['uuid'] = 'PRIVATE';
+      await validatePreview(doc, 1, (_) async {
+        calls++;
+        return '';
+      });
+      expect(calls, 3);
+    },
+  );
+  test(
     'search and YAML use the same account checks before native validation',
     () async {
       for (final (row, field) in <(Document, String)>[

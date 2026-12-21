@@ -7,7 +7,13 @@ bool _matchesTransport(String field, Object? network) =>
     field == '${_transportKey(network)}-opts' ||
     field == 'ws-headers' && network == 'ws';
 
-bool _proxyFieldAvailable(Map row, String key) {
+bool _proxyFieldAvailable(
+  Map row,
+  String key,
+  Document root,
+  List<String> path,
+) {
+  if (!_packetAvailable(row, key, root, path)) return false;
   if (!_accountFieldAvailable(row, key)) return false;
   if (!_datagramFieldAvailable(row, key, listener: false)) return false;
   final type = row['type'];
@@ -92,7 +98,7 @@ Iterable<String> runtimeSuggestedFields(Document root, List<String> path) {
     );
   }
   if (template == 'proxies/*' && value is Map) {
-    return names.where((key) => _proxyFieldAvailable(value, key));
+    return names.where((key) => _proxyFieldAvailable(value, key, root, path));
   }
   if (template == 'proxies/*/plugin-opts' ||
       template == 'proxies/*/obfs-opts') {
@@ -369,7 +375,9 @@ class RuntimeProtocolDraft {
         return type == 'http';
       }
     }
-    if (pattern == 'proxies/*') return _proxyFieldAvailable(row, key);
+    if (pattern == 'proxies/*') {
+      return _proxyFieldAvailable(row, key, root, path);
+    }
     if (pattern == 'listeners/*') {
       return _datagramFieldAvailable(row, key, listener: true);
     }
@@ -437,6 +445,13 @@ class RuntimeProtocolDraft {
     }
     if (pattern == 'proxy-groups/*') return _validateGroup();
     final listener = pattern == 'listeners/*';
+    if (!listener) {
+      final key = packetVersionIssue(data);
+      if (key != null &&
+          _packetSelection(data, root, path) == ProviderSelection.candidate) {
+        return issue(key);
+      }
+    }
     final issueForBranch = _validateDatagram(data, listener: listener);
     if (issueForBranch != null) return issueForBranch;
     final singlePort =

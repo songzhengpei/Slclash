@@ -82,6 +82,11 @@ class RuntimeFieldControl {
     if (value != null && value is! Map && value is! List) {
       text = value.toString();
     }
+    if (_packetChoice) {
+      // Even a weak or unknown scalar must go through the same safe menu.
+      kind = spec.packetVersion ? 'int' : 'string';
+      if (spec.packetVersion && !_hasPacketValue) text = '0';
+    }
     if (spec.rule) {
       final rule = splitRuntimeRule(text, classical: noTarget);
       type = rule.type;
@@ -158,7 +163,39 @@ class RuntimeFieldControl {
 
   bool get create =>
       kind == 'map' && value == null && (spec.named || spec.provider);
-  bool get ready => unsupported == null && (kind != 'bool' || flag != null);
+
+  // The menu never contains the literal value of an unknown option.
+  // A stored null, an absent key and an explicit empty encoding are distinct.
+  static const _keepPacket = 'keep-original';
+  late final bool _packetChoice =
+      value is! Map &&
+      value is! List &&
+      (spec.packetVersion || spec.packetEncoding || spec.packetRelay);
+  late final bool _hasPacketValue =
+      value != null || containsPath(spec.root, spec.path);
+  late final bool _opaquePacketFlag =
+      value is! bool &&
+      value is! int &&
+      value is! Map &&
+      value is! List &&
+      spec.packetFlag &&
+      _hasPacketValue;
+  bool _pickedPacket = false;
+  bool get _packetUnchanged =>
+      _hasPacketValue &&
+      (value == null
+          ? !_pickedPacket && text.isEmpty
+          : value.toString() == text);
+  bool get _waitingForPacketChoice =>
+      _packetChoice &&
+      !spec.packetVersion &&
+      !_hasPacketValue &&
+      !_pickedPacket &&
+      text.isEmpty;
+  bool get ready =>
+      unsupported == null &&
+      (kind != 'bool' || flag != null || _opaquePacketFlag) &&
+      !_waitingForPacketChoice;
   String get _required => t('请填写此项', 'Required');
   String get _invalidPort =>
       t('请输入 1 至 65535 的端口', 'Enter a port from 1 to 65535');
@@ -195,6 +232,14 @@ class RuntimeFieldControl {
       return null;
     }
 
+    if (_opaquePacketFlag) return flag ?? value;
+    if (_packetChoice) {
+      if (_packetUnchanged) return value;
+      if (_waitingForPacketChoice || !spec.choices!.contains(text)) {
+        return fail(t('请选择一项', 'Select an option'));
+      }
+      return spec.packetVersion ? int.parse(text) : text;
+    }
     if (create) {
       if (type.isEmpty) return fail(t('请选择类型', 'Choose a type'));
       final name = text.trim();
@@ -426,14 +471,19 @@ class RuntimeFieldControl {
 
     Widget select(
       String label,
-      String current,
+      String? current,
       Iterable<String> values,
       ValueChanged<String> assign, {
       Map<String, String> labels = const {},
     }) {
-      final options = {...values, if (current.isNotEmpty) current};
+      final options = {
+        ...values,
+        if (current != null && current.isNotEmpty) current,
+      };
       return DropdownButton<String>(
         isExpanded: true,
+        // Packet names may wrap at large scales in the small field dialog.
+        itemHeight: _packetChoice ? null : kMinInteractiveDimension,
         hint: Text(label, overflow: TextOverflow.ellipsis),
         value: options.contains(current) ? current : null,
         items: [
@@ -442,7 +492,9 @@ class RuntimeFieldControl {
               value: option,
               child: Text(
                 labels[option] ?? (option.isEmpty ? t('关闭', 'Off') : option),
-                overflow: TextOverflow.ellipsis,
+                overflow: _packetChoice
+                    ? TextOverflow.clip
+                    : TextOverflow.ellipsis,
               ),
             ),
         ],
@@ -515,6 +567,10 @@ class RuntimeFieldControl {
     final generic = spec.schema == null || spec.schema == 'any';
     final newMulti = spec.multiple && value is! List;
     final options = spec.choices;
+    final opaquePacket =
+        _packetChoice &&
+        _hasPacketValue &&
+        !options!.contains(value?.toString());
     final unit = switch (timeUnit) {
       'ns' => t('纳秒', 'ns'),
       'µs' => t('微秒', 'µs'),
@@ -557,6 +613,18 @@ class RuntimeFieldControl {
                 ? t('写入后可逐项编辑列表', 'Edit list items after applying')
                 : t('写入后可逐项编辑字段', 'Edit fields after applying'),
             style: c.typography.supporting,
+          )
+        else if (_opaquePacketFlag)
+          select(
+            t('请选择', 'Select'),
+            flag?.toString() ?? _keepPacket,
+            const [_keepPacket, 'true', 'false'],
+            (v) => flag = bool.tryParse(v),
+            labels: {
+              _keepPacket: t('保留原值', 'Keep original'),
+              'true': t('开启', 'On'),
+              'false': t('关闭', 'Off'),
+            },
           )
         else if (kind == 'bool' &&
             value is! bool &&
@@ -685,7 +753,28 @@ class RuntimeFieldControl {
             suggestions: scheme == 'rcode' ? _rcodes : null,
             secret: scheme != 'rcode',
           ),
-        ] else if (options != null)
+        ] else if (_packetChoice && options != null)
+          select(
+            t('请选择', 'Select'),
+            _waitingForPacketChoice
+                ? null
+                : opaquePacket && _packetUnchanged
+                ? _keepPacket
+                : text,
+            [...options, if (opaquePacket) _keepPacket],
+            (v) {
+              _pickedPacket = v != _keepPacket;
+              text = _pickedPacket ? v : value?.toString() ?? '';
+            },
+            labels: {
+              for (final v in options)
+                v:
+                    spec.packetChoiceLabel(v, t) ??
+                    (v.isEmpty ? t('自动', 'Auto') : v),
+              if (opaquePacket) _keepPacket: t('保留原值', 'Keep original'),
+            },
+          )
+        else if (options != null)
           select(
             t('请选择', 'Select'),
             text,

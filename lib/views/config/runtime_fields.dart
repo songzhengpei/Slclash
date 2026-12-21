@@ -252,6 +252,7 @@ String? _accountLabel(RuntimeFieldSpec spec, RuntimeTranslate t) {
 }
 
 String? _datagramLabel(RuntimeFieldSpec spec, RuntimeTranslate t) {
+  if (spec.packetLabel(t) case final label?) return label;
   final key = spec.path.last;
   final english = const {
     'obfs': 'Obfuscation',
@@ -291,6 +292,15 @@ String? _datagramSummary(
   RuntimeTranslate t,
 ) {
   if (value == null) return null;
+  if (spec.packetVersion || spec.packetEncoding || spec.packetRelay) {
+    return spec.packetChoiceLabel(value.toString(), t) ?? '••••';
+  }
+  if (spec.packetFlag) {
+    if (value is! bool && value is! int) return '••••';
+    return value == true || value is int && value != 0
+        ? t('开启', 'On')
+        : t('关闭', 'Off');
+  }
   if (spec.accountChoices case final known?) {
     if (!known.contains(value)) return '••••';
   }
@@ -436,7 +446,7 @@ extension _RuntimeFields on _RuntimeViewState {
   }
 
   String? _notice(List<String> p, RuntimeFieldReading reading, bool edited) {
-    final lines = <String>[];
+    final lines = <String>[?RuntimeFieldSpec(draft.values, p).packetNotice(t)];
     final comparison = projection.compare(p, readback);
     if (projection.providerSizes(readback).forPath(p) case final int n) {
       lines.add(
@@ -827,15 +837,19 @@ extension _RuntimeFields on _RuntimeViewState {
         for (final k in names) {
           final p = [...base, k];
           final value = valueAt(draft.values, p);
-          final account =
-              _accountNames.containsKey(k) &&
-                  (p.first == 'proxies' || p.first == 'proxy-providers')
-              ? _accountLabel(
-                  RuntimeFieldSpec(draft.values, p),
-                  (zh, en) => '$zh $en',
-                )
-              : null;
-          if (('${p.join('.')} ${_names[k] ?? ''} ${account ?? ''}')
+          String? protocolLabel;
+          if ((p.first == 'proxies' && p.length == 3) ||
+              (p.first == 'proxy-providers' &&
+                  p.length == 5 &&
+                  p[2] == 'payload') ||
+              (_accountNames.containsKey(k) &&
+                  (p.first == 'proxies' || p.first == 'proxy-providers'))) {
+            final field = RuntimeFieldSpec(draft.values, p);
+            String both(String zh, String en) => '$zh $en';
+            protocolLabel =
+                _accountLabel(field, both) ?? field.packetLabel(both);
+          }
+          if (('${p.join('.')} ${_names[k] ?? ''} ${protocolLabel ?? ''}')
               .toLowerCase()
               .contains(query)) {
             result.add(p);
@@ -963,11 +977,17 @@ extension _RuntimeFields on _RuntimeViewState {
             (p.length == 2 &&
                 projection.providerSizes(readback).forPath(p) != null)
         ? _notice(p, reading, edited)
-        : spec.tuicDisableSni
-        ? spec.decoderNote(t)
-        : const {'host-key', 'skip-cert-verify', 'headers', 'udp'}.contains(k)
-        ? spec.accountNotice(t)
-        : null;
+        : spec.packetNotice(t) ??
+              (spec.tuicDisableSni
+                  ? spec.decoderNote(t)
+                  : const {
+                      'host-key',
+                      'skip-cert-verify',
+                      'headers',
+                      'udp',
+                    }.contains(k)
+                  ? spec.accountNotice(t)
+                  : null);
     final summary = parent is List && value is! Map
         ? _summary(p, value)
         : label;
@@ -1359,7 +1379,10 @@ extension _RuntimeFields on _RuntimeViewState {
                       _displayPath(p).join(' / '),
                       style: context.typography.supporting,
                     ),
-                    if (adding && spec.accountType != null && notice != null)
+                    if (adding &&
+                        (spec.accountType != null ||
+                            spec.packetNotice(t) != null) &&
+                        notice != null)
                       Text(notice, style: context.typography.supporting),
                     if (!adding) ...[
                       const SizedBox(height: 8),
