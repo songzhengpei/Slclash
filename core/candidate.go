@@ -11,6 +11,7 @@ import (
 	"regexp"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 )
@@ -99,6 +100,9 @@ func applyCandidateLocked(req candidateRequest) candidateResult {
 	// Only restore an on-disk generation that was actually live before this call.
 	if oldDigest != "" && restoreDocumentLocked(oldDigest, old) {
 		result.Rollback = "restored"
+	} else {
+		// Neither document is active. Never leave a rejected generation's roots published.
+		ca.ResetCertificate()
 	}
 	return result
 }
@@ -223,6 +227,7 @@ func applyHotCandidateLocked(req candidateRequest, buf []byte) candidateResult {
 		revert := &UpdateParams{AllowLan: &g.AllowLan, MixedPort: &g.MixedPort, Mode: &g.Mode, LogLevel: &g.LogLevel, FindProcessMode: &g.FindProcessMode, TCPConcurrent: &g.TCPConcurrent, UnifiedDelay: &g.UnifiedDelay}
 		result := candidateResult{Stage: "listeners", Message: err.Error(), Rollback: "restored"}
 		if updateConfigLocked(revert) != nil {
+			ca.ResetCertificate()
 			stopListeners()
 			servicesReady = false
 			activeConfigSHA = ""

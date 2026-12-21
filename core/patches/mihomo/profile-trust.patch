@@ -1,0 +1,1146 @@
+diff --git a/adapter/outbound/anytls.go b/adapter/outbound/anytls.go
+index 9978661..725cd06 100644
+--- a/adapter/outbound/anytls.go
++++ b/adapter/outbound/anytls.go
+@@ -129,7 +129,7 @@ func NewAnyTLS(option AnyTLSOption) (*AnyTLS, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	restlsConfig, err := option.RestlsOpts.Parse(option.SNI, option.ClientFingerprint)
++	restlsConfig, err := option.RestlsOpts.parseWithRoots(option.SNI, option.ClientFingerprint, option.TrustRoots)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -151,6 +151,7 @@ func NewAnyTLS(option AnyTLSOption) (*AnyTLS, error) {
+ 		return nil, errors.New("security modes are mutually exclusive: " + strings.Join(securityModes, ", "))
+ 	}
+ 	tlsConfig := &vmess.TLSConfig{
++		RootCAs:           option.TrustRoots,
+ 		Host:              option.SNI,
+ 		SkipCertVerify:    option.SkipCertVerify,
+ 		NameCertVerify:    option.NameCertVerify,
+diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
+index cbd3c80..2ab94ea 100644
+--- a/adapter/outbound/base.go
++++ b/adapter/outbound/base.go
+@@ -2,6 +2,7 @@ package outbound
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"encoding/json"
+ 	"fmt"
+ 	"net"
+@@ -191,12 +192,13 @@ func (b *Base) Close() error {
+ }
+ 
+ type BasicOption struct {
+-	TFO         bool        `proxy:"tfo,omitempty"`
+-	MPTCP       bool        `proxy:"mptcp,omitempty"`
+-	Interface   string      `proxy:"interface-name,omitempty"`
+-	RoutingMark int         `proxy:"routing-mark,omitempty"`
+-	IPVersion   C.DNSPrefer `proxy:"ip-version,omitempty"`
+-	DialerProxy string      `proxy:"dialer-proxy,omitempty"` // don't apply this option into groups, but can set a group name in a proxy
++	TrustRoots  *x509.CertPool `proxy:"-" json:"-" yaml:"-"`
++	TFO         bool           `proxy:"tfo,omitempty"`
++	MPTCP       bool           `proxy:"mptcp,omitempty"`
++	Interface   string         `proxy:"interface-name,omitempty"`
++	RoutingMark int            `proxy:"routing-mark,omitempty"`
++	IPVersion   C.DNSPrefer    `proxy:"ip-version,omitempty"`
++	DialerProxy string         `proxy:"dialer-proxy,omitempty"` // don't apply this option into groups, but can set a group name in a proxy
+ 
+ 	//
+ 	// The following parameters are used internally, assign value by the structure decoder are disallowed
+diff --git a/adapter/outbound/http.go b/adapter/outbound/http.go
+index b5972c5..1bbccab 100644
+--- a/adapter/outbound/http.go
++++ b/adapter/outbound/http.go
+@@ -157,6 +157,7 @@ func NewHttp(option HttpOption) (*Http, error) {
+ 		}
+ 		var err error
+ 		tlsConfig, err = ca.GetTLSConfig(ca.Option{
++			RootCAs: option.TrustRoots,
+ 			TLSConfig: &tls.Config{
+ 				InsecureSkipVerify: option.SkipCertVerify,
+ 				ServerName:         sni,
+diff --git a/adapter/outbound/hysteria.go b/adapter/outbound/hysteria.go
+index 65061fb..6cec683 100644
+--- a/adapter/outbound/hysteria.go
++++ b/adapter/outbound/hysteria.go
+@@ -163,6 +163,7 @@ func NewHysteria(option HysteriaOption) (*Hysteria, error) {
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: option.TrustRoots,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         serverName,
+ 			InsecureSkipVerify: option.SkipCertVerify,
+diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
+index 835f5e0..e0d4d66 100644
+--- a/adapter/outbound/hysteria2.go
++++ b/adapter/outbound/hysteria2.go
+@@ -176,6 +176,7 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: option.TrustRoots,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         serverName,
+ 			InsecureSkipVerify: option.SkipCertVerify,
+@@ -277,6 +278,7 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 
+ 	if option.RealmOpts.Enable {
+ 		httpTLSClientConfig, err := ca.GetTLSConfig(ca.Option{
++			RootCAs: option.TrustRoots,
+ 			TLSConfig: &tls.Config{
+ 				ServerName:         option.RealmOpts.SNI,
+ 				InsecureSkipVerify: option.RealmOpts.SkipCertVerify,
+diff --git a/adapter/outbound/restls.go b/adapter/outbound/restls.go
+index 2c4a067..b14ca4d 100644
+--- a/adapter/outbound/restls.go
++++ b/adapter/outbound/restls.go
+@@ -1,6 +1,10 @@
+ package outbound
+ 
+-import "github.com/metacubex/mihomo/transport/restls"
++import (
++	"crypto/x509"
++
++	"github.com/metacubex/mihomo/transport/restls"
++)
+ 
+ type RestlsOptions struct {
+ 	Password     string `proxy:"password,omitempty"`
+@@ -9,8 +13,12 @@ type RestlsOptions struct {
+ }
+ 
+ func (o RestlsOptions) Parse(serverName, clientFingerprint string) (*restls.Config, error) {
++	return o.parseWithRoots(serverName, clientFingerprint, nil)
++}
++
++func (o RestlsOptions) parseWithRoots(serverName, clientFingerprint string, roots *x509.CertPool) (*restls.Config, error) {
+ 	if o.Password == "" && o.VersionHint == "" && o.RestlsScript == "" {
+ 		return nil, nil
+ 	}
+-	return restls.NewRestlsConfig(serverName, o.Password, o.VersionHint, o.RestlsScript, clientFingerprint)
++	return restls.NewRestlsConfigWithRoots(serverName, o.Password, o.VersionHint, o.RestlsScript, clientFingerprint, roots)
+ }
+diff --git a/adapter/outbound/shadowquic.go b/adapter/outbound/shadowquic.go
+index 0322efa..fc86ce1 100644
+--- a/adapter/outbound/shadowquic.go
++++ b/adapter/outbound/shadowquic.go
+@@ -96,7 +96,7 @@ func NewShadowQuic(option ShadowQuicOption) (*ShadowQuic, error) {
+ 		ServerName: serverName,
+ 		MinVersion: tls.VersionTLS13,
+ 		Time:       ntp.Now,
+-		RootCAs:    ca.GetCertPool(),
++		RootCAs:    ca.RootsOrCurrent(option.TrustRoots),
+ 	}
+ 	if option.ALPN != nil {
+ 		tlsConfig.NextProtos = option.ALPN
+diff --git a/adapter/outbound/shadowsocks.go b/adapter/outbound/shadowsocks.go
+index 0e33844..55bb704 100644
+--- a/adapter/outbound/shadowsocks.go
++++ b/adapter/outbound/shadowsocks.go
+@@ -351,6 +351,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 		}
+ 		obfsMode = opts.Mode
+ 		v2rayOption = &v2rayObfs.Option{
++			RootCAs:                  option.TrustRoots,
+ 			Host:                     opts.Host,
+ 			Path:                     opts.Path,
+ 			Headers:                  opts.Headers,
+@@ -384,6 +385,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 		}
+ 		obfsMode = opts.Mode
+ 		gostOption = &gost.Option{
++			RootCAs: option.TrustRoots,
+ 			Host:    opts.Host,
+ 			Path:    opts.Path,
+ 			Headers: opts.Headers,
+@@ -414,6 +416,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 		}
+ 
+ 		shadowTLSOpt = &shadowtls.ShadowTLSOption{
++			RootCAs:           option.TrustRoots,
+ 			Password:          opt.Password,
+ 			Host:              opt.Host,
+ 			Fingerprint:       opt.Fingerprint,
+@@ -437,7 +440,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 			return nil, fmt.Errorf("ss %s initialize restls-plugin error: %w", addr, err)
+ 		}
+ 
+-		restlsConfig, err = restls.NewRestlsConfig(restlsOpt.Host, restlsOpt.Password, restlsOpt.VersionHint, restlsOpt.RestlsScript, option.ClientFingerprint)
++		restlsConfig, err = restls.NewRestlsConfigWithRoots(restlsOpt.Host, restlsOpt.Password, restlsOpt.VersionHint, restlsOpt.RestlsScript, option.ClientFingerprint, option.TrustRoots)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("ss %s initialize restls-plugin error: %w", addr, err)
+ 		}
+diff --git a/adapter/outbound/snell.go b/adapter/outbound/snell.go
+index ce5c58c..c23d661 100644
+--- a/adapter/outbound/snell.go
++++ b/adapter/outbound/snell.go
+@@ -194,6 +194,7 @@ func NewSnell(option SnellOption) (*Snell, error) {
+ 		}
+ 
+ 		shadowTLSOpt = &shadowtls.ShadowTLSOption{
++			RootCAs:           option.TrustRoots,
+ 			Password:          opt.Password,
+ 			Host:              opt.Host,
+ 			Fingerprint:       opt.Fingerprint,
+@@ -217,7 +218,7 @@ func NewSnell(option SnellOption) (*Snell, error) {
+ 		}
+ 
+ 		var err error
+-		restlsConfig, err = restls.NewRestlsConfig(opt.Host, opt.Password, opt.VersionHint, opt.RestlsScript, option.ClientFingerprint)
++		restlsConfig, err = restls.NewRestlsConfigWithRoots(opt.Host, opt.Password, opt.VersionHint, opt.RestlsScript, option.ClientFingerprint, option.TrustRoots)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("snell %s initialize restls-plugin error: %w", addr, err)
+ 		}
+diff --git a/adapter/outbound/socks5.go b/adapter/outbound/socks5.go
+index 7f3f111..5f9ebe2 100644
+--- a/adapter/outbound/socks5.go
++++ b/adapter/outbound/socks5.go
+@@ -175,6 +175,7 @@ func NewSocks5(option Socks5Option) (*Socks5, error) {
+ 	if option.TLS {
+ 		var err error
+ 		tlsConfig, err = ca.GetTLSConfig(ca.Option{
++			RootCAs: option.TrustRoots,
+ 			TLSConfig: &tls.Config{
+ 				InsecureSkipVerify: option.SkipCertVerify,
+ 				ServerName:         option.Server,
+diff --git a/adapter/outbound/sudoku.go b/adapter/outbound/sudoku.go
+index 8c371d3..bf09b45 100644
+--- a/adapter/outbound/sudoku.go
++++ b/adapter/outbound/sudoku.go
+@@ -306,6 +306,7 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+ 			}
+ 			if cerr == nil && client != nil {
+ 				c, err = client.DialTunnel(ctx, httpmask.TunnelDialOptions{
++					RootCAs:      s.option.TrustRoots,
+ 					Mode:         cfg.HTTPMaskMode,
+ 					TLSEnabled:   cfg.HTTPMaskTLSEnabled,
+ 					HostOverride: cfg.HTTPMaskHost,
+@@ -395,6 +396,7 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+ 	s.httpMaskMu.Unlock()
+ 
+ 	client, err := httpmask.NewTunnelClient(cfg.ServerAddress, httpmask.TunnelClientOptions{
++		RootCAs:      s.option.TrustRoots,
+ 		TLSEnabled:   cfg.HTTPMaskTLSEnabled,
+ 		HostOverride: cfg.HTTPMaskHost,
+ 		DialContext:  s.dialer.DialContext,
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 9a9511d..b39be19 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -163,7 +163,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
+ 			return pc, err
+ 		},
+-		ExtraRootCAs: ca.GetCertPool(),
++		ExtraRootCAs: ca.RootsOrCurrent(option.TrustRoots),
+ 		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
+ 			log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
+ 			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+diff --git a/adapter/outbound/trojan.go b/adapter/outbound/trojan.go
+index d581e80..3a4c407 100644
+--- a/adapter/outbound/trojan.go
++++ b/adapter/outbound/trojan.go
+@@ -110,6 +110,7 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 
+ 		if t.shadowTLSConfig != nil || t.restlsConfig != nil || t.jlsConfig != nil {
+ 			c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
++				RootCAs:           t.option.TrustRoots,
+ 				Host:              t.option.SNI,
+ 				SkipCertVerify:    t.option.SkipCertVerify,
+ 				NameCertVerify:    t.option.NameCertVerify,
+@@ -128,6 +129,7 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 		} else {
+ 			wsOpts.TLS = true
+ 			wsOpts.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++				RootCAs: t.option.TrustRoots,
+ 				TLSConfig: &tls.Config{
+ 					NextProtos:         alpn,
+ 					MinVersion:         tls.VersionTLS12,
+@@ -155,6 +157,7 @@ func (t *Trojan) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.
+ 			alpn = t.option.ALPN
+ 		}
+ 		c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
++			RootCAs:           t.option.TrustRoots,
+ 			Host:              t.option.SNI,
+ 			SkipCertVerify:    t.option.SkipCertVerify,
+ 			NameCertVerify:    t.option.NameCertVerify,
+@@ -314,7 +317,7 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	t.restlsConfig, err = option.RestlsOpts.Parse(option.SNI, option.ClientFingerprint)
++	t.restlsConfig, err = option.RestlsOpts.parseWithRoots(option.SNI, option.ClientFingerprint, option.TrustRoots)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -367,6 +370,7 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
+ 		}
+ 
+ 		tlsConfig := &vmess.TLSConfig{
++			RootCAs:           option.TrustRoots,
+ 			Host:              option.SNI,
+ 			SkipCertVerify:    option.SkipCertVerify,
+ 			NameCertVerify:    option.NameCertVerify,
+diff --git a/adapter/outbound/trusttunnel.go b/adapter/outbound/trusttunnel.go
+index 3a0a6d0..c2e088b 100644
+--- a/adapter/outbound/trusttunnel.go
++++ b/adapter/outbound/trusttunnel.go
+@@ -138,6 +138,7 @@ func NewTrustTunnel(option TrustTunnelOption) (*TrustTunnel, error) {
+ 		return nil, err
+ 	}
+ 	tlsConfig := &vmess.TLSConfig{
++		RootCAs:           option.TrustRoots,
+ 		Host:              option.SNI,
+ 		SkipCertVerify:    option.SkipCertVerify,
+ 		NameCertVerify:    option.NameCertVerify,
+diff --git a/adapter/outbound/tuic.go b/adapter/outbound/tuic.go
+index 9b61418..1a11b85 100644
+--- a/adapter/outbound/tuic.go
++++ b/adapter/outbound/tuic.go
+@@ -143,6 +143,7 @@ func NewTuic(option TuicOption) (*Tuic, error) {
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: option.TrustRoots,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         serverName,
+ 			InsecureSkipVerify: option.SkipCertVerify,
+diff --git a/adapter/outbound/vless.go b/adapter/outbound/vless.go
+index 1e5b168..e9805a7 100644
+--- a/adapter/outbound/vless.go
++++ b/adapter/outbound/vless.go
+@@ -184,6 +184,7 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 
+ 			if v.shadowTLSConfig != nil || v.restlsConfig != nil || v.jlsConfig != nil {
+ 				c, err = vmess.StreamTLSConn(ctx, c, &vmess.TLSConfig{
++					RootCAs:           v.option.TrustRoots,
+ 					Host:              serverName,
+ 					SkipCertVerify:    v.option.SkipCertVerify,
+ 					NameCertVerify:    v.option.NameCertVerify,
+@@ -202,6 +203,7 @@ func (v *Vless) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 			} else {
+ 				wsOpts.TLS = true
+ 				wsOpts.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++					RootCAs: v.option.TrustRoots,
+ 					TLSConfig: &tls.Config{
+ 						ServerName:         serverName,
+ 						InsecureSkipVerify: v.option.SkipCertVerify,
+@@ -308,6 +310,7 @@ func (v *Vless) streamTLSConn(ctx context.Context, conn net.Conn, isH2 bool) (ne
+ 		host, _, _ := net.SplitHostPort(v.addr)
+ 
+ 		tlsOpts := vmess.TLSConfig{
++			RootCAs:           v.option.TrustRoots,
+ 			Host:              host,
+ 			SkipCertVerify:    v.option.SkipCertVerify,
+ 			NameCertVerify:    v.option.NameCertVerify,
+@@ -521,7 +524,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	v.restlsConfig, err = option.RestlsOpts.Parse(option.ServerName, option.ClientFingerprint)
++	v.restlsConfig, err = option.RestlsOpts.parseWithRoots(option.ServerName, option.ClientFingerprint, option.TrustRoots)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -583,6 +586,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 		var tlsConfig *vmess.TLSConfig
+ 		if option.TLS {
+ 			tlsConfig = &vmess.TLSConfig{
++				RootCAs:           option.TrustRoots,
+ 				Host:              option.ServerName,
+ 				SkipCertVerify:    option.SkipCertVerify,
+ 				NameCertVerify:    option.NameCertVerify,
+@@ -676,6 +680,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 				func(ctx context.Context, cfg *quic.Config) (*quic.Conn, error) {
+ 					host, _, _ := net.SplitHostPort(v.addr)
+ 					tlsOpts := &vmess.TLSConfig{
++						RootCAs:           option.TrustRoots,
+ 						Host:              host,
+ 						SkipCertVerify:    v.option.SkipCertVerify,
+ 						NameCertVerify:    v.option.NameCertVerify,
+@@ -749,7 +754,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 			}
+ 			downloadRestlsConfig := v.restlsConfig
+ 			if ds.RestlsOpts != nil {
+-				downloadRestlsConfig, err = ds.RestlsOpts.Parse(downloadServerName, downloadClientFingerprint)
++				downloadRestlsConfig, err = ds.RestlsOpts.parseWithRoots(downloadServerName, downloadClientFingerprint, option.TrustRoots)
+ 				if err != nil {
+ 					return nil, err
+ 				}
+@@ -836,6 +841,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 							host, _, _ := net.SplitHostPort(downloadAddr)
+ 
+ 							tlsOpts := vmess.TLSConfig{
++								RootCAs:           option.TrustRoots,
+ 								Host:              host,
+ 								SkipCertVerify:    downloadSkipCertVerify,
+ 								NameCertVerify:    downloadNameCertVerify,
+@@ -867,6 +873,7 @@ func NewVless(option VlessOption) (*Vless, error) {
+ 					func(ctx context.Context, cfg *quic.Config) (*quic.Conn, error) {
+ 						host, _, _ := net.SplitHostPort(downloadAddr)
+ 						tlsOpts := &vmess.TLSConfig{
++							RootCAs:           option.TrustRoots,
+ 							Host:              host,
+ 							SkipCertVerify:    downloadSkipCertVerify,
+ 							NameCertVerify:    downloadNameCertVerify,
+diff --git a/adapter/outbound/vmess.go b/adapter/outbound/vmess.go
+index bb8b267..6af02a6 100644
+--- a/adapter/outbound/vmess.go
++++ b/adapter/outbound/vmess.go
+@@ -205,6 +205,7 @@ func (v *Vmess) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 
+ 			if v.shadowTLSConfig != nil || v.restlsConfig != nil || v.jlsConfig != nil {
+ 				c, err = mihomoVMess.StreamTLSConn(ctx, c, &mihomoVMess.TLSConfig{
++					RootCAs:           v.option.TrustRoots,
+ 					Host:              serverName,
+ 					SkipCertVerify:    v.option.SkipCertVerify,
+ 					NameCertVerify:    v.option.NameCertVerify,
+@@ -228,6 +229,7 @@ func (v *Vmess) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.M
+ 			} else {
+ 				wsOpts.TLS = true
+ 				wsOpts.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++					RootCAs: v.option.TrustRoots,
+ 					TLSConfig: &tls.Config{
+ 						ServerName:         serverName,
+ 						InsecureSkipVerify: v.option.SkipCertVerify,
+@@ -349,6 +351,7 @@ func (v *Vmess) streamTLSConn(ctx context.Context, conn net.Conn, isH2 bool) (ne
+ 		host, _, _ := net.SplitHostPort(v.addr)
+ 
+ 		tlsOpts := mihomoVMess.TLSConfig{
++			RootCAs:           v.option.TrustRoots,
+ 			Host:              host,
+ 			SkipCertVerify:    v.option.SkipCertVerify,
+ 			NameCertVerify:    v.option.NameCertVerify,
+@@ -531,7 +534,7 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	v.restlsConfig, err = option.RestlsOpts.Parse(option.ServerName, option.ClientFingerprint)
++	v.restlsConfig, err = option.RestlsOpts.parseWithRoots(option.ServerName, option.ClientFingerprint, option.TrustRoots)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -628,6 +631,7 @@ func NewVmess(option VmessOption) (*Vmess, error) {
+ 		var tlsConfig *mihomoVMess.TLSConfig
+ 		if option.TLS {
+ 			tlsConfig = &mihomoVMess.TLSConfig{
++				RootCAs:           option.TrustRoots,
+ 				Host:              option.ServerName,
+ 				SkipCertVerify:    option.SkipCertVerify,
+ 				NameCertVerify:    option.NameCertVerify,
+diff --git a/adapter/parser.go b/adapter/parser.go
+index 68bccdb..fb400d4 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -1,6 +1,7 @@
+ package adapter
+ 
+ import (
++	"crypto/x509"
+ 	"fmt"
+ 
+ 	"github.com/metacubex/mihomo/adapter/outbound"
+@@ -17,6 +18,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ 
+ 	opt := applyProxyOptions(options...)
+ 	basicOption := outbound.BasicOption{
++		TrustRoots:   opt.TrustRoots,
+ 		DialerForAPI: opt.DialerForAPI,
+ 		TunnelForAPI: opt.TunnelForAPI,
+ 		ProviderName: opt.ProviderName,
+@@ -250,6 +252,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ }
+ 
+ type proxyOption struct {
++	TrustRoots   *x509.CertPool
+ 	DialerForAPI C.Dialer
+ 	TunnelForAPI C.Tunnel
+ 	ProviderName string
+@@ -265,6 +268,10 @@ func applyProxyOptions(options ...ProxyOption) proxyOption {
+ 
+ type ProxyOption func(opt *proxyOption)
+ 
++func WithTrustRoots(pool *x509.CertPool) ProxyOption {
++	return func(opt *proxyOption) { opt.TrustRoots = pool }
++}
++
+ func WithDialerForAPI(dialer C.Dialer) ProxyOption {
+ 	return func(opt *proxyOption) {
+ 		opt.DialerForAPI = dialer
+diff --git a/adapter/provider/parser.go b/adapter/provider/parser.go
+index 5d01793..b413915 100644
+--- a/adapter/provider/parser.go
++++ b/adapter/provider/parser.go
+@@ -5,6 +5,7 @@ import (
+ 	"fmt"
+ 	"time"
+ 
++	"github.com/metacubex/mihomo/adapter"
+ 	"github.com/metacubex/mihomo/common/structure"
+ 	"github.com/metacubex/mihomo/common/utils"
+ 	"github.com/metacubex/mihomo/component/resource"
+@@ -44,7 +45,7 @@ type proxyProviderSchema struct {
+ 	Header      map[string][]string `provider:"header,omitempty"`
+ }
+ 
+-func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel) (P.ProxyProvider, error) {
++func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel, options ...adapter.ProxyOption) (P.ProxyProvider, error) {
+ 	decoder := structure.NewDecoder(structure.Option{TagName: "provider", WeaklyTypedInput: true})
+ 
+ 	schema := &proxyProviderSchema{
+@@ -70,7 +71,7 @@ func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel) (P
+ 	}
+ 	hc := NewHealthCheck([]C.Proxy{}, schema.HealthCheck.URL, uint(schema.HealthCheck.TestTimeout), hcInterval, schema.HealthCheck.Lazy, expectedStatus)
+ 
+-	parser, err := NewProxiesParser(name, tunnel, schema.Filter, schema.ExcludeFilter, schema.ExcludeType, schema.DialerProxy, schema.Override, schema.AgeSecretKey)
++	parser, err := NewProxiesParser(name, tunnel, schema.Filter, schema.ExcludeFilter, schema.ExcludeType, schema.DialerProxy, schema.Override, schema.AgeSecretKey, options...)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/adapter/provider/provider.go b/adapter/provider/provider.go
+index 3abb8e2..dee4931 100644
+--- a/adapter/provider/provider.go
++++ b/adapter/provider/provider.go
+@@ -341,7 +341,7 @@ func (cp *CompatibleProvider) Close() error {
+ 	return cp.compatibleProvider.Close()
+ }
+ 
+-func NewProxiesParser(pdName string, tunnel C.Tunnel, filter string, excludeFilter string, excludeType string, dialerProxy string, override overrideSchema, ageSecretKey string) (resource.Parser[[]C.Proxy], error) {
++func NewProxiesParser(pdName string, tunnel C.Tunnel, filter string, excludeFilter string, excludeType string, dialerProxy string, override overrideSchema, ageSecretKey string, options ...adapter.ProxyOption) (resource.Parser[[]C.Proxy], error) {
+ 	var excludeTypeArray []string
+ 	if excludeType != "" {
+ 		excludeTypeArray = strings.Split(excludeType, "|")
+@@ -447,7 +447,7 @@ func NewProxiesParser(pdName string, tunnel C.Tunnel, filter string, excludeFilt
+ 					return nil, fmt.Errorf("proxy %d override error: %w", idx, err)
+ 				}
+ 
+-				proxy, err := adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(tunnel), adapter.WithProviderName(pdName))
++				proxy, err := adapter.ParseProxy(mapping, append([]adapter.ProxyOption{adapter.WithTunnelForAPI(tunnel), adapter.WithProviderName(pdName)}, options...)...)
+ 				if err != nil {
+ 					return nil, fmt.Errorf("proxy %d error: %w", idx, err)
+ 				}
+diff --git a/component/ca/candidate_test.go b/component/ca/candidate_test.go
+new file mode 100644
+index 0000000..5d985cd
+--- /dev/null
++++ b/component/ca/candidate_test.go
+@@ -0,0 +1,45 @@
++package ca
++
++import (
++	"encoding/pem"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++)
++
++func TestTrustPoolIsolation(t *testing.T) {
++	old := GetCertPool()
++	defer PublishCertPool(old)
++	stub := httptest.NewTLSServer(http.NotFoundHandler())
++	defer stub.Close()
++	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: stub.Certificate().Raw}))
++	baseline, err := NewCertPool(nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	PublishCertPool(baseline)
++	next, err := NewCertPool([]string{cert})
++	if err != nil || next.Equal(baseline) || GetCertPool() != baseline {
++		t.Fatal("candidate leaked or ignored its certificate")
++	}
++	if _, err = NewCertPool([]string{cert, "PRIVATE_BAD_CERT"}); err == nil || strings.Contains(err.Error(), "PRIVATE") || GetCertPool() != baseline {
++		t.Fatal("invalid certificate changed live state or leaked input")
++	}
++	cfg, err := GetTLSConfig(Option{RootCAs: next})
++	if err != nil || cfg.RootCAs != next || cfg.InsecureSkipVerify {
++		t.Fatal("TLS verification did not use the candidate")
++	}
++	strict, err := GetTLSConfig(Option{ZeroTrust: true, RootCAs: next})
++	if err != nil || strict.RootCAs != zeroTrustCertPool() || strict.RootCAs == next || strict.InsecureSkipVerify {
++		t.Fatal("explicit trust overrode zero trust")
++	}
++	PublishCertPool(next)
++	if GetCertPool() != next {
++		t.Fatal("not published")
++	}
++	ResetCertificate()
++	if !GetCertPool().Equal(baseline) || cfg.RootCAs != next {
++		t.Fatal("reset did not preserve previous snapshot")
++	}
++}
+diff --git a/component/ca/config.go b/component/ca/config.go
+index 0ee9995..2278029 100644
+--- a/component/ca/config.go
++++ b/component/ca/config.go
+@@ -24,47 +24,72 @@ var _CaCertificates []byte
+ var DisableEmbedCa, _ = strconv.ParseBool(os.Getenv("DISABLE_EMBED_CA"))
+ var DisableSystemCa, _ = strconv.ParseBool(os.Getenv("DISABLE_SYSTEM_CA"))
+ 
+-func AddCertificate(certificate string) error {
+-	mutex.Lock()
+-	defer mutex.Unlock()
++// NewCertPool prepares private roots for a candidate without changing live
++// requests. Never include the input in errors, including malformed material.
++func NewCertPool(certs []string) (*x509.CertPool, error) {
++	var pool *x509.CertPool
++	if !DisableSystemCa {
++		pool, _ = x509.SystemCertPool()
++	}
++	if pool == nil {
++		pool = x509.NewCertPool()
++	}
++	if !DisableEmbedCa {
++		pool.AppendCertsFromPEM(_CaCertificates)
++	}
++	for i, cert := range certs {
++		if !appendCertificate(pool, cert) {
++			return nil, fmt.Errorf("tls.custom-certifactes[%d]: invalid certificate", i)
++		}
++	}
++	return pool, nil
++}
+ 
+-	if certificate == "" {
+-		return fmt.Errorf("certificate is empty")
++func appendCertificate(pool *x509.CertPool, certificate string) bool {
++	if pool.AppendCertsFromPEM([]byte(certificate)) {
++		return true
++	}
++	cert, err := x509.ParseCertificate([]byte(certificate))
++	if err != nil {
++		return false
+ 	}
++	pool.AddCert(cert)
++	return true
++}
+ 
++func AddCertificate(certificate string) error {
++	mutex.Lock()
++	defer mutex.Unlock()
+ 	if globalCertPool == nil {
+ 		initializeCertPool()
+ 	}
+-
+-	if globalCertPool.AppendCertsFromPEM([]byte(certificate)) {
+-		return nil
+-	} else if cert, err := x509.ParseCertificate([]byte(certificate)); err == nil {
+-		globalCertPool.AddCert(cert)
+-		return nil
+-	} else {
+-		return fmt.Errorf("add certificate failed")
++	next := globalCertPool.Clone()
++	if !appendCertificate(next, certificate) {
++		return errors.New("invalid certificate")
+ 	}
++	globalCertPool = next
++	return nil
+ }
+ 
+ func initializeCertPool() {
+-	var err error
+-	if DisableSystemCa {
+-		globalCertPool = x509.NewCertPool()
+-	} else {
+-		globalCertPool, err = x509.SystemCertPool()
+-		if err != nil {
+-			globalCertPool = x509.NewCertPool()
+-		}
+-	}
+-	if !DisableEmbedCa {
+-		globalCertPool.AppendCertsFromPEM(_CaCertificates)
+-	}
++	globalCertPool, _ = NewCertPool(nil)
+ }
+ 
+-func ResetCertificate() {
++func ResetCertificate() { PublishCertPool(nil) }
++
++// Publish only after parsing succeeds. Previously constructed transports
++// retain their own immutable snapshot.
++func PublishCertPool(pool *x509.CertPool) {
+ 	mutex.Lock()
+ 	defer mutex.Unlock()
+-	initializeCertPool()
++	globalCertPool = pool
++}
++
++func RootsOrCurrent(pool *x509.CertPool) *x509.CertPool {
++	if pool != nil {
++		return pool
++	}
++	return GetCertPool()
+ }
+ 
+ func GetCertPool() *x509.CertPool {
+@@ -77,6 +102,7 @@ func GetCertPool() *x509.CertPool {
+ }
+ 
+ type Option struct {
++	RootCAs        *x509.CertPool
+ 	TLSConfig      *tls.Config
+ 	Fingerprint    string
+ 	NameCertVerify string
+@@ -95,7 +121,7 @@ func GetTLSConfig(opt Option) (tlsConfig *tls.Config, err error) {
+ 	if opt.ZeroTrust {
+ 		tlsConfig.RootCAs = zeroTrustCertPool()
+ 	} else {
+-		tlsConfig.RootCAs = GetCertPool()
++		tlsConfig.RootCAs = RootsOrCurrent(opt.RootCAs)
+ 	}
+ 
+ 	if len(opt.Fingerprint) > 0 {
+diff --git a/config/config.go b/config/config.go
+index cc8c101..2625cb6 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -1,6 +1,7 @@
+ package config
+ 
+ import (
++	"crypto/x509"
+ 	"errors"
+ 	"fmt"
+ 	"net"
+@@ -20,6 +21,7 @@ import (
+ 	"github.com/metacubex/mihomo/common/yaml"
+ 	"github.com/metacubex/mihomo/component/age"
+ 	"github.com/metacubex/mihomo/component/auth"
++	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/cidr"
+ 	"github.com/metacubex/mihomo/component/fakeip"
+ 	"github.com/metacubex/mihomo/component/geodata"
+@@ -183,6 +185,7 @@ type Profile struct {
+ 
+ // TLS config
+ type TLS struct {
++	RootCAs         *x509.CertPool `json:"-" yaml:"-"`
+ 	Certificate     string
+ 	PrivateKey      string
+ 	ClientAuthType  string
+@@ -675,7 +678,7 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
+ 	}
+ 	config.TLS = tlsCfg
+ 
+-	proxies, providers, err := parseProxies(rawCfg)
++	proxies, providers, err := parseProxies(rawCfg, adapter.WithTrustRoots(tlsCfg.RootCAs))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -867,7 +870,12 @@ func parseProfile(cfg *RawConfig) (*Profile, error) {
+ }
+ 
+ func parseTLS(cfg *RawConfig) (*TLS, error) {
++	roots, err := ca.NewCertPool(cfg.TLS.CustomTrustCert)
++	if err != nil {
++		return nil, err
++	}
+ 	return &TLS{
++		RootCAs:         roots,
+ 		Certificate:     cfg.TLS.Certificate,
+ 		PrivateKey:      cfg.TLS.PrivateKey,
+ 		ClientAuthType:  cfg.TLS.ClientAuthType,
+@@ -877,7 +885,7 @@ func parseTLS(cfg *RawConfig) (*TLS, error) {
+ 	}, nil
+ }
+ 
+-func parseProxies(cfg *RawConfig) (proxies map[string]C.Proxy, providersMap map[string]P.ProxyProvider, err error) {
++func parseProxies(cfg *RawConfig, options ...adapter.ProxyOption) (proxies map[string]C.Proxy, providersMap map[string]P.ProxyProvider, err error) {
+ 	proxies = make(map[string]C.Proxy)
+ 	providersMap = make(map[string]P.ProxyProvider)
+ 	proxiesConfig := cfg.Proxy
+@@ -900,7 +908,7 @@ func parseProxies(cfg *RawConfig) (proxies map[string]C.Proxy, providersMap map[
+ 
+ 	// parse proxy
+ 	for idx, mapping := range proxiesConfig {
+-		proxy, err := adapter.ParseProxy(mapping, adapter.WithTunnelForAPI(T.Tunnel))
++		proxy, err := adapter.ParseProxy(mapping, append(options, adapter.WithTunnelForAPI(T.Tunnel))...)
+ 		if err != nil {
+ 			return nil, nil, fmt.Errorf("proxy %d: %w", idx, err)
+ 		}
+@@ -937,7 +945,7 @@ func parseProxies(cfg *RawConfig) (proxies map[string]C.Proxy, providersMap map[
+ 			return nil, nil, fmt.Errorf("can not defined a provider called `%s`", provider.ReservedName)
+ 		}
+ 
+-		pd, err := provider.ParseProxyProvider(name, mapping, T.Tunnel)
++		pd, err := provider.ParseProxyProvider(name, mapping, T.Tunnel, options...)
+ 		if err != nil {
+ 			return nil, nil, fmt.Errorf("parse proxy provider %s error: %w", name, err)
+ 		}
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index f9aea4a..c2af128 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -88,12 +88,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 
+ 	tunnel.OnSuspend()
+ 
+-	ca.ResetCertificate()
+-	for _, c := range cfg.TLS.CustomTrustCert {
+-		if err := ca.AddCertificate(c); err != nil {
+-			log.Warnln("%s\nadd error: %s", c, err.Error())
+-		}
+-	}
++	ca.PublishCertPool(cfg.TLS.RootCAs)
+ 
+ 	updateExperimental(cfg.Experimental)
+ 	updateUsers(cfg.Users, cfg.General)
+diff --git a/transport/gost/websocket.go b/transport/gost/websocket.go
+index d4e03a3..4bbb97d 100644
+--- a/transport/gost/websocket.go
++++ b/transport/gost/websocket.go
+@@ -2,6 +2,7 @@ package gost
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -15,6 +16,7 @@ import (
+ 
+ // Option is options of gost websocket
+ type Option struct {
++	RootCAs        *x509.CertPool
+ 	Host           string
+ 	Port           string
+ 	Path           string
+@@ -65,6 +67,7 @@ func NewGostWebsocket(ctx context.Context, conn net.Conn, option *Option) (net.C
+ 	if option.TLS {
+ 		config.TLS = true
+ 		config.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++			RootCAs: option.RootCAs,
+ 			TLSConfig: &tls.Config{
+ 				ServerName:         option.Host,
+ 				InsecureSkipVerify: option.SkipCertVerify,
+diff --git a/transport/jls/jls.go b/transport/jls/jls.go
+index 1ca20fa..b317c70 100644
+--- a/transport/jls/jls.go
++++ b/transport/jls/jls.go
+@@ -3,6 +3,7 @@ package jls
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/x509"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+@@ -33,6 +34,7 @@ var (
+ type User = tls.JLSUser
+ 
+ type ClientConfig struct {
++	RootCAs *x509.CertPool
+ 	Config
+ 
+ 	ServerName        string
+@@ -102,7 +104,7 @@ func NewClient(ctx context.Context, conn net.Conn, config *ClientConfig) (net.Co
+ 	tlsConn := tls.Client(conn, &tls.Config{
+ 		ServerName: config.ServerName,
+ 		NextProtos: append([]string(nil), alpn...),
+-		RootCAs:    ca.GetCertPool(),
++		RootCAs:    ca.RootsOrCurrent(config.RootCAs),
+ 		Time:       ntp.Now,
+ 		JLSConfig: &tls.JLSConfig{
+ 			Enable: true,
+diff --git a/transport/jls/utls.go b/transport/jls/utls.go
+index 68680fd..10d0c58 100644
+--- a/transport/jls/utls.go
++++ b/transport/jls/utls.go
+@@ -42,6 +42,7 @@ func newUTLSClient(ctx context.Context, conn net.Conn, config *ClientConfig) (ne
+ 	}
+ 
+ 	verifier := &utlsJLSVerifier{
++		roots:      config.RootCAs,
+ 		user:       config.User,
+ 		serverName: config.ServerName,
+ 	}
+@@ -159,6 +160,7 @@ func utlsClientHelloSupportsTLS13(hello *utls.PubClientHelloMsg) bool {
+ }
+ 
+ type utlsJLSVerifier struct {
++	roots *x509.CertPool
+ 	*utls.UConn
+ 	user          User
+ 	serverName    string
+@@ -170,7 +172,7 @@ func (v *utlsJLSVerifier) VerifyConnection(state utls.ConnectionState) error {
+ 	// JLS v3 does not permit HelloRetryRequest at any stage. uTLS replaces
+ 	// HandshakeState.Hello when it sends the second ClientHello.
+ 	if !bytes.Equal(v.clientHello, v.HandshakeState.Hello.Raw) {
+-		return verifyUTLSCertificate(state, v.serverName)
++		return verifyUTLSCertificate(state, v.serverName, v.roots)
+ 	}
+ 	serverHello := v.HandshakeState.ServerHello
+ 	if serverHello == nil {
+@@ -181,19 +183,19 @@ func (v *utlsJLSVerifier) VerifyConnection(state utls.ConnectionState) error {
+ 		return err
+ 	}
+ 	if !jlsCheckFakeRandom(v.user, serverHello.Random, authData) {
+-		return verifyUTLSCertificate(state, v.serverName)
++		return verifyUTLSCertificate(state, v.serverName, v.roots)
+ 	}
+ 	v.authenticated = true
+ 	return nil
+ }
+ 
+-func verifyUTLSCertificate(state utls.ConnectionState, serverName string) error {
++func verifyUTLSCertificate(state utls.ConnectionState, serverName string, roots *x509.CertPool) error {
+ 	certificates := state.PeerCertificates
+ 	if len(certificates) == 0 {
+ 		return errors.New("jls: fallback server sent no certificates")
+ 	}
+ 	opts := x509.VerifyOptions{
+-		Roots:         ca.GetCertPool(),
++		Roots:         ca.RootsOrCurrent(roots),
+ 		DNSName:       serverName,
+ 		Intermediates: x509.NewCertPool(),
+ 		CurrentTime:   ntp.Now(),
+diff --git a/transport/restls/restls.go b/transport/restls/restls.go
+index d680dc7..1b1d082 100644
+--- a/transport/restls/restls.go
++++ b/transport/restls/restls.go
+@@ -2,6 +2,7 @@ package restls
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -25,11 +26,14 @@ func (r *Restls) Upstream() any {
+ type Config = tls.Config
+ 
+ func NewRestlsConfig(serverName, password, versionHint, restlsScript, clientID string) (*Config, error) {
++	return NewRestlsConfigWithRoots(serverName, password, versionHint, restlsScript, clientID, nil)
++}
++func NewRestlsConfigWithRoots(serverName, password, versionHint, restlsScript, clientID string, roots *x509.CertPool) (*Config, error) {
+ 	config, err := tls.NewRestlsConfig(serverName, password, versionHint, restlsScript, clientID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	config.RootCAs = ca.GetCertPool()
++	config.RootCAs = ca.RootsOrCurrent(roots)
+ 	config.Time = ntp.Now
+ 	return config, nil
+ }
+diff --git a/transport/shadowtls/client.go b/transport/shadowtls/client.go
+index 43d8b11..e98a5ed 100644
+--- a/transport/shadowtls/client.go
++++ b/transport/shadowtls/client.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"crypto/hmac"
+ 	"crypto/sha1"
++	"crypto/x509"
+ 	"encoding/hex"
+ 	"errors"
+ 	"fmt"
+@@ -33,6 +34,7 @@ type TLSHandshakeFunc func(
+ ) error
+ 
+ type ShadowTLSOption struct {
++	RootCAs           *x509.CertPool
+ 	Password          string
+ 	Host              string
+ 	Fingerprint       string
+@@ -147,6 +149,7 @@ func NewShadowTLS(ctx context.Context, conn net.Conn, option *ShadowTLSOption) (
+ 		return nil, err
+ 	}
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: option.RootCAs,
+ 		TLSConfig: &tls.Config{
+ 			NextProtos:         append([]string(nil), option.ALPN...),
+ 			MinVersion:         tls.VersionTLS12,
+diff --git a/transport/sudoku/obfs/httpmask/tunnel_api.go b/transport/sudoku/obfs/httpmask/tunnel_api.go
+index d5d29de..ea7ea6f 100644
+--- a/transport/sudoku/obfs/httpmask/tunnel_api.go
++++ b/transport/sudoku/obfs/httpmask/tunnel_api.go
+@@ -2,6 +2,7 @@ package httpmask
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"fmt"
+ 	"net"
+ 	"strings"
+@@ -47,6 +48,7 @@ const (
+ )
+ 
+ type TunnelDialOptions struct {
++	RootCAs      *x509.CertPool
+ 	Mode         string
+ 	TLSEnabled   bool
+ 	HostOverride string
+@@ -61,6 +63,7 @@ type TunnelDialOptions struct {
+ }
+ 
+ type TunnelClientOptions struct {
++	RootCAs      *x509.CertPool
+ 	TLSEnabled   bool
+ 	HostOverride string
+ 	DialContext  func(context.Context, string, string) (net.Conn, error)
+@@ -77,7 +80,7 @@ func NewTunnelClient(serverAddress string, opts TunnelClientOptions) (*TunnelCli
+ 	if maxIdle <= 0 {
+ 		maxIdle = 32
+ 	}
+-	client, target, err := newHTTPClient(serverAddress, opts.TLSEnabled, opts.HostOverride, opts.DialContext, maxIdle)
++	client, target, err := newHTTPClient(serverAddress, opts.TLSEnabled, opts.HostOverride, opts.DialContext, maxIdle, opts.RootCAs)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/transport/sudoku/obfs/httpmask/tunnel_dial.go b/transport/sudoku/obfs/httpmask/tunnel_dial.go
+index a12251b..f4d993c 100644
+--- a/transport/sudoku/obfs/httpmask/tunnel_dial.go
++++ b/transport/sudoku/obfs/httpmask/tunnel_dial.go
+@@ -2,6 +2,7 @@ package httpmask
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"encoding/base64"
+ 	"errors"
+ 	"fmt"
+@@ -203,7 +204,7 @@ type httpClientTarget struct {
+ 	headerHost string
+ }
+ 
+-func newHTTPClient(serverAddress string, tlsEnabled bool, hostOverride string, dial func(context.Context, string, string) (net.Conn, error), maxIdleConns int) (*tunnelHTTPClient, httpClientTarget, error) {
++func newHTTPClient(serverAddress string, tlsEnabled bool, hostOverride string, dial func(context.Context, string, string) (net.Conn, error), maxIdleConns int, roots *x509.CertPool) (*tunnelHTTPClient, httpClientTarget, error) {
+ 	if dial == nil {
+ 		return nil, httpClientTarget{}, errors.New("httpmask: DialContext is nil")
+ 	}
+@@ -213,7 +214,7 @@ func newHTTPClient(serverAddress string, tlsEnabled bool, hostOverride string, d
+ 	}
+ 	var transportTLSConfig, dialerTLSConfig *tls.Config
+ 	if scheme == "https" {
+-		transportTLSConfig, err = ca.GetTLSConfig(ca.Option{TLSConfig: &tls.Config{
++		transportTLSConfig, err = ca.GetTLSConfig(ca.Option{RootCAs: roots, TLSConfig: &tls.Config{
+ 			ServerName: serverName,
+ 			MinVersion: tls.VersionTLS12,
+ 			NextProtos: []string{"h2", "http/1.1"},
+@@ -247,7 +248,7 @@ func newHTTPClient(serverAddress string, tlsEnabled bool, hostOverride string, d
+ }
+ 
+ func dialSession(ctx context.Context, serverAddress string, opts TunnelDialOptions, mode TunnelMode) (*sessionDialInfo, error) {
+-	httpClient, target, err := newHTTPClient(serverAddress, opts.TLSEnabled, opts.HostOverride, opts.DialContext, 32)
++	httpClient, target, err := newHTTPClient(serverAddress, opts.TLSEnabled, opts.HostOverride, opts.DialContext, 32, opts.RootCAs)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/transport/tlsmirror/client.go b/transport/tlsmirror/client.go
+index 03f722e..e1db838 100644
+--- a/transport/tlsmirror/client.go
++++ b/transport/tlsmirror/client.go
+@@ -57,6 +57,7 @@ func Dial(ctx context.Context, rawConn net.Conn, cfg ClientConfig) (*Conn, error
+ 	mirror.start()
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: cfg.RootCAs,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         serverName,
+ 			InsecureSkipVerify: cfg.SkipCertVerify,
+diff --git a/transport/tlsmirror/config.go b/transport/tlsmirror/config.go
+index 19e6710..57f48e8 100644
+--- a/transport/tlsmirror/config.go
++++ b/transport/tlsmirror/config.go
+@@ -3,6 +3,7 @@ package tlsmirror
+ import (
+ 	"context"
+ 	"crypto/rand"
++	"crypto/x509"
+ 	"encoding/base64"
+ 	"errors"
+ 	"math/big"
+@@ -15,6 +16,7 @@ import (
+ )
+ 
+ type ClientConfig struct {
++	RootCAs *x509.CertPool
+ 	Config
+ 
+ 	ServerName         string
+diff --git a/transport/v2ray-plugin/websocket.go b/transport/v2ray-plugin/websocket.go
+index be1f222..57a105f 100644
+--- a/transport/v2ray-plugin/websocket.go
++++ b/transport/v2ray-plugin/websocket.go
+@@ -2,6 +2,7 @@ package obfs
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"net"
+ 
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -14,6 +15,7 @@ import (
+ 
+ // Option is options of websocket obfs
+ type Option struct {
++	RootCAs                  *x509.CertPool
+ 	Host                     string
+ 	Port                     string
+ 	Path                     string
+@@ -51,6 +53,7 @@ func NewV2rayObfs(ctx context.Context, conn net.Conn, option *Option) (net.Conn,
+ 	if option.TLS {
+ 		config.TLS = true
+ 		config.TLSConfig, err = ca.GetTLSConfig(ca.Option{
++			RootCAs: option.RootCAs,
+ 			TLSConfig: &tls.Config{
+ 				ServerName:         option.Host,
+ 				InsecureSkipVerify: option.SkipCertVerify,
+diff --git a/transport/vmess/tls.go b/transport/vmess/tls.go
+index 6bede7f..b2bfc0c 100644
+--- a/transport/vmess/tls.go
++++ b/transport/vmess/tls.go
+@@ -2,6 +2,7 @@ package vmess
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"errors"
+ 	"net"
+ 
+@@ -17,6 +18,7 @@ import (
+ )
+ 
+ type TLSConfig struct {
++	RootCAs           *x509.CertPool
+ 	Host              string
+ 	SkipCertVerify    bool
+ 	NameCertVerify    string
+@@ -36,6 +38,7 @@ type TLSConfig struct {
+ 
+ func (cfg *TLSConfig) ToStdConfig() (*tls.Config, error) {
+ 	return ca.GetTLSConfig(ca.Option{
++		RootCAs: cfg.RootCAs,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         cfg.Host,
+ 			InsecureSkipVerify: cfg.SkipCertVerify,
+@@ -55,6 +58,7 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
+ 			alpn = shadowtls.DefaultALPN
+ 		}
+ 		return shadowtls.NewShadowTLS(ctx, conn, &shadowtls.ShadowTLSOption{
++			RootCAs:           cfg.RootCAs,
+ 			Password:          cfg.ShadowTLS.Password,
+ 			Host:              cfg.Host,
+ 			Fingerprint:       cfg.FingerPrint,
+@@ -83,6 +87,7 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
+ 	}
+ 	if cfg.JLS != nil {
+ 		return jls.NewClient(ctx, conn, &jls.ClientConfig{
++			RootCAs:           cfg.RootCAs,
+ 			Config:            *cfg.JLS,
+ 			ServerName:        cfg.Host,
+ 			ALPN:              cfg.NextProtos,
+@@ -91,6 +96,7 @@ func StreamTLSConn(ctx context.Context, conn net.Conn, cfg *TLSConfig) (net.Conn
+ 	}
+ 	if cfg.TLSMirror != nil {
+ 		return tlsmirror.Dial(ctx, conn, tlsmirror.ClientConfig{
++			RootCAs:            cfg.RootCAs,
+ 			Config:             *cfg.TLSMirror,
+ 			ServerName:         cfg.Host,
+ 			SkipCertVerify:     cfg.SkipCertVerify,

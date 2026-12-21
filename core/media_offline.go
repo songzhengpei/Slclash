@@ -10,6 +10,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/provider"
+	"github.com/metacubex/mihomo/component/ca"
 )
 
 // Offline probes may only use the requested source and its own local cache.
@@ -101,6 +102,11 @@ func (b *mediaBatch) loadOffline(path string) bool {
 	if err != nil {
 		return false
 	}
+	roots, err := ca.NewCertPool(cfg.TLS.CustomTrustCert)
+	if err != nil {
+		return false
+	}
+	trust := adapter.WithTrustRoots(roots)
 	for _, mapping := range cfg.Proxy {
 		if !isolatedMediaAdapter(mapping) {
 			if name, ok := mapping["name"].(string); ok {
@@ -108,7 +114,7 @@ func (b *mediaBatch) loadOffline(path string) bool {
 			}
 			continue
 		}
-		leaf, err := adapter.ParseProxy(mapping)
+		leaf, err := adapter.ParseProxy(mapping, trust)
 		if err != nil || leaf.ProxyInfo().DialerProxy != "" {
 			if name, ok := mapping["name"].(string); ok {
 				b.leaves[name] = nil
@@ -118,12 +124,12 @@ func (b *mediaBatch) loadOffline(path string) bool {
 		b.add(leaf)
 	}
 	for name, mapping := range cfg.ProxyProvider {
-		b.loadOfflineProvider(name, mapping, profiles, dir)
+		b.loadOfflineProvider(name, mapping, profiles, dir, trust)
 	}
 	return true
 }
 
-func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, profiles, dir string) {
+func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, profiles, dir string, trust adapter.ProxyOption) {
 	var path string
 	switch mapping["type"] {
 	case "inline":
@@ -194,7 +200,7 @@ func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, pr
 	// Reuse Mihomo's filter/override decoder, without constructing a fetcher.
 	// Nil tunnel prevents accidental live dialer lookup.
 	delete(mapping, "health-check")
-	parsed, err := provider.ParseProxyProvider(name, mapping, nil)
+	parsed, err := provider.ParseProxyProvider(name, mapping, nil, trust)
 	if err != nil {
 		return
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/ca"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -245,7 +246,11 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 		if !isolatedMediaAdapter(mapping) {
 			return nil, errors.New("runtime-only adapter")
 		}
-		p, err := adapter.ParseProxy(mapping)
+		roots, err := ca.NewCertPool(rawCfg.TLS.CustomTrustCert)
+		if err != nil {
+			return nil, err
+		}
+		p, err := adapter.ParseProxy(mapping, adapter.WithTrustRoots(roots))
 		if err == nil && p.ProxyInfo().DialerProxy != "" {
 			return nil, errors.New("offline dialer dependency unavailable")
 		}

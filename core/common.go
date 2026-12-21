@@ -11,6 +11,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/batch"
+	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
@@ -485,11 +486,13 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	patchSelectGroup(params.SelectedMap)
 	if isRunning {
 		if err := checkInbounds(next, groups.inboundNames); err != nil {
+			ca.ResetCertificate()
 			stopListeners()
 			return err
 		}
 	}
 	if err := updateListeners(); err != nil {
+		ca.ResetCertificate()
 		stopListeners()
 		return err
 	}

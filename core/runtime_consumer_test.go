@@ -34,6 +34,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	isRunning = true
 	t.Run("switch", checkRuntimeSwitch)
 	t.Run("flags", checkRuntimeFlags)
+	t.Run("tlsTrust", checkTLSTrust)
 	t.Run("dns", checkResolver)
 	t.Run("dnsPaths", checkDNSPaths)
 	t.Run("hostGeneration", checkHostGeneration)

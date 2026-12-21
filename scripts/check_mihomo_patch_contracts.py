@@ -74,6 +74,7 @@ CONTRACTS = {
     "embedded-controller.patch": ("hub/route", ("TestEmbeddedController",)),
     "atomic-access.patch": ("adapter/inbound", ("TestAccessPolicyReload", "TestAccessPolicyFreezesAuthentication")),
     "atomic-resolver.patch": ("component/resolver", ("TestDNSGeneration",)),
+    "profile-trust.patch": ("component/ca", ("TestTrustPoolIsolation",)),
 }
 
 

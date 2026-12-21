@@ -35,6 +35,7 @@ class MihomoPatcher {
       'embedded-controller.patch',
       'atomic-access.patch',
       'atomic-resolver.patch',
+      'profile-trust.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the
