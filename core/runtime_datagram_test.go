@@ -2,9 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -76,36 +79,75 @@ func checkDatagramAdapters(t *testing.T) {
 			if sample.name == "hy2-gecko" {
 				ports = fmt.Sprintf("ports: '%d', hop-interval: '10-30'", port)
 			}
-			installFixture(t, fmt.Sprintf(`tls: {custom-certifactes: [%q]}
-listeners: [{name: local-in, type: %s, listen: 127.0.0.1, port: %d, %s}]
+			body := fmt.Sprintf(`listeners: [{name: local-in, type: %s, listen: 127.0.0.1, port: %d, %s}]
 proxies: [{name: local-out, type: %s, server: 127.0.0.1, %s, %s}]
 rules: ['MATCH,DIRECT']
-`, cert, sample.kind, port, in, sample.kind, ports, out))
-			proxy := tunnel.Proxies()["local-out"]
-			if proxy == nil {
-				t.Fatal("outbound missing")
+`, sample.kind, port, in, sample.kind, ports, out)
+
+			apply := func(trust bool) {
+				t.Helper()
+				input := body
+				if trust {
+					input += fmt.Sprintf("tls: {custom-certifactes: [%q]}\n", cert)
+				}
+				receipt := installFixture(t, input)
+				reported, err := json.Marshal(receipt)
+				if err != nil || !bytes.Contains(reported, []byte(`"inboundStarted":[true]`)) {
+					t.Fatal("missing active listener receipt")
+				}
+				for _, marker := range []string{id, "local-pass", "local-token", "PRIVATE KEY", "local-in", "local-out"} {
+					if bytes.Contains(reported, []byte(marker)) {
+						t.Fatal("private protocol metadata in receipt")
+					}
+				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
-			dst := origin.Listener.Addr().(*net.TCPAddr).Port
-			conn, err := proxy.DialContext(ctx, &C.Metadata{NetWork: C.TCP, DstIP: netip.MustParseAddr("127.0.0.1"), DstPort: uint16(dst)})
-			if err != nil {
+			probe := func() error {
+				t.Helper()
+				proxy := tunnel.Proxies()["local-out"]
+				if proxy == nil {
+					t.Fatal("outbound missing")
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				dst := origin.Listener.Addr().(*net.TCPAddr).Port
+				conn, err := proxy.DialContext(ctx, &C.Metadata{NetWork: C.TCP, DstIP: netip.MustParseAddr("127.0.0.1"), DstPort: uint16(dst)})
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(4 * time.Second))
+				req, _ := http.NewRequest(http.MethodGet, origin.URL+"/probe", nil)
+				req.Close = true
+				if err = req.Write(conn); err != nil {
+					return err
+				}
+				resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+				if err != nil {
+					return err
+				}
+				resp.Body.Close()
+				if resp.StatusCode != 204 || resp.Header.Get("X-Local-Probe") != "through-listener" {
+					return errors.New("did not reach local origin")
+				}
+				return nil
+			}
+			tls := sample.kind != "mieru"
+			apply(tls)
+			if err := probe(); err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
-			conn.SetDeadline(time.Now().Add(4 * time.Second))
-			req, _ := http.NewRequest(http.MethodGet, origin.URL+"/probe", nil)
-			req.Close = true
-			if err = req.Write(conn); err != nil {
-				t.Fatal(err)
-			}
-			resp, err := http.ReadResponse(bufio.NewReader(conn), req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode != 204 || resp.Header.Get("X-Local-Probe") != "through-listener" {
-				t.Fatal("did not reach local origin")
+			if tls {
+				// The listener and endpoint remain unchanged. The old client's
+				// connection and trust must not carry the next profile.
+				apply(false)
+				var untrusted x509.UnknownAuthorityError
+				if err := probe(); !errors.As(err, &untrusted) {
+					t.Fatalf("expected certificate rejection, got %v", err)
+				}
+				apply(true)
+				if err := probe(); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
