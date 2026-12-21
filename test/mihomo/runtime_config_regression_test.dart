@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/javascript.dart';
@@ -62,6 +63,7 @@ Future<Map<String, dynamic>> _materialize(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test(
     'materializes supported fixtures for bundled Mihomo validation',
     () async {
@@ -302,8 +304,11 @@ function main(config) {
         expect(scripted['script-list'], ['a', 'b']);
         expect(scripted, isNot(contains('hosts')));
       },
-      skip:
-          'Non-blocking audit: flutter_js native QuickJS is unavailable in host-side Flutter tests.',
+      // flutter_js uses this path for its native bridge under flutter test.
+      // An explicitly configured but unusable binary must fail the test.
+      skip: Platform.environment['LIBQUICKJSC_TEST_PATH']?.isNotEmpty == true
+          ? false
+          : 'Set LIBQUICKJSC_TEST_PATH to the host bridge from the pinned flutter_js checkout.',
     );
 
     test('applies runtime patch after the script result', () async {
@@ -326,17 +331,48 @@ function main(config) {
   });
 
   group('synthetic preservation audit', () {
+    // Produced by TestUnknownOptionBoundary from this exact source, using
+    // the pinned decoder. A value absent here is not evidence of runtime use.
+    Map<String, dynamic> bridge() =>
+        jsonDecode(
+              File(
+                p.join('core', 'testdata', 'runtime_unknown.json'),
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+
     test(
-      'unknown top-level fields survive RawConfig normalization',
-      () {},
-      skip:
-          'Known limitation: Mihomo RawConfig drops unknown top-level fields before Dart receives the map.',
+      'typed bridge drops an unknown top-level field, source overlay retains it',
+      () async {
+        final source = _fixture('synthetic_unknown_fields.yaml');
+        final normalized = bridge();
+        const key = 'x-slclash-test-field';
+        expect(normalized, isNot(contains(key)));
+        final merged = mergeSourceWithNormalized(source, normalized);
+        expect(merged[key], 'top-level');
+        final output = await _materialize(merged);
+        expect(output[key], 'top-level');
+        expect(source, _fixture('synthetic_unknown_fields.yaml'));
+      },
     );
+
     test(
-      'unknown DNS and TUN siblings survive RawConfig normalization',
-      () {},
-      skip:
-          'Known limitation: typed Mihomo RawDNS and RawTun drop unknown siblings.',
+      'typed DNS and TUN drop unknown siblings, source overlay retains them',
+      () async {
+        final source = _fixture('synthetic_unknown_fields.yaml');
+        final normalized = bridge();
+        final merged = mergeSourceWithNormalized(source, normalized);
+        final output = await _materialize(merged);
+        for (final (section, key, expected) in [
+          ('dns', 'future-dns-option', 'dns-sibling'),
+          ('tun', 'future-option', 'tun-sibling'),
+        ]) {
+          expect(normalized[section] as Map, isNot(contains(key)));
+          expect(merged[section][key], expected);
+          expect(output[section][key], expected);
+        }
+        expect(source, _fixture('synthetic_unknown_fields.yaml'));
+      },
     );
   });
 
