@@ -41,6 +41,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("inbound", checkInbound)
 	t.Run("legacy", checkLegacyAndForwards)
 	t.Run("controller", checkController)
+	t.Run("acceptedPolicy", checkAcceptedPolicy)
 	t.Run("lifecycle", checkListenerLifecycle)
 	t.Run("range", checkRangeRollback)
 	t.Run("routes", checkRoutes)
