@@ -1,3 +1,6 @@
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -15,6 +18,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'audit_screenshots.dart';
+import 'tools_settings_test.dart' show mountTools;
 
 Future<void> mount(
   WidgetTester tester,
@@ -77,7 +83,7 @@ Widget list(List<Widget> children) => Padding(
 Widget resources(VoidCallback edit, VoidCallback sync, VoidCallback schedule) =>
     Column(
       children: [
-        ResourceScheduleRow(description: '满七天后首次打开自动更新', onTap: schedule),
+        ResourceScheduleRow(description: '每 7 天 · 打开时检查', onTap: schedule),
         list([
           for (final name in ['GEOIP', 'GEOSITE', 'MMDB', 'ASN'])
             ResourceDataRow(
@@ -93,6 +99,75 @@ Widget resources(VoidCallback edit, VoidCallback sync, VoidCallback schedule) =>
     );
 
 void main() {
+  configureAuditFonts();
+  for (final compact in [false, true]) {
+    testWidgets('resource actions stay legible compact=$compact', (
+      tester,
+    ) async {
+      await mountTools(
+        tester,
+        page: Builder(
+          builder: (context) => CommonScaffold(
+            backgroundColor: SurgeTheme.of(context).background,
+            appBarActions: [resourceSyncAction(context, () {})],
+            title: context.appLocalizations.resources,
+            body: SingleChildScrollView(child: resources(() {}, () {}, () {})),
+          ),
+        ),
+        width: compact ? 320 : 384,
+        scale: compact ? 1.3 : 1,
+        dark: compact,
+      );
+      expect(tester.takeException(), isNull);
+      await captureAudit(tester, 'resources-${compact ? 320 : 384}');
+    });
+  }
+  for (final diagnostics in [false, true]) {
+    testWidgets('clearing search resets log filters diagnostics=$diagnostics', (
+      tester,
+    ) async {
+      BetaDiagnostics.overrideAvailableForTesting = diagnostics;
+      addTearDown(() => BetaDiagnostics.overrideAvailableForTesting = null);
+      final container = await mountTools(
+        tester,
+        page: const LogsView(renewal: true),
+        width: 320,
+        dark: true,
+        scale: 1.3,
+      );
+      final logs = container.read(logsProvider.notifier);
+      logs.value = FixedList<Log>(
+        100,
+        list: [
+          const Log(dateTime: '11:00:00', payload: 'example.org'),
+          const Log(
+            dateTime: '11:01:00',
+            payload: 'example.com',
+            logLevel: LogLevel.warning,
+          ),
+        ],
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('信息'));
+      await tester.pumpAndSettle();
+      expect(find.text('example.com'), findsNothing);
+      await tester.tap(find.byTooltip(AppLocalizations.current.search).first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'absent');
+      await tester.pumpAndSettle();
+      expect(find.text('没有匹配的记录'), findsOneWidget);
+      await tester.tap(find.text('清除筛选'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('example.org'), findsOneWidget);
+      expect(find.text('example.com'), findsOneWidget);
+      expect(logs.value.length, 2);
+      expect(tester.takeException(), isNull);
+      if (diagnostics) await captureAudit(tester, 'log-levels-320');
+    });
+  }
+
   testWidgets(
     'resource toolbar exposes sync directly without a second schedule entry',
     (tester) async {
@@ -106,6 +181,7 @@ void main() {
         ),
       );
       expect(find.byIcon(SurgeIcons.schedule), findsNothing);
+      expect(find.byTooltip('全部更新'), findsOneWidget);
       await tester.tap(find.byIcon(SurgeIcons.sync));
       expect(taps, 1);
     },
@@ -135,13 +211,13 @@ void main() {
       );
       expect(find.byType(BackdropFilter), findsOneWidget);
       expect(find.byType(SurgeSelectIndicator), findsNothing);
-      expect(find.text('满七天后首次打开自动更新'), findsOneWidget);
-      await tester.tap(find.text('每日'));
+      expect(find.text('每 7 天 · 打开时检查'), findsOneWidget);
+      await tester.tap(find.text('每天'));
       await tester.pumpAndSettle();
-      expect(find.text('每天首次打开资源页自动更新'), findsOneWidget);
-      await tester.tap(find.text('关闭'));
+      expect(find.text('每天 · 打开时检查'), findsOneWidget);
+      await tester.tap(find.text('手动'));
       await tester.pumpAndSettle();
-      expect(find.text('仅手动更新资源文件'), findsOneWidget);
+      expect(find.text('仅手动更新文件'), findsOneWidget);
       expect(choices, [
         ResourceAutoUpdateMode.daily,
         ResourceAutoUpdateMode.off,
@@ -170,7 +246,7 @@ void main() {
       expect(find.text(mode.subtitle(context)), findsNothing);
       expect(choices.last, mode);
     }
-    expect(find.text('首次打开资源页时触发'), findsOneWidget);
+    expect(find.text('打开这一页时，自动更新到期的文件。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -211,7 +287,7 @@ void main() {
       scale: 1.3,
     );
     final row = tester.getRect(find.byType(ActivityTrackerRow));
-    for (final label in [...chains, 'DomainSuffix']) {
+    for (final label in [...chains, '域名后缀']) {
       final text = find.text(label);
       expect(row.contains(tester.getCenter(text)), isTrue);
       if (chains.contains(label)) await tester.tap(text);
@@ -241,7 +317,7 @@ void main() {
       ]),
     );
     await tester.tap(find.text('香港 03'));
-    await tester.tap(find.text('info'));
+    await tester.tap(find.text('信息'));
     await tester.tap(find.text('暂停跟随'));
     expect(events, ['香港 03', 'info', 'follow']);
   });
@@ -259,7 +335,11 @@ void main() {
       width: 320,
       scale: 1.4,
     );
-    await tester.tap(find.text('满七天后首次打开自动更新'));
+    expect(find.byTooltip('修改下载地址'), findsNWidgets(4));
+    expect(find.byTooltip('更新此文件'), findsNWidgets(4));
+    expect(find.text('分流数据更新频率'), findsOneWidget);
+    expect(find.text('域名分类 · GeoSite'), findsOneWidget);
+    await tester.tap(find.text('每 7 天 · 打开时检查'));
     await tester.tap(find.byIcon(SurgeIcons.edit).first);
     await tester.tap(find.byIcon(SurgeIcons.sync).first);
     expect(events, ['schedule', 'edit', 'sync']);
@@ -268,13 +348,55 @@ void main() {
   testWidgets('filtered empty state is distinct from no records', (
     tester,
   ) async {
+    var resets = 0;
     for (final filtered in [true, false]) {
       await mount(
         tester,
-        ActivityEmpty(page: PageLabel.logs, filtered: filtered, label: '暂无日志'),
+        ActivityEmpty(
+          page: PageLabel.logs,
+          filtered: filtered,
+          onClear: () => resets++,
+        ),
       );
-      expect(find.text(filtered ? '没有匹配的记录' : '暂无日志'), findsOneWidget);
+      expect(find.text(filtered ? '没有匹配的记录' : '还没有运行日志'), findsOneWidget);
+      if (filtered) {
+        await tester.tap(find.text('清除筛选'));
+      } else {
+        expect(find.text('清除筛选'), findsNothing);
+      }
+      expect(resets, 1);
     }
+  });
+  testWidgets('connection details distinguish process, UID and raw rule', (
+    tester,
+  ) async {
+    final info = entry('example.org');
+    await mount(
+      tester,
+      SizedBox(
+        height: 480,
+        child: TrackerInfoDetailView(
+          trackerInfo: info.copyWith(
+            metadata: info.metadata.copyWith(
+              uid: 10001,
+              dnsMode: DnsMode.fakeIp,
+            ),
+          ),
+        ),
+      ),
+      width: 320,
+      scale: 1.3,
+    );
+    expect(find.text('发起应用'), findsNothing);
+    expect(find.text('域名后缀'), findsOneWidget);
+    expect(find.text('example.org'), findsOneWidget);
+    expect(find.text('DomainSuffix(example.org)'), findsNothing);
+    await tester.tap(find.text('连接详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('DomainSuffix(example.org)'), findsOneWidget);
+    expect(find.text('虚拟地址 (fake-ip)'), findsOneWidget);
+    expect(find.text('10001'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('long destinations keep the port and independent close action', (
     tester,
@@ -287,7 +409,7 @@ void main() {
           info: entry('unusually-long-destination-001.example.org'),
           trailing: IconButton(
             onPressed: () => closed = true,
-            icon: const Icon(SurgeIcons.block),
+            icon: const Icon(SurgeIcons.close),
           ),
         ),
       ]),
@@ -295,7 +417,9 @@ void main() {
       scale: 1.3,
     );
     expect(find.text(':443'), findsOneWidget);
-    await tester.tap(find.byIcon(SurgeIcons.block));
+    expect(find.byTooltip('断开此连接'), findsOneWidget);
+    expect(find.byTooltip('阻断'), findsNothing);
+    await tester.tap(find.byIcon(SurgeIcons.close));
     expect(closed, isTrue);
     expect(tester.takeException(), isNull);
   });

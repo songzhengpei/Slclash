@@ -62,10 +62,16 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 Future<void> _open(WidgetTester tester, String key, String title) async {
   await tester.enterText(find.byType(TextField), key);
   await tester.pumpAndSettle();
-  await _tap(tester, find.text(title).last);
+  final result = find.byKey(
+    ValueKey('runtime-field-${jsonEncode(key.split('.'))}'),
+  );
+  await _tap(
+    tester,
+    result.evaluate().isNotEmpty ? result : find.text(title).last,
+  );
 }
 
-Future<void> _apply(WidgetTester tester) => _tap(tester, find.text('写入草稿'));
+Future<void> _apply(WidgetTester tester) => _tap(tester, find.text('确定'));
 Finder get _input => find.descendant(
   of: find.byType(AlertDialog),
   matching: find.byType(TextField),
@@ -305,7 +311,9 @@ void main() {
       draft.values['dns']['nameserver-policy'][domain],
       'tls://192.0.2.2#h3=true',
     );
-    await _tap(tester, find.text('YAML'));
+    await _tap(tester, find.byTooltip('更多设置'));
+    await _tap(tester, find.text('查看或编辑 YAML'));
+    await _tap(tester, find.text('编辑设置'));
     await _tap(tester, find.text('继续'));
     final editor = tester.widget<EditorPage>(find.byType(EditorPage));
     final data = parseMihomoSourceConfig(editor.content!);
@@ -320,7 +328,7 @@ void main() {
     await _open(tester, 'dns.ipv6-timeout', 'IPv6 超时');
     expect(tester.widget<TextField>(_input).controller!.text, '45');
     await tester.enterText(_input, '77');
-    await _tap(tester, find.text('关闭').last);
+    await _tap(tester, find.text('取消').last);
     expect(draft.values, data);
     expect(draft.values['vendor'], draft.initial['vendor']);
     expect(tester.takeException(), isNull);
@@ -340,7 +348,7 @@ void main() {
       );
       await _open(tester, 'ntp.interval', '校时间隔');
       await tester.enterText(_input, '10');
-      await _tap(tester, find.text('关闭').last);
+      await _tap(tester, find.text('取消').last);
       expect(draft.values.containsKey('ntp'), isFalse);
       await _open(tester, 'ntp.interval', '校时间隔');
       await tester.enterText(_input, '5');
@@ -465,13 +473,13 @@ void main() {
           },
         ],
       });
-      await _open(tester, 'proxies.0.udp', 'udp');
+      await _open(tester, 'proxies.0.udp', 'UDP');
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       await _apply(tester);
       await _open(tester, 'proxies.0.port', '端口');
       await _apply(tester);
       expect(draft.values, draft.initial);
-      await _open(tester, 'proxies.0.udp', 'udp');
+      await _open(tester, 'proxies.0.udp', 'UDP');
       await _tap(tester, find.byType(Switch));
       await _apply(tester);
       expect(draft.values['proxies'][0]['udp'], isFalse);

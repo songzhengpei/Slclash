@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fl_clash/database/database.dart' as storage;
 
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -119,8 +120,8 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           if (mounted) {
             context.showNotifier(
               Localizations.localeOf(context).languageCode == 'zh'
-                  ? '请先解除订阅对该脚本的引用'
-                  : 'Remove subscription references to this script first.',
+                  ? '有订阅正在使用这个脚本，请先在订阅覆写中取消选择'
+                  : 'Deselect this script in the profiles using it first.',
             );
           }
           return false;
@@ -153,12 +154,15 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   }
 
   Widget _buildContent(List<Script> scripts, int? selectedScriptId) {
-    final appLocalizations = context.appLocalizations;
     if (useR46) {
       if (scripts.isEmpty) {
         return AdvancedEmpty(
           symbol: ToolSymbol.code,
-          label: appLocalizations.nullTip(appLocalizations.script),
+          label: settingsText(
+            context,
+            '还没有脚本，点右上角添加',
+            'No scripts. Tap + to add one.',
+          ),
         );
       }
       final currentId = ref.watch(
@@ -194,7 +198,11 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (scripts.isEmpty) {
       return NullStatus(
         illustration: const ScriptEmptyIllustration(),
-        label: appLocalizations.nullTip(appLocalizations.script),
+        label: settingsText(
+            context,
+            '还没有脚本，点右上角添加',
+            'No scripts. Tap + to add one.',
+          ),
       );
     }
     return ColoredBox(
@@ -264,7 +272,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     if (newScript.label.isEmpty) {
       final res = await globalState.showCommonDialog<String>(
         child: InputDialog(
-          title: appLocalizations.save,
+          title: settingsText(context, '输入脚本名称', 'Name the script'),
           value: '',
           hintText: appLocalizations.pleaseEnterScriptName,
           validator: (value) {
@@ -341,7 +349,15 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
       return true;
     }
     final res = await globalState.showMessage(
-      message: TextSpan(text: appLocalizations.saveChanges),
+      title: settingsText(context, '保存脚本修改？', 'Save script changes?'),
+      confirmText: appLocalizations.save,
+      message: TextSpan(
+        text: settingsText(
+          context,
+          '放弃后将丢失未保存的修改。',
+          'If you discard, your unsaved changes will be lost.',
+        ),
+      ),
       cancelText: Localizations.localeOf(context).languageCode == 'zh'
           ? '放弃修改'
           : 'Discard',

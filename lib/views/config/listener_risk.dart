@@ -11,10 +11,10 @@ List<String> listenerRiskParts(Map item, String Function(String, String) t) {
   final scope = switch (host) {
     '' || null => t('未指定地址，可能对外开放', 'No address. May expose the port'),
     '0.0.0.0' || '::' || '[::]' || '*' => t('通配地址', 'Wildcard'),
-    '[::1]' => t('仅回环地址', 'Loopback'),
+    '[::1]' => t('仅本机', 'Local only'),
     final String value
         when InternetAddress.tryParse(value)?.isLoopback == true =>
-      t('仅回环地址', 'Loopback'),
+      t('仅本机', 'Local only'),
     _ => t('指定地址，范围待查', 'Custom address. Check scope'),
   };
   final users = listenerOption(item, 'users');

@@ -12,6 +12,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/common/ui_renewal.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -163,7 +164,7 @@ class _ThemeModeItem extends ConsumerWidget {
     final List<ThemeModeItem> themeModeItems = [
       ThemeModeItem(
         iconData: SurgeIcons.loading,
-        label: appLocalizations.auto,
+        label: settingsText(context, '跟随系统', 'System'),
         themeMode: ThemeMode.system,
       ),
       ThemeModeItem(
@@ -375,12 +376,8 @@ class _DynamicColorItem extends ConsumerWidget {
         : _StaticThemePreset.blueWhite;
     final schemeVariant = normalizeDynamicSchemeVariant(theme.schemeVariant);
     final description = dynamicColor
-        ? context.appLocalizations.followMaterialYou(
-            _schemeVariantLabel(context, schemeVariant),
-          )
-        : isLegacyGray
-        ? context.appLocalizations.darkMonochromeStyle
-        : context.appLocalizations.blueWhiteMonochromeStyle;
+        ? settingsText(context, '使用系统配色', 'Use system colors')
+        : settingsText(context, '使用下方配色', 'Use a preset below');
     final toggle = SwitchDelegate(
       value: dynamicColor,
       onChanged: (value) {
@@ -441,12 +438,12 @@ class _DynamicColorItem extends ConsumerWidget {
                     _SegmentedItem(
                       value: DynamicSchemeVariant.tonalSpot,
                       iconData: SurgeIcons.blur,
-                      label: context.appLocalizations.tonal,
+                      label: settingsText(context, '柔和', 'Soft'),
                     ),
                     _SegmentedItem(
                       value: DynamicSchemeVariant.content,
                       iconData: SurgeIcons.appearance,
-                      label: context.appLocalizations.contentColor,
+                      label: settingsText(context, '原色', 'Original'),
                     ),
                   ],
                   onChanged: (value) {
@@ -467,12 +464,12 @@ class _DynamicColorItem extends ConsumerWidget {
                     _SegmentedItem(
                       value: _StaticThemePreset.blueWhite,
                       iconData: SurgeIcons.water,
-                      label: context.appLocalizations.blueWhiteMonochrome,
+                      label: settingsText(context, '蓝白', 'Blue'),
                     ),
                     _SegmentedItem(
                       value: _StaticThemePreset.grayBlack,
                       iconData: SurgeIcons.contrast,
-                      label: context.appLocalizations.darkMonochrome,
+                      label: settingsText(context, '灰黑', 'Gray'),
                     ),
                   ],
                   onChanged: (value) {
@@ -496,18 +493,6 @@ class _DynamicColorItem extends ConsumerWidget {
       ],
     );
   }
-}
-
-String _schemeVariantLabel(
-  BuildContext context,
-  DynamicSchemeVariant schemeVariant,
-) {
-  return switch (schemeVariant) {
-    DynamicSchemeVariant.monochrome => context.appLocalizations.monochrome,
-    DynamicSchemeVariant.tonalSpot => context.appLocalizations.tonal,
-    DynamicSchemeVariant.content => context.appLocalizations.contentColor,
-    _ => context.appLocalizations.monochrome,
-  };
 }
 
 class _PrimaryColorItem extends ConsumerStatefulWidget {
@@ -797,19 +782,20 @@ class _TextScaleFactorItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final surge = SurgeTheme.of(context);
     final textScale = ref.watch(
       themeSettingProvider.select((state) => state.textScale),
     );
-    final String process = '${(textScale.scale * 100).round()}%';
+    final scaleLabel = textScale.enable
+        ? '${(textScale.scale * 100).round()}%'
+        : settingsText(context, '系统默认', 'System default');
     if (renewal) {
       return Column(
         children: [
           ToolDetailRow(
             ToolSymbol.text,
-            appLocalizations.textScale,
-            detail: process,
+            settingsText(context, '文字大小', 'Text size'),
+            detail: scaleLabel,
             toggle: SwitchDelegate(
               value: textScale.enable,
               onChanged: (value) => ref
@@ -857,7 +843,7 @@ class _TextScaleFactorItem extends ConsumerWidget {
       children: [
         ListItem.switchItem(
           title: Text(
-            appLocalizations.textScale,
+            settingsText(context, '文字大小', 'Text size'),
             style: _themePageTitleStyle(context, surge),
           ),
           delegate: SwitchDelegate(
@@ -915,7 +901,7 @@ class _TextScaleFactorItem extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(surge.radii.button),
                   ),
                   child: Text(
-                    process,
+                    scaleLabel,
                     style: context.typography.controlLabel.copyWith(
                       color: surge.textPrimary,
                     ),
@@ -1143,10 +1129,14 @@ class _ThemeChoices<T> extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: surge.background.computeLuminance() < .2
-                        ? Color.alphaBlend(surge.textPrimary.withValues(alpha: .15), surge.fill)
+                        ? Color.alphaBlend(
+                            surge.textPrimary.withValues(alpha: .15),
+                            surge.fill,
+                          )
                         : surge.elevatedCard,
                     // Keep the selection concentric with the inset track.
-                    borderRadius: radius - const BorderRadius.all(Radius.circular(3)),
+                    borderRadius:
+                        radius - const BorderRadius.all(Radius.circular(3)),
                     border: Border.all(width: 0.5, color: surge.separator),
                     boxShadow: [
                       BoxShadow(

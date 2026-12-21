@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -59,6 +60,14 @@ AccessControlProps classifyAccessPackages(
     ],
   );
 }
+
+String _accessModeLabel(BuildContext context, bool selectedOnly) => selectedOnly
+    ? settingsText(context, '仅所选应用', 'Only selected apps')
+    : settingsText(context, '排除所选应用', 'Exclude selected apps');
+
+String _accessModeNote(BuildContext context, bool selectedOnly) => selectedOnly
+    ? settingsText(context, '只有选中的应用使用 VPN', 'Only selected apps use the VPN')
+    : settingsText(context, '选中的应用不使用 VPN', 'Selected apps bypass the VPN');
 
 class AccessView extends ConsumerStatefulWidget {
   const AccessView({super.key});
@@ -283,7 +292,8 @@ class _AccessViewState extends ConsumerState<AccessView> {
     final draft = ref.read(accessControlStateProvider);
     final saved = ref.read(vpnSettingProvider).accessControlProps;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final labels = context.appLocalizations;
+    final modeLabel = _accessModeLabel(context, draft.mode == AccessControlMode.acceptSelected);
+    final importTitle = zh ? '从剪贴板导入' : 'Import from clipboard';
     bool stillCurrent() =>
         mounted &&
         ModalRoute.isCurrentOf(context) == true &&
@@ -305,7 +315,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
       final packages = parseAccessClipboard(data?.text);
       if (packages == null) {
         await globalState.showMessage(
-          title: labels.clipboardImport,
+          title: importTitle,
           cancelable: false,
           message: TextSpan(
             text: zh
@@ -315,18 +325,16 @@ class _AccessViewState extends ConsumerState<AccessView> {
         );
         return;
       }
-      final mode = draft.mode == AccessControlMode.acceptSelected
-          ? labels.whitelistMode
-          : labels.blacklistMode;
+      final mode = modeLabel;
       final count = draft.currentList.toSet().length;
       final total = packages.length;
       final replace = await globalState.showMessage(
-        title: labels.clipboardImport,
+        title: importTitle,
         confirmText: zh ? '替换列表' : 'Replace list',
         danger: true,
         message: TextSpan(
           text: zh
-              ? '将「$mode」的 $count 项全部替换为 $total 项，包括隐藏或未安装的应用。另一模式不变。确认后仍需保存。'
+              ? '将「$mode」的 $count 项替换为 $total 项，包括隐藏或未安装的应用。另一模式不变，点保存后生效。'
               : 'Replace all $count entries in $mode with $total, including hidden or uninstalled apps. The other mode is unchanged. Save to keep this edit.',
         ),
       );
@@ -358,12 +366,12 @@ class _AccessViewState extends ConsumerState<AccessView> {
       ),
       PopupMenuItemData(
         icon: SurgeIcons.copy,
-        label: appLocalizations.clipboardExport,
+        label: settingsText(context, '复制到剪贴板', 'Copy to clipboard'),
         onPressed: _exportToClipboard,
       ),
       PopupMenuItemData(
         icon: SurgeIcons.paste,
-        label: appLocalizations.clipboardImport,
+        label: settingsText(context, '从剪贴板导入', 'Import from clipboard'),
         onPressed: _importFromClipboard,
       ),
     ];
@@ -438,9 +446,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
   }) {
     final appLocalizations = context.appLocalizations;
     final surge = SurgeTheme.of(context);
-    final describe = mode == AccessControlMode.acceptSelected
-        ? appLocalizations.accessControlAllowDesc
-        : appLocalizations.accessControlNotAllowDesc;
+    final describe = _accessModeNote(context, mode == AccessControlMode.acceptSelected);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: SurgeActionCard(
@@ -527,7 +533,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         searchState: useR46
             ? _search
             : AppBarSearchState(onSearch: _onSearch, autoAddSearch: false),
-        title: context.appLocalizations.accessControl,
+        title: settingsText(context, '应用范围', 'App scope'),
         appBarActions: [
           _buildAction(enable: accessControl.enable, hasChanges: hasChanges),
         ],
@@ -570,7 +576,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
                   ),
                   child: Text(
                     Localizations.localeOf(context).languageCode == 'zh'
-                        ? '已保留 ${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} 个未显示的已选应用'
+                        ? '另有 ${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} 个已选应用未显示'
                         : '${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} hidden selections retained',
                   ),
                 ),
@@ -773,11 +779,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
   }
 
   String _getTextWithAccessControlMode(AccessControlMode mode) {
-    final appLocalizations = context.appLocalizations;
-    return switch (mode) {
-      AccessControlMode.acceptSelected => appLocalizations.whitelistMode,
-      AccessControlMode.rejectSelected => appLocalizations.blacklistMode,
-    };
+    return _accessModeLabel(context, mode == AccessControlMode.acceptSelected);
   }
 
   String _getTextWithAccessSortType(AccessSortType type) {
@@ -912,7 +914,7 @@ class _AccessControlPanelState extends ConsumerState<AccessControlPanel> {
               ),
               SurgeSettingOption(
                 leading: const SlIcon(SurgeIcons.wifiDisabled),
-                title: appLocalizations.noNetworkApp,
+                title: settingsText(context, '无联网权限的应用', 'Apps without internet permission'),
                 selected: vm2.b == false,
                 showDivider: false,
                 dense: true,
@@ -992,9 +994,7 @@ class AccessScopeHeader extends StatelessWidget {
                       spacing: 10,
                       children: [
                         Text(
-                          accept
-                              ? strings.whitelistMode
-                              : strings.blacklistMode,
+                          _accessModeLabel(context, accept),
                           style: context.typography.toolTileTitle.copyWith(
                             color: surge.textPrimary,
                           ),
@@ -1013,7 +1013,7 @@ class AccessScopeHeader extends StatelessWidget {
                     ),
                   ),
                   Semantics(
-                    label: strings.accessControl,
+                    label: settingsText(context, '应用范围', 'App scope'),
                     child: SurgeSwitch(
                       value: enabled,
                       onChanged: (_) => onToggle(),
@@ -1023,15 +1023,13 @@ class AccessScopeHeader extends StatelessWidget {
                 ],
               ),
               Text(
-                accept
-                    ? strings.accessControlAllowDesc
-                    : strings.accessControlNotAllowDesc,
+                _accessModeNote(context, accept),
                 style: secondary,
               ),
               if (hidden > 0)
                 Text(
                   zh
-                      ? '已保留 $hidden 个未显示的已选应用'
+                      ? '另有 $hidden 个已选应用未显示'
                       : '$hidden hidden selections retained',
                   style: secondary,
                 ),

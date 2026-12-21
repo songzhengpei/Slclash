@@ -25,16 +25,15 @@ class OverrideItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final doc = ref.watch(basicDocumentProvider);
-    final appLocalizations = context.appLocalizations;
     final override = ref.watch(scopedOverrideDnsProvider);
     return ListItem.switchItem(
-      title: Text(appLocalizations.overrideDns),
+      title: Text(settingsText(context, '使用应用的 DNS 设置', 'Use app DNS settings')),
       subtitle: Text(
         description ??
             settingsText(
               context,
-              '使用 APP DNS 预设替代订阅 DNS',
-              'Use APP DNS presets instead of subscription DNS',
+              '开启后使用应用预设。关闭时保留已保存的预设。',
+              'Turning this off keeps the saved presets.',
             ),
       ),
       delegate: SwitchDelegate(
@@ -168,13 +167,12 @@ class RespectRulesItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final doc = ref.watch(basicDocumentProvider);
-    final appLocalizations = context.appLocalizations;
     final respectRules = ref.watch(
       effectivePatchProvider.select((state) => state.dns.respectRules),
     );
     final item = ListItem.switchItem(
-      title: Text(appLocalizations.respectRules),
-      subtitle: Text(appLocalizations.respectRulesDesc),
+      title: Text(settingsText(context, '按分流规则查询', 'Follow routing rules')),
+      subtitle: Text(settingsText(context, '请先设置解析节点地址的 DNS 服务器', 'Configure proxy address resolvers first.')),
       delegate: SwitchDelegate(
         value: respectRules,
         onChanged: (bool value) async {
@@ -309,12 +307,12 @@ class DefaultNameserverItem extends ConsumerWidget {
       effectivePatchProvider.select((state) => state.dns.defaultNameserver),
     );
     final item = ListItem.open(
-      title: Text(appLocalizations.defaultNameserver),
+      title: Text(settingsText(context, '解析 DNS 服务器地址', 'Resolve DNS server addresses')),
       subtitle: Text(appLocalizations.defaultNameserverDesc),
       delegate: OpenDelegate(
         blur: false,
         widget: ListInputPage(
-          title: appLocalizations.defaultNameserver,
+          title: settingsText(context, '解析 DNS 服务器地址', 'Resolve DNS server addresses'),
           items: defaultNameserver,
           titleBuilder: (item) => Text(item),
         ),
@@ -343,12 +341,12 @@ class NameserverItem extends ConsumerWidget {
       effectivePatchProvider.select((state) => state.dns.nameserver),
     );
     final item = ListItem.open(
-      title: Text(appLocalizations.nameserver),
+      title: Text(settingsText(context, '日常解析服务器', 'Primary servers')),
       subtitle: Text(appLocalizations.nameserverDesc),
       delegate: OpenDelegate(
         blur: false,
         widget: ListInputPage(
-          title: appLocalizations.nameserver,
+          title: settingsText(context, '日常解析服务器', 'Primary servers'),
           items: nameserver,
           titleBuilder: (item) => Text(item),
         ),
@@ -467,12 +465,12 @@ class ProxyServerNameserverItem extends ConsumerWidget {
       effectivePatchProvider.select((state) => state.dns.proxyServerNameserver),
     );
     final item = ListItem.open(
-      title: Text(appLocalizations.proxyNameserver),
+      title: Text(settingsText(context, '解析节点地址', 'Resolve proxy addresses')),
       subtitle: Text(appLocalizations.proxyNameserverDesc),
       delegate: OpenDelegate(
         blur: false,
         widget: ListInputPage(
-          title: appLocalizations.proxyNameserver,
+          title: settingsText(context, '解析节点地址', 'Resolve proxy addresses'),
           items: proxyServerNameserver,
           titleBuilder: (item) => Text(item),
         ),
@@ -770,22 +768,22 @@ class DnsListView extends ConsumerWidget {
     final label = switch (value) {
       DnsSettingsSource.subscription => settingsText(
         context,
-        '当前采用订阅 DNS，开启覆写可编辑下方预设',
-        'Using subscription DNS. Enable override to edit APP presets.',
+        '来自订阅。下方的应用预设仅供查看。',
+        'Using subscription DNS. App presets are read-only.',
       ),
       DnsSettingsSource.override => settingsText(
         context,
-        '当前采用 APP DNS，可编辑下方预设',
-        'Using APP DNS override; changes apply automatically.',
+        '使用应用设置，可编辑下方预设。',
+        'Using app DNS settings. You can edit the presets below.',
       ),
       DnsSettingsSource.automatic => settingsText(
         context,
-        '订阅未启用 DNS，当前由 APP 自动补全',
+        '订阅未启用 DNS，应用已自动补全。',
         'Source DNS is disabled: APP fallback includes system DNS.',
       ),
       null when ref.watch(currentProfileIdProvider) == null => settingsText(
         context,
-        '请先添加订阅，再配置 DNS 覆写',
+        '请先添加或选择订阅，再设置 DNS。',
         'Add a subscription before configuring DNS override',
       ),
       null => settingsText(

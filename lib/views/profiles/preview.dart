@@ -67,7 +67,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
     }
     await Navigator.of(
       context,
-    ).push<void>(MaterialPageRoute(builder: (_) => const RuntimeView()));
+    ).push<void>(MaterialPageRoute(builder: (_) => const RuntimeView(section: RuntimeSection.rules)));
     if (!mounted) return;
     _document = null;
     contentNotifier.value = null;

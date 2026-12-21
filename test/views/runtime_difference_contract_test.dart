@@ -15,7 +15,7 @@ void main() {
           },
           'tcp-concurrent',
           1,
-          '缺少可比基准',
+          '没有可对比的设置',
         ),
         (
           'R6 rule count is evidence about quantity only',
@@ -25,7 +25,7 @@ void main() {
           },
           'rules',
           1,
-          '配置 1 条 · 解析 2 条',
+          '读取到 2 项，仅核对数量',
         ),
         (
           'R7 mixed port mismatch',
@@ -60,7 +60,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('运行差异 · $count'), findsOneWidget);
+      expect(find.text('与当前运行对比 · $count'), findsOneWidget);
       if (explanation != null) {
         expect(find.textContaining(explanation), findsOneWidget);
       }

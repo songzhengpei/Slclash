@@ -132,9 +132,7 @@ void main() {
       } else {
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.text(language == 'zh' ? '写入草稿' : 'Apply to draft'),
-        );
+        await tester.tap(find.text(language == 'zh' ? '确定' : 'OK'));
         await tester.pumpAndSettle();
         expect(draft.dirty, isFalse);
       }

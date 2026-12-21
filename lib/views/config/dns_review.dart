@@ -52,11 +52,11 @@ Future<bool> reviewDnsToggle(
       ref.read(configProvider),
       {'override': enabled},
       enabled
-          ? settingsText(ref.context, '开启订阅 DNS 覆写', 'Enable DNS override')
+          ? settingsText(ref.context, '使用应用的 DNS 设置', 'Use app DNS settings')
           : settingsText(
               ref.context,
-              '关闭覆写，保留应用预设',
-              'Disable override and keep presets',
+              '停止强制使用应用设置，已保存的预设会保留',
+              'Stop overriding DNS. Saved app presets are kept.',
             ),
     ),
   );
@@ -116,7 +116,7 @@ Future<bool> reviewDnsPreset(
     config,
     {'preset': preset},
     reset
-        ? settingsText(ref.context, '重置 DNS 应用预设', 'Reset DNS presets')
+        ? settingsText(ref.context, '重置应用的 DNS 预设', 'Reset DNS presets')
         : description,
   );
   return draft.dirty && await reviewBasic(ref, draft);

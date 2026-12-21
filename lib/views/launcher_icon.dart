@@ -33,8 +33,8 @@ String _label(BuildContext context, String text) {
     '读取中': 'Loading',
     '点按重试': 'Tap to retry',
     '更换失败，请重试': 'Could not change the icon. Try again.',
-    '正在应用': 'Applying',
-    '应用所选图标': 'Apply selected icon',
+    '正在更换': 'Changing icon',
+    '更换图标': 'Change icon',
   };
   return text.split(' · ').map((key) => translations[key] ?? key).join(' · ');
 }
@@ -60,7 +60,9 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
   Future<void> _read() async {
     String? actual;
     try {
-      actual = await App().getLauncherIcon().timeout(const Duration(seconds: 8));
+      actual = await App().getLauncherIcon().timeout(
+        const Duration(seconds: 8),
+      );
     } catch (_) {
       // A failed read must not make the default look like the applied icon.
     }
@@ -399,7 +401,7 @@ class _IconSheetState extends State<_IconSheet> {
               ),
               onPressed: _saving || _draft == widget.current ? null : _save,
               child: Text(
-                _label(context, _saving ? '正在应用' : '应用所选图标'),
+                _label(context, _saving ? '正在更换' : '更换图标'),
                 textAlign: TextAlign.center,
               ),
             ),

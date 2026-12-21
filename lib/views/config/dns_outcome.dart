@@ -48,41 +48,44 @@ class _DnsOutcomeLine extends ConsumerWidget {
     final lines = [
       if (parsed != null)
         t(
-          'DNS IPv6 · 内核解析 ${label(parsed)}',
-          'DNS IPv6 · Parsed ${label(parsed)}',
+          'DNS 返回 IPv6 地址 · 已读取配置 · ${label(parsed)}',
+          'DNS IPv6 answers · Configured ${label(parsed)}',
         ),
       if (parsed == null || parsed != state.expected)
         t(
-          'DNS IPv6 · 预计${label(state.expected)}',
-          'DNS IPv6 · Expected ${label(state.expected)}',
+          'DNS 返回 IPv6 地址 · 预计${label(state.expected)}',
+          'DNS IPv6 answers · Expected ${label(state.expected)}',
         ),
       if (state.constrained)
         t(
-          '$origin请求开启，受内核 IPv6 限制。',
+          '代理未开启 IPv6，DNS 的 IPv6 设置暂不生效。来源为$origin。',
           '$origin requests IPv6. Core IPv6 limits it to off. The request is retained.',
         )
       else
         t(
-          '内核 IPv6 预计${label(state.core)} · $origin${label(state.requested)}',
+          '代理 IPv6 预计${label(state.core)} · $origin${label(state.requested)}',
           'Core IPv6 expected ${label(state.core)} · $origin ${label(state.requested)}',
         ),
       if (vpn.enable)
         t(
-          'VPN IPv6 计划${label(vpn.ipv6)}',
+          'VPN IPv6 预计${label(vpn.ipv6)}',
           'VPN IPv6 planned ${label(vpn.ipv6)}',
         )
       else
-        t('计划仅使用代理，不接管 VPN', 'Proxy-only plan, VPN off'),
+        t('预计仅使用代理，不启用 VPN', 'Proxy-only plan, VPN off'),
       if (observedVpn is bool)
         t(
           '已建立 VPN · IPv6 ${label(observedVpn)}',
           'Established VPN · IPv6 ${label(observedVpn)}',
         ),
       if (result?.previous == true)
-        t('上一版仍在运行，本次预览未核实。', 'Previous version running. Preview unverified.'),
+        t(
+          '仍在使用之前的配置，本次修改尚未确认。',
+          'Previous configuration still active. Preview not verified.',
+        ),
       if (result != null)
         t(
-          '回读于 ${TimeOfDay.fromDateTime(result.sampled).format(context)}，未验证实际查询。',
+          '读取于 ${TimeOfDay.fromDateTime(result.sampled).format(context)}，未测试实际查询。',
           'Read at ${TimeOfDay.fromDateTime(result.sampled).format(context)}. Queries unverified.',
         ),
       if (servers is List &&
@@ -98,12 +101,15 @@ class _DnsOutcomeLine extends ConsumerWidget {
       if (doc != null && !enabled)
         t('预计 DNS 服务关闭。', 'DNS service expected off.'),
       if (enabled && (servers is! List || servers.isEmpty))
-        t('主服务器为空，请检查解析配置。', 'No primary servers. Check DNS settings.'),
+        t('尚未设置日常解析服务器。', 'No primary servers. Check DNS settings.'),
       if (enabled &&
           dns['respect-rules'] == true &&
           (dns['proxy-server-nameserver'] is! List ||
               (dns['proxy-server-nameserver'] as List).isEmpty))
-        t('遵守规则需要代理节点解析服务器。', 'Respect rules requires proxy node resolvers.'),
+        t(
+          '按分流规则查询时，请先设置解析节点地址的 DNS 服务器。',
+          'Respect rules requires proxy node resolvers.',
+        ),
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -127,7 +133,7 @@ class _DnsOutcomeLine extends ConsumerWidget {
                       draft.pin(['ipv6']);
                       reviewBasic(ref, draft);
                     },
-                    child: Text(t('开启内核 IPv6', 'Enable core IPv6')),
+                    child: Text(t('开启代理 IPv6', 'Enable core IPv6')),
                   ),
                 if (local)
                   TextButton(
@@ -136,7 +142,9 @@ class _DnsOutcomeLine extends ConsumerWidget {
                       draft.reset(dnsIpv6Path);
                       reviewBasic(ref, draft);
                     },
-                    child: Text(t('DNS IPv6 恢复跟随', 'Follow upstream DNS IPv6')),
+                    child: Text(
+                      t('取消本订阅的 DNS IPv6 修改', 'Follow upstream DNS IPv6'),
+                    ),
                   ),
               ],
             ),

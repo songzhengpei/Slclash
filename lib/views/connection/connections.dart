@@ -118,7 +118,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                     confirmText: zh ? '全部断开' : 'Disconnect all',
                     message: TextSpan(
                       text: zh
-                          ? '所有连接都会断开，包括筛选后未显示的连接。应用可能会自动重连。'
+                          ? '包括筛选隐藏的连接。应用可能会自动重连。'
                           : 'This includes connections hidden by filters. Apps may reconnect automatically.',
                     ),
                     danger: true,
@@ -137,7 +137,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                   if (!ok) {
                     context.showNotifier(
                       zh
-                          ? '未能确认全部断开'
+                          ? '无法确认是否已全部断开'
                           : 'Could not confirm all connections closed',
                     );
                   }
@@ -159,6 +159,18 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
     ];
   }
 
+  // The scaffold owns the search field and keyword chips. Recreate them
+  // together so a cleared filter cannot reappear on the next rebuild.
+  int _filterRevision = 0;
+
+  void _clearFilters() {
+    setState(() {
+      _filterRevision++;
+      _connectionsStateNotifier.value = _connectionsStateNotifier.value
+          .copyWith(query: '', keywords: const []);
+    });
+  }
+
   void _onSearch(String value) {
     _connectionsStateNotifier.value = _connectionsStateNotifier.value.copyWith(
       query: value,
@@ -166,6 +178,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   }
 
   void _onKeywordsUpdate(List<String> keywords) {
+    if (!mounted) return;
     _connectionsStateNotifier.value = _connectionsStateNotifier.value.copyWith(
       keywords: keywords,
     );
@@ -273,7 +286,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
     );
   }
 
-  Future<void> _handleBlockConnection(String id) async {
+  Future<void> _disconnectConnection(String id) async {
     final session = _snapshot;
     if (_disconnecting ||
         !_shouldRefresh ||
@@ -311,6 +324,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return CommonScaffold(
+      key: ValueKey(_filterRevision),
       title: appLocalizations.connections,
       onKeywordsUpdate: _onKeywordsUpdate,
       searchState: AppBarSearchState(onSearch: _onSearch),
@@ -326,7 +340,7 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                 filtered: useR54
                     ? state.trackerInfos.isNotEmpty
                     : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.connections),
+                onClear: _clearFilters,
               );
             }
             return NullStatus(
@@ -354,9 +368,9 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
                       context.commonScaffoldState?.addKeyword(value);
                     },
                     trailing: SoftOsIconButton(
-                      icon: SurgeIcons.block,
+                      icon: SurgeIcons.close,
                       onPressed: () {
-                        _handleBlockConnection(trackerInfo.id);
+                        _disconnectConnection(trackerInfo.id);
                       },
                       visualSize: 30,
                       tapSize: 44,

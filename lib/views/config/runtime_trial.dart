@@ -48,10 +48,10 @@ Future<bool> reviewRuntimeDraft(
               context: context,
               builder: (ctx) => AlertDialog(
                 scrollable: true,
-                title: Text(t('脚本尚未核实', 'Scripts not verified')),
+                title: Text(t('有些订阅暂时无法检查', 'Scripts not verified')),
                 content: Text(
                   t(
-                    '订阅 ${items.map((i) => "#$i").join("、")} 缺少可复用的结果，未执行脚本。普通全局覆写将在启用时重新检查。',
+                    '订阅 ${items.map((i) => "#$i").join("、")} 没有可用的脚本结果。本次不会运行脚本，启用订阅时会重新检查。',
                     'Some profiles have no matching result. Scripts were not run. Recheck on activation.',
                   ),
                 ),
@@ -62,7 +62,7 @@ Future<bool> reviewRuntimeDraft(
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(ctx, true),
-                    child: Text(t('仍保存全局覆写', 'Save anyway')),
+                    child: Text(t('仍然保存', 'Save anyway')),
                   ),
                 ],
               ),
@@ -73,8 +73,8 @@ Future<bool> reviewRuntimeDraft(
     if (context.mounted) {
       message(
         trial.fence?.state == 'RUNNING'
-            ? t('修改已保存，等待应用结果', 'Saved. Awaiting application.')
-            : t('已保存，启动或恢复后再核对', 'Saved. Check after starting or resuming.'),
+            ? t('已保存，正在应用', 'Saved. Awaiting application.')
+            : t('已保存，启动或恢复连接后再检查', 'Saved. Check after starting or resuming.'),
       );
     }
     return true;
@@ -83,7 +83,7 @@ Future<bool> reviewRuntimeDraft(
       message(
         e is StaleDraft
             ? t(
-                '来源、设置或会话已变化，请重新核对',
+                '订阅或连接已变化，请重新检查',
                 'Source, settings or session changed. Review again.',
               )
             : t('未保存，原设置保留', 'Not saved. Check the previous settings.'),
@@ -141,7 +141,7 @@ class _RuntimeTrialReviewState extends State<RuntimeTrialReview> {
           title: Text(
             textAlign: TextAlign.center,
             choose
-                ? t('限定敏感修改范围', 'Select recipients')
+                ? t('选择使用这些修改的订阅', 'Select recipients')
                 : t('确认修改', 'Review changes'),
           ),
           content: SingleChildScrollView(
@@ -152,25 +152,25 @@ class _RuntimeTrialReviewState extends State<RuntimeTrialReview> {
                 if (s.hasError)
                   Text(
                     t(
-                      '试算未完成，请刷新来源再试。未更改设置。',
+                      '检查失败，未更改设置。请刷新后重试。',
                       'Preview failed. Refresh and retry. Nothing saved.',
                     ),
                   )
                 else if (trial == null) ...[
                   const LinearProgressIndicator(),
                   const SizedBox(height: 12),
-                  Text(t('正在逐份离线检查…', 'Checking profiles offline…')),
+                  Text(t('正在检查订阅…', 'Checking profiles offline…')),
                 ] else if (choose) ...[
                   Text(
                     t(
-                      '只对本次勾选且来源匹配的订阅生效。新增、换源和未核实脚本不继承。',
+                      '只用于你勾选的订阅。新增订阅、来源改变或脚本无法检查时，不会自动使用。',
                       'Only selected sources receive sensitive edits. New sources and unchecked scripts do not inherit.',
                     ),
                   ),
                   if (trial.eligible.isEmpty)
                     Text(
                       t(
-                        '没有可确认的来源，请刷新或先启用对应订阅。',
+                        '没有可选的订阅。请先启用订阅，再刷新。',
                         'No verified sources. Refresh or activate a profile first.',
                       ),
                     ),
@@ -237,7 +237,7 @@ class _RuntimeTrialReviewState extends State<RuntimeTrialReview> {
                         selected = true;
                         future = widget.run({...owners}, () => !mounted);
                       }),
-                child: Text(t('核对影响', 'Review impact')),
+                child: Text(t('查看影响', 'Review impact')),
               )
             else if (canSave)
               FilledButton(
@@ -265,13 +265,13 @@ class TrialSummary extends StatelessWidget {
               '当前订阅预计不变',
               'No effective change expected',
             ),
-            SettingsApplyKind.hot => t('预计在线更新，必要时重载', 'Hot update or reload'),
+            SettingsApplyKind.hot => t('可直接更新，必要时重新加载', 'Hot update or reload'),
             SettingsApplyKind.reload => t(
-              '预计重载配置',
+              '需要重新加载设置',
               'Configuration reload expected',
             ),
             SettingsApplyKind.vpn => t(
-              '预计重建 VPN，连接可能中断',
+              '可能需要重连 VPN，连接会短暂中断',
               'VPN restart may interrupt connections',
             ),
           };
@@ -281,13 +281,13 @@ class TrialSummary extends StatelessWidget {
       children: [
         Text(
           global
-              ? t('全局 · 单独覆写优先', 'Global · Local edits win')
-              : t('仅当前订阅', 'Current profile only'),
+              ? t('所有订阅，单独设置的订阅优先', 'Global · Local edits win')
+              : t('仅此订阅', 'Current profile only'),
           style: Theme.of(context).textTheme.titleSmall,
         ),
         Text(
           trial.blocked
-              ? t('存在未解决项，不能提交', 'Resolve errors before saving')
+              ? t('请先处理以下问题再保存', 'Resolve errors before saving')
               : cost,
         ),
         for (final row in trial.impacts) ...[
@@ -297,18 +297,18 @@ class TrialSummary extends StatelessWidget {
               if (global) reviewedLabel(trial, row.ordinal),
               switch (row.effect) {
                 TrialEffect.changed => t(
-                  '预计变化 ${row.updates} 项',
+                  '将修改 ${row.updates} 项',
                   '${row.updates} changes',
                 ),
                 TrialEffect.unchanged => t('预计配置不变', 'No change expected'),
-                TrialEffect.shadowed => t('已有单独覆写', 'Overridden locally'),
-                TrialEffect.unchecked => t('脚本未核实', 'Script not verified'),
+                TrialEffect.shadowed => t('保留单独设置', 'Overridden locally'),
+                TrialEffect.unchecked => t('脚本尚未检查', 'Script not verified'),
                 TrialEffect.conflict when row.field == 'shared-endpoint' => t(
-                  '公共端点已有覆写。请仅在当前订阅修改凭据，或先恢复端点。',
+                  '连接地址已改。请在对应订阅中修改登录信息，或先恢复连接地址。',
                   'Shared endpoint edited. Change credentials locally or reset the endpoint first.',
                 ),
                 TrialEffect.conflict => t(
-                  '覆写冲突，请回到该订阅核对',
+                  '设置冲突，请在此订阅中检查',
                   'Review conflicting edits in this profile',
                 ),
                 TrialEffect.invalid => t(
@@ -323,7 +323,7 @@ class TrialSummary extends StatelessWidget {
           ),
           if (row.lan)
             Text(
-              t('允许局域网访问，请核对绑定与认证', 'Check LAN exposure and authentication'),
+              t('已允许局域网访问，请检查监听地址和密码', 'Check LAN exposure and authentication'),
             ),
           if (row.dnsListener)
             Text(t('DNS 监听已配置，请核对地址范围', 'Review the DNS listener address')),
@@ -337,7 +337,7 @@ class TrialSummary extends StatelessWidget {
           if (row.controller)
             Text(
               t(
-                '请核对本机控制器的密钥与访问范围',
+                '请检查远程管理的密钥与访问范围',
                 'Review local controller credentials and access',
               ),
             ),

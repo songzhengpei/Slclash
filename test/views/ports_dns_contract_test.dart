@@ -209,15 +209,15 @@ void main() {
     ));
     reply(0, 7892);
     await tester.pumpAndSettle();
-    expect(find.text('回读 7892'), findsOneWidget);
+    expect(find.text('已读取 7892'), findsOneWidget);
     await _tap(tester, '端口');
-    expect(find.textContaining('内核回读 7892'), findsOneWidget);
+    expect(find.textContaining('已从内核读取 7892'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), '8190');
     await tester.pump(const Duration(seconds: 31));
     await tester.pump();
     expect(requests, hasLength(2));
-    expect(find.textContaining('回读 7892'), findsNothing);
-    expect(find.textContaining('实际监听未核实'), findsOneWidget);
+    expect(find.textContaining('读取 7892'), findsNothing);
+    expect(find.textContaining('尚未确认端口是否已开启'), findsOneWidget);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     reply(1, 7777);
     await tester.pump(const Duration(seconds: 31));
@@ -228,10 +228,10 @@ void main() {
     expect(requests, hasLength(3));
     reply(2, 7892);
     await tester.pumpAndSettle();
-    expect(find.textContaining('内核回读 7892'), findsOneWidget);
+    expect(find.textContaining('已从内核读取 7892'), findsOneWidget);
     c.read(isSmartStoppedProvider.notifier).set(true);
     await tester.pumpAndSettle();
-    expect(find.textContaining('回读 7892'), findsNothing);
+    expect(find.textContaining('读取 7892'), findsNothing);
     expect(
       tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
       '8190',
@@ -239,7 +239,7 @@ void main() {
     expect(c.read(runtimeOverridesProvider), isEmpty);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('预计 7892'), findsOneWidget);
+    expect(find.text('预计使用 7892'), findsOneWidget);
     expect(c.read(runtimeOverridesProvider), isEmpty);
   });
   testWidgets('R4 no preview cannot open an editor with the historical port', (
@@ -260,7 +260,7 @@ void main() {
           _scope: makeEdits({'mixed-port': 7892}, {'mixed-port': 8190}),
         },
       );
-      expect(find.text('预计 8190'), findsOneWidget);
+      expect(find.text('预计使用 8190'), findsOneWidget);
       await _tap(tester, '端口');
       expect(
         tester
@@ -271,7 +271,7 @@ void main() {
       );
       await _tap(tester, '恢复跟随');
       expect(c.read(runtimeOverridesProvider), isEmpty);
-      expect(find.text('预计 7892'), findsOneWidget);
+      expect(find.text('预计使用 7892'), findsOneWidget);
       await _tap(tester, '端口');
       await _tap(tester, '固定当前值');
       expect(
@@ -281,7 +281,7 @@ void main() {
       await _tap(tester, '端口');
       await tester.tap(find.byType(CommonExpandIcon));
       await tester.pumpAndSettle();
-      await _tap(tester, '重置五项为应用默认值');
+      await _tap(tester, '重置这 5 个端口');
       expect(c.read(runtimeOverridesProvider)[_scope], hasLength(5));
       expect(c.read(basicPatchProvider)!.mixedPort, 7890);
       expect(c.read(basicPatchProvider)!.port, 0);
@@ -297,17 +297,17 @@ void main() {
       expect(c.read(runtimeOverridesProvider), isEmpty);
       expect(find.text('8123'), findsOneWidget);
       await _tap(tester, '取消');
-      expect(find.text('预计 7892'), findsOneWidget);
+      expect(find.text('预计使用 7892'), findsOneWidget);
     },
   );
   testWidgets('DNS cancellation retains all three requests', (tester) async {
     final c = await _mount(tester, dns: true, accept: false);
-    await _tap(tester, '开启内核 IPv6');
-    await _tap(tester, '覆写订阅 DNS');
+    await _tap(tester, '开启代理 IPv6');
+    await _tap(tester, '使用应用的 DNS 设置');
     expect(c.read(runtimeOverridesProvider), isEmpty);
     expect(c.read(vpnSettingProvider).ipv6, isTrue);
     expect(c.read(basicPatchProvider)!.ipv6, isFalse);
-    expect(find.textContaining('受内核 IPv6 限制'), findsOneWidget);
+    expect(find.textContaining('代理未开启 IPv6'), findsOneWidget);
   });
   for (final dns in [false, true]) {
     testWidgets(
@@ -315,7 +315,7 @@ void main() {
       (tester) async {
         final c = await _mount(tester, dns: dns, simulateReview: false);
         if (dns) {
-          await _tap(tester, '覆写订阅 DNS');
+          await _tap(tester, '使用应用的 DNS 设置');
         } else {
           await _tap(tester, '端口');
           await _tap(tester, '固定当前值');
@@ -337,11 +337,11 @@ void main() {
           '${spec.preset.name}-${spec.brightness.name}-${width.toInt()}';
       testWidgets('$name port preview, explanation and return', (tester) async {
         await _mount(tester, width: width, spec: spec);
-        expect(find.text('预计 7892'), findsOneWidget);
+        expect(find.text('预计使用 7892'), findsOneWidget);
         await _capture(tester, '$name-basic');
         await _tap(tester, '端口');
         expect(find.textContaining('7890–7891'), findsOneWidget);
-        expect(find.textContaining('实际监听未核实'), findsOneWidget);
+        expect(find.textContaining('尚未确认端口是否已开启'), findsOneWidget);
         await _capture(tester, '$name-port');
         await _tap(tester, '取消');
         expect(tester.takeException(), isNull);
@@ -350,11 +350,11 @@ void main() {
         tester,
       ) async {
         await _mount(tester, width: width, spec: spec, dns: true);
-        expect(find.textContaining('VPN IPv6 计划开启'), findsOneWidget);
-        expect(find.textContaining('受内核 IPv6 限制'), findsOneWidget);
+        expect(find.textContaining('VPN IPv6 预计开启'), findsOneWidget);
+        expect(find.textContaining('代理未开启 IPv6'), findsOneWidget);
         expect(find.text('预设 IPv6'), findsOneWidget);
         await _capture(tester, '$name-dns');
-        await tester.ensureVisible(find.text('备用筛选'));
+        await tester.ensureVisible(find.text('使用备用服务器的条件'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       });

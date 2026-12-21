@@ -162,7 +162,7 @@ Future<void> _select(
 }
 
 Finder _apply({bool english = false}) =>
-    find.widgetWithText(FilledButton, english ? 'Apply to draft' : '写入草稿');
+    find.widgetWithText(FilledButton, english ? 'Done' : '完成');
 
 bool _ready(WidgetTester tester, {bool english = false}) =>
     tester.widget<FilledButton>(_apply(english: english)).onPressed != null;
@@ -433,7 +433,7 @@ void main() {
         );
         final title = english ? 'UDP relay mode' : 'UDP 转发模式';
         final keep = english ? 'Keep original' : '保留原值';
-        final quic = english ? 'One QUIC stream per packet' : '每包一条 QUIC 单向流';
+        final quic = english ? 'Stream per packet' : '每包一条 QUIC 单向流';
         final native = english ? 'QUIC datagrams' : 'QUIC 数据报';
         await _showField(tester, key);
         expect(_field('udp-relay-mode'), findsNothing);

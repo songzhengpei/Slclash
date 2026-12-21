@@ -62,11 +62,7 @@ class RuntimeTaskRow extends StatelessWidget {
                       return Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          if (Localizations.localeOf(context).languageCode ==
-                              'zh')
-                            titleText
-                          else
-                            Flexible(child: titleText),
+                          Flexible(flex: 2, child: titleText),
                           const SizedBox(width: 8),
                           Flexible(child: valueText),
                         ],

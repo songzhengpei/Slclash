@@ -148,16 +148,16 @@ class UaItem extends ConsumerWidget {
     final doc = ref.watch(basicDocumentProvider);
     final patch = ref.watch(basicPatchProvider);
     if (doc == null || patch == null) {
-      return _unavailable(context, ref, 'UA', SettingsGlyph.ua);
+      return _unavailable(context, ref, settingsText(context, '请求标识（UA）', 'User agent (UA)'), SettingsGlyph.ua);
     }
     final appLocalizations = context.appLocalizations;
     final globalUa = patch.globalUa;
     final tile = ListItem<String?>.options(
       leading: const SlIcon(SurgeIcons.computer),
-      title: const Text('UA'),
+      title: Text(settingsText(context, '请求标识（UA）', 'User agent (UA)')),
       subtitle: Text(globalUa ?? appLocalizations.defaultText),
       delegate: OptionsDelegate<String?>(
-        title: 'UA',
+        title: settingsText(context, '请求标识（UA）', 'User agent (UA)'),
         options: [null, 'clash-verge/v2.4.2', 'ClashforWindows/0.19.23'],
         value: globalUa,
         onChanged: (value) {
@@ -274,8 +274,8 @@ class PortItem extends ConsumerWidget {
     final observed = valueAt(verified?.data['live'], ['mixed-port']);
     final live = observed == patch.mixedPort && verified?.previous == false;
     final prefix = live
-        ? settingsText(context, '回读', 'Read')
-        : settingsText(context, '预计', 'Expected');
+        ? settingsText(context, '已读取', 'Read')
+        : settingsText(context, '预计使用', 'Expected');
     final tile = ListItem(
       leading: const SlIcon(SurgeIcons.selector),
       title: Text(title),
@@ -299,21 +299,21 @@ class HostsItem extends ConsumerWidget {
     final doc = ref.watch(basicDocumentProvider);
     final patch = ref.watch(basicPatchProvider);
     if (doc == null || patch == null) {
-      return _unavailable(context, ref, 'Hosts', SettingsGlyph.hosts);
+      return _unavailable(context, ref, settingsText(context, '域名映射（Hosts）', 'Domain mappings (Hosts)'), SettingsGlyph.hosts);
     }
     final appLocalizations = context.appLocalizations;
     final hosts = patch.hosts;
     final tile = ListItem.open(
       leading: const SlIcon(SurgeIcons.list),
-      title: const Text('Hosts'),
+      title: Text(settingsText(context, '域名映射（Hosts）', 'Domain mappings (Hosts)')),
       subtitle: Text(appLocalizations.hostsDesc),
       delegate: OpenDelegate(
         blur: false,
         widget: MapInputPage(
-          title: 'Hosts',
+          title: settingsText(context, '域名映射（Hosts）', 'Domain mappings (Hosts)'),
           map: hosts,
-          keyHint: appLocalizations.key,
-          valueHint: appLocalizations.value,
+          keyHint: settingsText(context, '域名', 'Domain name'),
+          valueHint: settingsText(context, 'IP 地址或域名', 'IP address or domain'),
           showFieldLabels: false,
           titleBuilder: (item) => Text(item.key),
           subtitleBuilder: (item) => Text(item.value),

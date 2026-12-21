@@ -142,11 +142,7 @@ class _RuntimeOutboundRowState extends State<RuntimeOutboundRow> {
   Widget build(BuildContext context) {
     String t(String zh, String en) => settingsText(context, zh, en);
     final p = plan;
-    final title = widget.preview != null
-        ? t('合成预览', 'Preview')
-        : widget.projection?.proposed != widget.projection?.saved
-        ? t('草稿出站', 'Draft route')
-        : t('预计出站', 'Expected route');
+    final title = t('流量去向', 'Traffic routing');
     if (p == null) {
       return Padding(
         padding: const EdgeInsets.all(14),
@@ -155,23 +151,24 @@ class _RuntimeOutboundRowState extends State<RuntimeOutboundRow> {
         ),
       );
     }
+    final mode = _modeLabel(context, p.mode);
     final value = widget.stale
         ? t('已过期', 'Expired')
         : p.conflict
         ? t('规则冲突', 'Rule conflict')
+        : p.mode == 'rule' && p.matchMissing
+        ? t('目标缺失', 'Missing target')
         : p.sizes.rules.containsValue(0)
-        ? t('规则集计数为 0', 'Zero rule count')
+        ? t('有空规则集', 'Empty rule set')
         : p.sizes.proxies.containsValue(0)
         ? t('有空节点集', 'Empty proxy set')
-        : p.missingDefault
-        ? t('未命中直连', 'Direct fallback')
-        : p.mode == 'rule' && p.match != null
-        ? p.matchMissing
-              ? t('目标缺失', 'Missing target')
-              : p.match == 'DIRECT'
-              ? t('指定直连', 'Explicit direct')
-              : t('已有 MATCH', 'Has MATCH')
-        : _modeLabel(context, p.mode);
+        : widget.preview != null
+        ? t('预览 · $mode', 'Preview · $mode')
+        : widget.projection?.proposed != widget.projection?.saved
+        ? t('草稿 · $mode', 'Draft · $mode')
+        : p.observedMode != null
+        ? _modeLabel(context, p.observedMode)
+        : t('预计 · $mode', 'Expected · $mode');
     return RuntimeTaskRow(
       icon: SurgeIcons.outboundMode,
       title: title,
@@ -250,7 +247,7 @@ class _OutboundDetail extends StatelessWidget {
     final selected = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (context) => CommonScaffold(
-          title: settingsText(context, '选择默认出站', 'Choose default route'),
+          title: settingsText(context, '选择默认去向', 'Default route'),
           backgroundColor: SurgeTheme.of(context).background,
           body: SafeArea(
             child: ListView.builder(
@@ -258,16 +255,17 @@ class _OutboundDetail extends StatelessWidget {
               itemCount: plan.candidates.length,
               itemBuilder: (context, i) {
                 final name = plan.candidates[i];
-                final group = plan.candidateGroups.contains(name);
+                final boundary = plan.candidateGroups.length;
+                final first = i == 0 || i == boundary;
+                final last =
+                    i + 1 == boundary || i + 1 == plan.candidates.length;
                 final radius = Radius.circular(colors.radii.list);
-                return Material(
+                final row = Material(
                   color: colors.card,
                   clipBehavior: Clip.antiAlias,
                   borderRadius: BorderRadius.vertical(
-                    top: i == 0 ? radius : Radius.zero,
-                    bottom: i == plan.candidates.length - 1
-                        ? radius
-                        : Radius.zero,
+                    top: first ? radius : Radius.zero,
+                    bottom: last ? radius : Radius.zero,
                   ),
                   child: ListTile(
                     title: Text(
@@ -276,14 +274,30 @@ class _OutboundDetail extends StatelessWidget {
                         color: colors.textPrimary,
                       ),
                     ),
-                    subtitle: Text(
-                      '${group ? t("策略组", "Group") : t("节点", "Node")} · ${plan.candidateKinds[name]}',
-                      style: context.typography.supporting.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
                     onTap: () => Navigator.pop(context, name),
                   ),
+                );
+                if (!first) return row;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        4,
+                        i == 0 ? 0 : colors.spacing.sectionSpacing,
+                        4,
+                        8,
+                      ),
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          i < boundary ? t('策略组', 'Groups') : t('节点', 'Nodes'),
+                          style: context.typography.sectionTitle,
+                        ),
+                      ),
+                    ),
+                    row,
+                  ],
                 );
               },
             ),
@@ -299,12 +313,14 @@ class _OutboundDetail extends StatelessWidget {
     String t(String zh, String en) => settingsText(context, zh, en);
     final detail = target == null
         ? t(
-            '仅移除本订阅末尾追加的 MATCH，保留继承的规则。',
-            'Remove only this profile’s appended MATCH. Keep inherited rules.',
+            '仅移除为本订阅添加的默认去向，保留原有规则。',
+            'Remove only the default route added to this profile. Keep the original rules.',
           )
         : [
-            t('仅在本订阅的规则末尾追加', 'Append to the end of this profile’s rules'),
-            'MATCH,$target',
+            t(
+              '仅对本订阅生效。已有规则优先，未匹配的流量将交给「$target」。',
+              'Only for this profile. Existing rules take priority. Unmatched traffic will go to “$target”.',
+            ),
             '',
             if (plan.candidateGroups.contains(target))
               t('策略组可能选择直连。', 'A group may select direct.'),
@@ -316,14 +332,107 @@ class _OutboundDetail extends StatelessWidget {
     final accepted = await globalState.showMessage(
       context: context,
       title: target == null
-          ? t('恢复跟随规则？', 'Restore inherited rules?')
-          : t('添加默认出站？', 'Add default route?'),
+          ? t('恢复原规则？', 'Restore original rules?')
+          : t('设置默认去向？', 'Set default route?'),
       message: TextSpan(text: detail),
-      confirmText: t('写入草稿', 'Add to draft'),
+      confirmText: t('确认选择', 'Confirm selection'),
     );
     if (accepted == true && context.mounted) {
       Navigator.pop(context, _Decision(target));
     }
+  }
+
+  String _target(BuildContext context, String name) {
+    String t(String zh, String en) => settingsText(context, zh, en);
+    return switch (name) {
+      'DIRECT' || 'COMPATIBLE' => t('直连', 'Direct'),
+      'REJECT' => t('拒绝连接', 'Reject'),
+      'REJECT-DROP' => t('丢弃请求', 'Drop'),
+      'PASS' || 'PASS-RULE' => t('继续匹配', 'Continue matching'),
+      _ => name,
+    };
+  }
+
+  String _groupStatus(BuildContext context, OutboundGroup group) {
+    String t(String zh, String en) => settingsText(context, zh, en);
+    if (group.missingReference) {
+      return t('找不到成员或来源', 'Missing member or source');
+    }
+    if (group.empty || group.effectiveCount == 0) {
+      return t('没有可用成员', 'No members');
+    }
+    if (group.fallbackOnly) return t('仅有备用目标', 'Fallback only');
+    if (group.choiceMissing) return t('请重新选择', 'Selection unavailable');
+    if (group.kind == 'load-balance') return t('分摊流量', 'Load balancing');
+    if (group.observed case final selected?) {
+      final name = _target(context, selected);
+      return t('已选 $name', 'Selected · $name');
+    }
+    if (group.dynamicChoice) return t('已选订阅节点', 'Provider node selected');
+    if (group.declaredChoice case final choice?) {
+      final name = _target(context, choice);
+      return group.saved != null
+          ? t('已保存 $name', 'Saved · $name')
+          : t('默认 · $name', 'Default · $name');
+    }
+    return switch (group.kind) {
+      'select' => t('手动选择', 'Manual selection'),
+      'fallback' => t('故障时自动切换', 'Automatic failover'),
+      'url-test' => t('按延迟自动选择', 'Lowest latency'),
+      _ => t('按配置选择', 'From configuration'),
+    };
+  }
+
+  String _expected(BuildContext context) {
+    String t(String zh, String en) => settingsText(context, zh, en);
+    final p = plan;
+    if (p.mode == null || p.mode == 'rule' && p.rules == null) {
+      return t('无法判断', 'Unknown');
+    }
+    if (p.mode == 'rule' && p.matchMissing) return t('找不到目标', 'Missing target');
+    final name = switch (p.mode) {
+      'direct' => 'DIRECT',
+      'global' => t('全局策略组', 'Global group'),
+      _ => p.match ?? 'DIRECT',
+    };
+    final target = _target(context, name);
+    if (changed) return t('草稿 · $target', 'Draft · $target');
+    if (draft == null) return t('预览 · $target', 'Preview · $target');
+    return t('预计 · $target', 'Expected · $target');
+  }
+
+  Widget _pair(BuildContext context, String label, String value) {
+    final colors = SurgeTheme.of(context);
+    return MergeSemantics(
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52),
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                label,
+                style: context.typography.rowTitle.copyWith(
+                  color: colors.textPrimary,
+                ),
+              ),
+              Text(
+                value,
+                style: context.typography.supporting.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -332,8 +441,200 @@ class _OutboundDetail extends StatelessWidget {
     final colors = SurgeTheme.of(context);
     final p = plan;
     final d = draft;
-    final restore = d != null && p.canRestore(d);
     final choose = d != null && p.canAppend(d);
+    final restore = d != null && p.canRestore(d);
+    final emptyNodes = p.sizes.proxies.values.where((v) => v == 0).length;
+    final emptyRules = p.sizes.rules.values.where((v) => v == 0).length;
+    final warnings = [
+      if (p.conflict)
+        t('规则已变化，请先核对冲突。', 'Rules changed. Check conflicts first.'),
+      if (emptyRules > 0)
+        t('$emptyRules 个规则集为空', 'Empty rule sets · $emptyRules'),
+      if (emptyNodes > 0)
+        t('$emptyNodes 个节点集为空', 'Empty proxy sets · $emptyNodes'),
+      if (!p.sourceKnown) t('无法核对订阅原文', 'Subscription source unavailable'),
+      if (p.missingDefault && p.candidates.isEmpty)
+        t('没有可选节点或策略组', 'No eligible proxies or groups'),
+      if (p.missingDefault && d?.global == true)
+        t(
+          '切回当前订阅后可设置默认去向。',
+          'Switch to this profile to choose its default route.',
+        ),
+    ];
+    final mode = p.observedMode ?? p.mode;
+    return CommonScaffold(
+      title: t('流量去向', 'Traffic routing'),
+      backgroundColor: colors.background,
+      body: SafeArea(
+        child: stale
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    t(
+                      '快照已过期，请返回重新读取。',
+                      'Snapshot expired. Go back and refresh.',
+                    ),
+                  ),
+                ),
+              )
+            : ListView(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                children: [
+                  SurgeSection(
+                    showDividers: true,
+                    children: [
+                      if (p.observedMode != null)
+                        _pair(
+                          context,
+                          t('当前模式', 'Current mode'),
+                          _modeLabel(context, p.observedMode),
+                        ),
+                      _pair(
+                        context,
+                        p.mode == 'rule'
+                            ? t('未匹配的流量', 'Unmatched traffic')
+                            : t('普通流量', 'Ordinary traffic'),
+                        _expected(context),
+                      ),
+                      if (mode == 'direct' || mode == 'global')
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Text(
+                            mode == 'direct'
+                                ? t(
+                                    '直连模式不使用分流规则。',
+                                    'Direct mode bypasses routing rules.',
+                                  )
+                                : t(
+                                    '全局模式不使用分流规则。',
+                                    'Global mode bypasses routing rules.',
+                                  ),
+                            style: context.typography.supporting.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      if (warnings.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Text(
+                            warnings.join(' · '),
+                            style: context.typography.supporting.copyWith(
+                              color: colors.red,
+                            ),
+                          ),
+                        ),
+                      if (restore && changed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            t('回上页点「查看修改」再保存。', 'Go back to review and save.'),
+                            style: context.typography.supporting.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      if (choose || restore || canOpen)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: OverflowBar(
+                            alignment: MainAxisAlignment.end,
+                            overflowAlignment: OverflowBarAlignment.end,
+                            spacing: 8,
+                            children: [
+                              if (!canOpen)
+                                TextButton(
+                                  onPressed: restore
+                                      ? () => _confirm(context, null)
+                                      : () => Navigator.pop(context),
+                                  child: Text(
+                                    restore
+                                        ? t('移除默认去向', 'Remove default route')
+                                        : t('保持原样', 'Keep as is'),
+                                  ),
+                                ),
+                              FilledButton(
+                                onPressed: canOpen
+                                    ? () => Navigator.pop(
+                                        context,
+                                        const _Decision(null),
+                                      )
+                                    : choose
+                                    ? () => _choose(context)
+                                    : () => Navigator.pop(context),
+                                child: Text(
+                                  canOpen
+                                      ? t('编辑规则', 'Edit rules')
+                                      : choose
+                                      ? t('选择默认去向', 'Choose default route')
+                                      : t('完成', 'Done'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (p.groups.isNotEmpty)
+                    SurgeSection(
+                      title: t('策略组', 'Groups'),
+                      showDividers: true,
+                      children: [
+                        for (final group in p.groups)
+                          _pair(
+                            context,
+                            group.name,
+                            _groupStatus(context, group),
+                          ),
+                      ],
+                    ),
+                  SurgeSection(
+                    children: [
+                      ExpansionTile(
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        title: Text(
+                          t('查看详情', 'Details'),
+                          style: context.typography.rowTitle.copyWith(
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        iconColor: colors.textSecondary,
+                        collapsedIconColor: colors.textSecondary,
+                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Builder(
+                            builder: (c) =>
+                                _diagnostics(c, emptyNodes, emptyRules),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _diagnostics(BuildContext context, int emptyNodes, int emptyRules) {
+    String t(String zh, String en) => settingsText(context, zh, en);
+    final colors = SurgeTheme.of(context);
+    final p = plan;
+    final d = draft;
     final source = !p.sourceKnown
         ? t(
             '原文未核实，未知字段可能缺失。',
@@ -351,8 +652,6 @@ class _OutboundDetail extends StatelessWidget {
         : t('${p.rules!.length} 条', '${p.rules!.length} rules');
     final nodes = p.sizes.proxies.values;
     final rules = p.sizes.rules.values;
-    final emptyNodes = nodes.where((n) => n == 0).length;
-    final emptyRules = rules.where((n) => n == 0).length;
     int total(Iterable<int> values) => values.fold(0, (sum, n) => sum + n);
     final summary = <String>[
       if (p.conflict)
@@ -362,8 +661,8 @@ class _OutboundDetail extends StatelessWidget {
         ),
       if (emptyRules > 0)
         t(
-          '内核报告 $emptyRules 个规则集为 0 条。请到「全部字段 → 规则提供方」核对。',
-          'The core reports zero entries for $emptyRules rule sets. Check All fields → rule-providers.',
+          '内核报告 $emptyRules 个规则集为 0 条。请核对规则提供方。',
+          'The core reports zero entries for $emptyRules rule sets. Check the rule providers.',
         ),
       if (emptyRules > 0 && (p.observedMode ?? p.mode) == 'rule')
         t(
@@ -376,6 +675,8 @@ class _OutboundDetail extends StatelessWidget {
           '$emptyNodes empty proxy sets. Check group members and fallback targets.',
         ),
       _explain(context),
+      if (p.missingDefault && p.candidates.isEmpty)
+        t('请检查节点、策略组和提供方引用。', 'Check nodes, groups and provider references.'),
       if (p.match != null && p.mode == 'rule' && !p.matchMissing)
         'MATCH → ${p.match}',
     ];
@@ -400,231 +701,147 @@ class _OutboundDetail extends StatelessWidget {
         ],
       ),
     );
-    return CommonScaffold(
-      title: t('出站与规则', 'Routing and rules'),
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: stale
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    t(
-                      '快照已过期，请返回重新读取。',
-                      'Snapshot expired. Go back and refresh.',
-                    ),
-                  ),
-                ),
-              )
-            : ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                children: [
-                  SurgeSection(
-                    showDividers: true,
-                    children: [
-                      line(
-                        '${changed ? t('草稿', 'Draft') : t('预计', 'Expected')} · $previewMode · $count',
-                        summary.join('\n'),
-                      ),
-                      if (p.missingDefault && p.candidates.isEmpty)
-                        line(
-                          t('没有可选出站', 'No eligible routes'),
-                          t(
-                            '请检查节点、策略组和提供方引用。',
-                            'Check nodes, groups and provider references.',
-                          ),
-                        ),
-                      if (d?.global == true && p.missingDefault)
-                        line(
-                          t('全局范围', 'Global scope'),
-                          t(
-                            '切回当前订阅后可选择默认出站。',
-                            'Switch to this profile to choose its default route.',
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (choose || restore || canOpen)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          FilledButton(
-                            onPressed: canOpen
-                                ? () => Navigator.pop(
-                                    context,
-                                    const _Decision(null),
-                                  )
-                                : choose
-                                ? () => _choose(context)
-                                : () => _confirm(context, null),
-                            child: Text(
-                              canOpen
-                                  ? t('打开运行配置', 'Open runtime config')
-                                  : choose
-                                  ? t('选择默认出站', 'Choose default route')
-                                  : t('恢复跟随规则', 'Restore inherited rules'),
-                            ),
-                          ),
-                          if (!canOpen)
-                            TextButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: Text(t('保持原样', 'Keep as is')),
-                            ),
-                        ],
-                      ),
-                    ),
-                  SurgeSection(
-                    title: t('依据', 'Evidence'),
-                    showDividers: true,
-                    footer: t(
-                      '实际出口请在请求记录中核对。仅连接 VPN 或选中节点无法确认流量走向。',
-                      'Nodes, VPN status and counts cannot confirm a request’s route. Check its request record.',
-                    ),
-                    children: [
-                      line(
-                        t('订阅与合成', 'Source and preview'),
-                        [
-                          source,
-                          if (p.sourceMode != null)
-                            t(
-                              '订阅模式 · ${_modeLabel(context, p.sourceMode)}',
-                              'Source mode · ${_modeLabel(context, p.sourceMode)}',
-                            ),
-                          t(
-                            '已重新编码 YAML，未改动订阅原文。',
-                            'Preview YAML is re-encoded. The source is unchanged.',
-                          ),
-                        ].join('\n'),
-                      ),
-                      if (d != null)
-                        line(
-                          t('本次回读', 'Readback'),
-                          [
-                            if (p.observedMode != null)
-                              t(
-                                '运行模式 · ${_modeLabel(context, p.observedMode)}',
-                                'Live mode · ${_modeLabel(context, p.observedMode)}',
-                              ),
-                            if (p.parsedCount != null)
-                              t(
-                                '内核解析 ${p.parsedCount} 条规则，内容未核实。',
-                                '${p.parsedCount} rules parsed. Contents unverified.',
-                              ),
-                            if (p.observedMode == null && p.parsedCount == null)
-                              t(
-                                '此版本尚无可比读数。',
-                                'No matching observation for this version.',
-                              ),
-                          ].join('\n'),
-                        ),
-                      if (p.providerCount + p.ruleProviderCount > 0)
-                        line(
-                          nodes.isEmpty && rules.isEmpty
-                              ? t('提供方声明', 'Provider declarations')
-                              : t('提供方快照', 'Provider snapshot'),
-                          [
-                            if (p.providerCount > 0)
-                              nodes.isEmpty
-                                  ? t(
-                                      '${p.providerCount} 个节点集 · 未核实',
-                                      '${p.providerCount} proxy sets · Unverified',
-                                    )
-                                  : t(
-                                      '${p.providerCount} 个节点集 · 载入 ${total(nodes)} 个节点',
-                                      '${p.providerCount} proxy sets · ${total(nodes)} nodes loaded',
-                                    ),
-                            if (p.ruleProviderCount > 0)
-                              rules.isEmpty
-                                  ? t(
-                                      '${p.ruleProviderCount} 个规则集 · 未核实',
-                                      '${p.ruleProviderCount} rule sets · Unverified',
-                                    )
-                                  : t(
-                                      '${p.ruleProviderCount} 个规则集 · 内核报告 ${total(rules)} 条规则',
-                                      '${p.ruleProviderCount} rule sets · ${total(rules)} rules reported',
-                                    ),
-                            if (nodes.isNotEmpty || rules.isNotEmpty)
-                              t(
-                                '可能来自缓存，更新与可达性未核实。',
-                                'May be cached. Latest update and reachability unverified.',
-                              ),
-                          ].join('\n'),
-                        ),
-                    ],
-                  ),
-                  if (p.groups.isNotEmpty)
-                    SurgeSection(
-                      title: t('策略组', 'Groups'),
-                      showDividers: true,
-                      children: [
-                        for (final g in p.groups)
-                          line(
-                            g.kind == null ? g.name : '${g.name} · ${g.kind}',
-                            [
-                              if (g.missingReference)
-                                t('成员或提供方引用缺失', 'Missing member or provider'),
-                              if (g.empty)
-                                t(
-                                  '未声明成员，无法使用',
-                                  'No members declared. Unusable.',
-                                ),
-                              if (g.kind == 'load-balance')
-                                t(
-                                  '负载均衡，实际目标随请求而定。',
-                                  'Load balancing depends on the request.',
-                                ),
-                              if (g.declaredChoice != null &&
-                                  g.kind != 'load-balance')
-                                '${g.saved != null ? t('已保存', 'Saved') : t('默认选择', 'Default')} · ${g.declaredChoice}',
-                              if (g.choiceMissing)
-                                t(
-                                  '选择已不在成员列表中，请重新选择。',
-                                  'Selection no longer in group. Choose again.',
-                                ),
-                              if (g.dynamicMembers && g.effectiveCount == null)
-                                t('动态成员待核实', 'Dynamic members unverified'),
-                              if (g.fallbackOnly)
-                                t(
-                                  '仅见空组回退目标 · ${g.fallback}',
-                                  'Only fallback target observed · ${g.fallback}',
-                                )
-                              else ...[
-                                if (g.effectiveCount != null)
-                                  t(
-                                    '回读 ${g.effectiveCount} 个成员',
-                                    '${g.effectiveCount} effective members',
-                                  ),
-                                if (g.observed != null)
-                                  t(
-                                    '回读选择 · ${g.observed}',
-                                    'Observed selection · ${g.observed}',
-                                  ),
-                                if (g.dynamicChoice)
-                                  t(
-                                    '回读选择 · 动态成员',
-                                    'Observed selection · Dynamic member',
-                                  ),
-                                if (g.dynamicMembers || g.empty)
-                                  t(
-                                    '空组回退 · ${g.fallback}',
-                                    'Empty fallback · ${g.fallback}',
-                                  ),
-                              ],
-                              if (g.kind != 'load-balance' &&
-                                  !g.dynamicMembers &&
-                                  !g.empty &&
-                                  g.declaredChoice == null &&
-                                  g.observed == null)
-                                t('选择未核实', 'Selection unverified'),
-                            ].join('\n'),
-                          ),
-                      ],
-                    ),
-                ],
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        line(
+          '${changed ? t('草稿', 'Draft') : t('预计', 'Expected')} · $previewMode · $count',
+          summary.join('\n'),
+        ),
+        line(
+          t('订阅与合成', 'Source and preview'),
+          [
+            source,
+            if (p.sourceMode != null)
+              t(
+                '订阅模式 · ${_modeLabel(context, p.sourceMode)}',
+                'Source mode · ${_modeLabel(context, p.sourceMode)}',
               ),
-      ),
+            t(
+              '已重新编码 YAML，未改动订阅原文。',
+              'Preview YAML is re-encoded. The source is unchanged.',
+            ),
+          ].join('\n'),
+        ),
+        if (d != null)
+          line(
+            t('本次回读', 'Readback'),
+            [
+              if (p.observedMode != null)
+                t(
+                  '运行模式 · ${_modeLabel(context, p.observedMode)}',
+                  'Live mode · ${_modeLabel(context, p.observedMode)}',
+                ),
+              if (p.parsedCount != null)
+                t(
+                  '内核解析 ${p.parsedCount} 条规则，内容未核实。',
+                  '${p.parsedCount} rules parsed. Contents unverified.',
+                ),
+              if (p.observedMode == null && p.parsedCount == null)
+                t('此版本尚无可比读数。', 'No matching observation for this version.'),
+            ].join('\n'),
+          ),
+        if (p.providerCount + p.ruleProviderCount > 0)
+          line(
+            nodes.isEmpty && rules.isEmpty
+                ? t('提供方声明', 'Provider declarations')
+                : t('提供方快照', 'Provider snapshot'),
+            [
+              if (p.providerCount > 0)
+                nodes.isEmpty
+                    ? t(
+                        '${p.providerCount} 个节点集 · 未核实',
+                        '${p.providerCount} proxy sets · Unverified',
+                      )
+                    : t(
+                        '${p.providerCount} 个节点集 · 载入 ${total(nodes)} 个节点',
+                        '${p.providerCount} proxy sets · ${total(nodes)} nodes loaded',
+                      ),
+              if (p.ruleProviderCount > 0)
+                rules.isEmpty
+                    ? t(
+                        '${p.ruleProviderCount} 个规则集 · 未核实',
+                        '${p.ruleProviderCount} rule sets · Unverified',
+                      )
+                    : t(
+                        '${p.ruleProviderCount} 个规则集 · 内核报告 ${total(rules)} 条规则',
+                        '${p.ruleProviderCount} rule sets · ${total(rules)} rules reported',
+                      ),
+              if (nodes.isNotEmpty || rules.isNotEmpty)
+                t(
+                  '可能来自缓存，更新与可达性未核实。',
+                  'May be cached. Latest update and reachability unverified.',
+                ),
+            ].join('\n'),
+          ),
+        if (p.groups.isNotEmpty)
+          line(
+            t('策略组详情', 'Group details'),
+            [
+              if (p.groups.any(
+                (g) => g.dynamicMembers && g.effectiveCount == null,
+              ))
+                t(
+                  '订阅中的节点可能变化，当前成员尚未核实。',
+                  'Subscription nodes can change. Current membership is unverified.',
+                ),
+              for (final g in p.groups)
+                [
+                  g.name,
+                  if (g.kind != null) g.kind,
+                  if (g.missingReference)
+                    t('成员或提供方引用缺失', 'Missing member or provider'),
+                  if (g.empty) t('未声明成员', 'No declared members'),
+                  if (g.choiceMissing)
+                    t('选择已不在成员列表中', 'Selection not in group'),
+                  if (g.declaredChoice != null && g.kind != 'load-balance')
+                    '${g.saved != null ? t('已保存', 'Saved') : t('默认选择', 'Default')} · ${g.declaredChoice}',
+                  if (g.fallbackOnly)
+                    t('仅见备用目标 ${g.fallback}', 'Fallback only · ${g.fallback}')
+                  else ...[
+                    if (g.effectiveCount != null)
+                      t(
+                        '回读 ${g.effectiveCount} 个成员',
+                        '${g.effectiveCount} observed members',
+                      ),
+                    if (g.observed != null)
+                      t(
+                        '回读选择 · ${g.observed}',
+                        'Observed selection · ${g.observed}',
+                      ),
+                    if (g.dynamicChoice)
+                      t('回读选择 · 动态成员', 'Observed selection · Dynamic member'),
+                    if ((g.dynamicMembers || g.empty) &&
+                        g.fallback != 'COMPATIBLE')
+                      t('无成员时使用 ${g.fallback}', 'If empty · ${g.fallback}'),
+                  ],
+                ].join(' · '),
+              if (p.groups.any(
+                (g) =>
+                    (g.dynamicMembers || g.empty) &&
+                    g.fallback == 'COMPATIBLE' &&
+                    !g.fallbackOnly,
+              ))
+                t(
+                  '未指定备用目标的空组会使用 COMPATIBLE 直连。',
+                  'Empty groups without a custom fallback use COMPATIBLE (direct).',
+                ),
+            ].join('\n'),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Text(
+            t(
+              '实际出口请在请求记录中核对。仅连接 VPN 或选中节点无法确认流量走向。',
+              'Check the request record to verify a route. VPN status and node selections alone cannot confirm it.',
+            ),
+            style: context.typography.supporting.copyWith(
+              color: colors.textSecondary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -73,9 +73,7 @@ Future<RuntimeDraft> _open(
   );
   await _tap(
     tester,
-    find
-        .byWidgetPredicate((w) => w is Text && w.data == 'proxies.0.$key')
-        .first,
+    find.byKey(ValueKey('runtime-field-["proxies","0","$key"]')),
   );
   return draft;
 }
@@ -135,7 +133,7 @@ void main() {
         await tester.enterText(_input, edited);
         await _tap(tester, find.byTooltip(english ? 'Hide' : '隐藏'));
         _masked(tester);
-        await _tap(tester, find.text(english ? 'Apply to draft' : '写入草稿'));
+        await _tap(tester, find.text(english ? 'OK' : '确定'));
         final key = english ? 'certificate' : 'private-key';
         expect(draft.values['proxies'][0][key], edited);
         expect(draft.initial['proxies'][0][key], _path);
@@ -151,14 +149,14 @@ void main() {
       final draft = await _open(tester, value: _ssh);
       _masked(tester);
       expect(tester.widget<TextField>(_input).readOnly, isTrue);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('确定'));
       expect(draft.dirty, isFalse);
       expect(draft.values['proxies'][0]['private-key'], _ssh);
       expect(reads(), 0);
       await _tap(tester, find.text('登录私钥'));
       await _tap(tester, find.text('粘贴原文'));
       _masked(tester);
-      await _tap(tester, find.text('关闭'));
+      await _tap(tester, find.text('取消'));
       expect(draft.dirty, isFalse);
       expect(draft.values['proxies'][0]['private-key'], _ssh);
     },
@@ -175,7 +173,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(reads(), 1);
       _masked(tester);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('确定'));
       expect(draft.values['proxies'][0]['private-key'], _ssh);
     },
   );
@@ -196,7 +194,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads(), 1);
     _masked(tester);
-    await _tap(tester, find.text('写入草稿'));
+    await _tap(tester, find.text('确定'));
     expect(draft.values['proxies'][0]['certificate'], _pem + _pem);
   });
   testWidgets(
@@ -205,12 +203,12 @@ void main() {
       final reads = _clipboard(tester, () => _ssh);
       final draft = await _open(tester, value: _path);
       await tester.enterText(_input, _pem);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('确定'));
       expect(find.textContaining('缺少换行'), findsOneWidget);
       expect(draft.dirty, isFalse);
       expect(reads(), 0);
       await tester.enterText(_input, '$_path.new');
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('确定'));
       expect(draft.values['proxies'][0]['private-key'], '$_path.new');
     },
   );
@@ -233,7 +231,7 @@ void main() {
     await tester.enterText(_input, 'updated');
     deferred.complete(_ssh);
     await tester.pumpAndSettle();
-    await _tap(tester, find.text('写入草稿'));
+    await _tap(tester, find.text('确定'));
     expect(draft.values['proxies'][0]['private-key'], 'updated');
     expect(tester.takeException(), isNull);
   });

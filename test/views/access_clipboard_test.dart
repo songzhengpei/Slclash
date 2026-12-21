@@ -80,9 +80,7 @@ Future<ProviderContainer> _mount(
     await tester.tap(find.text(labels.action));
     await tester.pumpAndSettle();
   }
-  await tester.tap(
-    find.text(write == null ? labels.clipboardImport : labels.clipboardExport),
-  );
+  await tester.tap(find.text(write == null ? '从剪贴板导入' : '复制到剪贴板'));
   await tester.pumpAndSettle();
   return local;
 }
@@ -174,10 +172,10 @@ void main() {
       );
       expect(container.read(accessControlStateProvider), selection);
       final label = mode == AccessControlMode.acceptSelected
-          ? '白名单模式'
-          : '黑名单模式';
+          ? '仅所选应用'
+          : '排除所选应用';
       expect(
-        find.textContaining('「$label」的 1 项全部替换为 2 项', findRichText: true),
+        find.textContaining('「$label」的 1 项替换为 2 项', findRichText: true),
         findsWidgets,
       );
       expect(

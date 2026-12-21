@@ -103,12 +103,12 @@ void main() {
       );
       final original = container.read(patchClashConfigProvider);
       expect(find.text('应用预设 · 只读'), findsNothing);
-      expect(find.bySemanticsLabel('应用预设，只读'), findsOneWidget);
+      expect(find.bySemanticsLabel('应用预设 · 仅查看'), findsOneWidget);
       expect(find.byType(SurgeListSurface), findsNWidgets(4));
       expect(find.text('开'), findsNWidgets(4));
       expect(find.text('关'), findsNWidgets(3));
       expect(find.text('0.0.0.0:1053'), findsOneWidget);
-      final base = SurgeTheme.of(tester.element(find.text('订阅 DNS')));
+      final base = SurgeTheme.of(tester.element(find.text('来自订阅')));
       final muted = SurgeTheme.of(tester.element(find.text('服务与协议')));
       expect(muted.textPrimary, base.textSecondary);
       expect(muted.textSecondary, isNot(base.textSecondary));
@@ -126,8 +126,8 @@ void main() {
       expect(find.byType(InputDialog), findsNothing);
       await _open(tester, '解析模式');
       expect(find.text('DNS 模式'), findsOneWidget);
-      expect(find.text('默认服务器'), findsOneWidget);
-      await _open(tester, '主服务器');
+      expect(find.text('解析 DNS 服务器地址'), findsOneWidget);
+      await _open(tester, '日常解析服务器');
       expect(find.byType(ListInputPage), findsNothing);
       expect(find.text('GeoIP'), findsOneWidget);
       expect(container.read(patchClashConfigProvider), original);
@@ -157,7 +157,7 @@ void main() {
       for (final label in [
         '启用 DNS',
         '预设 IPv6',
-        '遵守规则',
+        '按分流规则查询',
         'PreferH3',
         '使用 Hosts',
         '使用系统 Hosts',
@@ -227,7 +227,7 @@ void main() {
         ),
         findsNothing,
       );
-      await _open(tester, '主服务器');
+      await _open(tester, '日常解析服务器');
       expect(tester.widget<ListInputPage>(find.byType(ListInputPage)).items, [
         raw,
       ]);

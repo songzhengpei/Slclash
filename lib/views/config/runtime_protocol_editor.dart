@@ -48,11 +48,11 @@ extension _RuntimeProtocolEditing on _RuntimeViewState {
                     t('整项恢复跟随？', 'Restore the whole item?'),
                     inherited is Map
                         ? t(
-                            '此对象的所有修改将从草稿中撤销，重新跟随上层设置。',
+                            '将撤销对这一项的修改，恢复跟随。',
                             'Discard all changes to this item and follow the inherited settings.',
                           )
                         : t(
-                            '上层没有这一项，恢复后将从草稿移除。',
+                            '这是新添加的项目，恢复后将移除。',
                             'No inherited item exists. Restoring removes it from the draft.',
                           ),
                     t('恢复跟随', 'Restore'),
@@ -267,7 +267,10 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   String _summary(List<String> p, dynamic value) {
     if (value == null) return t('未设置', 'Unset');
     if (value is Map || value is List) {
-      return '${value.length} ${t("项", "items")}';
+      return t(
+        '${value.length} 项',
+        value.length == 1 ? '1 item' : '${value.length} items',
+      );
     }
     if (snell &&
         p.last == 'mode' &&
@@ -757,7 +760,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
           'Unrecognized plugin. Showing existing fields only.',
         ),
       if (widget.expected case final expected?)
-        t('预计提交   $expected', 'Expected   $expected'),
+        t('保存后   $expected', 'After saving   $expected'),
       if (main && excluded.isNotEmpty)
         t(
           '离开本页将清除旧稿。未迁移字段 · $excludedNames',
@@ -791,7 +794,16 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
             onPressed: follow,
           ),
       ],
-      title: main ? t('协议编辑器', 'Protocol editor') : _label(path),
+      title: main
+          ? switch (model.pattern) {
+              'proxies/*' => t('节点设置', 'Node settings'),
+              'listeners/*' => t('入站设置', 'Inbound settings'),
+              'proxy-groups/*' => t('策略组设置', 'Group settings'),
+              'rule-providers/*' => t('规则来源', 'Rule source'),
+              'proxy-providers/*' => t('节点来源', 'Node source'),
+              _ => t('编辑设置', 'Edit settings'),
+            }
+          : _label(path),
       body: SafeArea(
         top: false,
         child: Column(
@@ -893,9 +905,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                   onPressed: issue == null
                       ? () => Navigator.pop(context, current)
                       : null,
-                  child: Text(
-                    main ? t('写入草稿', 'Apply to draft') : t('完成', 'Done'),
-                  ),
+                  child: Text(t('完成', 'Done')),
                 ),
               ),
             ),

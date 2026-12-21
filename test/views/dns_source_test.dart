@@ -102,9 +102,9 @@ void main() {
   }
 
   for (final (value, label, editable) in [
-    (DnsSettingsSource.subscription, '订阅 DNS', false),
-    (DnsSettingsSource.override, '应用覆写', true),
-    (DnsSettingsSource.automatic, '自动补全', true),
+    (DnsSettingsSource.subscription, '来自订阅', false),
+    (DnsSettingsSource.override, '使用应用设置', true),
+    (DnsSettingsSource.automatic, '应用已自动补全', true),
   ]) {
     testWidgets('preset and reset gates agree for $value', (tester) async {
       await mount(tester, source: (_) async => value);
@@ -134,8 +134,11 @@ void main() {
           script: false,
         ),
       );
-      expect(find.textContaining('DNS IPv6 · 内核解析 关闭'), findsOneWidget);
-      expect(find.textContaining('受内核 IPv6 限制'), findsOneWidget);
+      expect(
+        find.textContaining('DNS 返回 IPv6 地址 · 已读取配置 · 关闭'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('代理未开启 IPv6'), findsOneWidget);
       expect(find.text('read only'), findsOneWidget);
       expect(container.read(overrideDnsProvider), false);
     },
@@ -175,7 +178,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 3);
     expect(reads, 1);
-    expect(find.text('自动补全'), findsOneWidget);
+    expect(find.text('应用已自动补全'), findsOneWidget);
   });
 
   testWidgets('second initialization succeeds and reads the source once', (
@@ -191,7 +194,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(reads, 1);
-    expect(find.text('订阅 DNS'), findsOneWidget);
+    expect(find.text('来自订阅'), findsOneWidget);
   });
 
   testWidgets('no stale edit controls when toggling override', (tester) async {
@@ -204,13 +207,13 @@ void main() {
       },
     );
     expect(find.text('editable'), findsOneWidget);
-    await tester.tap(find.text('覆写订阅 DNS'));
+    await tester.tap(find.text('使用应用的 DNS 设置'));
     await tester.pumpAndSettle();
     expect(find.text('editable'), findsNothing);
     expect(container.read(dnsPanelSourceProvider).editable, isFalse);
     pending.complete(DnsSettingsSource.override);
     await tester.pumpAndSettle();
-    expect(find.text('应用覆写'), findsOneWidget);
+    expect(find.text('使用应用设置'), findsOneWidget);
     expect(attempts, 1);
   });
 
@@ -251,7 +254,7 @@ void main() {
     expect(find.text('read only'), findsNothing);
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-    expect(find.text('Subscription DNS'), findsOneWidget);
+    expect(find.text('From subscription'), findsOneWidget);
     expect(find.text('read only'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

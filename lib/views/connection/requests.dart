@@ -48,6 +48,20 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
 
   late final ScrollController _scrollController;
 
+  // The scaffold owns the search field and keyword chips. Recreate them
+  // together so a cleared filter cannot reappear on the next rebuild.
+  int _filterRevision = 0;
+
+  void _clearFilters() {
+    setState(() {
+      _filterRevision++;
+      _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
+        query: '',
+        keywords: const [],
+      );
+    });
+  }
+
   void _onSearch(String value) {
     _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
       query: value,
@@ -55,6 +69,7 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
   }
 
   void _onKeywordsUpdate(List<String> keywords) {
+    if (!mounted) return;
     _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
       keywords: keywords,
     );
@@ -167,6 +182,7 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return CommonScaffold(
+      key: ValueKey(_filterRevision),
       title: appLocalizations.requests,
       appBarActions: const [],
       searchState: AppBarSearchState(onSearch: _onSearch),
@@ -211,7 +227,7 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
                 filtered: useR54
                     ? state.trackerInfos.isNotEmpty
                     : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.requests),
+                onClear: _clearFilters,
               );
             }
             return NullStatus(

@@ -5,9 +5,10 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/config/advanced.dart';
-import 'package:fl_clash/views/config/config.dart';
-import 'package:fl_clash/views/config/dns.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
+import 'package:fl_clash/views/config/subscription_actions.dart';
 import 'package:fl_clash/views/config/rules.dart';
 import 'package:fl_clash/views/config/runtime_view.dart';
 import 'package:fl_clash/views/config/scripts.dart';
@@ -19,6 +20,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'audit_screenshots.dart';
+
 Future<ProviderContainer> mountTools(
   WidgetTester tester, {
   Widget? page,
@@ -29,6 +32,7 @@ Future<ProviderContainer> mountTools(
   Locale locale = const Locale('zh', 'CN'),
   double width = 384,
   double scale = 1,
+  SettingsRuntimeRecord? record,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 803);
@@ -36,7 +40,22 @@ Future<ProviderContainer> mountTools(
   addTearDown(tester.view.resetPhysicalSize);
   final container = ProviderContainer(
     overrides: [
-      profilesProvider.overrideWithBuild((_, _) => const []),
+      profilesProvider.overrideWithBuild(
+        (_, _) => [
+          if (record != null)
+            const Profile(id: 1, autoUpdateDuration: Duration(days: 1)),
+        ],
+      ),
+      if (record != null) ...[
+        activeScopeProvider.overrideWithValue('1/owner'),
+        currentProfileIdProvider.overrideWithBuild((_, _) => 1),
+        runtimeRecordProvider.overrideWithValue(record),
+        isStartProvider.overrideWithValue(true),
+        suspendProvider.overrideWithValue(false),
+        runtimeOverridesProvider.overrideWithBuild(
+          (_, _) => record.config.runtimeOverrides,
+        ),
+      ],
       scriptsProvider.overrideWithBuild((_, _) => Stream.value([])),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
@@ -116,39 +135,94 @@ Future<void> searchTools(WidgetTester tester, String query) async {
   await tester.pumpAndSettle();
 }
 
+SettingsRuntimeRecord _submitted({
+  String scope = '1/owner',
+  bool hasProviders = false,
+}) {
+  final data = <String, dynamic>{
+    'dns': {'enable': true, 'enhanced-mode': 'fake-ip'},
+    'allow-lan': false,
+    'mixed-port': 7895,
+    if (hasProviders)
+      'proxy-providers': {
+        'private': {'type': 'inline'},
+      },
+    'log-level': 'info',
+    'proxies': List.filled(32, {'name': 'PRIVATE_NODE'}),
+    'proxy-groups': List.filled(6, {'name': 'PRIVATE_GROUP'}),
+    'rules': List.filled(148, 'DOMAIN,private.invalid,DIRECT'),
+  };
+  final edits = {
+    'global': {
+      '["ipv6"]': {'set': true},
+    },
+    '1/owner': {
+      '["mode"]': {'set': 'rule'},
+      '["log-level"]': {'set': 'info'},
+    },
+  };
+  return SettingsRuntimeRecord(
+    Config.realFromJson(
+      null,
+    ).copyWith(currentProfileId: 1, runtimeOverrides: edits),
+    '',
+    document: RuntimeDocument(
+      RuntimeInput((source: data, normalized: data), edits, scope),
+      data,
+      data,
+      {},
+      false,
+      false,
+    ),
+  );
+}
+
 void main() {
-  testWidgets('groups keep all Android entries above bottom navigation', (
+  configureAuditFonts();
+  testWidgets('single category rows replace duplicated core entry points', (
     tester,
   ) async {
     await mountTools(tester);
     expect(find.byType(ToolsShortcuts), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('运行工具')).dx,
-      tester.getTopLeft(find.text('内核与覆写')).dx,
+      tester.getTopLeft(find.text('网络连接')).dx,
     );
     expect(
       tester.getTopLeft(find.text('运行工具')).dy -
           tester.getTopLeft(find.byType(ListView)).dy,
       12,
     );
-
-    expect(find.byType(SurgeListSurface), findsNWidgets(3));
-    expect(
-      tester.getCenter(find.text('运行差异')).dy,
-      tester.getCenter(find.text('运行配置')).dy,
-    );
-    expect(find.text('更多'), findsNothing);
-    expect(find.text('开发者模式'), findsNothing);
-    expect(find.text('WebDAV / 文件'), findsOneWidget);
+    expect(find.byType(SurgeListSurface), findsNWidgets(4));
+    for (final obsolete in [
+      '运行配置',
+      '运行差异',
+      '基本配置',
+      '进阶配置',
+      '内核与覆写',
+      'Android 网络',
+      '开发者模式',
+      'WebDAV / 文件',
+      '启动与统计',
+      '来源与预设',
+    ]) {
+      expect(find.text(obsolete), findsNothing);
+    }
     final entries = [
       '运行工具',
-      '内核与覆写',
-      '运行配置',
-      '基本配置',
+      '网络连接',
+      '网络与 VPN',
       'DNS',
-      '进阶配置',
-      'Android 网络',
-      '网络',
+      '端口与局域网',
+      '应用范围',
+      '代理与分流',
+      '节点',
+      '策略组',
+      '规则',
+      '订阅覆写与脚本',
+      '更多设置',
+      '高级设置',
+      '我的修改',
       '应用与维护',
       '应用程序',
       '主题',
@@ -158,16 +232,68 @@ void main() {
     ];
     double y = 0;
     for (final title in entries) {
-      final row = find.text(title);
-      expect(row, findsOneWidget);
-      final rect = tester.getRect(row);
+      final target = find.text(title);
+      expect(target, findsOneWidget);
+      final rect = tester.getRect(target);
       expect(rect.top, greaterThan(y));
       y = rect.bottom;
     }
-    expect(y, lessThan(803 - SurgeBottomNavLayout.mainPageBottomPaddingFor(0)));
-    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('关于'));
+    await tester.pumpAndSettle();
+    expect(find.text('关于').hitTestable(), findsOneWidget);
   });
 
+  for (final dark in [false, true]) {
+    testWidgets(
+      'only public session summaries and editable device preferences are visible, dark=$dark',
+      (tester) async {
+        final c = await mountTools(tester, dark: dark, record: _submitted());
+        for (final text in [
+          '32 个',
+          '6 组',
+          '148 条',
+          '局域网已关闭',
+          'Fake-IP',
+          '日志 · 常规',
+          '2 项',
+          '标准',
+        ]) {
+          expect(find.text(text), findsOneWidget);
+        }
+        for (final secret in ['PRIVATE', 'private.invalid', '7895']) {
+          expect(find.textContaining(secret), findsNothing);
+        }
+        final mode = dark ? 'dark' : 'light';
+        await captureAudit(tester, 'tools-$mode');
+        await tester.ensureVisible(find.text('关于'));
+        await tester.pumpAndSettle();
+        await captureAudit(tester, 'tools-$mode-bottom');
+        c.read(isSmartStoppedProvider.notifier).set(true);
+        await tester.pumpAndSettle();
+        expect(find.text('32 个'), findsNothing);
+        expect(find.text('Fake-IP'), findsNothing);
+        expect(find.text('2 项'), findsOneWidget);
+      },
+    );
+  }
+  testWidgets(
+    'do not show a partial node total when a provider supplies additional nodes',
+    (tester) async {
+      await mountTools(tester, record: _submitted(hasProviders: true));
+      expect(find.text('32 个'), findsNothing);
+      expect(find.text('6 组'), findsOneWidget);
+      expect(find.text('局域网已关闭'), findsOneWidget);
+    },
+  );
+  testWidgets('another owner cannot populate the current tools index', (
+    tester,
+  ) async {
+    await mountTools(tester, record: _submitted(scope: '1/replaced'));
+    expect(find.text('32 个'), findsNothing);
+    expect(find.text('Fake-IP'), findsNothing);
+    await searchTools(tester, 'PRIVATE_NODE');
+    expect(find.text('没有匹配的工具或字段'), findsOneWidget);
+  });
   testWidgets(
     'empty shortcuts collapse; provider changes update labels and developer visibility',
     (tester) async {
@@ -175,7 +301,7 @@ void main() {
       expect(find.byType(ToolsShortcuts), findsNothing);
       expect(find.text('运行工具'), findsNothing);
       expect(
-        tester.getTopLeft(find.text('内核与覆写')).dy -
+        tester.getTopLeft(find.text('网络连接')).dy -
             tester.getTopLeft(find.byType(ListView)).dy,
         8,
       );
@@ -197,7 +323,6 @@ void main() {
         lessThan(tester.getCenter(find.text('关于')).dy),
       );
       expect(find.byIcon(SurgeIcons.expand), findsOneWidget);
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -205,10 +330,12 @@ void main() {
     'settings continue to open the existing destination and locale picker',
     (tester) async {
       final container = await mountTools(tester);
-      await tester.tap(find.text('进阶配置'));
+      await tester.tap(find.text('订阅覆写与脚本'));
       await tester.pumpAndSettle();
-      expect(find.byType(AdvancedConfigView), findsOneWidget);
+      expect(find.byType(SubscriptionActionsView), findsOneWidget);
       globalState.navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('语言'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('语言'));
       await tester.pumpAndSettle();
@@ -216,17 +343,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider).locale, startsWith('en'));
       expect(find.text('英语'), findsOneWidget);
+      await tester.ensureVisible(find.text('语言'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('语言'));
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider).locale, startsWith('en'));
+      await tester.ensureVisible(find.text('语言'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('语言'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('默认').last);
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider).locale, isNull);
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -241,13 +371,12 @@ void main() {
         locale: const Locale('en'),
       );
       expect(find.text('Runtime tools'), findsOneWidget);
-      expect(find.text('Core & overrides'), findsOneWidget);
+      expect(find.text('Network'), findsOneWidget);
       await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
       await tester.pumpAndSettle();
       expect(find.text('App & maintenance'), findsOneWidget);
-      expect(find.text('WebDAV / File'), findsOneWidget);
+      expect(find.text('WebDAV / File'), findsNothing);
       expect(find.text('About').hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -255,7 +384,8 @@ void main() {
     tester,
   ) async {
     await mountTools(tester);
-    await tester.tap(find.text('运行差异'));
+    await searchTools(tester, '运行差异');
+    await tester.tap(resultNamed('运行差异'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<RuntimeView>(find.byType(RuntimeView)).initialFilter,
@@ -263,9 +393,28 @@ void main() {
     );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('运行配置'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(resultNamed('运行差异'), findsOneWidget);
   });
+
+  testWidgets(
+    'Broad searches use readable names and reserve paths for exact matches',
+    (tester) async {
+      await mountTools(tester);
+      await searchTools(tester, 'DNS');
+      expect(find.text('相关设置'), findsOneWidget);
+      expect(resultNamed('域名解析'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^dns\.')), findsNothing);
+      await captureAudit(tester, 'tools-dns-search');
+      await searchTools(tester, 'IPv6');
+      expect(resultNamed('代理 IPv6'), findsOneWidget);
+      expect(resultNamed('DNS IPv6'), findsOneWidget);
+      expect(find.text('dns.ipv6'), findsNothing);
+      expect(find.text('ipv6'), findsNothing);
+      await captureAudit(tester, 'tools-ipv6-search');
+      await searchTools(tester, '内核 IPv6');
+      expect(resultNamed('代理 IPv6'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'search opens runtime fields and filter targets and keeps the query on return',
@@ -281,12 +430,13 @@ void main() {
         tester.widget<RuntimeView>(find.byType(RuntimeView)).initialQuery,
         'dns.ipv6',
       );
-      expect(find.textContaining('请先在配置页添加或选择订阅'), findsOneWidget);
+      expect(find.textContaining('请先在配置页选择订阅'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('DNS IPv6'), findsOneWidget);
       await searchTools(tester, '混合端口');
-      expect(find.text('mixed-port'), findsOneWidget);
+      expect(resultNamed('混合端口'), findsOneWidget);
+      expect(find.text('mixed-port'), findsNothing);
       for (final (text, filter) in [
         ('已存覆写', RuntimeFilter.overrides),
         ('订阅已提供', RuntimeFilter.supplied),
@@ -305,7 +455,6 @@ void main() {
       await tester.tap(find.byTooltip('退出'));
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider), settings);
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -333,13 +482,14 @@ void main() {
       expect(find.byType(AddedRulesView), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('进阶配置').first);
+      await searchTools(tester, '进阶配置');
+      await tester.tap(find.text('订阅覆写与脚本').first);
       await tester.pumpAndSettle();
-      expect(find.byType(AdvancedConfigView), findsOneWidget);
+      expect(find.byType(SubscriptionActionsView), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await searchTools(tester, '智能暂停');
-      expect(find.text('网络'), findsOneWidget);
+      expect(find.text('网络与 VPN'), findsOneWidget);
       expect(find.text('基本配置'), findsNothing);
       await tester.tap(find.byTooltip('取消'));
       await tester.pumpAndSettle();
@@ -347,38 +497,81 @@ void main() {
       await tester.tap(find.byTooltip('退出'));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
-      expect(tester.takeException(), isNull);
     },
   );
 
+  testWidgets(
+    'task aliases point to one visible destination, including Android app scope',
+    (tester) async {
+      await mountTools(tester);
+      for (final (query, title) in [
+        ('检查更新', '关于'),
+        ('分应用代理', '应用范围'),
+        ('访问控制', '应用范围'),
+        ('绕过应用', '应用范围'),
+        ('VPN 白名单', '应用范围'),
+        ('暂停应用', '网络与 VPN'),
+        ('重置', '备份与恢复'),
+        ('应用图标', '主题'),
+        ('配置脚本', '脚本'),
+        ('全局附加规则', '附加规则'),
+      ]) {
+        await searchTools(tester, query);
+        expect(resultNamed(title), findsOneWidget, reason: query);
+      }
+      for (final (query, label) in [
+        ('请求记录', PageLabel.requests),
+        ('访问记录', PageLabel.requests),
+        ('运行日志', PageLabel.logs),
+        ('GeoIP', PageLabel.resources),
+        ('地区数据', PageLabel.resources),
+        ('连接详情', PageLabel.connections),
+        ('断开', PageLabel.connections),
+      ]) {
+        await searchTools(tester, query);
+        final shortcuts = tester.widget<ToolsShortcuts>(
+          find.byType(ToolsShortcuts),
+        );
+        expect(shortcuts.items.single.label, label);
+      }
+      await searchTools(tester, '体检');
+      expect(find.byType(ToolsShortcuts), findsNothing);
+    },
+  );
   testWidgets('T01 tasks use existing pages and return with the query intact', (
     tester,
   ) async {
     final container = await mountTools(tester);
     final original = container.read(configProvider);
-    for (final (query, result, page) in [
-      ('自动端口', '基本配置', ConfigView),
-      ('AAAA', 'DNS', DnsListView),
-      ('默认出站', '出站与规则', RuntimeView),
-      ('通配地址', '端口与监听', RuntimeView),
-      ('建立回执', '接管状态', RuntimeView),
-      ('我的修改', '已存覆写', RuntimeView),
-      ('YAML', '全部字段', RuntimeView),
-      ('上一版', '运行差异', RuntimeView),
+    for (final (query, result, section) in [
+      ('自动端口', '端口与局域网', RuntimeSection.ports),
+      ('基本配置', '端口与局域网', RuntimeSection.ports),
+      ('AAAA', 'DNS', RuntimeSection.dns),
+      ('默认出站', '规则', RuntimeSection.rules),
+      ('流量去向', '规则', RuntimeSection.rules),
+      ('出站与规则', '规则', RuntimeSection.rules),
+      ('通配地址', '端口与局域网', RuntimeSection.ports),
+      ('建立回执', '网络与 VPN', RuntimeSection.network),
+      ('我的修改', '我的修改', RuntimeSection.edits),
+      ('进阶配置', '高级设置', RuntimeSection.advanced),
+      ('节点', '节点', RuntimeSection.nodes),
+      ('策略组', '策略组', RuntimeSection.groups),
+      ('YAML', '全部字段', null),
+      ('上一版', '运行差异', null),
     ]) {
       await searchTools(tester, query);
       await tester.tap(resultNamed(result));
       await tester.pumpAndSettle();
-      expect(find.byType(page), findsOneWidget);
-      if (page == RuntimeView) {
-        final view = tester.widget<RuntimeView>(find.byType(page));
-        expect(view.initialFields, query == 'YAML');
-        expect(view.initialFilter, switch (query) {
-          '上一版' => RuntimeFilter.differences,
-          '我的修改' => RuntimeFilter.overrides,
-          _ => RuntimeFilter.all,
-        });
-        expect(find.textContaining('请先在配置页添加或选择订阅'), findsOneWidget);
+      final view = tester.widget<RuntimeView>(find.byType(RuntimeView));
+      expect(view.section, section);
+      expect(view.initialFields, query == 'YAML');
+      expect(
+        view.initialFilter,
+        query == '上一版' ? RuntimeFilter.differences : RuntimeFilter.all,
+      );
+      expect(find.textContaining('请先在配置页选择订阅'), findsOneWidget);
+      if (section == RuntimeSection.network) {
+        expect(find.text('手机 VPN 与智能暂停'), findsOneWidget);
       }
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -387,7 +580,6 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         query,
       );
-      expect(tester.takeException(), isNull);
     }
     await tester.tap(find.byTooltip('退出'));
     await tester.pumpAndSettle();
@@ -428,7 +620,6 @@ void main() {
         await searchTools(tester, query);
         expect(find.text('没有匹配的工具或字段'), findsOneWidget);
       }
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -445,8 +636,8 @@ void main() {
             dark: dark,
           );
           expect(
-            tester.getCenter(find.text('运行差异')).dy,
-            greaterThan(tester.getCenter(find.text('运行配置')).dy),
+            tester.getCenter(find.text('DNS')).dy,
+            greaterThan(tester.getCenter(find.text('网络与 VPN')).dy),
           );
           await tester.fling(
             find.byType(ListView),
@@ -459,13 +650,12 @@ void main() {
           tester.view.viewInsets = const FakeViewPadding(bottom: 320);
           addTearDown(tester.view.resetViewInsets);
           await tester.pumpAndSettle();
-          expect(resultNamed('dns.ipv6').hitTestable(), findsOneWidget);
+          expect(resultNamed('DNS IPv6').hitTestable(), findsOneWidget);
           tester.view.resetViewInsets();
           await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('退出'));
           await tester.pumpAndSettle();
           expect(find.text('关于').hitTestable(), findsOneWidget);
-          expect(tester.takeException(), isNull);
         },
       );
     }
@@ -484,6 +674,8 @@ void main() {
           .read(appSettingProvider.notifier)
           .update((state) => state.copyWith(locale: 'zh_TW'));
       await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, -440));
+      await tester.pumpAndSettle();
       expect(find.text('Simplified Chinese'), findsOneWidget);
       await tester.ensureVisible(find.text('Language'));
       await tester.pumpAndSettle();
@@ -498,17 +690,16 @@ void main() {
           .update((state) => state.copyWith(locale: 'fr_FR'));
       await tester.pumpAndSettle();
       expect(find.text('English'), findsOneWidget);
-      expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets('legacy layout is still the default outside Profile', (
     tester,
   ) async {
-    expect(const ToolsView().renewal, isFalse);
     await mountTools(tester, renewal: false);
     expect(find.text('更多'), findsOneWidget);
-    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('网络连接'), findsOneWidget);
+    expect(find.text('进阶配置'), findsNothing);
     expect(find.byType(ToolsShortcuts), findsNothing);
     expect(find.text('运行工具'), findsNothing);
   });

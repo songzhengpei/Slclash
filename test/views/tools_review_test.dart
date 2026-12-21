@@ -217,7 +217,7 @@ void main() {
           globalState.container.read(themeSettingProvider).dynamicColor,
           isTrue,
         );
-        await _tap(tester, labels.contentColor);
+        await _tap(tester, english ? 'Original' : '原色');
         expect(
           colors().primary,
           ColorScheme.fromSeed(
@@ -234,7 +234,7 @@ void main() {
         await captureAudit(tester, 'dynamic-black-$tag');
         await _tap(tester, labels.light);
         expect(colors().brightness, Brightness.light);
-        await _tap(tester, labels.auto);
+        await _tap(tester, english ? 'System' : '跟随系统');
         expect(colors().brightness, Brightness.dark);
         await _tap(tester, labels.dynamicColor);
         expect(
@@ -267,7 +267,7 @@ void main() {
         expect(find.textContaining(_original.password), findsNothing);
         await captureAudit(tester, 'backup-$tag');
         final prefs = globalState.container.read(appSettingProvider);
-        await _tap(tester, '恢复出厂设置');
+        await _tap(tester, '清除本机数据');
         expect(
           find.textContaining('外部备份和远端文件不受影响', findRichText: true),
           findsWidgets,
@@ -300,8 +300,8 @@ void main() {
     expect(globalState.container.read(davSettingProvider), newer);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    if (find.text('移除本机配置').evaluate().isNotEmpty) {
-      await _tap(tester, '移除本机配置');
+    if (find.text('移除 WebDAV 设置').evaluate().isNotEmpty) {
+      await _tap(tester, '移除 WebDAV 设置');
       await _tap(tester, '删除');
     } else {
       await _tap(tester, '删除');

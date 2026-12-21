@@ -10,65 +10,58 @@ const _standardPorts = [
 
 extension _RuntimeTasks on _RuntimeViewState {
   String? _priority() {
-    if (stale || snapshot!.status == InspectionStatus.stale) {
-      return t(
-        '请重新读取。未保存的草稿仍在本页。',
-        'Refresh to check the session. Drafts are kept here.',
-      );
+    if (draft.global ||
+        stale ||
+        projection.previous ||
+        snapshot!.status == InspectionStatus.stale) {
+      return null;
     }
-    if (projection.previous) {
-      return _hasLive
-          ? t(
-              '上一版仍在运行，当前预计值尚未核实。',
-              'The previous version is running. Current expectations are unverified.',
-            )
-          : t('上次提交与本次预览不同。', 'Last submission differs from this preview.');
-    }
-    if (suspended.isNotEmpty) {
-      return t(
-        '其他订阅的草稿已暂存，切回后可继续编辑。',
-        'Other drafts are kept until you leave.',
-      );
-    }
-    if (draft.document.input.parts == null) {
-      return t(
-        '订阅源值不可用，未知字段未核实。',
-        'Source unavailable. Unknown fields are unverified.',
-      );
+    final area = widget.section;
+    if (area != null &&
+        !{
+          RuntimeSection.dns,
+          RuntimeSection.ports,
+          RuntimeSection.rules,
+        }.contains(area)) {
+      return null;
     }
     if (!_home) return null;
-    for (final key in _standardPorts) {
-      final reading = projection.field([key], readback);
-      if (reading.evidence == RuntimeEvidence.live &&
-          projection.saved[key] is int &&
-          reading.value is int &&
-          reading.value != projection.saved[key]) {
-        final label = _label(key);
-        return t(
-          '$label预计 ${projection.saved[key]}，内核运行 ${reading.value}。请核对监听。',
-          '$label expected ${projection.saved[key]}, live ${reading.value}. Check listeners.',
-        );
+    if (area == null || area == RuntimeSection.ports) {
+      for (final key in _standardPorts) {
+        final reading = projection.field([key], readback);
+        if (reading.evidence == RuntimeEvidence.live &&
+            projection.saved[key] is int &&
+            reading.value is int &&
+            reading.value != projection.saved[key]) {
+          final label = _label(key);
+          return t(
+            '$label预计 ${projection.saved[key]}，内核运行 ${reading.value}。请核对监听。',
+            '$label expected ${projection.saved[key]}, live ${reading.value}. Check listeners.',
+          );
+        }
       }
     }
     final mode = projection.proposed?['mode'];
     final rules = projection.proposed?['rules'];
-    if (mode is String &&
+    if ((area == null || area == RuntimeSection.rules) &&
+        mode is String &&
         mode.toLowerCase() == 'rule' &&
         rules is List &&
         rules.isEmpty) {
       return t(
-        '预计没有分流规则，普通未匹配请求将直连。',
+        '没有分流规则，流量将直接连接。',
         'No rules expected. Unmatched requests go direct.',
       );
     }
-    if (projection.dns.constrained) {
+    if ((area == null || area == RuntimeSection.dns) &&
+        projection.dns.constrained) {
       return t(
-        '内核 IPv6 已设为关闭，DNS 的开启请求仍保留。',
+        '网络设置已关闭 IPv6，DNS 的选择会保留。',
         'Core IPv6 is configured off. The DNS request is retained.',
       );
     }
     if (draft.document.input.script) {
-      return t('预览沿用上次脚本结果。', 'Preview uses the last script result.');
+      return t('使用上次运行脚本的结果。', 'Preview uses the last script result.');
     }
     return null;
   }
@@ -86,30 +79,33 @@ extension _RuntimeTasks on _RuntimeViewState {
     return '$prefix ${_readingText(p, reading)}';
   }
 
+  Widget _outbound() => RuntimeOutboundRow(
+    draft: draft,
+    projection: projection,
+    readback: projection.previous ? const {} : readback,
+    selections:
+        !draft.global &&
+            widget.preview == null &&
+            ref.read(activeScopeProvider) == draft.document.input.scope
+        ? ref.read(currentProfileProvider)?.selectedMap ?? const {}
+        : const {},
+    stale: stale || busy,
+    update: _update,
+  );
+
   Widget _tasks() {
     final count = draft.existing.length;
     final tasks = <Widget>[
-      RuntimeOutboundRow(
-        draft: draft,
-        projection: projection,
-        readback: projection.previous ? const {} : readback,
-        selections:
-            widget.preview == null &&
-                ref.read(activeScopeProvider) == draft.document.input.scope
-            ? ref.read(currentProfileProvider)?.selectedMap ?? const {}
-            : const {},
-        stale: stale || busy,
-        update: _update,
-      ),
+      _outbound(),
       RuntimeTaskRow(
         icon: SurgeIcons.dns,
-        title: t('域名解析', 'DNS'),
+        title: 'DNS',
         value: _shortValue(['dns', 'enable']),
         onTap: () => _open(['dns']),
       ),
       RuntimeTaskRow(
         icon: SurgeIcons.network,
-        title: t('内核 IPv6', 'Core IPv6'),
+        title: 'IPv6',
         value: _shortValue(['ipv6']),
         onTap: () => _edit(['ipv6']),
       ),
@@ -133,13 +129,13 @@ extension _RuntimeTasks on _RuntimeViewState {
       ),
       RuntimeTaskRow(
         icon: SurgeIcons.timeline,
-        title: t('运行差异', 'Differences'),
+        title: t('与当前运行对比', 'Compare with current settings'),
         value: '',
         onTap: () => _showFields(RuntimeFilter.differences),
       ),
       RuntimeTaskRow(
         icon: SurgeIcons.list,
-        title: t('全部字段', 'All fields'),
+        title: t('全部设置', 'All settings'),
         value: '',
         onTap: () => _showFields(RuntimeFilter.all),
       ),
@@ -253,11 +249,11 @@ extension _RuntimeTasks on _RuntimeViewState {
                   32 + MediaQuery.paddingOf(c).bottom,
                 ),
                 children: [
-                  if (stale) Text(t('快照已过期', 'Stale snapshot')),
+                  if (stale) Text(t('连接已变化，请刷新', 'Stale snapshot')),
                   if (projection.previous)
                     Text(
                       t(
-                        '配置块为当前预计，手机回执来自上一版。',
+                        '手机仍在使用上次的设置。',
                         'The current configuration is expected. The device receipt belongs to the previous version.',
                       ),
                     ),
@@ -269,7 +265,7 @@ extension _RuntimeTasks on _RuntimeViewState {
                     alignment: AlignmentDirectional.centerStart,
                     child: TextButton(
                       onPressed: () => Navigator.pop(c, true),
-                      child: Text(t('查看 TUN 配置块', 'View TUN configuration')),
+                      child: Text(t('查看虚拟网卡设置', 'View TUN configuration')),
                     ),
                   ),
                 ],
@@ -343,7 +339,7 @@ extension _RuntimeTasks on _RuntimeViewState {
     );
     yield Text(
       t(
-        '仅核对已配置的监听，不代表认证或转发成功。',
+        '这里只检查端口，未验证登录和转发。',
         'A bound socket does not confirm authentication or delivery.',
       ),
       style: context.typography.supporting,
@@ -469,7 +465,7 @@ extension _RuntimeTasks on _RuntimeViewState {
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (stale) Text(t('快照已过期', 'Stale snapshot')),
+                if (stale) Text(t('连接已变化，请刷新', 'Stale snapshot')),
                 Text(
                   t(
                     '运行端口和启动状态来自内核，外部可达性仍需验证。',

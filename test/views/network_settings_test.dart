@@ -14,6 +14,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'audit_screenshots.dart';
+
 Future<ProviderContainer> _mount(
   WidgetTester tester, {
   bool enabled = true,
@@ -81,6 +83,7 @@ Future<ProviderContainer> _mount(
 }
 
 void main() {
+  configureAuditFonts();
   setUpAll(() {
     globalState.mihomoVersion = '1.19.30';
   });
@@ -88,6 +91,10 @@ void main() {
     tester,
   ) async {
     final container = await _mount(tester);
+    expect(find.text('VPN 与应用'), findsOneWidget);
+    expect(find.text('自动暂停'), findsOneWidget);
+    expect(find.text('高级网络设置'), findsOneWidget);
+    await captureAudit(tester, 'network-settings');
     expect(find.byType(SurgeListSurface), findsNWidgets(3));
     expect(find.byType(SurgeCard), findsNWidgets(3));
     final switches = find.byType(SurgeSwitch);
@@ -121,9 +128,9 @@ void main() {
   ) async {
     final container = await _mount(tester);
     const original = ['192.0.2.0/24', '10。0。0。5'];
-    container.read(vpnSettingProvider.notifier).update(
-      (state) => state.copyWith(smartAutoStopNetworks: original),
-    );
+    container
+        .read(vpnSettingProvider.notifier)
+        .update((state) => state.copyWith(smartAutoStopNetworks: original));
     await tester.pumpAndSettle();
     await tester.tap(find.text('可信网络'));
     await tester.pumpAndSettle();
@@ -138,7 +145,7 @@ void main() {
 
     await tester.enterText(find.byType(TextFormField), '192。');
     await tester.pump();
-    expect(find.textContaining('有效的 IPv4'), findsNothing);
+    expect(find.textContaining('请输入 IPv4 地址或网段'), findsNothing);
     expect(find.text('192。'), findsOneWidget);
     await submit('192。0。2。0/24');
     expect(find.textContaining('当前已存在'), findsOneWidget);
@@ -147,7 +154,7 @@ void main() {
     await tester.tap(find.text('198.51.100.8'));
     await tester.pumpAndSettle();
     await submit('198。51。100。8/33');
-    expect(find.textContaining('有效的 IPv4'), findsOneWidget);
+    expect(find.textContaining('请输入 IPv4 地址或网段'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.text('198.51.100.8'), findsOneWidget);
@@ -170,7 +177,7 @@ void main() {
     await tester.tap(find.text('智能暂停'));
     await tester.pumpAndSettle();
     expect(find.text('可信网络'), findsNothing);
-    expect(find.text('触发应用'), findsNothing);
+    expect(find.text('打开这些应用时暂停'), findsNothing);
     expect(find.byType(NetworkTriggerPreview), findsNothing);
     expect(
       container.read(vpnSettingProvider),
@@ -180,7 +187,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('可信网络'), findsOneWidget);
     expect(find.text('192.0.2.0/24'), findsOneWidget);
-    expect(find.text('触发应用'), findsOneWidget);
+    expect(find.text('打开这些应用时暂停'), findsOneWidget);
     expect(find.byKey(const ValueKey('example.app2')), findsOneWidget);
     expect(container.read(vpnSettingProvider), initial);
     container
@@ -258,7 +265,7 @@ void main() {
     'stack and route options keep version limits and CIDR visibility',
     (tester) async {
       final container = await _mount(tester, enabled: false);
-      await tester.tap(find.text('栈模式'));
+      await tester.tap(find.text('VPN 协议栈'));
       await tester.pumpAndSettle();
       expect(find.text('mips'), findsNothing);
       await tester.tap(find.text('gvisor').last);
@@ -269,7 +276,7 @@ void main() {
       );
       await tester.tap(find.text('路由模式'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('绕过私有路由地址'));
+      await tester.tap(find.text('绕过私有地址'));
       await tester.pumpAndSettle();
       expect(
         container.read(networkSettingProvider).routeMode,
@@ -278,7 +285,7 @@ void main() {
       expect(find.text('路由地址'), findsNothing);
       await tester.tap(find.text('路由模式'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('使用配置'));
+      await tester.tap(find.text('按指定网段'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('路由地址'));
       await tester.pumpAndSettle();
@@ -296,7 +303,7 @@ void main() {
       dark: true,
       locale: const Locale('en'),
     );
-    expect(find.text('Trigger apps'), findsOneWidget);
+    expect(find.text('Pause for selected apps'), findsOneWidget);
     await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
     await tester.pumpAndSettle();
     expect(find.text('Automatic'), findsNothing);

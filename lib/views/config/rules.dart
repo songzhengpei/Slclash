@@ -1,4 +1,5 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
@@ -105,10 +106,18 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? appLocalizations.delete : null,
-      title: appLocalizations.tip,
+      confirmText: appLocalizations.delete,
+      title: settingsText(
+        context,
+        '删除选中的 ${selected.length} 条全局规则？',
+        'Delete ${selected.length} selected global rules?',
+      ),
       message: TextSpan(
-        text: appLocalizations.deleteMultipTip(appLocalizations.rule),
+        text: settingsText(
+          context,
+          '使用这些规则的订阅都会受到影响。',
+          'This affects every profile using these rules.',
+        ),
       ),
     );
     if (!mounted || res != true) return;
@@ -187,11 +196,19 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
           child: useR46 && rules.isEmpty
               ? AdvancedEmpty(
                   symbol: ToolSymbol.strategy,
-                  label: appLocalizations.nullTip(appLocalizations.rule),
+                  label: settingsText(
+                    context,
+                    '还没有附加规则，点右上角添加',
+                    'No additional rules. Tap + to add one.',
+                  ),
                 )
               : rules.isEmpty
               ? NullStatus(
-                  label: appLocalizations.nullTip(appLocalizations.rule),
+                  label: settingsText(
+                    context,
+                    '还没有附加规则，点右上角添加',
+                    'No additional rules. Tap + to add one.',
+                  ),
                   illustration: const RuleEmptyIllustration(),
                 )
               : ReorderableList(

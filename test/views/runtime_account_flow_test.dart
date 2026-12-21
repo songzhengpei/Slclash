@@ -133,7 +133,7 @@ Future<void> _toggle(
 }
 
 Finder _apply({bool english = false}) =>
-    find.widgetWithText(FilledButton, english ? 'Apply to draft' : '写入草稿');
+    find.widgetWithText(FilledButton, english ? 'Done' : '完成');
 
 bool _ready(WidgetTester tester, {bool english = false}) =>
     tester.widget<FilledButton>(_apply(english: english)).onPressed != null;

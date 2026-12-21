@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/providers/runtime_editor.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
@@ -158,6 +160,50 @@ Future<void> _tap(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _field(
+  WidgetTester tester,
+  String path, {
+  bool details = true,
+}) async {
+  final row = find.byKey(
+    ValueKey('runtime-field-${jsonEncode(path.split('.'))}'),
+  );
+  await tester.ensureVisible(row);
+  await tester.pumpAndSettle();
+  await tester.longPress(row);
+  await tester.pumpAndSettle();
+  if (details) {
+    await tester.tap(find.byKey(const ValueKey('runtime-field-details')));
+    await tester.pumpAndSettle();
+  }
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openDns(WidgetTester tester, {bool global = false}) async {
+  await _tap(tester, 'DNS');
+  final details = find.byKey(const ValueKey('runtime-dns-details'));
+  expect(find.textContaining('VPN IPv6 ·'), findsNothing);
+  expect(find.textContaining('Fake-IP · IPv4'), findsNothing);
+  if (global) {
+    expect(details, findsNothing);
+    return;
+  }
+  await tester.tap(details);
+  await tester.pumpAndSettle();
+  expect(find.textContaining('VPN IPv6 ·'), findsOneWidget);
+}
+
+Future<void> _connectionInfo(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('更多设置'));
+  await tester.pumpAndSettle();
+  await _tap(tester, '连接信息');
+  expect(find.textContaining('上次刷新 11:30:45'), findsOneWidget);
+}
+
 void main() {
   configureAuditFonts();
 
@@ -198,6 +244,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await _field(tester, 'ntp.enable');
       if (scenario == 'timeout') {
         expect(find.textContaining('已收到校时响应'), findsOneWidget);
         await tester.pump(const Duration(seconds: 31));
@@ -217,7 +264,10 @@ void main() {
         find.textContaining('尚未收到校时响应'),
         scenario == 'waiting' ? findsOneWidget : findsNothing,
       );
-      expect(find.textContaining('PRIVATE_RESPONSE'), findsNothing);
+      expect(
+        find.textContaining('PRIVATE_RESPONSE', skipOffstage: false),
+        findsNothing,
+      );
       if (scenario == 'failed') await captureAudit(tester, 'ntp-failed');
       expect(tester.takeException(), isNull);
     });
@@ -233,16 +283,18 @@ void main() {
     );
     for (final (key, hint) in [
       ('external-doh-server', '控制器密钥不保护'),
-      ('external-controller', '也能访问本机端口'),
+      ('external-controller', '仅限本机访问。其他应用也能访问本机端口'),
       ('ntp.interval', '间隔为零时不启动'),
-      ('ntp.write-to-system', '需要系统权限'),
+      ('ntp.write-to-system', '写入系统时钟需要系统权限'),
       ('geo-auto-update', '资源页单独设置'),
       ('geo-update-interval', '资源页单独设置'),
     ]) {
       await tester.enterText(find.byType(TextField), key);
       await tester.pumpAndSettle();
+      await _field(tester, key);
       expect(find.textContaining(hint), findsOneWidget);
       if (key == 'geo-auto-update') await captureAudit(tester, 'geo-schedule');
+      await _back(tester);
       expect(tester.takeException(), isNull);
     }
   });
@@ -264,23 +316,25 @@ void main() {
       ('disable-keep-alive', 'Android 版内核'),
       ('experimental.quic-go-disable-gso', '新建 QUIC'),
       ('experimental.quic-go-disable-ecn', '新建 QUIC'),
-      ('experimental.dialer-ip4p-convert', '提取 IPv4'),
+      ('experimental.dialer-ip4p-convert', 'IP4P 格式的 IPv6 地址中提取 IPv4'),
       ('etag-support', '条件请求'),
       ('global-ua', '资源请求'),
     ]) {
       await tester.enterText(find.byType(TextField), key);
       await tester.pumpAndSettle();
+      await _field(tester, key);
       if (key == 'keep-alive-interval' || key.endsWith('-gso')) {
         await captureAudit(tester, key);
       }
       if (key.endsWith('-gso')) {
-        expect(find.text('已禁用'), findsOneWidget);
+        expect(find.text('内核运行   已禁用'), findsWidgets);
         expect(find.textContaining('已保存配置预计未禁用'), findsOneWidget);
-        expect(find.textContaining('内核运行 · experimental.'), findsOneWidget);
+        expect(find.text('experimental / quic-go-disable-gso'), findsOneWidget);
       }
       expect(tester.takeException(), isNull);
       expect(find.textContaining(hint), findsOneWidget);
       expect(find.textContaining('保存后预计启用保活'), findsNothing);
+      await _back(tester);
     }
   });
 
@@ -380,14 +434,16 @@ void main() {
           initialQuery: 'mixed-port',
         ),
       );
-      expect(find.textContaining('上一版仍在运行'), findsOneWidget);
+      expect(find.text('上次的设置仍在使用'), findsOneWidget);
+      expect(find.textContaining('上一版运行中 · 7999'), findsOneWidget);
+      await _field(tester, 'mixed-port');
       expect(find.textContaining('上一版提交 7999 · 当前预计 7892'), findsOneWidget);
       expect(find.textContaining('保存后预计8411'), findsOneWidget);
-      expect(find.text('提交与运行不同'), findsNothing);
+      expect(find.text('实际使用的值不同'), findsNothing);
       await captureAudit(tester, 'previous');
       await tester.pump(const Duration(seconds: 31));
       await tester.pumpAndSettle();
-      expect(find.text('快照已过期'), findsOneWidget);
+      expect(find.text('暂时无法确认当前状态'), findsOneWidget);
       expect(find.textContaining('上一版运行'), findsNothing);
       expect(find.textContaining('保存后预计8411'), findsOneWidget);
     },
@@ -401,17 +457,17 @@ void main() {
       tester,
       page: RuntimeView(preview: sample, initialQuery: 'mixed-port'),
     );
-    await _tap(tester, '混合端口');
+    await _field(tester, 'mixed-port', details: false);
+    expect(find.text('删除此项'), findsNothing);
+    expect(find.byKey(const ValueKey('runtime-field-pin')), findsNothing);
+    await _tap(tester, '详情');
     expect(find.textContaining('配置中 7890–7891 已占用'), findsOneWidget);
-    expect(find.text('显式移除键'), findsNothing);
     await captureAudit(tester, 'port');
-    await _tap(tester, '值从哪来');
-    expect(find.textContaining('相同值 ·'), findsOneWidget);
-    await _tap(tester, '值从哪来');
-    await _tap(tester, '固定设置值 · 7892');
+    expect(find.textContaining('其他来源（'), findsOneWidget);
+    await _tap(tester, '固定原值 · 7892');
     expect(sample.draft.pinned, contains('["mixed-port"]'));
     expect(sample.draft.values['mixed-port'], 7892);
-    await _tap(tester, '混合端口');
+    await _field(tester, 'mixed-port', details: false);
     await _tap(tester, '恢复跟随 · 7892');
     expect(sample.draft.pinned, isEmpty);
     expect(sample.draft.dirty, isFalse);
@@ -427,15 +483,17 @@ void main() {
           initialFilter: RuntimeFilter.differences,
         ),
       );
-      expect(find.text('提交与运行不同'), findsOneWidget);
+      expect(find.text('实际使用的值不同'), findsOneWidget);
       expect(find.text('数量待核对'), findsOneWidget);
-      expect(find.text('缺少可比基准'), findsOneWidget);
+      expect(find.text('没有可对比的设置'), findsOneWidget);
       await captureAudit(tester, 'differences');
       await tester.enterText(find.byType(TextField), 'listeners');
       await tester.pumpAndSettle();
       expect(find.text('仅数量相同 · 未计入差异'), findsOneWidget);
+      expect(find.text('与当前运行对比 · 0'), findsOneWidget);
+      expect(find.textContaining('读取到 2 项，仅核对数量'), findsOneWidget);
+      await _field(tester, 'listeners');
       expect(find.textContaining('内容与实际使用情况未核实'), findsOneWidget);
-      expect(find.text('运行差异 · 0'), findsOneWidget);
     },
   );
 
@@ -465,13 +523,13 @@ void main() {
           initialQuery: 'proxies.0.udp',
         ),
       );
-      await _tap(tester, 'udp');
-      await _tap(tester, '固定设置值 · 开启');
+      await _field(tester, 'proxies.0.udp');
+      await _tap(tester, '固定原值 · 开启');
       expect(draft.isPinned(['proxies', '0', 'udp']), isTrue);
       await _tap(tester, '查看修改');
       expect(find.textContaining('固定当前值 · proxies.0.udp · 开启'), findsOneWidget);
       await _tap(tester, '取消');
-      await _tap(tester, 'udp');
+      await _field(tester, 'proxies.0.udp', details: false);
       await _tap(tester, '恢复跟随 · 开启');
       expect(draft.dirty, isFalse);
     },
@@ -488,7 +546,7 @@ void main() {
         locale: const Locale('en', 'US'),
         page: RuntimeView(preview: sample),
       );
-      await _tap(tester, 'Differences');
+      await _tap(tester, 'Compare with current settings');
       await tester.enterText(find.byType(TextField), 'missing-key');
       await tester.pumpAndSettle();
       expect(find.text('No entries'), findsOneWidget);
@@ -535,7 +593,7 @@ void main() {
         dark: scenario == 'disk',
         page: RuntimeView(preview: sample),
       );
-      await _tap(tester, '域名解析');
+      await _openDns(tester, global: scenario == 'global');
       if (scenario == 'expired') {
         expect(find.textContaining('Fake-IP · IPv4'), findsOneWidget);
         await tester.pump(const Duration(seconds: 31));
@@ -552,10 +610,37 @@ void main() {
       } else {
         expect(find.textContaining('Fake-IP · IPv4'), findsNothing);
       }
-      expect(find.textContaining('PRIVATE_MARKER'), findsNothing);
+      if (scenario == 'expired') {
+        expect(find.textContaining('VPN IPv6 · 未核实'), findsOneWidget);
+        expect(find.textContaining('VPN IPv6 · 已接管'), findsNothing);
+      }
+      expect(
+        find.textContaining('PRIVATE_MARKER', skipOffstage: false),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('connection info withdraws the reading after expiry', (
+    tester,
+  ) async {
+    await mountTools(
+      tester,
+      width: 320,
+      scale: 1.3,
+      page: RuntimeView(preview: _fixture()),
+    );
+    await _connectionInfo(tester);
+    expect(find.textContaining('可查看部分正在使用的设置'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('11:30:45'), findsNothing);
+    expect(find.textContaining('可查看部分正在使用的设置'), findsNothing);
+    expect(find.text('连接已变化，请刷新。'), findsOneWidget);
+    await _tap(tester, '关闭');
+    expect(tester.takeException(), isNull);
+  });
 
   for (final scenario in ['previous', 'missing', 'malformed', 'expired']) {
     testWidgets('independent listeners withhold unpaired status $scenario', (
@@ -574,7 +659,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(find.textContaining('启动未核实'), findsNWidgets(2));
-      expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+      expect(
+        find.textContaining('TEST_PRIVATE', skipOffstage: false),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }
@@ -607,7 +695,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(find.text('启动未核实'), findsNWidgets(7));
-      expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+      expect(
+        find.textContaining('TEST_PRIVATE', skipOffstage: false),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }
@@ -639,16 +730,17 @@ void main() {
             blue: blue,
             page: RuntimeView(preview: sample),
           );
-          expect(find.textContaining('核对 11:30:45'), findsOneWidget);
           await captureAudit(tester, label);
-          await _tap(tester, '域名解析');
+          await _connectionInfo(tester);
+          await _tap(tester, '关闭');
+          await _openDns(tester);
           expect(find.textContaining('VPN IPv6 · 已接管'), findsOneWidget);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           await _tap(tester, 'Android VPN');
-          expect(find.textContaining('TUN 配置块 · MTU 1400'), findsOneWidget);
+          expect(find.textContaining('TUN 设置 · MTU 1400'), findsOneWidget);
           expect(
-            find.textContaining('Android 接口计划 · MTU 9000'),
+            find.textContaining('Android 预计接口 · MTU 9000'),
             findsOneWidget,
           );
           expect(find.textContaining('未附加 · 检测到关联用户'), findsOneWidget);
@@ -656,7 +748,7 @@ void main() {
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           await _tap(tester, '端口与监听');
-          await tester.ensureVisible(find.textContaining('仅回环地址'));
+          await tester.ensureVisible(find.textContaining('仅本机'));
           await tester.pumpAndSettle();
           expect(find.text('#1  SOCKS · 内核已启动'), findsOneWidget);
           expect(find.text('#2  混合 · 内核未启动'), findsOneWidget);
@@ -671,13 +763,16 @@ void main() {
           expect(find.textContaining('127.0.0.1:1053'), findsNothing);
           await captureAudit(tester, 'services-$label');
           expect(find.textContaining('未指定地址，可能对外开放'), findsOneWidget);
-          expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+          expect(
+            find.textContaining('TEST_PRIVATE', skipOffstage: false),
+            findsNothing,
+          );
           await _tap(tester, '关闭');
-          await _tap(tester, '全部字段');
+          await _tap(tester, '全部设置');
           expect(find.text('常用'), findsOneWidget);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
-          expect(find.text('域名解析'), findsOneWidget);
+          expect(find.text('DNS'), findsOneWidget);
           expect(sample.draft.dirty, isFalse);
           expect(tester.takeException(), isNull);
         });

@@ -252,21 +252,22 @@ void main() {
       );
       const path = ['proxies', '0', key];
       final notice = RuntimeFieldSpec(draft.values, path).packetNotice(_en)!;
-      expect(find.text(notice), findsWidgets);
+      expect(find.text(notice), findsNothing);
       expect(find.text('••••'), findsOneWidget);
       _private();
       await _tap(tester, _label('UDP over TCP'));
+      expect(find.textContaining(notice), findsWidgets);
       await _tap(tester, _menu);
       _private();
       await _tap(tester, find.text('On').last);
-      await _tap(tester, find.text('Close'));
+      await _tap(tester, find.text('Cancel'));
       expect(valueAt(draft.values, path), 'PRIVATE_FLAG');
       expect(draft.dirty, isFalse);
       await _tap(tester, _label('UDP over TCP'));
       expect(find.text('Keep original'), findsOneWidget);
       await _tap(tester, _menu);
       await _tap(tester, find.text('Off').last);
-      await _tap(tester, find.text('Apply to draft'));
+      await _tap(tester, find.text('OK'));
       expect(valueAt(draft.values, path), isFalse);
       expect(
         valueAt(draft.values, ['proxies', '0', 'password']),
@@ -321,7 +322,7 @@ void main() {
         _readable(tester, quic);
         await captureAudit(tester, 'tuic-relay-$language');
         await _tap(tester, find.text(quic).last);
-        await _tap(tester, find.text(t('写入草稿', 'Apply to draft')));
+        await _tap(tester, find.text(t('确定', 'OK')));
         final row = valueAt(draft.values, _inline) as Map;
         expect(row[key], 'quic');
         expect(row.containsKey('udp-relay-mode'), isFalse);
@@ -364,7 +365,7 @@ void main() {
         expect(find.text('••••'), findsOneWidget);
         final spec = RuntimeFieldSpec(draft.values, [..._inline, key]);
         final notice = spec.packetNotice(t)!;
-        expect(find.text(notice), findsOneWidget);
+        expect(find.text(notice), findsNothing);
         await _tap(tester, _label(title));
         expect(
           find.descendant(
@@ -388,13 +389,13 @@ void main() {
         await _tap(tester, find.text(alias).last);
         await _tap(tester, _menu);
         await _tap(tester, find.text(keep).last);
-        await _tap(tester, find.text(t('写入草稿', 'Apply to draft')));
+        await _tap(tester, find.text(t('确定', 'OK')));
         expect(valueAt(draft.values, [..._inline, key]), 'PRIVATE_ENCODING');
         expect(draft.dirty, isFalse);
         await _tap(tester, _label(title));
         await _tap(tester, _menu);
         await _tap(tester, find.text(alias).last);
-        await _tap(tester, find.text(t('写入草稿', 'Apply to draft')));
+        await _tap(tester, find.text(t('确定', 'OK')));
         final row = valueAt(draft.values, _inline) as Map;
         expect(row[key], 'packet');
         expect(row.containsKey('packet-encoding'), isFalse);

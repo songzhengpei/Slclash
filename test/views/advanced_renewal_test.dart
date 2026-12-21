@@ -184,7 +184,7 @@ void main() {
         width: 320,
         scale: 1.2,
       );
-      expect(find.text('已保留 1 个未显示的已选应用'), findsOneWidget);
+      expect(find.text('另有 1 个已选应用未显示'), findsOneWidget);
       await tester.tap(find.byIcon(SurgeIcons.tune));
       await tester.tap(find.byType(SurgeSwitch));
       await tester.tap(find.text('org.example.reader'));

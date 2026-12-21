@@ -218,7 +218,7 @@ void main() {
       );
       final initial = container.read(vpnSettingProvider);
       expect(calls, isEmpty);
-      await tester.tap(find.text('核对 VPN'));
+      await tester.tap(find.text('检查 VPN'));
       await tester.pumpAndSettle();
       expect(calls, ['freshSettingsFence', 'freshSettingsFence']);
       expect(find.textContaining('检测到关联用户'), findsOneWidget);
@@ -229,7 +229,7 @@ void main() {
       expect(calls.last, 'getPackages');
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('读数已过期'), findsOneWidget);
+      expect(find.text('检查结果已过期'), findsOneWidget);
       expect(container.read(vpnSettingProvider), initial);
       expect(calls, [
         'freshSettingsFence',
@@ -240,14 +240,56 @@ void main() {
     },
   );
 
+  test(
+    'an earlier receipt cannot mask revoked access or a proxy-only request',
+    () {
+      final revoked = {...established, 'failure': 'revoked'};
+      expect(androidVpnSummary(revoked, zh: true), contains('撤销'));
+      expect(androidVpnIpv6(revoked), isNull);
+      expect(
+        androidVpnSummary({...established, 'enable': false}, zh: true),
+        '仅使用代理',
+      );
+    },
+  );
+
+  testWidgets(
+    'failed read and stopped service do not report an established VPN',
+    (tester) async {
+      var failed = true;
+      await showPage(
+        tester,
+        ListView(
+          children: [
+            NetworkVpnCheck(
+              read: () async {
+                if (failed) throw StateError('private-marker');
+                return fence(state: 'STOPPED');
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.tap(find.text('检查 VPN'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('尚未确认 VPN 状态'), findsOneWidget);
+      expect(find.textContaining('private-marker'), findsNothing);
+      failed = false;
+      await tester.tap(find.text('重新检查 VPN'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('服务未运行'), findsOneWidget);
+      expect(find.textContaining('VPN 已建立'), findsNothing);
+    },
+  );
+
   testWidgets('plan and configured MTU do not prove attachment or app usage', (
     tester,
   ) async {
     await showPage(tester, details(request));
-    expect(find.textContaining('配置块 · MTU 1400'), findsOneWidget);
-    expect(find.textContaining('接口计划 · MTU 9000'), findsOneWidget);
+    expect(find.textContaining('设置 · MTU 1400'), findsOneWidget);
+    expect(find.textContaining('预计接口 · MTU 9000'), findsOneWidget);
     expect(find.textContaining('已请求系统代理'), findsOneWidget);
-    expect(find.textContaining('建立结果未知'), findsOneWidget);
+    expect(find.textContaining('尚未确认 VPN 状态'), findsOneWidget);
     expect(find.textContaining('已附加'), findsNothing);
     expect(find.textContaining('已建立'), findsNothing);
     await tester.tap(find.text('设备网络设置'));
@@ -255,7 +297,7 @@ void main() {
     expect(find.byType(NetworkListView), findsOneWidget);
     globalState.navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(find.textContaining('建立结果未知'), findsOneWidget);
+    expect(find.textContaining('尚未确认 VPN 状态'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -310,18 +352,18 @@ void main() {
       );
       expect(find.textContaining('订阅共用'), findsOneWidget);
       Future<void> check(String expected) async {
-        await tester.tap(find.text('重新核对'));
+        await tester.tap(find.text('重新检查 VPN'));
         await tester.pumpAndSettle();
         expect(find.textContaining(expected), findsOneWidget);
       }
 
-      await tester.tap(find.text('核对 VPN'));
+      await tester.tap(find.text('检查 VPN'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('未取得服务回执'), findsOneWidget);
+      expect(find.textContaining('尚未确认 VPN 状态'), findsOneWidget);
       await check('未获 VPN 授权');
-      await check('读数已过期');
+      await check('检查结果已过期');
       await check('已暂停');
-      await check('仅代理模式');
+      await check('仅使用代理');
       await check('检测到关联用户');
       container.read(isSmartStoppedProvider.notifier).set(true);
       await tester.pumpAndSettle();
@@ -329,10 +371,10 @@ void main() {
       container.read(isSmartStoppedProvider.notifier).set(false);
       await check('检测到关联用户');
       await tester.pump(const Duration(seconds: 31));
-      expect(find.text('读数已过期'), findsOneWidget);
+      expect(find.text('检查结果已过期'), findsOneWidget);
       await tester.tap(find.text('收起'));
       await tester.pumpAndSettle();
-      expect(find.text('核对 VPN'), findsOneWidget);
+      expect(find.text('检查 VPN'), findsOneWidget);
       expect(queued, isEmpty);
       expect(tester.takeException(), isNull);
     },
@@ -346,14 +388,14 @@ void main() {
         tester,
         ListView(children: [NetworkVpnCheck(read: () => pending.future)]),
       );
-      await tester.tap(find.text('核对 VPN'));
+      await tester.tap(find.text('检查 VPN'));
       await tester.pump();
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       pending.complete(fence());
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.textContaining('已建立'), findsNothing);
-      expect(find.text('读数已过期'), findsOneWidget);
+      expect(find.text('检查结果已过期'), findsOneWidget);
     },
   );
 

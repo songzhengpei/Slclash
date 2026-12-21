@@ -4,12 +4,14 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
+import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/application_setting.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
-import 'package:fl_clash/views/config/config.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/views/config/dns.dart';
 import 'package:fl_clash/views/config/dns_source.dart';
 import 'package:fl_clash/views/config/network.dart';
@@ -21,7 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import 'config/advanced.dart';
+import 'config/subscription_actions.dart';
 import 'config/advanced_renewal.dart';
 import 'config/rules.dart';
 import 'config/runtime_view.dart';
@@ -78,33 +80,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     ];
   }
 
-  Widget _getSettingList(bool enableDeveloperMode) {
-    final items = [
-      const _LocaleItem(),
-      const _ThemeItem(),
-      const _RuntimeItem(),
-      const _NetworkItem(),
-      const _DnsItem(),
-      const _BackupItem(),
-      if (system.isDesktop) const _HotkeyItem(),
-      const _ConfigItem(),
-      const _AdvancedConfigItem(),
-      const _SettingItem(),
-      if (enableDeveloperMode) const _DeveloperItem(),
-      const _InfoItem(),
-    ];
-    return SurgeSection(
-      title: context.appLocalizations.settings,
-      children: [
-        for (var index = 0; index < items.length; index++)
-          _SurgeTilePosition(
-            isLast: index == items.length - 1,
-            child: items[index],
-          ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final vm2 = ref.watch(
@@ -127,7 +102,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
                 );
               },
             ),
-            _getSettingList(vm2.b),
+            ..._settings(ref, vm2.b, _query, showShortcuts: false),
           ];
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
@@ -299,18 +274,6 @@ class _LocaleItem extends ConsumerWidget {
   }
 }
 
-class _RuntimeItem extends StatelessWidget {
-  const _RuntimeItem();
-
-  @override
-  Widget build(BuildContext context) => _SurgeOpenTile(
-    leading: const SlIcon(SurgeIcons.settings),
-    title: settingsText(context, '运行配置', 'Runtime config'),
-    subtitle: settingsText(context, '来源、覆写与回读', 'Sources, edits & readback'),
-    child: const RuntimeView(),
-  );
-}
-
 class _ThemeItem extends StatelessWidget {
   const _ThemeItem();
 
@@ -353,41 +316,18 @@ class _HotkeyItem extends StatelessWidget {
   }
 }
 
-class _NetworkItem extends StatelessWidget {
-  const _NetworkItem();
+class DeviceNetworkPage extends StatelessWidget {
+  const DeviceNetworkPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.vpnKey),
-      title: appLocalizations.network,
-      subtitle: appLocalizations.networkDesc,
-      child: CommonScaffold(
-        title: appLocalizations.network,
-        body: const NetworkListView(),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CommonScaffold(
+    title: context.appLocalizations.network,
+    body: const NetworkListView(),
+  );
 }
 
-class _DnsItem extends StatelessWidget {
-  const _DnsItem();
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.dns),
-      title: 'DNS',
-      subtitle: appLocalizations.dnsDesc,
-      child: const _DnsPage(),
-    );
-  }
-}
-
-class _DnsPage extends ConsumerWidget {
-  const _DnsPage();
+class DnsSettingsPage extends ConsumerWidget {
+  const DnsSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -406,34 +346,6 @@ class _DnsPage extends ConsumerWidget {
           ),
       ],
       body: const DnsListView(),
-    );
-  }
-}
-
-class _ConfigItem extends StatelessWidget {
-  const _ConfigItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.edit),
-      title: context.appLocalizations.basicConfig,
-      subtitle: context.appLocalizations.basicConfigDesc,
-      child: const ConfigView(),
-    );
-  }
-}
-
-class _AdvancedConfigItem extends StatelessWidget {
-  const _AdvancedConfigItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.build),
-      title: context.appLocalizations.advancedConfig,
-      subtitle: context.appLocalizations.advancedConfigDesc,
-      child: const AdvancedConfigView(),
     );
   }
 }

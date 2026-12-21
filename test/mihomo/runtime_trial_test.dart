@@ -506,7 +506,7 @@ void main() {
         final tag =
             '${color == Colors.blue ? 'blue' : 'gray'}-${dark ? 'dark' : 'light'}';
         await captureAudit(tester, 'choose-$tag');
-        await tester.tap(find.text('核对影响'));
+        await tester.tap(find.text('查看影响'));
         await tester.pumpAndSettle();
         expect(requested, [
           null,

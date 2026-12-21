@@ -39,7 +39,6 @@ import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
-import 'package:fl_clash/widgets/input.dart';
 import 'package:fl_clash/widgets/update_failure.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -600,27 +599,20 @@ class CommonAction extends _$CommonAction {
       if (data == null || status != UpdateStatus.available) {
         if (isUser) {
           await globalState.showCommonDialog<void>(
-            child: _UpdateStatusDialog(
-              title: currentAppLocalizations.checkUpdate,
-              message: status == UpdateStatus.current
-                  ? currentAppLocalizations.checkUpdateError
-                  : (zh ? '目标版本码不高于当前版本，无法覆盖安装。' : 'The target build must be newer to install over this version.'),
-              icon: SurgeIcons.verified,
-            ),
+            child: UpdateStatusDialog(current: status == UpdateStatus.current),
           );
         }
         return;
       }
       final res = await globalState.showCommonDialog<bool>(
-        child: _UpdateAvailableDialog(
+        child: UpdateAvailableDialog(
           tagName: data.tag,
-          submits: [
-            if (switchChannel) zh ? '安装后将切换更新通道，之后只自动检查新通道。' : 'Installation switches automatic updates to the selected channel.',
-            ...utils.parseReleaseBody(data.body),
-          ],
-          cancelText: isUser
-              ? currentAppLocalizations.cancel
-              : currentAppLocalizations.noLongerRemind,
+          submits: utils.parseReleaseBody(data.body),
+          hasApk: data.apk != null,
+          isUser: isUser,
+          switchTo: switchChannel
+              ? (request.updates.beta ? UpdateChannel.stable : UpdateChannel.beta)
+              : null,
         ),
       );
       if (res == true) {
@@ -717,30 +709,36 @@ Future<bool> confirmUpdateRetry(UpdateInstallOutcome outcome) async {
     UpdateInstallOutcome.launched ||
     UpdateInstallOutcome.cancelled ||
     UpdateInstallOutcome.busy => null,
-    UpdateInstallOutcome.permissionRequired => zh
-        ? '需要允许本应用安装未知来源应用。授权后可重新下载，取消将保留当前版本。'
-        : 'Allow installs from this app in Android settings, then download again. Cancel to keep the current version.',
-    UpdateInstallOutcome.rejected => zh
-        ? '安装包校验未通过，已阻止安装。'
-        : 'Package verification failed. Installation blocked.',
-    UpdateInstallOutcome.unavailable => zh
-        ? '无法确认安装器状态，请先检查系统提示。'
-        : 'Installer status unknown. Check system prompts first.',
-    UpdateInstallOutcome.failed => zh
-        ? '下载或文件校验失败，请检查网络后重试。'
-        : 'Download or file verification failed. Check the connection and try again.',
+    UpdateInstallOutcome.permissionRequired =>
+      zh
+          ? '请在系统设置中允许 SlClash 安装应用，授权后重新下载。'
+          : 'Allow SlClash to install apps in Android settings, then download again.',
+    UpdateInstallOutcome.rejected =>
+      zh
+          ? '安装包校验未通过，已阻止安装。'
+          : 'Package verification failed. Installation blocked.',
+    UpdateInstallOutcome.unavailable =>
+      zh
+          ? '请先查看系统是否已打开安装程序。'
+          : 'Installer status unknown. Check system prompts first.',
+    UpdateInstallOutcome.failed =>
+      zh
+          ? '下载或文件校验失败，请检查网络后重试。'
+          : 'Download or file verification failed. Check the connection and try again.',
   };
   if (message == null) return false;
   return await globalState.showMessage(
-    title: currentAppLocalizations.downloadUpdate,
-    message: TextSpan(text: message),
-    confirmText: zh ? '重新下载' : 'Download again',
-  ) == true;
+        title: currentAppLocalizations.downloadUpdate,
+        message: TextSpan(text: message),
+        confirmText: zh ? '重新下载' : 'Download again',
+      ) ==
+      true;
 }
 
 bool get _useChineseNotices {
   final context = globalState.navigatorKey.currentContext;
-  return context != null && Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+  return context != null &&
+      Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
 }
 
 class UpdateDownloadProgressDialog extends StatelessWidget {
@@ -757,7 +755,7 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
-      title: currentAppLocalizations.downloadUpdate,
+      title: context.appLocalizations.downloadUpdate,
       child: ValueListenableBuilder<double?>(
         valueListenable: progress,
         builder: (_, value, _) {
@@ -768,7 +766,10 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
             children: [
               Container(
                 constraints: const BoxConstraints(minHeight: 64),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: surge.fill,
                   borderRadius: BorderRadius.circular(surge.radii.card),
@@ -799,10 +800,13 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
                     Expanded(
                       child: Text(
                         installing
-                            ? (_useChineseNotices ? '正交给系统安装器' : 'Opening installer')
+                            ? (Localizations.localeOf(context).languageCode ==
+                                      'zh'
+                                  ? '正在打开安装程序'
+                                  : 'Opening installer')
                             : percent == null
-                            ? currentAppLocalizations.downloadingApk
-                            : currentAppLocalizations.downloadingApkProgress(
+                            ? context.appLocalizations.downloadingApk
+                            : context.appLocalizations.downloadingApkProgress(
                                 percent,
                               ),
                         style: context.typography.rowTitle.copyWith(
@@ -824,18 +828,21 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              Text(
-                currentAppLocalizations.apkInstallAfterDownload,
-                style: context.typography.supporting.copyWith(
-                  color: surge.textSecondary,
+              if (!installing)
+                Text(
+                  Localizations.localeOf(context).languageCode == 'zh'
+                      ? '校验通过后，由你在系统中确认安装。'
+                      : 'After verification, confirm installation in Android.',
+                  style: context.typography.supporting.copyWith(
+                    color: surge.textSecondary,
+                  ),
                 ),
-              ),
               if (!installing)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: Text(currentAppLocalizations.cancel),
+                    child: Text(context.appLocalizations.cancel),
                   ),
                 ),
             ],
@@ -846,135 +853,167 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
   }
 }
 
-class _UpdateAvailableDialog extends StatelessWidget {
-  const _UpdateAvailableDialog({
+class UpdateAvailableDialog extends StatelessWidget {
+  const UpdateAvailableDialog({
+    super.key,
     required this.tagName,
     required this.submits,
-    required this.cancelText,
+    required this.isUser,
+    required this.hasApk,
+    required this.switchTo,
+    this.renewal = useR50,
   });
 
   final String tagName;
   final List<String> submits;
-  final String cancelText;
+  final bool isUser;
+  final bool hasApk;
+  final UpdateChannel? switchTo;
+  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final labels = context.appLocalizations;
+    final channel = switch (switchTo) {
+      UpdateChannel.beta => zh ? ' Beta 版' : 'Beta',
+      UpdateChannel.stable => zh ? '正式版' : 'Stable',
+      null => null,
+    };
+    final compact =
+        MediaQuery.sizeOf(context).height < 460 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.55;
+    final action = !hasApk
+        ? (zh ? '查看发布页' : 'View releases')
+        : channel == null
+        ? labels.download
+        : zh
+        ? '下载$channel'
+        : 'Download $channel';
+    final cancel = isUser
+        ? labels.cancel
+        : (zh ? '关闭自动检查' : 'Turn off auto-check');
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (channel != null && hasApk) ...[
+          Text(
+            zh
+                ? '安装后将改为自动检查$channel。'
+                : 'After installation, automatic checks will use $channel.',
+            key: const ValueKey('update-channel-notice'),
+            style: context.typography.body.copyWith(color: surge.textPrimary),
+          ),
+          const SizedBox(height: 12),
+        ],
+        OverflowBar(
+          alignment: MainAxisAlignment.end,
+          spacing: 10,
+          overflowSpacing: 4,
+          overflowAlignment: OverflowBarAlignment.end,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(cancel, textAlign: TextAlign.center),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(action, textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      ],
+    );
     return CommonDialog(
-      title: currentAppLocalizations.discoverNewVersion,
-      overrideScroll: true,
+      renewal: renewal,
+      title: labels.discoverNewVersion,
+      overrideScroll: !compact,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: surge.fill,
-              borderRadius: BorderRadius.circular(surge.radii.card),
-              border: Border.all(color: surge.separator, width: 0.5),
-            ),
-            child: Row(
-              children: [
-                SlIcon(SurgeIcons.newRelease, color: surge.primary, size: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    tagName.takeFirstValid([
-                      currentAppLocalizations.newVersion,
-                    ]),
-                    maxLines: 2,
-                    style: context.typography.cardTitle.copyWith(
-                      color: surge.textPrimary,
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(
+                key: const ValueKey('update-changes'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      tagName.takeFirstValid([labels.newVersion]),
+                      style: context.typography.cardTitle.copyWith(
+                        color: surge.textPrimary,
+                      ),
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (submits.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 180),
-              child: Scrollbar(
-                thumbVisibility: false,
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: submits.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, index) =>
-                      _UpdateChangeItem(text: submits[index]),
+                    for (final text in submits) ...[
+                      const SizedBox(height: 10),
+                      _UpdateChangeItem(text: text),
+                    ],
+                  ],
                 ),
               ),
             ),
-          ],
-          const SizedBox(height: 18),
-          SurgeDialogActionRow(
-            cancelLabel: cancelText,
-            submitLabel: currentAppLocalizations.download,
-            onCancel: () => Navigator.of(context).pop(false),
-            onSubmit: () => Navigator.of(context).pop(true),
           ),
+          const SizedBox(height: 16),
+          controls,
         ],
       ),
     );
   }
 }
 
-class _UpdateStatusDialog extends StatelessWidget {
-  const _UpdateStatusDialog({
-    required this.title,
-    required this.message,
-    required this.icon,
+class UpdateStatusDialog extends StatelessWidget {
+  const UpdateStatusDialog({
+    super.key,
+    required this.current,
+    this.renewal = useR50,
   });
-
-  final String title;
-  final String message;
-  final IconData icon;
+  final bool current;
+  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
     return CommonDialog(
-      title: title,
-      overrideScroll: true,
+      renewal: renewal,
+      title: context.appLocalizations.checkUpdate,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-            decoration: BoxDecoration(
-              color: surge.fill,
-              borderRadius: BorderRadius.circular(surge.radii.card),
-              border: Border.all(color: surge.separator, width: 0.5),
-            ),
-            child: Row(
-              children: [
-                SlIcon(icon, color: surge.primary, size: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    message,
-                    style: context.typography.body.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
           Row(
             children: [
-              SurgeDialogActionButton(
-                label: currentAppLocalizations.confirm,
-                onPressed: () => Navigator.of(context).pop(),
-                primary: true,
+              SlIcon(
+                current ? SurgeIcons.verified : SurgeIcons.info,
+                color: surge.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  current
+                      ? (zh ? '已是最新版本。' : 'You’re up to date.')
+                      : (zh
+                            ? '目标版本不能覆盖安装，已保留当前版本。'
+                            : 'This release cannot replace your installed version. Your current version is unchanged.'),
+                  style: context.typography.body.copyWith(
+                    color: surge.textPrimary,
+                  ),
+                ),
               ),
             ],
+          ),
+          const SizedBox(height: 18),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(zh ? '关闭' : 'Close'),
+            ),
           ),
         ],
       ),

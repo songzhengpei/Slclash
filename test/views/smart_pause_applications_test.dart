@@ -264,12 +264,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Trigger apps'), findsOneWidget);
+      expect(find.text('Pause for selected apps'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Usage access')).dx,
         tester
             .getTopLeft(
-              find.text('For apps that check for a VPN when opening.'),
+              find.text(
+                'Using a selected app pauses the proxy for the entire device.',
+              ),
             )
             .dx,
         reason: 'Permission title and explanation share the page alignment',
@@ -383,14 +385,17 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: section, matching: find.text('Trigger apps')),
+        find.descendant(
+          of: section,
+          matching: find.text('Pause for selected apps'),
+        ),
         findsOneWidget,
       );
       await tester.tap(find.text('Smart Pause'));
       await tester.pumpAndSettle();
       expect(find.text('Trigger conditions'), findsNothing);
       expect(find.text('Trusted Networks'), findsNothing);
-      expect(find.text('Trigger apps'), findsNothing);
+      expect(find.text('Pause for selected apps'), findsNothing);
       expect(container.read(vpnSettingProvider).smartAutoStopNetworks, [
         '192.168.100.0/24',
       ]);

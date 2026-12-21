@@ -11,6 +11,7 @@ import 'package:fl_clash/widgets/editor_renewal.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -120,7 +121,14 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       cancelText: Localizations.localeOf(context).languageCode == 'zh'
           ? '放弃修改'
           : 'Discard',
-      message: TextSpan(text: context.appLocalizations.hasCacheChange),
+      confirmText: context.appLocalizations.save,
+      message: TextSpan(
+        text: settingsText(
+          context,
+          '保存配置修改？',
+          'Save changes to this configuration?',
+        ),
+      ),
     );
     if (!mounted || _controller.text != content) return false;
     if (res == true) await _saveProfile();
@@ -222,22 +230,24 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     final appLocalizations = context.appLocalizations;
     final url = await globalState.showCommonDialog(
       child: InputDialog(
-        title: appLocalizations.import,
+        title: settingsText(context, '导入并替换内容', 'Import and replace text'),
         value: '',
         labelText: appLocalizations.url,
         validator: (value) {
           if (value == null || value.isEmpty) {
-            return appLocalizations.emptyTip(appLocalizations.value);
+            return settingsText(context, '请输入网址', 'Enter a URL');
           }
           if (!value.isUrl) {
-            return appLocalizations.urlTip(appLocalizations.value);
+            return settingsText(context, '请输入有效网址', 'Enter a valid URL');
           }
           return null;
         },
       ),
     );
     if (url == null || !mounted) return;
-    await _importDraft(() async => (await request.getTextResponseForUrl(url)).data);
+    await _importDraft(
+      () async => (await request.getTextResponseForUrl(url)).data,
+    );
   }
 
   @override
@@ -446,14 +456,26 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                               if (widget.supportRemoteDownload && !readOnly)
                                 PopupMenuItemData(
                                   icon: SurgeIcons.arrowDown,
-                                  label: appLocalizations.externalFetch,
+                                  label: settingsText(
+                                    context,
+                                    '导入并替换内容',
+                                    'Import and replace text',
+                                  ),
                                   subItems: [
                                     PopupMenuItemData(
-                                      label: appLocalizations.importUrl,
+                                      label: settingsText(
+                                        context,
+                                        '从网址导入',
+                                        'Import from URL',
+                                      ),
                                       onPressed: _handleImportFormUrl,
                                     ),
                                     PopupMenuItemData(
-                                      label: appLocalizations.importFile,
+                                      label: settingsText(
+                                        context,
+                                        '从文件导入',
+                                        'Import from file',
+                                      ),
                                       onPressed: _handleImportFormFile,
                                     ),
                                   ],
@@ -601,14 +623,20 @@ class _WriteFind extends StatelessWidget implements PreferredSizeWidget {
               child: Row(
                 children: [
                   button(
-                    value.replaceMode ? SurgeIcons.expandLess : SurgeIcons.expandMore,
-                    zh ? '切换替换' : 'Toggle replace',
+                    value.replaceMode
+                        ? SurgeIcons.expandLess
+                        : SurgeIcons.expandMore,
+                    value.replaceMode
+                        ? (zh ? '收起替换' : 'Hide replace')
+                        : (zh ? '展开替换' : 'Show replace'),
                     controller.toggleMode,
                   ),
                   Expanded(
                     child: Text(
                       result == null
-                          ? context.appLocalizations.none
+                          ? (controller.findInputController.text.isEmpty
+                                ? ''
+                                : settingsText(context, '无匹配', 'No matches'))
                           : '${result.index + 1}/${result.matches.length}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -679,7 +707,9 @@ class FindPanel extends StatelessWidget implements PreferredSizeWidget {
     final CodeFindValue value = controller.value!;
     final String result;
     if (value.result == null) {
-      result = context.appLocalizations.none;
+      result = controller.findInputController.text.isEmpty
+          ? ''
+          : settingsText(context, '无匹配', 'No matches');
     } else {
       result = '${value.result!.index + 1}/${value.result!.matches.length}';
     }
@@ -952,9 +982,8 @@ class _ImportOptionsDialogState extends State<_ImportOptionsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
     return CommonDialog(
-      title: appLocalizations.import,
+      title: settingsText(context, '导入并替换内容', 'Import and replace text'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
       child: Wrap(
         children: [
@@ -962,13 +991,13 @@ class _ImportOptionsDialogState extends State<_ImportOptionsDialog> {
             onTap: () {
               _handleOnTab(ImportOption.url);
             },
-            title: Text(appLocalizations.importUrl),
+            title: Text(settingsText(context, '从网址导入', 'Import from URL')),
           ),
           ListItem(
             onTap: () {
               _handleOnTab(ImportOption.file);
             },
-            title: Text(appLocalizations.importFile),
+            title: Text(settingsText(context, '从文件导入', 'Import from file')),
           ),
         ],
       ),

@@ -44,7 +44,7 @@ class _DnsPresets extends StatelessWidget {
               ],
             ),
             _PresetGroup(
-              title: copy('备用筛选', 'Fallback filters'),
+              title: copy('使用备用服务器的条件', 'Fallback filters'),
               rows: const [
                 GeoipItem(),
                 GeoipCodeItem(),
@@ -65,7 +65,7 @@ class _DnsPresets extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       readOnly: true,
-      label: copy('应用预设，只读', 'App presets, read only'),
+      label: copy('应用预设 · 仅查看', 'App presets, read only'),
       child: Theme(
         data: theme.copyWith(
           extensions: [
@@ -221,16 +221,22 @@ Widget _presetRow<T>(BuildContext context, _DnsField field, ListItem<T> item) {
     _DnsField.status => copy('启用 DNS', 'Enable DNS'),
     _DnsField.listen => copy('监听地址', 'Listen address'),
     _DnsField.ipv6 => copy('预设 IPv6', 'Preset IPv6'),
-    _DnsField.respectRules => copy('遵守规则', 'Respect rules'),
+    _DnsField.respectRules => copy('按分流规则查询', 'Follow routing rules'),
     _DnsField.preferH3 => 'PreferH3',
     _DnsField.useHosts => copy('使用 Hosts', 'Use Hosts'),
     _DnsField.useSystemHosts => copy('使用系统 Hosts', 'Use system Hosts'),
     _DnsField.dnsMode => copy('DNS 模式', 'DNS mode'),
     _DnsField.fakeIpRange => copy('Fake-IP 范围', 'Fake-IP range'),
     _DnsField.fakeIpFilter => copy('Fake-IP 过滤', 'Fake-IP filter'),
-    _DnsField.defaultNameserver => copy('默认服务器', 'Default servers'),
-    _DnsField.nameserver => copy('主服务器', 'Primary servers'),
-    _DnsField.proxyServerNameserver => copy('代理节点解析', 'Proxy node resolvers'),
+    _DnsField.defaultNameserver => copy(
+      '解析 DNS 服务器地址',
+      'Resolve DNS server addresses',
+    ),
+    _DnsField.nameserver => copy('日常解析服务器', 'Primary servers'),
+    _DnsField.proxyServerNameserver => copy(
+      '解析节点地址',
+      'Resolve proxy addresses',
+    ),
     _DnsField.nameserverPolicy => copy('域名解析策略', 'Nameserver policy'),
     _DnsField.fallback => copy('备用服务器', 'Fallback servers'),
     _DnsField.geoip => 'GeoIP',
@@ -249,7 +255,7 @@ Widget _presetRow<T>(BuildContext context, _DnsField field, ListItem<T> item) {
     _DnsField.status => copy('关闭后使用系统 DNS', 'Use system DNS when off'),
     _DnsField.ipv6 => copy('允许返回 IPv6 地址（AAAA）', 'Allow IPv6 answers (AAAA)'),
     _DnsField.respectRules => copy(
-      '需配置代理节点解析服务器',
+      '请先设置解析节点地址的 DNS 服务器',
       'Requires proxy node resolvers',
     ),
     _DnsField.preferH3 => copy('DoH 优先使用 HTTP/3', 'Prefer HTTP/3 for DoH'),

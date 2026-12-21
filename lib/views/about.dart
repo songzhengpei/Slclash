@@ -8,6 +8,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/scaffold.dart';
 import 'package:fl_clash/widgets/changelog_dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,11 +107,12 @@ class AboutView extends StatelessWidget {
       margin: EdgeInsets.zero,
       showDividers: true,
       children: [
-        if (kDebugMode || request.updates.enabled) _AboutLinkItem(
-          icon: SurgeIcons.systemUpdate,
-          title: appLocalizations.checkUpdate,
-          onTap: () => _checkUpdate(context),
-        ),
+        if (kDebugMode || request.updates.enabled)
+          _AboutLinkItem(
+            icon: SurgeIcons.systemUpdate,
+            title: appLocalizations.checkUpdate,
+            onTap: () => _checkUpdate(context),
+          ),
         _AboutLinkItem(
           icon: SurgeIcons.newRelease,
           title: appLocalizations.changelog,
@@ -118,18 +120,18 @@ class AboutView extends StatelessWidget {
         ),
         _AboutLinkItem(
           icon: SurgeIcons.code,
-          title: appLocalizations.upstreamProject,
+          title: settingsText(context, '上游项目', 'Upstream project'),
           onTap: () =>
               globalState.openUrl('https://github.com/chen08209/FlClash'),
         ),
         _AboutLinkItem(
           icon: SurgeIcons.proxyGroup,
-          title: appLocalizations.project,
+          title: settingsText(context, '应用项目', 'App project'),
           onTap: () => globalState.openUrl('https://github.com/$repository'),
         ),
         _AboutLinkItem(
           icon: SurgeIcons.memory,
-          title: appLocalizations.core,
+          title: settingsText(context, '代理内核', 'Proxy core'),
           onTap: () => globalState.openUrl(_coreSourceUrl),
         ),
       ],
@@ -187,7 +189,11 @@ class AboutView extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            appLocalizations.aboutDescription,
+                            settingsText(
+                              context,
+                              'SlClash 是基于 FlClash 和 Mihomo 的 Android 代理应用。',
+                              'SlClash is an Android proxy app based on FlClash and Mihomo.',
+                            ),
                             textAlign: TextAlign.center,
                             style: context.typography.supporting.copyWith(
                               color: surge.textSecondary,
@@ -218,7 +224,7 @@ class AboutView extends StatelessWidget {
                   children: [
                     ToolDetailRow(
                       ToolSymbol.code,
-                      appLocalizations.upstreamProject,
+                      settingsText(context, '上游项目', 'Upstream project'),
                       detail: 'FlClash',
                       onTap: () => globalState.openUrl(
                         'https://github.com/chen08209/FlClash',
@@ -226,14 +232,14 @@ class AboutView extends StatelessWidget {
                     ),
                     ToolDetailRow(
                       ToolSymbol.project,
-                      appLocalizations.project,
+                      settingsText(context, '应用项目', 'App project'),
                       detail: appName,
                       onTap: () =>
                           globalState.openUrl('https://github.com/$repository'),
                     ),
                     ToolDetailRow(
                       ToolSymbol.core,
-                      appLocalizations.core,
+                      settingsText(context, '代理内核', 'Proxy core'),
                       detail: date == null ? core : null,
                       subtitle: date == null ? null : '$core · $date',
                       onTap: () => globalState.openUrl(_coreSourceUrl),
@@ -324,7 +330,11 @@ class AboutView extends StatelessWidget {
                         Divider(height: 0, color: surge.separator),
                         const SizedBox(height: 12),
                         Text(
-                          appLocalizations.aboutDescription,
+                          settingsText(
+                            context,
+                            'SlClash 是基于 FlClash 和 Mihomo 的 Android 代理应用。',
+                            'SlClash is an Android proxy app based on FlClash and Mihomo.',
+                          ),
                           style: context.typography.supporting.copyWith(
                             color: surge.textSecondary,
                           ),

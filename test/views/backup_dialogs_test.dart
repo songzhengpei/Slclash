@@ -109,7 +109,9 @@ void main() {
         scale: 1.4,
         size: const Size(320, 540),
       );
-      await tester.tap(find.text('覆盖'));
+      expect(find.text('合并'), findsOneWidget);
+      expect(find.text('恢复方式'), findsOneWidget);
+      await tester.tap(find.text('替换'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
@@ -129,7 +131,7 @@ void main() {
         await tester.enterText(find.byType(TextField).first, address);
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
-        expect(find.text(AppLocalizations.current.addressTip), findsOneWidget);
+        expect(find.text('请输入不含账号和密码的 HTTP 或 HTTPS 地址'), findsOneWidget);
         expect(globalState.container.read(davSettingProvider), state);
       }
       await tester.tap(find.text('取消'));
@@ -186,7 +188,7 @@ void main() {
   });
   testWidgets('strategy selection is staged until save', (tester) async {
     await _mount(tester, _strategy);
-    await tester.tap(find.text('覆盖'));
+    await tester.tap(find.text('替换'));
     await tester.pumpAndSettle();
     expect(find.text('保存'), findsOneWidget);
     await tester.tap(find.text('取消'));

@@ -463,11 +463,82 @@ class RuntimeFieldControl {
     return text;
   }
 
-  Widget build(BuildContext c, StateSetter redraw) {
+  Widget build(
+    BuildContext c,
+    StateSetter redraw, {
+    String? switchLabel,
+    bool negativeFlag = false,
+    bool simple = false,
+  }) {
     void change(VoidCallback update) => redraw(() {
       update();
       error = null;
     });
+
+    Widget menu<T extends Object>(
+      String hint,
+      T? current,
+      Map<T, String> labels,
+      ValueChanged<T> assign,
+    ) {
+      final theme = SurgeTheme.of(c);
+      final wrap = simple || _packetChoice;
+      Widget option(String text, {bool selected = false}) {
+        final label = Text(
+          text,
+          overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
+          style: selected ? const TextStyle(fontWeight: FontWeight.w600) : null,
+        );
+        if (!selected) return label;
+        return Semantics(
+          selected: true,
+          child: Row(
+            children: [
+              Flexible(child: label),
+              const SizedBox(width: 6),
+              ExcludeSemantics(
+                child: SlIcon(
+                  SurgeIcons.confirm,
+                  size: 16,
+                  color: theme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      return ButtonTheme(
+        alignedDropdown: true,
+        child: DropdownButton<T>(
+          isExpanded: true,
+          borderRadius: BorderRadius.circular(16),
+          dropdownColor: theme.card,
+          itemHeight: wrap ? null : kMinInteractiveDimension,
+          hint: Text(hint, overflow: TextOverflow.ellipsis),
+          value: current,
+          selectedItemBuilder: simple
+              ? (context) => [
+                  for (final label in labels.values)
+                    DropdownMenuItem<T>(child: option(label)),
+                ]
+              : null,
+          items: [
+            for (final entry in labels.entries)
+              DropdownMenuItem<T>(
+                value: entry.key,
+                child: option(
+                  entry.value,
+                  selected: simple && current == entry.key,
+                ),
+              ),
+          ],
+          onChanged: (v) {
+            if (v != null) change(() => assign(v));
+          },
+        ),
+      );
+    }
 
     Widget select(
       String label,
@@ -480,28 +551,10 @@ class RuntimeFieldControl {
         ...values,
         if (current != null && current.isNotEmpty) current,
       };
-      return DropdownButton<String>(
-        isExpanded: true,
-        // Packet names may wrap at large scales in the small field dialog.
-        itemHeight: _packetChoice ? null : kMinInteractiveDimension,
-        hint: Text(label, overflow: TextOverflow.ellipsis),
-        value: options.contains(current) ? current : null,
-        items: [
-          for (final option in options)
-            DropdownMenuItem(
-              value: option,
-              child: Text(
-                labels[option] ?? (option.isEmpty ? t('关闭', 'Off') : option),
-                overflow: _packetChoice
-                    ? TextOverflow.clip
-                    : TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-        onChanged: (v) {
-          if (v != null) change(() => assign(v));
-        },
-      );
+      return menu<String>(label, options.contains(current) ? current : null, {
+        for (final option in options)
+          option: labels[option] ?? (option.isEmpty ? t('关闭', 'Off') : option),
+      }, assign);
     }
 
     Widget input(
@@ -523,7 +576,7 @@ class RuntimeFieldControl {
       autocorrect: false,
       enableIMEPersonalizedLearning: !secret,
       decoration: InputDecoration(
-        labelText: label,
+        labelText: simple && key.startsWith('value-') ? null : label,
         hintText: hint,
         suffixText: unit,
         suffixIcon: secret
@@ -610,8 +663,8 @@ class RuntimeFieldControl {
         ] else if (kind == 'list' || kind == 'map')
           Text(
             kind == 'list'
-                ? t('写入后可逐项编辑列表', 'Edit list items after applying')
-                : t('写入后可逐项编辑字段', 'Edit fields after applying'),
+                ? t('确定后可逐项编辑列表。', 'Choose OK to edit the list.')
+                : t('确定后可逐项编辑设置。', 'Choose OK to edit these settings.'),
             style: c.typography.supporting,
           )
         else if (_opaquePacketFlag)
@@ -629,22 +682,29 @@ class RuntimeFieldControl {
         else if (kind == 'bool' &&
             value is! bool &&
             !(spec.decoder && value is int && spec.schema == 'bool'))
-          DropdownButton<bool>(
-            isExpanded: true,
-            value: flag,
-            hint: Text(t('请选择开或关', 'Choose on or off')),
-            items: [
-              DropdownMenuItem(value: true, child: Text(t('开启', 'On'))),
-              DropdownMenuItem(value: false, child: Text(t('关闭', 'Off'))),
-            ],
-            onChanged: (v) => change(() => flag = v),
+          menu<bool>(
+            negativeFlag ? t('请选择', 'Select') : t('请选择开或关', 'Choose on or off'),
+            flag,
+            {
+              true: negativeFlag ? t('禁用', 'Disable') : t('开启', 'On'),
+              false: negativeFlag ? t('允许', 'Allow') : t('关闭', 'Off'),
+            },
+            (v) => flag = v,
           )
         else if (kind == 'bool')
           Material(
             type: MaterialType.transparency,
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(flag == true ? t('开启', 'On') : t('关闭', 'Off')),
+              inactiveTrackColor: simple
+                  ? SurgeTheme.of(c).textSecondary.withValues(alpha: 0.36)
+                  : null,
+              inactiveThumbColor: simple
+                  ? SurgeTheme.of(c).textSecondary
+                  : null,
+              title: Text(
+                switchLabel ?? (flag == true ? t('开启', 'On') : t('关闭', 'Off')),
+              ),
               value: flag!,
               onChanged: (v) => change(() => flag = v),
             ),
@@ -781,6 +841,7 @@ class RuntimeFieldControl {
             options,
             (v) => text = v,
             labels: {
+              for (final v in options) v: ?_settingOption(spec.pattern, v, t),
               if (spec.datagramObfs) '': t('无', 'None'),
               if ((_secret(spec.path) ||
                       spec.datagramChoice ||

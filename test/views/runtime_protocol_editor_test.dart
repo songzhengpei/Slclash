@@ -90,7 +90,7 @@ void main() {
         expect(find.textContaining('SYNTHETIC-MARKER'), findsNothing);
         expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, '写入草稿'))
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '完成'))
               .onPressed,
           isNull,
         );
@@ -107,7 +107,7 @@ void main() {
           await tester.enterText(find.byType(TextField).last, field.value);
           await _tap(tester, find.text('确定'));
         }
-        await _tap(tester, find.text('写入草稿'));
+        await _tap(tester, find.text('完成'));
         expect(draft.values['proxies'], [
           {
             'name': 'example',
@@ -154,7 +154,7 @@ void main() {
       await _tap(tester, find.text('确定').last);
       await _tap(tester, find.text('完成').last);
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('确定'));
       expect(draft.values['rules'], [
         line.replaceAll('53', '5353'),
         'MATCH,REJECT',
@@ -197,11 +197,11 @@ void main() {
     expect(find.textContaining('暂不支持此表达式'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '写入草稿'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, '确定'))
           .onPressed,
       isNull,
     );
-    await _tap(tester, find.text('关闭').last);
+    await _tap(tester, find.text('取消').last);
     expect(draft.dirty, isFalse);
   });
 }

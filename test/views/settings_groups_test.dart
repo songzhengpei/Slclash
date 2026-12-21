@@ -237,7 +237,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.read(appSettingProvider).testUrl, 'https://example.net/ping');
     expect(find.text('https://example.net'), findsOneWidget);
-    await _open(tester, 'Hosts');
+    await _open(tester, '域名映射（Hosts）');
     expect(find.byType(MapInputPage), findsOneWidget);
     globalState.navigatorKey.currentState!.pop({'host.example': '192.0.2.2'});
     await tester.pumpAndSettle();
@@ -268,7 +268,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.read(effectivePatchProvider).mixedPort, 8100);
       expect(c.read(effectivePatchProvider).port, 8101);
-      expect(find.text('预计 8100'), findsOneWidget);
+      expect(find.text('预计使用 8100'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -280,7 +280,7 @@ void main() {
     await tester.tap(find.text('warning').last);
     await tester.pumpAndSettle();
     expect(c.read(effectivePatchProvider).logLevel, LogLevel.warning);
-    await _open(tester, 'UA');
+    await _open(tester, '请求标识（UA）');
     await tester.tap(find.text('clash-verge/v2.4.2'));
     await tester.pumpAndSettle();
     expect(c.read(effectivePatchProvider).globalUa, 'clash-verge/v2.4.2');

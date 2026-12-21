@@ -109,6 +109,9 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(find.byType(AddOrEditRuleDialog), findsOneWidget);
+      expect(find.text('完整域名 · DOMAIN'), findsOneWidget);
+      expect(find.text('匹配内容'), findsOneWidget);
+      expect(find.text('匹配后使用'), findsWidgets);
       final replacement = original.copyWith(content: 'replacement.invalid');
       store.value = [replacement];
       await tester.pumpAndSettle();

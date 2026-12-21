@@ -138,29 +138,17 @@ Widget settingsRow<T>(
         '始终匹配进程，可能增加性能开销',
         'Always match processes, which can increase resource use',
       ),
-      SettingsGlyph.minimize => copy(
-        '退出时让应用在后台运行',
-        'Keep the app in the background on exit',
-      ),
-      SettingsGlyph.run => copy(
-        '打开应用时自动启动代理',
-        'Start the proxy when the app opens',
-      ),
       SettingsGlyph.hidden => copy(
-        '仅在应用进入后台后隐藏',
-        'Hide the app only after it enters the background',
+        '进入后台后隐藏',
+        'Hide when the app goes to the background',
       ),
       SettingsGlyph.close => copy(
-        '切换节点、网络变化或恢复时清理已有连接',
-        'Clear connections when switching nodes or when the network changes or recovers',
+        '切换节点、网络变化或恢复时断开已有连接',
+        'Disconnect when switching nodes or when the network changes or recovers',
       ),
       SettingsGlyph.usage => copy(
         '关闭后也统计直连流量',
         'Include direct traffic when off',
-      ),
-      SettingsGlyph.update => copy(
-        '启动应用时检查新版本',
-        'Check for a new version at startup',
       ),
       _ => null,
     };
@@ -203,8 +191,8 @@ Widget settingsRow<T>(
         'Choose which apps use the VPN',
       ),
       SettingsGlyph.rules => copy(
-        '为所有订阅添加分流规则',
-        'Add routing rules across profiles',
+        '默认用于各订阅，可在单个订阅停用',
+        'Applies to all profiles unless disabled individually',
       ),
       SettingsGlyph.script => copy(
         '通过脚本覆写订阅配置',

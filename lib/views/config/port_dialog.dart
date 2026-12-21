@@ -151,12 +151,15 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
       };
     }
     if (value <= defaultMixedPort) {
-      return t('自动选择首个可用端口', 'Automatic selection');
+      return t(
+        '自动选择端口，实际可用性需应用后确认。',
+        'Automatic selection. Check availability after applying.',
+      );
     }
     final skips = value == 7891 ? '7890' : '7890–${value - 1}';
     return t(
-      '配置中 $skips 已占用，自动顺延。',
-      '$skips reserved in the configuration. Selected the next port.',
+      '已避开配置中占用的 $skips，实际可用性需应用后确认。',
+      'Skipped $skips reserved by the configuration. Check availability after applying.',
     );
   }
 
@@ -169,8 +172,8 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
     final result = current && !sample.isLoading ? sample.asData?.value : null;
     final observed = valueAt(result?.data['live'], ['mixed-port']);
     final reading = result?.previous == true
-        ? t('上一版回读', 'Previous reading')
-        : t('内核回读', 'Core reading');
+        ? t('上次配置已读取', 'Previous reading')
+        : t('已从内核读取', 'Core reading');
     final origin = fieldOrigin(doc, doc.submitted, ['mixed-port']);
     final vpn = ref.watch(vpnSettingProvider);
     final listeners = doc.submitted['listeners'];
@@ -207,7 +210,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                   if (observed is int && result != null)
                     '$reading $observed · ${TimeOfDay.fromDateTime(result.sampled).format(context)}'
                   else
-                    t('实际监听未核实', 'Listener not verified'),
+                    t('尚未确认端口是否已开启', 'Listener not verified'),
                   _reason(origin),
                   if (vpn.enable && vpn.systemProxy)
                     t(
@@ -218,7 +221,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
               ].join('\n'),
               style: style,
             ),
-            _field(0, t('混合端口 · 预计', 'Mixed port · Expected')),
+            _field(0, t('混合端口 · 预计使用', 'Mixed port · Expected')),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               children: [
@@ -254,12 +257,12 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
               ),
               if (listeners is List && listeners.isNotEmpty) ...[
                 Text(
-                  t('独立监听 · 绑定未核实', 'Independent listeners · Unverified'),
+                  t('额外端口 · 尚未确认是否已开启', 'Additional ports · Not verified'),
                   style: context.typography.rowTitle,
                 ),
                 Text(
                   t(
-                    '关闭局域网代理不会限制独立监听。',
+                    '关闭局域网代理不会限制这些端口，其他设备仍可能访问。',
                     'Disabling LAN proxy does not restrict independent listeners.',
                   ),
                   style: style,
@@ -271,7 +274,7 @@ class _PortDialogState extends ConsumerState<_PortDialog> {
                 onPressed: _busy || !current
                     ? null
                     : () => _submit(_PortAction.defaults),
-                child: Text(t('重置五项为应用默认值', 'Reset all five to app defaults')),
+                child: Text(t('重置这 5 个端口', 'Reset these 5 ports')),
               ),
             ],
             if (!_renewDialogs)

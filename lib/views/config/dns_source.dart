@@ -93,17 +93,19 @@ class DnsSourcePanel extends ConsumerWidget {
     final retry = hasProfile && source == null && !state.isLoading;
     final (title, description) = switch (source) {
       DnsSettingsSource.subscription => (
-        zh ? '订阅 DNS' : 'Subscription DNS',
-        zh ? '开启覆写后将使用应用预设。' : 'Enable override to use app presets.',
+        zh ? '来自订阅' : 'From subscription',
+        zh
+            ? '下方的应用预设仅供查看，开启后才会使用。'
+            : 'App presets are read-only until enabled.',
       ),
       DnsSettingsSource.override => (
-        zh ? '应用覆写' : 'App override',
+        zh ? '使用应用设置' : 'Using app settings',
         zh
-            ? '应用预设已替代订阅中的 DNS。'
+            ? '应用预设已替代订阅中的 DNS 设置。'
             : 'App presets replace the subscription’s DNS settings.',
       ),
       DnsSettingsSource.automatic => (
-        zh ? '自动补全' : 'Automatic fallback',
+        zh ? '应用已自动补全' : 'Added by the app',
         zh
             ? '订阅未启用 DNS，应用预设补入系统 DNS。'
             : 'Subscription DNS is off. App presets include system DNS.',
@@ -216,7 +218,7 @@ class DnsSourcePanel extends ConsumerWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                zh ? '覆写订阅 DNS' : 'Override subscription DNS',
+                                zh ? '使用应用的 DNS 设置' : 'Use app DNS settings',
                                 style: type.rowTitle.copyWith(
                                   color: surge.textPrimary,
                                 ),

@@ -29,7 +29,8 @@ String logLevelSummary(Iterable<Log> logs) {
 }
 
 class LogsView extends ConsumerStatefulWidget {
-  const LogsView({super.key});
+  const LogsView({super.key, this.renewal = useR45});
+  final bool renewal;
 
   @override
   ConsumerState<LogsView> createState() => _LogsViewState();
@@ -82,7 +83,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
               label: context.appLocalizations.exportLogs,
               subItems: [
                 PopupMenuItemData(
-                  label: zh ? '导出级别统计' : 'Export level counts',
+                  label: zh ? '导出各级别条数' : 'Export level counts',
                   onPressed: () => _handleExport(raw: false),
                 ),
                 PopupMenuItemData(
@@ -102,13 +103,33 @@ class _LogsViewState extends ConsumerState<LogsView> {
     ];
   }
 
+  // The scaffold owns the search field and keyword chips. Recreate them
+  // together so a cleared filter cannot reappear on the next rebuild.
+  int _filterRevision = 0;
+
+  void _clearFilters() {
+    setState(() {
+      _filterRevision++;
+      _level = null;
+      _logsStateNotifier.value = _logsStateNotifier.value.copyWith(
+        query: '',
+        keywords: const [],
+      );
+    });
+  }
+
   void _onSearch(String value) {
     _logsStateNotifier.value = _logsStateNotifier.value.copyWith(query: value);
   }
 
   void _onKeywordsUpdate(List<String> keywords) {
+    if (!mounted) return;
+    final names = {
+      for (final level in LogLevel.values)
+        activityLevel(context, level): level.name,
+    };
     _logsStateNotifier.value = _logsStateNotifier.value.copyWith(
-      keywords: keywords,
+      keywords: [for (final key in keywords) names[key] ?? key],
     );
   }
 
@@ -126,7 +147,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
       title: zh ? '清空日志' : 'Clear logs',
       message: TextSpan(
         text: zh
-            ? '清空内存中的全部日志，包括筛选隐藏的记录。已导出的文件不受影响。'
+            ? '清空全部日志，包括筛选隐藏的记录。已导出的文件不受影响。'
             : 'Clear all logs in memory, including hidden entries. Exported files are unaffected.',
       ),
       confirmText: zh ? '清空' : 'Clear',
@@ -144,13 +165,13 @@ class _LogsViewState extends ConsumerState<LogsView> {
     if (raw) {
       final confirmed = await globalState.showMessage(
         danger: true,
-        title: l.exportLogs,
+        title: zh ? '导出原始日志' : 'Export raw logs',
         message: TextSpan(
           text: zh
-              ? '原始日志包含筛选隐藏的记录，可能含网址、IP、节点名称或凭据。请仅保存到可信位置。'
+              ? '将导出全部日志，包括筛选隐藏的记录。可能含网址、IP、节点名或登录信息，请妥善保管。'
               : 'Raw logs include hidden entries and may contain URLs, IPs, proxy names or credentials. Save only to a trusted location.',
         ),
-        confirmText: zh ? '导出原文' : 'Export raw logs',
+        confirmText: zh ? '导出原始日志' : 'Export raw logs',
       );
       if (!mounted || confirmed != true) return;
     }
@@ -197,12 +218,13 @@ class _LogsViewState extends ConsumerState<LogsView> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return CommonScaffold(
+      key: ValueKey(_filterRevision),
       appBarActions: _buildActions(),
       onKeywordsUpdate: _onKeywordsUpdate,
       searchState: AppBarSearchState(onSearch: _onSearch),
       title: _level == null
           ? appLocalizations.logs
-          : '${appLocalizations.logs} · ${_level!.name}',
+          : '${appLocalizations.logs} · ${activityLevel(context, _level!)}',
       floatingActionButton: ValueListenableBuilder(
         valueListenable: _logsStateNotifier,
         builder: (_, state, _) {
@@ -213,7 +235,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
             );
           }
 
-          if (useR45) {
+          if (widget.renewal) {
             return FollowActivityButton(
               following: autoScrollToEnd,
               onTap: toggleFollow,
@@ -235,13 +257,15 @@ class _LogsViewState extends ConsumerState<LogsView> {
         builder: (context, state, _) {
           final logs = filterLogsByLevel(state, _level);
           if (logs.isEmpty) {
-            if (useR45) {
+            if (widget.renewal) {
               return ActivityEmpty(
                 page: PageLabel.logs,
                 filtered: useR54
                     ? state.logs.isNotEmpty
-                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.logs),
+                    : state.query.isNotEmpty ||
+                          state.keywords.isNotEmpty ||
+                          _level != null,
+                onClear: _clearFilters,
               );
             }
             return NullStatus(
@@ -279,6 +303,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
                       return LogItem(
                         key: ValueKey((log.dateTime, index)),
                         log: log,
+                        renewal: widget.renewal,
                         showDivider: index != logs.length - 1,
                         onClick: (value) {
                           if (BetaDiagnostics.available) {
@@ -289,7 +314,9 @@ class _LogsViewState extends ConsumerState<LogsView> {
                             );
                             return;
                           }
-                          context.commonScaffoldState?.addKeyword(value);
+                          context.commonScaffoldState?.addKeyword(
+                            activityLevel(context, log.logLevel),
+                          );
                         },
                       );
                     },
@@ -315,7 +342,10 @@ class LogItem extends StatelessWidget {
   final Function(String)? onClick;
   final bool showDivider;
 
+  final bool renewal;
+
   const LogItem({
+    this.renewal = useR45,
     super.key,
     required this.log,
     this.onClick,
@@ -326,7 +356,7 @@ class LogItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final levelColor = log.logLevel.color(context) ?? surge.textSecondary;
-    if (useR45) {
+    if (renewal) {
       return ActivityLogRow(
         log: log,
         onClick: onClick,
@@ -377,7 +407,7 @@ class LogItem extends StatelessWidget {
                           ),
                         ),
                         child: Text(
-                          log.logLevel.name,
+                          activityLevel(context, log.logLevel),
                           style: context.typography.badgeLabel.copyWith(
                             color: levelColor,
                           ),
@@ -475,7 +505,7 @@ class ActivityLogRow extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      level.name,
+                      activityLevel(context, level),
                       style: context.typography.badgeLabel.copyWith(
                         color: color,
                       ),

@@ -91,7 +91,7 @@ void main() {
             replace: replace,
             zh: true,
           );
-          expect(message, contains(replace ? '覆盖本机订阅列表' : '保留备份之外的订阅'));
+          expect(message, contains(replace ? '替换本机订阅列表' : '保留备份之外的订阅'));
           expect(
             message,
             contains(policies ? (replace ? '替换本机脚本' : '合并脚本') : '不导入脚本'),

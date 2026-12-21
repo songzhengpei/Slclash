@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +19,13 @@ class CloseConnectionsItem extends ConsumerWidget {
     );
     final tile = ListItem.switchItem(
       title: Text(appLocalizations.autoCloseConnections),
-      subtitle: Text(appLocalizations.autoCloseConnectionsDesc),
+      subtitle: Text(
+        settingsText(
+          context,
+          '切换节点、网络变化或恢复时断开已有连接',
+          'Disconnect when switching nodes or when the network changes or recovers',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: closeConnections,
         onChanged: (value) async {
@@ -37,13 +44,11 @@ class UsageItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, ref) {
-    final appLocalizations = context.appLocalizations;
     final onlyStatisticsProxy = ref.watch(
       appSettingProvider.select((state) => state.onlyStatisticsProxy),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.onlyStatisticsProxy),
-      subtitle: Text(appLocalizations.onlyStatisticsProxyDesc),
+      title: Text(settingsText(context, '只统计代理流量', 'Count proxy traffic only')),
       delegate: SwitchDelegate(
         value: onlyStatisticsProxy,
         onChanged: (bool value) async {
@@ -62,13 +67,17 @@ class MinimizeItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final minimizeOnExit = ref.watch(
       appSettingProvider.select((state) => state.minimizeOnExit),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.minimizeOnExit),
-      subtitle: Text(appLocalizations.minimizeOnExitDesc),
+      title: Text(
+        settingsText(
+          context,
+          '退出时转到后台',
+          'Keep running in the background on exit',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: minimizeOnExit,
         onChanged: (bool value) {
@@ -135,13 +144,13 @@ class AutoRunItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final autoRun = ref.watch(
       appSettingProvider.select((state) => state.autoRun),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.autoRun),
-      subtitle: Text(appLocalizations.autoRunDesc),
+      title: Text(
+        settingsText(context, '打开应用时启动代理', 'Start proxy when the app opens'),
+      ),
       delegate: SwitchDelegate(
         value: autoRun,
         onChanged: (bool value) {
@@ -166,7 +175,13 @@ class HiddenItem extends ConsumerWidget {
     );
     final tile = ListItem.switchItem(
       title: Text(appLocalizations.exclude),
-      subtitle: Text(appLocalizations.excludeDesc),
+      subtitle: Text(
+        settingsText(
+          context,
+          '进入后台后隐藏',
+          'Hide when the app goes to the background',
+        ),
+      ),
       delegate: SwitchDelegate(
         value: hidden,
         onChanged: (value) {
@@ -185,13 +200,11 @@ class AnimateTabItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final isAnimateToPage = ref.watch(
       appSettingProvider.select((state) => state.isAnimateToPage),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.tabAnimation),
-      subtitle: Text(appLocalizations.tabAnimationDesc),
+      title: Text(settingsText(context, '页面切换动画', 'Animate tab changes')),
       delegate: SwitchDelegate(
         value: isAnimateToPage,
         onChanged: (value) {
@@ -210,13 +223,13 @@ class AutoCheckUpdateItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final autoCheckUpdate = ref.watch(
       appSettingProvider.select((state) => state.autoCheckUpdate),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.autoCheckUpdate),
-      subtitle: Text(appLocalizations.autoCheckUpdateDesc),
+      title: Text(
+        settingsText(context, '启动时检查更新', 'Check for updates at startup'),
+      ),
       delegate: SwitchDelegate(
         value: autoCheckUpdate,
         onChanged: (bool value) {
@@ -248,7 +261,12 @@ class ApplicationSettingView extends StatelessWidget {
             zh ? '连接与维护' : 'Connections & maintenance',
           ],
           groups: [
-            const [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
+            const [
+              MinimizeItem(),
+              AutoRunItem(),
+              HiddenItem(),
+              AnimateTabItem(),
+            ],
             [
               const CloseConnectionsItem(),
               const UsageItem(),

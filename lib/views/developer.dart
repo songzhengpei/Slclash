@@ -1,3 +1,4 @@
+import 'local_data_notice.dart';
 import 'tool_detail.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -8,8 +9,18 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+String _crashTitle(BuildContext context) =>
+    settingsText(context, '模拟内核崩溃', 'Simulate a core crash');
+
+String _cleanupTitle(BuildContext context) => settingsText(
+  context,
+  '清理订阅和脚本残留文件',
+  'Clean up unused files',
+);
 
 class DeveloperView extends ConsumerWidget {
   const DeveloperView({super.key, this.renewal = useR44});
@@ -34,8 +45,15 @@ class DeveloperView extends ConsumerWidget {
   Future<void> _crashTest(BuildContext context) async {
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? context.appLocalizations.crashTest : null,
-      message: TextSpan(text: context.appLocalizations.confirmForceCrashCore),
+      title: _crashTitle(context),
+      confirmText: settingsText(context, '开始测试', 'Start test'),
+      message: TextSpan(
+        text: settingsText(
+          context,
+          '测试会强制停止代理内核，当前连接可能中断。',
+          'This test forcibly stops the proxy core and may interrupt active connections.',
+        ),
+      ),
     );
     if (res != true) {
       return;
@@ -46,8 +64,9 @@ class DeveloperView extends ConsumerWidget {
   Future<void> _clearData(BuildContext context) async {
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? context.appLocalizations.clearData : null,
-      message: TextSpan(text: context.appLocalizations.confirmClearAllData),
+      title: localDataTitle(context),
+      confirmText: settingsText(context, '清除并退出', 'Clear and exit'),
+      message: TextSpan(text: localDataWarning(context)),
     );
     if (res != true) {
       return;
@@ -80,12 +99,12 @@ class DeveloperView extends ConsumerWidget {
         ),
         if (globalState.isPre)
           ListItem(
-            title: Text(appLocalizations.crashTest),
+            title: Text(_crashTitle(context)),
             minVerticalPadding: 12,
             onTap: () => _crashTest(context),
           ),
         ListItem(
-          title: Text(appLocalizations.clearData),
+          title: Text(localDataTitle(context)),
           minVerticalPadding: 12,
           onTap: () => _clearData(context),
         ),
@@ -99,7 +118,7 @@ class DeveloperView extends ConsumerWidget {
         //   },
         // ),
         ListItem(
-          title: Text(appLocalizations.pruneCache),
+          title: Text(_cleanupTitle(context)),
           minVerticalPadding: 12,
           onTap: () => _pruneCache(context),
         ),
@@ -156,7 +175,7 @@ class DeveloperView extends ConsumerWidget {
                   children: [
                     ToolDetailRow(
                       ToolSymbol.clear,
-                      appLocalizations.pruneCache,
+                      _cleanupTitle(context),
                       onTap: () => _pruneCache(context),
                     ),
                   ],
@@ -169,13 +188,13 @@ class DeveloperView extends ConsumerWidget {
                     if (globalState.isPre)
                       ToolDetailRow(
                         ToolSymbol.warning,
-                        appLocalizations.crashTest,
+                        _crashTitle(context),
                         danger: true,
                         onTap: () => _crashTest(context),
                       ),
                     ToolDetailRow(
                       ToolSymbol.clear,
-                      appLocalizations.clearData,
+                      localDataTitle(context),
                       danger: true,
                       onTap: () => _clearData(context),
                     ),

@@ -15,6 +15,15 @@ class _NetworkSettings extends ConsumerWidget {
     );
     final surge = SurgeTheme.of(context);
     final zh = Localizations.localeOf(context).languageCode == 'zh';
+    Widget section(String name) => Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 6),
+      child: Text(
+        name,
+        style: context.typography.sectionTitle.copyWith(
+          color: surge.textSecondary,
+        ),
+      ),
+    );
     Widget group(List<Widget> rows) => SurgeListSurface(
       child: Column(
         children: [
@@ -48,6 +57,7 @@ class _NetworkSettings extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const NetworkVpnCheck(),
+                section(zh ? 'VPN 与应用' : 'VPN & apps'),
                 group(const [
                   VPNItem(),
                   VpnSystemProxyItem(),
@@ -55,6 +65,7 @@ class _NetworkSettings extends ConsumerWidget {
                   AllowBypassItem(),
                 ]),
                 const SizedBox(height: 14),
+                section(zh ? '自动暂停' : 'Automatic pause'),
                 group([
                   const SmartAutoStopItem(),
                   if (enabled) ...[
@@ -64,7 +75,9 @@ class _NetworkSettings extends ConsumerWidget {
                         context,
                         _NetworkGlyph.apps,
                         ListItem.open(
-                          title: Text(zh ? '触发应用' : 'Trigger apps'),
+                          title: Text(
+                            zh ? '打开这些应用时暂停' : 'Pause for selected apps',
+                          ),
                           delegate: const OpenDelegate(
                             blur: false,
                             widget: SmartPauseApplicationsPage(),
@@ -75,6 +88,7 @@ class _NetworkSettings extends ConsumerWidget {
                   ],
                 ]),
                 const SizedBox(height: 14),
+                section(zh ? '高级网络设置' : 'Advanced networking'),
                 group([
                   const Ipv6Item(),
                   const TunStackItem(),
@@ -125,8 +139,8 @@ Widget _networkRow<T>(
       _NetworkGlyph.pause => item.subtitle,
       _NetworkGlyph.ipv6 => Text(
         zh
-            ? '由 Android VPN 接管 IPv6 流量，内核 IPv6 单独设置'
-            : 'Capture IPv6 via Android VPN. Core IPv6 is set separately.',
+            ? '让 VPN 处理 IPv6 流量。代理的 IPv6 需单独设置。'
+            : 'Handle IPv6 traffic in the VPN. Proxy IPv6 is configured separately.',
       ),
       _NetworkGlyph.vpn => Text(
         zh ? '通过 VPN 接管设备流量' : 'Route device traffic through VPN',

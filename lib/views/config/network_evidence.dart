@@ -13,7 +13,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'network.dart';
 
 Map? _actual(Object? vpn) =>
-    vpn is Map && establishedVpn(vpn['receipt']) ? vpn['receipt'] as Map : null;
+    vpn is Map &&
+        vpn['failure'] == null &&
+        vpn['enable'] != false &&
+        establishedVpn(vpn['receipt'])
+    ? vpn['receipt'] as Map
+    : null;
 
 bool? androidVpnIpv6(Object? vpn) => switch (_actual(vpn)?['ipv6']) {
   final bool ipv6 => ipv6,
@@ -26,14 +31,21 @@ String androidVpnSummary(Object? vpn, {required bool zh}) {
   if (receipt != null) {
     final skipped = receipt['appsSkipped'];
     if (skipped is int && skipped > 0) {
-      return t('已建立 · 跳过 $skipped 条应用规则', 'Up · $skipped app rules skipped');
+      return t(
+        'VPN 已建立 · 已跳过 $skipped 条应用规则',
+        'VPN established · $skipped app rules skipped',
+      );
     }
     return switch (receipt['proxy']) {
-      'unsupported' ||
-      'associated' ||
-      'unverified' => t('已建立 · 未附加系统代理', 'Up · Proxy skipped'),
-      'attached' => t('已建立 · 已附加系统代理', 'Up · Proxy attached'),
-      _ => t('接口已建立', 'VPN established'),
+      'unsupported' || 'associated' || 'unverified' => t(
+        'VPN 已建立 · 未附加系统代理',
+        'VPN established · System proxy skipped',
+      ),
+      'attached' => t(
+        'VPN 已建立 · 已附加系统代理',
+        'VPN established · System proxy attached',
+      ),
+      _ => t('VPN 已建立', 'VPN established'),
     };
   }
   return switch (vpn) {
@@ -41,13 +53,15 @@ String androidVpnSummary(Object? vpn, {required bool zh}) {
       '上次启动未获 VPN 授权',
       'VPN permission not granted on last start',
     ),
-    {'failure': 'establish'} => t('系统拒绝建立 VPN', 'Android rejected VPN setup'),
+    {'failure': 'establish'} => t(
+      '建立 VPN 失败 · 系统拒绝',
+      'Android rejected VPN setup',
+    ),
     {'failure': 'revoked'} => t('系统已撤销 VPN', 'VPN revoked by Android'),
     {'failure': 'tun'} => t('内核接管 TUN 失败', 'Core TUN startup failed'),
     {'failure': 'listener'} => t('代理监听启动失败', 'Proxy listener failed'),
-    {'enable': false} => t('仅代理模式 · 未请求 VPN', 'Proxy only · VPN not requested'),
-    {'enable': true} => t('已请求 · 建立结果未知', 'Requested · Setup unknown'),
-    _ => t('未取得 VPN 回执', 'No VPN receipt'),
+    {'enable': false} => t('仅使用代理', 'Proxy only · VPN not requested'),
+    _ => t('尚未确认 VPN 状态', 'VPN status unconfirmed'),
   };
 }
 
@@ -140,9 +154,23 @@ class AndroidVpnEvidenceView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        line(
+          androidVpnSummary(vpn, zh: zh),
+          receipt == null
+              ? t(
+                  '无法确认本次系统代理和应用范围。',
+                  'System proxy and app scope are unconfirmed.',
+                )
+              : t(
+                  '只检查 VPN 是否建立，未测试各应用的网络连接。',
+                  'Only VPN setup was checked. App connectivity was not tested.',
+                ),
+        ),
+        if (receipt != null || !deviceSettings || request['enable'] == true)
+          Text(t('技术详情', 'Technical details'), style: style),
         if (!deviceSettings)
           line(
-            t('TUN 配置块 · MTU $mtu', 'TUN configuration · MTU $mtu'),
+            t('TUN 设置 · MTU $mtu', 'TUN configuration · MTU $mtu'),
             t(
               '修改此处的 MTU 不会改变 Android VPN 接口。',
               'This MTU does not change the Android VPN interface.',
@@ -151,14 +179,14 @@ class AndroidVpnEvidenceView extends StatelessWidget {
         if (request['enable'] == true)
           line(
             t(
-              deviceSettings ? '接口计划 · MTU $plan' : 'Android 接口计划 · MTU $plan',
+              deviceSettings ? '预计接口 · MTU $plan' : 'Android 预计接口 · MTU $plan',
               'Android interface plan · MTU $plan',
             ),
             '${stack(request)} · ${family(request)}\n$requestedProxy · ${mode(request)}',
           ),
         if (receipt != null) ...[
           line(
-            t('VPN 已建立 · TUN 已接管', 'VPN established · Core TUN started'),
+            t('VPN 接口 · TUN 已接管', 'VPN interface · Core TUN started'),
             [
               'MTU ${number(receipt['mtu'])} · ${stack(receipt)} · ${family(receipt)}',
               [
@@ -187,21 +215,7 @@ class AndroidVpnEvidenceView extends StatelessWidget {
                 ),
             ].join('\n'),
           ),
-          Text(
-            t(
-              '建立成功不能确认应用是否使用代理或请求从哪里发出。',
-              'Setup does not verify proxy use by apps or the route of any request.',
-            ),
-            style: style,
-          ),
-        ] else
-          line(
-            androidVpnSummary(vpn, zh: zh),
-            t(
-              '无法确认本次系统代理和应用范围。',
-              'Proxy attachment and app scope are unconfirmed.',
-            ),
-          ),
+        ],
         if (!deviceSettings)
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -240,6 +254,7 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
   bool loading = false;
   bool stale = false;
   SettingsFence? sample;
+  DateTime? checkedAt;
 
   @override
   void initState() {
@@ -280,14 +295,21 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
       stale = false;
     });
     final read = widget.read ?? service?.freshSettingsFence;
-    final before = await read?.call();
-    if (ticket != generation) return;
-    final after = before == null ? null : await read?.call();
-    if (ticket != generation) return;
+    SettingsFence? before, after;
+    try {
+      before = await read?.call();
+      if (!mounted || ticket != generation) return;
+      if (before != null) after = await read?.call();
+    } catch (_) {
+      // Native failure details may contain device or subscription data.
+      before = after = null;
+    }
+    if (!mounted || ticket != generation) return;
     setState(() {
       loading = false;
       stale = before != null && !before.sameReadback(after);
       sample = stale ? null : after;
+      checkedAt = sample != null ? DateTime.now() : null;
     });
     if (sample != null) {
       expiry = Timer(const Duration(seconds: 30), _invalidate);
@@ -309,16 +331,14 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
     final status = loading
         ? t('读取中…', 'Reading…')
         : stale
-        ? t('读数已过期', 'Reading expired')
+        ? t('检查结果已过期', 'Check expired')
         : switch (sample?.state) {
             'RUNNING' => null,
             'PAUSED' => t('VPN 已暂停', 'VPN paused'),
-            'STOPPED' when sample?.vpn != null => androidVpnSummary(
-              sample?.vpn,
-              zh: zh,
-            ),
+            'STOPPED' when sample?.vpn?['failure'] is String =>
+              androidVpnSummary(sample?.vpn, zh: zh),
             'STOPPED' => t('服务未运行', 'Service stopped'),
-            null => t('未取得服务回执', 'No service receipt'),
+            null => t('尚未确认 VPN 状态', 'VPN status unconfirmed'),
             _ => t('服务正在切换', 'Service changing'),
           };
     return Column(
@@ -328,7 +348,7 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
           children: [
             Expanded(
               child: Text(
-                t('设备设置 · 订阅共用', 'Device settings · All profiles'),
+                t('设备设置 · 所有订阅共用', 'Device settings · All profiles'),
                 style: context.typography.supporting.copyWith(
                   color: SurgeTheme.of(context).textSecondary,
                 ),
@@ -337,7 +357,9 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
             TextButton(
               onPressed: loading ? null : _check,
               child: Text(
-                expanded ? t('重新核对', 'Recheck') : t('核对 VPN', 'Check VPN'),
+                expanded
+                    ? t('重新检查 VPN', 'Recheck VPN')
+                    : t('检查 VPN', 'Check VPN'),
               ),
             ),
           ],
@@ -355,8 +377,9 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
                       child: Text(status),
                     )
                   else ...[
-                    if (sample?.listenerFailureRevision ==
-                        sample?.configRevision)
+                    if (sample?.listenerFailureRevision != null &&
+                        sample?.listenerFailureRevision ==
+                            sample?.configRevision)
                       Text(t('本次代理监听启动失败', 'Proxy listener failed')),
                     AndroidVpnEvidenceView(
                       vpn: sample?.vpn,
@@ -364,6 +387,13 @@ class _NetworkVpnCheckState extends ConsumerState<NetworkVpnCheck>
                       deviceSettings: true,
                     ),
                   ],
+                  if (!loading && !stale && checkedAt != null)
+                    Text(
+                      '${t('检查时间', 'Checked')} · ${TimeOfDay.fromDateTime(checkedAt!).format(context)}',
+                      style: context.typography.supporting.copyWith(
+                        color: SurgeTheme.of(context).textSecondary,
+                      ),
+                    ),
                   Wrap(
                     alignment: WrapAlignment.spaceBetween,
                     children: [

@@ -10,6 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/dialog.dart' as dialogs;
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/glass.dart'
     show useR51;
@@ -190,6 +191,97 @@ class RuleStatusItem extends StatelessWidget {
   }
 }
 
+String _matchType(BuildContext context, RuleAction action) {
+  final label = switch (action) {
+    RuleAction.DOMAIN => settingsText(context, '完整域名', 'Exact domain'),
+    RuleAction.DOMAIN_SUFFIX => settingsText(context, '域名后缀', 'Domain suffix'),
+    RuleAction.DOMAIN_KEYWORD => settingsText(
+      context,
+      '域名关键词',
+      'Domain keyword',
+    ),
+    RuleAction.DOMAIN_REGEX => settingsText(context, '域名正则表达式', 'Domain regex'),
+    RuleAction.DOMAIN_WILDCARD => settingsText(
+      context,
+      '域名通配符',
+      'Domain wildcard',
+    ),
+    RuleAction.GEOSITE => settingsText(context, '域名分类', 'Domain category'),
+    RuleAction.IP_CIDR => settingsText(context, 'IPv4 网段', 'IPv4 range'),
+    RuleAction.IP_CIDR6 => settingsText(context, 'IPv6 网段', 'IPv6 range'),
+    RuleAction.IP_SUFFIX => settingsText(context, 'IP 后缀', 'IP suffix'),
+    RuleAction.IP_ASN => settingsText(context, '网络编号', 'Network number'),
+    RuleAction.GEOIP => settingsText(context, 'IP 归属地', 'IP region'),
+    RuleAction.SRC_GEOIP => settingsText(context, '来源地区', 'Source region'),
+    RuleAction.SRC_IP_ASN => settingsText(
+      context,
+      '来源网络编号',
+      'Source network number',
+    ),
+    RuleAction.SRC_IP_CIDR => settingsText(context, '来源网段', 'Source IP range'),
+    RuleAction.SRC_IP_SUFFIX => settingsText(
+      context,
+      '来源 IP 后缀',
+      'Source IP suffix',
+    ),
+    RuleAction.DST_PORT => settingsText(context, '目标端口', 'Destination port'),
+    RuleAction.SRC_PORT => settingsText(context, '来源端口', 'Source port'),
+    RuleAction.IN_PORT => settingsText(context, '入站端口', 'Inbound port'),
+    RuleAction.IN_TYPE => settingsText(context, '入站协议', 'Inbound protocol'),
+    RuleAction.IN_USER => settingsText(context, '入站用户', 'Inbound user'),
+    RuleAction.IN_NAME => settingsText(context, '入站名称', 'Inbound name'),
+    RuleAction.PROCESS_PATH => settingsText(context, '进程路径', 'Process path'),
+    RuleAction.PROCESS_PATH_REGEX => settingsText(
+      context,
+      '进程路径正则表达式',
+      'Process path regex',
+    ),
+    RuleAction.PROCESS_PATH_WILDCARD => settingsText(
+      context,
+      '进程路径通配符',
+      'Process path wildcard',
+    ),
+    RuleAction.PROCESS_NAME => settingsText(
+      context,
+      '应用包名或进程名',
+      'App package or process',
+    ),
+    RuleAction.PROCESS_NAME_REGEX => settingsText(
+      context,
+      '进程名正则表达式',
+      'Process name regex',
+    ),
+    RuleAction.PROCESS_NAME_WILDCARD => settingsText(
+      context,
+      '进程名通配符',
+      'Process name wildcard',
+    ),
+    RuleAction.UID => settingsText(context, '用户编号', 'User ID'),
+    RuleAction.NETWORK => settingsText(context, '传输协议', 'Transport protocol'),
+    RuleAction.DSCP => settingsText(context, '流量标记', 'Traffic class'),
+    RuleAction.AND => settingsText(context, '全部符合', 'All conditions'),
+    RuleAction.OR => settingsText(context, '任一符合', 'Any condition'),
+    RuleAction.NOT => settingsText(context, '不符合', 'Negated condition'),
+    RuleAction.REMATCH_NAME => settingsText(context, '重新分流名称', 'Rematch name'),
+    RuleAction.SUB_RULE => settingsText(context, '子规则', 'Subrule'),
+    RuleAction.RULE_SET => settingsText(context, '规则集', 'Rule set'),
+    RuleAction.MATCH => settingsText(context, '其余请求', 'All other requests'),
+  };
+  return '$label · ${action.value}';
+}
+
+String? _matchExample(RuleAction action) => switch (action) {
+  RuleAction.DOMAIN || RuleAction.DOMAIN_SUFFIX => 'example.com',
+  RuleAction.DOMAIN_WILDCARD => '*.example.com',
+  RuleAction.DOMAIN_KEYWORD => 'example',
+  RuleAction.IP_CIDR || RuleAction.SRC_IP_CIDR => '192.0.2.0/24',
+  RuleAction.IP_CIDR6 => '2001:db8::/32',
+  RuleAction.SRC_PORT || RuleAction.DST_PORT || RuleAction.IN_PORT => '443',
+  RuleAction.NETWORK => 'TCP',
+  RuleAction.PROCESS_NAME => 'com.example.app',
+  _ => null,
+};
+
 class AddOrEditRuleDialog extends StatefulWidget {
   final Rule? rule;
 
@@ -321,9 +413,9 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                             filter: false,
                             child: OptionsDialog<RuleAction>(
                               backgroundColor: surge.card.withValues(alpha: 1),
-                              title: appLocalizations.ruleName,
+                              title: settingsText(context, '匹配方式', 'Match by'),
                               options: RuleAction.addedRuleActions,
-                              textBuilder: (item) => item.value,
+                              textBuilder: (item) => _matchType(context, item),
                               value: _ruleAction,
                             ),
                           ) ??
@@ -334,12 +426,14 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                         ? Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Flexible(child: Text(_ruleAction.value)),
+                              Flexible(
+                                child: Text(_matchType(context, _ruleAction)),
+                              ),
                               const SizedBox(width: 8),
                               const SlIcon(SurgeIcons.expand, size: 18),
                             ],
                           )
-                        : Text(_ruleAction.value),
+                        : Text(_matchType(context, _ruleAction)),
                   ),
                   SizedBox(height: widget.renewal ? 14 : 24),
                   TextFormField(
@@ -351,12 +445,16 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                     decoration: surgeInputDecoration(
                       context,
                       dialogGlass: widget.renewal,
-                      labelText: appLocalizations.content,
+                      useFloatingLabel: true,
+                      labelText: settingsText(context, '匹配内容', 'Match value'),
+                      hintText: _matchExample(_ruleAction),
                     ),
                     validator: (_) {
                       if (_contentController.text.isEmpty) {
-                        return appLocalizations.emptyTip(
-                          appLocalizations.content,
+                        return settingsText(
+                          context,
+                          '请输入匹配内容',
+                          'Enter a match value',
                         );
                       }
                       return null;
@@ -366,8 +464,10 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                   FormField<String>(
                     validator: (_) {
                       if (_ruleTargetController.text.isEmpty) {
-                        return appLocalizations.emptyTip(
-                          appLocalizations.ruleTarget,
+                        return settingsText(
+                          context,
+                          '请选择匹配后的处理方式',
+                          'Choose what happens on a match',
                         );
                       }
                       return null;
@@ -375,7 +475,9 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                     builder: (filed) {
                       return DropdownMenu(
                         controller: _ruleTargetController,
-                        label: Text(appLocalizations.ruleTarget),
+                        label: Text(
+                          settingsText(context, '匹配后使用', 'On match, use'),
+                        ),
                         width: widget.renewal ? constraints.maxWidth : 200,
                         menuHeight: 250,
                         enableFilter: false,
@@ -389,9 +491,13 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                     const SizedBox(height: 20),
                     if (widget.renewal) ...[
                       for (final (label, value, change) in [
-                        (appLocalizations.sourceIp, _src, (bool v) => _src = v),
                         (
-                          appLocalizations.noResolve,
+                          settingsText(context, '匹配来源 IP', 'Match source IP'),
+                          _src,
+                          (bool v) => _src = v,
+                        ),
+                        (
+                          settingsText(context, '不主动解析域名', 'Skip DNS lookup'),
                           _noResolve,
                           (bool v) => _noResolve = v,
                         ),
@@ -424,7 +530,11 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                                 vertical: 8,
                               ),
                               child: Text(
-                                appLocalizations.sourceIp,
+                                settingsText(
+                                  context,
+                                  '匹配来源 IP',
+                                  'Match source IP',
+                                ),
                                 style: context.textTheme.bodyMedium,
                               ),
                             ),
@@ -443,7 +553,11 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
                                 vertical: 8,
                               ),
                               child: Text(
-                                appLocalizations.noResolve,
+                                settingsText(
+                                  context,
+                                  '不主动解析域名',
+                                  'Skip DNS lookup',
+                                ),
                                 style: context.textTheme.bodyMedium,
                               ),
                             ),

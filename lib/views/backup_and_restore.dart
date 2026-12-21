@@ -1,3 +1,4 @@
+import 'local_data_notice.dart';
 import 'tool_detail.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'dart:io';
@@ -24,10 +25,23 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/text.dart';
 import 'package:fl_clash/common/ui_renewal.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
+
+String _restoreMethod(BuildContext context) =>
+    settingsText(context, '恢复方式', 'Restore method');
+
+String _strategyLabel(BuildContext context, RestoreStrategy strategy) =>
+    switch (strategy) {
+      RestoreStrategy.override => settingsText(context, '替换', 'Replace'),
+      RestoreStrategy.compatible => settingsText(context, '合并', 'Merge'),
+    };
+
+String _davTitle(BuildContext context) =>
+    settingsText(context, 'WebDAV 设置', 'WebDAV settings');
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
@@ -36,7 +50,7 @@ bool _sameAccount(BuildContext context, WidgetRef ref, DAVProps? expected) {
   if (ref.read(davSettingProvider) == expected) return true;
   final zh = Localizations.localeOf(context).languageCode == 'zh';
   globalState.showMessage(
-    title: context.appLocalizations.webDAVConfiguration,
+    title: _davTitle(context),
     cancelable: false,
     message: TextSpan(
       text: zh
@@ -268,7 +282,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
           // Picker and file errors can contain private paths.
           if (!mounted) return false;
           final zh = Localizations.localeOf(context).languageCode == 'zh';
-          throw zh ? '无法确认备份已保存，请检查目标文件。' : 'Could not confirm the backup was saved. Check the destination.';
+          throw zh
+              ? '无法确认备份已保存，请检查目标文件。'
+              : 'Could not confirm the backup was saved. Check the destination.';
         }
       },
       title: appLocalizations.backup,
@@ -293,7 +309,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       final zh = Localizations.localeOf(context).languageCode == 'zh';
       await _showBackupInfo(
         title: context.appLocalizations.restore,
-        message: zh ? '无法打开备份文件，请重新选择。' : 'Could not open the backup. Select the file again.',
+        message: zh
+            ? '无法打开备份文件，请重新选择。'
+            : 'Could not open the backup. Select the file again.',
       );
       return;
     }
@@ -407,11 +425,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final res = await confirmBackupAction(
       context,
       strategy: RestoreStrategy.override,
-      title: context.appLocalizations.factoryReset,
-      message: Localizations.localeOf(context).languageCode == 'zh'
-          ? '将清除本机订阅、脚本、规则、应用设置、WebDAV 凭据和缓存，并退出应用。外部备份和远端文件不受影响。此操作无法撤销。'
-          : 'This erases local subscriptions, scripts, rules, settings, WebDAV credentials and cache, then exits the app. External backups and remote files are unaffected. This cannot be undone.',
-      confirmLabel: context.appLocalizations.factoryReset,
+      title: localDataTitle(context),
+      message: localDataWarning(context),
+      confirmLabel: settingsText(context, '清除并退出', 'Clear and exit'),
     );
     if (!mounted || res != true) {
       return;
@@ -421,18 +437,19 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         .handleClear();
   }
 
-  String _exportDetail({required bool remote}) {
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    if (zh) {
-      return remote ? '上传订阅和节点到 WebDAV，不含应用设置和本机覆写' : '保存订阅和节点到本地，不含应用设置和本机覆写';
-    }
-    return remote
-        ? 'Upload subscriptions and nodes to WebDAV. Excludes app settings and local overrides.'
-        : 'Save subscriptions and nodes locally. Excludes app settings and local overrides.';
-  }
+  String _exportDetail({required bool remote}) => remote
+      ? settingsText(
+          context,
+          '上传订阅和节点，不含应用设置和本机修改',
+          'Upload subscriptions and nodes without app settings or local overrides.',
+        )
+      : settingsText(
+          context,
+          '保存订阅和节点，不含应用设置和本机修改',
+          'Save subscriptions and nodes without app settings or local overrides.',
+        );
 
   Widget _settings(DAVProps? dav) {
-    final l = context.appLocalizations;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
     final strategy = ref.watch(
@@ -459,7 +476,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                 horizontalTitleGap: 12,
                 minTileHeight: 52,
                 title: Text(
-                  l.file,
+                  settingsText(context, '备份文件名', 'Backup file name'),
                   style: context.typography.toolTileTitle.copyWith(
                     color: surge.textPrimary,
                   ),
@@ -478,7 +495,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                   ),
                 ),
                 delegate: InputDelegate(
-                  title: l.file,
+                  title: settingsText(context, '备份文件名', 'Backup file name'),
                   value: dav.fileName,
                   resetValue: defaultDavFileName,
                   onChanged: (value) => _handleChange(value, dav),
@@ -486,14 +503,13 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
               ),
               ToolDetailRow(
                 ToolSymbol.upload,
-                l.backup,
+                settingsText(context, '备份到 WebDAV', 'Back up to WebDAV'),
                 subtitle: _exportDetail(remote: true),
                 onTap: _backupOnWebDAV,
               ),
               ToolDetailRow(
                 ToolSymbol.download,
-                l.restore,
-                subtitle: l.restoreFromWebDAVDesc,
+                settingsText(context, '从 WebDAV 恢复', 'Restore from WebDAV'),
                 onTap: _restoreOnWebDAV,
               ),
             ],
@@ -504,33 +520,32 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
           children: [
             ToolDetailRow(
               ToolSymbol.upload,
-              l.backup,
+              settingsText(context, '备份到文件', 'Back up to file'),
               subtitle: _exportDetail(remote: false),
               onTap: _backupOnLocal,
             ),
             ToolDetailRow(
               ToolSymbol.download,
-              l.restore,
-              subtitle: l.restoreFromFileDesc,
+              settingsText(context, '从文件恢复', 'Restore from file'),
               onTap: _restoreOnLocal,
             ),
           ],
         ),
         ToolDetailGroup(
-          title: zh ? '恢复选项' : 'Restore options',
+          title: zh ? '恢复与清除' : 'Restore and reset',
           children: [
             ToolDetailRow(
               ToolSymbol.strategy,
-              l.restoreStrategy,
-              detail: Intl.message('restoreStrategy_${strategy.name}'),
+              _restoreMethod(context),
+              detail: _strategyLabel(context, strategy),
               onTap: _handleUpdateRestoreStrategy,
             ),
             ToolDetailRow(
               ToolSymbol.reset,
-              l.factoryReset,
+              localDataTitle(context),
               subtitle: zh
-                  ? '清除本机数据和设置，保留外部备份'
-                  : 'Clear local data and settings. Keep external backups.',
+                  ? '清除数据并退出应用，保留外部备份'
+                  : 'Clear data and exit. External backups are kept.',
               onTap: _handleFactoryReset,
               danger: true,
             ),
@@ -568,10 +583,12 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                     if (dav == null)
                       ListItem(
                         leading: const SlIcon(SurgeIcons.accountBox),
-                        title: Text(appLocalizations.noInfo),
-                        subtitle: Text(appLocalizations.pleaseBindWebDAV),
+                        title: const Text('WebDAV'),
+                        subtitle: Text(
+                          settingsText(context, '尚未设置', 'Not set up'),
+                        ),
                         trailing: _BackupPillButton(
-                          label: appLocalizations.bind,
+                          label: settingsText(context, '设置', 'Set up'),
                           onPressed: () {
                             _showAddWebDAV(dav);
                           },
@@ -637,10 +654,16 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                         ),
                       ),
                       ListItem.input(
-                        title: Text(appLocalizations.file),
+                        title: Text(
+                          settingsText(context, '备份文件名', 'Backup file name'),
+                        ),
                         subtitle: Text(dav.fileName),
                         delegate: InputDelegate(
-                          title: appLocalizations.file,
+                          title: settingsText(
+                            context,
+                            '备份文件名',
+                            'Backup file name',
+                          ),
                           value: dav.fileName,
                           resetValue: defaultDavFileName,
                           onChanged: (value) {
@@ -652,15 +675,26 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                         onTap: () {
                           _backupOnWebDAV();
                         },
-                        title: Text(appLocalizations.backup),
+                        title: Text(
+                          settingsText(
+                            context,
+                            '备份到 WebDAV',
+                            'Back up to WebDAV',
+                          ),
+                        ),
                         subtitle: Text(_exportDetail(remote: true)),
                       ),
                       ListItem(
                         onTap: () {
                           _restoreOnWebDAV();
                         },
-                        title: Text(appLocalizations.restore),
-                        subtitle: Text(appLocalizations.restoreFromWebDAVDesc),
+                        title: Text(
+                          settingsText(
+                            context,
+                            '从 WebDAV 恢复',
+                            'Restore from WebDAV',
+                          ),
+                        ),
                       ),
                     ],
                   ],
@@ -673,15 +707,18 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                       onTap: () {
                         _backupOnLocal();
                       },
-                      title: Text(appLocalizations.backup),
+                      title: Text(
+                        settingsText(context, '备份到文件', 'Back up to file'),
+                      ),
                       subtitle: Text(_exportDetail(remote: false)),
                     ),
                     ListItem(
                       onTap: () {
                         _restoreOnLocal();
                       },
-                      title: Text(appLocalizations.restore),
-                      subtitle: Text(appLocalizations.restoreFromFileDesc),
+                      title: Text(
+                        settingsText(context, '从文件恢复', 'Restore from file'),
+                      ),
                     ),
                   ],
                 ),
@@ -700,11 +737,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                           onTap: () {
                             _handleUpdateRestoreStrategy();
                           },
-                          title: Text(appLocalizations.restoreStrategy),
+                          title: Text(_restoreMethod(context)),
                           trailing: _BackupPillButton(
-                            label: Intl.message(
-                              'restoreStrategy_${restoreStrategy.name}',
-                            ),
+                            label: _strategyLabel(context, restoreStrategy),
                             onPressed: _handleUpdateRestoreStrategy,
                           ),
                         );
@@ -712,8 +747,14 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                     ),
                     ListItem(
                       onTap: _handleFactoryReset,
-                      title: Text(appLocalizations.factoryReset),
-                      subtitle: Text(appLocalizations.factoryResetDesc),
+                      title: Text(localDataTitle(context)),
+                      subtitle: Text(
+                        settingsText(
+                          context,
+                          '清除数据并退出应用，保留外部备份',
+                          'Clear data and exit. External backups are kept.',
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -760,7 +801,7 @@ class _DavAccountRow extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final bound = user != null;
     final status = !bound
-        ? (zh ? '未绑定' : 'Not linked')
+        ? (zh ? '尚未设置' : 'Not set up')
         : switch (connected) {
             true => zh ? '连接正常' : 'Connected',
             false => zh ? '无法连接' : 'Connection failed',
@@ -825,7 +866,7 @@ class _DavAccountRow extends StatelessWidget {
                 ),
                 decoration: managementSurfaceDecoration(context),
                 child: Text(
-                  bound ? l.edit : l.bind,
+                  bound ? l.edit : settingsText(context, '设置', 'Set up'),
                   style: context.typography.itemLabel.copyWith(
                     color: surge.textPrimary,
                   ),
@@ -924,8 +965,8 @@ class _WebDAVFileDialogState extends State<WebDAVFileDialog> {
             cancel: l.cancel,
             onCancel: () => Navigator.pop(context),
             confirm: Localizations.localeOf(context).languageCode == 'zh'
-                ? '下一步'
-                : 'Next',
+                ? '查看恢复内容'
+                : 'Review backup',
             onConfirm: selected == null
                 ? null
                 : () => Navigator.pop(context, selected),
@@ -968,7 +1009,7 @@ class _WebDAVFileDialogState extends State<WebDAVFileDialog> {
           onPressed: () => Navigator.pop(context),
         ),
         _SoftOsDialogAction(
-          label: context.appLocalizations.restore,
+          label: settingsText(context, '查看恢复内容', 'Review backup'),
           primary: true,
           onPressed: selected == null
               ? null
@@ -1191,7 +1232,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
             decoration: surgeInputDecoration(
               context,
               dialogGlass: widget.renewal,
-              hintText: appLocalizations.address,
+              hintText: settingsText(context, '服务器地址', 'Server address'),
               prefixIcon: SlIcon(
                 SurgeIcons.link,
                 renewal: widget.renewal || useR49,
@@ -1203,7 +1244,11 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
                   !{'http', 'https'}.contains(uri.scheme) ||
                   uri.host.isEmpty ||
                   uri.userInfo.isNotEmpty) {
-                return appLocalizations.addressTip;
+                return settingsText(
+                  context,
+                  '请输入不含账号和密码的 HTTP 或 HTTPS 地址',
+                  'Enter an HTTP or HTTPS address without a username or password.',
+                );
               }
               return null;
             },
@@ -1276,7 +1321,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
       return CommonDialog(
         renewal: true,
         wide: true,
-        title: appLocalizations.webDAVConfiguration,
+        title: _davTitle(context),
         actions: [
           DialogActions(
             cancel: appLocalizations.cancel,
@@ -1296,15 +1341,15 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
                   foregroundColor: SurgeTheme.of(context).red,
                 ),
                 icon: const SlIcon(SurgeIcons.delete, renewal: true),
-                label: Text(zh ? '移除本机配置' : 'Remove local configuration'),
+                label: Text(zh ? '移除 WebDAV 设置' : 'Remove WebDAV settings'),
                 onPressed: () async {
                   final confirmed = await globalState.showMessage(
-                    title: appLocalizations.webDAVConfiguration,
+                    title: _davTitle(context),
                     confirmText: appLocalizations.delete,
                     danger: true,
                     message: TextSpan(
                       text: zh
-                          ? '删除本机保存的 WebDAV 配置？远端备份将保留。'
+                          ? '移除此设备上的 WebDAV 设置？服务器上的备份会保留。'
                           : 'Delete the WebDAV configuration on this device? Remote backups will be kept.',
                     ),
                   );
@@ -1316,7 +1361,7 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
       );
     }
     return _SoftOsBackupDialog(
-      title: appLocalizations.webDAVConfiguration,
+      title: _davTitle(context),
       actions: [
         _SoftOsDialogAction(
           label: widget.dav == null
@@ -1510,7 +1555,7 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
       final l = context.appLocalizations;
       return CommonDialog(
         renewal: true,
-        title: l.restoreStrategy,
+        title: _restoreMethod(context),
         actions: [
           DialogActions(
             cancel: l.cancel,
@@ -1524,7 +1569,7 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
           children: [
             for (final strategy in RestoreStrategy.values)
               _BackupChoice(
-                title: Intl.message('restoreStrategy_${strategy.name}'),
+                title: _strategyLabel(context, strategy),
                 detail: _strategyDetail(context, strategy),
                 selected: selected == strategy,
                 onTap: () => setState(() => selected = strategy),
@@ -1534,7 +1579,7 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
       );
     }
     return _SoftOsBackupDialog(
-      title: currentAppLocalizations.restoreStrategy,
+      title: _restoreMethod(context),
       message: currentAppLocalizations.selectRestoreStrategy,
       actions: [
         _SoftOsDialogAction(
@@ -1553,7 +1598,7 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
           for (final strategy in RestoreStrategy.values) ...[
             SurgePressable(
               onTap: () => setState(() => selected = strategy),
-              semanticLabel: Intl.message('restoreStrategy_${strategy.name}'),
+              semanticLabel: _strategyLabel(context, strategy),
               borderRadius: BorderRadius.circular(surge.radii.list),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 52),
@@ -1574,7 +1619,7 @@ class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                        Intl.message('restoreStrategy_${strategy.name}'),
+                        _strategyLabel(context, strategy),
                         style: context.typography.rowTitle,
                       ),
                     ),
@@ -1655,7 +1700,7 @@ String _strategyDetail(BuildContext context, RestoreStrategy strategy) {
 String restoreStrategyText({required bool replace, required bool zh}) {
   return replace
       ? (zh
-            ? '覆盖本机订阅列表，移除备份之外的订阅。'
+            ? '替换本机订阅列表，移除备份之外的订阅。'
             : 'Replace the subscription list and remove subscriptions absent from the backup.')
       : (zh
             ? '合并备份，保留备份之外的订阅。'

@@ -19,7 +19,7 @@ class SmartAutoStopApplicationsItem extends ConsumerWidget {
     if (!vpn.smartAutoStop) return const SizedBox.shrink();
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     return ListItem.open(
-      title: Text(zh ? '触发应用' : 'Trigger apps'),
+      title: Text(zh ? '打开这些应用时暂停' : 'Pause for selected apps'),
       subtitle: Text(
         vpn.smartAutoStopApplications.isEmpty
             ? (zh ? '未选择应用' : 'No apps selected')
@@ -135,7 +135,7 @@ class _SmartPauseApplicationsPageState
     );
     final surge = SurgeTheme.of(context);
     final page = CommonScaffold(
-      title: zh ? '触发应用' : 'Trigger apps',
+      title: zh ? '打开这些应用时暂停' : 'Pause for selected apps',
       backgroundColor: SurgeTheme.of(context).background,
       searchState: widget.renewal
           ? _search
@@ -224,14 +224,14 @@ class _SmartPauseApplicationsPageState
                     children: [
                       Text(
                         zh
-                            ? '用于启动时检测 VPN 环境的应用。'
-                            : 'For apps that check for a VPN when opening.',
+                            ? '打开所选应用时，整台设备的代理都会暂停。'
+                            : 'Using a selected app pauses the proxy for the entire device.',
                       ),
                       const SizedBox(height: 4),
                       Text(
                         zh
-                            ? '选择自动保存；离开选中应用 30 秒后恢复代理，可信网络下继续暂停。'
-                            : 'Selections save automatically. Resume 30s after leaving selected apps; stay paused on trusted networks.',
+                            ? '选择后自动保存。离开所选应用 30 秒后恢复，仍在可信网络时继续暂停。'
+                            : 'Changes save automatically. Resume 30 seconds after leaving selected apps, unless on a trusted network.',
                       ),
                     ],
                   ),
@@ -402,8 +402,8 @@ class _UsageHeader extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     zh
-                        ? '打开所选应用时暂停代理，离开 30 秒后恢复。连接可信网络时继续暂停。'
-                        : 'Pause the proxy while using selected apps. Resume 30 seconds after leaving, unless on a trusted network.',
+                        ? '打开所选应用时暂停整台设备的代理。离开 30 秒后恢复，仍在可信网络时继续暂停。'
+                        : 'Pause the entire device’s proxy while using selected apps. Resume 30 seconds after leaving, unless on a trusted network.',
                     style: type.supporting.copyWith(color: surge.textSecondary),
                   ),
                 ],

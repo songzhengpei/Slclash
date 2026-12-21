@@ -132,7 +132,7 @@ Future<void> _select(WidgetTester tester, String key, String value) async {
 
 bool _ready(WidgetTester tester) =>
     tester
-        .widget<FilledButton>(find.widgetWithText(FilledButton, '写入草稿'))
+        .widget<FilledButton>(find.widgetWithText(FilledButton, '完成'))
         .onPressed !=
     null;
 
@@ -202,7 +202,7 @@ void main() {
         findsOneWidget,
       );
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [
         {..._hy2, 'obfs': '', 'ports': '10100-10103', 'hop-interval': '10-30'},
       ]);
@@ -242,7 +242,7 @@ void main() {
       expect(draft.values['proxies'], [source]);
       await _tap(tester, find.text('hysteria2').first);
       await _select(tester, 'obfs', '无');
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [
         {
           ..._hy2,
@@ -268,7 +268,7 @@ void main() {
       expect(_ready(tester), isTrue);
       await _select(tester, 'transport', 'UDP');
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [
         {..._mieru, 'port-range': '10000-10012', 'transport': 'UDP'}
           ..remove('port'),
@@ -293,7 +293,7 @@ void main() {
       expect(find.textContaining('PRIVATE_'), findsNothing);
       expect(find.textContaining(_userId), findsNothing);
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [
         {..._tuic, 'uuid': _userId, 'password': 'PRIVATE_PW'}..remove('token'),
       ]);
@@ -329,7 +329,7 @@ void main() {
       await _tap(tester, find.text('完成'));
       expect(_ready(tester), isTrue);
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['listeners'], [
         {
           ..._listener,

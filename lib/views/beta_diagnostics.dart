@@ -5,6 +5,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/diagnostics/report.dart';
+import 'package:fl_clash/views/activity.dart' show activityLevel;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -36,7 +37,7 @@ List<PopupMenuItemData> betaLogActions(
         for (final level in LogLevel.values)
           if (level != LogLevel.silent)
             PopupMenuItemData(
-              label: level.name,
+              label: activityLevel(context, level),
               onPressed: () => choose(level),
             ),
       ],
@@ -100,8 +101,14 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: SurgeTheme.of(context).red),
-            child: Text(zh ? '确认清空' : 'Erase'),
+            style: TextButton.styleFrom(
+              foregroundColor: SurgeTheme.of(context).red,
+            ),
+            child: Text(
+              disable
+                  ? (zh ? '关闭并清空' : 'Stop and erase')
+                  : (zh ? '确认清空' : 'Erase'),
+            ),
           ),
         ],
       ),
@@ -149,7 +156,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
   Widget build(BuildContext context) {
     final zh = _zh(context);
     final snapshot = _snapshot;
-    final retry = zh ? '重新读取' : 'Reload';
+    final retry = zh ? '刷新' : 'Refresh';
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
       title: zh ? '运行体检' : 'Diagnostics',
@@ -200,8 +207,8 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
       children: [
         SurgeSection(
           footer: zh
-              ? '仅记录当前 ${DiagnosticBuild.current.label} 包的活动。在本机统计分类、次数、时段、耗时、进程退出类型和内存区间，最多保留 7 天、1 MB。不会上传，也不记录网址、IP、节点名称或原始日志。关闭时清空记录。'
-              : 'Only this ${DiagnosticBuild.current.label} app records local categories, counts, timing, process exit types and memory ranges. Up to 7 days or 1 MB. No uploads, URLs, IPs, node names or raw logs. Turning off erases records.',
+              ? '只在本机记录当前版本的运行情况，最多保留 7 天或 1 MB。不会上传，关闭时清空。'
+              : 'Stores data for this version on this device for up to 7 days or 1 MB. Nothing is uploaded. Turning this off erases the records.',
           children: [
             SurgeListTile(
               title: zh ? '本地运行记录' : 'Record locally',
@@ -212,6 +219,23 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
                     ? _load(() => BetaDiagnostics.setEnabled(true))
                     : _clear(disable: true),
               ),
+            ),
+            ExpansionTile(
+              title: Text(
+                zh ? '记录哪些内容' : 'What is recorded',
+                style: context.typography.rowTitle,
+              ),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                Text(
+                  zh
+                      ? '仅记录当前 ${DiagnosticBuild.current.label} 包的活动，包括事件类别、次数、时段、耗时、进程退出原因和内存用量范围。不记录网址、IP、节点名称或原始日志。'
+                      : 'Records event categories, counts, times, durations, process exit reasons and memory ranges for this ${DiagnosticBuild.current.label} app. Excludes URLs, IPs, node names and raw logs.',
+                  style: context.typography.supporting,
+                ),
+              ],
             ),
           ],
         ),

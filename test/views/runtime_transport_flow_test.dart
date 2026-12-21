@@ -186,7 +186,7 @@ void main() {
         expect(find.textContaining('PRIVATE_FIXTURE'), findsNothing);
         expect(find.textContaining('PRIVATE_PASS'), findsNothing);
         expect(draft.dirty, isFalse);
-        await _tap(tester, find.text('写入草稿'));
+        await _tap(tester, find.text('完成'));
         expect(draft.dirty, isTrue);
         expect(draft.values, document(expected));
         expect(
@@ -239,7 +239,7 @@ void main() {
       expect(_editor(tester).model.row, updated);
       _expectPrivate();
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [updated]);
       expect(draft.initial['proxies'], [original]);
       expect(tester.takeException(), isNull);
@@ -293,7 +293,7 @@ void main() {
       await _tap(tester, find.text('完成'));
       expect(_editor(tester).model.row, updated);
       expect(draft.dirty, isFalse);
-      await _tap(tester, find.text('写入草稿'));
+      await _tap(tester, find.text('完成'));
       expect(draft.values['proxies'], [updated]);
       expect(draft.initial['proxies'], [original]);
       expect(tester.takeException(), isNull);

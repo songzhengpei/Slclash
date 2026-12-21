@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText;
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -21,47 +22,54 @@ import 'package:path/path.dart' hide context;
 
 import 'config/general.dart' show canEditProfileSetting;
 
+String _scheduleTitle(BuildContext context) =>
+    settingsText(context, '分流数据更新频率', 'Routing data updates');
+String _scheduleHint(BuildContext context) => settingsText(
+  context,
+  '打开这一页时，自动更新到期的文件。',
+  'Files due for an update refresh when you open this page.',
+);
+
+typedef _GeoLabel = ({String purpose, String name});
+_GeoLabel _resourceName(BuildContext context, String key) => switch (key) {
+  'GEOIP' => (
+    purpose: settingsText(context, 'IP 归属', 'IP location'),
+    name: 'GeoIP',
+  ),
+  'GEOSITE' => (
+    purpose: settingsText(context, '域名分类', 'Domain lists'),
+    name: 'GeoSite',
+  ),
+  'MMDB' => (
+    purpose: settingsText(context, 'IP 归属', 'IP location'),
+    name: 'MMDB',
+  ),
+  'ASN' => (purpose: settingsText(context, '网络编号', 'Network ID'), name: 'ASN'),
+  _ => (purpose: key, name: ''),
+};
+
 enum ResourceAutoUpdateMode {
   off,
   daily,
   everyThreeDays,
   everySevenDays;
 
-  String title(BuildContext context) {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => context.appLocalizations.resourceUpdateOff,
-      ResourceAutoUpdateMode.daily =>
-        context.appLocalizations.resourceUpdateDaily,
-      ResourceAutoUpdateMode.everyThreeDays =>
-        context.appLocalizations.resourceUpdateEveryThreeDays,
-      ResourceAutoUpdateMode.everySevenDays =>
-        context.appLocalizations.resourceUpdateEverySevenDays,
-    };
-  }
+  String title(BuildContext context) => switch (this) {
+    off => settingsText(context, '手动', 'Manual'),
+    daily => settingsText(context, '每天', 'Daily'),
+    everyThreeDays => settingsText(context, '每 3 天', 'Every 3 days'),
+    everySevenDays => settingsText(context, '每 7 天', 'Every 7 days'),
+  };
 
-  String subtitle(BuildContext context) {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => context.appLocalizations.resourceManualOnly,
-      ResourceAutoUpdateMode.daily =>
-        context.appLocalizations.resourceDailyDesc,
-      ResourceAutoUpdateMode.everyThreeDays =>
-        context.appLocalizations.resourceThreeDaysDesc,
-      ResourceAutoUpdateMode.everySevenDays =>
-        context.appLocalizations.resourceSevenDaysDesc,
-    };
-  }
+  String subtitle(BuildContext context) => this == off
+      ? settingsText(context, '仅手动更新文件', 'Update files manually')
+      : settingsText(
+          context,
+          '${title(context)} · 打开时检查',
+          '${title(context)} · Check on open',
+        );
 
-  String statusText(BuildContext context) {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => context.appLocalizations.manual,
-      ResourceAutoUpdateMode.daily =>
-        context.appLocalizations.resourceAutoDailyStatus,
-      ResourceAutoUpdateMode.everyThreeDays =>
-        context.appLocalizations.resourceAutoThreeDaysStatus,
-      ResourceAutoUpdateMode.everySevenDays =>
-        context.appLocalizations.resourceAutoSevenDaysStatus,
-    };
-  }
+  String statusText(BuildContext context) => title(context);
 
   static ResourceAutoUpdateMode fromName(String? name) {
     return ResourceAutoUpdateMode.values.firstWhere(
@@ -160,7 +168,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
       ),
       builder: (_) {
         return AdaptiveSheetScaffold(
-          title: context.appLocalizations.resourceAutoUpdate,
+          title: _scheduleTitle(context),
           materialPreview: useR45,
           appBarActions: const [],
           body: useR45
@@ -187,12 +195,12 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
           items: [
             PopupMenuItemData(
               icon: SurgeIcons.sync,
-              label: context.appLocalizations.sync,
+              label: settingsText(context, '全部更新', 'Update all'),
               onPressed: () => _handleUpdateAll(),
             ),
             PopupMenuItemData(
               icon: SurgeIcons.schedule,
-              label: context.appLocalizations.autoUpdate,
+              label: _scheduleTitle(context),
               onPressed: _showAutoUpdateSheet,
             ),
           ],
@@ -281,10 +289,14 @@ class _ResourceStatusCard extends StatelessWidget {
                 Container(
                   width: 30,
                   height: 30,
-                  decoration: useR49 ? null : BoxDecoration(
-                    color: surge.textSecondary.withValues(alpha: 0.055),
-                    borderRadius: BorderRadius.circular(surge.radii.button),
-                  ),
+                  decoration: useR49
+                      ? null
+                      : BoxDecoration(
+                          color: surge.textSecondary.withValues(alpha: 0.055),
+                          borderRadius: BorderRadius.circular(
+                            surge.radii.button,
+                          ),
+                        ),
                   child: SlIcon(
                     mode == ResourceAutoUpdateMode.off
                         ? SurgeIcons.pause
@@ -368,15 +380,19 @@ class _ResourceItemCard extends ConsumerWidget {
     final scope = ref.read(activeScopeProvider);
     if (!canEditProfileSetting(context, ref, scope)) return;
     final defaultMap = defaultGeoXUrl.toJson();
+    final resource = _resourceName(context, item.label);
+    final title = '${resource.purpose} · ${resource.name}';
     final newUrl = await globalState.showCommonDialog<String>(
       child: UpdateGeoUrlFormDialog(
-        title: item.label,
+        title: title,
         url: url,
         defaultValue: defaultMap[item.key],
       ),
     );
-    if (newUrl != null && newUrl != url &&
-        context.mounted && canEditProfileSetting(context, ref, scope)) {
+    if (newUrl != null &&
+        newUrl != url &&
+        context.mounted &&
+        canEditProfileSetting(context, ref, scope)) {
       try {
         ref.read(patchClashConfigProvider.notifier).update((state) {
           final map = state.geoXUrl.toJson();
@@ -385,9 +401,12 @@ class _ResourceItemCard extends ConsumerWidget {
         });
       } catch (_) {
         globalState.showMessage(
-          title: item.label,
-          message: TextSpan(text: Localizations.localeOf(context).languageCode == 'zh'
-              ? '无法保存资源地址' : 'Could not save the resource URL'),
+          title: title,
+          message: TextSpan(
+            text: Localizations.localeOf(context).languageCode == 'zh'
+                ? '无法保存资源地址'
+                : 'Could not save the resource URL',
+          ),
         );
       }
     }
@@ -440,14 +459,18 @@ class _ResourceItemCard extends ConsumerWidget {
                 Container(
                   width: 34,
                   height: 34,
-                  decoration: useR49 ? null : BoxDecoration(
-                    color: surge.textSecondary.withValues(alpha: 0.055),
-                    borderRadius: BorderRadius.circular(surge.radii.menuRow),
-                    border: Border.all(
-                      color: surge.separator.withValues(alpha: 0.38),
-                      width: surge.spacing.hairline,
-                    ),
-                  ),
+                  decoration: useR49
+                      ? null
+                      : BoxDecoration(
+                          color: surge.textSecondary.withValues(alpha: 0.055),
+                          borderRadius: BorderRadius.circular(
+                            surge.radii.menuRow,
+                          ),
+                          border: Border.all(
+                            color: surge.separator.withValues(alpha: 0.38),
+                            width: surge.spacing.hairline,
+                          ),
+                        ),
                   child: SlIcon(
                     item.icon,
                     size: useR49 ? 21 : 17,
@@ -501,13 +524,21 @@ class _ResourceItemCard extends ConsumerWidget {
                             tapHeight: 44,
                             children: [
                               SoftOsDockButton(
-                                tooltip: context.appLocalizations.edit,
+                                tooltip: settingsText(
+                                  context,
+                                  '修改下载地址',
+                                  'Edit download URL',
+                                ),
                                 icon: SurgeIcons.edit,
                                 onTap: () => _updateUrl(context, ref, url),
                               ),
                               const SoftOsDockDivider(height: 15),
                               SoftOsDockButton(
-                                tooltip: context.appLocalizations.sync,
+                                tooltip: settingsText(
+                                  context,
+                                  '更新此文件',
+                                  'Update this file',
+                                ),
                                 icon: SurgeIcons.sync,
                                 loading: updating,
                                 onTap: onUpdate,
@@ -596,7 +627,7 @@ class _ResourceAutoUpdateSheetState extends State<_ResourceAutoUpdateSheet> {
             ),
           ),
           Text(
-            context.appLocalizations.resourceUpdateTriggerHint,
+            _scheduleHint(context),
             style: context.typography.supporting.copyWith(
               color: surge.textSecondary,
             ),
@@ -657,16 +688,18 @@ class _ResourceSheetOption extends StatelessWidget {
               Container(
                 width: 30,
                 height: 30,
-                decoration: useR49 ? null : BoxDecoration(
-                  color: selected
-                      ? surge.primary.withValues(alpha: 0.1)
-                      : surge.textSecondary.withValues(alpha: 0.055),
-                  borderRadius: BorderRadius.circular(surge.radii.button),
-                  border: Border.all(
-                    color: surge.separator.withValues(alpha: 0.38),
-                    width: surge.spacing.hairline,
-                  ),
-                ),
+                decoration: useR49
+                    ? null
+                    : BoxDecoration(
+                        color: selected
+                            ? surge.primary.withValues(alpha: 0.1)
+                            : surge.textSecondary.withValues(alpha: 0.055),
+                        borderRadius: BorderRadius.circular(surge.radii.button),
+                        border: Border.all(
+                          color: surge.separator.withValues(alpha: 0.38),
+                          width: surge.spacing.hairline,
+                        ),
+                      ),
                 child: SlIcon(icon, size: useR49 ? 20 : 15, color: foreground),
               ),
               const SizedBox(width: 12),
@@ -739,10 +772,15 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
   void _handleUpdate() {
     final url = _urlController.text.trim();
     final uri = Uri.tryParse(url);
-    if (uri == null || !{'http', 'https'}.contains(uri.scheme) ||
-        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
-      setState(() => _error = Localizations.localeOf(context).languageCode == 'zh'
-          ? '请输入不含账号密码的 HTTP 或 HTTPS 地址' : 'Enter an HTTP or HTTPS URL without credentials');
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      setState(
+        () => _error = Localizations.localeOf(context).languageCode == 'zh'
+            ? '请输入不含账号密码的 HTTP 或 HTTPS 地址'
+            : 'Enter an HTTP or HTTPS URL without credentials',
+      );
       return;
     }
     Navigator.of(context).pop<String>(url);
@@ -827,8 +865,7 @@ class ResourceScheduleRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        Localizations.localeOf(context).languageCode == 'zh'
-                            ? '应用检查周期' : 'App check interval',
+                        _scheduleTitle(context),
                         style: context.typography.toolTileTitle.copyWith(
                           color: surge.textPrimary,
                         ),
@@ -878,6 +915,7 @@ class ResourceDataRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final resource = _resourceName(context, label);
     return Column(
       children: [
         Padding(
@@ -888,8 +926,19 @@ class ResourceDataRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      label,
+                    Text.rich(
+                      TextSpan(
+                        text: resource.purpose,
+                        children: [
+                          if (resource.name.isNotEmpty)
+                            TextSpan(
+                              text: ' · ${resource.name}',
+                              style: context.typography.techLabel.copyWith(
+                                color: surge.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
                       style: context.typography.toolTileTitle.copyWith(
                         color: surge.textPrimary,
                       ),
@@ -920,14 +969,22 @@ class ResourceDataRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SoftOsDockButton(
-                        tooltip: context.appLocalizations.edit,
+                        tooltip: settingsText(
+                          context,
+                          '修改下载地址',
+                          'Edit download URL',
+                        ),
                         icon: SurgeIcons.edit,
                         onTap: onEdit,
                         iconSize: 18,
                       ),
                       const SoftOsDockDivider(height: 16),
                       SoftOsDockButton(
-                        tooltip: context.appLocalizations.sync,
+                        tooltip: settingsText(
+                          context,
+                          '更新此文件',
+                          'Update this file',
+                        ),
                         icon: SurgeIcons.sync,
                         loading: updating,
                         onTap: onUpdate,
@@ -957,7 +1014,7 @@ SlAppBarIconAction resourceSyncAction(
   VoidCallback onSync,
 ) => SlAppBarIconAction(
   icon: SurgeIcons.sync,
-  tooltip: context.appLocalizations.sync,
+  tooltip: settingsText(context, '全部更新', 'Update all'),
   onPressed: onSync,
 );
 
@@ -1054,7 +1111,7 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
                     color: surge.textPrimary,
                   ),
                 ),
-                Text(strings.resourceUpdateTriggerHint, style: secondary),
+                Text(_scheduleHint(context), style: secondary),
               ],
             ),
           ),

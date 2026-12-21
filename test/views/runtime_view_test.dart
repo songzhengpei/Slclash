@@ -84,7 +84,7 @@ void main() {
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
       );
-      await tester.tap(find.text('关闭'));
+      await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(draft.dirty, isFalse);
     },
@@ -135,7 +135,33 @@ void main() {
           preview: RuntimeInspection(draft, status: status, readback: response),
         ),
       );
-      expect(find.text(header), findsOneWidget);
+      expect(find.text(header), findsNothing);
+      expect(find.byKey(const ValueKey('settings-scope')), findsOneWidget);
+      if (status == InspectionStatus.stopped) {
+        expect(find.text('下次启动时使用'), findsOneWidget);
+      }
+      if (status == InspectionStatus.failed) {
+        expect(find.text('暂时无法确认正在使用的设置'), findsOneWidget);
+      }
+      if (status == InspectionStatus.stale) {
+        expect(find.textContaining('连接已变化'), findsOneWidget);
+      }
+      if (status == InspectionStatus.received) {
+        await tester.tap(find.byTooltip('更多设置'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('连接信息'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            response.containsKey('parsed')
+                ? '仅能读取配置'
+                : response.containsKey('android')
+                ? '仅有手机 VPN'
+                : '可查看部分正在使用',
+          ),
+          findsOneWidget,
+        );
+      }
       expect(find.textContaining('IPv6 关'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -166,14 +192,34 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('域名解析'));
+      await tester.tap(find.text('DNS'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('已保存配置预计开启'), findsOneWidget);
-      expect(find.textContaining('内核解析'), findsOneWidget);
+      final field = find.byKey(const ValueKey('runtime-field-["dns","ipv6"]'));
+      await tester.scrollUntilVisible(
+        field,
+        220,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: field, matching: find.text('开启')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: field, matching: find.textContaining('读取为 关闭')),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'dns.ipv6');
       await tester.pumpAndSettle();
-      expect(find.text('关闭'), findsOneWidget);
-      expect(find.textContaining('已保存配置预计开启'), findsOneWidget);
+      expect(find.text('开启'), findsOneWidget);
+      expect(find.textContaining('读取为 关闭'), findsOneWidget);
     },
   );
 
@@ -206,34 +252,36 @@ void main() {
       );
       await tester.enterText(find.byType(TextField), 'dns.ipv6');
       await tester.pumpAndSettle();
-      expect(find.text('关闭'), findsOneWidget);
-      expect(find.textContaining('受内核 IPv6 限制'), findsOneWidget);
-      expect(find.textContaining('预计'), findsWidgets);
-      await tester.tap(find.text('关闭'));
+      expect(find.text('开启'), findsOneWidget);
+      expect(find.textContaining('需先开启 IPv6'), findsOneWidget);
+      await tester.tap(find.text('DNS IPv6'));
       await tester.pumpAndSettle();
       expect(find.byType(Switch), findsOneWidget);
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
-      expect(find.textContaining('预计提交'), findsWidgets);
-      await tester.tap(find.text('关闭').last);
+      await tester.tap(find.byKey(const ValueKey('runtime-field-details')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('受内核 IPv6 限制'), findsWidgets);
+      await tester.tap(find.text('取消').last);
       await tester.pumpAndSettle();
       expect(draft.dirty, false);
       await tester.enterText(find.byType(TextField), '');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('内核 IPv6').first);
+      await tester.tap(find.text('IPv6').first);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(Switch));
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('写入草稿'));
+      await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       expect(draft.resolved['dns']['ipv6'], true);
       expect(doc.submitted['dns']['ipv6'], false);
       await tester.enterText(find.byType(TextField), 'dns.ipv6');
       await tester.pumpAndSettle();
-      expect(find.textContaining('保存后预计开启'), findsOneWidget);
+      expect(find.textContaining('需先开启 IPv6'), findsNothing);
+      expect(find.text('开启'), findsOneWidget);
       await tester.tap(find.text('查看修改'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('dns.ipv6'), findsWidgets);
+      expect(find.textContaining('DNS IPv6'), findsWidgets);
       expect(find.textContaining('关闭 → 开启'), findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
@@ -263,11 +311,15 @@ void main() {
         scale: width == 320 ? 1.3 : 1,
         page: RuntimeView(preview: example),
       );
-      expect(find.text('部分字段已回读'), findsOneWidget);
-      await tester.tap(find.text('全局'));
+      expect(find.text('部分字段已回读'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('settings-scope')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CheckedPopupMenuItem<bool>).last);
       await tester.pumpAndSettle();
       expect(example.draft.global, isTrue);
-      await tester.tap(find.text('当前订阅'));
+      await tester.tap(find.byKey(const ValueKey('settings-scope')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CheckedPopupMenuItem<bool>).first);
       await tester.pumpAndSettle();
       expect(example.draft.global, isFalse);
       await tester.enterText(find.byType(TextField), 'secret');
@@ -281,7 +333,7 @@ void main() {
       await tester.ensureVisible(find.byType(Switch));
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('写入草稿'));
+      await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       expect(example.draft.resolved['dns']['prefer-h3'], true);
       expect(example.draft.pending.keys.single, '["dns","prefer-h3"]');

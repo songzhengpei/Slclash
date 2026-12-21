@@ -14,11 +14,11 @@ class ActivityEmpty extends StatelessWidget {
     super.key,
     required this.page,
     required this.filtered,
-    required this.label,
+    this.onClear,
   });
   final PageLabel page;
   final bool filtered;
-  final String label;
+  final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) {
@@ -46,17 +46,42 @@ class ActivityEmpty extends StatelessWidget {
               ),
             SizedBox(height: filtered ? 14 : 26),
             Text(
-              filtered ? (zh ? '没有匹配的记录' : 'No matching records') : label,
+              filtered
+                  ? (zh ? '没有匹配的记录' : 'No matching records')
+                  : switch (page) {
+                      PageLabel.requests => zh ? '还没有请求记录' : 'No requests yet',
+                      PageLabel.connections =>
+                        zh ? '当前没有连接' : 'No active connections',
+                      PageLabel.logs => zh ? '还没有运行日志' : 'No logs yet',
+                      _ => zh ? '暂无记录' : 'No records yet',
+                    },
               textAlign: TextAlign.center,
               style: context.typography.rowTitle.copyWith(
                 color: surge.textSecondary,
               ),
             ),
+            if (filtered && onClear != null)
+              TextButton(
+                onPressed: onClear,
+                child: Text(zh ? '清除筛选' : 'Clear filters'),
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+// Keep the raw log level as the filter and export key.
+String activityLevel(BuildContext context, LogLevel level) {
+  if (Localizations.localeOf(context).languageCode != 'zh') return level.name;
+  return switch (level) {
+    LogLevel.debug => '调试',
+    LogLevel.info => '信息',
+    LogLevel.warning => '警告',
+    LogLevel.error => '错误',
+    LogLevel.silent => '静默',
+  };
 }
 
 class FollowActivityButton extends StatelessWidget {
@@ -91,9 +116,7 @@ class FollowActivityButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               SlIcon(
-                following
-                    ? SurgeIcons.pause
-                    : SurgeIcons.verticalAlignBottom,
+                following ? SurgeIcons.pause : SurgeIcons.verticalAlignBottom,
                 size: 18,
                 color: surge.textPrimary,
               ),

@@ -11,7 +11,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+
 
 import 'network_trigger_preview.dart';
 import 'network_evidence.dart';
@@ -167,8 +167,8 @@ class Ipv6Item extends ConsumerWidget {
         title: const Text('IPv6'),
         subtitle: Text(
           Localizations.localeOf(context).languageCode == 'zh'
-              ? '允许 IPv6 入站，接管应用 IPv6 流量'
-              : 'Accept and capture app IPv6 traffic',
+              ? '让 VPN 处理 IPv6 流量。代理的 IPv6 需单独设置。'
+              : 'Handle IPv6 traffic in the VPN. Proxy IPv6 is configured separately.',
         ),
         delegate: SwitchDelegate(
           value: ipv6,
@@ -211,7 +211,7 @@ class TunStackItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, ref) {
-    final appLocalizations = context.appLocalizations;
+    final stackTitle = Localizations.localeOf(context).languageCode == 'zh' ? 'VPN 协议栈' : 'VPN protocol stack';
     final stack = ref.watch(
       effectivePatchProvider.select((state) => state.tun.stack),
     );
@@ -220,7 +220,7 @@ class TunStackItem extends ConsumerWidget {
       context,
       _NetworkGlyph.stack,
       ListItem.options(
-        title: Text(appLocalizations.stackMode),
+        title: Text(stackTitle),
         subtitle: Text(stack.name),
         delegate: OptionsDelegate<TunStack>(
           value: stack,
@@ -234,7 +234,7 @@ class TunStackItem extends ConsumerWidget {
                 .read(patchClashConfigProvider.notifier)
                 .update((state) => state.copyWith.tun(stack: value));
           },
-          title: appLocalizations.stackMode,
+          title: stackTitle,
         ),
       ),
     );
@@ -287,8 +287,8 @@ class DNSHijackingItem extends ConsumerWidget {
       title: Text(appLocalizations.dnsHijacking),
       subtitle: Text(
         Localizations.localeOf(context).languageCode == 'zh'
-            ? '自动接管 · VPN 运行时接管常规 DNS'
-            : 'Automatic · captures ordinary DNS while VPN is active',
+            ? 'VPN 开启时处理普通 DNS 请求'
+            : 'Handle standard DNS requests while the VPN is on',
       ),
     );
   }
@@ -300,6 +300,11 @@ class RouteModeItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, ref) {
     final appLocalizations = context.appLocalizations;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    String routeLabel(RouteMode mode) => switch (mode) {
+      RouteMode.bypassPrivate => zh ? '绕过私有地址' : 'Bypass private addresses',
+      RouteMode.config => zh ? '按指定网段' : 'Use specified networks',
+    };
     final routeMode = ref.watch(
       networkSettingProvider.select((state) => state.routeMode),
     );
@@ -308,7 +313,7 @@ class RouteModeItem extends ConsumerWidget {
       _NetworkGlyph.route,
       ListItem<RouteMode>.options(
         title: Text(appLocalizations.routeMode),
-        subtitle: Text(Intl.message('routeMode_${routeMode.name}')),
+        subtitle: Text(routeLabel(routeMode)),
         delegate: OptionsDelegate<RouteMode>(
           title: appLocalizations.routeMode,
           options: RouteMode.values,
@@ -321,7 +326,7 @@ class RouteModeItem extends ConsumerWidget {
                 .update((state) => state.copyWith(routeMode: value));
           },
           textBuilder: (routeMode) =>
-              Intl.message('routeMode_${routeMode.name}'),
+              routeLabel(routeMode),
           value: routeMode,
         ),
       ),
@@ -394,8 +399,8 @@ class SmartAutoStopItem extends ConsumerWidget {
         title: Text(appLocalizations.smartAutoStop),
         subtitle: Text(
           Localizations.localeOf(context).languageCode == 'zh'
-              ? '任一触发条件命中时暂停整机代理'
-              : 'Pause the device proxy when either condition matches',
+              ? '连接可信网络或打开所选应用时，暂停整台设备的代理。'
+              : 'Pause the entire device’s proxy on trusted networks or while using selected apps.',
         ),
         delegate: SwitchDelegate(
           value: smartAutoStop,
@@ -442,8 +447,8 @@ class SmartAutoStopNetworksItem extends ConsumerWidget {
             validator: (value) {
               if (NetworkMatcher.isValidInput(value)) return null;
               return Localizations.localeOf(context).languageCode == 'zh'
-                  ? '请输入有效的 IPv4 地址或 CIDR 网段'
-                  : 'Enter a valid IPv4 address or CIDR range';
+                  ? '请输入 IPv4 地址或网段，如 192.168.1.0/24'
+                  : 'Enter an IPv4 address or network, e.g. 192.168.1.0/24';
             },
             valueLabel: appLocalizations.networkAddress,
             valueHint: '192.168.100.0/24',

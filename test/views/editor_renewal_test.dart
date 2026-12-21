@@ -224,9 +224,10 @@ void main() {
       expect(saved, 'edited');
       await tester.tap(find.byIcon(SurgeIcons.search));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('切换替换'));
+      await tester.tap(find.byTooltip('展开替换'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('全部替换'), findsOneWidget);
+      expect(find.byTooltip('收起替换'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('全部替换'), findsNothing);
@@ -234,6 +235,40 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('leaving a dirty profile offers save, back and discard', (
+    tester,
+  ) async {
+    final checked = <String>[];
+    await _mount(
+      tester,
+      EditorPage(
+        renewal: true,
+        title: '示例配置',
+        content: _yaml,
+        validateProfile: (data) async {
+          checked.add(data);
+          return '';
+        },
+      ),
+    );
+    final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+    editor.controller!.text = 'mode: direct';
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('保存配置修改？', findRichText: true), findsWidgets);
+    expect(find.text('放弃修改'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(editor.controller!.text, 'mode: direct');
+    expect(checked, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存').last);
+    await tester.pumpAndSettle();
+    expect(checked, ['mode: direct']);
+    expect(find.byType(EditorPage), findsNothing);
+  });
   test(
     'empty and invalid QR captures stay open, valid text URL is accepted',
     () {

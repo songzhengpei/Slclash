@@ -295,15 +295,6 @@ class TrackerInfoDetailView extends StatelessWidget {
     return rule;
   }
 
-  String _getProcessText() {
-    final process = trackerInfo.metadata.process;
-    final uid = trackerInfo.metadata.uid;
-    if (uid != 0) {
-      return '$process($uid)';
-    }
-    return process;
-  }
-
   String _getSourceText() {
     final sourceIP = trackerInfo.metadata.sourceIP;
     if (sourceIP.isEmpty) {
@@ -335,7 +326,11 @@ class TrackerInfoDetailView extends StatelessWidget {
       overflowSpacing: 6,
       overflowAlignment: OverflowBarAlignment.end,
       children: [
-        Text(context.appLocalizations.proxyChains),
+        Text(
+          Localizations.localeOf(context).languageCode == 'zh'
+              ? '连接路径'
+              : 'Connection path',
+        ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -365,23 +360,18 @@ class TrackerInfoDetailView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    final items = [
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final meta = trackerInfo.metadata;
+    final details = [
       _buildItem(
         title: appLocalizations.creationTime,
         desc: trackerInfo.start.showFull,
       ),
-      if (_getProcessText().isNotEmpty)
-        _buildItem(title: appLocalizations.process, desc: _getProcessText()),
-      _buildItem(
-        title: appLocalizations.networkType,
-        desc: trackerInfo.metadata.network,
-      ),
-      _buildItem(title: appLocalizations.rule, desc: _getRuleText()),
-      if (trackerInfo.metadata.host.isNotEmpty)
-        _buildItem(
-          title: appLocalizations.host,
-          desc: trackerInfo.metadata.host,
-        ),
+      if (meta.uid != 0) _buildItem(title: 'UID', desc: '${meta.uid}'),
+      if (meta.network.isNotEmpty)
+        _buildItem(title: appLocalizations.networkType, desc: meta.network),
+      if (trackerInfo.rule.isNotEmpty)
+        _buildItem(title: zh ? '规则原文' : 'Raw rule', desc: _getRuleText()),
       if (_getSourceText().isNotEmpty)
         _buildItem(title: appLocalizations.source, desc: _getSourceText()),
       if (_getDestinationText().isNotEmpty)
@@ -410,7 +400,13 @@ class TrackerInfoDetailView extends StatelessWidget {
       if (trackerInfo.metadata.dnsMode != null)
         _buildItem(
           title: appLocalizations.dnsMode,
-          desc: trackerInfo.metadata.dnsMode!.name,
+          desc: switch (meta.dnsMode!) {
+            DnsMode.normal => zh ? '常规解析' : 'Normal',
+            DnsMode.fakeIp => zh ? '虚拟地址 (fake-ip)' : 'Fake IP',
+            DnsMode.redirHost =>
+              zh ? '真实地址 (redir-host)' : 'Real IP (redir-host)',
+            DnsMode.hosts => zh ? '本地主机映射' : 'Hosts',
+          },
         ),
       if (trackerInfo.metadata.specialProxy.isNotEmpty)
         _buildItem(
@@ -427,18 +423,56 @@ class TrackerInfoDetailView extends StatelessWidget {
           title: appLocalizations.remoteDestination,
           desc: trackerInfo.metadata.remoteDestination,
         ),
-      _buildChains(context),
     ];
     return SelectionArea(
-      child: ListView.builder(
+      child: ListView(
         padding: const EdgeInsets.symmetric(vertical: 12),
-        itemCount: items.length,
-        itemBuilder: (_, index) {
-          return items[index];
-        },
+        children: [
+          if (meta.host.isNotEmpty || meta.destinationIP.isNotEmpty)
+            _buildItem(
+              title: zh ? '访问地址' : 'Address',
+              desc: meta.host.isNotEmpty ? meta.host : _getDestinationText(),
+            ),
+          if (meta.process.trim().isNotEmpty)
+            _buildItem(title: zh ? '发起应用' : 'App', desc: meta.process),
+          if (trackerInfo.chains.isNotEmpty) _buildChains(context),
+          if (trackerInfo.rule.isNotEmpty)
+            _buildItem(
+              title: zh ? '匹配规则' : 'Matched rule',
+              desc: _ruleName(context, trackerInfo.rule),
+            ),
+          ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Text(
+              zh ? '连接详情' : 'Connection details',
+              style: context.typography.rowTitle,
+            ),
+            children: details,
+          ),
+        ],
       ),
     );
   }
+}
+
+// Preserve the core spelling in details and the source model, including unknown rules.
+String _ruleName(BuildContext context, String raw) {
+  if (Localizations.localeOf(context).languageCode != 'zh') return raw;
+  return switch (raw.toLowerCase().replaceAll('-', '')) {
+    'domain' => '完整域名',
+    'domainsuffix' => '域名后缀',
+    'domainkeyword' => '域名关键词',
+    'domainregex' => '域名正则',
+    'processname' => '应用名称',
+    'processpath' => '应用路径',
+    'ipcidr' || 'ipcidr6' => 'IP 地址段',
+    'geoip' => 'IP 归属',
+    'geosite' => '域名分类',
+    'ruleset' => '规则集',
+    'match' => '默认规则',
+    _ => raw,
+  };
 }
 
 class ActivityTrackerRow extends StatelessWidget {
@@ -460,7 +494,10 @@ class ActivityTrackerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final meta = info.metadata;
-    final target = connectionHost(meta.host.isNotEmpty ? meta.host : meta.destinationIP, meta.destinationPort);
+    final target = connectionHost(
+      meta.host.isNotEmpty ? meta.host : meta.destinationIP,
+      meta.destinationPort,
+    );
     final title = context.typography.compactRowTitle.copyWith(
       color: surge.textPrimary,
     );
@@ -535,9 +572,12 @@ class ActivityTrackerRow extends StatelessWidget {
                                 ),
                               ),
                             if (info.rule.isNotEmpty)
-                              Text(info.rule, style: secondary),
-                            if (info.progressText.isNotEmpty)
-                              Text(info.progressText, style: secondary),
+                              Text(
+                                _ruleName(context, info.rule),
+                                style: secondary,
+                              ),
+                            if (meta.process.trim().isNotEmpty)
+                              Text(meta.process, style: secondary),
                           ],
                         );
                         final value = Text(
@@ -582,7 +622,9 @@ class ActivityTrackerRow extends StatelessWidget {
               ),
               if (trailing != null)
                 Tooltip(
-                  message: context.appLocalizations.blocked,
+                  message: Localizations.localeOf(context).languageCode == 'zh'
+                      ? '断开此连接'
+                      : 'Disconnect this connection',
                   child: trailing!,
                 ),
             ],

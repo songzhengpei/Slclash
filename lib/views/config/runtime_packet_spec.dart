@@ -58,7 +58,7 @@ extension RuntimePacketSpec on RuntimeFieldSpec {
     if (packetRelay) {
       return switch (value) {
         'native' => t('QUIC 数据报', 'QUIC datagrams'),
-        'quic' => t('每包一条 QUIC 单向流', 'One QUIC stream per packet'),
+        'quic' => t('每包一条 QUIC 单向流', 'Stream per packet'),
         _ => null,
       };
     }

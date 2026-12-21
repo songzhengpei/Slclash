@@ -127,7 +127,7 @@ void main() {
       );
     }
 
-    Finder apply() => find.widgetWithText(FilledButton, '应用所选图标');
+    Finder apply() => find.widgetWithText(FilledButton, '更换图标');
     Future<void> tap(WidgetTester tester, Finder target) async {
       await tester.ensureVisible(target);
       await tester.pumpAndSettle();
@@ -254,13 +254,10 @@ void main() {
       await tap(tester, option('10c'));
       checkSelection(tester, '10c');
       expect(
-        find.widgetWithText(FilledButton, 'Apply selected icon').hitTestable(),
+        find.widgetWithText(FilledButton, 'Change icon').hitTestable(),
         findsOneWidget,
       );
-      await tap(
-        tester,
-        find.widgetWithText(FilledButton, 'Apply selected icon'),
-      );
+      await tap(tester, find.widgetWithText(FilledButton, 'Change icon'));
       expect(current, '10c');
       expect(tester.takeException(), isNull);
     });
@@ -289,15 +286,15 @@ void main() {
       await tester.tap(find.text(l.dynamicColor));
       await tester.pumpAndSettle();
     }
-    await tester.tap(find.text(l.darkMonochrome));
+    await tester.tap(find.text('灰黑'));
     await tester.pumpAndSettle();
-    expect(find.text(l.darkMonochromeStyle), findsOneWidget);
+    expect(find.text('使用下方配色'), findsOneWidget);
     await tester.tap(find.text(l.dynamicColor));
     await tester.pumpAndSettle();
-    expect(find.text(l.contentColor), findsOneWidget);
-    expect(find.text(l.darkMonochrome), findsNothing);
+    expect(find.text('原色'), findsOneWidget);
+    expect(find.text('灰黑'), findsNothing);
     if (!state().textScale.enable) {
-      await tester.tap(find.text(l.textScale));
+      await tester.tap(find.text('文字大小'));
       await tester.pumpAndSettle();
     }
     final slider = find.byType(Slider);
@@ -306,6 +303,13 @@ void main() {
     await tester.tapAt(tester.getTopLeft(slider) + const Offset(28, 24));
     await tester.pumpAndSettle();
     expect(state().textScale.scale, isNot(initial));
+    final stored = state().textScale.scale;
+    await tester.tap(find.text('文字大小'));
+    await tester.pumpAndSettle();
+    expect(state().textScale.enable, isFalse);
+    expect(state().textScale.scale, stored);
+    expect(find.text('系统默认'), findsOneWidget);
+    expect(find.text('${(stored * 100).round()}%'), findsNothing);
   });
   testWidgets('about preserves version and five tap developer entry', (
     tester,
@@ -314,6 +318,9 @@ void main() {
     expect(find.textContaining('Mihomo v1.2.3'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('更新日志'), findsOneWidget);
+    expect(find.text('上游项目'), findsOneWidget);
+    expect(find.text('应用项目'), findsOneWidget);
+    expect(find.text('代理内核'), findsOneWidget);
     final subscription = container.listen(appSettingProvider, (_, _) {});
     addTearDown(subscription.close);
     for (int i = 0; i < 4; i++) {
@@ -339,13 +346,20 @@ void main() {
         );
         final before = container.read(appSettingProvider);
         final labels = AppLocalizations.current;
+        final crash = large ? 'Simulate a core crash' : '模拟内核崩溃';
         final actions = {
-          labels.crashTest: labels.confirmForceCrashCore,
-          labels.clearData: labels.confirmClearAllData,
+          crash: large ? 'forcibly stops the proxy core' : '强制停止代理内核',
+          large ? 'Clear local data' : '清除本机数据': large
+              ? 'WebDAV credentials'
+              : 'WebDAV 凭据',
         };
         for (final entry in actions.entries) {
           final trigger = find.text(entry.key);
-          await tester.ensureVisible(trigger);
+          await tester.scrollUntilVisible(
+            trigger,
+            160,
+            scrollable: find.byType(Scrollable).first,
+          );
           await tester.pumpAndSettle();
           await tester.tap(trigger);
           await tester.pumpAndSettle();
@@ -361,7 +375,7 @@ void main() {
               findsNothing,
             );
           }
-          if (entry.key == labels.crashTest) {
+          if (entry.key == crash) {
             await tester.binding.handlePopRoute();
           } else {
             await tester.ensureVisible(find.text(labels.cancel));
@@ -414,9 +428,9 @@ void main() {
       const BackupAndRestore(renewal: true),
     );
     final before = container.read(appSettingProvider);
-    await tester.ensureVisible(find.text('恢复出厂设置'));
+    await tester.ensureVisible(find.text('清除本机数据'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('恢复出厂设置'));
+    await tester.tap(find.text('清除本机数据'));
     await tester.pumpAndSettle();
     expect(find.textContaining('WebDAV 凭据', findRichText: true), findsWidgets);
     await tester.tap(find.text('取消'));
@@ -428,22 +442,23 @@ void main() {
     tester,
   ) async {
     await _mount(tester, const BackupAndRestore(renewal: true));
-    expect(find.text('未绑定'), findsOneWidget);
-    final l = AppLocalizations.current;
-    expect(find.text(l.bind), findsOneWidget);
-    expect(find.textContaining('上传订阅和节点到 WebDAV'), findsNothing);
-    expect(find.text('保存订阅和节点到本地，不含应用设置和本机覆写'), findsOneWidget);
-    expect(find.text(l.restoreFromFileDesc), findsOneWidget);
-    expect(find.text(AppLocalizations.current.restoreStrategy), findsOneWidget);
-    expect(find.text('恢复出厂设置'), findsOneWidget);
+    expect(find.text('尚未设置'), findsOneWidget);
+    expect(find.text('设置'), findsOneWidget);
+    expect(find.textContaining('备份到 WebDAV'), findsNothing);
+    expect(find.text('保存订阅和节点，不含应用设置和本机修改'), findsOneWidget);
+    expect(find.text('从文件恢复'), findsOneWidget);
+    expect(find.text('备份到文件'), findsOneWidget);
+    expect(find.text('恢复出厂设置'), findsNothing);
+    expect(find.text('恢复方式'), findsOneWidget);
+    expect(find.text('清除本机数据'), findsOneWidget);
     expect(find.byType(ToolDetailGroup), findsNWidgets(3));
     final options = find.byType(ToolDetailGroup).last;
     expect(
-      find.descendant(of: options, matching: find.text(l.factoryReset)),
+      find.descendant(of: options, matching: find.text('清除本机数据')),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: options, matching: find.text(l.restoreStrategy)),
+      find.descendant(of: options, matching: find.text('恢复方式')),
       findsOneWidget,
     );
   });
@@ -458,7 +473,7 @@ void main() {
     expect(find.text('pr•••nt'), findsOneWidget);
     expect(find.text('编辑'), findsOneWidget);
     expect(find.text('连接正常'), findsOneWidget);
-    expect(find.text('上传订阅和节点到 WebDAV，不含应用设置和本机覆写'), findsOneWidget);
+    expect(find.text('上传订阅和节点，不含应用设置和本机修改'), findsOneWidget);
     expect(find.text('SlClash.zip'), findsOneWidget);
     expect(find.textContaining('private-'), findsNothing);
     expect(find.textContaining('sample.invalid'), findsNothing);
@@ -514,14 +529,14 @@ void main() {
     addTearDown(() => globalState.isPre = pre);
     globalState.isPre = true;
     final container = await _mount(tester, const DeveloperView(renewal: true));
-    expect(find.text('崩溃测试'), findsOneWidget);
-    expect(find.text('清除数据'), findsOneWidget);
-    expect(find.text('修剪缓存'), findsOneWidget);
+    expect(find.text('模拟内核崩溃'), findsOneWidget);
+    expect(find.text('清除本机数据'), findsOneWidget);
+    expect(find.text('清理订阅和脚本残留文件'), findsOneWidget);
     globalState.isPre = false;
     await tester.tapAt(tester.getCenter(find.byType(SurgeSwitch)));
     await tester.pumpAndSettle();
     expect(container.read(appSettingProvider).developerMode, isTrue);
-    expect(find.text('崩溃测试'), findsNothing);
+    expect(find.text('模拟内核崩溃'), findsNothing);
   });
   for (final page in const [
     ThemeView(renewal: true),
