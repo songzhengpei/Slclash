@@ -2,6 +2,26 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7352 阶段交付
+
+[应用源码 e2780722](https://github.com/songzhengpei/Slclash/commit/e2780722023e128f048386591c408a0b6fd77a7e) · [本轮独立复核](independent.md) · [逐项进度](tasks.csv)
+
+|原来|本轮改动和验证|
+|---|---|
+|部分通用开关跨订阅残留|切换时重新核对地理数据模式，恢复 QUIC 标志与系统 hosts 行为。[切换和 DNS 验证](listeners.md)|
+|独立端口失败可能仍提示成功，暂停恢复后转发丢失|按监听实例回读。失败释放占用，重启上一个已确认配置。明确区分继承全局账号与关闭账号认证。[四主题截图](listeners.md)|
+|同名参数套用其他协议初值，别名触发错误提示|按 52 个解码分支整理 1,851 项声明，核实 25 个非零解码初值。区分缺省、兼容键和运行限制。[控件与样张](controls.md) · [逐协议表](branches.tsv)|
+|提供方刷新后实际去向缺少证据|通过受控直连目标和两个 CONNECT 服务核对更新与回落。发现远程规则集可能为空，当前包仍只显示声明。[本地请求实验](outbound.md)|
+
+|下载内容|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7352/SlClash7352.apk)|`b476d93bf6692bf1e81bef63086112e2fc70fd3fc89e909f77268e759e8bd5b2`|
+|[ZIP 内含相同 APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7352/SlClash7352.zip)|`ee7f59bc31c5c30f1c3ebb9cbef33f48787e46daa4fce8508ad8326896ddb298`|
+
+[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7352/SHA256.txt)、APK、ZIP 均从公开直链下载并逐字节核对。保留旧版，未触发正式或 Beta 发布。包名 com.slclash.app.qa17.profile，versionCode 1793167352，签名与 7351 一致。校验 1,033 个签名之外的文件、12 个 ARM64 原生库、16 KiB 对齐及 ZIP 解包一致性，未检出私密样本地址、临时路径、测试标记或私钥材料。
+
+最终业务源码 Flutter 全仓 2485 项通过，3 项原有跳过。Dart 静态检查 95 条提示，无警告或错误。固定内核补丁副本运行 Go 包装层、配置夹具、提供方与 TUN 共 166 个通过事件，含子测试。另加的回环路由实验连续运行 10 次。没有用这些结果推断手机上的权限、真实网络、性能和长期稳定性。Android JVM 数据沿用下方 7351 记录。
+
 ## 7351 阶段交付
 
 [改前改后与界面截图](changes.md) · [三轮独立复核](independent.md) · [控件与协议](controls.md) · [1,261 条来源与消费者](consumers.md) · [工具与弹层](tools.md)

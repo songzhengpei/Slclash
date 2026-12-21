@@ -28,3 +28,17 @@
 Flutter 验证使用 `flutter test --no-pub --dart-define-from-file=tool/ui_profile.json test/mihomo/outbound_plan_test.dart test/views/runtime_outbound_test.dart test/views/profiles/yaml_preview_test.dart`。Go 验证在应用了项目补丁的固定版副本运行 `CGO_ENABLED=0 go test . -run 'TestOutboundLoopback|TestBoundedReadback|TestAdditionalParsedEvidence' -count=1`。
 
 回退时恢复运行配置的模式行，移除预览附加行和组样本。未加入新的默认出站存储格式，已保存的 MATCH 沿用原有本订阅规则覆写，撤销需由用户确认恢复跟随。禁止以改写来源文件作为回退手段。
+
+## 7352 的本地请求对照
+
+[实际转发测试](../../../core/runtime_route_test.go)使用 7352 业务代码，测试提交 4c0d195a。只连接宿主回环地址。HTTP 入口由 Mihomo 打开，目标和两个 CONNECT 节点分别返回 204、202 和 203。每次请求使用新连接。连续十轮进程隔离测试通过。
+
+|动作|实收结果|
+|---|---|
+|无规则 → 子规则命中内联规则集和策略组 → 将直连提前|204 → 202 → 204|
+|同名节点换到第二个端点 → 调整条件不再命中 → 恢复 → 移除组|203 → 204 → 202 → 204|
+|只更新 HTTP 提供方，不重载配置 → 之后请求返回 503|202 → 203 → 203。失败后沿用已有节点。|
+|同一份单行远程 YAML 规则，不带末尾换行 → 带末尾换行|前者返回错误，原规则仍走 203。后者更新返回成功，规则数为 0，回落到下一条 MATCH,DIRECT，收到 204。|
+|没有缓存时首次载入上述无换行文件 → 改为多行列表后刷新|应用配置可成功，首次请求走 204。规则集有效后走 203。|
+
+复现范围仅限固定版本远程规则流式解析器、合成 classical 规则和特定样本。内联 payload 单行对照能命中。未改写上游响应，也未更改原规则的回落方式。7352 只显示提供方声明并说明下载未经核实，后续需要单独显示实际载入数量及空规则集风险。
