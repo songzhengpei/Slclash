@@ -77,6 +77,7 @@ CONTRACTS = {
     "profile-trust.patch": ("component/ca", ("TestTrustPoolIsolation",)),
     "plugin-trust.patch": ("adapter/outbound", ("TestProfilePluginRoots",)),
     "dns-trust.patch": ("dns", ("TestDNSProfileRoots",)),
+    "provider-identity.patch": ("component/resource", ("TestProviderDownloadIdentity", "TestProviderCloseBeforeCommit")),
 }
 
 

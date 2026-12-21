@@ -1,0 +1,532 @@
+diff --git a/adapter/parser.go b/adapter/parser.go
+index fb400d4..6618d60 100644
+--- a/adapter/parser.go
++++ b/adapter/parser.go
+@@ -252,6 +252,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
+ }
+ 
+ type proxyOption struct {
++	providerUA   *string
+ 	TrustRoots   *x509.CertPool
+ 	DialerForAPI C.Dialer
+ 	TunnelForAPI C.Tunnel
+@@ -268,6 +269,15 @@ func applyProxyOptions(options ...ProxyOption) proxyOption {
+ 
+ type ProxyOption func(opt *proxyOption)
+ 
++func ProviderDownloadOptions(options ...ProxyOption) (*x509.CertPool, *string) {
++	opt := applyProxyOptions(options...)
++	return opt.TrustRoots, opt.providerUA
++}
++
++func WithProviderUA(ua string) ProxyOption {
++	return func(opt *proxyOption) { opt.providerUA = &ua }
++}
++
+ func WithTrustRoots(pool *x509.CertPool) ProxyOption {
+ 	return func(opt *proxyOption) { opt.TrustRoots = pool }
+ }
+diff --git a/adapter/provider/parser.go b/adapter/provider/parser.go
+index b413915..7c06411 100644
+--- a/adapter/provider/parser.go
++++ b/adapter/provider/parser.go
+@@ -92,7 +92,8 @@ func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel, op
+ 				return nil, C.Path.ErrNotSafePath(path)
+ 			}
+ 		}
+-		vehicle = resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
++		roots, ua := adapter.ProviderDownloadOptions(options...)
++		vehicle = resource.NewProviderHTTPVehicle(roots, ua, "proxy", name, schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+ 	case "inline":
+ 		return NewInlineProvider(name, schema.Payload, parser, hc)
+ 	default:
+diff --git a/adapter/provider/provider.go b/adapter/provider/provider.go
+index dee4931..23c4553 100644
+--- a/adapter/provider/provider.go
++++ b/adapter/provider/provider.go
+@@ -154,13 +154,15 @@ func (pp *proxySetProvider) Initial() error {
+ 	if err := pp.baseProvider.Initial(); err != nil {
+ 		return err
+ 	}
++	if h, ok := pp.Vehicle().(*resource.HTTPVehicle); ok {
++		if info := cachefile.Cache().GetSubscriptionInfo(h.MetadataKey()); info != "" {
++			pp.subscriptionInfo.CompareAndSwap(nil, NewSubscriptionInfo(info))
++		}
++	}
+ 	_, err := pp.Fetcher.Initial()
+ 	if err != nil {
+ 		return err
+ 	}
+-	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
+-		pp.subscriptionInfo.Store(NewSubscriptionInfo(subscriptionInfo))
+-	}
+ 	pp.closeAllConnections()
+ 	return nil
+ }
+@@ -210,10 +212,16 @@ func NewProxySetProvider(name string, interval time.Duration, payload []map[stri
+ 	pd.Fetcher = fetcher
+ 	if httpVehicle, ok := vehicle.(*resource.HTTPVehicle); ok {
+ 		httpVehicle.SetInRead(func(resp *http.Response) {
+-			if subscriptionInfo := resp.Header.Get("subscription-userinfo"); subscriptionInfo != "" {
+-				cachefile.Cache().SetSubscriptionInfo(name, subscriptionInfo)
+-				pd.subscriptionInfo.Store(NewSubscriptionInfo(subscriptionInfo))
++			info := resp.Header.Get("subscription-userinfo")
++			if info == "" && resp.StatusCode == http.StatusNotModified {
++				return
++			}
++			cachefile.Cache().SetSubscriptionInfo(httpVehicle.MetadataKey(), info)
++			if info == "" {
++				pd.subscriptionInfo.Store(nil)
++				return
+ 			}
++			pd.subscriptionInfo.Store(NewSubscriptionInfo(info))
+ 		})
+ 	}
+ 
+diff --git a/component/http/http.go b/component/http/http.go
+index 614f4fc..64e8354 100644
+--- a/component/http/http.go
++++ b/component/http/http.go
+@@ -32,7 +32,7 @@ func SetUA(UA string) {
+ }
+ 
+ func HttpRequest(ctx context.Context, url, method string, header map[string][]string, body io.Reader, options ...Option) (*http.Response, error) {
+-	opt := option{}
++	opt := option{userAgent: UA()}
+ 	for _, o := range options {
+ 		o(&opt)
+ 	}
+@@ -54,7 +54,7 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
+ 	}
+ 
+ 	if req.Header.Get("User-Agent") == "" {
+-		req.Header.Set("User-Agent", UA())
++		req.Header.Set("User-Agent", opt.userAgent)
+ 	}
+ 
+ 	if user := urlRes.User; user != nil {
+@@ -88,7 +88,7 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
+ 		TLSClientConfig: tlsConfig,
+ 	}
+ 
+-	client := http.Client{Transport: transport, CheckRedirect: checkDownloadRedirect}
++	client := http.Client{Transport: transport, CheckRedirect: opt.checkDownloadRedirect}
+ 	resp, err := client.Do(req)
+ 	// The HTTP client wraps CheckRedirect failures with the Location URL.
+ 	// Do not include a possibly signed target in the returned error.
+@@ -104,7 +104,7 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
+ var errDowngrade = errors.New("HTTPS download redirect requires HTTPS")
+ var errRedirectLimit = errors.New("stopped after 10 redirects")
+ 
+-func checkDownloadRedirect(req *http.Request, via []*http.Request) error {
++func (opt option) checkDownloadRedirect(req *http.Request, via []*http.Request) error {
+ 	if len(via) >= 10 {
+ 		return errRedirectLimit
+ 	}
+@@ -116,7 +116,7 @@ func checkDownloadRedirect(req *http.Request, via []*http.Request) error {
+ 		}
+ 		if previous.URL.Scheme != req.URL.Scheme || !strings.EqualFold(previous.URL.Host, req.URL.Host) {
+ 			req.Header = make(http.Header)
+-			req.Header.Set("User-Agent", UA())
++			req.Header.Set("User-Agent", opt.userAgent)
+ 		}
+ 	}
+ 	return nil
+@@ -125,11 +125,16 @@ func checkDownloadRedirect(req *http.Request, via []*http.Request) error {
+ type Option func(opt *option)
+ 
+ type option struct {
++	userAgent    string
+ 	specialProxy string
+ 	dialer       C.Dialer
+ 	caOption     ca.Option
+ }
+ 
++func WithUserAgent(ua string) Option {
++	return func(opt *option) { opt.userAgent = ua }
++}
++
+ func WithSpecialProxy(name string) Option {
+ 	return func(opt *option) {
+ 		opt.specialProxy = name
+diff --git a/component/resource/fetcher.go b/component/resource/fetcher.go
+index 796e068..71e042f 100644
+--- a/component/resource/fetcher.go
++++ b/component/resource/fetcher.go
+@@ -125,17 +125,24 @@ func (f *Fetcher[V]) Initial() (V, error) {
+ }
+ 
+ func (f *Fetcher[V]) Update() (V, bool, error) {
+-	buf, hash, err := f.vehicle.Read(f.ctx, f.revision.Load().hash)
+-	if err != nil {
+-		f.backoff.AddAttempt() // add a failed attempt to backoff
+-		return lo.Empty[V](), false, err
+-	}
+-	return f.loadBuf(buf, hash, f.vehicle.Type() != P.File)
++	// Scheduled and controller refreshes must commit response metadata
++	// only after their payload is accepted, just like app refreshes.
++	return f.update(func(apply func() error) error { return apply() })
+ }
+ 
+ // UpdateGuarded downloads without holding the caller's lock. commit must either
+ // run apply synchronously once or reject the update without invoking it.
+ func (f *Fetcher[V]) UpdateGuarded(commit func(apply func() error) error) error {
++	_, _, err := f.update(commit)
++	return err
++}
++
++func (f *Fetcher[V]) update(commit func(apply func() error) error) (V, bool, error) {
++	var contents V
++	if err := f.ctx.Err(); err != nil {
++		return contents, false, err
++	}
++	var same bool
+ 	before := f.revision.Load()
+ 	var buf []byte
+ 	var hash utils.HashType
+@@ -151,9 +158,12 @@ func (f *Fetcher[V]) UpdateGuarded(commit func(apply func() error) error) error
+ 
+ 	// Never enter commit with loadBufMutex held. Reload can take these
+ 	// locks in the opposite order while replacing a provider.
+-	return commit(func() error {
++	commitErr := commit(func() error {
+ 		f.loadBufMutex.Lock()
+ 		defer f.loadBufMutex.Unlock()
++		if err := f.ctx.Err(); err != nil {
++			return err
++		}
+ 		if f.revision.Load().generation != before.generation {
+ 			return errUpdateSuperseded
+ 		}
+@@ -161,7 +171,9 @@ func (f *Fetcher[V]) UpdateGuarded(commit func(apply func() error) error) error
+ 			f.backoff.AddAttempt()
+ 			return err
+ 		}
+-		if _, _, loadErr := f.loadBufLocked(buf, hash, f.vehicle.Type() != P.File); loadErr != nil {
++		var loadErr error
++		contents, same, loadErr = f.loadBufLocked(buf, hash, f.vehicle.Type() != P.File)
++		if loadErr != nil {
+ 			return loadErr
+ 		}
+ 		for _, publish := range metadata {
+@@ -169,6 +181,7 @@ func (f *Fetcher[V]) UpdateGuarded(commit func(apply func() error) error) error
+ 		}
+ 		return nil
+ 	})
++	return contents, same, commitErr
+ }
+ 
+ func (f *Fetcher[V]) SideUpdate(buf []byte) (V, bool, error) {
+@@ -183,6 +196,9 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
+ }
+ 
+ func (f *Fetcher[V]) loadBufLocked(buf []byte, hash utils.HashType, updateFile bool) (V, bool, error) {
++	if err := f.ctx.Err(); err != nil {
++		return lo.Empty[V](), false, err
++	}
+ 	now := time.Now()
+ 	current := f.revision.Load()
+ 	next := fetchRevision{hash: hash, generation: current.generation + 1}
+@@ -223,7 +239,11 @@ func (f *Fetcher[V]) loadBufLocked(buf []byte, hash utils.HashType, updateFile b
+ }
+ 
+ func (f *Fetcher[V]) Close() error {
++	// Wait only for a commit already in progress. A network read is
++	// cancellable and runs outside this lock.
+ 	f.ctxCancel()
++	f.loadBufMutex.Lock()
++	f.loadBufMutex.Unlock()
+ 	if f.watcher != nil {
+ 		_ = f.watcher.Close()
+ 	}
+diff --git a/component/resource/provider_identity_test.go b/component/resource/provider_identity_test.go
+new file mode 100644
+index 0000000..dd88f5d
+--- /dev/null
++++ b/component/resource/provider_identity_test.go
+@@ -0,0 +1,79 @@
++package resource
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	metahttp "github.com/metacubex/http"
++	"github.com/metacubex/mihomo/common/utils"
++	mihomoHttp "github.com/metacubex/mihomo/component/http"
++)
++
++func TestProviderDownloadIdentity(t *testing.T) {
++	before := mihomoHttp.UA()
++	defer mihomoHttp.SetUA(before)
++	first := "first-default"
++	other := "second-default"
++	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("X-Source") != "" || r.UserAgent() != first {
++			t.Error("cross-origin request kept private header or used another profile UA")
++		}
++		_, _ = io.WriteString(w, "ok")
++	}))
++	defer destination.Close()
++	initial := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("X-Source") != "one" || r.UserAgent() != "explicit" {
++			t.Error("initial headers changed")
++		}
++		http.Redirect(w, r, destination.URL, 302)
++	}))
++	defer initial.Close()
++	path := filepath.Join(t.TempDir(), "test")
++	header := metahttp.Header{"X-Source": {"one"}, "User-Agent": {"explicit"}}
++	makeVehicle := func(ua *string, path string) *HTTPVehicle {
++		return NewProviderHTTPVehicle(nil, ua, "proxy", "same", initial.URL, path, "", header, DefaultHttpTimeout, 0)
++	}
++	v := makeVehicle(&first, path)
++	if v.MetadataKey() == makeVehicle(&first, path+"2").MetadataKey() || v.MetadataKey() == makeVehicle(&other, path).MetadataKey() || strings.Contains(v.MetadataKey(), initial.URL) {
++		t.Fatal("metadata key reused or exposed")
++	}
++	header.Set("X-Source", "two")
++	if v.MetadataKey() == makeVehicle(&first, path).MetadataKey() {
++		t.Fatal("header change reused previous metadata")
++	}
++	mihomoHttp.SetUA(other)
++	data, _, err := v.Read(context.Background(), utils.HashType{})
++	if err != nil || string(data) != "ok" {
++		t.Fatal("redirected download failed", err)
++	}
++}
++
++// Finish a response before close, but hand it to the commit gate afterwards.
++// No payload, hook or timestamp from the retired generation may be published.
++func TestProviderCloseBeforeCommit(t *testing.T) {
++	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		_, _ = io.WriteString(w, "new")
++	}))
++	defer s.Close()
++	v := NewProviderHTTPVehicle(nil, nil, "proxy", "x", s.URL, filepath.Join(t.TempDir(), "provider"), "", nil, DefaultHttpTimeout, 0)
++	published := false
++	v.SetInRead(func(*metahttp.Response) { published = true })
++	f := NewFetcher[string]("x", 0, v, nil, parseString, func(string) { published = true })
++	err := f.UpdateGuarded(func(apply func() error) error {
++		if err := f.Close(); err != nil {
++			return err
++		}
++		return apply()
++	})
++	if err != context.Canceled || published || !f.UpdatedAt().IsZero() || f.revision.Load().generation != 0 {
++		t.Fatal("retired update committed", err)
++	}
++	if _, _, err := f.SideUpdate([]byte("side")); err != context.Canceled {
++		t.Fatal("retired side load", err)
++	}
++}
+diff --git a/component/resource/vehicle.go b/component/resource/vehicle.go
+index 44e054d..10ac939 100644
+--- a/component/resource/vehicle.go
++++ b/component/resource/vehicle.go
+@@ -2,7 +2,11 @@ package resource
+ 
+ import (
+ 	"context"
++	"crypto/sha256"
++	"crypto/x509"
++	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+@@ -10,6 +14,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
++	"github.com/metacubex/mihomo/component/ca"
+ 	mihomoHttp "github.com/metacubex/mihomo/component/http"
+ 	"github.com/metacubex/mihomo/component/profile/cachefile"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+@@ -84,14 +89,17 @@ func NewFileVehicle(path string) *FileVehicle {
+ }
+ 
+ type HTTPVehicle struct {
+-	url       string
+-	path      string
+-	proxy     string
+-	header    http.Header
+-	timeout   time.Duration
+-	sizeLimit int64
+-	inRead    func(response *http.Response)
+-	provider  P.ProxyProvider
++	userAgent  string
++	trustRoots *x509.CertPool
++	cacheKey   string
++	url        string
++	path       string
++	proxy      string
++	header     http.Header
++	timeout    time.Duration
++	sizeLimit  int64
++	inRead     func(response *http.Response)
++	provider   P.ProxyProvider
+ }
+ 
+ func (h *HTTPVehicle) Url() string {
+@@ -130,7 +138,7 @@ func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish
+ 	header := h.header
+ 	setIfNoneMatch := false
+ 	if ETag() && oldHash.IsValid() {
+-		etagWithHash := cachefile.Cache().GetETagWithHash(h.url)
++		etagWithHash := cachefile.Cache().GetETagWithHash(h.cacheKey)
+ 		if oldHash.Equal(etagWithHash.Hash) && etagWithHash.ETag != "" {
+ 			if header == nil {
+ 				header = http.Header{}
+@@ -141,8 +149,15 @@ func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish
+ 			setIfNoneMatch = true
+ 		}
+ 	}
+-	resp, err := mihomoHttp.HttpRequest(ctx, h.url, http.MethodGet, header, nil, mihomoHttp.WithSpecialProxy(h.proxy))
++	options := []mihomoHttp.Option{mihomoHttp.WithSpecialProxy(h.proxy)}
++	if h.trustRoots != nil {
++		options = append(options, mihomoHttp.WithUserAgent(h.userAgent), mihomoHttp.WithCAOption(ca.Option{RootCAs: h.trustRoots}))
++	}
++	resp, err := mihomoHttp.HttpRequest(ctx, h.url, http.MethodGet, header, nil, options...)
+ 	if err != nil {
++		if h.trustRoots != nil {
++			err = providerDownloadError{err}
++		}
+ 		return
+ 	}
+ 	defer resp.Body.Close()
+@@ -156,6 +171,9 @@ func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish
+ 			return nil, oldHash, nil
+ 		}
+ 		err = errors.New(resp.Status)
++		if h.trustRoots != nil {
++			err = fmt.Errorf("provider HTTP status %d", resp.StatusCode)
++		}
+ 		return
+ 	}
+ 	var reader io.Reader = resp.Body
+@@ -164,12 +182,15 @@ func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish
+ 	}
+ 	buf, err = io.ReadAll(reader)
+ 	if err != nil {
++		if h.trustRoots != nil {
++			err = providerDownloadError{err}
++		}
+ 		return
+ 	}
+ 	hash = utils.MakeHash(buf)
+ 	if ETag() {
+ 		publish(func() {
+-			cachefile.Cache().SetETagWithHash(h.url, cachefile.EtagWithHash{
++			cachefile.Cache().SetETagWithHash(h.cacheKey, cachefile.EtagWithHash{
+ 				Hash: hash,
+ 				ETag: resp.Header.Get("ETag"),
+ 				Time: time.Now(),
+@@ -179,8 +200,33 @@ func (h *HTTPVehicle) read(ctx context.Context, oldHash utils.HashType, publish
+ 	return
+ }
+ 
++// Preserve error matching without printing signed URLs or response text.
++type providerDownloadError struct{ cause error }
++
++func (e providerDownloadError) Error() string { return "provider download failed" }
++func (e providerDownloadError) Unwrap() error { return e.cause }
++
++// Bind trust before the first request. A reload can replace process-wide
++// roots during a delayed refresh. Do not persist raw URLs or header values
++// as cache keys. The prefix cannot match an old UTF-8 provider name or URL.
++func NewProviderHTTPVehicle(roots *x509.CertPool, ua *string, kind, name, url, path, proxy string, header http.Header, timeout time.Duration, sizeLimit int64) *HTTPVehicle {
++	h := NewHTTPVehicle(url, path, proxy, header.Clone(), timeout, sizeLimit)
++	h.trustRoots = ca.RootsOrCurrent(roots)
++	if ua != nil {
++		h.userAgent = *ua
++	}
++	material, _ := json.Marshal([]any{kind, name, path, url, proxy, h.header, h.userAgent})
++	digest := sha256.Sum256(material)
++	h.cacheKey = "\xffprovider/v1/" + string(digest[:])
++	return h
++}
++
++func (h *HTTPVehicle) MetadataKey() string { return h.cacheKey }
++
+ func NewHTTPVehicle(url string, path string, proxy string, header http.Header, timeout time.Duration, sizeLimit int64) *HTTPVehicle {
+ 	return &HTTPVehicle{
++		userAgent: mihomoHttp.UA(),
++		cacheKey:  url,
+ 		url:       url,
+ 		path:      path,
+ 		proxy:     proxy,
+diff --git a/config/config.go b/config/config.go
+index 2625cb6..36f5efd 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -678,7 +678,7 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
+ 	}
+ 	config.TLS = tlsCfg
+ 
+-	proxies, providers, err := parseProxies(rawCfg, adapter.WithTrustRoots(tlsCfg.RootCAs))
++	proxies, providers, err := parseProxies(rawCfg, adapter.WithTrustRoots(tlsCfg.RootCAs), adapter.WithProviderUA(rawCfg.GlobalUA))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -693,7 +693,7 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
+ 
+ 	log.Infoln("Geodata Loader mode: %s", geodata.LoaderName())
+ 	log.Infoln("Geosite Matcher implementation: %s", geodata.SiteMatcherName())
+-	ruleProviders, err := parseRuleProviders(rawCfg)
++	ruleProviders, err := parseRuleProviders(rawCfg, tlsCfg.RootCAs)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -1025,12 +1025,12 @@ func parseListeners(cfg *RawConfig) (listeners map[string]C.InboundListener, err
+ 	return
+ }
+ 
+-func parseRuleProviders(cfg *RawConfig) (ruleProviders map[string]P.RuleProvider, err error) {
++func parseRuleProviders(cfg *RawConfig, roots *x509.CertPool) (ruleProviders map[string]P.RuleProvider, err error) {
+ 	RP.SetTunnel(T.Tunnel)
+ 	ruleProviders = map[string]P.RuleProvider{}
+ 	// parse rule provider
+ 	for name, mapping := range cfg.RuleProvider {
+-		rp, err := RP.ParseRuleProvider(name, mapping, R.ParseRule, RB.MakeBundleFile)
++		rp, err := RP.ParseRuleProviderWithOptions(name, mapping, R.ParseRule, RB.MakeBundleFile, roots, &cfg.GlobalUA)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+diff --git a/rules/provider/parse.go b/rules/provider/parse.go
+index 3ddfab8..6158871 100644
+--- a/rules/provider/parse.go
++++ b/rules/provider/parse.go
+@@ -1,6 +1,7 @@
+ package provider
+ 
+ import (
++	"crypto/x509"
+ 	"fmt"
+ 	"time"
+ 
+@@ -26,6 +27,10 @@ type ruleProviderSchema struct {
+ }
+ 
+ func ParseRuleProvider(name string, mapping map[string]any, parse common.ParseRuleFunc, makeBundleFile func(pathInBundle string) resource.BundleFile) (P.RuleProvider, error) {
++	return ParseRuleProviderWithOptions(name, mapping, parse, makeBundleFile, nil, nil)
++}
++
++func ParseRuleProviderWithOptions(name string, mapping map[string]any, parse common.ParseRuleFunc, makeBundleFile func(pathInBundle string) resource.BundleFile, roots *x509.CertPool, ua *string) (P.RuleProvider, error) {
+ 	schema := &ruleProviderSchema{}
+ 	decoder := structure.NewDecoder(structure.Option{TagName: "provider", WeaklyTypedInput: true})
+ 	if err := decoder.Decode(mapping, schema); err != nil {
+@@ -56,7 +61,7 @@ func ParseRuleProvider(name string, mapping map[string]any, parse common.ParseRu
+ 				return nil, C.Path.ErrNotSafePath(path)
+ 			}
+ 		}
+-		vehicle = resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
++		vehicle = resource.NewProviderHTTPVehicle(roots, ua, "rule", name, schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit)
+ 	case "inline":
+ 		return NewInlineProvider(name, behavior, schema.Payload, parse), nil
+ 	default:

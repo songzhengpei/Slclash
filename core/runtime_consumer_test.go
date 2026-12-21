@@ -38,6 +38,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("dns", checkResolver)
 	t.Run("dnsPaths", checkDNSPaths)
 	t.Run("encryptedDNS", checkEncryptedDNS)
+	t.Run("providerIdentity", checkProviderIdentity)
 	t.Run("hostGeneration", checkHostGeneration)
 	t.Run("dnsListen", checkDNSListen)
 	t.Run("sniff", checkSniffPolicies)

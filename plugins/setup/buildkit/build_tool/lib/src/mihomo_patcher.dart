@@ -38,6 +38,7 @@ class MihomoPatcher {
       'profile-trust.patch',
       'plugin-trust.patch',
       'dns-trust.patch',
+      'provider-identity.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

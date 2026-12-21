@@ -127,10 +127,29 @@ func updateListeners() error {
 // A rejected or closed profile is no longer a source for new lookups.
 // A normal pause keeps the accepted generation, including its trust policy.
 func retireProfileLocked() {
+	closeProfileProvidersLocked(currentConfig)
 	resolver.PublishDNS(resolver.DNSState{DefaultHosts: resolver.NewHosts(trie.New[resolver.HostValue]())})
 	ca.ResetCertificate()
 	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
+}
+
+// Do not rely on finalizers to stop scheduled downloads. The tunnel may
+// still reference an abandoned provider, especially after failed recovery.
+func closeProfileProvidersLocked(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	for _, p := range cfg.Providers {
+		if source, ok := p.(*provider.ProxySetProvider); ok {
+			_ = source.Close()
+		}
+	}
+	for _, p := range cfg.RuleProviders {
+		if source, ok := p.(*rp.RuleSetProvider); ok {
+			_ = source.Close()
+		}
+	}
 }
 
 func stopListeners() {
@@ -468,6 +487,9 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	releaseForwards(next.Tunnels)
 	releaseChangedPorts(next.General)
 	observeInbounds(next)
+	if currentConfig != next {
+		closeProfileProvidersLocked(currentConfig)
+	}
 	currentConfig, currentGroups = next, groups
 	servicesReady = false
 	activeConfigSHA = ""
