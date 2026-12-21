@@ -169,6 +169,7 @@ func exchangePackets(t *testing.T, proxy C.Proxy, port int) {
 	c.SetDeadline(deadline)
 	var buf [2048]byte
 	var upload, download int64
+	var inbound *statistic.TrackerInfo
 	for seq, size := range []int{13, 513, 1137} {
 		req := bytes.Repeat([]byte{byte(seq + 1)}, size)
 		req[0], req[1] = 0, 0xff
@@ -179,6 +180,35 @@ func exchangePackets(t *testing.T, proxy C.Proxy, port int) {
 		if e != nil || !src.IP.IsLoopback() || !bytes.Equal(buf[:n], req) {
 			t.Fatalf("origin packet %d: %v", seq, e)
 		}
+		// The kernel may deliver the datagram before the sending goroutine
+		// has returned from WriteTo. Pin the new tracker while the route is
+		// live, before replying, and wait only for its atomic byte counter.
+		if inbound == nil {
+			statistic.DefaultManager.Range(func(tr statistic.Tracker) bool {
+				if previous[tr.ID()] {
+					return true
+				}
+				info := tr.Info()
+				if info.Metadata.NetWork == C.UDP && info.Metadata.DstPort == uint16(dst.Port) && info.Metadata.InName == "local-in" {
+					inbound = info
+					return false
+				}
+				return true
+			})
+			if inbound == nil {
+				t.Fatal("missing inbound tracker")
+			}
+			if inbound.Metadata.InPort != uint16(port) || inbound.Rule != C.AND.String() || inbound.Chain.String() != "DIRECT" {
+				t.Errorf("got inbound port %d (want %d), rule %s via %s", inbound.Metadata.InPort, port, inbound.Rule, inbound.Chain.String())
+			}
+		}
+		upload += int64(len(req))
+		for inbound.UploadTotal.Load() < upload && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if u := inbound.UploadTotal.Load(); u != upload {
+			t.Fatalf("inbound upload after packet %d = %d, want %d", seq, u, upload)
+		}
 		resp := append([]byte{0x7e}, req...)
 		if _, e = server.WriteToUDP(resp, src); e != nil {
 			t.Fatal(e)
@@ -187,23 +217,10 @@ func exchangePackets(t *testing.T, proxy C.Proxy, port int) {
 		if e != nil || from == nil || from.String() != dst.String() || !bytes.Equal(buf[:n], resp) {
 			t.Fatalf("response packet %d (%d bytes, from %v): %v", seq, n, from, e)
 		}
-		upload += int64(len(req))
 		download += int64(len(resp))
-	}
-	matched := false
-	statistic.DefaultManager.Range(func(tr statistic.Tracker) bool {
-		info := tr.Info()
-		if previous[tr.ID()] || info.Metadata.NetWork != C.UDP || info.Metadata.DstPort != uint16(dst.Port) || info.Metadata.InName != "local-in" {
-			return true
+		if d := inbound.DownloadTotal.Load(); d != download {
+			t.Fatalf("inbound download after packet %d = %d, want %d", seq, d, download)
 		}
-		if info.Metadata.InPort != uint16(port) || info.Rule != C.AND.String() || info.Chain.String() != "DIRECT" {
-			t.Errorf("got inbound port %d (want %d), rule %s via %s", info.Metadata.InPort, port, info.Rule, info.Chain.String())
-		}
-		matched = info.UploadTotal.Load() == upload && info.DownloadTotal.Load() == download
-		return !matched
-	})
-	if !matched {
-		t.Error("missing inbound rule and payload totals")
 	}
 	for name, totals := range map[string]func() (int64, int64){
 		"all": manager.Total, "proxied": manager.ProxyTotal,

@@ -91,6 +91,31 @@ class PatchContractsTest(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["cwd"], gate.CORE)
                 self.assertIn("./tun", run.call_args.args[0])
 
+    def test_udp_gate_requires_named_packet_exchanges(self):
+        cases = ("vmess-xudp", "vless", "vless-xudp", "sudoku", "ss-uot", "tuic-stream")
+        for missing in (None, *cases):
+            events = [
+                {"Package": "core", "Test": "TestRuntimeConsumers/udpPackets/" + name, "Action": action}
+                for name in cases if name != missing for action in ("run", "pass")
+            ]
+            output = "\n".join(map(json.dumps, events))
+            with self.subTest(missing=missing), patch.object(
+                    subprocess, "run", return_value=subprocess.CompletedProcess(["go"], 0, output)
+            ) as run, contextlib.redirect_stdout(io.StringIO()):
+                if missing:
+                    with self.assertRaisesRegex(ValueError, "Required patch tests"):
+                        gate.check_udp_routes()
+                else:
+                    gate.check_udp_routes()
+                call = run.call_args
+                self.assertEqual(call.kwargs["env"]["SLCLASH_APPLY_FIXTURES"], "1")
+                self.assertEqual(call.kwargs["env"]["CGO_ENABLED"], "0")
+                self.assertEqual(call.kwargs["cwd"], gate.CORE)
+                pattern = call.args[0][call.args[0].index("-run") + 1].split("/")[-1]
+                for name in cases:
+                    self.assertIsNotNone(re.match(pattern, name))
+                    self.assertIsNone(re.match(pattern, name + "-other"))
+
     def test_release_and_upgrade_require_same_gate(self):
         root = gate.CORE.parent
         shared = "scripts/mihomo_regression.sh"

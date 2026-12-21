@@ -4,6 +4,7 @@ Includes a host overlay of Android's cmfa DNS implementation. JNI, Android
 sockets, VPN callbacks and physical network transitions still need a device.
 """
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -212,10 +213,28 @@ def check_android_dns():
     print(f"Android CMFA resolver and wrapper: {len(required)} host checks passed")
 
 
+def check_udp_routes():
+    # Pin the cases which failed on the previous core. The ordinary wrapper
+    # suite launches a child, so the parent JSON cannot detect a removed case.
+    paths = ("vmess-xudp", "vless", "vless-xudp", "sudoku", "ss-uot", "tuic-stream")
+    root = "TestRuntimeConsumers/udpPackets/"
+    required = {("core", root + name) for name in paths}
+    run = "^TestRuntimeConsumers$/^udpPackets$/^(" + "|".join(paths) + ")$"
+    result = subprocess.run(
+        ["go", "test", "-mod=readonly", "-count=1", "-json", "-timeout=60s", "-run", run, "."],
+        env=dict(os.environ, CGO_ENABLED="0", SLCLASH_APPLY_FIXTURES="1",
+                 QUIC_GO_DISABLE_GSO="", QUIC_GO_DISABLE_ECN="false"),
+        cwd=CORE, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    require_passes(result, required)
+    print(f"UDP listener and payload regressions: {len(required)} host checks passed")
+
+
 def main():
     check_contracts()
     check_android_dns()
     check_tun()
+    check_udp_routes()
 
 
 if __name__ == "__main__":
