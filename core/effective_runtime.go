@@ -2,6 +2,8 @@ package main
 
 import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/component/fakeip"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 )
@@ -17,6 +19,7 @@ func effectiveRuntime(expected string) map[string]any {
 	actual := executor.GetGeneral()
 	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
 	addParsedEvidence(snapshot, currentConfig, actual)
+	addDNSServiceEvidence(snapshot, currentConfig.DNS)
 	addProviderSizes(snapshot, currentConfig, currentGroups)
 	if states := inboundReadings(currentConfig, currentGroups.inboundNames); states != nil {
 		snapshot["inboundStarted"] = states
@@ -25,6 +28,33 @@ func effectiveRuntime(expected string) map[string]any {
 		snapshot["outboundGroups"] = groups
 	}
 	return snapshot
+}
+
+// Sample the installed service. Never allocate a mapping or return a
+// prefix, address or query. Recognising a range does not prove reachability.
+func addDNSServiceEvidence(snapshot map[string]any, d *config.DNS) {
+	if d == nil {
+		return
+	}
+	active := resolver.DefaultService != nil && resolver.DefaultResolver != nil
+	snapshot["live"].(map[string]any)["dns"] = map[string]any{"enable": active}
+	mapper := resolver.DefaultHostMapper
+	if !active || mapper == nil || !mapper.FakeIPEnabled() {
+		return
+	}
+	state := func(pool *fakeip.Pool) string {
+		if pool == nil {
+			return "absent"
+		}
+		if !mapper.IsFakeIP(pool.Gateway().Next().Next().Next()) {
+			return "inactive"
+		}
+		if pool.Persistent() {
+			return "disk"
+		}
+		return "memory"
+	}
+	snapshot["fakeIpPools"] = map[string]any{"ipv4": state(d.FakeIPPool), "ipv6": state(d.FakeIPPool6)}
 }
 
 // Keep this allowlist separate from the API models. UA, provider URLs,

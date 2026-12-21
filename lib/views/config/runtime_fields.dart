@@ -99,6 +99,7 @@ const _names = <String, String>{
   'ss-config': 'Shadowsocks 配置',
   'tuic-server': 'TUIC 服务',
   'vmess-config': 'VMess 配置',
+  'prefer-h3': '优先使用 HTTP/3',
   'cache-max-size': '最大缓存条数',
   'direct-nameserver': '直连解析',
   'fake-ip-filter': '虚拟地址过滤',

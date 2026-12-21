@@ -327,6 +327,63 @@ void main() {
     },
   );
 
+  for (final scenario in [
+    'previous',
+    'global',
+    'pending',
+    'malformed',
+    'expired',
+    'disabled',
+    'memory',
+    'disk',
+  ]) {
+    testWidgets('DNS pool evidence follows the active service $scenario', (
+      tester,
+    ) async {
+      final sample = _fixture(
+        previous: scenario == 'previous',
+        pending: scenario == 'pending',
+      );
+      if (scenario == 'global') sample.draft.switchScope(true);
+      sample.readback['live']['dns'] = {'enable': scenario != 'disabled'};
+      sample.readback['fakeIpPools'] = {
+        'ipv4': scenario == 'malformed'
+            ? 'PRIVATE_MARKER'
+            : scenario == 'disk'
+            ? 'disk'
+            : 'memory',
+        'ipv6': scenario == 'disk' ? 'inactive' : 'absent',
+      };
+      await mountTools(
+        tester,
+        width: 320,
+        scale: 1.3,
+        blue: true,
+        dark: scenario == 'disk',
+        page: RuntimeView(preview: sample),
+      );
+      await _tap(tester, '域名解析');
+      if (scenario == 'expired') {
+        expect(find.textContaining('Fake-IP · IPv4'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+      }
+      if (scenario == 'memory' || scenario == 'disk') {
+        expect(
+          find.textContaining(
+            scenario == 'disk' ? 'IPv4 磁盘 · IPv6 未启用' : 'IPv4 内存 · IPv6 未建池',
+          ),
+          findsOneWidget,
+        );
+        await captureAudit(tester, 'dns-$scenario');
+      } else {
+        expect(find.textContaining('Fake-IP · IPv4'), findsNothing);
+      }
+      expect(find.textContaining('PRIVATE_MARKER'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final scenario in ['previous', 'missing', 'malformed', 'expired']) {
     testWidgets('independent listeners withhold unpaired status $scenario', (
       tester,

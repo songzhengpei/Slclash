@@ -179,6 +179,31 @@ extension _RuntimeTasks on _RuntimeViewState {
     return status;
   }
 
+  String? get _fakeIpStatus {
+    if (draft.global ||
+        draft.dirty ||
+        projection.previous ||
+        valueAt(readback['live'], ['dns', 'enable']) != true) {
+      return null;
+    }
+    final pools = readback['fakeIpPools'];
+    if (pools is! Map) return null;
+    String? storage(dynamic state) => switch (state) {
+      'memory' => t('内存', 'Memory'),
+      'disk' => t('磁盘', 'Disk'),
+      'absent' => t('未建池', 'No pool'),
+      'inactive' => t('未启用', 'Inactive'),
+      _ => null,
+    };
+    final v4 = storage(pools['ipv4']);
+    final v6 = storage(pools['ipv6']);
+    if (v4 == null || v6 == null) return null;
+    return t(
+      'Fake-IP · IPv4 $v4 · IPv6 $v6',
+      'Fake-IP cache · IPv4 $v4 · IPv6 $v6',
+    );
+  }
+
   String get _dnsStatus {
     final core = _shortValue(['ipv6']);
     final request = _detailValue(dnsIpv6Path, projection.intent);
@@ -188,10 +213,14 @@ extension _RuntimeTasks on _RuntimeViewState {
       null => t('未核实', 'Unverified'),
     };
     final vpn = projection.previous ? t('上一版 VPN', 'Previous VPN') : 'VPN';
-    return t(
-      '内核 IPv6 · $core\nDNS IPv6 · 请求$request\n$vpn IPv6 · $access\n解析配置不能证明某次查询结果。',
-      'Core IPv6 · $core\nDNS IPv6 · Requested $request\n$vpn IPv6 · $access\nParsed settings do not verify individual queries.',
-    );
+    final pool = _fakeIpStatus;
+    return [
+      t('内核 IPv6 · $core', 'Core IPv6 · $core'),
+      t('DNS IPv6 · 请求$request', 'DNS IPv6 · Requested $request'),
+      t('$vpn IPv6 · $access', '$vpn IPv6 · $access'),
+      ?pool,
+      t('解析配置不能证明某次查询结果。', 'Parsed settings do not verify individual queries.'),
+    ].join('\n');
   }
 
   Future<void> _vpn() async {

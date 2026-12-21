@@ -276,7 +276,7 @@ void main() {
       expect(find.text('••••••'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'prefer-h3');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('prefer-h3').last);
+      await tester.tap(find.text('优先使用 HTTP/3'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(Switch));
       await tester.tap(find.byType(Switch));

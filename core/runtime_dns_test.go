@@ -131,7 +131,7 @@ func checkFakeIPChange(t *testing.T) {
 		var old [2]netip.Addr
 		for _, n := range []int{18, 19, 18} {
 			prefixes := [2]string{fmt.Sprintf("198.%d.0.0/24", n), fmt.Sprintf("2001:db8:%d::/64", n)}
-			installFixture(t, fmt.Sprintf(`profile: {store-selected: false, store-fake-ip: %t}
+			sample := installFixture(t, fmt.Sprintf(`profile: {store-selected: false, store-fake-ip: %t}
 ipv6: true
 dns:
   enable: true
@@ -145,6 +145,14 @@ dns:
   default-nameserver: [127.0.0.1]
   nameserver: ["%s"]
 `, persist, prefixes[0], prefixes[1], main.address))
+			want := "memory"
+			if persist {
+				want = "disk"
+			}
+			pools, ok := sample["fakeIpPools"].(map[string]any)
+			if !ok || pools["ipv4"] != want || pools["ipv6"] != want || len(pools) != 2 {
+				t.Fatalf("unexpected storage evidence %v", pools)
+			}
 			if got := serviceA(t, "x.bypass.invalid").A.String(); got != main.ip {
 				t.Errorf("filtered got %s", got)
 			}
@@ -180,6 +188,28 @@ dns:
 				old[i] = addr
 			}
 		}
-		installFixture(t, "")
+		off := installFixture(t, "")
+		if off["fakeIpPools"] != nil || off["live"].(map[string]any)["dns"].(map[string]any)["enable"] != false {
+			t.Fatal("disabled DNS retained active pool evidence")
+		}
+	}
+	for _, flags := range [][2]bool{{false, true}, {true, false}} {
+		sample := installFixture(t, fmt.Sprintf(`ipv6: %t
+dns:
+  enable: true
+  ipv6: %t
+  enhanced-mode: fake-ip
+  fake-ip-range6: "2001:db8::/64"
+  default-nameserver: [127.0.0.1]
+  nameserver: ["%s"]
+`, flags[0], flags[1], main.address))
+		pools := sample["fakeIpPools"].(map[string]any)
+		want := "absent"
+		if flags[0] {
+			want = "inactive"
+		}
+		if pools["ipv4"] != "memory" || pools["ipv6"] != want {
+			t.Errorf("%v: %v", flags, pools)
+		}
 	}
 }

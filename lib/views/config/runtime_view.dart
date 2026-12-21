@@ -641,6 +641,8 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         widget.preview == null && ref.watch(currentProfileIdProvider) == null;
     final title = path.isEmpty || snapshot == null
         ? t('运行配置', 'Runtime config')
+        : path.length == 1 && path.first == 'dns'
+        ? 'DNS'
         : _displayPath(path).last;
     return PopScope(
       canPop:
