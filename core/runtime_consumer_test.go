@@ -37,6 +37,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("dnsPaths", checkDNSPaths)
 	t.Run("hostGeneration", checkHostGeneration)
 	t.Run("dnsListen", checkDNSListen)
+	t.Run("sniff", checkSniffPolicies)
 	t.Run("fakeIPChange", checkFakeIPChange)
 	t.Run("inbound", checkInbound)
 	t.Run("legacy", checkLegacyAndForwards)

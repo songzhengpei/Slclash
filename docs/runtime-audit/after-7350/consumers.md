@@ -1,6 +1,6 @@
 # 从解码器到使用位置
 
-[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。未增加内核补丁。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 hub.ApplyConfig。
+[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。7356 使用[补丁清单](../../../core/patches/mihomo/README.md)中的 17 个补丁。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 executor.ApplyConfig。应用会话单独管理控制器、转发与对外 DNS 监听。
 
 ## 读表
 
@@ -15,10 +15,10 @@
 
 |配置|解析、应用与边界|
 |---|---|
-|DNS、IPv6、hosts、嗅探|config/config.go 的解析结果交给 hub/executor/executor.go 中的 updateDNS、updateHosts、updateSniffer。DNS 的 IPv6 受总开关约束，Android 地址族和系统 DNS 另查设备回执。|
+|DNS、IPv6、hosts、嗅探|config/config.go 的解析结果交给 hub/executor/executor.go 中的 updateDNS（同时发布 Hosts）与 updateSniffer。DNS 的 IPv6 受总开关约束，Android 地址族和系统 DNS 另查设备回执。|
 |TUN、应用范围|Android VPN 由 VpnService.Builder 建立。内核 TUN 配置、SlClash 传入参数、系统接口读数分别记录。参见 [Android 核查](android.md)。|
 |节点、组、提供方、规则|adapter/parser.go、adapter/outboundgroup/parser.go、adapter/provider、rules/provider 完成类型分派和装载，updateProxies 和 updateRules 交给隧道。内联 payload 在部分 file/http 路径也可作回退。一次受控请求只说明这一次的结果。|
-|监听、转发与控制器|updateListeners、updateTunnels 和 hub/hub.go 的 applyRoute 分开核对。allow-lan 关闭也须检查独立监听器和转发。认证、密钥、证书只在必要编辑处处理。|
+|监听、转发与控制器|标准和独立监听取自 updateListeners。顶层转发、控制器和 DNS 端口实际由[应用会话管理](services.md)，不能只看静态表中的上游函数。allow-lan 关闭也须检查独立监听器和转发。认证、密钥、证书只在必要编辑处处理。|
 |通用字段、时间与资源|updateGeneral 设置模式、进程匹配、保活、UA 和并发。updateNTP、updateProfile 和 updateUpdater 还受开关与运行时机控制。iptables 有 GOOS 检查。global-client-fingerprint 在 parseGeneral 只触发移除提示。|
 
 ## 重建
@@ -48,3 +48,10 @@ CORE_DIR=/path/to/patched/core bash tool/runtime_consumers/collect.sh --check
 CORE_DIR=/path/to/patched/core bash tool/runtime_consumers/collect.sh --branches --check
 flutter test --no-pub test/views/runtime_protocol_walk_test.dart
 ```
+
+
+## 7356 嗅探行为与边界
+
+[进程隔离的测试](../../../core/runtime_sniffer_test.go)先安装每份配置，核对运行开关，再用同一份解析结果构造 Mihomo 的嗅探分派器。两端通过内存管道传递 HTTP 首包或 TLS ClientHello。12 个场景验证仅识别域名、改写目标、协议单独设置优先、端口过滤、纯 IP 开关、已有域名、强制域名、DNS 映射、源和目标网段跳过、识别后排除域名。最后再关闭嗅探并检查回读。
+
+当只识别域名时，原主机名和目的 IP 保持不变。覆盖目标时，目标改为识别出的域名，旧目的 IP 被清除。测试未覆盖 QUIC、分片、真实 VPN 捕获或设备权限。手机上的每条流量是否实际通过这段分派，需要设备侧证据。
