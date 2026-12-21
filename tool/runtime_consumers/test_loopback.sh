@@ -8,13 +8,17 @@ case "$suite" in
     names=(ShadowSocks_JLS Snell_JLS Snell VMess_TLS VMess_Ws Vless_TLS Vless_XHTTP Trojan_TLS AnyTLS_TLS)
     trace=connect
     ;;
+  trusttunnel)
+    names=(TrustTunnel_H2 TrustTunnel_QUIC)
+    trace=connect,sendmsg,sendto,sendmmsg
+    ;;
   extended)
     names=(Hysteria2_TLS Hysteria2_Salamander Hysteria2_Gecko Hysteria2_Brutal
       Tuic_TLS ShadowQuic TrustTunnel_H2 TrustTunnel_QUIC Mieru
       Sudoku_Basic Sudoku_Entropy Sudoku_Padding Sudoku_PackedDownlink Sudoku_CustomTable Sudoku_HTTPMaskMode)
     trace=connect,sendmsg,sendto,sendmmsg
     ;;
-  *) echo "usage: $0 [transports|extended]" >&2; exit 2 ;;
+  *) echo "usage: $0 [transports|trusttunnel|extended]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -f "$work"/{inbound.test,connect.log,results.log}; rmdir "$work"' EXIT
@@ -50,6 +54,12 @@ for name in sys.argv[3:]:
                   for key in passed) for kind in ("Sequential", "Concurrent")]
     if 0 in counts:
         sys.exit("Missing data exchange in " + root)
+    if name.startswith("TrustTunnel_"):
+        for variant in ("", "ECH/", "mTLS/", "mTLS+ECH/"):
+            for mode in ("Sequential", "Concurrent"):
+                target = f"{root}/{variant}{mode}"
+                if target not in passed:
+                    sys.exit("Missing " + target)
     print(f"{name}: {counts[0]} sequential, {counts[1]} concurrent")
 modes = ["auto", "stream-one", "stream-up", "packet-up"] if "Vless_XHTTP" in sys.argv[3:] else []
 for mode in modes:
@@ -73,9 +83,9 @@ with connections.open() as log:
             connects += targets
         else:
             sends += targets
-if "Vless_XHTTP" in sys.argv[3:] and not connects:
+if {"Vless_XHTTP", "TrustTunnel_H2"}.intersection(sys.argv[3:]) and not connects:
     sys.exit("No IP connects traced")
-if "Tuic_TLS" in sys.argv[3:] and not sends:
+if {"Tuic_TLS", "TrustTunnel_QUIC"}.intersection(sys.argv[3:]) and not sends:
     sys.exit("No IP sends traced")
 print(f"IPv4 loopback targets: {connects} connects, {sends} explicit send addresses. {mapped} IPv4-mapped. No other IP targets traced.")
 PY
