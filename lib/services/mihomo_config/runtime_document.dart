@@ -233,6 +233,7 @@ class RuntimeDocument {
           inherited,
           editsIn(store, globalScope),
           conflicts: conflicts,
+          global: true,
         );
 
   Document intent(Document store, {Set<String>? skipped}) {

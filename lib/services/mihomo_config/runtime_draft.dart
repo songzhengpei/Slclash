@@ -22,6 +22,10 @@ class RuntimeDraft {
   late Document values;
   final Set<String> resetKeys = {};
   final Set<String> pinned = {};
+  final Set<String> _namedPins = {};
+  final Set<String> _namedResets = {};
+  bool get changesTemplate => false;
+  String get templateDescription => '';
   bool resetAll = false;
   bool get global => scope == globalScope;
   Document get store => settings.runtimeOverrides;
@@ -29,10 +33,12 @@ class RuntimeDraft {
 
   void _load() {
     inherited = document.forScope(scope, store);
-    initial = overlayEdits(inherited, existing);
+    initial = overlayEdits(inherited, existing, global: global);
     values = deepCopyConfigValue(initial) as Document;
     resetAll = false;
     resetKeys.clear();
+    _namedResets.clear();
+    _namedPins.clear();
     pinned.clear();
   }
 
@@ -44,9 +50,15 @@ class RuntimeDraft {
   void reset([List<String>? path]) {
     if (path == null) {
       resetAll = true;
+      _namedResets.clear();
+      _namedPins.clear();
       pinned.clear();
       values = deepCopyConfigValue(inherited) as Document;
       return;
+    }
+    final name = namedRow(values, path);
+    if (name != null) {
+      _namedResets.add(jsonEncode([path.first, name, ...path.skip(2)]));
     }
     final mapped = correspondingPath(values, inherited, path);
     if (mapped == null) return;
@@ -67,6 +79,19 @@ class RuntimeDraft {
   // Never turn a named row or an entire list into a scalar override.
   void pin(List<String> path) {
     if (path.isEmpty || platformField(path, values)) return;
+    final name = namedRow(values, path);
+    if (name != null && path.length > 2) {
+      final target = valueAt(values, path);
+      final parent = valueAt(values, path.take(path.length - 1));
+      if (target is Map ||
+          target is List ||
+          parent is! Map ||
+          !parent.containsKey(path.last)) {
+        return;
+      }
+      _namedPins.add(jsonEncode([path.first, name, ...path.skip(2)]));
+      return;
+    }
     dynamic parent = values;
     for (final field in path) {
       if (parent is! Map || !parent.containsKey(field)) return;
@@ -77,6 +102,13 @@ class RuntimeDraft {
   }
 
   void update(List<String> path, dynamic value, {bool remove = false}) {
+    final name = namedRow(values, path);
+    if (name != null) {
+      final stable = [path.first, name, ...path.skip(2)];
+      _namedPins.removeWhere(
+        (k) => deepConfigEquals(pathOf(k).take(stable.length).toList(), stable),
+      );
+    }
     pinned.removeWhere(
       (k) => deepConfigEquals(pathOf(k).take(path.length).toList(), path),
     );
@@ -107,8 +139,42 @@ class RuntimeDraft {
         a.length <= b.length && deepConfigEquals(b.take(a.length).toList(), a);
     final changed = changes;
     final reset = resetKeys.map(pathOf).toList();
+    final named = <String>{};
+    for (final section in namedCollections) {
+      final key = jsonEncode([section]);
+      final previous = resetAll || resetKeys.contains(key)
+          ? <String, dynamic>{}
+          : Document.from(existing[key] as Map? ?? {});
+      if (previous['nodes'] == null &&
+          !_namedPins.any((k) => pathOf(k).first == section)) {
+        continue;
+      }
+      named.add(key);
+      if (!changed.any((c) => c.path.first == section) &&
+          !_namedResets.any((k) => pathOf(k).first == section) &&
+          !_namedPins.any((k) => pathOf(k).first == section)) {
+        edits[key] = previous;
+        continue;
+      }
+      final merged = mergeNamedIntent(
+        section: section,
+        inherited: inherited,
+        initial: initial,
+        values: values,
+        previous: previous,
+        fresh: Document.from(edits[key] as Map? ?? {}),
+        resets: _namedResets,
+        pins: _namedPins,
+      );
+      if (merged.isEmpty) {
+        edits.remove(key);
+      } else {
+        edits[key] = merged;
+      }
+    }
     if (!resetAll) {
       for (final entry in existing.entries) {
+        if (named.contains(entry.key)) continue;
         final path = pathOf(entry.key);
         if (reset.any((p) => prefix(p, path)) ||
             changed.any((c) => prefix(c.path, path) || prefix(path, c.path))) {

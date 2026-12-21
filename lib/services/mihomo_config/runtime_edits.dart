@@ -67,7 +67,7 @@ List<String>? correspondingPath(
 String _fingerprint(dynamic value) =>
     sha256.convert(utf8.encode(jsonEncode(value))).toString();
 
-const _named = {'proxies', 'proxy-groups', 'listeners'};
+const namedCollections = {'proxies', 'proxy-groups', 'listeners'};
 Map<String, Document>? _byName(List items) {
   final indexed = <String, Document>{};
   for (final item in items) {
@@ -79,6 +79,157 @@ Map<String, Document>? _byName(List items) {
     indexed[item['name'] as String] = Document.from(item);
   }
   return indexed;
+}
+
+// A list index is a display coordinate, never a durable row identity.
+String? namedRow(Document values, List<String> path) {
+  if (path.length < 2 || !namedCollections.contains(path.first)) return null;
+  final rows = values[path.first];
+  final name = valueAt(values, [...path.take(2), 'name']);
+  if (name is! String ||
+      rows is! List ||
+      rows.where((e) => e is Map && e['name'] == name).length != 1) {
+    return null;
+  }
+  return name;
+}
+
+final _credentialKey = RegExp(
+  r'(^|[-_])(auth|authentication|pass|password|passwd|users?|username|secret|token|uuid|key|psk|certificate|cert|cookie|headers?|tls-crypt|obfs|url|private|ss-config|vmess-config|global-ua|override-expr)([-_]|$)',
+  caseSensitive: false,
+);
+
+bool _privateData(dynamic v) {
+  if (v is Map) {
+    return v.entries.any(
+      (e) => _credentialKey.hasMatch(e.key.toString()) || _privateData(e.value),
+    );
+  }
+  if (v is List) return v.any(_privateData);
+  return v is String && (v.contains('://') || v.contains('-----BEGIN '));
+}
+
+bool sensitiveOverride(String key, dynamic edit) {
+  if (edit is! Map) return true;
+  if (edit['remove'] == true) return false;
+  if (edit['nodes'] case final Map nodes) {
+    return _privateData(edit['add']) ||
+        nodes.values.any(
+          (node) =>
+              node is! Map ||
+              node.entries.any(
+                (e) => sensitiveOverride(e.key as String, e.value),
+              ),
+        );
+  }
+  return pathOf(key).any(_credentialKey.hasMatch) || _privateData(edit['set']);
+}
+
+bool _hasSecrets(Document edits) =>
+    edits.entries.any((e) => sensitiveOverride(e.key, e.value));
+
+// Never store an unedited endpoint or any original credential in the delta.
+Document _identity(Document before, Document changes) => {
+  'type': before['type'],
+  if (_hasSecrets(changes))
+    'peer': _fingerprint([before['server'], before['port'], before['listen']]),
+};
+
+bool _matchesIdentity(dynamic identity, Document row, Document changes) {
+  if (identity is! Map) return row['type'] == null && !_hasSecrets(changes);
+  if (identity['type'] != row['type']) return false;
+  return !_hasSecrets(changes) ||
+      identity['peer'] == _identity(row, changes)['peer'];
+}
+
+Document namedDelta(
+  Map<String, Document> before,
+  Document nodes, {
+  Iterable<String> removed = const [],
+}) => {
+  'nodes': nodes,
+  'version': 2,
+  'identities': {
+    for (final name in {...nodes.keys, ...removed})
+      if (before[name] != null)
+        name: _identity(
+          before[name]!,
+          Document.from(nodes[name] as Map? ?? {}),
+        ),
+  },
+};
+
+/// Build a new delta for the touched leaves without reinterpreting an old
+/// explicit choice as inheritance when the source temporarily agrees with it.
+/// Pins and resets use names so that a subsequent reorder cannot retarget them.
+Document mergeNamedIntent({
+  required String section,
+  required Document inherited,
+  required Document initial,
+  required Document values,
+  required Document previous,
+  required Document fresh,
+  required Set<String> resets,
+  required Set<String> pins,
+}) {
+  Map<String, Document>? rows(Document doc) {
+    final list = doc[section];
+    return list is List ? _byName(list) : null;
+  }
+
+  final base = rows(inherited);
+  final now = rows(values);
+  final start = rows(initial);
+  if (base == null ||
+      now == null ||
+      start == null ||
+      fresh.isNotEmpty && fresh['nodes'] == null) {
+    return fresh;
+  }
+  final nodes = Document.from(fresh['nodes'] as Map? ?? {});
+  final identities = Document.from(fresh['identities'] as Map? ?? {});
+  final oldIdentities = previous['identities'] as Map? ?? {};
+  bool prefix(List<String> a, List<String> b) =>
+      a.length <= b.length && deepConfigEquals(a, b.take(a.length).toList());
+  final reset = resets.map(pathOf).where((p) => p.first == section).toList();
+  for (final entry in (previous['nodes'] as Map? ?? {}).entries) {
+    final name = entry.key as String;
+    // Explicit deletion of a row supersedes all of its old choices.
+    if (start.containsKey(name) && !now.containsKey(name)) continue;
+    final touched = diffStructuralChanges(start[name] ?? {}, now[name] ?? {});
+    final choices = Document.from(nodes[name] as Map? ?? {});
+    for (final leaf in (entry.value as Map).entries) {
+      final path = pathOf(leaf.key as String);
+      if (reset.any((r) => prefix(r, [section, name, ...path])) ||
+          touched.any((c) => prefix(c.path, path) || prefix(path, c.path))) {
+        continue;
+      }
+      choices[leaf.key as String] = leaf.value;
+    }
+    if (choices.isEmpty) continue;
+    nodes[name] = choices;
+    if (oldIdentities.containsKey(name)) {
+      final guard = oldIdentities[name] as Map;
+      if (!identities.containsKey(name) ||
+          guard['type'] != base[name]?['type'] ||
+          guard.containsKey('peer') && _hasSecrets(choices)) {
+        identities[name] = guard;
+      }
+    } else if (previous['version'] != 2) {
+      identities.remove(name);
+    }
+  }
+  for (final pin in pins.map(pathOf).where((p) => p.first == section)) {
+    final name = pin[1];
+    if (!now.containsKey(name) || !base.containsKey(name)) continue;
+    final path = pin.sublist(2);
+    final choices = Document.from(nodes[name] as Map? ?? {});
+    choices[jsonEncode(path)] = {'set': valueAt(now[name], path)};
+    nodes[name] = choices;
+    identities[name] = _identity(base[name]!, choices);
+  }
+  if (nodes.isEmpty && fresh.isEmpty) return {};
+  return {...fresh, 'version': 2, 'nodes': nodes, 'identities': identities};
 }
 
 /// Persist only changed leaves. A node edit follows its name through provider
@@ -113,7 +264,7 @@ Document makeEdits(Document inherited, Document draft) {
     final key = jsonEncode(path);
     final old = valueAt(inherited, path);
     final next = change.value;
-    if (_named.contains(path.last) &&
+    if (namedCollections.contains(path.last) &&
         (old == null || old is List) &&
         next is List &&
         next.isNotEmpty) {
@@ -133,7 +284,7 @@ Document makeEdits(Document inherited, Document draft) {
             .toList();
         final natural = [...before.keys.where(after.containsKey), ...added];
         edits[key] = {
-          'nodes': nodes,
+          ...namedDelta(before, nodes, removed: removed),
           if (old == null) 'allowMissing': true,
           if (removed.isNotEmpty) 'removed': removed,
           if (added.isNotEmpty)
@@ -158,7 +309,7 @@ Document makeEdits(Document inherited, Document draft) {
       else
         'set': next,
       if (old is List &&
-          (_named.contains(path.last) ||
+          (namedCollections.contains(path.last) ||
               path.first == 'rules' ||
               path.first == 'sub-rules'))
         'base': _fingerprint(old),
@@ -167,13 +318,22 @@ Document makeEdits(Document inherited, Document draft) {
   return edits;
 }
 
-Document overlayEdits(Document base, Document edits, {Set<String>? conflicts}) {
+Document overlayEdits(
+  Document base,
+  Document edits, {
+  Set<String>? conflicts,
+  bool global = false,
+}) {
   if (edits.isEmpty) return base;
   final changes = <StructuralChange>[];
   for (final entry in edits.entries) {
     final path = pathOf(entry.key);
     final edit = entry.value as Map;
     final old = valueAt(base, path);
+    if (global && sensitiveOverride(entry.key, edit)) {
+      conflicts?.add(entry.key);
+      continue;
+    }
     if (edit['newProvider'] == true && old != null) {
       conflicts?.add(entry.key);
       continue;
@@ -197,18 +357,33 @@ Document overlayEdits(Document base, Document edits, {Set<String>? conflicts}) {
         conflicts?.add(entry.key);
         continue;
       }
+      final identities = edit['identities'] as Map? ?? {};
+      final bad = <(String, List<String>)>[];
       for (final node in nodes.entries) {
         final name = node.key as String;
         if (!index.containsKey(name)) {
           conflicts?.add(entry.key);
           continue;
         }
-        index[name] = overlayEdits(
-          index[name]!,
-          Document.from(node.value as Map),
-        );
+        final leaves = Document.from(node.value as Map);
+        if (!_matchesIdentity(identities[name], index[name]!, leaves)) {
+          for (final key in leaves.keys) {
+            bad.add((name, pathOf(key)));
+          }
+          continue;
+        }
+        final nested = <String>{};
+        index[name] = overlayEdits(index[name]!, leaves, conflicts: nested);
+        for (final key in nested) {
+          bad.add((name, pathOf(key)));
+        }
       }
       for (final name in edit['removed'] as List? ?? []) {
+        if (index[name] != null &&
+            !_matchesIdentity(identities[name], index[name]!, {})) {
+          conflicts?.add(entry.key);
+          continue;
+        }
         index.remove(name);
       }
       final added = edit['add'] as Map? ?? {};
@@ -224,6 +399,17 @@ Document overlayEdits(Document base, Document edits, {Set<String>? conflicts}) {
         ...List<String>.from(edit['order'] as List? ?? []),
         ...index.keys,
       };
+      if (bad.isNotEmpty) {
+        final positions = {
+          for (final (i, n) in names.where(index.containsKey).indexed) n: i,
+        };
+        for (final (name, leaf) in bad) {
+          final i = positions[name];
+          conflicts?.add(
+            i == null ? entry.key : jsonEncode([...path, '$i', ...leaf]),
+          );
+        }
+      }
       changes.add(
         StructuralChange.set(path, [
           for (final name in names)
