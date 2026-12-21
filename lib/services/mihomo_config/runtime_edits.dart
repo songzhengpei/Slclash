@@ -235,7 +235,33 @@ String _optionName(String key) =>
 // the common (server, port) tuple. Guard both directions: replaying credentials
 // on a new peer, and replaying a selector over new upstream credentials.
 const _tlsPeer = {'sni', 'skip-cert-verify', 'name-cert-verify', 'fingerprint'};
+const _accountTls = {
+  'username',
+  'tls',
+  'certificate',
+  'private-key',
+  ..._tlsPeer,
+};
 const _peerSelectors = {
+  'http': _accountTls,
+  'socks5': {
+    'username',
+    'tls',
+    'certificate',
+    'private-key',
+    'skip-cert-verify',
+    'name-cert-verify',
+    'fingerprint',
+  },
+  'gost-relay': {'forward', ..._accountTls},
+  'trusttunnel': {
+    'username',
+    'quic',
+    'certificate',
+    'private-key',
+    ..._tlsPeer,
+  },
+  'ssh': {'username', 'host-key', 'host-key-algorithms', 'private-key'},
   'hysteria2': {'ports', 'realm-opts', 'obfs', ..._tlsPeer},
   'tuic': {'ip', 'uuid', 'token', 'disable-sni', ..._tlsPeer},
   'mieru': {'port-range', 'username', 'transport'},
@@ -249,6 +275,23 @@ bool _changesTransport(Document changes, [Object? type]) =>
           ? _peerSelectors.values.any((names) => names.contains(field))
           : _peerSelectors[type]?.contains(field) == true) {
         return true;
+      }
+      if (type == 'http' || type == null) {
+        // Changing a custom auth header, or removing a password that used
+        // to shadow it, can activate the other authentication mechanism.
+        if (field == 'headers' &&
+            (p.length == 1 || _optionName(p[1]) == 'proxy-authorization')) {
+          return true;
+        }
+        if (field == 'password') {
+          final change = changes[key];
+          if (change is! Map ||
+              change['remove'] == true ||
+              change['set'] == null ||
+              change['set'] == '') {
+            return true;
+          }
+        }
       }
       if (field == 'obfs-opts') {
         return p.length == 1 || _optionName(p[1]) == 'mode';
@@ -321,6 +364,21 @@ String? _peerFingerprint(Document row) {
     // Older deltas have no evidence about alternate endpoints. Require fresh
     // confirmation even when a selector has disappeared since the edit.
     values.add(row['type']);
+    if (row['type'] == 'http') {
+      final headers = decoderKey(row, 'headers');
+      if (headers.ambiguous) return null;
+      final map = row[headers.key];
+      if (map != null && map is! Map) return null;
+      // HTTP field names are case-insensitive, but the core stores them in a
+      // case-sensitive map. Do not let a second spelling introduce a second
+      // credential when a local Basic password is replayed.
+      values.add({
+        if (map is Map)
+          for (final entry in map.entries)
+            if (entry.key.toString().toLowerCase() == 'proxy-authorization')
+              entry.key: entry.value,
+      });
+    }
     for (final name in selectors) {
       final field = decoderKey(row, name);
       if (field.ambiguous) return null;

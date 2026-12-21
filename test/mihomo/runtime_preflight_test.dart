@@ -7,6 +7,96 @@ void main() {
   const source = (source: <String, dynamic>{}, normalized: <String, dynamic>{});
   const input = RuntimeInput(source, {}, '1/a', version: 'first');
   test(
+    'search and YAML use the same account checks before native validation',
+    () async {
+      for (final (row, field) in <(Document, String)>[
+        (
+          {
+            'type': 'trusttunnel',
+            'QUIC': true,
+            'alpn': ['h2'],
+          },
+          'alpn',
+        ),
+        (
+          {'type': 'socks5', 'username': 'PRIVATE', 'password': '界' * 86},
+          'password',
+        ),
+        ({'type': 'gost-relay', 'Password': 'a' * 256}, 'password'),
+        (
+          {'type': 'http', 'TLS': 1, 'private_key': 'PRIVATE'},
+          'certificate / private-key',
+        ),
+        (
+          {'type': 'ssh', 'USERNAME': 'PRIVATE', 'Username': 'PRIVATE'},
+          'username',
+        ),
+      ]) {
+        for (final inline in [false, true]) {
+          final fields = <String, dynamic>{
+            if (inline)
+              'proxy-providers': {
+                'PRIVATE': {
+                  'type': 'inline',
+                  'payload': [row],
+                },
+              }
+            else
+              'proxies': [row],
+          };
+          final target = inline
+              ? 'proxy-providers[0].payload[0]'
+              : 'proxies[0]';
+          final preview = RuntimeDocument(input, {}, fields, {}, false, false);
+          await expectLater(
+            validatePreview(
+              preview,
+              2,
+              (_) async => fail('invalid account forwarded'),
+            ),
+            throwsA(
+              isA<InvalidDraft>().having(
+                (e) => e.field,
+                'field',
+                '$target.$field',
+              ),
+            ),
+          );
+        }
+      }
+      final valid = RuntimeDocument(
+        input,
+        {},
+        {
+          'proxies': [
+            {'type': 'socks5', 'password': '界' * 86},
+            {'type': 'http', 'tls': false, 'private-key': 'PRIVATE'},
+            {
+              'type': 'trusttunnel',
+              'quic': true,
+              'alpn': ['h2', 'h3'],
+            },
+          ],
+          'listeners': [
+            {'type': 'http', 'tls': true, 'private-key': 'PRIVATE'},
+          ],
+          'proxy-providers': {
+            'PRIVATE': {'type': 'http', 'url': 'PRIVATE'},
+          },
+        },
+        {},
+        false,
+        false,
+      );
+      var calls = 0;
+      await validatePreview(valid, 1, (_) async {
+        calls++;
+        return '';
+      });
+      expect(calls, 1);
+    },
+  );
+  test(
     'TUIC YAML trial reports only a safe path and skips invalid credentials',
     () async {
       const bad = {'type': 'tuic', 'uuid': 'PRIVATE', 'password': 'PRIVATE'};

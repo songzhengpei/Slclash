@@ -65,36 +65,3 @@ String? tuicAuthIssue(Map row, {required bool listener, bool editing = false}) {
   }
   return _tuicId(fields['uuid']) == null ? 'uuid' : null;
 }
-
-/// Check only materialized rows. Remote payloads must never be fetched during
-/// preview. Use an ordinal, never a provider or account name, in diagnostics.
-String? tuicDocumentIssue(Map doc) {
-  String? rows(dynamic values, String section, {bool listener = false}) {
-    if (values is! List) return null;
-    for (final (index, row) in values.indexed) {
-      if (row is! Map || row['type'] != 'tuic') continue;
-      final key = tuicAuthIssue(row, listener: listener);
-      if (key != null) return '$section[$index].$key';
-    }
-    return null;
-  }
-
-  final direct =
-      rows(doc['proxies'], 'proxies') ??
-      rows(doc['listeners'], 'listeners', listener: true);
-  if (direct != null) return direct;
-  final legacy = doc['tuic-server'];
-  if (legacy is Map && legacy['enable'] == true) {
-    final key = tuicAuthIssue(legacy, listener: true);
-    if (key != null) return 'tuic-server.$key';
-  }
-  final providers = doc['proxy-providers'];
-  if (providers is Map) {
-    for (final (i, source) in providers.values.indexed) {
-      if (source is! Map) continue;
-      final issue = rows(source['payload'], 'proxy-providers[$i].payload');
-      if (issue != null) return issue;
-    }
-  }
-  return null;
-}
