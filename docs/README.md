@@ -10,3 +10,5 @@
 - [Android 诊断工具](../tools/perf/README.md) · ADB 工具命令和测试包说明。
 
 项目介绍见 [README](../README.md)，仓库协作规则见 [AGENTS.md](../AGENTS.md)。
+
+- [运行配置与全界面后续验收](runtime-audit/README.md)
