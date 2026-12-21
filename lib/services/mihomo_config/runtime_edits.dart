@@ -50,7 +50,7 @@ Document globalFor(Document store, String owner) {
             ids[name] is Map &&
             guard['type'] == ids[name]['type'] &&
             !_redirects(public) &&
-            !_changesTransport(public);
+            !_changesTransport(public, guard['type']);
         nodes[name] = {
           if (compatible) ...public,
           ...Document.from(row.value as Map),
@@ -85,7 +85,8 @@ Document globalFor(Document store, String owner) {
     final name = node.key as String;
     final leaves = Document.from(node.value as Map);
     final guarded =
-        (_changesTransport(leaves) || _redirects(leaves)) &&
+        (_changesTransport(leaves, edit['identities']?[name]?['type']) ||
+            _redirects(leaves)) &&
         _hasSecrets(leaves);
     for (final leaf in leaves.entries) {
       final group = guarded || sensitiveOverride(leaf.key, leaf.value)
@@ -230,14 +231,30 @@ bool _hasSecrets(Document edits) =>
 String _optionName(String key) =>
     key.toLowerCase().replaceAll('ſ', 's').replaceAll('_', '-');
 
-bool _changesTransport(Document changes) => changes.keys.any((key) {
-  final p = pathOf(key);
-  final field = _optionName(p.first);
-  if (field == 'obfs-opts') {
-    return p.length == 1 || _optionName(p[1]) == 'mode';
-  }
-  return const {'type', 'network', 'plugin', 'url', 'path'}.contains(field);
-});
+// These protocols may select a different peer or account without changing
+// the common (server, port) tuple. Guard both directions: replaying credentials
+// on a new peer, and replaying a selector over new upstream credentials.
+const _tlsPeer = {'sni', 'skip-cert-verify', 'name-cert-verify', 'fingerprint'};
+const _peerSelectors = {
+  'hysteria2': {'ports', 'realm-opts', 'obfs', ..._tlsPeer},
+  'tuic': {'ip', 'uuid', 'token', 'disable-sni', ..._tlsPeer},
+  'mieru': {'port-range', 'username', 'transport'},
+};
+
+bool _changesTransport(Document changes, [Object? type]) =>
+    changes.keys.any((key) {
+      final p = pathOf(key);
+      final field = _optionName(p.first);
+      if (type == null
+          ? _peerSelectors.values.any((names) => names.contains(field))
+          : _peerSelectors[type]?.contains(field) == true) {
+        return true;
+      }
+      if (field == 'obfs-opts') {
+        return p.length == 1 || _optionName(p[1]) == 'mode';
+      }
+      return const {'type', 'network', 'plugin', 'url', 'path'}.contains(field);
+    });
 
 // A plugin can change while the node's type, address and port stay the same.
 // Bind option edits to the decoded branch without pinning unrelated fields.
@@ -280,8 +297,8 @@ String? _pluginIdentity(Document row) {
   ]);
 }
 
-bool changesEndpoint(Document changes) =>
-    _redirects(changes) || _changesTransport(changes);
+bool changesEndpoint(Document changes, {Object? type}) =>
+    _redirects(changes) || _changesTransport(changes, type);
 
 bool _redirects(Document changes) => changes.keys.any(
   (key) => const {
@@ -299,6 +316,17 @@ String? _peerFingerprint(Document row) {
     if (field.ambiguous) return null;
     values.add(row[field.key]);
   }
+  final selectors = _peerSelectors[row['type']];
+  if (selectors != null) {
+    // Older deltas have no evidence about alternate endpoints. Require fresh
+    // confirmation even when a selector has disappeared since the edit.
+    values.add(row['type']);
+    for (final name in selectors) {
+      final field = decoderKey(row, name);
+      if (field.ambiguous) return null;
+      values.add([field.key, row[field.key]]);
+    }
+  }
   return _fingerprint(values);
 }
 
@@ -312,7 +340,8 @@ Document _identity(Document before, Document changes) => {
   'type': before['type'],
   if (_editsPlugin(changes)) 'pluginIdentity': _pluginIdentity(before),
   if (_redirects(changes)) 'sourceAuth': _authFingerprint(before),
-  if (_changesTransport(changes)) 'sourceRow': _fingerprint(before),
+  if (_changesTransport(changes, before['type']))
+    'sourceRow': _fingerprint(before),
   if (_hasSecrets(changes)) 'peer': _peerFingerprint(before),
 };
 
@@ -325,7 +354,7 @@ bool _matchesIdentity(dynamic identity, Document row, Document changes) {
     final branch = _pluginIdentity(row);
     if (branch == null || identity['pluginIdentity'] != branch) return false;
   }
-  if (_changesTransport(changes) &&
+  if (_changesTransport(changes, row['type']) &&
       identity['sourceRow'] != _fingerprint(row)) {
     return false;
   }

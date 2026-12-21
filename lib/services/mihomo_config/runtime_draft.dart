@@ -275,7 +275,12 @@ class RuntimeDraft {
       if (edit['nodes'] is! Map || old['nodes'] is! Map) continue;
       for (final node in (edit['nodes'] as Map).entries) {
         final existing = old['nodes'][node.key];
-        if (existing is! Map || !changesEndpoint(Document.from(existing))) {
+        final identity = old['identities']?[node.key];
+        if (existing is! Map ||
+            !changesEndpoint(
+              Document.from(existing),
+              type: identity is Map ? identity['type'] : null,
+            )) {
           continue;
         }
         if ((node.value as Map).entries.any(

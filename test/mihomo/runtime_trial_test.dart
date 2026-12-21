@@ -39,6 +39,39 @@ RuntimeTrial trial(RuntimeDraft d, List<TrialImpact> impacts) => RuntimeTrial(
 );
 
 void main() {
+  test('a shared selector is checked against the actual protocol', () async {
+    for (final type in ['tuic', 'hysteria2', 'trojan']) {
+      final source = <String, dynamic>{
+        'proxies': [
+          {
+            'type': type,
+            'name': 'same',
+            'server': 'node.invalid',
+            'port': 443,
+            'password': 'old',
+          },
+        ],
+      };
+      final first = RuntimeDraft(await materialize(source, {}), settings)
+        ..switchScope(true)
+        ..update(['proxies', '0', 'sni'], 'tls.invalid');
+      final store = first.proposed;
+      final second =
+          RuntimeDraft(
+              await materialize(source, store),
+              settings.copyWith(runtimeOverrides: store),
+            )
+            ..switchScope(true)
+            ..update(['proxies', '0', 'password'], 'local');
+      expect(
+        second.endpointConflicts.isNotEmpty,
+        type != 'trojan',
+        reason: type,
+      );
+      if (type != 'trojan') expect(second.proposed, store);
+    }
+  });
+
   configureAuditFonts();
   test(
     'legacy snapshot is idempotent, scoped, and cannot overwrite a later change',
