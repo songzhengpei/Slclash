@@ -2,6 +2,23 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7360 阶段交付
+
+[改前改后与 8 组日夜对照](datagram.md) · [构建源码 6795a3ab](https://github.com/songzhengpei/Slclash/commit/6795a3aba4fe3a2b12a65e18a0cb8fd756a4a2ef) · [独立复查](independent.md) · [逐项状态](tasks.csv)
+
+**在旧版为 Hysteria2、Mieru、TUIC 保存过敏感覆写时，请留意升级后的冲突提示。** 缺少身份依据的旧记录会暂停重放。先检查订阅当前目标，再选择重新设置或恢复跟随。
+
+- 端口和认证分组靠前，Hysteria2 切换混淆不混用密码。TUIC 提前检查用户标识和空令牌。Mieru 提示端口互斥。
+- 修复同名节点改变实际目标、账号或 TLS 策略后仍沿用旧凭据的风险。已核对 6 条本机转发链路和 4 组撤销、恢复信任的结果。
+- 全仓 Flutter 2,685 项通过，3 项已知跳过。手机、长期观察、正式版和 Beta 真实升级等仍未验收。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7360/SlClash7360.apk)|`feb4cd06e19bda6bee3fffe377d2c67348e5b280cfd7e3eaba9f58830b950521`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7360/SlClash7360.zip)|`b6cfce48056d836be3e2ac9a9ff48e29343629846c413a1c660929940303f70e`|
+
+沿用 QA17 独立签名，包名 `com.slclash.app.qa17.profile`，版本码 `1793167360`。12 个原生库通过 16 KiB 对齐检查。ZIP 内 APK 与直装包一致。APK、ZIP 和[校验摘要](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7360/SHA256.txt)已从公开分支回下载并逐字节核对。[仅含这 3 个文件的分支](https://github.com/songzhengpei/Slclash/tree/08d6a48063f42bd7a5862db0d53514d7eb94c1e9)与旧版分别保留。未触发正式版或 Beta 发布。
+
 ## 7359 阶段交付
 
 [切换前后的实际区别与复验](isolation.md) · [构建源码 66bde7a1](https://github.com/songzhengpei/Slclash/commit/66bde7a152f197e72f9dc7993df2b2020a37ea33) · [独立复验](independent.md) · [配置核对表](consumers.md)
