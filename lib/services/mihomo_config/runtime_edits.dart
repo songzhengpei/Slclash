@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import 'decoder_key.dart';
 import 'source_config.dart';
 import 'structural_config_diff.dart';
 
@@ -191,14 +192,16 @@ String? namedRow(Document values, List<String> path) {
 final privateFieldPattern = RegExp(
   r'(^|[-_])(seed|short-id|ca|auth|authentication|pass|password|passwd|users?|username|secret|token|uuid|key|psk|certificate|cert|cookie|headers?|tls-crypt|obfs|url|private|ss-config|vmess-config|global-ua|override-expr)([-_]|$)',
   caseSensitive: false,
+  unicode: true,
 );
+
+bool privateOptionName(String name) =>
+    privateFieldPattern.hasMatch(_optionName(name));
 
 bool _privateData(dynamic v) {
   if (v is Map) {
     return v.entries.any(
-      (e) =>
-          privateFieldPattern.hasMatch(e.key.toString()) ||
-          _privateData(e.value),
+      (e) => privateOptionName(e.key.toString()) || _privateData(e.value),
     );
   }
   if (v is List) return v.any(_privateData);
@@ -218,48 +221,109 @@ bool sensitiveOverride(String key, dynamic edit) {
               ),
         );
   }
-  return pathOf(key).any(privateFieldPattern.hasMatch) ||
-      _privateData(edit['set']);
+  return pathOf(key).any(privateOptionName) || _privateData(edit['set']);
 }
 
 bool _hasSecrets(Document edits) =>
     edits.entries.any((e) => sensitiveOverride(e.key, e.value));
 
-bool _changesTransport(Document changes) => changes.keys.any(
+String _optionName(String key) =>
+    key.toLowerCase().replaceAll('ſ', 's').replaceAll('_', '-');
+
+bool _changesTransport(Document changes) => changes.keys.any((key) {
+  final p = pathOf(key);
+  final field = _optionName(p.first);
+  if (field == 'obfs-opts') {
+    return p.length == 1 || _optionName(p[1]) == 'mode';
+  }
+  return const {'type', 'network', 'plugin', 'url', 'path'}.contains(field);
+});
+
+// A plugin can change while the node's type, address and port stay the same.
+// Bind option edits to the decoded branch without pinning unrelated fields.
+bool _editsPlugin(Document changes) => changes.keys.any(
   (key) => const {
-    'type',
-    'network',
-    'plugin',
-    'url',
-    'path',
-  }.contains(pathOf(key).first),
+    'plugin-opts',
+    'obfs-opts',
+  }.contains(_optionName(pathOf(key).first)),
 );
+
+String? _pluginIdentity(Document row) {
+  final plugin = decoderKey(row, 'plugin');
+  final obfs = decoderKey(row, 'obfs-opts');
+  if (plugin.ambiguous ||
+      obfs.ambiguous ||
+      decoderKey(row, 'plugin-opts').ambiguous) {
+    return null;
+  }
+  final opts = row[obfs.key];
+  if (opts != null && opts is! Map) return null;
+  final mode = decoderKey(
+    opts as Map? ?? const {},
+    'mode',
+    replaceUnderscores: false,
+  );
+  if (mode.ambiguous) return null;
+  // Different key spellings could otherwise leave two competing values after
+  // replay. Store only a digest, never credentials or the original block.
+  return _fingerprint([
+    plugin.key,
+    row[plugin.key],
+    obfs.key,
+    mode.key,
+    opts?[mode.key],
+    for (final name in ['plugin-opts', 'obfs-opts', 'server', 'port'])
+      [
+        for (final k in row.keys)
+          if (_optionName(k) == name) k,
+      ]..sort(),
+  ]);
+}
 
 bool changesEndpoint(Document changes) =>
     _redirects(changes) || _changesTransport(changes);
 
 bool _redirects(Document changes) => changes.keys.any(
-  (key) => const {'server', 'port', 'listen'}.contains(pathOf(key).first),
+  (key) => const {
+    'server',
+    'port',
+    'listen',
+  }.contains(_optionName(pathOf(key).first)),
 );
+// Use the same endpoint as the decoder, including compatible key casing.
+// Keep the existing digest for unambiguous, canonically spelled endpoints.
+String? _peerFingerprint(Document row) {
+  final values = <dynamic>[];
+  for (final name in ['server', 'port', 'listen']) {
+    final field = decoderKey(row, name);
+    if (field.ambiguous) return null;
+    values.add(row[field.key]);
+  }
+  return _fingerprint(values);
+}
+
 String _authFingerprint(Document row) => _fingerprint({
   for (final e in row.entries)
-    if (privateFieldPattern.hasMatch(e.key) || _privateData(e.value))
-      e.key: e.value,
+    if (privateOptionName(e.key) || _privateData(e.value)) e.key: e.value,
 });
 
 // Never store an unedited endpoint or any original credential in the delta.
 Document _identity(Document before, Document changes) => {
   'type': before['type'],
+  if (_editsPlugin(changes)) 'pluginIdentity': _pluginIdentity(before),
   if (_redirects(changes)) 'sourceAuth': _authFingerprint(before),
   if (_changesTransport(changes)) 'sourceRow': _fingerprint(before),
-  if (_hasSecrets(changes))
-    'peer': _fingerprint([before['server'], before['port'], before['listen']]),
+  if (_hasSecrets(changes)) 'peer': _peerFingerprint(before),
 };
 
 bool _matchesIdentity(dynamic identity, Document row, Document changes) {
   if (identity is! Map) return row['type'] == null && !_hasSecrets(changes);
   if (identity['incompatible'] == true || identity['type'] != row['type']) {
     return false;
+  }
+  if (_editsPlugin(changes)) {
+    final branch = _pluginIdentity(row);
+    if (branch == null || identity['pluginIdentity'] != branch) return false;
   }
   if (_changesTransport(changes) &&
       identity['sourceRow'] != _fingerprint(row)) {
@@ -268,8 +332,9 @@ bool _matchesIdentity(dynamic identity, Document row, Document changes) {
   if (_redirects(changes) && identity['sourceAuth'] != _authFingerprint(row)) {
     return false;
   }
-  return !_hasSecrets(changes) ||
-      identity['peer'] == _identity(row, changes)['peer'];
+  if (!_hasSecrets(changes)) return true;
+  final peer = _peerFingerprint(row);
+  return peer != null && identity['peer'] == peer;
 }
 
 Document namedDelta(

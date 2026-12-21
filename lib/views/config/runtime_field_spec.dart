@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/services/mihomo_config/decoder_key.dart';
@@ -11,6 +12,8 @@ import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 
 part 'runtime_rule_tree.dart';
 part 'runtime_protocol_model.dart';
+part 'runtime_plugin_spec.dart';
+part 'runtime_transport_validation.dart';
 
 const _policies = {
   'dns/nameserver-policy',
@@ -186,6 +189,12 @@ class RuntimeFieldSpec {
     if (path.length < 3 || !decoder) return null;
     final type = _owner(root, path, 'type');
     if (type is! String) return null;
+    if (type == 'snell' && pattern == 'proxies/*/version') {
+      return t(
+        '默认版本 1。版本 5 按 4 运行，版本 6 的密钥需 12–255 字节。',
+        'Defaults to v1. v5 runs as v4. v6 requires a 12–255 byte key.',
+      );
+    }
     if (type == 'masque' && pattern == 'proxies/*/name-cert-verify') {
       return t(
         '当前 MASQUE 将此项保留为占位字段，不校验证书名称。',
@@ -363,6 +372,34 @@ class RuntimeFieldSpec {
     if (pattern == 'proxies/*/plugin') {
       return runtimeProtocolFields['proxies/*/plugin-opts']!.keys.toList();
     }
+    if (const {
+      'proxies/*/plugin-opts/version-hint',
+      'proxies/*/obfs-opts/version-hint',
+      'proxies/*/restls-opts/version-hint',
+      'proxies/*/xhttp-opts/download-settings/restls-opts/version-hint',
+    }.contains(pattern)) {
+      return const ['tls12', 'tls13'];
+    }
+    if (pattern == 'proxies/*/plugin-opts/mode') {
+      return pluginModes(_owner(root, path, 'plugin'));
+    }
+    if (snellSelector) {
+      return [
+        if (_transportInt(_owner(root, path, 'version')) != 6) ...[
+          'http',
+          'tls',
+        ],
+        'shadow-tls',
+        'restls',
+        'jls',
+      ];
+    }
+    if (pattern == 'proxies/*/mode' && _owner(root, path, 'type') == 'snell') {
+      return const ['default', 'unshaped', 'unsafe-raw'];
+    }
+    if (pattern == 'proxies/*/xhttp-opts/mode') {
+      return const ['auto', 'stream-one', 'stream-up', 'packet-up'];
+    }
     if (pattern == 'proxies/*/network') {
       return switch (_owner(root, path, 'type')) {
         'vmess' => ['tcp', 'ws', 'http', 'h2', 'grpc', 'mekya', 'mkcp', 'kcp'],
@@ -374,6 +411,12 @@ class RuntimeFieldSpec {
     }
     return _choices[pattern];
   }
+
+  // Search results and the nested editor must dispatch mode changes
+  // through the same isolated Snell draft, including inline provider rows.
+  bool get snellSelector =>
+      pattern == 'proxies/*/obfs-opts/mode' &&
+      _owner(root, path, 'type') == 'snell';
 
   bool get protocolSelector =>
       path.last == 'type' && (namedParent || _providersPath.contains(parent)) ||

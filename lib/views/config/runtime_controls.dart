@@ -614,7 +614,18 @@ class RuntimeFieldControl {
             secret: scheme != 'rcode',
           ),
         ] else if (options != null)
-          select(t('请选择', 'Select'), text, options, (v) => text = v)
+          select(
+            t('请选择', 'Select'),
+            text,
+            options,
+            (v) => text = v,
+            labels: {
+              if (_secret(spec.path) &&
+                  text.isNotEmpty &&
+                  !options.contains(text))
+                text: t('保留原值', 'Keep original'),
+            },
+          )
         else if (kind != 'null')
           input(
             'value-$_selection',

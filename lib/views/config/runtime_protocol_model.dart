@@ -1,5 +1,96 @@
 part of 'runtime_field_spec.dart';
 
+// KCP and mKCP are two spellings of the same VMess transport.
+Object? _transportKey(Object? key) => key == 'kcp' ? 'mkcp' : key;
+
+bool _matchesTransport(String field, Object? network) =>
+    field == '${_transportKey(network)}-opts' ||
+    field == 'ws-headers' && network == 'ws';
+
+bool _proxyFieldAvailable(Map row, String key) {
+  final type = row['type'];
+  if (key == 'plugin-opts') return _filled(row['plugin']);
+  if (type == 'snell' && key == 'mode') {
+    return _transportInt(row['version']) == 6;
+  }
+  if (_transportFields[type]?.contains(key) == true) {
+    return _matchesTransport(key, row['network']);
+  }
+  return true;
+}
+
+/// A decoder may continue reading a legacy key after a canonical selector
+/// is removed. Keep such edits in YAML, where both spellings are visible.
+bool selectorNeedsYaml(Document root, List<String> path) {
+  final base = path.firstOrNull == 'proxies'
+      ? 2
+      : path.firstOrNull == 'proxy-providers' &&
+            path.length >= 4 &&
+            path[2] == 'payload'
+      ? 4
+      : 0;
+  if (base == 0 || path.length <= base || path.length > base + 2) return false;
+  final row = valueAt(root, path.take(base));
+  if (row is! Map) return false;
+  bool same(String actual, String target, {bool outer = true}) =>
+      decoderKey({actual: true}, target, replaceUnderscores: outer).key != null;
+  bool alias(Map map, String field, {bool outer = true}) => map.keys
+      .whereType<String>()
+      .any((name) => name != field && same(name, field, outer: outer));
+  final field = path[base];
+  if (row['type'] == 'snell' && same(field, 'obfs-opts')) {
+    if (path.length != base + 2 || !same(path.last, 'mode', outer: false)) {
+      return false;
+    }
+    if (field != 'obfs-opts' ||
+        alias(row, 'obfs-opts') ||
+        path.last != 'mode') {
+      return true;
+    }
+    final opts = row[field];
+    return opts is Map && alias(opts, 'mode', outer: false);
+  }
+  if (path.length != base + 1) return false;
+  if (row['type'] == 'ss' && same(field, 'plugin')) {
+    return field != 'plugin' ||
+        alias(row, 'plugin') ||
+        alias(row, 'plugin-opts');
+  }
+  final fields = _transportFields[row['type']];
+  if (fields != null && same(field, 'network')) {
+    return field != 'network' ||
+        alias(row, 'network') ||
+        fields.any((name) => alias(row, name));
+  }
+  return false;
+}
+
+/// Only filter suggestions. The value tree enumerates existing keys first,
+/// including unknown or inactive settings. Avoid cloning rows on each search.
+Iterable<String> runtimeSuggestedFields(Document root, List<String> path) {
+  final names = runtimeFieldsFor(root, path).keys;
+  if (names.isEmpty ||
+      !const {'proxies', 'proxy-providers'}.contains(path.firstOrNull)) {
+    return names;
+  }
+  final template = runtimePattern(path);
+  final value = valueAt(root, path);
+  if (template == 'proxies/*' && value is Map) {
+    return names.where((key) => _proxyFieldAvailable(value, key));
+  }
+  if (template == 'proxies/*/plugin-opts' ||
+      template == 'proxies/*/obfs-opts') {
+    final snell = template.endsWith('/obfs-opts');
+    if (_owner(root, path, 'type') != (snell ? 'snell' : 'ss')) return names;
+    final options = value is Map ? value : const {};
+    final plugin = snell ? options['mode'] : _owner(root, path, 'plugin');
+    return names.where(
+      (k) => pluginAvailable(k, options, plugin, snell: snell),
+    );
+  }
+  return names;
+}
+
 const _providersPath = {'proxy-providers/*', 'rule-providers/*'};
 const _transportFields = {
   'vmess': {
@@ -123,13 +214,22 @@ class RuntimeProtocolDraft {
   late final pattern = runtimePattern(path);
   final _versions = <Object?, Document>{};
   final _options = <(Object?, String, Object?), Document>{};
+  final _transportDefaults = <Object?, Document>{};
+  final _snellVariants = <Object?, Document>{};
+  bool get hasObfsDrafts => _snellVariants.isNotEmpty;
   Set<String> get excluded => {
     for (final entry in _versions.entries)
       if (entry.key != row['type'])
         ...entry.value.keys.where((k) => k != 'name' && k != 'type'),
     for (final entry in _options.entries)
-      if (entry.key.$1 == row['type'] && entry.key.$3 != row[entry.key.$2])
-        ...entry.value.keys,
+      if (entry.key.$1 == row['type'] &&
+          entry.key.$3 !=
+              (entry.key.$2 == 'network'
+                  ? _transportKey(row['network'])
+                  : row[entry.key.$2]))
+        ...entry.value.keys.where(
+          (k) => entry.key.$2 != 'network' || !row.containsKey(k),
+        ),
   };
   bool get fallbackPayload => spec.provider && row['type'] != 'inline';
 
@@ -152,7 +252,7 @@ class RuntimeProtocolDraft {
   void select(String key, String? next) {
     final before = row;
     final current = before[key];
-    if (current == next) return;
+    if (current == next || selectorNeedsYaml(root, [...path, key])) return;
     if (key == 'type') {
       _versions[current] = before;
       _setRow(
@@ -172,17 +272,52 @@ class RuntimeProtocolDraft {
       'behavior' => const {'payload'},
       _ => throw ArgumentError.value(key),
     };
+    final network = key == 'network';
+    final from = network ? _transportKey(current) : current;
+    final to = network ? _transportKey(next) : next;
+    if (network && from == to) {
+      before[key] = next;
+      return;
+    }
     final stash = <String, dynamic>{};
     for (final option in dependents) {
       if (before.containsKey(option)) stash[option] = before.remove(option);
     }
-    _options[(type, key, current)] = stash;
+    _options[(type, key, from)] = stash;
+    if (network) {
+      _transportDefaults.putIfAbsent(
+        type,
+        () => deepCopyConfigValue(stash) as Document,
+      );
+    }
     if (next == null) {
       before.remove(key);
     } else {
       before[key] = next;
     }
-    before.addAll(_options[(type, key, next)] ?? const {});
+    final saved = _options[(type, key, to)];
+    if (saved != null) {
+      before.addAll(saved);
+    } else if (network) {
+      // Subscriptions may supply settings for more than one network.
+      // Take only the matching block, never headers from another network.
+      for (final e in _transportDefaults[type]!.entries) {
+        if (_matchesTransport(e.key, next)) {
+          before[e.key] = deepCopyConfigValue(e.value);
+        }
+      }
+    }
+  }
+
+  // A Snell mode is a selector *inside* obfs-opts. Keep these local to the
+  // nested editor so cancelling it cannot mutate the parent draft.
+  void selectSnellMode(String? next) {
+    if (selectorNeedsYaml(root, [...path, 'obfs-opts', 'mode'])) return;
+    final current = row['obfs-opts'] as Map;
+    final mode = current['mode'];
+    if (mode == next) return;
+    _snellVariants[mode] = Map<String, dynamic>.from(current);
+    row['obfs-opts'] = _snellVariants[next] ?? <String, dynamic>{'mode': ?next};
   }
 
   List<String> get requiredFields {
@@ -212,15 +347,7 @@ class RuntimeProtocolDraft {
         return type == 'http';
       }
     }
-    if (pattern == 'proxies/*') {
-      if (key == 'plugin-opts') return _filled(row['plugin']);
-      if (_transportFields[type]?.contains(key) == true) {
-        final network = row['network'];
-        return key == '$network-opts' ||
-            key == 'mkcp-opts' && network == 'kcp' ||
-            key == 'ws-headers' && network == 'ws';
-      }
-    }
+    if (pattern == 'proxies/*') return _proxyFieldAvailable(row, key);
     if (pattern == 'proxy-groups/*') {
       if (key == 'hash-key') return row['strategy'] != 'round-robin';
       if (key == 'use') {
@@ -403,34 +530,8 @@ class RuntimeProtocolDraft {
         }
       }
     }
-    if (type == 'snell') {
-      final version = int.tryParse(data['version']?.toString() ?? '0');
-      if (!{0, 1, 2, 3, 4, 6}.contains(version)) return issue('version');
-      if ({1, 2}.contains(version) && _enabled(data['udp'])) {
-        return issue('version / udp', ProtocolProblem.conflict);
-      }
-      if (has('mode') && version != 6) {
-        return issue('version / mode', ProtocolProblem.conflict);
-      }
-    }
-    if (const {'vmess', 'vless', 'trojan', 'anytls'}.contains(type)) {
-      final security = const {
-        'shadow-tls-opts',
-        'restls-opts',
-        'jls-opts',
-        'reality-opts',
-        'tlsmirror-opts',
-      }.where(has).toList();
-      if (security.length > 1) {
-        return issue(security.join(' / '), ProtocolProblem.conflict);
-      }
-      if (security.isNotEmpty &&
-          (type == 'vmess' || type == 'vless') &&
-          !_enabled(data['tls'])) {
-        return issue(security.single, ProtocolProblem.tls);
-      }
-    }
-    return null;
+    if (type == 'snell' || type == 'ss') return validatePlugin(data);
+    return _validateTransport(data);
   }
 
   ProtocolIssue? _validateGroup() {

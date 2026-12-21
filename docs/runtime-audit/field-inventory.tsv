@@ -745,7 +745,7 @@ proxies/*/obfs-opts/restls-script	string	文本	未声明	继承	预计	snell
 proxies/*/obfs-opts/skip-cert-verify	bool	开关	未声明	继承	预计	snell
 proxies/*/obfs-opts/username	string	文本	未声明	继承	预计	snell
 proxies/*/obfs-opts/version	int	整数	未声明	继承	预计	snell
-proxies/*/obfs-opts/version-hint	string	文本	未声明	继承	预计	snell
+proxies/*/obfs-opts/version-hint	string	选项	未声明	继承	预计	snell
 proxies/*/orbit/*/seed	string	文本	未声明	继承	预计	zerotier
 proxies/*/orbit/*/world	string	文本	未声明	继承	预计	zerotier
 proxies/*/peers/*/allowed-ips	list	列表	未声明	继承	预计	wireguard
@@ -798,7 +798,7 @@ proxies/*/plugin-opts/username	string	文本	未声明	继承	预计	ss / jls
 proxies/*/plugin-opts/v2ray-http-upgrade	bool	开关	未声明	继承	预计	ss / v2ray-plugin
 proxies/*/plugin-opts/v2ray-http-upgrade-fast-open	bool	开关	未声明	继承	预计	ss / v2ray-plugin
 proxies/*/plugin-opts/version	int	整数	未声明	继承	预计	ss / shadow-tls
-proxies/*/plugin-opts/version-hint	string	文本	未声明	继承	预计	ss / restls
+proxies/*/plugin-opts/version-hint	string	选项	未声明	继承	预计	ss / restls
 proxies/*/plugin-opts/ech-opts/config	string	文本	未声明	继承	预计	ss / v2ray-plugin,ss / gost-plugin
 proxies/*/plugin-opts/ech-opts/enable	bool	开关	未声明	继承	预计	ss / v2ray-plugin,ss / gost-plugin
 proxies/*/plugin-opts/ech-opts/query-server-name	string	文本	未声明	继承	预计	ss / v2ray-plugin,ss / gost-plugin
@@ -819,7 +819,7 @@ proxies/*/realm-opts/stun-servers	list	列表	未声明	继承	预计	hysteria2
 proxies/*/realm-opts/token	string	文本	未声明	继承	预计	hysteria2
 proxies/*/restls-opts/password	string	文本	未声明	继承	预计	vmess,vless,trojan,anytls
 proxies/*/restls-opts/restls-script	string	文本	未声明	继承	预计	vmess,vless,trojan,anytls
-proxies/*/restls-opts/version-hint	string	文本	未声明	继承	预计	vmess,vless,trojan,anytls
+proxies/*/restls-opts/version-hint	string	选项	未声明	继承	预计	vmess,vless,trojan,anytls
 proxies/*/shadow-tls-opts/password	string	文本	未声明	继承	预计	vmess,vless,trojan,anytls
 proxies/*/shadow-tls-opts/version	int	整数	未声明	继承	预计	vmess,vless,trojan,anytls
 proxies/*/smux/brutal-opts	map	对象	未声明	继承	预计	ss,ssr,socks5,http,vmess,vless,snell,trojan,hysteria,hysteria2,wireguard,tuic,shadowquic,gost-relay,direct,dns,reject,rematch,ssh,mieru,anytls,sudoku,masque,trusttunnel,openvpn,tailscale,zerotier,easytier
@@ -876,7 +876,7 @@ proxies/*/ws-opts/v2ray-http-upgrade-fast-open	bool	开关	未声明	继承	预�
 proxies/*/xhttp-opts/download-settings	map	对象	未声明	继承	预计	vless
 proxies/*/xhttp-opts/headers	map	对象	未声明	继承	预计	vless
 proxies/*/xhttp-opts/host	string	文本	未声明	继承	预计	vless
-proxies/*/xhttp-opts/mode	string	文本	未声明	继承	预计	vless
+proxies/*/xhttp-opts/mode	string	选项	未声明	继承	预计	vless
 proxies/*/xhttp-opts/no-grpc-header	bool	开关	未声明	继承	预计	vless
 proxies/*/xhttp-opts/path	string	文本	未声明	继承	预计	vless
 proxies/*/xhttp-opts/reuse-settings	map	对象	未声明	继承	预计	vless
@@ -928,7 +928,7 @@ proxies/*/xhttp-opts/download-settings/reality-opts/short-id	string	文本	未�
 proxies/*/xhttp-opts/download-settings/reality-opts/support-x25519mlkem768	bool	开关	未声明	继承	预计	vless
 proxies/*/xhttp-opts/download-settings/restls-opts/password	string	文本	未声明	继承	预计	vless
 proxies/*/xhttp-opts/download-settings/restls-opts/restls-script	string	文本	未声明	继承	预计	vless
-proxies/*/xhttp-opts/download-settings/restls-opts/version-hint	string	文本	未声明	继承	预计	vless
+proxies/*/xhttp-opts/download-settings/restls-opts/version-hint	string	选项	未声明	继承	预计	vless
 proxies/*/xhttp-opts/download-settings/reuse-settings/c-max-reuse-times	string	文本	未声明	继承	预计	vless
 proxies/*/xhttp-opts/download-settings/reuse-settings/h-keep-alive-period	int	数值（s）	未声明	继承	预计	vless
 proxies/*/xhttp-opts/download-settings/reuse-settings/h-max-request-times	string	文本	未声明	继承	预计	vless

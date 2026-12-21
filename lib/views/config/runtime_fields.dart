@@ -190,7 +190,7 @@ const _groups = [
   ],
 ];
 
-bool _secret(List<String> p) => p.any(privateFieldPattern.hasMatch);
+bool _secret(List<String> p) => p.any(privateOptionName);
 
 extension _RuntimeFields on _RuntimeViewState {
   List<String> _displayPath(List<String> p) {
@@ -240,7 +240,6 @@ extension _RuntimeFields on _RuntimeViewState {
     return v.toString();
   }
 
-  Map<String, String> get _fields => runtimeFieldsFor(draft.values, path);
   String _label(String key) => t(_names[key] ?? key, key);
   String _title(List<String> p) {
     final display = _displayPath(p).last;
@@ -676,7 +675,7 @@ extension _RuntimeFields on _RuntimeViewState {
       if (data is Map) ...data.keys.cast<String>(),
       if (data is List)
         for (int i = 0; i < data.length; i++) '$i',
-      if (data is Map) ..._fields.keys,
+      if (data is Map) ...runtimeSuggestedFields(draft.values, path),
     };
     if (query.isNotEmpty) {
       void scan(List<String> base, Iterable<String> names) {
@@ -690,7 +689,7 @@ extension _RuntimeFields on _RuntimeViewState {
           } else if (value is Map) {
             scan(p, {
               ...value.keys.cast<String>(),
-              ...runtimeFieldsFor(draft.values, p).keys,
+              ...runtimeSuggestedFields(draft.values, p),
             });
           } else if (value is List) {
             if (query.contains('.') ||
@@ -702,7 +701,7 @@ extension _RuntimeFields on _RuntimeViewState {
                   query.startsWith('${p.join('.').toLowerCase()}.'))) {
             // Only descend through known object fields. Searching never adds
             // missing objects or overwrites an explicit null.
-            scan(p, runtimeFieldsFor(draft.values, p).keys);
+            scan(p, runtimeSuggestedFields(draft.values, p));
           }
         }
       }
@@ -1116,8 +1115,15 @@ extension _RuntimeFields on _RuntimeViewState {
     final name = p.last;
     final spec = RuntimeFieldSpec(draft.values, p);
     final locked = _managed(p);
-    if (!locked && spec.protocolSelector && container is Map) {
-      await _editProtocol(p.sublist(0, p.length - 1));
+    if (!locked && selectorNeedsYaml(draft.values, p)) {
+      _message(_selectorAliasWarning(t));
+      return;
+    }
+    if (!locked &&
+        (spec.snellSelector || spec.protocolSelector && container is Map)) {
+      await _editProtocol(
+        p.sublist(0, p.length - (spec.snellSelector ? 2 : 1)),
+      );
       return;
     }
     final list = container is List;

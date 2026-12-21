@@ -1,5 +1,10 @@
 part of 'runtime_view.dart';
 
+String _selectorAliasWarning(RuntimeTranslate t) => t(
+  '检测到兼容键名。请在 YAML 中一并修改模式和关联设置，避免沿用旧凭据。',
+  'Legacy keys detected. Edit the mode and its settings together in YAML to avoid reusing credentials.',
+);
+
 enum _ProtocolAction { follow }
 
 extension _RuntimeProtocolEditing on _RuntimeViewState {
@@ -113,14 +118,70 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   bool get main => widget.section == null;
   String t(String zh, String en) => settingsText(context, zh, en);
 
+  bool get snell =>
+      !main &&
+      model.row['type'] == 'snell' &&
+      runtimePattern(path) == 'proxies/*/obfs-opts';
+  bool get plugin =>
+      !main &&
+      model.row['type'] == 'ss' &&
+      runtimePattern(path) == 'proxies/*/plugin-opts';
+  Object? get selectedPlugin =>
+      snell ? (current as Map)['mode'] : model.row['plugin'];
+  bool _available(String key) {
+    if (main) return model.available(key);
+    if ((plugin || snell) && current is Map) {
+      return pluginAvailable(key, current as Map, selectedPlugin, snell: snell);
+    }
+    return true;
+  }
+
   String _label(List<String> p) {
     final key = p.last;
+    switch (runtimePattern(p)) {
+      case 'proxies/*/obfs-opts':
+        return t('混淆设置', 'Obfuscation');
+      case 'proxies/*/plugin-opts':
+        return t('插件设置', 'Plugin settings');
+      case 'proxies/*/plugin':
+        return t('插件', 'Plugin');
+      case 'proxies/*/obfs-opts/mode':
+        return t('混淆模式', 'Obfuscation mode');
+      case 'proxies/*/plugin-opts/mode':
+        return t('插件模式', 'Plugin mode');
+      case 'proxies/*/xhttp-opts/mode':
+        return t('传输模式', 'Transport mode');
+      case 'proxies/*/mode':
+        if (model.row['type'] == 'snell') return t('流量整形', 'Traffic shaping');
+    }
     if (_secret(p.take(p.length - 1).toList()) &&
         !runtimeFieldsFor(
           model.root,
           p.sublist(0, p.length - 1),
         ).containsKey(key)) {
       return t('私密条目', 'Private item');
+    }
+    if (plugin || snell) {
+      final name = const {
+        'host': '主机名',
+        'path': '路径',
+        'headers': '请求头',
+        'mux': '多路复用',
+        'username': '用户名',
+        'password': '密码',
+        'version-hint': 'TLS 版本提示',
+        'version': '版本',
+        'v2ray-http-upgrade': 'HTTP 升级',
+        'v2ray-http-upgrade-fast-open': '升级时快速打开',
+        'certificate': '客户端证书',
+        'private-key': '私钥',
+        'fingerprint': '证书指纹',
+        'name-cert-verify': '证书校验名称',
+        'ech-opts': 'ECH 设置',
+        'force-tls12': '强制 TLS 1.2',
+        'restls-script': 'Restls 脚本',
+      }[key];
+      if (name != null) return t(name, key);
     }
     if (key == 'payload' && model.fallbackPayload) {
       return t('本地备用内容', 'Local fallback');
@@ -144,11 +205,26 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     if (value is Map || value is List) {
       return '${value.length} ${t("项", "items")}';
     }
+    if (snell &&
+        p.last == 'mode' &&
+        RuntimeFieldSpec(model.root, p).choices?.contains(value) == true) {
+      return value.toString();
+    }
     if (_secret(p) || value.toString().contains('://')) return '••••';
     if (value is bool) return value ? t('开启', 'On') : t('关闭', 'Off');
     final unit = RuntimeFieldSpec(model.root, p).unit;
     if (unit != null) return '$value $unit';
     return value.toString();
+  }
+
+  ProtocolIssue? _pluginIssue() {
+    if (!snell && !plugin) return null;
+    final issue = validatePlugin(model.row);
+    if (issue == null || !issue.field.startsWith('${path.last}.')) return null;
+    return (
+      field: _label([...path, issue.field.substring(path.last.length + 1)]),
+      problem: issue.problem,
+    );
   }
 
   String _issue(ProtocolIssue issue) {
@@ -176,6 +252,12 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
 
   Future<void> _open(List<String> p, {bool justAdded = false}) async {
     if (model.managed(p)) return;
+    if (selectorNeedsYaml(model.root, p)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_selectorAliasWarning(t))));
+      return;
+    }
     final value = valueAt(model.root, p);
     final spec = RuntimeFieldSpec(model.root, p);
     if (value is Map || value is List) {
@@ -247,10 +329,24 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     );
     if (!mounted || result == null) return;
     final remove = result.$1 == 'remove';
-    if (main && spec.protocolSelector) {
-      setState(
-        () => model.select(p.last, remove ? null : result.$2 as String?),
-      );
+    if (snell && p.last == 'mode' || main && spec.protocolSelector) {
+      final next = result.$2;
+      if (!remove && next is! String) {
+        if (next != value) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(t('请选择有效选项', 'Choose a valid option'))),
+          );
+        }
+        return;
+      }
+      final choice = next is String && !remove ? next : null;
+      setState(() {
+        if (snell) {
+          model.selectSnellMode(choice);
+        } else {
+          model.select(p.last, choice);
+        }
+      });
       return;
     }
     _assign(p, result.$2, remove: remove);
@@ -337,7 +433,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     final subtitle = locked
         ? t('由应用托管', 'Managed by app')
         : note ??
-              (main && !model.available(key)
+              (!_available(key)
                   ? t('此分支未使用，保留原值', 'Inactive. Original retained')
                   : null);
     // An omitted option already has its decoder seed on the left. Let
@@ -468,16 +564,18 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   @override
   Widget build(BuildContext context) {
     final data = current;
-    final required = main ? model.requiredFields.toSet() : <String>{};
+    final required = main
+        ? model.requiredFields.toSet()
+        : <String>{if (snell || plugin) ...pluginRequired(selectedPlugin)};
     final fields = runtimeFieldsFor(model.root, path);
     final keys = <String>{
       ...required,
+      if (snell) 'mode',
       if (data is Map) ...data.keys.cast<String>(),
-      if (data is Map)
-        ...fields.keys.where((key) => !main || model.available(key)),
+      if (data is Map) ...fields.keys.where(_available),
     }.toList();
     final count = data is List ? data.length : keys.length;
-    final issue = main ? model.validate() : null;
+    final issue = main ? model.validate() : _pluginIssue();
     final colors = SurgeTheme.of(context);
     final excluded = model.excluded;
     final known = runtimeFieldsFor(
@@ -495,6 +593,16 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         t('其他私密或扩展字段', 'Private or extension fields'),
     ].join(', ');
     final notes = [
+      if (snell && model.hasObfsDrafts)
+        t(
+          '完成前可切回原模式。仅保存当前模式的设置。',
+          'Only the selected mode will be kept. Switch back before finishing to review other drafts.',
+        ),
+      if (plugin && !model.field('plugin').choices!.contains(selectedPlugin))
+        t(
+          '未识别此插件，仅显示已有字段。',
+          'Unrecognized plugin. Showing existing fields only.',
+        ),
       if (widget.expected case final expected?)
         t('预计提交   $expected', 'Expected   $expected'),
       if (main && excluded.isNotEmpty)
@@ -572,7 +680,8 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                     count,
                     required,
                   );
-                  if (!main || index != 0 && index != required.length) {
+                  if ((!main && required.isEmpty) ||
+                      index != 0 && index != required.length) {
                     return row;
                   }
                   return Column(
