@@ -338,11 +338,11 @@ void main() {
         tester.getTopLeft(find.text('DNS IPv6')).dy,
         lessThan(tester.getTopLeft(find.text('IPv6 超时')).dy),
       );
-      await _open(tester, 'ntp.interval', '间隔');
+      await _open(tester, 'ntp.interval', '校时间隔');
       await tester.enterText(_input, '10');
       await _tap(tester, find.text('关闭').last);
       expect(draft.values.containsKey('ntp'), isFalse);
-      await _open(tester, 'ntp.interval', '间隔');
+      await _open(tester, 'ntp.interval', '校时间隔');
       await tester.enterText(_input, '5');
       await _apply(tester);
       expect(draft.values['ntp'], {'interval': 5});
