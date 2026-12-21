@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/core/runtime_buffer.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -113,16 +114,14 @@ class CoreController {
     return res;
   }
 
-  Future<String> validateConfigWithData(String data, {bool preflight = false}) async {
-    final path = '${await appPath.tempFilePath}.${DateTime.now().microsecondsSinceEpoch}';
-    final file = File(path);
-    try {
-      await file.safeWriteAsString(data);
-      return preflight ? await _interface.preflightRuntime(path) : await _interface.validateConfig(path);
-    } finally {
-      await file.safeDelete();
-    }
-  }
+  Future<String> validateConfigWithData(String data, {bool preflight = false}) =>
+      withRuntimeBuffer(utf8.encode(data),
+          send: _interface.preflightRuntime,
+          consume: preflight ? _interface.preflightRuntime : _interface.validateConfig);
+
+  Future<Map<String, dynamic>> normalizeSnapshot(List<int> bytes) =>
+      withRuntimeBuffer(bytes,
+          send: _interface.preflightRuntime, consume: getConfigAtPath);
 
   Future<String> updateConfig(UpdateParams updateParams) async {
     return _interface.updateConfig(updateParams);

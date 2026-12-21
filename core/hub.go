@@ -658,7 +658,7 @@ func normalizeRawConfig(buf []byte) (*config.RawConfig, error) {
 }
 
 func handleGetConfig(path string) (*config.RawConfig, error) {
-	bytes, err := readFile(path)
+	bytes, err := previews.read(path)
 	if err != nil {
 		return nil, err
 	}

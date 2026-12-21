@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"syscall"
 )
 
@@ -45,6 +46,10 @@ func (result ActionResult) error(data interface{}) {
 func handleAction(action *Action, result ActionResult) {
 	defer func() {
 		if r := recover(); r != nil {
+			if action.Method == "preflightRuntime" || action.Method == getConfigMethod || action.Method == validateConfigMethod {
+				result.error("configuration processing failed")
+				return
+			}
 			buf := make([]byte, 4096)
 			n := runtime.Stack(buf, false)
 			logError("panic in handleAction(%s): %v\n%s", action.Method, r, buf[:n])
@@ -68,7 +73,11 @@ func handleAction(action *Action, result ActionResult) {
 		return
 	case "preflightRuntime":
 		path, _ := action.Data.(string)
-		result.success(runtimePreflight(path))
+		if strings.HasPrefix(path, bufferPrefix) && strings.Contains(strings.TrimPrefix(path, bufferPrefix), "/") {
+			result.success(previews.accept(path))
+		} else {
+			result.success(runtimePreflight(path))
+		}
 		return
 	case validateConfigMethod:
 		path := action.Data.(string)

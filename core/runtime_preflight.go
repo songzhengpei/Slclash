@@ -16,7 +16,7 @@ import (
 // and adapter constructors may start goroutines. The running core belongs
 // to the current profile, not the profile being edited or previewed.
 func runtimePreflight(path string) string {
-	data, err := readFile(path)
+	data, err := previews.read(path)
 	if err != nil || len(data) == 0 {
 		return "yaml"
 	}

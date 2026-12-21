@@ -261,7 +261,7 @@ func verifyConfiguredListeners() error {
 }
 
 func validateConfigFile(path string) error {
-	buf, err := readFile(path)
+	buf, err := previews.read(path)
 	if err != nil {
 		return err
 	}
