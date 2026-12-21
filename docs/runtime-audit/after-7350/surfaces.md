@@ -1,12 +1,30 @@
-# 7360 应用入口、弹窗和系统交接
+# 7361 应用入口、弹窗和系统交接
 
 [原 43 条主路径](../routes.md) · [运行配置](readings.md) · [调用位置表](surfaces.tsv) · [工具记录](tools.md)
 
 ## 如何核对
 
-在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。7360 在 6795a3ab 更新了 9 行调用位置，未增加弹窗或页面跳转。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
+在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。7361 在 f69ac701 增加了一处用户主动粘贴，另有 14 行位置变化。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
 
-435 个文件中，72 个文件含 276 个需核对的调用。102 处对话框、25 处弹层、45 处页面跳转、25 处系统交接、79 处提示或可能展示错误的共用调用。同一条路径可以包含多处调用。静态分析包含共用控件、旧布局和非 Android 分支，无法遍历动态回调、所有插件内部弹窗及系统 UI。表中数字不计入已通过的页面或动作数。
+438 个文件中，72 个文件含 277 个需核对的调用。102 处对话框、25 处弹层、45 处页面跳转、26 处系统交接、79 处提示或可能展示错误的共用调用。同一条路径可以包含多处调用。静态分析包含共用控件、旧布局和非 Android 分支，无法遍历动态回调、所有插件内部弹窗及系统 UI。表中数字不计入已通过的页面或动作数。
+
+## 7361 认证、粘贴与动作核对
+
+[日夜对照和连接证据](accounts.md) · [按动作复验](route-cases.tsv) · [逐条结果](route-results.tsv)
+
+新增入口位于[密钥控件](../../../lib/views/config/runtime_controls.dart)的粘贴操作。到工具的运行配置，选择 SSH 登录私钥或客户端证书，默认看到隐藏值。点「粘贴原文」替换控件的临时内容。菜单和键盘快捷键按选择范围粘贴。没有主动操作时不读取。系统返回或点关闭会放弃这次输入，写入草稿仍需另行保存和应用。读取失败保留原值，可重试。页面离开或继续输入后，迟到响应无权覆盖新值。
+
+[组件测试](../../../test/views/runtime_multiline_secret_test.dart)用 320 dp、1.3 倍字、中文深色和英文浅色验证粘贴操作。验证菜单、键盘、取消、空内容、迟到结果与遮罩，不读取系统真实剪贴板。Android 系统输入法、剪贴板提示和无障碍焦点仍待验。
+
+[核对工具](../../../tool/runtime_consumers/route_evidence.py)要求同一份完整的 Flutter 测试记录。在 Linux x86-64 上准备好锁定的 Flutter 依赖后，在仓库根目录执行以下命令，保留事件文件在仓库外。核对动作和数量变化后，去掉最后的检查参数可重建结果表。脚本排除加载事件，拒绝残缺记录、缺失文件、未完成或失败的运行。任一指定用例缺失、跳过或在两条动作中重复使用，均不生成结果。
+
+```sh
+bash tool/runtime_consumers/test_host.sh --concurrency=4 --file-reporter json:/tmp/slclash-tests.jsonl
+python3 tool/runtime_consumers/route_evidence.py /tmp/slclash-tests.jsonl --check
+python3 -m unittest discover -s tool/runtime_consumers -p 'test_route_evidence.py'
+```
+
+范围沿用[43 条入口](../routes.md)与[9 组运行配置场景](../checks.md)，每个编号只对表内列明的动作计数。一个动作可能匹配多种主题、语言或参数组合。结果涵盖模型、服务和组件断言，不能折算成页面完成率。侧重取消、切换后拒收旧结果和失败重试。上方的静态清单另跟踪新增弹窗和系统交接。更细的限制参见[首页](dashboard.md)、[代理与订阅](profiles.md)、[工具](tools.md)和[读数](readings.md)。
 
 ## 7360 协议表单
 

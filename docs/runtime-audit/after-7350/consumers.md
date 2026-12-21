@@ -1,6 +1,6 @@
 # 从解码器到使用位置
 
-[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。7356 使用[补丁清单](../../../core/patches/mihomo/README.md)中的 17 个补丁。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 executor.ApplyConfig。应用会话单独管理控制器、转发与对外 DNS 监听。
+[对应清单](consumers.tsv)来自本次实际打包的 Mihomo 副本。固定子模块 0455d0d，应用仓库现有补丁。分析使用 Android ARM64、with_gvisor 与 cmfa。7361 使用[补丁清单](../../../core/patches/mihomo/README.md)中的 22 个补丁。配置入口为 [common.go](../../../core/common.go) 中的 config.ParseRawConfig 与 executor.ApplyConfig。应用会话单独管理控制器、转发与对外 DNS 监听。
 
 ## 读表
 
@@ -65,3 +65,7 @@ flutter test --no-pub test/views/runtime_protocol_walk_test.dart
 此前分支表的控件列按路径从总清单复制，无法表达同名异构字段。现在 [Flutter 矩阵](../../../test/views/runtime_protocol_matrix_test.dart)逐条构造协议和插件父级，将控件分类与往返样本同时导出。[核查程序](../../../tool/runtime_consumers/decoder/audit.py)按路径和协议联合查找，任一声明缺少对应控件或总清单路径会使检查失败。
 
 1,851 条声明全部对应。29 行分类更正，包括监听用户的列表或对象、令牌的列表或文本、不同协议下的混淆分支、传输选择和跳跃间隔。路径总表保留跨协议类型，查看具体协议请以 [branches.tsv](branches.tsv) 为准。3 处缺乏直接选择器的声明仍然保留。这里核实控件映射和模型往返，逐屏交互和实际请求各有单独验证。[本轮实测](datagram.md)
+
+## 7361 节点认证与信任
+
+重跑 Android ARM64 的清单和逐协议核查。总表 1,261 行、协议分支表 1,851 行。GOST Relay 新增的是内核内部传入的证书池，订阅不能给这个字段赋值。清单更新了访问行号和 TrustTunnel 的拥塞控制、BBR 控件分类。[本机交互记录](accounts.md)逐项区分握手、请求和远端实效。

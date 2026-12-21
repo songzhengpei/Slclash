@@ -2,6 +2,23 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7361 阶段交付
+
+[改前改后与 12 组界面对照](accounts.md) · [动作验证](route-results.tsv) · [独立复查](independent.md) · [逐项状态](tasks.csv) · [构建源码 f69ac701](https://github.com/songzhengpei/Slclash/commit/f69ac7016755e97c0876972efc1795f5369c00b0)
+
+**更新前请留意**　HTTP、SOCKS5、SSH、GOST Relay、TrustTunnel 的旧敏感覆写缺少目标依据时，会暂停重放。请核对来源与目标后重新设置，或恢复跟随。订阅原文和冲突记录保留。
+
+- 节点账号、证书和传输开关集中显示。可粘贴多行证书或私钥，默认遮罩。协议页、单项编辑和 YAML 试算共用认证检查。
+- 修复 GOST Relay 切换配置后借用另一份根证书池的问题。仅本机合成服务复现，未观察用户手机。17 个握手和请求场景各复验 5 次。
+- 最终全仓 Flutter 2,759 项、Android JVM 342 项通过，未跳过。运行配置和全应用仍在分批验收。[动作表](surfaces.md)列出 52 个路径编号、97 条动作和匹配的 135 个测试。手机系统交接、长期观察及真实渠道升级仍待验。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7361/SlClash7361.apk)|`fd70f2daf8a39993e8a10264c5cea38f26c7f2568befca2457a81270b4dec4c6`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7361/SlClash7361.zip)|`55bd2d77d7517e18e99de4e614b04edd24725c3bfc02f8923ac5f0a328b8a42e`|
+
+沿用 QA17 独立签名，包名 `com.slclash.app.qa17.profile`，版本码 `1793167361`。已从[独立公开分支](https://github.com/songzhengpei/Slclash/tree/77f7ee608205bab8b326774a64812cacac95adae)回下载 APK、ZIP 和[校验摘要](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7361/SHA256.txt)，与本地产物逐字节一致。旧版保留，未触发正式版或 Beta 发布。
+
 ## 7360 阶段交付
 
 [改前改后与 8 组日夜对照](datagram.md) · [构建源码 6795a3ab](https://github.com/songzhengpei/Slclash/commit/6795a3aba4fe3a2b12a65e18a0cb8fd756a4a2ef) · [独立复查](independent.md) · [逐项状态](tasks.csv)
