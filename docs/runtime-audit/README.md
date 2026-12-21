@@ -30,6 +30,10 @@
 |10 P1 升级与故障|稳定版和 Beta 各查同通道，手动跨通道要求更高版本码|元数据缺失、校验失败、取消、权限拒绝与重试。通道实装独立登记，QA17 不充当升级验证，不触发公开版本 CI|
 |11 交付|完成上述检查后复核差异、生成文件、静态检查、Flutter、Go、Android JVM 和字段表|附前后图、通过和未验清单。QA17 独立签名 ARM64 Profile 包，核对包名、版本码、证书、原生库和 ZIP。按已授权渠道交付时另检公开下载与摘要，保留旧版，不动 main|
 
+## 当前进度
+
+已建立[页面用例与前后图](checks.md)、[首批字段核对](fields.md)和[43 条待核对路径](routes.md)。01 的 DNS 约束、证据分层、错误及缺失值已进入自动验证，02、03 的低敏字段同步接入。尚未逐项完成其他协议、跨订阅预检、真实订阅受控运行、全应用验收或新安装包交付。
+
 ## 复验方法
 
-在项目根目录运行 `flutter test --no-pub test/views/runtime_view_test.dart test/views/dns_source_test.dart test/mihomo/runtime_document_test.dart test/providers/scoped_runtime_test.dart` 和 `python3 tool/runtime_schema.py --check`。Go 包装层按[开发说明](../development.md)在已应用项目补丁的子模块副本上测。代码、模拟样张、真机三种证据分栏；主审负责执行与集成，独立评审只读复核，实机定版由用户决定。
+在项目根目录运行 `flutter test --no-pub test/views/runtime_view_test.dart test/views/dns_source_test.dart test/mihomo/runtime_document_test.dart test/mihomo/runtime_evidence_test.dart test/settings/settings_ui_test.dart test/providers/scoped_runtime_test.dart` 和 `python3 tool/runtime_schema.py --check`。Go 包装层按[开发说明](../development.md)在已应用项目补丁的子模块副本上测。代码、模拟样张、真机三种证据分栏；主审负责执行与集成，独立评审只读复核，实机定版由用户决定。
