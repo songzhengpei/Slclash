@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fl_clash/services/mihomo_config/runtime_decoder_seeds.dart';
+
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
@@ -175,6 +177,48 @@ class RuntimeFieldSpec {
   final List<String> path;
   final String pattern;
   final String parent;
+
+  /// Describe decoding separately from the submitted value. Explicit null,
+  /// false, empty and zero must not be replaced with a constructor seed.
+  String? decoderNote(String Function(String, String) t) {
+    if (path.length < 3 || !decoder) return null;
+    final type = _owner(root, path, 'type');
+    if (type is! String) return null;
+    if (type == 'masque' && pattern == 'proxies/*/name-cert-verify') {
+      return t(
+        '当前 MASQUE 将此项保留为占位字段，不校验证书名称。',
+        'MASQUE keeps this placeholder and does not check certificate names.',
+      );
+    }
+    if (type == 'openvpn' && pattern == 'proxies/*/udp') {
+      return t(
+        '当前 OpenVPN 固定支持 UDP，修改此项不会关闭 UDP。',
+        'This OpenVPN adapter always enables UDP support.',
+      );
+    }
+    if (type == 'vless' && pattern.startsWith('proxies/*/ws-headers')) {
+      return t(
+        '当前 VLESS 使用 ws-opts.headers，未发现此旧字段被读取。',
+        'VLESS reads ws-opts.headers. This legacy field has no verified consumer.',
+      );
+    }
+    if (parent != 'listeners/*' && parent != 'proxy-groups/*') return null;
+    final container = valueAt(root, path.take(path.length - 1));
+    if (container is! Map || container.containsKey(path.last)) return null;
+    final initial = runtimeDecoderSeeds['${path.first}/$type/${path.last}'];
+    if (initial == null) return null;
+    final label = switch (initial) {
+      true => t('开启', 'On'),
+      false => t('关闭', 'Off'),
+      List() => initial.join(', '),
+      num() when unit != null => '$initial $unit',
+      _ => initial.toString(),
+    };
+    return t(
+      '未填写时，内核解码初值为 $label',
+      'Initial decoder value when omitted · $label',
+    );
+  }
 
   String? get schema {
     if (parent == 'listeners/*/users') {

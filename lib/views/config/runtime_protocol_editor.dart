@@ -334,9 +334,10 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         : _label(p);
     final subtitle = locked
         ? t('由应用托管', 'Managed by app')
-        : main && !model.available(key)
-        ? t('此分支未使用，保留原值', 'Inactive. Original retained')
-        : null;
+        : RuntimeFieldSpec(model.root, p).decoderNote(t) ??
+              (main && !model.available(key)
+                  ? t('此分支未使用，保留原值', 'Inactive. Original retained')
+                  : null);
     final summary = list && !nested && !_secret(p) ? '' : _summary(p, value);
     final groupStart = index == 0 || index == required.length;
     final groupEnd = index == length - 1 || index + 1 == required.length;

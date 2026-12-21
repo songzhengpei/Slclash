@@ -432,18 +432,8 @@ extension _RuntimeFields on _RuntimeViewState {
         'Removed by this core. Set client-fingerprint on the proxy.',
       );
     }
-    if (pattern.startsWith('proxies/*/ws-headers') &&
-        p.length > 1 &&
-        valueAt(draft.values, [
-              ...p.take(p.length - (pattern.endsWith('/*') ? 2 : 1)),
-              'type',
-            ]) ==
-            'vless') {
-      return t(
-        '当前 VLESS 使用 ws-opts.headers，未发现此旧字段被读取。',
-        'VLESS reads ws-opts.headers. This legacy field has no verified consumer.',
-      );
-    }
+    final note = RuntimeFieldSpec(draft.values, p).decoderNote(t);
+    if (note != null) return note;
     if (pattern.startsWith('experimental/fingerprints')) {
       return t('内核保留此字段，但未核实实际用途。', 'Declared by the core. Use is unverified.');
     }

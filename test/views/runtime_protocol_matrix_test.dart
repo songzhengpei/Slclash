@@ -174,6 +174,40 @@ const _rules = <String, String>{
 };
 
 void main() {
+  test('decoder hints are protocol-specific and leave user values intact', () {
+    final row = <String, dynamic>{'type': 'tuic'};
+    final root = {
+      'listeners': [row],
+    };
+    String? hint(String key) =>
+        RuntimeFieldSpec(root, ['listeners', '0', key]).decoderNote(_english);
+    expect(hint('max-idle-time'), contains('15000 ms'));
+    row['type'] = 'shadowquic';
+    expect(hint('max-idle-time'), contains('30000 ms'));
+    expect(hint('alpn'), contains('h3'));
+    for (final v in [false, null, 0, []]) {
+      row['zero-rtt'] = v;
+      expect(hint('zero-rtt'), isNull);
+    }
+    row['type'] = 'http';
+    expect(hint('max-idle-time'), isNull);
+    String? proxy(String type, String field) => RuntimeFieldSpec(
+      {
+        'proxy-providers': {
+          'p': {
+            'payload': [
+              {'type': type},
+            ],
+          },
+        },
+      },
+      ['proxy-providers', 'p', 'payload', '0', field],
+    ).decoderNote(_english);
+    expect(proxy('masque', 'name-cert-verify'), contains('placeholder'));
+    expect(proxy('openvpn', 'udp'), contains('always enables UDP'));
+    expect(proxy('socks5', 'udp'), isNull);
+  });
+
   test(
     'tunnel listener must start at least one distinct supported network',
     () {
