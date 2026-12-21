@@ -270,8 +270,14 @@ void main() {
     ]) {
       await tester.enterText(find.byType(TextField), key);
       await tester.pumpAndSettle();
-      if (key == 'keep-alive-interval' || key.endsWith('-gso'))
+      if (key == 'keep-alive-interval' || key.endsWith('-gso')) {
         await captureAudit(tester, key);
+      }
+      if (key.endsWith('-gso')) {
+        expect(find.text('已禁用'), findsOneWidget);
+        expect(find.textContaining('已保存配置预计未禁用'), findsOneWidget);
+        expect(find.textContaining('内核运行 · experimental.'), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
       expect(find.textContaining(hint), findsOneWidget);
       expect(find.textContaining('保存后预计启用保活'), findsNothing);

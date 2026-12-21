@@ -49,18 +49,23 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
   }
 
   void _handleRealRemove() {
-    debouncer.call('EditProxiesViewState_handleRealRemove', () {
-      if (!ref.context.mounted) {
-        return;
-      }
-      final dismissItems = ref.read(itemsProvider(key));
-      ref.read(proxyGroupProvider.notifier).update((state) {
-        final newProxies = List<String>.from(state.proxies ?? []);
-        newProxies.removeWhere((state) => dismissItems.contains(state));
-        return state.copyWith(proxies: newProxies);
-      });
-      ref.read(itemsProvider(key).notifier).update((state) => <dynamic>{});
-    }, duration: SurgeMotion.container);
+    debouncer.call(
+      key,
+      () => _flushRemove(),
+      duration: SurgeMotion.container,
+    );
+  }
+
+  void _flushRemove() {
+    if (!mounted) return;
+    final dismissItems = ref.read(itemsProvider(key));
+    if (dismissItems.isEmpty) return;
+    ref.read(proxyGroupProvider.notifier).update((state) {
+      final newProxies = List<String>.from(state.proxies ?? []);
+      newProxies.removeWhere((state) => dismissItems.contains(state));
+      return state.copyWith(proxies: newProxies);
+    });
+    ref.read(itemsProvider(key).notifier).update((state) => <dynamic>{});
   }
 
   Widget _buildItem({
@@ -176,136 +181,142 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
     final height = isBottomSheet
         ? globalState.container.read(viewSizeProvider).height * 0.85
         : double.maxFinite;
-    return SizedBox(
-      height: height,
-      child: AdaptiveSheetScaffold(
-        nestedGlassClose: OverwriteGlass.of(context)?.close,
-        materialPreview: OverwriteGlass.active(context),
-        title: appLocalizations.editProxy,
-        sheetTransparentToolBar: !OverwriteGlass.active(context),
-        appBarActions: const [],
-        body: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverToBoxAdapter(
-                child: SurgeActionCard(
-                  variant: SurgeActionCardVariant.filled,
-                  borderRadius: surge.radii.list,
-                  child: ListItem.switchItem(
-                    minTileHeight: 54,
-                    title: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(child: Text(appLocalizations.includeAllProxies)),
-                        SizedBox.square(
-                          dimension: 48,
-                          child: IconButton(
-                            tooltip: appLocalizations.includeAllProxiesTip,
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.compact,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            onPressed: () {
-                              globalState.showMessage(
-                                title: appLocalizations.tip,
-                                message: TextSpan(
-                                  text: appLocalizations.includeAllProxiesTip,
-                                ),
-                                cancelable: false,
-                              );
-                            },
-                            icon: SlIcon(
-                              size: 15,
-                              SurgeIcons.info,
-                              color: context.colorScheme.onSurfaceVariant,
+    return PopScope<Object?>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) return;
+        _flushRemove();
+      },
+      child: SizedBox(
+        height: height,
+        child: AdaptiveSheetScaffold(
+          nestedGlassClose: OverwriteGlass.of(context)?.close,
+          materialPreview: OverwriteGlass.active(context),
+          title: appLocalizations.editProxy,
+          sheetTransparentToolBar: !OverwriteGlass.active(context),
+          appBarActions: const [],
+          body: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverToBoxAdapter(
+                  child: SurgeActionCard(
+                    variant: SurgeActionCardVariant.filled,
+                    borderRadius: surge.radii.list,
+                    child: ListItem.switchItem(
+                      minTileHeight: 54,
+                      title: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(child: Text(appLocalizations.includeAllProxies)),
+                          SizedBox.square(
+                            dimension: 48,
+                            child: IconButton(
+                              tooltip: appLocalizations.includeAllProxiesTip,
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () {
+                                globalState.showMessage(
+                                  title: appLocalizations.tip,
+                                  message: TextSpan(
+                                    text: appLocalizations.includeAllProxiesTip,
+                                  ),
+                                  cancelable: false,
+                                );
+                              },
+                              icon: SlIcon(
+                                size: 15,
+                                SurgeIcons.info,
+                                color: context.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    delegate: SwitchDelegate(
-                      value: includeAllProxies,
-                      onChanged: (_) {
-                        _handleChangeIncludeAllProxies();
-                      },
+                        ],
+                      ),
+                      delegate: SwitchDelegate(
+                        value: includeAllProxies,
+                        onChanged: (_) {
+                          _handleChangeIncludeAllProxies();
+                        },
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverToBoxAdapter(
-                child: InfoHeader(
-                  info: Info(label: appLocalizations.proxies),
-                  actions: [
-                    SurgeAddButton(
-                      onPressed: _handleToAddProxiesView,
-                      label: appLocalizations.add,
-                    ),
-                  ],
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverToBoxAdapter(
+                  child: InfoHeader(
+                    info: Info(label: appLocalizations.proxies),
+                    actions: [
+                      SurgeAddButton(
+                        onPressed: _handleToAddProxiesView,
+                        label: appLocalizations.add,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (proxyNames.isNotEmpty)
-              SliverReorderableList(
-                itemBuilder: (_, index) {
-                  final proxyName = proxyNames[index];
-                  final position = ItemPosition.calculateVisualPosition(
-                    index,
-                    proxyNames,
-                    dismissItems,
-                  );
-                  return _buildItem(
-                    position: position,
-                    dismiss: dismissItems.contains(proxyName),
-                    proxyName: proxyName,
-                    proxyType: proxyTypeMap[proxyName],
-                    index: index,
-                    length: proxyNames.length,
-                  );
-                },
-                itemCount: proxyNames.length,
-                proxyDecorator: (child, index, animation) {
-                  final proxyName = proxyNames[index];
-                  final position = ItemPosition.calculateVisualPosition(
-                    index,
-                    proxyNames,
-                    dismissItems,
-                  );
-                  return commonProxyDecorator(
-                    _buildItem(
+              if (proxyNames.isNotEmpty)
+                SliverReorderableList(
+                  itemBuilder: (_, index) {
+                    final proxyName = proxyNames[index];
+                    final position = ItemPosition.calculateVisualPosition(
+                      index,
+                      proxyNames,
+                      dismissItems,
+                    );
+                    return _buildItem(
                       position: position,
                       dismiss: dismissItems.contains(proxyName),
                       proxyName: proxyName,
                       proxyType: proxyTypeMap[proxyName],
                       index: index,
                       length: proxyNames.length,
-                    ),
-                    index,
-                    animation,
-                  );
-                },
-                onReorderItem: (int oldIndex, int newIndex) {
-                  _handleReorder(oldIndex, newIndex);
-                },
-              )
-            else
-              SliverFillRemaining(
-                child: NullStatus(
-                  compact: true,
-                  emptyIcon: SurgeIcons.network,
-                  label: appLocalizations.proxiesEmpty,
+                    );
+                  },
+                  itemCount: proxyNames.length,
+                  proxyDecorator: (child, index, animation) {
+                    final proxyName = proxyNames[index];
+                    final position = ItemPosition.calculateVisualPosition(
+                      index,
+                      proxyNames,
+                      dismissItems,
+                    );
+                    return commonProxyDecorator(
+                      _buildItem(
+                        position: position,
+                        dismiss: dismissItems.contains(proxyName),
+                        proxyName: proxyName,
+                        proxyType: proxyTypeMap[proxyName],
+                        index: index,
+                        length: proxyNames.length,
+                      ),
+                      index,
+                      animation,
+                    );
+                  },
+                  onReorderItem: (int oldIndex, int newIndex) {
+                    _handleReorder(oldIndex, newIndex);
+                  },
+                )
+              else
+                SliverFillRemaining(
+                  child: NullStatus(
+                    compact: true,
+                    emptyIcon: SurgeIcons.network,
+                    label: appLocalizations.proxiesEmpty,
+                  ),
                 ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+            ],
+          ),
         ),
       ),
     );
@@ -353,19 +364,24 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
   }
 
   void _handleRealAdd(String scene) {
-    debouncer.call('_AddProxiesViewState_handleRealAdd_$scene', () {
-      if (!ref.context.mounted) {
-        return;
-      }
-      final realKey = '${key}_$scene';
-      final dismissItems = ref.read(itemsProvider(realKey));
-      ref.read(proxyGroupProvider.notifier).update((state) {
-        return state.copyWith(
-          proxies: [...state.proxies ?? [], ...dismissItems],
-        );
-      });
-      ref.read(itemsProvider(realKey).notifier).update((state) => <dynamic>{});
-    }, duration: SurgeMotion.reveal);
+    debouncer.call(
+      (key, scene),
+      () => _flushAdd(scene),
+      duration: SurgeMotion.reveal,
+    );
+  }
+
+  void _flushAdd(String scene) {
+    if (!mounted) return;
+    final realKey = '${key}_$scene';
+    final dismissItems = ref.read(itemsProvider(realKey));
+    if (dismissItems.isEmpty) return;
+    ref.read(proxyGroupProvider.notifier).update((state) {
+      return state.copyWith(
+        proxies: [...state.proxies ?? [], ...dismissItems],
+      );
+    });
+    ref.read(itemsProvider(realKey).notifier).update((state) => <dynamic>{});
   }
 
   Widget _buildItem({
@@ -444,130 +460,138 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
     }
     final groupNames = proxyGroups.map((item) => item.name).toList();
     final proxyNames = proxies.map((item) => item.name).toList();
-    return SizedBox(
-      height: height,
-      child: AdaptiveSheetScaffold(
-        nestedGlassClose: OverwriteGlass.of(context)?.close,
-        materialPreview: OverwriteGlass.active(context),
-        sheetTransparentToolBar: !OverwriteGlass.active(context),
-        title: appLocalizations.addProxies,
-        appBarActions: const [],
-        body: proxies.isEmpty &&
-                proxyGroups.isEmpty &&
-                (!widget.renewEmpty || targets.isEmpty)
-            ? NullStatus(
-                compact: true,
-                emptyIcon: SurgeIcons.network,
-                label: appLocalizations.noData,
-              )
-            : CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
-                  ),
-                  if (targets.isNotEmpty) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverToBoxAdapter(
-                        child: InfoHeader(
-                          padding: OverwriteGlass.active(context)
-                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
-                              : null,
-                          info: Info(label: appLocalizations.basicStrategy),
+    return PopScope<Object?>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) return;
+        for (final scene in const ['groups', 'proxies', 'targets']) {
+          _flushAdd(scene);
+        }
+      },
+      child: SizedBox(
+        height: height,
+        child: AdaptiveSheetScaffold(
+          nestedGlassClose: OverwriteGlass.of(context)?.close,
+          materialPreview: OverwriteGlass.active(context),
+          sheetTransparentToolBar: !OverwriteGlass.active(context),
+          title: appLocalizations.addProxies,
+          appBarActions: const [],
+          body: proxies.isEmpty &&
+                  proxyGroups.isEmpty &&
+                  (!widget.renewEmpty || targets.isEmpty)
+              ? NullStatus(
+                  compact: true,
+                  emptyIcon: SurgeIcons.network,
+                  label: appLocalizations.noData,
+                )
+              : CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
+                    ),
+                    if (targets.isNotEmpty) ...[
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverToBoxAdapter(
+                          child: InfoHeader(
+                            padding: OverwriteGlass.active(context)
+                                ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                                : null,
+                            info: Info(label: appLocalizations.basicStrategy),
+                          ),
                         ),
                       ),
-                    ),
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate((_, index) {
-                        final target = targets[index];
-                        final position = ItemPosition.calculateVisualPosition(
-                          index,
-                          targets,
-                          dismissTargets,
-                        );
-                        return _buildItem(
-                          title: target,
-                          subtitle: target.toLowerCase(),
-                          position: position,
-                          dismiss: dismissTargets.contains(target),
-                          onAdd: () {
-                            _handleAdd(target, 'targets');
-                          },
-                        );
-                      }, childCount: targets.length),
-                    ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                  ],
-                  if (proxyGroups.isNotEmpty) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverToBoxAdapter(
-                        child: InfoHeader(
-                          padding: OverwriteGlass.active(context)
-                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
-                              : null,
-                          info: Info(label: appLocalizations.proxyGroup),
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate((_, index) {
+                          final target = targets[index];
+                          final position = ItemPosition.calculateVisualPosition(
+                            index,
+                            targets,
+                            dismissTargets,
+                          );
+                          return _buildItem(
+                            title: target,
+                            subtitle: target.toLowerCase(),
+                            position: position,
+                            dismiss: dismissTargets.contains(target),
+                            onAdd: () {
+                              _handleAdd(target, 'targets');
+                            },
+                          );
+                        }, childCount: targets.length),
+                      ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                    ],
+                    if (proxyGroups.isNotEmpty) ...[
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverToBoxAdapter(
+                          child: InfoHeader(
+                            padding: OverwriteGlass.active(context)
+                                ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                                : null,
+                            info: Info(label: appLocalizations.proxyGroup),
+                          ),
                         ),
                       ),
-                    ),
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate((_, index) {
-                        final proxyGroup = proxyGroups[index];
-                        final position = ItemPosition.calculateVisualPosition(
-                          index,
-                          groupNames,
-                          dismissGroups,
-                        );
-                        return _buildItem(
-                          title: proxyGroup.name,
-                          subtitle: OverwriteGlass.active(context)
-                              ? proxyGroup.type.name
-                              : proxyGroup.type.value,
-                          position: position,
-                          dismiss: dismissGroups.contains(proxyGroup.name),
-                          onAdd: () {
-                            _handleAdd(proxyGroup.name, 'groups');
-                          },
-                        );
-                      }, childCount: proxyGroups.length),
-                    ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                  ],
-                  if (proxies.isNotEmpty) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverToBoxAdapter(
-                        child: InfoHeader(
-                          padding: OverwriteGlass.active(context)
-                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
-                              : null,
-                          info: Info(label: appLocalizations.proxies),
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate((_, index) {
+                          final proxyGroup = proxyGroups[index];
+                          final position = ItemPosition.calculateVisualPosition(
+                            index,
+                            groupNames,
+                            dismissGroups,
+                          );
+                          return _buildItem(
+                            title: proxyGroup.name,
+                            subtitle: OverwriteGlass.active(context)
+                                ? proxyGroup.type.name
+                                : proxyGroup.type.value,
+                            position: position,
+                            dismiss: dismissGroups.contains(proxyGroup.name),
+                            onAdd: () {
+                              _handleAdd(proxyGroup.name, 'groups');
+                            },
+                          );
+                        }, childCount: proxyGroups.length),
+                      ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                    ],
+                    if (proxies.isNotEmpty) ...[
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: SliverToBoxAdapter(
+                          child: InfoHeader(
+                            padding: OverwriteGlass.active(context)
+                                ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
+                                : null,
+                            info: Info(label: appLocalizations.proxies),
+                          ),
                         ),
                       ),
-                    ),
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate((_, index) {
-                        final proxy = proxies[index];
-                        final position = ItemPosition.calculateVisualPosition(
-                          index,
-                          proxyNames,
-                          dismissProxies,
-                        );
-                        return _buildItem(
-                          title: proxy.name,
-                          subtitle: proxy.type,
-                          position: position,
-                          dismiss: dismissProxies.contains(proxy.name),
-                          onAdd: () {
-                            _handleAdd(proxy.name, 'proxies');
-                          },
-                        );
-                      }, childCount: proxies.length),
-                    ),
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate((_, index) {
+                          final proxy = proxies[index];
+                          final position = ItemPosition.calculateVisualPosition(
+                            index,
+                            proxyNames,
+                            dismissProxies,
+                          );
+                          return _buildItem(
+                            title: proxy.name,
+                            subtitle: proxy.type,
+                            position: position,
+                            dismiss: dismissProxies.contains(proxy.name),
+                            onAdd: () {
+                              _handleAdd(proxy.name, 'proxies');
+                            },
+                          );
+                        }, childCount: proxies.length),
+                      ),
+                    ],
+                    const SliverToBoxAdapter(child: SizedBox(height: 16)),
                   ],
-                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                ],
-              ),
+                ),
+        ),
       ),
     );
   }

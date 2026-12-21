@@ -509,7 +509,14 @@ extension _RuntimeFields on _RuntimeViewState {
         lines.add(t('草稿暂时无法合成', 'Draft cannot be resolved yet'));
       } else {
         final next = _detailValue(p, projection.proposed);
-        lines.add(t('保存后预计$next', 'Expected after save $next'));
+        lines.add(
+          p.length == 1 && p.first == 'disable-keep-alive'
+              ? t(
+                  '草稿中的 TCP 保活设置为$next，Android 仍会禁用。',
+                  'Draft TCP keep-alive setting is $next. Android keeps it disabled.',
+                )
+              : t('保存后预计$next', 'Expected after save $next'),
+        );
         if (dns &&
             !projection.dns.constrained &&
             projection.nextDns?.constrained == true) {
@@ -815,16 +822,16 @@ extension _RuntimeFields on _RuntimeViewState {
         ? _readingText(p, reading)
         : _summary(p, value);
     final small = [
+      if (showReading && reading.value != null)
+        reading.evidence == RuntimeEvidence.expected
+            ? t('预计', 'Expected')
+            : _evidence(reading.evidence),
       if (query.isNotEmpty || path.isEmpty && filter != RuntimeFilter.all)
         _displayPath(p).join('.')
       else if (parent is List)
         '#${int.parse(k) + 1}'
       else if (label != k)
         k,
-      if (showReading && reading.value != null)
-        reading.evidence == RuntimeEvidence.expected
-            ? t('预计', 'Expected')
-            : _evidence(reading.evidence),
       if (showReading &&
           reading.value != null &&
           query.isEmpty &&
@@ -871,7 +878,7 @@ extension _RuntimeFields on _RuntimeViewState {
                           if (small.isNotEmpty)
                             Text(
                               small,
-                              maxLines: 2,
+                              maxLines: query.isEmpty ? 2 : 3,
                               overflow: TextOverflow.ellipsis,
                               style: context.typography.supporting.copyWith(
                                 color: colors.textSecondary,

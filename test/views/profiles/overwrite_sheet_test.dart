@@ -190,6 +190,21 @@ void main() {
     });
   }
 
+  _case('back before the animation ends commits the pending group choice once', (tester) async {
+    final c = await _mount(tester, _group);
+    final labels = tester.element(find.byType(_group.runtimeType)).appLocalizations;
+    await _tap(tester, labels.selectProxyProviders);
+    await _tap(tester, labels.add);
+    expect(c.read(proxyGroupProvider).use, isNot(contains('流媒体专线')));
+    await tester.tap(find.byIcon(SurgeIcons.add).first);
+    await tester.tap(find.byIcon(SurgeIcons.back).first);
+    await tester.pump();
+    final saved = c.read(proxyGroupProvider).use;
+    expect(saved, contains('流媒体专线'));
+    await tester.pumpAndSettle();
+    expect(c.read(proxyGroupProvider).use, saved);
+    expect(tester.takeException(), isNull);
+  });
   _case('group edit keeps one glass surface and draft on nested routes', (
     tester,
   ) async {
