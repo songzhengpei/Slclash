@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_clash/common/provider_cache.dart';
-import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:yaml/yaml.dart';
 
@@ -86,6 +85,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
     } else {
       providerNodes = await _readProviderNodes(
         cache: cache,
+        tls: config['tls'],
         providerName: providerName,
         definition: definition,
         normalizeProviderContent: normalizeProviderContent,
@@ -121,6 +121,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
 
 Future<List<Object?>> _readProviderNodes({
   required ProviderCache cache,
+  required Object? tls,
   required String providerName,
   required Map<Object?, Object?> definition,
   ProviderContentNormalizer? normalizeProviderContent,
@@ -133,7 +134,7 @@ Future<List<Object?>> _readProviderNodes({
   final candidates = <String>[];
   final url = definition['url'];
   if (url is String && url.isNotEmpty) {
-    candidates.add(cache.file('proxies', url.toMd5()));
+    candidates.add(cache.httpFile('proxies', url, definition, tls));
   }
   // HTTP paths are rewritten to the current profile's URL cache by the
   // runtime. Never fall back to a path supplied by an untrusted subscription.

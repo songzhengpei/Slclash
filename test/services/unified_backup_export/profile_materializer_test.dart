@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/common/string.dart';
 import 'package:fl_clash/services/unified_backup_export/profile_materializer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,45 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 void main() {
+  test('HTTP export requires the matching headers and custom roots', () async {
+    final home = await Directory.systemTemp.createTemp('scoped-export-');
+    addTearDown(() => home.delete(recursive: true));
+    final profiles = p.join(home.path, 'profiles');
+    final cache = await ProviderCache.read(profiles, 7);
+    const url = 'https://provider.invalid/example';
+    const tls = {'custom-certifactes': ['test-ca']};
+    final legacy = File(cache.file('proxies', url.toMd5()));
+    await legacy.parent.create(recursive: true);
+    await legacy.writeAsString('proxies: [{name: stale}]');
+    Future<String> read(String header, String cert) async {
+      final source = jsonEncode({
+        'tls': {'custom-certifactes': [cert]},
+        'proxy-providers': {
+          'remote': {
+            'type': 'http',
+            'url': url,
+            'path': legacy.path,
+            'header': {'Authorization': [header]},
+          },
+        },
+      });
+      final result = await materializeProfileForUnifiedExport(
+        profileId: 7,
+        profilesDirectory: profiles,
+        profileBytes: Uint8List.fromList(utf8.encode(source)),
+      );
+      return utf8.decode(result.providerSourceYaml);
+    }
+
+    final path = cache.httpFile('proxies', url, {
+      'header': {'Authorization': ['owner']},
+    }, tls);
+    await File(path).writeAsString('proxies: [{name: owned}]');
+    expect(await read('owner', 'test-ca'), contains('owned'));
+    await expectLater(read('different', 'test-ca'), throwsFormatException);
+    await expectLater(read('owner', 'another-ca'), throwsFormatException);
+  });
+
   test('HTTP export cannot fall back to pre-restore cache or path', () async {
     final home = await Directory.systemTemp.createTemp('restore-export-');
     addTearDown(() => home.delete(recursive: true));

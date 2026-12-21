@@ -319,8 +319,10 @@ Future<List<Proxy>> resolveProfileProxies(int profileId) async {
 
     // 构造缓存文件候选路径
     final cachePaths = <String>[];
-    if (providerUrl != null) {
-      cachePaths.add(cache.file('proxies', providerUrl.toMd5()));
+    if (providerUrl != null && provider['type'] == 'http') {
+      cachePaths.add(
+        cache.httpFile('proxies', providerUrl, provider, configMap['tls']),
+      );
     }
     if (providerPathCfg != null && cache.allowConfiguredPath(provider['type'])) {
       // file 类型或处理后的 path

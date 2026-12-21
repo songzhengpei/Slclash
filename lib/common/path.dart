@@ -165,10 +165,12 @@ class AppPath {
   Future<String> getProvidersFilePath(
     String id,
     String type,
-    String url,
-  ) async {
+    String url, {
+    Map definition = const {},
+    Object? tls,
+  }) async {
     final cache = await ProviderCache.read(await profilesPath, int.parse(id));
-    return cache.file(type, url.toMd5());
+    return cache.httpFile(type, url, definition, tls);
   }
 
   Future<String> get tempPath async {

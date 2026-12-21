@@ -113,8 +113,6 @@ Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
   final appendSystemDns = data.appendSystemDns;
   final defaultUA = data.defaultUA;
   final cache = await ProviderCache.read(profilesPath, profileId);
-  String getProvidersFilePathInner(String type, String url) =>
-      cache.file(type, url.toMd5());
 
   rawConfig['external-controller'] = realPatchConfig.externalController.value;
   rawConfig['external-ui'] = '';
@@ -269,9 +267,11 @@ Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
         continue;
       }
       if (proxyProvider['url'] != null) {
-        proxyProvider['path'] = getProvidersFilePathInner(
+        proxyProvider['path'] = cache.httpFile(
           'proxies',
           proxyProvider['url'],
+          proxyProvider,
+          rawConfig['tls'],
         );
       }
     }
@@ -284,9 +284,11 @@ Future<(VM2<String, String>, RuntimeDocument?)> _makeRealProfileTask(
         continue;
       }
       if (ruleProvider['url'] != null) {
-        ruleProvider['path'] = getProvidersFilePathInner(
+        ruleProvider['path'] = cache.httpFile(
           'rules',
           ruleProvider['url'],
+          ruleProvider,
+          rawConfig['tls'],
         );
       }
     }

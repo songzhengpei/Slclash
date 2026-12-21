@@ -2,10 +2,12 @@ package main
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/metacubex/mihomo/adapter"
@@ -124,12 +126,12 @@ func (b *mediaBatch) loadOffline(path string) bool {
 		b.add(leaf)
 	}
 	for name, mapping := range cfg.ProxyProvider {
-		b.loadOfflineProvider(name, mapping, profiles, dir, trust)
+		b.loadOfflineProvider(name, mapping, profiles, dir, trust, cfg.TLS.CustomTrustCert)
 	}
 	return true
 }
 
-func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, profiles, dir string, trust adapter.ProxyOption) {
+func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, profiles, dir string, trust adapter.ProxyOption, certs []string) {
 	var path string
 	switch mapping["type"] {
 	case "inline":
@@ -138,8 +140,11 @@ func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, pr
 		if url == "" {
 			return
 		}
-		// MD5 is the app's existing filename convention, not a trust check.
-		path = filepath.Join(dir, "proxies", fmt.Sprintf("%x", md5.Sum([]byte(url))))
+		key := providerCacheName(url, mapping, certs)
+		if key == "" {
+			return
+		}
+		path = filepath.Join(dir, "proxies", key)
 	case "file":
 		path, _ = mapping["path"].(string)
 		if path == "" {
@@ -219,4 +224,50 @@ func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, pr
 func isolatedMediaAdapter(node map[string]any) bool {
 	kind, _ := node["type"].(string)
 	return kind != "tailscale" && kind != "easytier"
+}
+
+// Match ProviderCache.httpName. An offline probe must never use another
+// authorization header's cache or fall back to the subscription's own path.
+func providerCacheName(url string, definition map[string]any, certs []string) string {
+	var fields []string
+	for k, v := range definition {
+		if strings.EqualFold(k, "header") && v != nil {
+			fields = append(fields, k)
+		}
+	}
+	sort.Strings(fields)
+	scoped := len(certs) > 0
+	hash := sha256.New()
+	add := func(tag, value string) { fmt.Fprintf(hash, "%s%d:%s", tag, len(value), value) }
+	add("u", url)
+	for _, field := range fields {
+		headers, ok := definition[field].(map[string]any)
+		if !ok {
+			return ""
+		} // malformed or unsupported value, no fallback
+		add("h", field)
+		names := make([]string, 0, len(headers))
+		for name := range headers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			scoped = true
+			add("k", name)
+			vs, ok := headers[name].([]any)
+			if !ok {
+				vs = []any{headers[name]}
+			}
+			for _, v := range vs {
+				add("v", fmt.Sprint(v))
+			}
+		}
+	}
+	if !scoped {
+		return fmt.Sprintf("%x", md5.Sum([]byte(url)))
+	}
+	for _, cert := range certs {
+		add("c", cert)
+	}
+	return fmt.Sprintf("v1-%x", hash.Sum(nil))
 }
