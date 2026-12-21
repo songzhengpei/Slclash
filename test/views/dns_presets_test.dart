@@ -149,7 +149,7 @@ void main() {
       }
       for (final label in [
         '启用 DNS',
-        'IPv6',
+        '预设 IPv6',
         '遵守规则',
         'PreferH3',
         '使用 Hosts',

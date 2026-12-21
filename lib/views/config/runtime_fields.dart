@@ -4,6 +4,10 @@ const _names = <String, String>{
   'mode': '代理模式',
   'mixed-port': '混合端口',
   'ipv6': 'IPv6',
+  'ipv6-timeout': 'IPv6 超时',
+  'fallback-lazy-query': '延迟备用查询',
+  'direct-nameserver-follow-policy': '直连解析遵循策略',
+  'listen-routing-mark': '监听路由标记',
   'log-level': '日志级别',
   'dns': '域名解析',
   'tun': '虚拟网卡',
@@ -128,7 +132,7 @@ const _groups = [
 
 bool _secret(List<String> p) => p.any(
   (key) => RegExp(
-    'secret|pass(word)?|token|auth|uuid|key|url|header|certificate|cookie|ss-config|vmess-config|private',
+    'global-ua|secret|pass(word)?|token|auth|uuid|key|url|header|certificate|cookie|ss-config|vmess-config|private',
     caseSensitive: false,
   ).hasMatch(key),
 );
@@ -155,6 +159,75 @@ extension _RuntimeFields on _RuntimeViewState {
 
   Map<String, String> get _fields => runtimeSchema[_schemaPath(path)] ?? {};
   String _label(String key) => t(_names[key] ?? key, key);
+  String _title(List<String> p) {
+    if (p.length == 1 && p.first == 'ipv6') return t('内核 IPv6', 'Core IPv6');
+    if (deepConfigEquals(p, dnsIpv6Path)) return 'DNS IPv6';
+    return _label(p.last);
+  }
+
+  String _evidence(RuntimeEvidence value) => switch (value) {
+    RuntimeEvidence.live => t('内核运行', 'Live'),
+    RuntimeEvidence.parsed => t('内核解析', 'Parsed'),
+    RuntimeEvidence.expected => t('预计提交', 'Expected'),
+  };
+
+  String _readingText(List<String> p, RuntimeFieldReading reading) {
+    if (reading.value != null) return _summary(p, reading.value);
+    return containsPath(projection.saved, p) ? 'null' : t('未设置', 'Not set');
+  }
+
+  bool _edited(List<String> p) =>
+      containsPath(draft.initial, p) != containsPath(draft.values, p) ||
+      !deepConfigEquals(valueAt(draft.initial, p), valueAt(draft.values, p));
+
+  String? _notice(List<String> p, RuntimeFieldReading reading, bool edited) {
+    final lines = <String>[];
+    final request = valueAt(draft.values, p);
+    final dns = deepConfigEquals(p, dnsIpv6Path);
+    if (dns && projection.dns.constrained) {
+      lines.add(
+        t(
+          '已保存设置为开启，受内核 IPv6 限制，预计提交为关闭。',
+          'Requested on. Core IPv6 is off, so DNS IPv6 defaults to off.',
+        ),
+      );
+    }
+    if (reading.evidence != RuntimeEvidence.expected &&
+        !deepConfigEquals(valueAt(projection.saved, p), reading.value)) {
+      final saved = _summary(p, valueAt(projection.saved, p));
+      lines.add(t('已保存配置预计$saved', 'Saved setting expects $saved'));
+    }
+    if (draft.global &&
+        projection.proposedIntent != null &&
+        !deepConfigEquals(request, valueAt(projection.proposedIntent, p))) {
+      final value = _summary(p, request);
+      lines.add(
+        t(
+          '全局设置为$value，当前订阅另有覆写。',
+          'Global setting $value is overridden locally.',
+        ),
+      );
+    }
+    if (edited) {
+      final value = _summary(p, request);
+      lines.add(t('草稿设置为$value', 'Draft setting $value'));
+    }
+    if (dirty && (edited || projection.changed(p))) {
+      if (projection.proposed == null) {
+        lines.add(t('草稿暂时无法合成', 'Draft cannot be resolved yet'));
+      } else {
+        final next = _summary(p, valueAt(projection.proposed, p));
+        lines.add(t('保存后预计$next', 'Expected after save $next'));
+        if (dns &&
+            !projection.dns.constrained &&
+            projection.nextDns?.constrained == true) {
+          lines.add(t('受内核 IPv6 限制', 'Limited by core IPv6'));
+        }
+      }
+    }
+    return lines.isEmpty ? null : lines.join(' · ');
+  }
+
   String _origin(List<String> p) {
     final key = jsonEncode(p);
     final doc = draft.document;
@@ -173,16 +246,20 @@ extension _RuntimeFields on _RuntimeViewState {
     if (p.length == 1 && p.first == 'mixed-port' && doc.automaticPort) {
       return t('应用补全', 'App');
     }
-    if (valueAt(doc.inherited, p) == null) return t('未设置', 'Unset');
+    if (!containsPath(doc.inherited, p)) return t('未设置', 'Unset');
     if (doc.input.parts == null) return t('来源未知', 'Unknown');
     final raw = valueAt(doc.input.parts!.source, p);
     final normal = valueAt(doc.input.parts!.normalized, p);
     final supplied = valueAt(doc.inherited, p);
-    if (deepConfigEquals(raw, supplied) && raw != null) {
+    if (deepConfigEquals(raw, supplied) &&
+        containsPath(doc.input.parts!.source, p)) {
       return t('订阅', 'Profile');
     }
-    if (deepConfigEquals(normal, supplied)) {
-      return raw == null ? t('内核默认', 'Core default') : t('内核规范化', 'Normalized');
+    if (deepConfigEquals(normal, supplied) &&
+        containsPath(doc.input.parts!.normalized, p)) {
+      return !containsPath(doc.input.parts!.source, p)
+          ? t('内核默认', 'Core default')
+          : t('内核规范化', 'Normalized');
     }
     return doc.input.script ? t('脚本或应用', 'Script or app') : t('应用补全', 'App');
   }
@@ -206,7 +283,10 @@ extension _RuntimeFields on _RuntimeViewState {
           )) {
             result.add(p);
           } else if (value is Map) {
-            scan(p, value.keys.cast<String>());
+            scan(p, {
+              ...value.keys.cast<String>(),
+              ...?runtimeSchema[_schemaPath(p)]?.keys,
+            });
           } else if (value is List) {
             for (int i = 0; i < value.length; i++) {
               final element = value[i];
@@ -281,23 +361,42 @@ extension _RuntimeFields on _RuntimeViewState {
     final value = valueAt(draft.values, p);
     final nested = value is Map || value is List;
     final locked = platformField(p, draft.values);
-    final edited = !deepConfigEquals(valueAt(draft.initial, p), value);
+    final edited = _edited(p);
     final label = parent is List && value is Map && value['name'] is String
         ? value['name'] as String
-        : _label(k);
+        : _title(p);
+    // Ordered collections retain the editor's identity and order. A positional
+    // match across snapshots could attribute a value to a different node.
+    final positional = p.any((part) => int.tryParse(part) != null);
+    final showReading = !nested && !positional;
+    final reading = projection.field(p, readback);
+    final notice = showReading ? _notice(p, reading, edited) : null;
     final summary = parent is List && value is! Map
         ? _summary(p, value)
         : label;
-    final right = parent is List && value is! Map ? '' : _summary(p, value);
-    final small = query.isNotEmpty
-        ? p.join('.')
-        : parent is List
-        ? '#${int.parse(k) + 1}'
-        : [
-            if (label != k) k,
-            if (!nested) _origin(p),
-            if (edited) t('草稿', 'Edited'),
-          ].join(' · ');
+    final right = parent is List && value is! Map
+        ? ''
+        : showReading
+        ? _readingText(p, reading)
+        : _summary(p, value);
+    final small = [
+      if (query.isNotEmpty)
+        p.join('.')
+      else if (parent is List)
+        '#${int.parse(k) + 1}'
+      else if (label != k)
+        k,
+      if (showReading && reading.value != null)
+        reading.evidence == RuntimeEvidence.expected
+            ? t('预计', 'Expected')
+            : _evidence(reading.evidence),
+      if (showReading &&
+          reading.value != null &&
+          query.isEmpty &&
+          reading.evidence == RuntimeEvidence.expected)
+        _origin(p),
+      if (edited && !showReading) t('草稿', 'Edited'),
+    ].join(' · ');
     final radius = BorderRadius.vertical(
       top: Radius.circular(first ? 19 : 0),
       bottom: Radius.circular(last ? 19 : 0),
@@ -368,6 +467,19 @@ extension _RuntimeFields on _RuntimeViewState {
                   ],
                 ),
               ),
+              if (notice != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 14, bottom: 12),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      notice,
+                      style: context.typography.supporting.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
               if (!last)
                 Divider(
                   height: 1,
@@ -437,15 +549,20 @@ extension _RuntimeFields on _RuntimeViewState {
     final details = <String, dynamic>{
       if (before != null) t('订阅原始值', 'Source'): before.source,
       if (before != null) t('规范化', 'Normalized'): before.normalized,
-      t('应用合成', 'App composition'): draft.document.inherited,
+      t('应用补全后', 'After app defaults'): draft.document.inherited,
       if (!draft.global) t('含全局覆写', 'With global edits'): draft.inherited,
       if (snapshot!.confirmed != null)
         t('上次提交', 'Submitted'): snapshot!.confirmed!.document?.submitted,
+      t('预计提交', 'Expected submission'): projection.saved,
+      if (dirty && projection.proposed != null)
+        t('保存后预计', 'After save'): projection.proposed,
       if (valueAt(readback['parsed'], p) != null)
         t('内核解析', 'Parsed'): readback['parsed'],
       if (valueAt(readback['live'], p) != null)
         t('内核运行', 'Live'): readback['live'],
     };
+    final reading = projection.field(p, readback);
+    final notice = _notice(p, reading, _edited(p));
     var kind = switch (value) {
       bool _ => 'bool',
       int _ => 'int',
@@ -453,12 +570,13 @@ extension _RuntimeFields on _RuntimeViewState {
       Map _ => 'map',
       List _ => 'list',
       String _ => 'string',
+      null when containsPath(draft.values, p) => 'null',
       _ =>
         schema == null || schema == 'any'
             ? (_schemaPath(p).endsWith('/*') ? 'map' : 'string')
             : schema,
     };
-    var flag = value == true;
+    bool? flag = value is bool ? value : null;
     var hidden = _secret(p);
     final controller = TextEditingController(
       text: value == null || value is List || value is Map
@@ -491,26 +609,45 @@ extension _RuntimeFields on _RuntimeViewState {
 
           return AlertDialog(
             scrollable: true,
-            title: Text(_label(name)),
+            title: Text(_title(p)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(p.join(' / '), style: context.typography.supporting),
-                if (!adding)
-                  for (final e in details.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        '${e.key}   ${_summary(p, valueAt(e.value, p))}',
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.typography.supporting.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
+                if (!adding) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '${_evidence(reading.evidence)}   ${_readingText(p, reading)}',
+                    style: context.typography.rowTitle,
+                  ),
+                  if (notice != null)
+                    Text(notice, style: context.typography.supporting),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                      t('来源与提交记录', 'Sources and submissions'),
+                      style: context.typography.supporting,
                     ),
-                const SizedBox(height: 12),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final e in details.entries)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            '${e.key}   ${_summary(p, valueAt(e.value, p))}',
+                            style: context.typography.supporting,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (!locked)
+                    Text(
+                      t('编辑设置值', 'Edit requested value'),
+                      style: context.typography.supporting,
+                    ),
+                ],
+                const SizedBox(height: 8),
                 if (locked)
                   Text(
                     t(
@@ -559,11 +696,30 @@ extension _RuntimeFields on _RuntimeViewState {
                         ],
                         onChanged: (v) => redraw(() => kind = v ?? kind),
                       ),
-                    if (kind == 'bool')
+                    if (kind == 'bool' && value is! bool)
+                      DropdownButton<bool>(
+                        isExpanded: true,
+                        value: flag,
+                        hint: Text(t('请选择开或关', 'Choose on or off')),
+                        items: [
+                          DropdownMenuItem(
+                            value: true,
+                            child: Text(t('开启', 'On')),
+                          ),
+                          DropdownMenuItem(
+                            value: false,
+                            child: Text(t('关闭', 'Off')),
+                          ),
+                        ],
+                        onChanged: (v) => redraw(() => flag = v),
+                      )
+                    else if (kind == 'bool')
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text(flag ? t('开启', 'On') : t('关闭', 'Off')),
-                        value: flag,
+                        title: Text(
+                          flag == true ? t('开启', 'On') : t('关闭', 'Off'),
+                        ),
+                        value: flag!,
                         onChanged: (v) => redraw(() => flag = v),
                       )
                     else if (!{'list', 'map', 'null'}.contains(kind))
@@ -625,7 +781,10 @@ extension _RuntimeFields on _RuntimeViewState {
                 child: Text(t('关闭', 'Close')),
               ),
               if (!locked)
-                FilledButton(onPressed: finish, child: Text(t('确定', 'Done'))),
+                FilledButton(
+                  onPressed: kind == 'bool' && flag == null ? null : finish,
+                  child: Text(t('写入草稿', 'Apply to draft')),
+                ),
             ],
           );
         },

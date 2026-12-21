@@ -1,3 +1,4 @@
+import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
 import 'dart:async';
 
 import 'package:fl_clash/models/models.dart';
@@ -31,13 +32,17 @@ void main() {
     int? id = 1,
     Future<bool> Function()? ready,
     required Future<DnsSettingsSource?> Function(Ref ref) source,
+    DnsInspection? outcome,
     bool large = false,
   }) async {
     attempts = 0;
     reads = 0;
     container = ProviderContainer(
       overrides: [
-        activeScopeProvider.overrideWith((ref) => id == null ? null : "$id/test"),
+        dnsInspectionProvider.overrideWith((_) async => outcome),
+        activeScopeProvider.overrideWith(
+          (ref) => id == null ? null : "$id/test",
+        ),
         currentProfileProvider.overrideWith((ref) {
           final current = ref.watch(currentProfileIdProvider);
           return current == null
@@ -113,6 +118,26 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+    'subscription DNS distinguishes requested, constrained and parsed IPv6',
+    (tester) async {
+      await mount(
+        tester,
+        source: (_) async => DnsSettingsSource.subscription,
+        outcome: (
+          source: DnsSettingsSource.subscription,
+          ipv6: const DnsIpv6Outcome(true, false, false),
+          parsed: false,
+          script: false,
+        ),
+      );
+      expect(find.textContaining('DNS IPv6 · 内核解析 关闭'), findsOneWidget);
+      expect(find.textContaining('受内核 IPv6 限制'), findsOneWidget);
+      expect(find.text('read only'), findsOneWidget);
+      expect(container.read(overrideDnsProvider), false);
+    },
+  );
 
   testWidgets(
     'no profile avoids core and source lookups, keeps preference reachable',

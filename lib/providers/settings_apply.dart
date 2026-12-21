@@ -1,3 +1,7 @@
+import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'runtime_editor.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -34,7 +38,8 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
             isLatest: latest,
           ),
       restorePreferences: (config) async {
-        ref.read(runtimeOverridesProvider.notifier).value = config.runtimeOverrides;
+        ref.read(runtimeOverridesProvider.notifier).value =
+            config.runtimeOverrides;
         ref.read(patchClashConfigProvider.notifier).value =
             config.patchClashConfig;
         ref.read(vpnSettingProvider.notifier).value = config.vpnProps;
@@ -69,8 +74,11 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
               ref.read(currentProfileIdProvider)) {
         return;
       }
-      _queue.acknowledged(record.config, savedRevision: record.savedEditRevision);
-      ref.invalidate(dnsSettingsSourceProvider);
+      _queue.acknowledged(
+        record.config,
+        savedRevision: record.savedEditRevision,
+      );
+      ref.invalidate(dnsInspectionProvider);
     }
 
     settingsRuntimeRecord.addListener(committed);
@@ -90,19 +98,30 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
   }
 }
 
-/// Source resolution reuses the last script output from the real
-/// materializer. Async provider invalidation prevents a previous profile result
-/// from being published as the current profile's source.
-final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
+/// Only the source, outcome and a boolean from the matching native session
+/// outlive this inspection. Never keep a second copy of the whole subscription.
+typedef DnsInspection = ({
+  DnsSettingsSource source,
+  DnsIpv6Outcome ipv6,
+  bool? parsed,
+  bool script,
+});
+
+final dnsInspectionProvider = FutureProvider.autoDispose<DnsInspection?>((
   ref,
 ) async {
   final profile = ref.watch(currentProfileProvider);
   final override = ref.watch(scopedOverrideDnsProvider);
   ref.watch(coreStatusProvider);
   if (profile == null || !coreController.isCompleted) return null;
+  ref.watch(runtimeOverridesProvider);
+  ref.watch(isStartProvider);
+  ref.watch(patchClashConfigProvider);
+  ref.watch(networkSettingProvider.select((v) => v.appendSystemDns));
   final snapshot = ref.read(configProvider);
   final setup = await ref.read(setupStateProvider(profile.id).future);
-  bool? enabled;
+  if (!ref.mounted) return null;
+  late RuntimeDocument doc;
   await ref
       .read(setupActionProvider.notifier)
       .getProfile(
@@ -110,11 +129,30 @@ final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
         patchConfig: snapshot.patchClashConfig,
         settingsSnapshot: snapshot,
         preview: true,
-        onDnsSource: (value) {
-          enabled = value;
-        },
+        onDocument: (value) => doc = value,
       );
-  return enabled == null
-      ? null
-      : dnsSettingsSource(sourceEnabled: enabled!, overrideDns: override);
+  if (!ref.mounted) return null;
+  final record = settingsRuntimeRecord.value;
+  final confirmed =
+      record?.config.currentProfileId == profile.id &&
+          record?.document?.input.scope == doc.input.scope
+      ? record
+      : null;
+  final evidence = await readRuntimeEvidence(confirmed);
+  final parsed = valueAt(evidence.$2['parsed'], dnsIpv6Path);
+  return (
+    source: dnsSettingsSource(
+      sourceEnabled: doc.sourceDns,
+      overrideDns: override,
+    ),
+    ipv6: DnsIpv6Outcome.from(doc.intent(doc.input.store), doc.submitted),
+    parsed: parsed is bool ? parsed : null,
+    script: doc.input.script,
+  );
+});
+
+final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
+  ref,
+) async {
+  return (await ref.watch(dnsInspectionProvider.future))?.source;
 });

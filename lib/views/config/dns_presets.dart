@@ -220,7 +220,7 @@ Widget _presetRow<T>(BuildContext context, _DnsField field, ListItem<T> item) {
   final title = switch (field) {
     _DnsField.status => copy('启用 DNS', 'Enable DNS'),
     _DnsField.listen => copy('监听地址', 'Listen address'),
-    _DnsField.ipv6 => 'IPv6',
+    _DnsField.ipv6 => copy('预设 IPv6', 'Preset IPv6'),
     _DnsField.respectRules => copy('遵守规则', 'Respect rules'),
     _DnsField.preferH3 => 'PreferH3',
     _DnsField.useHosts => copy('使用 Hosts', 'Use Hosts'),

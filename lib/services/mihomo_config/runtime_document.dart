@@ -173,14 +173,14 @@ class RuntimeDocument {
           conflicts: conflicts,
         );
 
-  Document resolve(Document store, {Set<String>? skipped}) {
+  Document intent(Document store, {Set<String>? skipped}) {
     final base = forScope(input.scope, store, conflicts: skipped);
-    final doc = overlayEdits(
-      base,
-      editsIn(store, input.scope),
-      conflicts: skipped,
-    );
-    final result = deepCopyConfigValue(doc) as Document;
+    return overlayEdits(base, editsIn(store, input.scope), conflicts: skipped);
+  }
+
+  Document resolve(Document store, {Set<String>? skipped}) {
+    final result =
+        deepCopyConfigValue(intent(store, skipped: skipped)) as Document;
     for (final key in _lockedStrings) {
       result[key] = '';
     }

@@ -8,6 +8,7 @@ import 'package:fl_clash/providers/runtime_editor.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_schema.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
@@ -33,13 +34,25 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   RuntimeDraft get draft => snapshot!.draft;
   bool busy = false, failed = false, dirty = false, stale = false;
   int generation = 0;
+  RuntimeProjection? _projection;
+  RuntimeProjection get projection => _projection ??= RuntimeProjection(draft);
+  bool refreshPending = false;
+  final suspended = <String, RuntimeDraft>{};
   List<String> path = [];
   String query = '';
   final search = TextEditingController();
   final scroll = ScrollController();
   String t(String zh, String en) => settingsText(context, zh, en);
   SurgeTheme get colors => SurgeTheme.of(context);
-  Document get readback => stale ? {} : snapshot!.readback;
+  Document get readback =>
+      stale ||
+          {
+            InspectionStatus.failed,
+            InspectionStatus.stale,
+            InspectionStatus.stopped,
+          }.contains(snapshot!.status)
+      ? const {}
+      : snapshot!.readback;
 
   @override
   void initState() {
@@ -66,11 +79,19 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _changed();
+    if (state == AppLifecycleState.resumed) {
+      _changed();
+    } else if (state == AppLifecycleState.paused && mounted) {
+      setState(() => stale = true);
+    }
   }
 
   void _changed() {
-    if (!mounted || busy) return;
+    if (!mounted) return;
+    if (busy) {
+      refreshPending = true;
+      return;
+    }
     if (dirty || ModalRoute.of(context)?.isCurrent == false) {
       setState(() => stale = true);
     } else {
@@ -81,6 +102,8 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   Future<void> _load() async {
     if (widget.preview != null) return;
     final request = ++generation;
+    refreshPending = false;
+    final previousScope = snapshot?.draft.document.input.scope;
     setState(() {
       busy = true;
       failed = false;
@@ -90,11 +113,23 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       final data = await inspectRuntime(ref);
       if (!mounted || generation != request) return;
       setState(() {
-        snapshot = data;
-        stale = false;
-        dirty = false;
+        final restored = suspended.remove(data.draft.document.input.scope);
+        snapshot = restored == null
+            ? data
+            : RuntimeInspection(
+                restored,
+                profileName: data.profileName,
+                status: InspectionStatus.stale,
+              );
+        _projection = null;
+        stale = restored != null;
+        dirty = restored != null;
       });
-      _open([]);
+      final target = valueAt(draft.values, path);
+      if (previousScope != data.draft.document.input.scope ||
+          (target is! Map && target is! List)) {
+        _open([]);
+      }
     } catch (_) {
       if (mounted && generation == request) {
         setState(() {
@@ -103,7 +138,10 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         });
       }
     } finally {
-      if (mounted && generation == request) setState(() => busy = false);
+      if (mounted && generation == request) {
+        setState(() => busy = false);
+        if (refreshPending) _changed();
+      }
     }
   }
 
@@ -119,6 +157,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   void _update(VoidCallback action) {
     setState(() {
       action();
+      _projection = null;
       dirty = draft.dirty;
     });
   }
@@ -155,6 +194,17 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     if (busy) return;
     if (path.isNotEmpty) {
       _open(path.sublist(0, path.length - 1));
+      return;
+    }
+    if (suspended.isNotEmpty &&
+        !await _confirm(
+          t('离开并放弃暂存草稿？', 'Discard other drafts?'),
+          t(
+            '切换订阅时暂存的草稿只在本页保留。',
+            'Drafts for other profiles are kept on this page only.',
+          ),
+          t('放弃', 'Discard'),
+        )) {
       return;
     }
     if (await _discard() && mounted) Navigator.of(context).pop();
@@ -204,6 +254,27 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
         '${p.join('.')}\n${_summary(p, from)} → ${change.type == StructuralChangeType.remove ? t('移除', 'Remove') : _summary(p, change.value)}',
       );
     }
+    if (projection.changed(dnsIpv6Path)) {
+      final from = _summary(
+        dnsIpv6Path,
+        valueAt(projection.saved, dnsIpv6Path),
+      );
+      final after = _summary(
+        dnsIpv6Path,
+        valueAt(projection.proposed, dnsIpv6Path),
+      );
+      lines.add(
+        t('dns.ipv6 预计提交  $from → $after', 'dns.ipv6 expected  $from → $after'),
+      );
+    }
+    if (projection.nextDns?.constrained == true) {
+      lines.add(
+        t(
+          'DNS IPv6 受内核 IPv6 限制，预计提交为关闭。',
+          'Core IPv6 is off. DNS IPv6 will remain off.',
+        ),
+      );
+    }
     if (diff.length > 30) lines.add('+ ${diff.length - 30}');
     if (lines.isEmpty) {
       lines.add(
@@ -231,12 +302,15 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     setState(() => busy = true);
     try {
       await commitDraft(ref, origin);
-      if (!mounted) return;
+      if (!mounted || !identical(snapshot?.draft, origin)) return;
       _message(t('覆写已保存，生效状态以回读为准', 'Saved. Check readback for activation.'));
       await _load();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => busy = false);
+      if (!mounted || !identical(snapshot?.draft, origin)) return;
+      setState(() {
+        busy = false;
+        if (refreshPending || e is StaleDraft) stale = true;
+      });
       _message(
         e is StaleDraft
             ? t(
@@ -345,7 +419,11 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
       ref.listen(currentProfileIdProvider, (a, b) {
         if (a != b) {
           setState(() {
+            if (dirty && snapshot != null) {
+              suspended[draft.document.input.scope] = draft;
+            }
             snapshot = null;
+            _projection = null;
             dirty = false;
           });
           _load();
@@ -355,7 +433,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
     }
     final title = path.isEmpty ? t('运行配置', 'Runtime config') : path.last;
     return PopScope(
-      canPop: !dirty && path.isEmpty && !busy,
+      canPop: !dirty && suspended.isEmpty && path.isEmpty && !busy,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
@@ -479,6 +557,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                   ),
                 ],
               ),
+              if (query.isNotEmpty) const SizedBox(height: 12),
               if (rows.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
@@ -507,12 +586,29 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
   }
 
   Widget _overview() {
-    final verified = readback.isNotEmpty;
-    final info = verified
-        ? t('内核已回读', 'Core verified')
-        : snapshot!.confirmed != null
-        ? t('上次提交', 'Last submission')
+    final live = readback['live'];
+    final parsed = readback['parsed'];
+    final verified = live is Map && live.isNotEmpty;
+    final info = stale || snapshot!.status == InspectionStatus.stale
+        ? t('快照已过期', 'Stale snapshot')
+        : verified
+        ? t('部分字段已回读', 'Partial readback')
+        : parsed is Map && parsed.isNotEmpty
+        ? t('内核解析快照', 'Parsed snapshot')
+        : readback['android'] is Map
+        ? t('Android 服务参数', 'Android service')
+        : snapshot!.status == InspectionStatus.failed
+        ? t('回读失败 · 仅预览', 'Read failed · Preview')
+        : snapshot!.status == InspectionStatus.stopped
+        ? t('未运行 · 配置预览', 'Stopped · Preview')
         : t('配置预览', 'Preview');
+    final facts = <String>[
+      if (live is Map && live['mode'] is String) live['mode'] as String,
+      if (live is Map && live['mixed-port'] is int)
+        "${t('混合端口', 'Mixed port')} ${live['mixed-port']}",
+      if (live is Map && live['ipv6'] is bool)
+        "IPv6 ${live['ipv6'] == true ? t('开', 'on') : t('关', 'off')}",
+    ];
     final doc = draft.document;
     final count = draft.existing.length;
     final pending =
@@ -591,16 +687,40 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                 ),
               ],
             ),
-            if (verified)
+            if (snapshot!.profileName case final String name)
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.typography.rowTitle,
+              ),
+            if (facts.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
-                  '${readback['live']['mode']}   ·   ${t('混合端口', 'Mixed port')} ${readback['live']['mixed-port']}   ·   IPv6 ${readback['live']['ipv6'] == true ? t('开', 'on') : t('关', 'off')}',
+                  facts.join('   ·   '),
                   style: context.typography.supporting.copyWith(
                     color: colors.textSecondary,
                   ),
                 ),
               ),
+            if (suspended.isNotEmpty)
+              Text(
+                t(
+                  '其他订阅的草稿已暂存，切回后可继续编辑。',
+                  'Other drafts are kept until you leave.',
+                ),
+                style: context.typography.supporting,
+              ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Text(
+                t('编辑范围', 'Editing scope'),
+                style: context.typography.supporting.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
             Container(
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(

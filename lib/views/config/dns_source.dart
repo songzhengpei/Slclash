@@ -24,6 +24,7 @@ final _dnsReadyProvider = FutureProvider.autoDispose<bool>((ref) async {
       if (await ensureReady().timeout(const Duration(seconds: 12))) {
         if (!ref.mounted) return false;
         // An earlier lookup may have cached null before initialization.
+        ref.invalidate(dnsInspectionProvider);
         ref.invalidate(dnsSettingsSourceProvider);
         return true;
       }
@@ -67,6 +68,12 @@ class DnsSourcePanel extends ConsumerWidget {
     final hasProfile = ref.watch(currentProfileProvider) != null;
     final state = ref.watch(dnsPanelSourceProvider);
     final source = state.asData?.value;
+    final observation = source == null
+        ? null
+        : ref.watch(dnsInspectionProvider);
+    final details = observation != null && !observation.isLoading
+        ? observation.asData?.value
+        : null;
     final override = ref.watch(scopedOverrideDnsProvider);
     final retry = hasProfile && source == null && !state.isLoading;
     final (title, description) = switch (source) {
@@ -105,7 +112,8 @@ class DnsSourcePanel extends ConsumerWidget {
             : 'Could not read DNS settings for the selected subscription.',
       ),
     };
-    void toggle() => ref.read(overrideDnsProvider.notifier).setForProfile(!override);
+    void toggle() =>
+        ref.read(overrideDnsProvider.notifier).setForProfile(!override);
     return ListView(
       padding: EdgeInsets.only(
         top: 8,
@@ -153,6 +161,8 @@ class DnsSourcePanel extends ConsumerWidget {
                               color: surge.textSecondary,
                             ),
                           ),
+                          if (details != null && details.source == source)
+                            _DnsOutcomeLine(details),
                           if (retry)
                             TextButton.icon(
                               onPressed: () =>
@@ -210,6 +220,46 @@ class DnsSourcePanel extends ConsumerWidget {
         ),
         if (source != null) presetsBuilder(state.editable),
       ],
+    );
+  }
+}
+
+class _DnsOutcomeLine extends StatelessWidget {
+  const _DnsOutcomeLine(this.details);
+  final DnsInspection details;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final state = details.ipv6;
+    String label(bool? v) => v == null
+        ? '—'
+        : v
+        ? (zh ? '开启' : 'On')
+        : (zh ? '关闭' : 'Off');
+    final message = [
+      if (details.parsed != null)
+        zh
+            ? 'DNS IPv6 · 内核解析 ${label(details.parsed)}'
+            : 'DNS IPv6 · Parsed ${label(details.parsed)}',
+      if (details.parsed == null || details.parsed != state.expected)
+        zh
+            ? 'DNS IPv6 · 预计提交 ${label(state.expected)}'
+            : 'DNS IPv6 · Expected ${label(state.expected)}',
+      if (state.constrained)
+        zh
+            ? '已保存设置为开启，受内核 IPv6 限制，预计提交为关闭。'
+            : 'Requested on. Core IPv6 limits DNS IPv6 to off.',
+      if (details.script) zh ? '沿用上次脚本结果' : 'Using last script result',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        message.join('\n'),
+        style: context.typography.supporting.copyWith(
+          color: SurgeTheme.of(context).textPrimary,
+        ),
+      ),
     );
   }
 }

@@ -15,36 +15,73 @@ import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'providers.dart';
 
+enum InspectionStatus { preview, stopped, stale, failed, received }
+
 class RuntimeInspection {
-  RuntimeInspection(this.draft, {this.confirmed, this.readback = const {}});
+  RuntimeInspection(
+    this.draft, {
+    this.confirmed,
+    this.readback = const {},
+    this.status = InspectionStatus.preview,
+    this.profileName,
+  });
+  final InspectionStatus status;
+  final String? profileName;
   final RuntimeDraft draft;
   final SettingsRuntimeRecord? confirmed;
   final Document readback;
 }
 
-Future<Document> _readback(SettingsRuntimeRecord? record) async {
-  final channel = service;
-  if (channel == null || record == null || record.configRevision == null) {
-    return {};
-  }
+typedef InspectionResult = (InspectionStatus, Document);
+
+Future<InspectionResult> verifyRuntimeReadback({
+  required SettingsRuntimeRecord record,
+  required Future<SettingsFence?> Function() fence,
+  required Future<Document?> Function(String) read,
+  required bool Function() isCurrent,
+}) async {
+  const stale = (InspectionStatus.stale, <String, dynamic>{});
+  const failed = (InspectionStatus.failed, <String, dynamic>{});
   try {
-    final before = await channel.freshSettingsFence();
-    if (before == null ||
-        before.state != 'RUNNING' ||
-        before.configRevision != record.configRevision) {
-      return {};
+    final before = await fence();
+    if (before == null) return failed;
+    if (before.state != 'RUNNING') {
+      return (InspectionStatus.stopped, <String, dynamic>{});
+    }
+    if (!isCurrent() || before.configRevision != record.configRevision) {
+      return stale;
     }
     final digest = sha256.convert(utf8.encode(record.yaml)).toString();
-    final snapshot = await coreController.readEffectiveRuntime(digest);
-    if (snapshot == null ||
-        await channel.freshSettingsFence() != before ||
-        !identical(record, settingsRuntimeRecord.value)) {
-      return {};
-    }
-    return {...snapshot, if (before.vpn != null) 'android': before.vpn};
+    final snapshot = await read(digest);
+    final after = await fence();
+    if (before != after || !isCurrent()) return stale;
+    if (snapshot == null) return failed;
+    if (snapshot['digest'] != digest) return stale;
+    return (
+      InspectionStatus.received,
+      <String, dynamic>{
+        ...snapshot,
+        if (after?.vpn != null) 'android': after!.vpn,
+      },
+    );
   } catch (_) {
-    return {};
+    return failed;
   }
+}
+
+Future<InspectionResult> readRuntimeEvidence(
+  SettingsRuntimeRecord? record,
+) async {
+  final channel = service;
+  if (channel == null || record == null || record.configRevision == null) {
+    return (InspectionStatus.preview, <String, dynamic>{});
+  }
+  return verifyRuntimeReadback(
+    record: record,
+    fence: channel.freshSettingsFence,
+    read: coreController.readEffectiveRuntime,
+    isCurrent: () => identical(record, settingsRuntimeRecord.value),
+  );
 }
 
 Future<RuntimeDocument> _preview(WidgetRef ref, Config config) async {
@@ -77,14 +114,16 @@ Future<RuntimeInspection> inspectRuntime(WidgetRef ref) async {
           record?.document?.input.scope == doc.input.scope
       ? record
       : null;
-  final result = await _readback(confirmed);
+  final result = await readRuntimeEvidence(confirmed);
   if (!ref.context.mounted || ref.read(currentProfileIdProvider) != id) {
     throw StateError('stale');
   }
   return RuntimeInspection(
     RuntimeDraft(doc, config),
     confirmed: confirmed,
-    readback: result,
+    readback: result.$2,
+    status: result.$1,
+    profileName: ref.read(currentProfileProvider)?.realLabel,
   );
 }
 
