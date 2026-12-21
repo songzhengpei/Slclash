@@ -1,0 +1,47 @@
+[
+  {
+    "tag_name": "2026.12.20-beta",
+    "html_url": "https://github.com/songzhengpei/Slclash/releases/tag/2026.12.20-beta",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "SlClash-2026.12.20-beta-arm64-v8a.apk",
+        "state": "uploaded",
+        "digest": "sha256:50e8e18ff3e2d79d2f75a9f48bf1a62ecb703bf120ac41ff1d7f3e81242d0d40",
+        "browser_download_url": "https://github.com/songzhengpei/Slclash/releases/download/2026.12.20-beta/SlClash-2026.12.20-beta-arm64-v8a.apk"
+      }
+    ],
+    "body": ""
+  },
+  {
+    "tag_name": "v2.2.8",
+    "html_url": "https://github.com/songzhengpei/Slclash/releases/tag/v2.2.8",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "SlClash-v2.2.8-arm64-v8a.apk",
+        "state": "uploaded",
+        "digest": "sha256:ba864c1f125e8d3ecd63a1dde7274fc392a96ab77062f1d1111dc927acc59621",
+        "browser_download_url": "https://github.com/songzhengpei/Slclash/releases/download/v2.2.8/SlClash-v2.2.8-arm64-v8a.apk"
+      }
+    ],
+    "body": ""
+  },
+  {
+    "tag_name": "2026.12.18-beta",
+    "html_url": "https://github.com/songzhengpei/Slclash/releases/tag/2026.12.18-beta",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "SlClash-2026.12.18-beta-arm64-v8a.apk",
+        "state": "uploaded",
+        "digest": "sha256:bb93cf4842b0fb62ca88abb1a9b557201375866ad813a450ec62964a00ada516",
+        "browser_download_url": "https://github.com/songzhengpei/Slclash/releases/download/2026.12.18-beta/SlClash-2026.12.18-beta-arm64-v8a.apk"
+      }
+    ],
+    "body": ""
+  }
+]

@@ -14,6 +14,7 @@ flutter test --no-pub \
   test/plugins/service_terminal_semantics_test.dart test/views/profiles/media_check_test.dart \
   test/common/http_trust_test.dart test/common/http_log_test.dart \
   test/common/network_diagnostics_test.dart test/providers/app_test.dart \
-  test/common/update_test.dart test/common/media_check_store_test.dart \
+  test/common/update_test.dart test/common/update_channel_test.dart test/common/update_delivery_test.dart \
+  test/common/media_check_store_test.dart \
   test/common/media_check_source_test.dart
 bash scripts/mihomo_regression.sh
