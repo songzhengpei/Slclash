@@ -64,9 +64,11 @@ func addDNSServiceEvidence(snapshot map[string]any, d *config.DNS) {
 	if d == nil {
 		return
 	}
-	active := resolver.DefaultService != nil && resolver.DefaultResolver != nil
+	snapshot["dnsListenerStarted"] = boundDNS != nil && boundDNS.ready.Load() && boundDNS.workers.Load() == 2
+	stateDNS := resolver.CurrentDNS()
+	active := stateDNS.DefaultService != nil && stateDNS.DefaultResolver != nil
 	snapshot["live"].(map[string]any)["dns"] = map[string]any{"enable": active}
-	mapper := resolver.DefaultHostMapper
+	mapper := stateDNS.DefaultHostMapper
 	if !active || mapper == nil || !mapper.FakeIPEnabled() {
 		return
 	}

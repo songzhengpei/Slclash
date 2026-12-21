@@ -6,7 +6,6 @@ import (
 
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/component/age"
-	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -47,13 +46,12 @@ func (f processFlag) restore() error {
 }
 
 var (
-	initialGSO         = initialFlag("QUIC_GO_DISABLE_GSO")
-	initialECN         = initialFlag("QUIC_GO_DISABLE_ECN")
-	initialSystemHosts = resolver.UseSystemHosts
+	initialGSO = initialFlag("QUIC_GO_DISABLE_GSO")
+	initialECN = initialFlag("QUIC_GO_DISABLE_ECN")
 )
 
 // Only on installation, under runLock. Mihomo sets QUIC flags for true
-// but never clears them, and leaves UseSystemHosts alone when DNS is off.
+// but never clears them. DNS owns its own host policy snapshot.
 // Restore the process baseline when the next document stops setting them.
 // Existing sockets retain their own negotiated capabilities.
 func resetProfileFlags(next *config.Config) error {
@@ -67,8 +65,6 @@ func resetProfileFlags(next *config.Config) error {
 			return err
 		}
 	}
-	if !next.DNS.Enable {
-		resolver.UseSystemHosts = initialSystemHosts
-	}
+
 	return nil
 }

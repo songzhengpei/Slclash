@@ -1,0 +1,977 @@
+diff --git a/adapter/outbound/base.go b/adapter/outbound/base.go
+index 18c1f79..cbd3c80 100644
+--- a/adapter/outbound/base.go
++++ b/adapter/outbound/base.go
+@@ -177,7 +177,7 @@ func (b *Base) DialOptions() (opts []dialer.Option) {
+ 
+ func (b *Base) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ 	if !metadata.Resolved() {
+-		ip, err := resolveIPWithResolver(ctx, metadata.Host, b.prefer, resolver.DefaultResolver)
++		ip, err := resolveIPWithResolver(ctx, metadata.Host, b.prefer, resolver.CurrentDNS().DefaultResolver)
+ 		if err != nil {
+ 			return fmt.Errorf("can't resolve ip: %w", err)
+ 		}
+diff --git a/adapter/outbound/direct.go b/adapter/outbound/direct.go
+index 1e2b2ef..b3da3ad 100644
+--- a/adapter/outbound/direct.go
++++ b/adapter/outbound/direct.go
+@@ -26,7 +26,7 @@ func (d *Direct) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn,
+ 		return nil, err
+ 	}
+ 	opts := d.DialOptions()
+-	opts = append(opts, dialer.WithResolver(resolver.DirectHostResolver))
++	opts = append(opts, dialer.WithResolver(resolver.CurrentDNS().DirectHostResolver))
+ 	c, err := dialer.DialContext(ctx, "tcp", metadata.RemoteAddress(), opts...)
+ 	if err != nil {
+ 		return nil, err
+@@ -50,8 +50,9 @@ func (d *Direct) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
+ }
+ 
+ func (d *Direct) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+-	if (!metadata.Resolved() || resolver.DirectHostResolver != resolver.DefaultResolver) && metadata.Host != "" {
+-		ip, err := resolveIPWithResolver(ctx, metadata.Host, d.prefer, resolver.DirectHostResolver)
++	current := resolver.CurrentDNS()
++	if (!metadata.Resolved() || current.DirectHostResolver != current.DefaultResolver) && metadata.Host != "" {
++		ip, err := resolveIPWithResolver(ctx, metadata.Host, d.prefer, current.DirectHostResolver)
+ 		if err != nil {
+ 			return fmt.Errorf("can't resolve ip: %w", err)
+ 		}
+diff --git a/adapter/outbound/easytier.go b/adapter/outbound/easytier.go
+index 23962e6..9e4e1a5 100644
+--- a/adapter/outbound/easytier.go
++++ b/adapter/outbound/easytier.go
+@@ -431,7 +431,7 @@ func (e *EasyTier) resolveIPv4(ctx context.Context, host string) (netip.Addr, er
+ 	if easytier.IsMagicDNS(host, e.zone) {
+ 		return netip.Addr{}, fmt.Errorf("easytier: overlay hostname %q was not found", host)
+ 	}
+-	ips, err := resolver.LookupIPv4WithResolver(ctx, host, resolver.ProxyServerHostResolver)
++	ips, err := resolver.LookupIPv4WithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 	if err != nil {
+ 		return netip.Addr{}, err
+ 	}
+diff --git a/adapter/outbound/ech.go b/adapter/outbound/ech.go
+index 151a849..4160aa3 100644
+--- a/adapter/outbound/ech.go
++++ b/adapter/outbound/ech.go
+@@ -34,7 +34,7 @@ func (o ECHOptions) Parse() (*ech.Config, error) {
+ 			if o.QueryServerName != "" { // overrides the domain name used for ECH HTTPS record queries
+ 				serverName = o.QueryServerName
+ 			}
+-			return resolver.ResolveECHWithResolver(ctx, serverName, resolver.ProxyServerHostResolver)
++			return resolver.ResolveECHWithResolver(ctx, serverName, resolver.CurrentDNS().ProxyServerHostResolver)
+ 		}
+ 	}
+ 	return echConfig, nil
+diff --git a/adapter/outbound/hysteria2.go b/adapter/outbound/hysteria2.go
+index e3d0df0..835f5e0 100644
+--- a/adapter/outbound/hysteria2.go
++++ b/adapter/outbound/hysteria2.go
+@@ -309,11 +309,11 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+ 			},
+ 			Resolver: func(ctx context.Context, host string, ipv4, ipv6 bool) ([]netip.Addr, error) {
+ 				if ipv4 && !ipv6 {
+-					return resolver.LookupIPv4WithResolver(ctx, host, resolver.ProxyServerHostResolver)
++					return resolver.LookupIPv4WithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 				} else if ipv6 && !ipv4 {
+-					return resolver.LookupIPv6WithResolver(ctx, host, resolver.ProxyServerHostResolver)
++					return resolver.LookupIPv6WithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 				}
+-				return resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
++				return resolver.LookupIPWithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 			},
+ 			Logger: log.SingLogger,
+ 		}
+diff --git a/adapter/outbound/masque.go b/adapter/outbound/masque.go
+index 64b3a5e..2031560 100644
+--- a/adapter/outbound/masque.go
++++ b/adapter/outbound/masque.go
+@@ -441,7 +441,7 @@ func (w *Masque) Close() error {
+ func (w *Masque) dialContextL4(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+ 	var conn net.Conn
+ 	if !metadata.Resolved() || w.resolver != nil {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if w.resolver != nil {
+ 			r = w.resolver
+ 		}
+@@ -470,7 +470,7 @@ func (w *Masque) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Con
+ 		return nil, err
+ 	}
+ 	if !metadata.Resolved() || w.resolver != nil {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if w.resolver != nil {
+ 			r = w.resolver
+ 		}
+@@ -514,7 +514,7 @@ func (w *Masque) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
+ 
+ func (w *Masque) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ 	if (!metadata.Resolved() || w.resolver != nil) && metadata.Host != "" {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if w.resolver != nil {
+ 			r = w.resolver
+ 		}
+diff --git a/adapter/outbound/mieru.go b/adapter/outbound/mieru.go
+index 706e4cf..b19d0de 100644
+--- a/adapter/outbound/mieru.go
++++ b/adapter/outbound/mieru.go
+@@ -69,7 +69,7 @@ type mieruDNSResolver struct {
+ var _ mierucommon.DNSResolver = (*mieruDNSResolver)(nil)
+ 
+ func (dr mieruDNSResolver) LookupIP(ctx context.Context, network, host string) (_ []net.IP, err error) {
+-	ip, err := resolveIPWithResolver(ctx, host, dr.prefer, resolver.ProxyServerHostResolver)
++	ip, err := resolveIPWithResolver(ctx, host, dr.prefer, resolver.CurrentDNS().ProxyServerHostResolver)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("can't resolve ip: %w", err)
+ 	}
+diff --git a/adapter/outbound/openvpn.go b/adapter/outbound/openvpn.go
+index 3c7b1e6..c9563db 100644
+--- a/adapter/outbound/openvpn.go
++++ b/adapter/outbound/openvpn.go
+@@ -163,7 +163,7 @@ func (o *OpenVPN) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Co
+ 	var conn net.Conn
+ 	if !metadata.Resolved() || r != nil {
+ 		if r == nil {
+-			r = resolver.DefaultResolver
++			r = resolver.CurrentDNS().DefaultResolver
+ 		}
+ 		options := o.DialOptions()
+ 		options = append(options, dialer.WithResolver(r))
+@@ -212,7 +212,7 @@ func (o *OpenVPN) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ func (o *OpenVPN) resolveUDP(ctx context.Context, metadata *C.Metadata, r resolver.Resolver) error {
+ 	if (!metadata.Resolved() || r != nil) && metadata.Host != "" {
+ 		if r == nil {
+-			r = resolver.DefaultResolver
++			r = resolver.CurrentDNS().DefaultResolver
+ 		}
+ 		ip, err := resolveIPWithResolver(ctx, metadata.Host, o.prefer, r)
+ 		if err != nil {
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 2d487da..9a9511d 100644
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -166,7 +166,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		ExtraRootCAs: ca.GetCertPool(),
+ 		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
+ 			log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
+-			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
++			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 			log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
+ 			return ips, err
+ 		},
+diff --git a/adapter/outbound/util.go b/adapter/outbound/util.go
+index 41bc305..9b8122b 100644
+--- a/adapter/outbound/util.go
++++ b/adapter/outbound/util.go
+@@ -51,7 +51,7 @@ func resolveUDPAddr(ctx context.Context, network, address string, prefer C.DNSPr
+ 		return nil, err
+ 	}
+ 
+-	ip, err := resolveIPWithResolver(ctx, host, prefer, resolver.ProxyServerHostResolver)
++	ip, err := resolveIPWithResolver(ctx, host, prefer, resolver.CurrentDNS().ProxyServerHostResolver)
+ 
+ 	if err != nil {
+ 		return nil, err
+diff --git a/adapter/outbound/wireguard.go b/adapter/outbound/wireguard.go
+index 54a671e..9a36d07 100644
+--- a/adapter/outbound/wireguard.go
++++ b/adapter/outbound/wireguard.go
+@@ -820,7 +820,7 @@ func (w *WireGuard) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.
+ 		return nil, err
+ 	}
+ 	if !metadata.Resolved() || w.resolver != nil {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if w.resolver != nil {
+ 			r = w.resolver
+ 		}
+@@ -861,7 +861,7 @@ func (w *WireGuard) ListenPacketContext(ctx context.Context, metadata *C.Metadat
+ 
+ func (w *WireGuard) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ 	if (!metadata.Resolved() || w.resolver != nil) && metadata.Host != "" {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if w.resolver != nil {
+ 			r = w.resolver
+ 		}
+diff --git a/adapter/outbound/zerotier.go b/adapter/outbound/zerotier.go
+index deca249..14ca502 100644
+--- a/adapter/outbound/zerotier.go
++++ b/adapter/outbound/zerotier.go
+@@ -1259,7 +1259,7 @@ func (z *ZeroTier) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.C
+ 	z.stateMu.RUnlock()
+ 	var conn net.Conn
+ 	if !metadata.Resolved() || remoteResolver != nil {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if remoteResolver != nil {
+ 			r = remoteResolver
+ 		}
+@@ -1315,7 +1315,7 @@ func (z *ZeroTier) ResolveUDP(ctx context.Context, metadata *C.Metadata) error {
+ 	remoteResolver := z.resolver
+ 	z.stateMu.RUnlock()
+ 	if (!metadata.Resolved() || remoteResolver != nil) && metadata.Host != "" {
+-		r := resolver.DefaultResolver
++		r := resolver.CurrentDNS().DefaultResolver
+ 		if remoteResolver != nil {
+ 			r = remoteResolver
+ 		}
+diff --git a/component/dialer/dialer.go b/component/dialer/dialer.go
+index 70381b5..5434439 100644
+--- a/component/dialer/dialer.go
++++ b/component/dialer/dialer.go
+@@ -384,7 +384,7 @@ func parseAddr(ctx context.Context, network, address string, preferResolver reso
+ 	}
+ 
+ 	if preferResolver == nil {
+-		preferResolver = resolver.ProxyServerHostResolver
++		preferResolver = resolver.CurrentDNS().ProxyServerHostResolver
+ 	}
+ 
+ 	var ips []netip.Addr
+diff --git a/component/easytier/platform.go b/component/easytier/platform.go
+index ddf4b3f..9bde2c9 100644
+--- a/component/easytier/platform.go
++++ b/component/easytier/platform.go
+@@ -133,16 +133,16 @@ func (DNSResolver) LookupIP(ctx context.Context, query platform.DNSQuery) ([]net
+ 	}
+ 	switch query.IPVersion {
+ 	case 4:
+-		return resolver.LookupIPv4WithResolver(ctx, query.Host, resolver.ProxyServerHostResolver)
++		return resolver.LookupIPv4WithResolver(ctx, query.Host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 	case 6:
+-		return resolver.LookupIPv6WithResolver(ctx, query.Host, resolver.ProxyServerHostResolver)
++		return resolver.LookupIPv6WithResolver(ctx, query.Host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 	default:
+-		return resolver.LookupIPWithResolver(ctx, query.Host, resolver.ProxyServerHostResolver)
++		return resolver.LookupIPWithResolver(ctx, query.Host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 	}
+ }
+ 
+ func exchangeDNS(ctx context.Context, host string, qtype uint16) (*D.Msg, error) {
+-	r := resolver.ProxyServerHostResolver
++	r := resolver.CurrentDNS().ProxyServerHostResolver
+ 	if r == nil || !r.Invalid() {
+ 		r = resolver.SystemResolver
+ 	}
+diff --git a/component/easytier/platform_test.go b/component/easytier/platform_test.go
+index 749329c..eb46875 100644
+--- a/component/easytier/platform_test.go
++++ b/component/easytier/platform_test.go
+@@ -26,9 +26,9 @@ func (r *testDNSResolver) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg
+ }
+ 
+ func TestDNSRecordsUseMihomoResolver(t *testing.T) {
+-	oldProxy, oldDefault := resolver.ProxyServerHostResolver, net.DefaultResolver
++	oldDNS, oldDefault := *resolver.CurrentDNS(), net.DefaultResolver
+ 	t.Cleanup(func() {
+-		resolver.ProxyServerHostResolver = oldProxy
++		resolver.PublishDNS(oldDNS)
+ 		net.DefaultResolver = oldDefault
+ 	})
+ 	net.DefaultResolver = &net.Resolver{
+@@ -38,7 +38,8 @@ func TestDNSRecordsUseMihomoResolver(t *testing.T) {
+ 			return nil, errors.New("forbidden resolver")
+ 		},
+ 	}
+-	resolver.ProxyServerHostResolver = &testDNSResolver{exchange: func(_ context.Context, m *D.Msg) (*D.Msg, error) {
++	next := oldDNS
++	next.ProxyServerHostResolver = &testDNSResolver{exchange: func(_ context.Context, m *D.Msg) (*D.Msg, error) {
+ 		reply := new(D.Msg).SetReply(m)
+ 		switch m.Question[0].Qtype {
+ 		case D.TypeTXT:
+@@ -49,6 +50,7 @@ func TestDNSRecordsUseMihomoResolver(t *testing.T) {
+ 		return reply, nil
+ 	}}
+ 
++	resolver.PublishDNS(next)
+ 	txt, err := (DNSResolver{}).LookupTXT(context.Background(), platform.DNSQuery{Host: "example"})
+ 	if err != nil || txt != "ok" {
+ 		t.Fatalf("TXT: %q %v", txt, err)
+diff --git a/component/resolver/atomic_test.go b/component/resolver/atomic_test.go
+new file mode 100644
+index 0000000..78b3930
+--- /dev/null
++++ b/component/resolver/atomic_test.go
+@@ -0,0 +1,41 @@
++package resolver
++
++import (
++	"sync"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/trie"
++)
++
++type fixtureResolver struct{ Resolver }
++
++func TestDNSGeneration(t *testing.T) {
++	defer PublishDNS(*CurrentDNS())
++	a, b := new(fixtureResolver), new(fixtureResolver)
++	first := DNSState{DefaultResolver: a, DirectHostResolver: a, ProxyServerHostResolver: a, DefaultHosts: NewHosts(trie.New[HostValue]())}
++	second := DNSState{DefaultResolver: b, DirectHostResolver: b, ProxyServerHostResolver: b, DefaultHosts: NewHosts(trie.New[HostValue]())}
++	second.DefaultHosts.UseSystemHosts = true
++	PublishDNS(first)
++	held := CurrentDNS()
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; i < 1000; i++ {
++			PublishDNS(second)
++			PublishDNS(first)
++		}
++	}()
++	for i := 0; i < 1000; i++ {
++		s := CurrentDNS()
++		if s.DirectHostResolver != s.DefaultResolver || s.ProxyServerHostResolver != s.DefaultResolver || s.DefaultHosts.UseSystemHosts != (s.DefaultResolver == b) {
++			t.Error("mixed resolver roles")
++			break
++		}
++	}
++	wg.Wait()
++	PublishDNS(second)
++	if held.DefaultResolver != a || held.DefaultHosts.UseSystemHosts {
++		t.Fatal("published state mutated")
++	}
++}
+diff --git a/component/resolver/enhancer.go b/component/resolver/enhancer.go
+index f00a13b..cf9b738 100644
+--- a/component/resolver/enhancer.go
++++ b/component/resolver/enhancer.go
+@@ -2,8 +2,6 @@ package resolver
+ 
+ import "net/netip"
+ 
+-var DefaultHostMapper Enhancer
+-
+ type Enhancer interface {
+ 	FakeIPEnabled() bool
+ 	MappingEnabled() bool
+@@ -17,7 +15,7 @@ type Enhancer interface {
+ }
+ 
+ func FakeIPEnabled() bool {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.FakeIPEnabled()
+ 	}
+ 
+@@ -25,7 +23,7 @@ func FakeIPEnabled() bool {
+ }
+ 
+ func MappingEnabled() bool {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.MappingEnabled()
+ 	}
+ 
+@@ -33,7 +31,7 @@ func MappingEnabled() bool {
+ }
+ 
+ func IsFakeIP(ip netip.Addr) bool {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.IsFakeIP(ip)
+ 	}
+ 
+@@ -41,7 +39,7 @@ func IsFakeIP(ip netip.Addr) bool {
+ }
+ 
+ func IsFakeBroadcastIP(ip netip.Addr) bool {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.IsFakeBroadcastIP(ip)
+ 	}
+ 
+@@ -49,7 +47,7 @@ func IsFakeBroadcastIP(ip netip.Addr) bool {
+ }
+ 
+ func IsExistFakeIP(ip netip.Addr) bool {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.IsExistFakeIP(ip)
+ 	}
+ 
+@@ -57,13 +55,13 @@ func IsExistFakeIP(ip netip.Addr) bool {
+ }
+ 
+ func InsertHostByIP(ip netip.Addr, host string) {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		mapper.InsertHostByIP(ip, host)
+ 	}
+ }
+ 
+ func FindHostByIP(ip netip.Addr) (string, bool) {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.FindHostByIP(ip)
+ 	}
+ 
+@@ -71,14 +69,14 @@ func FindHostByIP(ip netip.Addr) (string, bool) {
+ }
+ 
+ func FlushFakeIP() error {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		return mapper.FlushFakeIP()
+ 	}
+ 	return nil
+ }
+ 
+ func StoreFakePoolState() {
+-	if mapper := DefaultHostMapper; mapper != nil {
++	if mapper := CurrentDNS().DefaultHostMapper; mapper != nil {
+ 		mapper.StoreFakePoolState()
+ 	}
+ }
+diff --git a/component/resolver/host.go b/component/resolver/host.go
+index 51445d2..d0a6376 100644
+--- a/component/resolver/host.go
++++ b/component/resolver/host.go
+@@ -15,16 +15,16 @@ import (
+ 
+ var (
+ 	DisableSystemHosts, _ = strconv.ParseBool(os.Getenv("DISABLE_SYSTEM_HOSTS"))
+-	UseSystemHosts        bool
+ )
+ 
+ type Hosts struct {
++	UseSystemHosts bool
+ 	*trie.DomainTrie[HostValue]
+ }
+ 
+ func NewHosts(hosts *trie.DomainTrie[HostValue]) Hosts {
+ 	return Hosts{
+-		hosts,
++		DomainTrie: hosts,
+ 	}
+ }
+ 
+@@ -50,7 +50,7 @@ func (h *Hosts) Search(domain string, isDomain bool) (*HostValue, bool) {
+ 		return &hostValue, false
+ 	}
+ 
+-	if !isDomain && !DisableSystemHosts && UseSystemHosts {
++	if !isDomain && !DisableSystemHosts && h.UseSystemHosts {
+ 		addr, _ := hosts.LookupStaticHost(domain)
+ 		if hostValue, err := NewHostValue(addr); err == nil {
+ 			return &hostValue, true
+diff --git a/component/resolver/ip4p.go b/component/resolver/ip4p.go
+index e910929..e9981b9 100644
+--- a/component/resolver/ip4p.go
++++ b/component/resolver/ip4p.go
+@@ -4,26 +4,27 @@ import (
+ 	"net"
+ 	"net/netip"
+ 	"strconv"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/log"
+ )
+ 
+ var (
+-	ip4PEnable bool
++	ip4PEnable atomic.Bool
+ )
+ 
+ func GetIP4PEnable() bool {
+-	return ip4PEnable
++	return ip4PEnable.Load()
+ }
+ 
+ func SetIP4PEnable(enableIP4PConvert bool) {
+-	ip4PEnable = enableIP4PConvert
++	ip4PEnable.Store(enableIP4PConvert)
+ }
+ 
+ // kanged from https://github.com/heiher/frp/blob/ip4p/client/ip4p.go
+ 
+ func LookupIP4P(addr netip.Addr, port string) (netip.Addr, string) {
+-	if ip4PEnable {
++	if addr.Is6() && ip4PEnable.Load() {
+ 		ip := addr.AsSlice()
+ 		if ip[0] == 0x20 && ip[1] == 0x01 &&
+ 			ip[2] == 0x00 && ip[3] == 0x00 {
+diff --git a/component/resolver/resolver.go b/component/resolver/resolver.go
+index e87a910..dcfd27f 100644
+--- a/component/resolver/resolver.go
++++ b/component/resolver/resolver.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"net/netip"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/utils"
+@@ -14,25 +15,31 @@ import (
+ 	"github.com/miekg/dns"
+ )
+ 
+-var (
+-	// DefaultResolver aim to resolve ip
+-	DefaultResolver Resolver
+-
+-	// ProxyServerHostResolver resolve ip for proxies server host, only nil when DefaultResolver is nil
++// DNSState keeps each service, mapping and host tree in the same
++// generation. Publish once, after all resolver roles have been chosen.
++type DNSState struct {
++	DefaultResolver         Resolver
+ 	ProxyServerHostResolver Resolver
++	DirectHostResolver      Resolver
++	DefaultHostMapper       Enhancer
++	DefaultService          Service
++	DefaultHosts            Hosts
++}
+ 
+-	// DirectHostResolver resolve ip for direct outbound host, only nil when DefaultResolver is nil
+-	DirectHostResolver Resolver
++var activeDNS atomic.Pointer[DNSState]
+ 
+-	// SystemResolver always using system dns, and was init in dns module
+-	SystemResolver Resolver
++func init() {
++	PublishDNS(DNSState{DefaultHosts: NewHosts(trie.New[HostValue]())})
++	DisableIPv6.Store(true)
++}
+ 
+-	// DisableIPv6 means don't resolve ipv6 host
+-	// default value is true
+-	DisableIPv6 = true
++// CurrentDNS returns a read-only snapshot. Retain it across related reads.
++func CurrentDNS() *DNSState { return activeDNS.Load() }
++func PublishDNS(s DNSState) { activeDNS.Store(&s) }
+ 
+-	// DefaultHosts aim to resolve hosts
+-	DefaultHosts = NewHosts(trie.New[HostValue]())
++var (
++	SystemResolver Resolver
++	DisableIPv6    atomic.Bool
+ 
+ 	// DefaultDNSTimeout defined the default dns request timeout
+ 	DefaultDNSTimeout = time.Second * 5
+@@ -57,7 +64,7 @@ type Resolver interface {
+ 
+ // LookupIPv4WithResolver same as LookupIPv4, but with a resolver
+ func LookupIPv4WithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+-	if node, ok := DefaultHosts.Search(host, false); ok {
++	if node, ok := CurrentDNS().DefaultHosts.Search(host, false); ok {
+ 		if addrs := utils.Filter(node.IPs, func(ip netip.Addr) bool {
+ 			return ip.Is4()
+ 		}); len(addrs) > 0 {
+@@ -83,7 +90,7 @@ func LookupIPv4WithResolver(ctx context.Context, host string, r Resolver) ([]net
+ 
+ // LookupIPv4 with a host, return ipv4 list
+ func LookupIPv4(ctx context.Context, host string) ([]netip.Addr, error) {
+-	return LookupIPv4WithResolver(ctx, host, DefaultResolver)
++	return LookupIPv4WithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // ResolveIPv4WithResolver same as ResolveIPv4, but with a resolver
+@@ -99,16 +106,16 @@ func ResolveIPv4WithResolver(ctx context.Context, host string, r Resolver) (neti
+ 
+ // ResolveIPv4 with a host, return ipv4
+ func ResolveIPv4(ctx context.Context, host string) (netip.Addr, error) {
+-	return ResolveIPv4WithResolver(ctx, host, DefaultResolver)
++	return ResolveIPv4WithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // LookupIPv6WithResolver same as LookupIPv6, but with a resolver
+ func LookupIPv6WithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+-	if DisableIPv6 {
++	if DisableIPv6.Load() {
+ 		return nil, ErrIPv6Disabled
+ 	}
+ 
+-	if node, ok := DefaultHosts.Search(host, false); ok {
++	if node, ok := CurrentDNS().DefaultHosts.Search(host, false); ok {
+ 		if addrs := utils.Filter(node.IPs, func(ip netip.Addr) bool {
+ 			return ip.Is6()
+ 		}); len(addrs) > 0 {
+@@ -133,7 +140,7 @@ func LookupIPv6WithResolver(ctx context.Context, host string, r Resolver) ([]net
+ 
+ // LookupIPv6 with a host, return ipv6 list
+ func LookupIPv6(ctx context.Context, host string) ([]netip.Addr, error) {
+-	return LookupIPv6WithResolver(ctx, host, DefaultResolver)
++	return LookupIPv6WithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // ResolveIPv6WithResolver same as ResolveIPv6, but with a resolver
+@@ -148,21 +155,21 @@ func ResolveIPv6WithResolver(ctx context.Context, host string, r Resolver) (neti
+ }
+ 
+ func ResolveIPv6(ctx context.Context, host string) (netip.Addr, error) {
+-	return ResolveIPv6WithResolver(ctx, host, DefaultResolver)
++	return ResolveIPv6WithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // LookupIPWithResolver same as LookupIP, but with a resolver
+ func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+-	if node, ok := DefaultHosts.Search(host, false); ok {
++	if node, ok := CurrentDNS().DefaultHosts.Search(host, false); ok {
+ 		return node.IPs, nil
+ 	}
+ 
+ 	if r != nil && r.Invalid() {
+-		if DisableIPv6 {
++		if DisableIPv6.Load() {
+ 			return r.LookupIPv4(ctx, host)
+ 		}
+ 		return r.LookupIP(ctx, host)
+-	} else if DisableIPv6 {
++	} else if DisableIPv6.Load() {
+ 		return LookupIPv4WithResolver(ctx, host, r)
+ 	}
+ 
+@@ -176,7 +183,7 @@ func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip
+ 
+ // LookupIP with a host, return ip
+ func LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+-	return LookupIPWithResolver(ctx, host, DefaultResolver)
++	return LookupIPWithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // ResolveIPWithResolver same as ResolveIP, but with a resolver
+@@ -196,7 +203,7 @@ func ResolveIPWithResolver(ctx context.Context, host string, r Resolver) (netip.
+ 
+ // ResolveIP with a host, return ip and priority return TypeA
+ func ResolveIP(ctx context.Context, host string) (netip.Addr, error) {
+-	return ResolveIPWithResolver(ctx, host, DefaultResolver)
++	return ResolveIPWithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ // ResolveIPPrefer6WithResolver same as ResolveIP, but with a resolver
+@@ -216,7 +223,7 @@ func ResolveIPPrefer6WithResolver(ctx context.Context, host string, r Resolver)
+ 
+ // ResolveIPPrefer6 with a host, return ip and priority return TypeAAAA
+ func ResolveIPPrefer6(ctx context.Context, host string) (netip.Addr, error) {
+-	return ResolveIPPrefer6WithResolver(ctx, host, DefaultResolver)
++	return ResolveIPPrefer6WithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ func ResolveECHWithResolver(ctx context.Context, host string, r Resolver) ([]byte, error) {
+@@ -227,19 +234,19 @@ func ResolveECHWithResolver(ctx context.Context, host string, r Resolver) ([]byt
+ }
+ 
+ func ResolveECH(ctx context.Context, host string) ([]byte, error) {
+-	return ResolveECHWithResolver(ctx, host, DefaultResolver)
++	return ResolveECHWithResolver(ctx, host, CurrentDNS().DefaultResolver)
+ }
+ 
+ func ClearCache() {
+-	if DefaultResolver != nil {
+-		go DefaultResolver.ClearCache()
++	if server := CurrentDNS().DefaultResolver; server != nil {
++		go server.ClearCache()
+ 	}
+ 	go SystemResolver.ClearCache() // SystemResolver unneeded check nil
+ }
+ 
+ func ResetConnection() {
+-	if DefaultResolver != nil {
+-		go DefaultResolver.ResetConnection()
++	if server := CurrentDNS().DefaultResolver; server != nil {
++		go server.ResetConnection()
+ 	}
+ 	go SystemResolver.ResetConnection() // SystemResolver unneeded check nil
+ }
+diff --git a/component/resolver/service.go b/component/resolver/service.go
+index 8b8f115..6121ec0 100644
+--- a/component/resolver/service.go
++++ b/component/resolver/service.go
+@@ -6,15 +6,13 @@ import (
+ 	D "github.com/miekg/dns"
+ )
+ 
+-var DefaultService Service
+-
+ type Service interface {
+ 	ServeMsg(ctx context.Context, msg *D.Msg) (*D.Msg, error)
+ }
+ 
+ // ServeMsg with a dns.Msg, return resolve dns.Msg
+ func ServeMsg(ctx context.Context, msg *D.Msg) (*D.Msg, error) {
+-	if server := DefaultService; server != nil {
++	if server := CurrentDNS().DefaultService; server != nil {
+ 		return server.ServeMsg(ctx, msg)
+ 	}
+ 
+diff --git a/dns/middleware.go b/dns/middleware.go
+index 75ee492..97ed65b 100644
+--- a/dns/middleware.go
++++ b/dns/middleware.go
+@@ -20,7 +20,7 @@ type (
+ 	middleware func(next handler) handler
+ )
+ 
+-func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
++func withHosts(hosts resolver.Hosts, mapping *lru.LruCache[netip.Addr, string]) middleware {
+ 	return func(next handler) handler {
+ 		return func(ctx *icontext.DNSContext, r *D.Msg) (*D.Msg, error) {
+ 			q := r.Question[0]
+@@ -36,7 +36,7 @@ func withHosts(mapping *lru.LruCache[netip.Addr, string]) middleware {
+ 				rr.Target = domain + "."
+ 				resp.Answer = append([]D.RR{rr}, resp.Answer...)
+ 			}
+-			record, ok := resolver.DefaultHosts.Search(host, q.Qtype != D.TypeA && q.Qtype != D.TypeAAAA)
++			record, ok := hosts.Search(host, q.Qtype != D.TypeA && q.Qtype != D.TypeAAAA)
+ 			if !ok {
+ 				if record != nil && record.IsDomain {
+ 					// replace request domain
+@@ -236,11 +236,11 @@ func compose(middlewares []middleware, endpoint handler) handler {
+ 	return h
+ }
+ 
+-func newHandler(resolver resolver.Resolver, mapper *ResolverEnhancer) handler {
++func newHandler(resolver resolver.Resolver, mapper *ResolverEnhancer, hosts resolver.Hosts) handler {
+ 	var middlewares []middleware
+ 
+ 	if mapper.useHosts {
+-		middlewares = append(middlewares, withHosts(mapper.mapping))
++		middlewares = append(middlewares, withHosts(hosts, mapper.mapping))
+ 	}
+ 
+ 	if mapper.mode == C.DNSFakeIP {
+diff --git a/dns/patch_android.go b/dns/patch_android.go
+index 5e7b7cb..016e642 100644
+--- a/dns/patch_android.go
++++ b/dns/patch_android.go
+@@ -11,10 +11,11 @@ import (
+ var systemResolver atomic.Pointer[[]dnsClient]
+ 
+ func FlushCacheWithDefaultResolver() {
++	current := resolver.CurrentDNS()
+ 	for _, r := range []resolver.Resolver{
+-		resolver.DefaultResolver,
+-		resolver.ProxyServerHostResolver,
+-		resolver.DirectHostResolver,
++		current.DefaultResolver,
++		current.ProxyServerHostResolver,
++		current.DirectHostResolver,
+ 		resolver.SystemResolver,
+ 	} {
+ 		if r != nil {
+diff --git a/dns/service.go b/dns/service.go
+index 12e1781..c59a9ce 100644
+--- a/dns/service.go
++++ b/dns/service.go
+@@ -40,6 +40,6 @@ func (s *Service) ServeMsg(ctx context.Context, msg *D.Msg) (*D.Msg, error) {
+ 
+ var _ resolver.Service = (*Service)(nil)
+ 
+-func NewService(resolver resolver.Resolver, mapper *ResolverEnhancer) *Service {
+-	return &Service{handler: newHandler(resolver, mapper)}
++func NewService(resolver resolver.Resolver, mapper *ResolverEnhancer, hosts resolver.Hosts) *Service {
++	return &Service{handler: newHandler(resolver, mapper, hosts)}
+ }
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 7ea9d2f..48ec318 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -100,9 +100,8 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	updateProxies(cfg.Proxies, cfg.Providers)
+ 	updateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+ 	updateSniffer(cfg.Sniffer)
+-	updateHosts(cfg.Hosts)
+ 	updateGeneral(cfg.General, true)
+-	updateDNS(cfg.DNS, cfg.General.IPv6)
++	updateDNS(cfg.DNS, cfg.General.IPv6, cfg.Hosts)
+ 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
+ 	updateListeners(cfg.General, cfg.Listeners, force)
+ 	updateTun(cfg.General) // tun should not care "force"
+@@ -156,7 +155,7 @@ func GetGeneral() *config.General {
+ 		Mode:         tunnel.Mode(),
+ 		UnifiedDelay: adapter.UnifiedDelay.Load(),
+ 		LogLevel:     log.Level(),
+-		IPv6:         !resolver.DisableIPv6,
++		IPv6:         !resolver.DisableIPv6.Load(),
+ 		Interface:    dialer.DefaultInterface.Load(),
+ 		RoutingMark:  int(dialer.DefaultRoutingMark.Load()),
+ 		GeoXUrl: config.GeoXUrl{
+@@ -232,13 +231,10 @@ func updateNTP(c *config.NTP) {
+ 	}
+ }
+ 
+-func updateDNS(c *config.DNS, generalIPv6 bool) {
++func updateDNS(c *config.DNS, generalIPv6 bool, tree *trie.DomainTrie[resolver.HostValue]) {
++	next := resolver.DNSState{DefaultHosts: resolver.NewHosts(tree)}
+ 	if !c.Enable {
+-		resolver.DefaultResolver = nil
+-		resolver.DefaultHostMapper = nil
+-		resolver.DefaultService = nil
+-		resolver.ProxyServerHostResolver = nil
+-		resolver.DirectHostResolver = nil
++		resolver.PublishDNS(next)
+ 		dns.ReCreateServer("", nil, nil)
+ 		return
+ 	}
+@@ -272,38 +268,35 @@ func updateDNS(c *config.DNS, generalIPv6 bool) {
+ 	})
+ 
+ 	// reuse cache of old host mapper
+-	if old := resolver.DefaultHostMapper; old != nil {
++	if old := resolver.CurrentDNS().DefaultHostMapper; old != nil {
+ 		m.PatchFrom(old.(*dns.ResolverEnhancer))
+ 	}
+ 
+-	s := dns.NewService(r, m)
++	next.DefaultHosts.UseSystemHosts = c.UseSystemHosts
++	s := dns.NewService(r, m, next.DefaultHosts)
+ 
+-	resolver.DefaultResolver = r
+-	resolver.DefaultHostMapper = m
+-	resolver.DefaultService = s
+-	resolver.UseSystemHosts = c.UseSystemHosts
++	next.DefaultResolver = r
++	next.DefaultHostMapper = m
++	next.DefaultService = s
+ 
+ 	if r.ProxyResolver.Invalid() {
+-		resolver.ProxyServerHostResolver = r.ProxyResolver
++		next.ProxyServerHostResolver = r.ProxyResolver
+ 	} else {
+-		resolver.ProxyServerHostResolver = r.Resolver
++		next.ProxyServerHostResolver = r.Resolver
+ 	}
+ 
+ 	if r.DirectResolver.Invalid() {
+-		resolver.DirectHostResolver = r.DirectResolver
++		next.DirectHostResolver = r.DirectResolver
+ 	} else {
+-		resolver.DirectHostResolver = r.Resolver
++		next.DirectHostResolver = r.Resolver
+ 	}
+ 
++	resolver.PublishDNS(next)
+ 	lc := inbound.NewListenConfig()
+ 	lc.SetRouteMark(c.ListenRoutingMark)
+ 	dns.ReCreateServer(c.Listen, lc, s)
+ }
+ 
+-func updateHosts(tree *trie.DomainTrie[resolver.HostValue]) {
+-	resolver.DefaultHosts = resolver.NewHosts(tree)
+-}
+-
+ func updateProxies(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider) {
+ 	tunnel.UpdateProxies(proxies, providers)
+ }
+@@ -390,7 +383,7 @@ func temporaryUpdateGeneral(general *config.General) func() {
+ func updateGeneral(general *config.General, logging bool) {
+ 	tunnel.SetMode(general.Mode)
+ 	tunnel.SetFindProcessMode(general.FindProcessMode)
+-	resolver.DisableIPv6 = !general.IPv6
++	resolver.DisableIPv6.Store(!general.IPv6)
+ 
+ 	dialer.SetTcpConcurrent(general.TCPConcurrent)
+ 	if logging && general.TCPConcurrent {
+diff --git a/hub/route/configs.go b/hub/route/configs.go
+index 75c2756..846e5c8 100644
+--- a/hub/route/configs.go
++++ b/hub/route/configs.go
+@@ -396,7 +396,7 @@ func patchConfigs(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 
+ 	if general.IPv6 != nil {
+-		resolver.DisableIPv6 = !*general.IPv6
++		resolver.DisableIPv6.Store(!*general.IPv6)
+ 	}
+ 
+ 	render.NoContent(w, r)
+diff --git a/hub/route/dns.go b/hub/route/dns.go
+index 5a805a1..5cf85a3 100644
+--- a/hub/route/dns.go
++++ b/hub/route/dns.go
+@@ -20,7 +20,8 @@ func dnsRouter() http.Handler {
+ }
+ 
+ func queryDNS(w http.ResponseWriter, r *http.Request) {
+-	if resolver.DefaultResolver == nil {
++	server := resolver.CurrentDNS().DefaultResolver
++	if server == nil {
+ 		render.Status(r, http.StatusInternalServerError)
+ 		render.JSON(w, r, newError("DNS section is disabled"))
+ 		return
+@@ -41,7 +42,7 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
+ 
+ 	msg := dns.Msg{}
+ 	msg.SetQuestion(dns.Fqdn(name), qType)
+-	resp, err := resolver.DefaultResolver.ExchangeContext(ctx, &msg)
++	resp, err := server.ExchangeContext(ctx, &msg)
+ 	if err != nil {
+ 		render.Status(r, http.StatusInternalServerError)
+ 		render.JSON(w, r, newError(err.Error()))
+diff --git a/hub/route/doh.go b/hub/route/doh.go
+index 3e0c30c..0192085 100644
+--- a/hub/route/doh.go
++++ b/hub/route/doh.go
+@@ -16,7 +16,7 @@ func dohRouter() http.Handler {
+ }
+ 
+ func dohHandler(w http.ResponseWriter, r *http.Request) {
+-	if resolver.DefaultResolver == nil {
++	if resolver.CurrentDNS().DefaultResolver == nil {
+ 		render.Status(r, http.StatusInternalServerError)
+ 		render.PlainText(w, r, "DNS section is disabled")
+ 		return
+diff --git a/listener/sing_hysteria2/server.go b/listener/sing_hysteria2/server.go
+index 08f9cbc..e42bacd 100644
+--- a/listener/sing_hysteria2/server.go
++++ b/listener/sing_hysteria2/server.go
+@@ -190,11 +190,11 @@ func New(config LC.Hysteria2Server, lc C.InboundListenConfig, tunnel C.Tunnel, a
+ 			}},
+ 			Resolver: func(ctx context.Context, host string, ipv4, ipv6 bool) ([]netip.Addr, error) {
+ 				if ipv4 && !ipv6 {
+-					return resolver.LookupIPv4WithResolver(ctx, host, resolver.ProxyServerHostResolver)
++					return resolver.LookupIPv4WithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 				} else if ipv6 && !ipv4 {
+-					return resolver.LookupIPv6WithResolver(ctx, host, resolver.ProxyServerHostResolver)
++					return resolver.LookupIPv6WithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 				}
+-				return resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
++				return resolver.LookupIPWithResolver(ctx, host, resolver.CurrentDNS().ProxyServerHostResolver)
+ 			},
+ 			Logger: log.SingLogger,
+ 		}
+diff --git a/tunnel/tunnel.go b/tunnel/tunnel.go
+index 9a713a0..bf94a83 100644
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -298,7 +298,7 @@ func preHandleMetadata(metadata *C.Metadata) error {
+ 				// only clear dstIP if it is confirmed to be a fake IP
+ 				metadata.DstIP = netip.Addr{}
+ 				metadata.DNSMode = C.DNSFakeIP
+-			} else if node, ok := resolver.DefaultHosts.Search(host, false); ok {
++			} else if node, ok := resolver.CurrentDNS().DefaultHosts.Search(host, false); ok {
+ 				// redir-host should lookup the hosts
+ 				metadata.DstIP, _ = node.RandIP()
+ 			} else if node != nil && node.IsDomain {
+@@ -307,7 +307,7 @@ func preHandleMetadata(metadata *C.Metadata) error {
+ 		} else if resolver.IsFakeIP(metadata.DstIP) {
+ 			return fmt.Errorf("fake DNS record %s missing", metadata.DstIP)
+ 		}
+-	} else if node, ok := resolver.DefaultHosts.Search(metadata.Host, true); ok {
++	} else if node, ok := resolver.CurrentDNS().DefaultHosts.Search(metadata.Host, true); ok {
+ 		// try use domain mapping
+ 		metadata.Host = node.Domain
+ 	}
+@@ -332,7 +332,7 @@ func resolveMetadata(ctx context.Context, metadata *C.Metadata) (proxy C.Proxy,
+ 		attemptProcessLookup = metadata.Type != C.INNER
+ 	)
+ 
+-	if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
++	if node, ok := resolver.CurrentDNS().DefaultHosts.Search(metadata.Host, false); ok {
+ 		metadata.DstIP, _ = node.RandIP()
+ 		resolved = true
+ 	}
+@@ -566,7 +566,7 @@ func handleTCPConn(connCtx C.ConnContext) {
+ 
+ 	dialMetadata := metadata
+ 	if len(metadata.Host) > 0 {
+-		if node, ok := resolver.DefaultHosts.Search(metadata.Host, false); ok {
++		if node, ok := resolver.CurrentDNS().DefaultHosts.Search(metadata.Host, false); ok {
+ 			if dstIp, _ := node.RandIP(); !resolver.IsFakeIP(dstIp) {
+ 				dialMetadata.DstIP = dstIp
+ 				dialMetadata.DNSMode = C.DNSHosts

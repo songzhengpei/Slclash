@@ -33,6 +33,8 @@ class MihomoPatcher {
       'ntp-ownership.patch',
       'legacy-bind.patch',
       'embedded-controller.patch',
+      'atomic-access.patch',
+      'atomic-resolver.patch',
     ]) {
       _applyPatch(name);
     }

@@ -232,6 +232,7 @@ func applyHotCandidateLocked(req candidateRequest, buf []byte) candidateResult {
 	}
 	activeConfigSHA = req.ExpectedSHA256
 	serveController()
+	serveDNSBinding()
 	selectionTemporaryOnly = degraded
 	return candidateResult{Stage: "applied", Rollback: "none", Degraded: degraded}
 }

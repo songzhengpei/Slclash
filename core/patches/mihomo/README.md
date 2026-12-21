@@ -30,6 +30,8 @@
 
 [`embedded-controller.patch`](embedded-controller.patch) exposes the existing private HTTP router and socket binding to the app. The app must verify ownership before acknowledgement and defer Serve until dependencies pass. The global background start function in the pinned dependency supports neither.
 
+[`atomic-access.patch`](atomic-access.patch) publishes immutable inbound prefix lists together and synchronizes the authentication store and log threshold with background readers. [`atomic-resolver.patch`](atomic-resolver.patch) publishes resolver roles, service, mapper and hosts together. The wrapper lock cannot protect readers in the pinned dependency. Run [the host reload race test](../../../scripts/test_runtime_reload_race.sh) after patching.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

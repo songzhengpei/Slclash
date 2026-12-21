@@ -72,6 +72,8 @@ CONTRACTS = {
     "ntp-ownership.patch": ("ntp/ntp", ("TestClockOwnership",)),
     "legacy-bind.patch": ("listener", ("TestLegacyBindFailureReleasesUDP","TestUnchangedTuicKeepsListener")),
     "embedded-controller.patch": ("hub/route", ("TestEmbeddedController",)),
+    "atomic-access.patch": ("adapter/inbound", ("TestAccessPolicyReload", "TestAccessPolicyFreezesAuthentication")),
+    "atomic-resolver.patch": ("component/resolver", ("TestDNSGeneration",)),
 }
 
 

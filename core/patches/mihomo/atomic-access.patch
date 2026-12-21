@@ -1,0 +1,496 @@
+diff --git a/adapter/inbound/access_test.go b/adapter/inbound/access_test.go
+new file mode 100644
+index 0000000..7578915
+--- /dev/null
++++ b/adapter/inbound/access_test.go
+@@ -0,0 +1,76 @@
++package inbound
++
++import (
++	"net"
++	"net/netip"
++	"sync"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/auth"
++	store "github.com/metacubex/mihomo/listener/auth"
++	"github.com/metacubex/mihomo/log"
++)
++
++func TestAccessPolicyReload(t *testing.T) {
++	defer SetAccessPolicy(SkipAuthPrefixes(), AllowedIPs(), DisAllowedIPs())
++	defer log.SetLevel(log.Level())
++	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
++	all := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
++	none := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
++	SetAccessPolicy(none, all, all)
++	AllowedIPs()[0] = none[0]
++	if AllowedIPs()[0] != all[0] {
++		t.Fatal("mutable policy")
++	}
++	a := store.NewAuthStore(nil)
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; i < 500; i++ {
++			SetAccessPolicy(none, none, none)
++			a.SetAuthenticator(auth.AlwaysValid)
++			log.SetLevel(log.DEBUG)
++			SetAccessPolicy(none, all, all)
++			a.SetAuthenticator(nil)
++			log.SetLevel(log.INFO)
++		}
++	}()
++	for i := 0; i < 500; i++ {
++		if IsRemoteAddrDisAllowed(addr) || SkipAuthRemoteAddr(addr) {
++			t.Error("mixed policy")
++			break
++		}
++		_ = a.Authenticator()
++		_ = log.Level()
++	}
++	wg.Wait()
++}
++
++func TestAccessPolicyFreezesAuthentication(t *testing.T) {
++	defer access.Store(access.Load())
++	all := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
++	addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
++	users := auth.NewAuthenticator([]auth.AuthUser{{User: "fixture", Pass: "local"}})
++	SetListenerPolicy(nil, all, nil, users)
++	held, ok := AcceptPolicy(addr, store.Default)
++	if !ok {
++		t.Fatal("expected allowed connection")
++	}
++	SetListenerPolicy(all, all, all, nil)
++	if _, ok := AcceptPolicy(addr, store.Default); ok {
++		t.Fatal("new denied connection accepted")
++	}
++	if held.Authenticator() != users {
++		t.Fatal("pending handshake lost authentication")
++	}
++	SetListenerPolicy(all, all, nil, users)
++	if bypass, ok := AcceptPolicy(addr, store.Default); !ok || bypass.Authenticator() != nil {
++		t.Fatal("missing skip policy")
++	}
++	SetListenerPolicy(nil, all, nil, nil)
++	custom := store.NewAuthStore(users)
++	if got, ok := AcceptPolicy(addr, custom); !ok || got != custom {
++		t.Fatal("custom policy replaced")
++	}
++}
+diff --git a/adapter/inbound/auth.go b/adapter/inbound/auth.go
+index 8317274..12e1173 100644
+--- a/adapter/inbound/auth.go
++++ b/adapter/inbound/auth.go
+@@ -3,18 +3,18 @@ package inbound
+ import (
+ 	"net"
+ 	"net/netip"
++	"slices"
+ 
+ 	C "github.com/metacubex/mihomo/constant"
+ )
+ 
+-var skipAuthPrefixes []netip.Prefix
+-
+ func SetSkipAuthPrefixes(prefixes []netip.Prefix) {
+-	skipAuthPrefixes = prefixes
++	current := access.Load()
++	SetAccessPolicy(prefixes, current.allowed, current.denied)
+ }
+ 
+ func SkipAuthPrefixes() []netip.Prefix {
+-	return skipAuthPrefixes
++	return slices.Clone(access.Load().skip)
+ }
+ 
+ func SkipAuthRemoteAddr(addr net.Addr) bool {
+@@ -34,5 +34,5 @@ func SkipAuthRemoteAddress(addr string) bool {
+ }
+ 
+ func skipAuth(addr netip.Addr) bool {
+-	return prefixesContains(skipAuthPrefixes, addr)
++	return prefixesContains(access.Load().skip, addr)
+ }
+diff --git a/adapter/inbound/ipfilter.go b/adapter/inbound/ipfilter.go
+index 872d0c8..1aec558 100644
+--- a/adapter/inbound/ipfilter.go
++++ b/adapter/inbound/ipfilter.go
+@@ -1,31 +1,72 @@
+ package inbound
+ 
+ import (
++	"github.com/metacubex/mihomo/common/atomic"
++	"github.com/metacubex/mihomo/component/auth"
++	store "github.com/metacubex/mihomo/listener/auth"
+ 	"net"
+ 	"net/netip"
++	"slices"
+ 
+ 	C "github.com/metacubex/mihomo/constant"
+ )
+ 
+-var lanAllowedIPs []netip.Prefix
+-var lanDisAllowedIPs []netip.Prefix
++type accessPolicy struct {
++	skip, allowed, denied []netip.Prefix
++	users                 auth.AuthStore
++}
+ 
+-func SetAllowedIPs(prefixes []netip.Prefix) {
+-	lanAllowedIPs = prefixes
++var access atomic.TypedValue[accessPolicy]
++
++// Publish the three lists together. Listener read loops can outlive an
++// executor reload and must never read torn slice headers.
++func SetAccessPolicy(skip, allowed, denied []netip.Prefix) {
++	publish(skip, allowed, denied, access.Load().users)
+ }
+ 
+-func SetDisAllowedIPs(prefixes []netip.Prefix) {
+-	lanDisAllowedIPs = prefixes
++func publish(skip, allowed, denied []netip.Prefix, users auth.AuthStore) {
++	access.Store(accessPolicy{slices.Clone(skip), slices.Clone(allowed), slices.Clone(denied), users})
+ }
+ 
+-func AllowedIPs() []netip.Prefix {
+-	return lanAllowedIPs
++// Freeze the authenticator alongside the ACL before dispatching accept
++// to asynchronous HTTP, SOCKS or mixed protocol handlers.
++func SetListenerPolicy(skip, allowed, denied []netip.Prefix, users auth.Authenticator) {
++	publish(skip, allowed, denied, store.NewAuthStore(users))
+ }
+ 
+-func DisAllowedIPs() []netip.Prefix {
+-	return lanDisAllowedIPs
++func AcceptPolicy(addr net.Addr, configured auth.AuthStore) (auth.AuthStore, bool) {
++	var m C.Metadata
++	if m.SetRemoteAddr(addr) != nil {
++		return nil, false
++	}
++	ip := m.AddrPort().Addr()
++	p := access.Load()
++	if !ip.IsValid() || !prefixesContains(p.allowed, ip) || prefixesContains(p.denied, ip) {
++		return nil, false
++	}
++	if prefixesContains(p.skip, ip) {
++		return store.Nil, true
++	}
++	if configured == store.Default {
++		if p.users == nil {
++			return nil, false
++		}
++		return p.users, true
++	}
++	return configured, true
+ }
+ 
++func SetAllowedIPs(prefixes []netip.Prefix) {
++	current := access.Load()
++	SetAccessPolicy(current.skip, prefixes, current.denied)
++}
++func SetDisAllowedIPs(prefixes []netip.Prefix) {
++	current := access.Load()
++	SetAccessPolicy(current.skip, current.allowed, prefixes)
++}
++func AllowedIPs() []netip.Prefix    { return slices.Clone(access.Load().allowed) }
++func DisAllowedIPs() []netip.Prefix { return slices.Clone(access.Load().denied) }
++
+ func IsRemoteAddrDisAllowed(addr net.Addr) bool {
+ 	m := C.Metadata{}
+ 	if err := m.SetRemoteAddr(addr); err != nil {
+@@ -33,15 +74,8 @@ func IsRemoteAddrDisAllowed(addr net.Addr) bool {
+ 	}
+ 	ipAddr := m.AddrPort().Addr()
+ 	if ipAddr.IsValid() {
+-		return isAllowed(ipAddr) && !isDisAllowed(ipAddr)
++		p := access.Load()
++		return prefixesContains(p.allowed, ipAddr) && !prefixesContains(p.denied, ipAddr)
+ 	}
+ 	return false
+ }
+-
+-func isAllowed(addr netip.Addr) bool {
+-	return prefixesContains(lanAllowedIPs, addr)
+-}
+-
+-func isDisAllowed(addr netip.Addr) bool {
+-	return prefixesContains(lanDisAllowedIPs, addr)
+-}
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index 796face..7ea9d2f 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -96,7 +96,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	}
+ 
+ 	updateExperimental(cfg.Experimental)
+-	updateUsers(cfg.Users)
++	updateUsers(cfg.Users, cfg.General)
+ 	updateProxies(cfg.Proxies, cfg.Providers)
+ 	updateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+ 	updateSniffer(cfg.Sniffer)
+@@ -191,9 +191,6 @@ func updateListeners(general *config.General, listeners map[string]C.InboundList
+ 
+ 	allowLan := general.AllowLan
+ 	listener.SetAllowLan(allowLan)
+-	inbound.SetSkipAuthPrefixes(general.SkipAuthPrefixes)
+-	inbound.SetAllowedIPs(general.LanAllowedIPs)
+-	inbound.SetDisAllowedIPs(general.LanDisAllowedIPs)
+ 
+ 	bindAddress := general.BindAddress
+ 	listener.SetBindAddress(bindAddress)
+@@ -428,8 +425,9 @@ func updateGeneral(general *config.General, logging bool) {
+ 	resource.SetETag(general.ETagSupport)
+ }
+ 
+-func updateUsers(users []auth.AuthUser) {
++func updateUsers(users []auth.AuthUser, general *config.General) {
+ 	authenticator := auth.NewAuthenticator(users)
++	inbound.SetListenerPolicy(general.SkipAuthPrefixes, general.LanAllowedIPs, general.LanDisAllowedIPs, authenticator)
+ 	authStore.Default.SetAuthenticator(authenticator)
+ 	if authenticator != nil {
+ 		log.Infoln("Authentication of local server updated")
+diff --git a/listener/auth/auth.go b/listener/auth/auth.go
+index 9e7632e..bd5ed6e 100644
+--- a/listener/auth/auth.go
++++ b/listener/auth/auth.go
+@@ -1,23 +1,26 @@
+ package auth
+ 
+ import (
++	"github.com/metacubex/mihomo/common/atomic"
+ 	"github.com/metacubex/mihomo/component/auth"
+ )
+ 
+ type authStore struct {
+-	authenticator auth.Authenticator
++	authenticator atomic.TypedValue[auth.Authenticator]
+ }
+ 
+ func (a *authStore) Authenticator() auth.Authenticator {
+-	return a.authenticator
++	return a.authenticator.Load()
+ }
+ 
+ func (a *authStore) SetAuthenticator(authenticator auth.Authenticator) {
+-	a.authenticator = authenticator
++	a.authenticator.Store(authenticator)
+ }
+ 
+ func NewAuthStore(authenticator auth.Authenticator) auth.AuthStore {
+-	return &authStore{authenticator}
++	s := new(authStore)
++	s.SetAuthenticator(authenticator)
++	return s
+ }
+ 
+ var Default auth.AuthStore = NewAuthStore(nil)
+diff --git a/listener/http/server.go b/listener/http/server.go
+index 5a7a469..f65f1f8 100644
+--- a/listener/http/server.go
++++ b/listener/http/server.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	"github.com/metacubex/mihomo/component/ca"
+@@ -20,7 +21,7 @@ import (
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -35,7 +36,7 @@ func (l *Listener) Address() string {
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -128,7 +129,7 @@ func NewWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.Tunn
+ 		for {
+ 			conn, err := hl.listener.Accept()
+ 			if err != nil {
+-				if hl.closed {
++				if hl.closed.Load() {
+ 					break
+ 				}
+ 				continue
+@@ -136,13 +137,12 @@ func NewWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.Tunn
+ 
+ 			store := config.AuthStore
+ 			if isDefault || store == authStore.Default { // only apply on default listener
+-				if !inbound.IsRemoteAddrDisAllowed(conn.RemoteAddr()) {
++				var allowed bool
++				store, allowed = inbound.AcceptPolicy(conn.RemoteAddr(), store)
++				if !allowed {
+ 					_ = conn.Close()
+ 					continue
+ 				}
+-				if inbound.SkipAuthRemoteAddr(conn.RemoteAddr()) {
+-					store = authStore.Nil
+-				}
+ 			}
+ 			go HandleConn(conn, tunnel, store, additions...)
+ 		}
+diff --git a/listener/mixed/mixed.go b/listener/mixed/mixed.go
+index 18a260e..e32b222 100644
+--- a/listener/mixed/mixed.go
++++ b/listener/mixed/mixed.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -26,7 +27,7 @@ import (
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -41,7 +42,7 @@ func (l *Listener) Address() string {
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -123,20 +124,19 @@ func NewWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.Tunn
+ 		for {
+ 			c, err := ml.listener.Accept()
+ 			if err != nil {
+-				if ml.closed {
++				if ml.closed.Load() {
+ 					break
+ 				}
+ 				continue
+ 			}
+ 			store := config.AuthStore
+ 			if isDefault || store == authStore.Default { // only apply on default listener
+-				if !inbound.IsRemoteAddrDisAllowed(c.RemoteAddr()) {
++				var allowed bool
++				store, allowed = inbound.AcceptPolicy(c.RemoteAddr(), store)
++				if !allowed {
+ 					_ = c.Close()
+ 					continue
+ 				}
+-				if inbound.SkipAuthRemoteAddr(c.RemoteAddr()) {
+-					store = authStore.Nil
+-				}
+ 			}
+ 			go handleConn(c, tunnel, store, additions...)
+ 		}
+diff --git a/listener/socks/tcp.go b/listener/socks/tcp.go
+index 9323919..4658bc3 100644
+--- a/listener/socks/tcp.go
++++ b/listener/socks/tcp.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"io"
+ 	"net"
++	"sync/atomic"
+ 
+ 	"github.com/metacubex/mihomo/adapter/inbound"
+ 	N "github.com/metacubex/mihomo/common/net"
+@@ -25,7 +26,7 @@ import (
+ type Listener struct {
+ 	listener net.Listener
+ 	addr     string
+-	closed   bool
++	closed   atomic.Bool
+ }
+ 
+ // RawAddress implements C.Listener
+@@ -40,7 +41,7 @@ func (l *Listener) Address() string {
+ 
+ // Close implements C.Listener
+ func (l *Listener) Close() error {
+-	l.closed = true
++	l.closed.Store(true)
+ 	return l.listener.Close()
+ }
+ 
+@@ -126,20 +127,19 @@ func NewWithConfig(config LC.AuthServer, lc C.InboundListenConfig, tunnel C.Tunn
+ 		for {
+ 			c, err := l.Accept()
+ 			if err != nil {
+-				if sl.closed {
++				if sl.closed.Load() {
+ 					break
+ 				}
+ 				continue
+ 			}
+ 			store := config.AuthStore
+ 			if isDefault || store == authStore.Default { // only apply on default listener
+-				if !inbound.IsRemoteAddrDisAllowed(c.RemoteAddr()) {
++				var allowed bool
++				store, allowed = inbound.AcceptPolicy(c.RemoteAddr(), store)
++				if !allowed {
+ 					_ = c.Close()
+ 					continue
+ 				}
+-				if inbound.SkipAuthRemoteAddr(c.RemoteAddr()) {
+-					store = authStore.Nil
+-				}
+ 			}
+ 			go handleSocks(c, tunnel, store, additions...)
+ 		}
+diff --git a/log/log.go b/log/log.go
+index f1c68b4..ab5eac1 100644
+--- a/log/log.go
++++ b/log/log.go
+@@ -2,6 +2,7 @@ package log
+ 
+ import (
+ 	"fmt"
++	"github.com/metacubex/mihomo/common/atomic"
+ 	"os"
+ 
+ 	"github.com/metacubex/mihomo/common/observable"
+@@ -12,7 +13,7 @@ import (
+ var (
+ 	logCh  = make(chan Event)
+ 	source = observable.NewObservable[Event](logCh)
+-	level  = INFO
++	level  = atomic.NewTypedValue(INFO)
+ )
+ 
+ func init() {
+@@ -72,15 +73,15 @@ func UnSubscribe(sub observable.Subscription[Event]) {
+ }
+ 
+ func Level() LogLevel {
+-	return level
++	return level.Load()
+ }
+ 
+ func SetLevel(newLevel LogLevel) {
+-	level = newLevel
++	level.Store(newLevel)
+ }
+ 
+ func print(data Event) {
+-	if data.LogLevel < level {
++	if data.LogLevel < Level() {
+ 		return
+ 	}
+ 

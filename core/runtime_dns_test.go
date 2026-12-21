@@ -43,7 +43,7 @@ func serviceA(t *testing.T, name string) *dns.A {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	m, err := resolver.DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion(name+".", dns.TypeA))
+	m, err := resolver.CurrentDNS().DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion(name+".", dns.TypeA))
 	if err != nil || m == nil || len(m.Answer) != 1 {
 		t.Fatalf("%s: %v, %v", name, m, err)
 	}
@@ -115,10 +115,10 @@ dns:
 		if follow {
 			wantDirect = policy.ip
 		}
-		lookup(resolver.DirectHostResolver, "x.policy.invalid", wantDirect)
-		lookup(resolver.DirectHostResolver, "ordinary.invalid", direct.ip)
-		lookup(resolver.ProxyServerHostResolver, "x.policy.invalid", node.ip)
-		lookup(resolver.ProxyServerHostResolver, "x.node.invalid", backup.ip)
+		lookup(resolver.CurrentDNS().DirectHostResolver, "x.policy.invalid", wantDirect)
+		lookup(resolver.CurrentDNS().DirectHostResolver, "ordinary.invalid", direct.ip)
+		lookup(resolver.CurrentDNS().ProxyServerHostResolver, "x.policy.invalid", node.ip)
+		lookup(resolver.CurrentDNS().ProxyServerHostResolver, "x.node.invalid", backup.ip)
 	}
 }
 
@@ -158,7 +158,7 @@ dns:
 			}
 			for i, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				m, err := resolver.DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion("same.invalid.", kind))
+				m, err := resolver.CurrentDNS().DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion("same.invalid.", kind))
 				cancel()
 				if err != nil || m == nil || len(m.Answer) != 1 {
 					t.Fatalf("type %d: %v %v", kind, m, err)
@@ -212,4 +212,89 @@ dns:
 			t.Errorf("%v: %v", flags, pools)
 		}
 	}
+}
+
+func checkHostGeneration(t *testing.T) {
+	const doc = "hosts: {case.invalid: '%s'}\ndns: {enable: true, use-hosts: true, nameserver: [127.0.0.1:1]}\n"
+	installFixture(t, fmt.Sprintf(doc, "192.0.2.1"))
+	held := resolver.CurrentDNS().DefaultService
+	installFixture(t, fmt.Sprintf(doc, "192.0.2.2"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for i, s := range []resolver.Service{held, resolver.CurrentDNS().DefaultService} {
+		m, err := s.ServeMsg(ctx, new(dns.Msg).SetQuestion("case.invalid.", dns.TypeA))
+		if err != nil || m == nil || len(m.Answer) != 1 || m.Answer[0].(*dns.A).A.String() != fmt.Sprintf("192.0.2.%d", i+1) {
+			t.Fatal("mixed hosts generations")
+		}
+	}
+	installFixture(t, "")
+}
+
+func checkDNSListen(t *testing.T) {
+	const doc = "hosts: {case.invalid: '%s'}\ndns: {enable: true, listen: '%s', use-hosts: true, nameserver: [127.0.0.1:1]}\n"
+	const ip = "192.0.2.1"
+	l, _ := loopbackSocket(t)
+	addr := l.Addr().String()
+	checkFree := func() {
+		t.Helper()
+		tcp, err := net.Listen("tcp4", addr)
+		if err != nil {
+			t.Fatal("DNS TCP survived pause")
+		}
+		tcp.Close()
+		udp, err := net.ListenPacket("udp4", addr)
+		if err != nil {
+			t.Fatal("DNS UDP survived pause")
+		}
+		udp.Close()
+	}
+	reject := func() {
+		t.Helper()
+		c, g, err := prepareDocument([]byte(fmt.Sprintf(doc, ip, addr)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = installDocumentLocked(c, g, &SetupParams{}, "invalid")
+		if err == nil || err.Error() != "dns.listen did not start" || activeConfigSHA != "" {
+			t.Fatal("accepted occupied DNS listener")
+		}
+	}
+	reject()
+	l.Close()
+	checkFree()
+	held, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	held.Close()
+	checkFree()
+	for i := 1; i <= 3; i++ {
+		want := fmt.Sprintf("192.0.2.%d", i)
+		if installFixture(t, fmt.Sprintf(doc, want, addr))["dnsListenerStarted"] != true {
+			t.Fatal("missing DNS bind receipt")
+		}
+		for _, network := range []string{"udp", "tcp"} {
+			client := dns.Client{Net: network, Timeout: 2 * time.Second}
+			msg, _, err := client.Exchange(new(dns.Msg).SetQuestion("case.invalid.", dns.TypeA), addr)
+			if err != nil || msg == nil || len(msg.Answer) != 1 || msg.Answer[0].(*dns.A).A.String() != want {
+				t.Fatal("old DNS listener", network, i)
+			}
+		}
+	}
+	handleStopListener()
+	checkFree()
+	if effectiveRuntime(activeConfigSHA)["dnsListenerStarted"] != false {
+		t.Fatal("paused DNS bind")
+	}
+	installFixture(t, fmt.Sprintf(doc, ip, addr))
+	checkFree()
+	if err := handleStartListener(); err != nil {
+		t.Fatal(err)
+	}
+	if effectiveRuntime(activeConfigSHA)["dnsListenerStarted"] != true {
+		t.Fatal("missing resume receipt")
+	}
+	installFixture(t, "")
+	checkFree()
 }

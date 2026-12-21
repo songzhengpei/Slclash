@@ -90,6 +90,7 @@ func resumeServicesLocked() {
 		return
 	}
 	serveController()
+	serveDNSBinding()
 	if currentConfig.NTP == nil {
 		return
 	}

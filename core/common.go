@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/metacubex/mihomo/adapter"
-	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/batch"
@@ -98,9 +97,6 @@ func updateListeners() error {
 
 	allowLan := general.AllowLan
 	listener.SetAllowLan(allowLan)
-	inbound.SetSkipAuthPrefixes(general.SkipAuthPrefixes)
-	inbound.SetAllowedIPs(general.LanAllowedIPs)
-	inbound.SetDisAllowedIPs(general.LanDisAllowedIPs)
 
 	bindAddress := general.BindAddress
 	listener.SetBindAddress(bindAddress)
@@ -120,11 +116,15 @@ func updateListeners() error {
 	if err := verifyConfiguredListeners(); err != nil {
 		return err
 	}
-	return reserveController()
+	if err := reserveController(); err != nil {
+		return err
+	}
+	return reserveDNS()
 }
 
 func stopListeners() {
 	closeController()
+	closeDNSBinding()
 	clockService.ReCreateNTPService("", 0, "", nil, false)
 	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.PatchInboundListeners(map[string]constant.InboundListener{}, tunnel.Tunnel, true)
@@ -193,6 +193,7 @@ func updateConfig(params *UpdateParams) error {
 	err := updateConfigLocked(params)
 	if err == nil {
 		serveController()
+		serveDNSBinding()
 	}
 	return err
 }
@@ -239,7 +240,7 @@ func updateConfigLocked(params *UpdateParams) error {
 	}
 	if params.IPv6 != nil {
 		general.IPv6 = *params.IPv6
-		resolver.DisableIPv6 = !general.IPv6
+		resolver.DisableIPv6.Store(!general.IPv6)
 	}
 	if params.Tun != nil {
 		general.Tun.Enable = params.Tun.Enable
@@ -447,6 +448,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 		defaultTestURL = constant.DefaultTestURL
 	}
 	closeController()
+	closeDNSBinding()
 	releaseForwards(next.Tunnels)
 	releaseChangedPorts(next.General)
 	observeInbounds(next)
@@ -458,6 +460,11 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	staged := *next
 	staged.NTP = &config.NTP{}
 	staged.Tunnels = nil
+	// Keep DNS resolution enabled. The session binds the public DNS sockets
+	// itself instead of launching asynchronous global ReCreateServer workers.
+	dnsConfig := *next.DNS
+	dnsConfig.Listen = ""
+	staged.DNS = &dnsConfig
 	if !isRunning {
 		// executor.ApplyConfig forces ports open, even when the Android session
 		// owner has not yet authorized start. Keep these for updateListeners.

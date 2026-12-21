@@ -35,6 +35,8 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("switch", checkRuntimeSwitch)
 	t.Run("dns", checkResolver)
 	t.Run("dnsPaths", checkDNSPaths)
+	t.Run("hostGeneration", checkHostGeneration)
+	t.Run("dnsListen", checkDNSListen)
 	t.Run("fakeIPChange", checkFakeIPChange)
 	t.Run("inbound", checkInbound)
 	t.Run("legacy", checkLegacyAndForwards)
@@ -116,7 +118,7 @@ dns: {enable: true, use-system-hosts: true, nameserver: [127.0.0.1], default-nam
 	if err != nil || strings.Contains(string(data), "fixture-private") {
 		t.Fatal("private resource values escaped")
 	}
-	if os.Getenv("QUIC_GO_DISABLE_GSO") != "true" || os.Getenv("QUIC_GO_DISABLE_ECN") != "true" || !resolver.UseSystemHosts {
+	if os.Getenv("QUIC_GO_DISABLE_GSO") != "true" || os.Getenv("QUIC_GO_DISABLE_ECN") != "true" || !resolver.CurrentDNS().DefaultHosts.UseSystemHosts {
 		t.Error("initial flags did not apply")
 	}
 	for _, tc := range []struct {
@@ -143,7 +145,7 @@ dns: {enable: true, use-system-hosts: true, nameserver: [127.0.0.1], default-nam
 	if os.Getenv("QUIC_GO_DISABLE_GSO") != "" || os.Getenv("QUIC_GO_DISABLE_ECN") != "false" {
 		t.Error("stale QUIC process flags")
 	}
-	if resolver.UseSystemHosts {
+	if resolver.CurrentDNS().DefaultHosts.UseSystemHosts {
 		t.Error("stale system hosts lookup after DNS disabled")
 	}
 }
@@ -178,7 +180,7 @@ dns:
 `, flags[0], flags[1], conn.LocalAddr()))
 		for _, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			msg, err := resolver.DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion(fmt.Sprintf("case%d.invalid.", i), kind))
+			msg, err := resolver.CurrentDNS().DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion(fmt.Sprintf("case%d.invalid.", i), kind))
 			cancel()
 			if err != nil {
 				t.Fatal(err)
@@ -190,7 +192,7 @@ dns:
 		}
 	}
 	installFixture(t, "")
-	if resolver.DefaultService != nil || resolver.DefaultResolver != nil || resolver.DirectHostResolver != nil || resolver.ProxyServerHostResolver != nil {
+	if resolver.CurrentDNS().DefaultService != nil || resolver.CurrentDNS().DefaultResolver != nil || resolver.CurrentDNS().DirectHostResolver != nil || resolver.CurrentDNS().ProxyServerHostResolver != nil {
 		t.Fatal("stale DNS service")
 	}
 }
