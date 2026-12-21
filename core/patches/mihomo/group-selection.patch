@@ -1,0 +1,422 @@
+diff --git a/adapter/outboundgroup/selector.go b/adapter/outboundgroup/selector.go
+--- a/adapter/outboundgroup/selector.go
++++ b/adapter/outboundgroup/selector.go
+@@ -5,6 +5,7 @@
+ 	"encoding/json"
+ 	"errors"
+ 
++	"github.com/metacubex/mihomo/common/atomic"
+ 	C "github.com/metacubex/mihomo/constant"
+ 	P "github.com/metacubex/mihomo/constant/provider"
+ )
+@@ -16,7 +17,7 @@
+ type Selector struct {
+ 	*GroupBase
+ 	disableUDP bool
+-	selected   string
++	selected   atomic.TypedValue[string]
+ 	testUrl    string
+ }
+ 
+@@ -83,7 +84,7 @@
+ func (s *Selector) Set(name string) error {
+ 	for _, proxy := range s.GetProxies(false) {
+ 		if proxy.Name() == name {
+-			s.selected = name
++			s.selected.Store(name)
+ 			return nil
+ 		}
+ 	}
+@@ -92,7 +93,7 @@
+ }
+ 
+ func (s *Selector) ForceSet(name string) {
+-	s.selected = name
++	s.selected.Store(name)
+ }
+ 
+ // Unwrap implements C.ProxyAdapter
+@@ -101,9 +102,10 @@
+ }
+ 
+ func (s *Selector) selectedProxy(touch bool) C.Proxy {
++	selected := s.selected.Load()
+ 	proxies := s.GetProxies(touch)
+ 	for _, proxy := range proxies {
+-		if proxy.Name() == s.selected {
++		if proxy.Name() == selected {
+ 			return proxy
+ 		}
+ 	}
+@@ -134,7 +136,7 @@
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
+ 		}),
+-		selected:   selectorOption.DefaultSelected,
++		selected:   atomic.NewTypedValue(selectorOption.DefaultSelected),
+ 		disableUDP: option.DisableUDP,
+ 		testUrl:    option.URL,
+ 	}, nil
+diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
+--- a/adapter/outboundgroup/fallback.go
++++ b/adapter/outboundgroup/fallback.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -19,7 +20,7 @@
+ 	*GroupBase
+ 	disableUDP     bool
+ 	testUrl        string
+-	selected       string
++	selected       atomic.Pointer[string]
+ 	expectedStatus string
+ }
+ 
+@@ -89,7 +90,7 @@
+ 		"all":            all,
+ 		"testUrl":        f.testUrl,
+ 		"expectedStatus": f.expectedStatus,
+-		"fixed":          f.selected,
++		"fixed":          f.fixed(),
+ 		"hidden":         f.Hidden(),
+ 		"icon":           f.Icon(),
+ 		"emptyFallback":  f.EmptyFallback().Name(),
+@@ -102,19 +103,29 @@
+ 	return proxy
+ }
+ 
++func (f *Fallback) fixed() string {
++	if choice := f.selected.Load(); choice != nil {
++		return *choice
++	}
++	return ""
++}
++
+ func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
++	choice := f.selected.Load()
+ 	proxies := f.GetProxies(touch)
+ 	for _, proxy := range proxies {
+-		if len(f.selected) == 0 {
++		if choice == nil {
+ 			if proxy.AliveForTestUrl(f.testUrl) {
+ 				return proxy
+ 			}
+ 		} else {
+-			if proxy.Name() == f.selected {
++			if proxy.Name() == *choice {
+ 				if proxy.AliveForTestUrl(f.testUrl) {
+ 					return proxy
+ 				} else {
+-					f.selected = ""
++					// A newer user selection can have the same name.
++					f.selected.CompareAndSwap(choice, nil)
++					choice = nil
+ 				}
+ 			}
+ 		}
+@@ -136,7 +147,7 @@
+ 		return errors.New("proxy not exist")
+ 	}
+ 
+-	f.selected = name
++	f.ForceSet(name)
+ 	if !p.AliveForTestUrl(f.testUrl) {
+ 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
+ 		defer cancel()
+@@ -148,7 +159,11 @@
+ }
+ 
+ func (f *Fallback) ForceSet(name string) {
+-	f.selected = name
++	if name == "" {
++		f.selected.Store(nil)
++	} else {
++		f.selected.Store(&name)
++	}
+ }
+ 
+ func (f *Fallback) Providers() []P.ProxyProvider {
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -4,6 +4,7 @@
+ 	"context"
+ 	"encoding/json"
+ 	"errors"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -25,6 +26,8 @@
+ 	expectedStatus string
+ 	tolerance      uint16
+ 	disableUDP     bool
++	fastMu         sync.Mutex
++	fastVersions   []uint32
+ 	fastNode       C.Proxy
+ 	fastSingle     *singledo.Single[C.Proxy]
+ }
+@@ -49,6 +52,8 @@
+ }
+ 
+ func (u *URLTest) ForceSet(name string) {
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
+ 	u.selected = name
+ 	u.fastSingle.Reset()
+ }
+@@ -100,7 +105,30 @@
+ 	u.fastSingle.Reset()
+ }
+ 
++func (u *URLTest) fixed() string {
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
++	return u.selected
++}
++
+ func (u *URLTest) fast(touch bool) C.Proxy {
++	// Reset alone cannot stop an in-flight calculation from changing fastNode.
++	// Serialize the choice, not the subsequent dial or health check.
++	u.fastMu.Lock()
++	defer u.fastMu.Unlock()
++
++	// Sample before fetching members. A concurrent update may invalidate one
++	// extra result, but cannot leave a stale result tagged with a newer version.
++	changed := false
++	for i, pd := range u.providers {
++		if v := pd.Version(); v != u.fastVersions[i] {
++			u.fastVersions[i] = v
++			changed = true
++		}
++	}
++	if changed {
++		u.fastSingle.Reset()
++	}
+ 	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
+ 		proxies := u.GetProxies(touch)
+ 		if u.selected != "" {
+@@ -120,7 +148,7 @@
+ 		fastNotExist := true
+ 
+ 		for _, proxy := range proxies[1:] {
+-			if u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
++			if u.fastNode != nil && proxy == u.fastNode {
+ 				fastNotExist = false
+ 			}
+ 
+@@ -173,7 +201,7 @@
+ 		"all":            all,
+ 		"testUrl":        u.testUrl,
+ 		"expectedStatus": u.expectedStatus,
+-		"fixed":          u.selected,
++		"fixed":          u.fixed(),
+ 		"hidden":         u.Hidden(),
+ 		"icon":           u.Icon(),
+ 		"emptyFallback":  u.EmptyFallback().Name(),
+@@ -210,6 +238,7 @@
+ 			EmptyFallback:  emptyFallback,
+ 			Providers:      providers,
+ 		}),
++		fastVersions:   make([]uint32, len(providers)),
+ 		fastSingle:     singledo.NewSingle[C.Proxy](time.Second * 10),
+ 		disableUDP:     option.DisableUDP,
+ 		testUrl:        option.URL,
+diff --git a/adapter/outboundgroup/groupbase.go b/adapter/outboundgroup/groupbase.go
+--- a/adapter/outboundgroup/groupbase.go
++++ b/adapter/outboundgroup/groupbase.go
+@@ -277,34 +277,43 @@
+ 			return
+ 		}
+ 
+-		gb.failedTestMux.Lock()
+-		defer gb.failedTestMux.Unlock()
+-
+-		gb.failedTimes++
+-		if gb.failedTimes == 1 {
+-			log.Debugln("ProxyGroup: %s first failed", gb.Name())
+-			gb.failedTime = time.Now()
+-		} else {
+-			if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
+-				gb.failedTimes = 0
+-				return
+-			}
+-
+-			log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
+-			if gb.failedTimes >= gb.maxFailedTimes {
+-				log.Warnln("because %s failed multiple times, activate health check", gb.Name())
+-				fn()
+-			}
++		if gb.recordFailure() {
++			fn()
+ 		}
+ 	}()
+ }
+ 
++// Only count under the lock. A health check can wait on network I/O.
++func (gb *GroupBase) recordFailure() bool {
++	gb.failedTestMux.Lock()
++	defer gb.failedTestMux.Unlock()
++	if gb.failedTesting.Load() {
++		return false
++	}
++	gb.failedTimes++
++	if gb.failedTimes == 1 {
++		log.Debugln("ProxyGroup: %s first failed", gb.Name())
++		gb.failedTime = time.Now()
++	} else {
++		if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
++			gb.failedTimes = 0
++			return false
++		}
++
++		log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
++		if gb.failedTimes >= gb.maxFailedTimes {
++			log.Warnln("because %s failed multiple times, activate health check", gb.Name())
++			return true
++		}
++	}
++	return false
++}
++
+ func (gb *GroupBase) healthCheck() {
+-	if gb.failedTesting.Load() {
++	if !gb.failedTesting.CompareAndSwap(false, true) {
+ 		return
+ 	}
+ 
+-	gb.failedTesting.Store(true)
+ 	wg := sync.WaitGroup{}
+ 	for _, proxyProvider := range gb.providers {
+ 		wg.Add(1)
+@@ -316,11 +325,15 @@
+ 	}
+ 
+ 	wg.Wait()
++	gb.failedTestMux.Lock()
++	gb.failedTimes = 0
+ 	gb.failedTesting.Store(false)
+-	gb.failedTimes = 0
++	gb.failedTestMux.Unlock()
+ }
+ 
+ func (gb *GroupBase) onDialSuccess() {
++	gb.failedTestMux.Lock()
++	defer gb.failedTestMux.Unlock()
+ 	if !gb.failedTesting.Load() {
+ 		gb.failedTimes = 0
+ 	}
+diff --git a/adapter/provider/healthcheck.go b/adapter/provider/healthcheck.go
+--- a/adapter/provider/healthcheck.go
++++ b/adapter/provider/healthcheck.go
+@@ -62,7 +62,9 @@
+ }
+ 
+ func (hc *HealthCheck) setProxies(proxies []C.Proxy) {
++	hc.mu.Lock()
+ 	hc.proxies = proxies
++	hc.mu.Unlock()
+ }
+ 
+ func (hc *HealthCheck) registerHealthCheckTask(url string, expectedStatus utils.IntRanges[uint16], filter string, interval uint) {
+@@ -121,7 +123,11 @@
+ }
+ 
+ func (hc *HealthCheck) check() {
+-	if len(hc.proxies) == 0 {
++	// A provider publishes a new slice on refresh. Keep one list for this batch.
++	hc.mu.Lock()
++	proxies := hc.proxies
++	hc.mu.Unlock()
++	if len(proxies) == 0 {
+ 		return
+ 	}
+ 
+@@ -133,12 +139,12 @@
+ 
+ 		// execute default health check
+ 		option := &extraOption{filters: nil, expectedStatus: hc.expectedStatus}
+-		hc.execute(b, hc.url, id, option)
++		hc.execute(b, proxies, hc.url, id, option)
+ 
+ 		// execute extra health check
+ 		if len(hc.extra) != 0 {
+ 			for url, option := range hc.extra {
+-				hc.execute(b, url, id, option)
++				hc.execute(b, proxies, url, id, option)
+ 			}
+ 		}
+ 		_ = b.Wait()
+@@ -147,7 +153,7 @@
+ 	})
+ }
+ 
+-func (hc *HealthCheck) execute(b *errgroup.Group, url, uid string, option *extraOption) {
++func (hc *HealthCheck) execute(b *errgroup.Group, proxies []C.Proxy, url, uid string, option *extraOption) {
+ 	url = strings.TrimSpace(url)
+ 	if len(url) == 0 {
+ 		log.Debugln("Health Check has been skipped due to testUrl is empty, {%s}", uid)
+@@ -168,7 +174,7 @@
+ 		}
+ 	}
+ 
+-	for _, proxy := range hc.proxies {
++	for _, proxy := range proxies {
+ 		// skip proxies that do not require health check
+ 		if filterReg != nil {
+ 			if match, _ := filterReg.MatchString(proxy.Name()); !match {
+diff --git a/adapter/outboundgroup/group_check_test.go b/adapter/outboundgroup/group_check_test.go
+new file mode 100644
+--- /dev/null
++++ b/adapter/outboundgroup/group_check_test.go
+@@ -0,0 +1,45 @@
++package outboundgroup
++
++import (
++	P "github.com/metacubex/mihomo/constant/provider"
++	"sync/atomic"
++	"testing"
++)
++
++type pausedGroupCheck struct {
++	P.ProxyProvider
++	started, release chan struct{}
++	calls            atomic.Int32
++}
++
++func (p *pausedGroupCheck) HealthCheck() {
++	if p.calls.Add(1) == 1 {
++		close(p.started)
++	}
++	<-p.release
++}
++
++func TestGroupCheckLifecycle(t *testing.T) {
++	p := &pausedGroupCheck{started: make(chan struct{}), release: make(chan struct{})}
++	g := NewGroupBase(GroupBaseOption{Name: "test", MaxFailedTimes: 2, Providers: []P.ProxyProvider{p}})
++	if g.recordFailure() || !g.recordFailure() {
++		t.Fatal("failure threshold")
++	}
++	done := make(chan struct{})
++	go func() { defer close(done); g.healthCheck() }()
++	<-p.started
++	g.onDialSuccess()
++	if g.recordFailure() {
++		t.Error("already checking")
++	}
++	g.healthCheck()
++	close(p.release)
++	<-done
++	if p.calls.Load() != 1 || g.recordFailure() {
++		t.Fatal("check did not reset the failure window")
++	}
++	g.onDialSuccess()
++	if g.recordFailure() || !g.recordFailure() {
++		t.Fatal("success did not clear failures")
++	}
++}

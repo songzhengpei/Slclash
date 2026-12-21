@@ -42,6 +42,7 @@ class MihomoPatcher {
       'relay-trust.patch',
       'udp-payload.patch',
       'udp-inbound-address.patch',
+      'group-selection.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

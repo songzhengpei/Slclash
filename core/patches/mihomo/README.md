@@ -6,6 +6,8 @@
 
 [`udp-inbound-address.patch`](udp-inbound-address.patch) carries the actual listener address into VMess and VLESS XUDP and Sudoku UDP packets so IN-PORT can match. Peer and destination addresses keep their own meaning.
 
+[`group-selection.patch`](group-selection.patch) invalidates URL-test results on provider version changes. An unchanged member retains its tolerance history. A replacement object with the same name cannot inherit the old endpoint. Automatic refreshes can happen entirely inside Mihomo, so invalidating only after an app-initiated request misses them. The patch also synchronizes manual selections, failure counters and provider health-check batches. Recheck [concurrent refresh and selection](../../providerbridge/group_snapshot_test.go) with the race detector and [new connections through all four group types](../../runtime_route_test.go) on upgrades.
+
 [`vpn-runtime-hooks.patch`](vpn-runtime-hooks.patch) lets Android publish its VPN socket and application lookup callbacks safely. A socket keeps the callback selected when its dial or listen operation was prepared.
 
 [`anytls-network-handover.patch`](anytls-network-handover.patch) retires AnyTLS transports from the previous Android network. An active stream may finish on its existing transport. A later stream will only reuse a session from the current network generation.

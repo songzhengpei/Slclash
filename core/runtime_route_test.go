@@ -116,6 +116,56 @@ rules: [%s]
 			expect(t, tc.want)
 		})
 	}
+	// Keep the declaration, name and member count unchanged. Only the
+	// provider publishes a different endpoint. Never reuse a client socket.
+	for _, kind := range []string{"select", "url-test", "fallback", "load-balance"} {
+		t.Run("group-refresh-"+kind, func(t *testing.T) {
+			var node atomic.Int64
+			node.Store(int64(a))
+			feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if n := node.Load(); n != 0 {
+					fmt.Fprintf(w, "proxies: [{name: hop, type: http, server: 127.0.0.1, port: %d}]", n)
+				} else {
+					http.Error(w, "offline", 503)
+				}
+			}))
+			defer feed.Close()
+			const remote = base + `proxy-providers:
+  source: {type: http, url: '%s/nodes', proxy: DIRECT}
+proxy-groups: [{name: pick, type: %s, use: [source]}]
+rules: ['MATCH,pick']
+`
+			first := installFixture(t, fmt.Sprintf(remote, port, feed.URL, kind))
+			nodes := tunnel.Providers()["source"]
+			if nodes == nil || nodes.Count() != 1 {
+				t.Fatal("missing provider")
+			}
+			expect(t, 202)
+			node.Store(int64(b))
+			if err := nodes.Update(); err != nil {
+				t.Fatal(err)
+			}
+			// Do not let a UI read or group listing refresh the route first.
+			expect(t, 203)
+			if nodes.Count() != 1 {
+				t.Fatal("provider lost its member")
+			}
+			after := effectiveRuntime(first["digest"].(string))
+			if counts, ok := after["proxyProviderSizes"].([]int); !ok || !slices.Equal(counts, []int{1}) {
+				t.Fatal("missing provider observation")
+			}
+			node.Store(0)
+			if err := nodes.Update(); err == nil {
+				t.Fatal("offline update accepted")
+			}
+			expect(t, 203)
+			node.Store(int64(a))
+			if err := nodes.Update(); err != nil {
+				t.Fatal(err)
+			}
+			expect(t, 202)
+		})
+	}
 	t.Run("live-refresh", func(t *testing.T) {
 		var node, match atomic.Int64
 		node.Store(int64(a))

@@ -82,6 +82,7 @@ CONTRACTS = {
     "relay-trust.patch": ("transport/gost", ("TestRelayRootsBelongToDialer",)),
     "udp-payload.patch": ("tunnel/statistic", ("TestUDPTracksPayloadBytes",)),
     "udp-inbound-address.patch": ("listener/sudoku", ("TestUDPKeepsListenerAddress",)),
+    "group-selection.patch": ("adapter/outboundgroup", ("TestGroupCheckLifecycle",)),
 }
 
 
@@ -230,11 +231,26 @@ def check_udp_routes():
     print(f"UDP listener and payload regressions: {len(required)} host checks passed")
 
 
+def check_group_routes():
+    paths = ("select", "url-test", "fallback", "load-balance")
+    root = "TestRuntimeConsumers/routes/group-refresh-"
+    required = {("core", root + name) for name in paths}
+    result = subprocess.run(
+        ["go", "test", "-mod=readonly", "-count=1", "-json", "-timeout=60s",
+         "-run", "^TestRuntimeConsumers$/^routes$/^group-refresh-", "."],
+        env=dict(os.environ, CGO_ENABLED="0", SLCLASH_APPLY_FIXTURES="1"),
+        cwd=CORE, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    require_passes(result, required)
+    print(f"Group refresh routes: {len(required)} host checks passed")
+
+
 def main():
     check_contracts()
     check_android_dns()
     check_tun()
     check_udp_routes()
+    check_group_routes()
 
 
 if __name__ == "__main__":
