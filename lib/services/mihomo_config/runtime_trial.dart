@@ -108,27 +108,48 @@ class TrialImpact {
           valueAt(doc, ['dns', 'enable']) == true &&
           dns is String &&
           dns.isNotEmpty,
-      listeners: touched.contains('listeners') && listeners is List
+      listeners:
+          listeners is List &&
+              touched.any(
+                const {
+                  'listeners',
+                  'authentication',
+                  'skip-auth-prefixes',
+                  'lan-allowed-ips',
+                  'lan-disallowed-ips',
+                }.contains,
+              )
           ? [
               for (final v in listeners.whereType<Map>())
-                {
-                  'listen': switch (v['listen']) {
-                    null || '' => '',
-                    '0.0.0.0' || '::' || '[::]' || '*' => '*',
-                    '[::1]' => '::1',
-                    final String addr
-                        when InternetAddress.tryParse(addr)?.isLoopback ==
-                            true =>
-                      '127.0.0.1',
-                    _ => 'custom',
+                if (touched.contains('listeners') ||
+                    (_accountListener(v) && v['users'] == null))
+                  {
+                    if (_accountListener(v)) 'type': v['type'],
+                    'listen': switch (v['listen']) {
+                      null || '' => '',
+                      '0.0.0.0' || '::' || '[::]' || '*' => '*',
+                      '[::1]' => '::1',
+                      final String addr
+                          when InternetAddress.tryParse(addr)?.isLoopback ==
+                              true =>
+                        '127.0.0.1',
+                      _ => 'custom',
+                    },
+                    if (ifUsers(v['users']))
+                      'users': const [true]
+                    else if (v['users'] is List)
+                      'users': const []
+                    else if (v['users'] != null)
+                      'users': false,
                   },
-                  'users': ifUsers(v['users']) ? const [true] : const [],
-                },
             ]
           : const [],
     );
   }
 }
+
+bool _accountListener(Map v) =>
+    const {'mixed', 'http', 'socks'}.contains(v['type']);
 
 bool ifUsers(dynamic users) =>
     users is List && users.isNotEmpty || users is Map && users.isNotEmpty;

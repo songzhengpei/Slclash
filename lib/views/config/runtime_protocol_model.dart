@@ -301,8 +301,11 @@ class RuntimeProtocolDraft {
         return issue('jls-upstream.addr', ProtocolProblem.missing);
       }
       if (type == 'tunnel') {
-        if (data['network'] is! List ||
-            (data['network'] as List).any((v) => !{'tcp', 'udp'}.contains(v))) {
+        final networks = data['network'];
+        if (networks is! List ||
+            networks.isEmpty ||
+            networks.toSet().length != networks.length ||
+            networks.any((v) => !{'tcp', 'udp'}.contains(v))) {
           return issue('network');
         }
         if (!validRuntimeEndpoint(data['target'].toString())) {

@@ -347,6 +347,42 @@ void main() {
           },
         ],
       }, {});
+      final servers = [
+        {'name': 'SECRET', 'type': 'http'},
+        {'name': 'SECRET2', 'type': 'socks', 'users': []},
+        {
+          'name': 'SECRET3',
+          'type': 'private-type',
+          'users': [
+            {'password': 'private'},
+          ],
+        },
+      ];
+      final localListeners = await materialize({'listeners': servers}, {});
+      final auth = await materialize({
+        'listeners': servers,
+        'authentication': ['fixture:local'],
+      }, {});
+      final preview = TrialImpact.compare(
+        2,
+        before,
+        localListeners,
+        global: true,
+      );
+      expect(preview.listeners, [
+        {'type': 'http', 'listen': ''},
+        {'type': 'socks', 'listen': '', 'users': []},
+        {
+          'listen': '',
+          'users': [true],
+        },
+      ]);
+      expect(
+        TrialImpact.compare(2, localListeners, auth, global: true).listeners,
+        [
+          {'type': 'http', 'listen': ''},
+        ],
+      );
       final summary = TrialImpact.compare(2, before, listen, global: true);
       expect(summary.effect, TrialEffect.changed);
       expect(summary.listeners, [

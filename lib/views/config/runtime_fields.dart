@@ -461,7 +461,7 @@ extension _RuntimeFields on _RuntimeViewState {
       if (port is int && port > 7890) {
         final skipped = port == 7891 ? '7890' : '7890–${port - 1}';
         return t(
-          '配置中 $skipped 已占用，已顺延至可用端口。',
+          '配置中 $skipped 已占用，已自动避让。',
           'Skipped configured ports $skipped.',
         );
       }

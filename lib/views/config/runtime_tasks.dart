@@ -253,10 +253,69 @@ extension _RuntimeTasks on _RuntimeViewState {
     if (open == true && _current(origin, scope)) _open(['tun']);
   }
 
+  // Only a matched, ordered document can identify listener ordinals.
+  // Never pair an older sample with entries from the current preview.
+  List<bool> _inboundStates(Object? items) {
+    final raw = readback['inboundStarted'];
+    if (items is! List ||
+        raw is! List ||
+        raw.length != items.length ||
+        raw.any((e) => e is! bool) ||
+        projection.previous ||
+        !deepConfigEquals(items, projection.submitted?['listeners']) ||
+        valueAt(readback, ['parsedCounts', 'listeners']) != items.length) {
+      return const [];
+    }
+    return raw.cast<bool>();
+  }
+
+  Widget _inboundRow(int index, Map item, List<bool> states) {
+    final status = states.isEmpty
+        ? t('启动未核实', 'Start unverified')
+        : states[index]
+        ? t('内核已启动', 'Started by core')
+        : t('内核未启动', 'Not started');
+    final protocol = switch (item['type']) {
+      'socks' => 'SOCKS',
+      'mixed' => t('混合', 'Mixed'),
+      'http' => 'HTTP',
+      _ => t('监听', 'Listener'),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '#${index + 1}  $protocol · $status',
+            style: context.typography.supporting.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              for (final part in listenerRiskParts(item, t))
+                Text(
+                  part,
+                  style: context.typography.supporting.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _ports() async {
     final origin = draft;
     final scope = origin.scope;
     final items = projection.saved['listeners'];
+    var limit = 8;
     final selection = await showDialog<List<String>>(
       context: context,
       builder: (c) => ValueListenableBuilder<int>(
@@ -269,8 +328,20 @@ extension _RuntimeTasks on _RuntimeViewState {
               ),
             );
           }
+          final states = _inboundStates(items);
           return AlertDialog(
-            title: Text(t('端口与监听', 'Ports & listeners')),
+            constraints: const BoxConstraints(maxWidth: 324),
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            actionsPadding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            title: Text(
+              t('端口与监听', 'Ports & listeners'),
+              textAlign: TextAlign.center,
+            ),
             scrollable: true,
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -278,16 +349,26 @@ extension _RuntimeTasks on _RuntimeViewState {
                 if (stale) Text(t('快照已过期', 'Stale snapshot')),
                 Text(
                   t(
-                    '运行端口来自内核回读。实际绑定、外部可达性和系统占用仍需单独核实。',
-                    'Core port readings do not establish binding, availability or external reachability.',
+                    '运行端口和启动状态来自内核，外部可达性仍需验证。',
+                    'Core readings show ports and startup status. External access is unverified.',
                   ),
                   style: context.typography.supporting,
                 ),
                 for (final key in _standardPorts)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(_label(key)),
-                    subtitle: Text(_shortValue([key])),
+                    title: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        Text(_label(key)),
+                        Text(
+                          _shortValue([key]),
+                          style: context.typography.supporting,
+                        ),
+                      ],
+                    ),
                     onTap: () => Navigator.pop(c, [key]),
                   ),
                 if (_reason(['mixed-port']) case final String reason)
@@ -304,17 +385,23 @@ extension _RuntimeTasks on _RuntimeViewState {
                   onTap: () => Navigator.pop(c, ['listeners']),
                 ),
                 if (items is List)
-                  for (final (index, item) in items.take(8).indexed)
-                    if (item is Map)
-                      Text(
-                        '#${index + 1}  ${listenerRisk(item, t)}',
-                        style: context.typography.supporting,
-                      ),
-                if (items is List && items.length > 8)
-                  Text(
-                    t(
-                      '仅列前 8 项，点按独立监听查看全部。',
-                      'First eight shown. Tap Custom listeners for all.',
+                  StatefulBuilder(
+                    builder: (context, showMore) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (index, item) in items.take(limit).indexed)
+                          if (item is Map) _inboundRow(index, item, states),
+                        if (items.length > limit)
+                          TextButton(
+                            onPressed: () => showMore(() => limit += 8),
+                            child: Text(
+                              t(
+                                '显示更多监听（$limit/${items.length}）',
+                                'More listeners ($limit/${items.length})',
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
               ],

@@ -21,7 +21,8 @@ RuntimeInspection _fixture({bool previous = false, bool pending = false}) {
       {'type': 'socks', 'name': 'TEST_PRIVATE', 'port': 8070},
       {
         'type': 'mixed',
-        'name': 'TEST_PRIVATE',
+        'name': 'TEST_PRIVATE_2',
+        'users': <dynamic>[],
         'listen': '127.0.0.1',
         'port': 8071,
       },
@@ -73,6 +74,7 @@ RuntimeInspection _fixture({bool previous = false, bool pending = false}) {
         'dns': {'enable': true, 'ipv6': false},
       },
       'parsedCounts': {'rules': 2, 'listeners': 2},
+      'inboundStarted': [true, false],
       'android': {
         'enable': true,
         'ipv6': true,
@@ -325,6 +327,28 @@ void main() {
     },
   );
 
+  for (final scenario in ['previous', 'missing', 'malformed', 'expired']) {
+    testWidgets('independent listeners withhold unpaired status $scenario', (
+      tester,
+    ) async {
+      final sample = _fixture(previous: scenario == 'previous');
+      if (scenario == 'missing') sample.readback.remove('inboundStarted');
+      if (scenario == 'malformed') {
+        sample.readback['inboundStarted'] = [true, 'TEST_PRIVATE'];
+      }
+      await mountTools(tester, page: RuntimeView(preview: sample));
+      await _tap(tester, '端口与监听');
+      if (scenario == 'expired') {
+        expect(find.textContaining('内核已启动'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining('启动未核实'), findsNWidgets(2));
+      expect(find.textContaining('TEST_PRIVATE'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final width in [320.0, 384.0]) {
     for (final dark in [false, true]) {
       for (final blue in [false, true]) {
@@ -359,6 +383,13 @@ void main() {
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           await _tap(tester, '端口与监听');
+          await tester.ensureVisible(find.textContaining('仅回环地址'));
+          await tester.pumpAndSettle();
+          expect(find.text('#1  SOCKS · 内核已启动'), findsOneWidget);
+          expect(find.text('#2  混合 · 内核未启动'), findsOneWidget);
+          expect(find.textContaining('沿用全局认证设置'), findsOneWidget);
+          expect(find.textContaining('已关闭账号认证'), findsOneWidget);
+          await captureAudit(tester, 'listeners-$label');
           expect(find.textContaining('未指定地址，可能对外开放'), findsOneWidget);
           expect(find.textContaining('TEST_PRIVATE'), findsNothing);
           await _tap(tester, '关闭');

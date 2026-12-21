@@ -174,6 +174,46 @@ const _rules = <String, String>{
 };
 
 void main() {
+  test(
+    'tunnel listener must start at least one distinct supported network',
+    () {
+      for (final net in [
+        [],
+        ['tcp', 'tcp'],
+        ['tcp', 'other'],
+        ['tcp', 'udp'],
+      ]) {
+        final row = RuntimeProtocolDraft(
+          {
+            'listeners': [
+              {
+                'name': 't',
+                'type': 'tunnel',
+                'network': net,
+                'target': '127.0.0.1:80',
+              },
+            ],
+          },
+          ['listeners', '0'],
+        );
+        expect(row.validate() == null, net.contains('udp'));
+      }
+    },
+  );
+  final export = Platform.environment['SLCLASH_DECODER_FIXTURES'];
+  if (export != null) {
+    test('export only synthetic round-tripped protocol samples', () {
+      final fixtures = <String, dynamic>{};
+      for (final section in _samples.entries) {
+        fixtures[section.key] = [
+          for (final entry in section.value.entries)
+            _roundTrip({'type': entry.key, 'name': 'edge', ...entry.value}),
+        ];
+      }
+      File(export).writeAsStringSync(jsonEncode(fixtures));
+    });
+  }
+
   for (final section in _samples.entries) {
     test(
       'decoder keys, required fields and isolated drafts · ${section.key}',
