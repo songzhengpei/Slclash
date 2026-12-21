@@ -10,18 +10,15 @@ import android.os.IBinder
 import android.os.Process
 import android.os.UserManager
 import androidx.core.content.getSystemService
-import com.follow.clash.common.AccessControlMode
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.common.TaskRemovalStopStore
 import com.follow.clash.core.Core
-import com.follow.clash.service.models.AndroidTunPlan
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.VpnOptions
-import com.follow.clash.service.models.shouldAttachVpnHttpProxy
 import com.follow.clash.service.modules.NotificationModule
 import com.follow.clash.service.modules.SuspendModule
 import com.follow.clash.service.modules.moduleLoader
@@ -63,6 +60,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     private var shutdownComplete = false
     @Volatile
     private var tunEstablished = false
+
+    @Volatile private var establishedReceipt: VpnReceipt? = null
+
+    internal fun currentReceipt(): VpnReceipt? = establishedReceipt?.takeIf { isOperational() }
 
     private val self: VpnService
         get() = this
@@ -216,16 +217,13 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         getSystemService<ConnectivityManager>()
     }
 
-    private fun hasAssociatedUserProfiles(): Boolean =
+    private fun hasAssociatedUserProfiles(): Boolean? =
         runCatching {
             val currentUser = Process.myUserHandle()
             getSystemService<UserManager>()
                 ?.userProfiles
                 ?.any { it != currentUser }
-                ?: true
-        }.onFailure { error ->
-            GlobalState.log("Detect associated user profiles failed: ${error.message}")
-        }.getOrDefault(true)
+        }.getOrNull()
 
     private val uidPageNameMap = object : LinkedHashMap<Int, String>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean {
@@ -297,35 +295,20 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             "vpn_tun_observed",
             mapOf("phase" to "establish_begin", "tun_present" to false),
         )
-        val plan = AndroidTunPlan(options)
+        establishedReceipt = null
+        val attempt = VpnReceipt.Attempt(State.snapshot, options)
+        val plan = attempt.plan
+        val proxy: HttpProxyBranch
         val fd = with(Builder()) {
             plan.addresses.forEach { addAddress(it.address, it.prefixLength) }
             plan.routes.forEach { addRoute(it.address, it.prefixLength) }
             plan.dnsServers.forEach { addDnsServer(it) }
             setMtu(plan.mtu)
-            options.accessControlProps.let { accessControl ->
-                if (accessControl.enable) {
-                    when (accessControl.mode) {
-                        AccessControlMode.ACCEPT_SELECTED -> {
-                            (accessControl.acceptList + packageName).forEach {
-                                runCatching { addAllowedApplication(it) }
-                                    .onFailure { error ->
-                                        GlobalState.log("Ignore invalid allowed package $it: ${error.message}")
-                                    }
-                            }
-                        }
-
-                        AccessControlMode.REJECT_SELECTED -> {
-                            (accessControl.rejectList - packageName).forEach {
-                                runCatching { addDisallowedApplication(it) }
-                                    .onFailure { error ->
-                                        GlobalState.log("Ignore invalid disallowed package $it: ${error.message}")
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
+            attempt.applyApplications(
+                packageName,
+                allow = { addAllowedApplication(it) },
+                reject = { addDisallowedApplication(it) },
+            )
             setSession(ServiceLabels.brand)
             setBlocking(false)
             if (Build.VERSION.SDK_INT >= 29) {
@@ -334,26 +317,12 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             if (options.allowBypass) {
                 allowBypass()
             }
-            val hasAssociatedProfiles =
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    options.systemProxy &&
-                    hasAssociatedUserProfiles()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                shouldAttachVpnHttpProxy(options.systemProxy, hasAssociatedProfiles)
-            ) {
-                GlobalState.log("Open http proxy")
+            proxy = proxyBranch(options.systemProxy, Build.VERSION.SDK_INT, ::hasAssociatedUserProfiles)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && proxy == HttpProxyBranch.ATTACHED) {
                 setHttpProxy(
                     ProxyInfo.buildDirectProxy(
                         "127.0.0.1", options.port, options.bypassDomain
                     )
-                )
-            } else if (options.systemProxy) {
-                GlobalState.log(
-                    if (hasAssociatedProfiles) {
-                        "Skip localhost HTTP proxy for associated user profiles; use TUN capture"
-                    } else {
-                        "Skip HTTP proxy because this Android version does not support it"
-                    },
                 )
             }
             Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "builder_establish_begin"))
@@ -365,7 +334,6 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             "vpn_tun_observed",
             mapOf("phase" to "establish_complete", "fd_valid" to (fd >= 0)),
         )
-        GlobalState.log("TUN dns hijack ${plan.dns}")
         val started = Core.startTun(
             fd,
             protectSocket = this::protect,
@@ -386,6 +354,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             )
         }
         check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
+        establishedReceipt = attempt.confirmed(proxy, fd, started)
         tunEstablished = true
         Phase4Mark.emit(
             "vpn_tun_observed",

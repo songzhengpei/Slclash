@@ -29,7 +29,6 @@ import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.SessionTransitions
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
-import com.follow.clash.service.models.AndroidTunPlan
 import com.follow.clash.service.models.VpnOptions
 import com.follow.clash.service.models.getIpv4RouteAddress
 import com.follow.clash.service.models.getIpv6RouteAddress
@@ -1610,15 +1609,9 @@ class RemoteService : Service(), CoroutineScope {
                 success = true, message = Gson().toJson(SettingsReceipt(
                     fence, message, outcome?.stage, outcome?.rollback,
                     listenerFailure?.takeIf { it == fence }?.configRevision, degraded,
-                    vpn = if (readOptions && fence.state == SessionState.RUNNING) State.options?.let {
-                        val plan = if (it.enable) AndroidTunPlan(it) else null
-                        mapOf(
-                            "enable" to it.enable, "port" to it.port, "ipv6" to it.ipv6,
-                            "stack" to it.stack, "allowBypass" to it.allowBypass,
-                            "systemProxyRequested" to it.systemProxy, "accessControl" to it.accessControlProps.enable,
-                            "routeCount" to (plan?.routes?.size ?: 0),
-                            "mtu" to (plan?.mtu ?: 0), "dnsServers" to (plan?.dnsServers ?: emptyList()),
-                        )
+                    vpn = if (readOptions) {
+                        val bound = delegate?.serviceState?.value?.first as? VpnService
+                        vpnReadback(State.snapshot, State.options, bound?.currentReceipt())
                     } else null,
                 )),
             ))

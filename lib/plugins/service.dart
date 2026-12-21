@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:collection/collection.dart';
+import 'package:fl_clash/services/settings/vpn_receipt.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -27,10 +29,19 @@ class SettingsFence {
   final String? listenerFailureRevision;
   final Map<String, dynamic>? vpn;
 
+  // Write authorization remains tied to the native fence alone. Reads
+  // additionally require stable listener and physical interface evidence.
+  bool sameReadback(SettingsFence? other) =>
+      other != null &&
+      this == other &&
+      listenerFailureRevision == other.listenerFailureRevision &&
+      const DeepCollectionEquality().equals(vpn, other.vpn);
+
   static SettingsFence? _decode(
     dynamic raw, {
     String? listenerFailureRevision,
-    Map<String, dynamic>? vpn,
+    Object? vpn,
+    bool permissionMissing = false,
   }) {
     if (raw case {
       'sessionId': final int id,
@@ -45,7 +56,12 @@ class SettingsFence {
         epoch: epoch,
         configRevision: revision,
         listenerFailureRevision: listenerFailureRevision,
-        vpn: vpn,
+        vpn: decodeVpnReadback(
+          vpn,
+          sessionId: id,
+          state: state,
+          permissionMissing: permissionMissing,
+        ),
       );
     }
     return null;
@@ -229,7 +245,8 @@ class Service {
       return SettingsFence._decode(
         reply['fence'],
         listenerFailureRevision: reply['listenerFailureRevision'] as String?,
-        vpn: reply['vpn'] as Map<String, dynamic>?,
+        vpn: reply['vpn'],
+        permissionMissing: reply['vpnPermissionMissing'] == true,
       );
     } catch (_) {
       return null;

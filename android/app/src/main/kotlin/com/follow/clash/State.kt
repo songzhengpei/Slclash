@@ -119,6 +119,10 @@ object State {
     val runLock = Mutex()
     private val stopEpoch = AtomicLong(0)
     val currentStopEpoch: Long get() = stopEpoch.get()
+    // Permission may be declined before a remote session even exists.
+    // Retain only that fact for the last unsuperseded local start attempt.
+    @Volatile private var unpreparedEpoch: Long? = null
+    internal val vpnPermissionMissing: Boolean get() = unpreparedEpoch == currentStopEpoch
     private var pendingStartEpoch: Long? = null
 
     var runTime: Long = 0
@@ -219,6 +223,7 @@ object State {
     }
 
     private fun applySnapshot(snapshot: SessionSnapshot) {
+        if (snapshot.state != SessionState.STOPPED) unpreparedEpoch = null
         sessionSnapshot = snapshot
         runTime = snapshot.takeIf { it.state == SessionState.RUNNING }?.startedAt ?: 0L
         val runState = runStateForSessionState(snapshot.state)
@@ -287,6 +292,7 @@ object State {
                 !canAttemptExplicitStart(runStateFlow.value)) {
                 return false
             }
+            unpreparedEpoch = null
             pendingStartEpoch = expectedEpoch
             if (runStateFlow.value == RunState.STOP) {
                 runStateFlow.tryEmit(RunState.PENDING)
@@ -324,6 +330,7 @@ object State {
                 if (!vpnPrepared) {
                     runLock.withLock {
                         if (pendingStartEpoch == expectedEpoch && stopEpoch.get() == expectedEpoch) {
+                            if (options.enable) unpreparedEpoch = expectedEpoch
                             applySnapshot(sessionSnapshot)
                         }
                     }
@@ -339,6 +346,7 @@ object State {
                 if (intent != null) {
                     runLock.withLock {
                         if (pendingStartEpoch == expectedEpoch && stopEpoch.get() == expectedEpoch) {
+                            if (options.enable) unpreparedEpoch = expectedEpoch
                             applySnapshot(sessionSnapshot)
                         }
                     }

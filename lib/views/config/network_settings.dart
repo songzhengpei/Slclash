@@ -42,39 +42,47 @@ class _NetworkSettings extends ConsumerWidget {
             32 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            group(const [
-              VPNItem(),
-              VpnSystemProxyItem(),
-              BypassDomainItem(),
-              AllowBypassItem(),
-            ]),
-            const SizedBox(height: 14),
-            group([
-              const SmartAutoStopItem(),
-              if (enabled) ...[
-                const SmartAutoStopNetworksItem(),
-                Builder(
-                  builder: (context) => _networkRow(
-                    context,
-                    _NetworkGlyph.apps,
-                    ListItem.open(
-                      title: Text(zh ? '触发应用' : 'Trigger apps'),
-                      delegate: const OpenDelegate(
-                        blur: false,
-                        widget: SmartPauseApplicationsPage(),
+            // Keep the expandable receipt and its settings together while
+            // scrolling. Disposing only the first row would collapse it.
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const NetworkVpnCheck(),
+                group(const [
+                  VPNItem(),
+                  VpnSystemProxyItem(),
+                  BypassDomainItem(),
+                  AllowBypassItem(),
+                ]),
+                const SizedBox(height: 14),
+                group([
+                  const SmartAutoStopItem(),
+                  if (enabled) ...[
+                    const SmartAutoStopNetworksItem(),
+                    Builder(
+                      builder: (context) => _networkRow(
+                        context,
+                        _NetworkGlyph.apps,
+                        ListItem.open(
+                          title: Text(zh ? '触发应用' : 'Trigger apps'),
+                          delegate: const OpenDelegate(
+                            blur: false,
+                            widget: SmartPauseApplicationsPage(),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  ],
+                ]),
+                const SizedBox(height: 14),
+                group([
+                  const Ipv6Item(),
+                  const TunStackItem(),
+                  const RouteModeItem(),
+                  if (customRoute) const RouteAddressItem(),
+                ]),
               ],
-            ]),
-            const SizedBox(height: 14),
-            group([
-              const Ipv6Item(),
-              const TunStackItem(),
-              const RouteModeItem(),
-              if (customRoute) const RouteAddressItem(),
-            ]),
+            ),
           ],
         ),
       ),
@@ -116,7 +124,9 @@ Widget _networkRow<T>(
     final note = switch (glyph) {
       _NetworkGlyph.pause => item.subtitle,
       _NetworkGlyph.ipv6 => Text(
-        zh ? '由 Android VPN 接管 IPv6 流量，内核 IPv6 单独设置' : 'Capture IPv6 via Android VPN. Core IPv6 is set separately.',
+        zh
+            ? '由 Android VPN 接管 IPv6 流量，内核 IPv6 单独设置'
+            : 'Capture IPv6 via Android VPN. Core IPv6 is set separately.',
       ),
       _NetworkGlyph.vpn => Text(
         zh ? '通过 VPN 接管设备流量' : 'Route device traffic through VPN',

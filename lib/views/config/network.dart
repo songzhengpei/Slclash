@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'network_trigger_preview.dart';
+import 'network_evidence.dart';
 
 part 'network_settings.dart';
 

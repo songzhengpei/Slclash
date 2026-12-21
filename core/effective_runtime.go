@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 )
@@ -16,6 +17,9 @@ func effectiveRuntime(expected string) map[string]any {
 	actual := executor.GetGeneral()
 	snapshot := runtimeSnapshot(expected, actual, currentConfig.DNS)
 	addParsedEvidence(snapshot, currentConfig, actual)
+	if groups := outboundGroupReadings(currentConfig, currentGroups); groups != nil {
+		snapshot["outboundGroups"] = groups
+	}
 	return snapshot
 }
 
@@ -89,4 +93,53 @@ func addParsedEvidence(snapshot map[string]any, cfg *config.Config, actual *conf
 		p["ntp"] = map[string]any{"enable": v.Enable, "port": v.Port, "interval": v.Interval, "write-to-system": v.WriteToSystem}
 	}
 	snapshot["parsedCounts"] = map[string]int{"rules": len(cfg.Rules), "sub-rules": len(cfg.SubRules), "listeners": len(cfg.Listeners), "rule-providers": len(cfg.RuleProviders), "tunnels": len(cfg.Tunnels)}
+}
+
+// Called with runLock held and the active document digest verified. One slot
+// per declared group, plus a final slot for Mihomo's implicit GLOBAL. Bound
+// the bridge payload and never return member names, provider keys or URLs.
+func outboundGroupReadings(cfg *config.Config, groups groupManifest) []map[string]any {
+	if groups.targetIndex == nil || len(groups.names) > 512 {
+		return nil
+	}
+	rows := make([]map[string]any, len(groups.names)+1)
+	read := func(i int, name string) {
+		proxy := cfg.Proxies[name]
+		if proxy == nil {
+			return
+		}
+		group, ok := proxy.Adapter().(outboundgroup.ProxyGroup)
+		if !ok {
+			return
+		}
+		members := group.Proxies() // GetProxies(false): no Touch or URL test.
+		row := map[string]any{"members": len(members)}
+		rows[i] = row
+		if groups.usesEmptyFallback(group, members) {
+			// The sole effective target equals the empty fallback. Filters
+			// can make the exact origin ambiguous.
+			row["fallbackOnly"] = true
+		}
+		// A load balancer needs real flow metadata. Reading the "now" of
+		// automatic groups can also update their internal state.
+		if selector, ok := group.(*outboundgroup.Selector); ok && len(members) > 0 {
+			selected := selector.Unwrap(nil, false)
+			if selected == nil {
+				return
+			}
+			if pos, declared := groups.targetIndex[selected.Name()]; declared && cfg.Proxies[selected.Name()] == selected {
+				row["selected"] = pos
+			} else {
+				// A provider member can have the same name as a static proxy.
+				row["dynamic"] = true
+			}
+		}
+	}
+	for i, name := range groups.names {
+		read(i, name)
+	}
+	if _, explicit := groups.targetIndex["GLOBAL"]; !explicit {
+		read(len(groups.names), "GLOBAL")
+	}
+	return rows
 }

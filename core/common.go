@@ -322,6 +322,7 @@ func applyConfigLocked(params *SetupParams) error {
 }
 
 type groupManifest struct {
+	targetIndex             map[string]int
 	names                   []string
 	explicitFallbackMembers map[string]bool
 }
@@ -339,9 +340,18 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 	}
 	// ParseRawConfig sorts groups in place. Preserve the user's order first.
 	groups.names = make([]string, 0, len(raw.ProxyGroup))
+	// Match outbound_plan.dart: built-ins, declared proxies, then groups in
+	// the submitted document. Never use map iteration or post-sort indices.
+	groups.targetIndex = map[string]int{"DIRECT": 0, "REJECT": 1, "REJECT-DROP": 2, "COMPATIBLE": 3, "PASS": 4, "PASS-RULE": 5}
+	for i, proxy := range raw.Proxy {
+		if name, _ := proxy["name"].(string); name != "" {
+			groups.targetIndex[name] = 6 + i
+		}
+	}
 	groups.explicitFallbackMembers = make(map[string]bool)
 	for _, mapping := range raw.ProxyGroup {
 		if name, _ := mapping["name"].(string); name != "" {
+			groups.targetIndex[name] = 6 + len(raw.Proxy) + len(groups.names)
 			groups.names = append(groups.names, name)
 			if hasExplicitFallbackMember(mapping) {
 				groups.explicitFallbackMembers[name] = true

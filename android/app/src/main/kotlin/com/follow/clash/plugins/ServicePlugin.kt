@@ -29,6 +29,16 @@ import kotlinx.coroutines.sync.withPermit
 import java.net.NetworkInterface
 import kotlinx.coroutines.CoroutineStart
 
+internal fun withPermissionStatus(payload: String?, missing: Boolean): String? {
+    if (!missing || payload == null) return payload
+    return runCatching {
+        val reply = JsonParser.parseString(payload).asJsonObject
+        if (reply.getAsJsonObject("fence")?.get("state")?.asString != SessionState.STOPPED) return payload
+        reply.addProperty("vpnPermissionMissing", true)
+        reply.toString()
+    }.getOrNull()
+}
+
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
     private lateinit var flutterMethodChannel: MethodChannel
@@ -87,7 +97,10 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             handleStart(result, (call.arguments as? Number)?.toLong() ?: State.currentStopEpoch)
         }
         "freshSettingsFence" -> {
-            launch { result.success(Service.settings("")) }
+            launch {
+                val payload = Service.settings("")
+                result.success(withPermissionStatus(payload, State.vpnPermissionMissing))
+            }
             Unit
         }
         "conditionalSettingsWrite" -> {
