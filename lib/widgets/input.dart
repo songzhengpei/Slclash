@@ -779,14 +779,15 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       ),
     );
 
-    if (submitted == null) return;
+    if (!mounted || submitted == null) return;
     final value = normalize == null ? submitted : accepted;
-    if (value == null) return;
+    if (!mounted || value == null) return;
     final index = _items.indexWhere((entry) {
       return entry == item;
     });
     final nextItems = List<String>.from(_items);
     if (item != null) {
+      if (index < 0) return;
       nextItems[index] = value;
     } else {
       nextItems.add(value);
@@ -811,10 +812,11 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       confirmText: useR50 ? context.appLocalizations.reset : null,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
-    if (res != true) {
+    if (!mounted || res != true) {
       return;
     }
     _items = _originItems;
+    ref.read(itemsProvider(_key).notifier).value = {};
     setState(() {});
   }
 
@@ -1064,13 +1066,14 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
             : widget.addTitle ?? appLocalizations.add,
       ),
     );
-    if (value == null) return;
+    if (!mounted || value == null) return;
     final index = _items.indexWhere((entry) {
       return entry.key == item?.key;
     });
 
     final nextItems = List<MapEntry<String, String>>.from(_items);
     if (item != null) {
+      if (index < 0) return;
       nextItems[index] = value;
     } else {
       nextItems.add(value);
@@ -1095,10 +1098,11 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
       confirmText: useR50 ? context.appLocalizations.reset : null,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
-    if (res != true) {
+    if (!mounted || res != true) {
       return;
     }
     _items = _originItems;
+    ref.read(itemsProvider(_key).notifier).value = {};
     setState(() {});
   }
 

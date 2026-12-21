@@ -209,7 +209,7 @@ class AndroidVpnEvidenceView extends StatelessWidget {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(
-                  builder: (_) => CommonScaffold(
+                  builder: (context) => CommonScaffold(
                     title: context.appLocalizations.network,
                     body: const NetworkListView(),
                   ),

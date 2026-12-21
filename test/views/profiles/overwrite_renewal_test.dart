@@ -109,8 +109,8 @@ class _MemoryRules extends ProfileCustomRules {
   }
 
   @override
-  void delAll(Iterable<int> ruleIds) {
-    value = value.where((r) => !ruleIds.contains(r.id)).toList();
+  Future<void> delAll(List<Rule> selected) async {
+    value = value.where((r) => !selected.contains(r)).toList();
   }
 }
 

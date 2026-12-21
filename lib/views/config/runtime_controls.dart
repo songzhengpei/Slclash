@@ -688,6 +688,7 @@ class RuntimeFieldControl {
                     hintText: t('搜索名称', 'Search names'),
                   ),
                   enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
                   autocorrect: false,
                   onChanged: (text) => refresh(() {
                     final query = text.trim().toLowerCase();

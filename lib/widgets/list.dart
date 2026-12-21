@@ -319,7 +319,7 @@ class ListItem<T> extends StatelessWidget {
                   return child;
                 },
               );
-              if (onChanged != null) {
+              if (context.mounted && onChanged != null) {
                 onChanged(res);
               }
               return;
@@ -386,7 +386,7 @@ class ListItem<T> extends StatelessWidget {
               validator: inputDelegate.validator,
             ),
           );
-          inputDelegate.onChanged(value);
+          if (context.mounted && value != null) inputDelegate.onChanged(value);
         },
       );
     }

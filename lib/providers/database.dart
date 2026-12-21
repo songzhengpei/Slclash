@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
-import 'package:drift/drift.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -252,49 +252,39 @@ class GlobalRules extends _$GlobalRules with AsyncNotifierMixin {
     return !ruleListEquality.equals(previous.value, next.value);
   }
 
-  void delAll(Iterable<int> ruleIds) {
-    final previous = List<Rule>.from(value);
-    value = List.from(previous.where((item) => !ruleIds.contains(item.id)));
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.delRules(ruleIds),
-        rollback: (v) => value = v,
-      ),
+  // Publish only the database stream. An edit can split a shared rule into
+  // a new identity, and a transaction failure must not show a saved state.
+  Future<void> delAll(Set<int> ids, {required List<Rule> snapshot}) =>
+      database.rulesDao.deleteGlobalRules(ids, snapshot: snapshot);
+
+  Future<void> put(
+    Rule rule, {
+    required Rule? previous,
+    required List<Rule> snapshot,
+  }) async {
+    await database.rulesDao.putGlobalRule(
+      rule,
+      previous: previous,
+      snapshot: snapshot,
     );
   }
 
-  void put(Rule rule) {
-    final previous = List<Rule>.from(value);
-    final newRule = rule.autoOrder(rule, null, previous.firstOrNull?.order);
-    value = previous.copyAndPut(newRule, (rule) => rule.id == newRule.id);
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.putGlobalRule(newRule),
-        rollback: (v) => value = v,
-      ),
-    );
-  }
-
-  void order(int oldIndex, int newIndex) {
-    final previous = List<Rule>.from(value);
-    int insertIndex = newIndex;
-    if (oldIndex < newIndex) insertIndex -= 1;
-    final nextItems = List<Rule>.from(previous);
-    final item = nextItems.removeAt(oldIndex);
-    nextItems.insert(insertIndex, item);
-    value = nextItems;
-    final preOrder = nextItems.safeGet(insertIndex - 1)?.order;
-    final nextOrder = nextItems.safeGet(insertIndex + 1)?.order;
-    final newOrder = indexing.generateKeyBetween(preOrder, nextOrder)!;
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () =>
-            database.rulesDao.orderGlobalRule(ruleId: item.id, order: newOrder),
-        rollback: (v) => value = v,
-      ),
+  Future<void> order(
+    int from,
+    int to, {
+    required List<Rule> snapshot,
+  }) async {
+    // ReorderableList.onReorderItem already accounts for the removed row.
+    final remaining = [...snapshot];
+    final moved = remaining.removeAt(from);
+    final order = indexing.generateKeyBetween(
+      remaining.safeGet(to - 1)?.order,
+      remaining.safeGet(to)?.order,
+    )!;
+    await database.rulesDao.orderGlobalRule(
+      snapshot: snapshot,
+      ruleId: moved.id,
+      order: order,
     );
   }
 }
@@ -317,30 +307,18 @@ class ProfileAddedRules extends _$ProfileAddedRules with AsyncNotifierMixin {
     return !ruleListEquality.equals(previous.value, next.value);
   }
 
-  void put(Rule rule) {
-    final previous = List<Rule>.from(value);
-    final newRule = rule.autoOrder(rule, null, previous.firstOrNull?.order);
-    value = previous.copyAndPut(newRule, (rule) => rule.id == newRule.id);
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.putProfileAddedRule(profileId, newRule),
-        rollback: (v) => value = v,
-      ),
+  Future<void> put(Rule rule, {required Rule? previous}) async {
+    final candidate = previous == null
+        ? rule.copyWith(id: snowflake.id)
+        : rule.copyWith(id: previous.id, order: previous.order);
+    final ordered = candidate.autoOrder(candidate, null, value.firstOrNull?.order);
+    await database.rulesDao.saveScopedRule(
+      profileId, RuleScene.added, ordered, previous: previous,
     );
   }
 
-  void delAll(Iterable<int> ruleIds) {
-    final previous = List<Rule>.from(value);
-    value = List.from(previous.where((item) => !ruleIds.contains(item.id)));
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.delRules(ruleIds),
-        rollback: (v) => value = v,
-      ),
-    );
-  }
+  Future<void> delAll(List<Rule> selected) =>
+      database.rulesDao.deleteScopedRules(profileId, RuleScene.added, selected);
 
   void order(int oldIndex, int newIndex) {
     final previous = List<Rule>.from(value);
@@ -385,50 +363,30 @@ class ProfileCustomRules extends _$ProfileCustomRules with AsyncNotifierMixin {
     return !ruleListEquality.equals(previous.value, next.value);
   }
 
-  void put(Rule rule) {
-    final previous = List<Rule>.from(value);
-    final newRule = rule.autoOrder(rule, null, previous.firstOrNull?.order);
-    value = previous.copyAndPut(newRule, (rule) => rule.id == newRule.id);
+  Future<void> put(Rule rule, {required Rule? previous}) async {
     final coordinator = ref.read(settingsApplyProvider.notifier);
-    final previousRevision = _customRuleRevisions[newRule.id] ?? 0;
-    final revision = previousRevision + 1;
-    _customRuleRevisions[newRule.id] = revision;
-    final previousRule = previous.where((item) => item.id == newRule.id).firstOrNull;
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () async {
-          await database.rulesDao.putProfileCustomRule(profileId, newRule);
-          coordinator.savedEdit(profileId, () async {
-            // A later committed edit of this rule owns its value, even if the
-            // user toggled away and back to the same value during application.
-            if (_customRuleRevisions[newRule.id] != revision) return;
-            if (previousRule == null) {
-              await database.rulesDao.delRules([newRule.id]);
-            } else {
-              await database.rulesDao.putProfileCustomRule(profileId, previousRule);
-            }
-            _customRuleRevisions[newRule.id] = previousRevision;
-          });
-        },
-        rollback: (v) => value = v,
-      ),
+    final ordered = rule.autoOrder(rule, null, value.firstOrNull?.order);
+    final groups = ref.read(proxyGroupsProvider(profileId)).asData?.value;
+    if (groups == null) throw StateError('Groups unavailable');
+    final edit = await database.rulesDao.saveCustomEdit(
+      profileId, ordered, previous, expectedGroups: groups,
     );
+    final saved = edit.saved;
+    final previousRevision = _customRuleRevisions[saved.id] ?? 0;
+    final revision = previousRevision + 1;
+    _customRuleRevisions[saved.id] = revision;
+    coordinator.savedEdit(profileId, () async {
+      if (_customRuleRevisions[saved.id] != revision) return;
+      await database.rulesDao.undoCustomEdit(profileId, previous, edit);
+      _customRuleRevisions[saved.id] = previousRevision;
+    });
   }
 
-  void delAll(Iterable<int> ruleIds) {
-    for (final id in ruleIds) {
-      _customRuleRevisions[id] = (_customRuleRevisions[id] ?? 0) + 1;
+  Future<void> delAll(List<Rule> selected) async {
+    await database.rulesDao.deleteScopedRules(profileId, RuleScene.custom, selected);
+    for (final rule in selected) {
+      _customRuleRevisions[rule.id] = (_customRuleRevisions[rule.id] ?? 0) + 1;
     }
-    final previous = List<Rule>.from(value);
-    value = List.from(previous.where((item) => !ruleIds.contains(item.id)));
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.rulesDao.delRules(ruleIds),
-        rollback: (v) => value = v,
-      ),
-    );
   }
 
   void order(int oldIndex, int newIndex) {
@@ -472,66 +430,22 @@ class ProxyGroups extends _$ProxyGroups with AsyncNotifierMixin {
     return !proxyGroupsEquality.equals(previous.value, next.value);
   }
 
-  void del(String name) {
-    final previous = List<ProxyGroup>.from(value);
-    value = List.from(previous.where((item) => item.name != name));
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () => database.proxyGroups.remove(
-          (t) => t.profileId.equals(profileId) & t.name.equals(name),
-        ),
-        rollback: (v) => value = v,
-      ),
-    );
-  }
+  Future<bool> del(ProxyGroup original) =>
+      database.proxyGroupsDao.deleteGroup(profileId, original);
 
-  bool put(ProxyGroup proxyGroup) {
-    final previous = List<ProxyGroup>.from(value);
-    final index = previous.indexWhere((item) => item.id == proxyGroup.id);
-    if (index == -1 &&
-        previous.indexWhere((item) => item.name == proxyGroup.name) != -1) {
-      return false;
-    }
-    if (index != -1) {
-      final oldName = previous[index].name;
-      final newName = proxyGroup.name;
-      if (oldName != newName) {
-        database.rulesDao.renameCustomRuleTarget(
-          profileId,
-          oldName: oldName,
-          newName: newName,
-        );
-        database.proxyGroupsDao.renameProxies(
-          profileId,
-          oldName: oldName,
-          newName: newName,
-        );
-      }
-    }
-    final icon = proxyGroup.icon?.value;
-    if (icon != null) {
-      database.iconRecordsDao.put(icon);
-    }
-    final next = List<ProxyGroup>.from(previous);
-    if (index != -1) {
-      next[index] = proxyGroup;
-    } else {
-      next.add(
-        proxyGroup.copyWith(
-          order: indexing.generateKeyBetween(null, proxyGroup.order),
-        ),
-      );
-    }
-    value = next;
-    unawaited(
-      withRollback(
-        snapshot: previous,
-        action: () =>
-            database.proxyGroups.put(proxyGroup.toCompanion(profileId)),
-        rollback: (v) => value = v,
-      ),
+  Future<bool> put(ProxyGroup draft, {required ProxyGroup? original}) async {
+    // The Drift watch stream publishes only committed groups and references.
+    final updated = await database.proxyGroupsDao.saveGroup(
+      profileId,
+      draft,
+      original: original,
+      expectedGroups: List<ProxyGroup>.of(value),
     );
+    if (updated == null) return false;
+    for (final id in updated) {
+      final pending = _customRuleRevisions[id];
+      if (pending != null) _customRuleRevisions[id] = pending + 1;
+    }
     return true;
   }
 

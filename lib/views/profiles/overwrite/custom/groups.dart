@@ -308,7 +308,11 @@ class _ProxyGroupItem extends ConsumerWidget {
   }
 }
 
-bool _handleSaveProxyGroup(BuildContext context, WidgetRef ref) {
+Future<bool> _handleSaveProxyGroup(
+  BuildContext context,
+  WidgetRef ref,
+  ProxyGroup original,
+) async {
   final appLocalizations = context.appLocalizations;
   final proxyGroup = ref.read(proxyGroupProvider);
   final profileId = ProfileIdProvider.of(context)!.profileId;
@@ -337,24 +341,30 @@ bool _handleSaveProxyGroup(BuildContext context, WidgetRef ref) {
     );
     return false;
   }
-  final ProxyGroup newProxyGroup;
-  if (proxyGroup.id == -1) {
-    newProxyGroup = proxyGroup.copyWith(id: snowflake.id);
-  } else {
-    newProxyGroup = proxyGroup;
-  }
-  final isRepeat = ref
-      .read(proxyGroupsProvider(profileId).notifier)
-      .put(newProxyGroup);
-  if (isRepeat == false) {
-    globalState.showMessage(
+  try {
+    final creating = original.id == -1;
+    final saved = await ref.read(proxyGroupsProvider(profileId).notifier).put(
+      creating ? proxyGroup.copyWith(id: snowflake.id) : proxyGroup,
+      original: creating ? null : original,
+    );
+    if (saved) return true;
+    if (!context.mounted) return false;
+    await globalState.showMessage(
       message: TextSpan(text: appLocalizations.proxyGroupNameDuplicate),
       cancelable: false,
     );
-    return false;
-  } else {
-    return true;
+  } catch (_) {
+    if (!context.mounted) return false;
+    await globalState.showMessage(
+      cancelable: false,
+      message: TextSpan(text: overwriteCopy(
+        context,
+        '保存失败，修改已保留在编辑器中。请重试，或重新打开检查代理组是否有变化。',
+        'Could not save. Your draft is still here. Retry or reopen the group to check for changes.',
+      )),
+    );
   }
+  return false;
 }
 
 class AddOrEditProxyGroupNestedSheet extends ConsumerStatefulWidget {
@@ -370,17 +380,75 @@ class _AddOrEditProxyGroupNestedSheetState
     extends ConsumerState<AddOrEditProxyGroupNestedSheet> {
   final GlobalKey<NavigatorState> _nestedNavigatorKey = GlobalKey();
   late final ProxyGroup _originProxyGroup;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _originProxyGroup = ref.read(proxyGroupProvider);
-    });
+    _originProxyGroup = ref.read(proxyGroupProvider);
+  }
+
+  Future<bool> _delete() async {
+    final confirmed = await globalState.showMessage(
+      danger: true,
+      confirmText: useR51 ? context.appLocalizations.delete : null,
+      message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
+    );
+    if (confirmed != true || !mounted) return false;
+    final profileId = ProfileIdProvider.of(context)!.profileId;
+    final groups = ref.read(proxyGroupsProvider(profileId)).asData?.value;
+    final rules = ref.read(profileCustomRulesProvider(profileId)).asData?.value;
+    if (groups == null || rules == null) {
+      globalState.showNotifier(context.appLocalizations.notReady);
+      return false;
+    }
+    try {
+      // The draft name may belong to another group. Verify the original
+      // row and all references again within the delete transaction.
+      if (!groupInUse(_originProxyGroup, groups, rules) &&
+          await ref.read(proxyGroupsProvider(profileId).notifier).del(_originProxyGroup)) {
+        return true;
+      }
+      if (!mounted) return false;
+      await globalState.showMessage(
+        cancelable: false,
+        message: TextSpan(text: overwriteCopy(
+          context,
+          '其他代理组或规则仍在使用此组，请先移除引用',
+          'Remove references from other groups and rules before deleting this group.',
+        )),
+      );
+    } catch (_) {
+      if (!mounted) return false;
+      await globalState.showMessage(
+        cancelable: false,
+        message: TextSpan(text: overwriteCopy(
+          context,
+          '删除失败，请重新打开代理组后再试。',
+          'Could not delete. Reopen the group and try again.',
+        )),
+      );
+    }
+    return false;
+  }
+
+  Future<void> _saveAndClose({bool deleting = false}) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final saved = deleting
+          ? await _delete()
+          : await _handleSaveProxyGroup(context, ref, _originProxyGroup);
+      if (saved && mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _handleClose() async {
+    if (_saving) return;
     final state = _nestedNavigatorKey.currentState;
     if (state != null && state.canPop()) {
       final res = await globalState.showMessage(
@@ -410,12 +478,11 @@ class _AddOrEditProxyGroupNestedSheetState
       Navigator.of(context).pop();
       return;
     }
-    if (_handleSaveProxyGroup(context, ref)) {
-      Navigator.of(context).pop();
-    }
+    await _saveAndClose();
   }
 
   Future<void> _handlePop() async {
+    if (_saving) return;
     final state = _nestedNavigatorKey.currentState;
     if (state != null && state.canPop()) {
       state.pop();
@@ -432,7 +499,10 @@ class _AddOrEditProxyGroupNestedSheetState
         return [
           PagedSheetRoute(
             builder: (context) {
-              return const _EditProxyGroupView();
+              return _EditProxyGroupView(
+                onSave: _saveAndClose,
+                onDelete: () => _saveAndClose(deleting: true),
+              );
             },
           ),
         ];
@@ -480,9 +550,12 @@ class _AddOrEditProxyGroupNestedSheetState
                           : BorderRadius.zero,
                       clipBehavior: Clip.antiAlias,
                     ),
-                    navigator: glass
-                        ? OverwriteGlass(close: _handleClose, child: nestedNavigator)
-                        : nestedNavigator,
+                    navigator: AbsorbPointer(
+                      absorbing: _saving,
+                      child: glass
+                          ? OverwriteGlass(close: _handleClose, child: nestedNavigator)
+                          : nestedNavigator,
+                    ),
                   ),
                 ),
               ),
@@ -495,7 +568,10 @@ class _AddOrEditProxyGroupNestedSheetState
 }
 
 class _EditProxyGroupView extends ConsumerStatefulWidget {
-  const _EditProxyGroupView();
+  const _EditProxyGroupView({required this.onSave, required this.onDelete});
+
+  final VoidCallback onSave;
+  final VoidCallback onDelete;
 
   @override
   ConsumerState createState() => _EditProxyGroupViewState();
@@ -797,7 +873,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
               .update((state) => state.copyWith(name: value));
         },
         onFieldSubmitted: (_) {
-          _handleSave();
+          widget.onSave();
         },
         hintText: appLocalizations.inputProxyGroupName,
       ),
@@ -866,49 +942,11 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     );
   }
 
-  Future<void> _handleDelete(int profileId, int groupId) async {
-    final res = await globalState.showMessage(
-      danger: true,
-      confirmText: useR51 ? context.appLocalizations.delete : null,
-      message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
-    );
-    if (res == true && mounted) {
-      // A rename in this sheet is still a draft. Never delete by that name.
-      final groups = ref.read(proxyGroupsProvider(profileId)).asData?.value;
-      final rules = ref.read(profileCustomRulesProvider(profileId)).asData?.value;
-      final saved = groups?.where((item) => item.id == groupId).firstOrNull;
-      if (saved == null || groups == null || rules == null) {
-        globalState.showNotifier(context.appLocalizations.notReady);
-        return;
-      }
-      if (groupInUse(saved, groups, rules)) {
-        globalState.showMessage(
-          cancelable: false,
-          message: TextSpan(text: overwriteCopy(
-            context,
-            '其他代理组或规则仍在使用此组，请先移除引用',
-            'Remove references from other groups and rules before deleting this group.',
-          )),
-        );
-        return;
-      }
-      ref.read(proxyGroupsProvider(profileId).notifier).del(saved.name);
-      context.safeNestedPop();
-    }
-  }
-
-  Future<void> _handleSave() async {
-    if (_handleSaveProxyGroup(context, ref)) {
-      context.safeNestedPop();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final isBottomSheet =
         SheetProvider.of(context)?.type == SheetType.bottomSheet;
-    final profileId = ProfileIdProvider.of(context)!.profileId;
     final proxyGroup = ref.watch(proxyGroupProvider);
     final height = isBottomSheet
         ? globalState.container.read(viewSizeProvider).height * 0.65
@@ -921,7 +959,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
         SlAppBarIconAction(
           icon: SurgeIcons.confirm,
           tooltip: appLocalizations.confirm,
-          onPressed: _handleSave,
+          onPressed: widget.onSave,
         ),
       ],
       body: SizedBox(
@@ -978,9 +1016,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                         color: context.colorScheme.error,
                       ),
                     ),
-                    onPressed: () {
-                      _handleDelete(profileId, proxyGroup.id);
-                    },
+                    onPressed: widget.onDelete,
                   ),
               ],
             ),

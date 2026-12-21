@@ -138,13 +138,246 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
     batch.deleteWhere(profileRuleLinks, (t) => t.id.isNotIn(linkKeys));
   }
 
-  Future<void> delRules(Iterable<int> ruleIds) {
-    return _delAll(ruleIds);
+  Future<void> _checkGlobalSnapshot(List<Rule> snapshot) async {
+    final current = await queryGlobalAddedRules().get();
+    if (!ruleListEquality.equals(snapshot, current) ||
+        current.map((rule) => rule.id).toSet().length != current.length) {
+      throw StateError('Global rules changed or ambiguous');
+    }
   }
 
-  Future<void> putGlobalRule(Rule rule) {
-    return _put(rule);
+  // Disabled links follow the global rule. In older backups the same ID
+  // may also hide an added rule in that profile. Keep that exclusion too.
+  Future<void> _unlinkGlobal(List<RawProfileRuleLink> links) async {
+    final added = {
+      for (final link in links)
+        if (link.scene == RuleScene.added) (link.profileId, link.ruleId),
+    };
+    final remove = [
+      for (final link in links)
+        if (link.profileId == null ||
+            (link.scene == RuleScene.disabled &&
+                !added.contains((link.profileId, link.ruleId))))
+          link.id,
+    ];
+    for (final keys in remove.slices(400)) {
+      final count = await profileRuleLinks.deleteWhere((l) => l.id.isIn(keys));
+      if (count != keys.length) throw StateError('Global rule links changed');
+    }
   }
+
+  Future<void> deleteGlobalRules(
+    Set<int> ids, {
+    required List<Rule> snapshot,
+  }) => transaction(() async {
+    await _checkGlobalSnapshot(snapshot);
+    if (!snapshot.map((r) => r.id).toSet().containsAll(ids)) {
+      throw StateError('Unknown global rule');
+    }
+    for (final chunk in ids.toList().slices(400)) {
+      final links = await (select(profileRuleLinks)
+            ..where((l) => l.ruleId.isIn(chunk)))
+          .get();
+      await _unlinkGlobal(links);
+      final retained = selectOnly(profileRuleLinks)
+        ..addColumns([profileRuleLinks.ruleId]);
+      await rules.deleteWhere(
+        (r) => r.id.isIn(chunk) & r.id.isNotInQuery(retained),
+      );
+    }
+  });
+
+  Future<void> _insertGlobalRow(Rule rule) async {
+    // A partial historical import may contain a link without its rule.
+    final links = select(profileRuleLinks)
+      ..where((l) => l.ruleId.equals(rule.id))
+      ..limit(1);
+    if (await links.getSingleOrNull() != null) {
+      throw StateError('Rule ID in use');
+    }
+    await into(rules).insert(rule.toCompanion());
+  }
+
+  Future<Rule> putGlobalRule(
+    Rule draft, {
+    required Rule? previous,
+    required List<Rule> snapshot,
+  }) => transaction(() async {
+    await _checkGlobalSnapshot(snapshot);
+    if (previous == null) {
+      final created = draft.copyWith(
+        id: draft.id == -1 ? snowflake.id : draft.id,
+        order: indexing.generateKeyBetween(null, snapshot.firstOrNull?.order),
+      );
+      // Never upsert: a collision might belong to another subscription.
+      await _insertGlobalRow(created);
+      await into(profileRuleLinks).insert(
+        ProfileRuleLink(ruleId: created.id, order: created.order).toCompanion(),
+      );
+      return created;
+    }
+    if (draft.id != previous.id || !snapshot.contains(previous)) {
+      throw StateError('Unknown global rule');
+    }
+    final next = draft.copyWith(order: previous.order);
+    if (next == previous) return previous;
+    final links = await (select(profileRuleLinks)
+          ..where((l) => l.ruleId.equals(next.id)))
+        .get();
+    final shared = links.any(
+      (l) => l.profileId != null && l.scene != RuleScene.disabled,
+    );
+    if (!shared) {
+      final count = await (update(rules)..where((r) => r.id.equals(next.id)))
+          .write(next.toCompanion());
+      if (count != 1) throw StateError('Global rule changed');
+      return next;
+    }
+    // Retain the original scoped IDs, contents and independent ordering.
+    final copy = next.copyWith(id: snowflake.id);
+    await _insertGlobalRow(copy);
+    await _unlinkGlobal(links);
+    await batch((b) {
+      for (final link in links) {
+        if (link.profileId == null || link.scene == RuleScene.disabled) {
+          b.insert(
+            profileRuleLinks,
+            link.toLink().copyWith(ruleId: copy.id).toCompanion(),
+          );
+        }
+      }
+    });
+    return copy;
+  });
+
+  // A historical restore may link one row to multiple profiles or scenes.
+  // Never mutate an unowned row or overwrite an edit that landed meanwhile.
+  Future<Rule> saveScopedRule(
+    int profileId,
+    RuleScene scene,
+    Rule next, {
+    required Rule? previous,
+  }) => transaction(() async {
+    if (scene == RuleScene.disabled) throw ArgumentError.value(scene);
+    await attachedDatabase.requireProfile(profileId);
+    final links = await (select(profileRuleLinks)
+          ..where((l) => l.ruleId.equals(next.id)))
+        .get();
+    final existing = await (select(rules)..where((r) => r.id.equals(next.id)))
+        .getSingleOrNull();
+    final owned = links.where((l) => l.profileId == profileId && l.scene == scene);
+    if (previous == null) {
+      if (existing != null || links.isNotEmpty) throw StateError('Rule ID in use');
+    } else if (owned.length != 1 ||
+        existing?.toRule(owned.single.order) != previous) {
+      throw StateError('Rule changed');
+    }
+    if (links.length <= 1) {
+      if (existing == null) {
+        await into(rules).insert(next.toCompanion());
+      } else {
+        await (update(rules)..where((r) => r.id.equals(next.id)))
+            .write(next.toCompanion());
+      }
+    } else {
+      next = next.copyWith(id: snowflake.id);
+      await into(rules).insert(next.toCompanion());
+      await profileRuleLinks.deleteWhere((l) => l.id.equals(owned.single.id));
+      if (scene == RuleScene.added) {
+        // A restored profile may share one ID between its added rule and
+        // a disabled global rule. Editing the former must not enable it.
+        for (final link in links.where((l) =>
+            l.profileId == profileId && l.scene == RuleScene.disabled)) {
+          await into(profileRuleLinks).insert(
+            link.toLink().copyWith(ruleId: next.id).toCompanion(),
+          );
+          if (!links.any((l) => l.profileId == null)) {
+            await profileRuleLinks.deleteWhere((l) => l.id.equals(link.id));
+          }
+        }
+      }
+    }
+    await profileRuleLinks.insertOnConflictUpdate(
+      ProfileRuleLink(
+        ruleId: next.id,
+        profileId: profileId,
+        scene: scene,
+        order: next.order,
+      ).toCompanion(),
+    );
+    return next;
+  });
+
+  Future<int?> _targetGroup(int profileId, Rule? rule) async {
+    if (rule?.ruleTarget == null || rule?.ruleAction == RuleAction.SUB_RULE) {
+      return null;
+    }
+    final groups = attachedDatabase.proxyGroups;
+    final row = await (groups.select()..where((g) =>
+        g.profileId.equals(profileId) & g.name.equals(rule!.ruleTarget!)))
+        .getSingleOrNull();
+    return row?.id;
+  }
+
+  Future<({Rule saved, int? previousGroup})> saveCustomEdit(
+    int profileId, Rule next, Rule? previous, {
+    List<ProxyGroup>? expectedGroups,
+  }) => transaction(() async {
+    if (expectedGroups != null) {
+      final current = await attachedDatabase.proxyGroupsDao.query(profileId).get();
+      if (!const ListEquality<ProxyGroup>().equals(current, expectedGroups)) {
+        throw StateError('The group graph changed');
+      }
+    }
+    final previousGroup = await _targetGroup(profileId, previous);
+    final saved = await saveScopedRule(
+      profileId, RuleScene.custom, next, previous: previous,
+    );
+    return (saved: saved, previousGroup: previousGroup);
+  });
+
+  // Later fills, owner deletion, group edits and rule edits supersede this
+  // undo. A database failure, in contrast, must still reach the apply queue.
+  Future<void> undoCustomEdit(
+    int profileId, Rule? previous, ({Rule saved, int? previousGroup}) edit,
+  ) => transaction(() async {
+    final saved = edit.saved;
+    final rows = await queryProfileCustomRules(profileId).get();
+    if (!rows.contains(saved)) return;
+    if (previous == null) {
+      await deleteScopedRules(profileId, RuleScene.custom, [saved]);
+    } else {
+      if (await _targetGroup(profileId, previous) != edit.previousGroup) return;
+      await saveScopedRule(
+        profileId, RuleScene.custom, previous.copyWith(id: saved.id),
+        previous: saved,
+      );
+    }
+  });
+
+  Future<void> deleteScopedRules(
+    int profileId,
+    RuleScene scene,
+    List<Rule> expected,
+  ) => transaction(() async {
+    if (scene == RuleScene.disabled) throw ArgumentError.value(scene);
+    if (expected.isEmpty) return;
+    final current = await _query(profileId: profileId, scene: scene).get();
+    final byId = {for (final rule in current) rule.id: rule};
+    if (expected.any((rule) => byId[rule.id] != rule)) {
+      throw StateError('Selection changed');
+    }
+    // Stay below SQLite's bind parameter limit even for large subscriptions.
+    for (final batch in expected.slices(400)) {
+      final ids = batch.map((rule) => rule.id);
+      await profileRuleLinks.deleteWhere((l) =>
+          l.profileId.equals(profileId) &
+          l.scene.equalsValue(scene) &
+          l.ruleId.isIn(ids));
+      final retained = selectOnly(profileRuleLinks)..addColumns([profileRuleLinks.ruleId]);
+      await rules.deleteWhere((r) => r.id.isIn(ids) & r.id.isNotInQuery(retained));
+    }
+  });
 
   Future<void> putProfileAddedRule(int profileId, Rule rule) {
     return _put(rule, profileId: profileId, scene: RuleScene.added);
@@ -182,12 +415,17 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
     );
   }
 
-  Future<int> orderGlobalRule({
+  Future<void> orderGlobalRule({
+    required List<Rule> snapshot,
     required int ruleId,
     required String order,
-  }) async {
-    return _order(ruleId: ruleId, order: order);
-  }
+  }) => transaction(() async {
+    await _checkGlobalSnapshot(snapshot);
+    final count = await (profileRuleLinks.update()
+          ..where((l) => l.profileId.isNull() & l.ruleId.equals(ruleId)))
+        .write(ProfileRuleLinksCompanion(order: Value(order)));
+    if (count != 1) throw StateError('Global rule changed');
+  });
 
   Future<int> orderProfileAddedRule(
     int profileId, {
@@ -215,24 +453,50 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
     );
   }
 
-  Future<int> renameCustomRuleTarget(
+  // Called inside the group save transaction. Imported backups may have
+  // multiple links to one rule. Split those rows before changing a target.
+  Future<Set<int>> renameCustomRuleTarget(
     int profileId, {
     required String oldName,
     required String newName,
-  }) {
-    final stmt = rules.update()
-      ..where((t) => t.ruleTarget.equals(oldName))
-      ..where(
-        (t) => t.id.isInQuery(
-          selectOnly(profileRuleLinks)
-            ..addColumns([profileRuleLinks.ruleId])
-            ..where(
-              profileRuleLinks.profileId.equals(profileId) &
-                  profileRuleLinks.scene.equalsValue(RuleScene.custom),
-            ),
-        ),
-      );
-    return stmt.write(RulesCompanion(ruleTarget: Value(newName)));
+  }) async {
+    final matches = await (select(rules).join([
+      innerJoin(profileRuleLinks, profileRuleLinks.ruleId.equalsExp(rules.id)),
+    ])..where(rules.ruleTarget.equals(oldName) &
+        rules.ruleAction.equalsValue(RuleAction.SUB_RULE).not())).get();
+    final byRule = groupBy(matches, (row) => row.readTable(rules).id);
+    final changed = <int>{};
+    await batch((b) {
+      for (final entry in byRule.entries) {
+        final links = entry.value.map((row) => row.readTable(profileRuleLinks));
+        final owned = links.where((link) =>
+            link.profileId == profileId && link.scene == RuleScene.custom);
+        if (owned.isEmpty) continue;
+        final link = owned.single;
+        changed.add(entry.key);
+        if (links.length == 1) {
+          b.update(
+            rules,
+            RulesCompanion(ruleTarget: Value(newName)),
+            where: (row) => row.id.equals(entry.key),
+          );
+        } else {
+          final copy = entry.value.first.readTable(rules).toRule().copyWith(
+            id: snowflake.id,
+            ruleTarget: newName,
+          );
+          b.insert(rules, copy.toCompanion());
+          b.deleteWhere(profileRuleLinks, (row) => row.id.equals(link.id));
+          b.insert(profileRuleLinks, ProfileRuleLink(
+            profileId: profileId,
+            ruleId: copy.id,
+            scene: RuleScene.custom,
+            order: link.order,
+          ).toCompanion());
+        }
+      }
+    });
+    return changed;
   }
 
   JoinedSelectStatement<HasResultSet, dynamic> _getSelectStatement({
@@ -297,17 +561,13 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
     });
   }
 
-  Future<void> _delAll(Iterable<int> ruleIds) async {
-    await rules.deleteWhere((t) => t.id.isIn(ruleIds));
-  }
-
   void _setWithBatch(
     Batch b,
     Iterable<Rule> rules, {
     int? profileId,
     RuleScene? scene,
-  }) async {
-    b.insertAllOnConflictUpdate(
+  }) {
+    b.insertAll(
       this.rules,
       rules.map((item) => item.toCompanion()),
     );
@@ -323,7 +583,7 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
 
     final keys = indexing.generateNKeys(rules.length);
 
-    b.insertAllOnConflictUpdate(
+    b.insertAll(
       profileRuleLinks,
       rules.mapIndexed(
         (index, item) => ProfileRuleLink(
@@ -334,11 +594,8 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
       ),
     );
 
-    b.deleteWhere(this.rules, (r) {
-      final linkedIds = selectOnly(profileRuleLinks);
-      linkedIds.addColumns([profileRuleLinks.ruleId]);
-      return r.id.isNotInQuery(linkedIds);
-    });
+    // The caller removed only its former links and unreferenced rows.
+    // Do not sweep unrelated historical rows during a profile-local fill.
   }
 }
 

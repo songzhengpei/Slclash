@@ -449,7 +449,7 @@ final class GlobalRulesProvider
   GlobalRules create() => GlobalRules();
 }
 
-String _$globalRulesHash() => r'62b73e41ec09eb2f4b7180ada83016c89a9b1ed7';
+String _$globalRulesHash() => r'0afc3ffaa7fc0f08e9f79fee72b55b71ac6f7279';
 
 abstract class _$GlobalRules extends $StreamNotifier<List<Rule>> {
   Stream<List<Rule>> build();
@@ -510,7 +510,7 @@ final class ProfileAddedRulesProvider
   }
 }
 
-String _$profileAddedRulesHash() => r'8cfcd70305b59dc083c0636a0a121411bdd48864';
+String _$profileAddedRulesHash() => r'5d309ff2e8c912353a798409cbc60c3f3ef5989a';
 
 final class ProfileAddedRulesFamily extends $Family
     with
@@ -600,7 +600,7 @@ final class ProfileCustomRulesProvider
 }
 
 String _$profileCustomRulesHash() =>
-    r'c401a7335653461c4adb5eeb969626708c17d0f5';
+    r'0d6ffe43b73b511987aa1d45879b2eea760a624a';
 
 final class ProfileCustomRulesFamily extends $Family
     with
@@ -689,7 +689,7 @@ final class ProxyGroupsProvider
   }
 }
 
-String _$proxyGroupsHash() => r'f0435528c3828d2aa51a900e79b1631dc9b2c893';
+String _$proxyGroupsHash() => r'70429fb4e911ca8191552a7085a2831a61ef5d1c';
 
 final class ProxyGroupsFamily extends $Family
     with

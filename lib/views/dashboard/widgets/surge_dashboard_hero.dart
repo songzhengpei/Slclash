@@ -1661,6 +1661,17 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
                           : context.appLocalizations.local,
                       selected: isSelected,
                       onTap: () {
+                        if (!ref.context.mounted) {
+                          Navigator.of(context).pop();
+                          return;
+                        }
+                        final current = ref.read(profilesProvider);
+                        if (!current.contains(profile) ||
+                            ref.read(currentProfileIdProvider) != currentProfileId) {
+                          globalState.showNotifier(context.appLocalizations.notReady);
+                          Navigator.of(context).pop();
+                          return;
+                        }
                         ref
                             .read(proxiesActionProvider.notifier)
                             .beginRuntimeProfileTransition(profile.id);

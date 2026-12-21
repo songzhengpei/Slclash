@@ -73,6 +73,7 @@ class ScriptsView extends ConsumerStatefulWidget {
 class _ScriptsViewState extends ConsumerState<ScriptsView> {
   final _key = utils.id;
   bool _saving = false;
+  bool _opening = false;
 
   void _showFailure() {
     if (!mounted) return;
@@ -84,6 +85,13 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   }
 
   Future<void> _handleDelScript(int id) async {
+    final original = ref
+        .read(scriptsProvider)
+        .unwrapPrevious()
+        .asData
+        ?.value
+        .get(id);
+    if (original == null) return;
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       danger: true,
@@ -93,8 +101,18 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
       ),
     );
     if (!mounted || res != true) return;
+    if (ref.read(itemProvider(_key)) != id ||
+        ref.read(scriptsProvider).unwrapPrevious().asData?.value.get(id) !=
+            original) {
+      _showFailure();
+      return;
+    }
     try {
       final removed = await storage.database.transaction(() async {
+        final latest = await storage.database.scriptsDao
+            .get(id)
+            .getSingleOrNull();
+        if (latest != original) throw StateError('Script changed');
         if ((await storage.database.profilesDao.query().get()).any(
           (profile) => profile.scriptId == id,
         )) {
@@ -284,6 +302,9 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     // A cancelled name prompt or duplicate label must not mutate the script.
     if (!mounted || !editor.mounted) return;
     final target = File(await newScript.path);
+    if (!mounted || !editor.mounted || ModalRoute.isCurrentOf(editor) != true) {
+      return;
+    }
     await commitScriptEdit(
       target: target,
       original: script == null ? null : raw,
@@ -333,21 +354,30 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     return false;
   }
 
-  void _handleToEditor([int? id]) async {
+  Future<void> _handleToEditor([int? id]) async {
+    if (_opening) return;
+    final route = ModalRoute.of(context);
+    _opening = true;
     final Script? script;
     final String raw;
     try {
       script = await ref.read(scriptProvider(id).future);
+      if (!mounted || route?.isCurrent != true) return;
       if (id != null && script == null) throw StateError('Missing script');
       raw = script == null ? scriptTemplate : (await script.content)!;
+      if (!mounted || route?.isCurrent != true) return;
+      if (id != null &&
+          ref.read(scriptsProvider).unwrapPrevious().asData?.value.get(id) !=
+              script) {
+        throw StateError('Script changed');
+      }
     } catch (_) {
-      _showFailure();
+      if (route?.isCurrent == true) _showFailure();
       return;
+    } finally {
+      _opening = false;
     }
     final title = script?.label ?? '';
-    if (!mounted) {
-      return;
-    }
     BaseNavigator.push(
       context,
       EditorPage(
@@ -375,6 +405,16 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    // A restored database may reuse an ID while this page or its delete
+    // prompt is still open. Never transfer selection to that replacement.
+    ref.listen(scriptsProvider, (before, after) {
+      final id = ref.read(itemProvider(_key));
+      if (id is! int) return;
+      final next = after.unwrapPrevious().asData?.value.get(id);
+      if (next == null || before?.value?.get(id) != next) {
+        ref.read(itemProvider(_key).notifier).value = null;
+      }
+    });
     final scripts = ref.watch(scriptsProvider).value ?? [];
     final selectedScriptId = ref.watch(itemProvider(_key));
     return CommonPopScope(

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
@@ -83,12 +83,8 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
     _flushTimer?.cancel();
     _flushLogs();
     final logString = await encodeLogsTask(value.list);
-    final tempFilePath = await appPath.tempFilePath;
-    final file = File(tempFilePath);
-    await file.safeWriteAsString(logString);
-    bool res = false;
-    res = await picker.saveFileWithPath(utils.logFile, tempFilePath) != null;
-    return res;
+    // Android's picker already needs bytes. Avoid staging raw logs on disk.
+    return await picker.saveFile(utils.logFile, utf8.encode(logString)) != null;
   }
 }
 

@@ -1910,6 +1910,18 @@ Future<void> _syncProfile(Profile profile) async {
   );
 }
 
+Future<void> _copyProfileLink(BuildContext context, String url) async {
+  try {
+    await Clipboard.setData(ClipboardData(text: url));
+  } catch (_) {
+    if (!context.mounted) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    context.showNotifier(zh ? '复制订阅链接失败' : 'Could not copy the profile link.');
+    return;
+  }
+  if (context.mounted) context.showNotifier(context.appLocalizations.copySuccess);
+}
+
 Future<void> _exportProfile(BuildContext context, Profile profile) async {
   final labels = context.appLocalizations;
   final saved = await globalState.safeRun<bool>(
@@ -1960,13 +1972,6 @@ class _ProfileListItem extends StatelessWidget {
     );
   }
 
-  Future<void> _handleCopyLink(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: profile.url));
-    if (context.mounted) {
-      context.showNotifier(context.appLocalizations.copySuccess);
-    }
-  }
-
   void _handlePushGenProfilePage(BuildContext context, int id) {
     BaseNavigator.push(context, OverwriteView(profileId: id));
   }
@@ -2009,7 +2014,7 @@ class _ProfileListItem extends StatelessWidget {
                     },
                     onCopyLink: profile.type == ProfileType.url
                         ? () {
-                            _handleCopyLink(context);
+                            _copyProfileLink(context, profile.url);
                           }
                         : null,
                     onExport: () {
@@ -2144,13 +2149,6 @@ class ProfileItem extends StatelessWidget {
     ];
   }
 
-  Future<void> _handleCopyLink(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: profile.url));
-    if (context.mounted) {
-      context.showNotifier(context.appLocalizations.copySuccess);
-    }
-  }
-
   void _handlePushGenProfilePage(BuildContext context, int id) {
     BaseNavigator.push(context, OverwriteView(profileId: id));
   }
@@ -2238,7 +2236,7 @@ class ProfileItem extends StatelessWidget {
                                     },
                                     onCopyLink: profile.type == ProfileType.url
                                         ? () {
-                                            _handleCopyLink(context);
+                                            _copyProfileLink(context, profile.url);
                                           }
                                         : null,
                                     onExport: () {

@@ -385,47 +385,38 @@ abstract class Rule with _$Rule {
         ruleTarget: RuleTarget.DIRECT.name,
       );
     }
-    final splits = value.split(',');
-    final shortSplits = splits
-        .where(
-          (item) =>
-              !item.contains('src') &&
-              !item.contains('no-resolve') &&
-              item.isNotEmpty,
-        )
-        .map((item) => item.trim())
-        .toList();
-    final ruleAction = RuleAction.values.firstWhere(
-      (item) => item.value == shortSplits.first,
+    final fields = value.split(',');
+    final action = RuleAction.values.firstWhere(
+      (item) => item.value == fields.first.trim().toUpperCase(),
       orElse: () => RuleAction.DOMAIN,
     );
-    String? subRule;
-    String? ruleTarget;
-
-    if (ruleAction == RuleAction.SUB_RULE) {
-      subRule = shortSplits.last;
-    } else {
-      ruleTarget = shortSplits.last;
+    var end = fields.length;
+    var src = false;
+    var noResolve = false;
+    while (action.hasParams && end > 3) {
+      final token = fields[end - 1].trim();
+      if (token == 'src') {
+        src = true;
+      } else if (token == 'no-resolve') {
+        noResolve = true;
+      } else {
+        break;
+      }
+      end--;
     }
-
-    String? content;
-    String? ruleProvider;
-
-    if (ruleAction == RuleAction.RULE_SET) {
-      ruleProvider = shortSplits[1];
-    } else {
-      content = shortSplits[1];
-    }
-
+    // Nested AND/OR/NOT and SUB-RULE payloads contain commas. Neither
+    // inner flags nor names containing "src" are trailing rule options.
+    final target = end >= 2 ? fields[end - 1].trim() : null;
+    final content = end > 2 ? fields.sublist(1, end - 1).join(',').trim() : null;
     return Rule(
       id: id,
-      ruleAction: ruleAction,
-      content: content,
-      src: splits.contains('src'),
-      ruleProvider: ruleProvider,
-      noResolve: splits.contains('no-resolve'),
-      subRule: subRule,
-      ruleTarget: ruleTarget,
+      ruleAction: action,
+      content: action == RuleAction.RULE_SET ? null : content,
+      src: src,
+      noResolve: noResolve,
+      ruleProvider: action == RuleAction.RULE_SET ? content : null,
+      ruleTarget: action == RuleAction.SUB_RULE ? null : target,
+      subRule: action == RuleAction.SUB_RULE ? target : null,
     );
   }
 

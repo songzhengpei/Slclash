@@ -2,6 +2,7 @@ import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -16,6 +17,30 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+// Android application IDs use ASCII segments. The framework package
+// "android" alone does not require a separator. Do not require installation:
+// the user may be restoring a list before reinstalling those applications.
+final _applicationId = RegExp(
+  r'^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$',
+);
+
+List<String>? parseAccessClipboard(String? text) {
+  if (text == null) return null;
+  final names = <String>{};
+  for (final line in LineSplitter.split(text)) {
+    final value = line.trim();
+    if (value.isEmpty) continue;
+    // FrameworkParsingPackageUtils.validateName requires at most 223
+    // characters for a package name used as a filename.
+    if (value.length > 223 ||
+        (value != 'android' && !_applicationId.hasMatch(value))) {
+      return null;
+    }
+    names.add(value);
+  }
+  return names.isEmpty ? null : names.toList();
+}
 
 AccessControlProps classifyAccessPackages(
   AccessControlProps initial,
@@ -239,28 +264,78 @@ class _AccessViewState extends ConsumerState<AccessView> {
   }
 
   Future<void> _exportToClipboard() async {
-    await globalState.safeRun(() {
-      final currentList = ref.read(
-        accessControlStateProvider.select((state) => state.currentList),
-      );
-      return Clipboard.setData(ClipboardData(text: currentList.join('\n')));
-    });
+    final current = ref.read(accessControlStateProvider).currentList;
+    try {
+      await Clipboard.setData(ClipboardData(text: current.join('\n')));
+    } catch (_) {
+      // The platform error may include the clipboard contents.
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      final zh = Localizations.localeOf(context).languageCode == 'zh';
+      context.showNotifier(zh ? '复制失败，请重试' : 'Could not copy. Try again.');
+    }
   }
 
-  Future<void> _importFormClipboard() async {
-    await globalState.safeRun(() async {
-      final data = await Clipboard.getData('text/plain');
-      final text = data?.text;
-      if (!mounted || text == null) return;
-      final list = text
-          .split('\n')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty);
-      if (list.isEmpty) return;
-      ref
-          .read(accessControlStateProvider.notifier)
-          .update((state) => state.copyWithNewList(list.toSet().toList()));
-    });
+  bool _importing = false;
+
+  Future<void> _importFromClipboard() async {
+    if (_importing) return;
+    _importing = true;
+    final draft = ref.read(accessControlStateProvider);
+    final saved = ref.read(vpnSettingProvider).accessControlProps;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final labels = context.appLocalizations;
+    bool stillCurrent() =>
+        mounted &&
+        ModalRoute.isCurrentOf(context) == true &&
+        identical(draft, ref.read(accessControlStateProvider)) &&
+        saved == ref.read(vpnSettingProvider).accessControlProps;
+    try {
+      final ClipboardData? data;
+      try {
+        data = await Clipboard.getData(Clipboard.kTextPlain);
+      } catch (_) {
+        if (mounted && stillCurrent()) {
+          context.showNotifier(
+            zh ? '无法读取剪贴板，请重试' : 'Could not read the clipboard. Try again.',
+          );
+        }
+        return;
+      }
+      if (!stillCurrent()) return;
+      final packages = parseAccessClipboard(data?.text);
+      if (packages == null) {
+        await globalState.showMessage(
+          title: labels.clipboardImport,
+          cancelable: false,
+          message: TextSpan(
+            text: zh
+                ? '请每行填写一个有效的 Android 包名。本次未导入，原列表不变。'
+                : 'Use one valid Android package name per line. Nothing was imported.',
+          ),
+        );
+        return;
+      }
+      final mode = draft.mode == AccessControlMode.acceptSelected
+          ? labels.whitelistMode
+          : labels.blacklistMode;
+      final count = draft.currentList.toSet().length;
+      final total = packages.length;
+      final replace = await globalState.showMessage(
+        title: labels.clipboardImport,
+        confirmText: zh ? '替换列表' : 'Replace list',
+        danger: true,
+        message: TextSpan(
+          text: zh
+              ? '将「$mode」的 $count 项全部替换为 $total 项，包括隐藏或未安装的应用。另一模式不变。确认后仍需保存。'
+              : 'Replace all $count entries in $mode with $total, including hidden or uninstalled apps. The other mode is unchanged. Save to keep this edit.',
+        ),
+      );
+      if (replace != true || !stillCurrent()) return;
+      ref.read(accessControlStateProvider.notifier).value =
+          draft.copyWithNewList(packages);
+    } finally {
+      _importing = false;
+    }
   }
 
   SlAppBarAction _buildAction({
@@ -289,7 +364,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
       PopupMenuItemData(
         icon: SurgeIcons.paste,
         label: appLocalizations.clipboardImport,
-        onPressed: _importFormClipboard,
+        onPressed: _importFromClipboard,
       ),
     ];
     return SlAppBarOverflowAction(

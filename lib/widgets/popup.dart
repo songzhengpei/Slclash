@@ -132,13 +132,14 @@ class _CommonPopupBoxState extends State<CommonPopupBox> {
   Offset _offset = Offset.zero;
 
   void _open({Offset offset = Offset.zero}) {
+    if (_isOpen || !mounted) return;
     _offset = offset;
     _updateOffset();
     _isOpen = true;
     Navigator.of(context)
         .push(
           CommonPopupRoute(
-            barrierLabel: utils.id,
+            barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
             builder: (BuildContext context) {
               return widget.popup;
             },

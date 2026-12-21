@@ -12,6 +12,25 @@ import 'custom/widgets.dart';
 
 const bool useR47 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R47');
 
+Future<bool> persistOverwrite(
+  BuildContext context,
+  Future<void> Function() write,
+) async {
+  try {
+    await write();
+    return true;
+  } catch (_) {
+    if (context.mounted) {
+      context.showNotifier(overwriteCopy(
+        context,
+        '未能保存，数据可能已变化。请核对后重试。',
+        'Could not save. Check for changes before retrying.',
+      ));
+    }
+    return false;
+  }
+}
+
 String overwriteCopy(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 

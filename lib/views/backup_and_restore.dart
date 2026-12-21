@@ -255,13 +255,20 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
           return false;
         }
         try {
+          try {
+            if (!mounted) return false;
+            return await observeBackupSave(
+              scope,
+              () => picker.saveFileWithPath(utils.getBackupFileName(), path),
+            );
+          } finally {
+            await File(path).safeDelete();
+          }
+        } catch (_) {
+          // Picker and file errors can contain private paths.
           if (!mounted) return false;
-          return await observeBackupSave(
-            scope,
-            () => picker.saveFileWithPath(utils.getBackupFileName(), path),
-          );
-        } finally {
-          await File(path).safeDelete();
+          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          throw zh ? '无法确认备份已保存，请检查目标文件。' : 'Could not confirm the backup was saved. Check the destination.';
         }
       },
       title: appLocalizations.backup,
@@ -275,9 +282,22 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 
   Future<void> _restoreOnLocal() async {
-    final file = await picker.pickerFile(withData: false);
-    final path = file?.path;
-    if (!mounted || path == null) return;
+    final String path;
+    try {
+      final file = await picker.pickerFile(withData: false);
+      if (!mounted || file == null) return;
+      path = file.path ?? '';
+      if (path.isEmpty) throw const FormatException();
+    } catch (_) {
+      if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+      final zh = Localizations.localeOf(context).languageCode == 'zh';
+      await _showBackupInfo(
+        title: context.appLocalizations.restore,
+        message: zh ? '无法打开备份文件，请重新选择。' : 'Could not open the backup. Select the file again.',
+      );
+      return;
+    }
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
     await _previewRestore(path);
   }
 

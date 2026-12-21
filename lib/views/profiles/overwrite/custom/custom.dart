@@ -1,5 +1,7 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:collection/collection.dart';
+import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -15,23 +17,92 @@ import 'groups.dart';
 import 'rules.dart';
 import 'widgets.dart';
 
+// Verify the normalized source again after confirmation. Unsupported options
+// must never silently disappear just because the template omits them.
+bool canFillCustomData(ClashConfig source, Map<String, dynamic> raw) {
+  final rules = raw['rules'] ?? const [];
+  final groups = raw['proxy-groups'] ?? const [];
+  if (rules is! List || groups is! List ||
+      rules.length != source.rules.length ||
+      groups.length != source.proxyGroups.length) return false;
+  for (var i = 0; i < rules.length; i++) {
+    final text = rules[i];
+    if (text is! String) return false;
+    final fields = text.split(',').map((field) => field.trim()).toList();
+    fields[0] = fields.first.toUpperCase();
+    final submitted = source.rules[i].rawValue.split(',').map((field) => field.trim());
+    if (!const IterableEquality<String>().equals(fields, submitted)) return false;
+  }
+  for (var i = 0; i < groups.length; i++) {
+    final group = source.proxyGroups[i].toJson()
+      ..removeWhere((key, value) => value == null ||
+          const {'id', 'order', 'profileId'}.contains(key));
+    if (!const DeepCollectionEquality().equals(groups[i], group)) return false;
+  }
+  return true;
+}
+
 class CustomContent extends ConsumerWidget {
   const CustomContent({super.key, this.renewal = useR47});
   final bool renewal;
 
-  void _handleUseDefault(WidgetRef ref, int profileId) async {
-    final res = await globalState.showMessage(
-      message: TextSpan(text: currentAppLocalizations.confirmOverwriteTip),
-    );
-    if (res != true || !ref.context.mounted) {
+  Future<void> _handleUseDefault(WidgetRef ref, int profileId) async {
+    final context = ref.context;
+    final source = ref.read(clashConfigProvider(profileId)).asData?.value;
+    final groups = ref.read(proxyGroupsProvider(profileId)).asData?.value;
+    final rules = ref.read(profileCustomRulesProvider(profileId)).asData?.value;
+    if (source == null || groups == null || rules == null ||
+        (source.proxyGroups.isEmpty && source.rules.isEmpty)) {
+      context.showNotifier(context.appLocalizations.notReady);
       return;
     }
-    final clashConfig = await ref.read(clashConfigProvider(profileId).future);
-    if (!ref.context.mounted) return;
-    await database.setProfileCustomData(
-      profileId,
-      clashConfig.proxyGroups,
-      clashConfig.rules,
+    final groupCount = source.proxyGroups.length;
+    final ruleCount = source.rules.length;
+    final confirmed = await globalState.showMessage(
+      title: context.appLocalizations.quickFill,
+      danger: groups.isNotEmpty || rules.isNotEmpty,
+      confirmText: overwriteCopy(context, '确认填充', 'Fill'),
+      message: TextSpan(text: overwriteCopy(
+        context,
+        '将用这份订阅中的 $groupCount 个代理组和 $ruleCount 条规则，替换它的全部自定义代理组和规则。订阅原文和其他订阅不受影响。',
+        'Replace all custom groups and rules for this profile with $groupCount groups and $ruleCount rules from its source. The source and other profiles stay unchanged.',
+      )),
+    );
+    if (!context.mounted || confirmed != true) return;
+    if (ProfileIdProvider.of(context)?.profileId != profileId ||
+        ref.read(clashConfigProvider(profileId)).asData?.value != source) {
+      context.showNotifier(context.appLocalizations.notReady);
+      return;
+    }
+    Map<String, dynamic>? raw;
+    try {
+      raw = await coreController.getConfig(profileId);
+    } catch (_) {
+      // The read error can contain private source data.
+    }
+    if (!context.mounted || ModalRoute.isCurrentOf(context) == false ||
+        ProfileIdProvider.of(context)?.profileId != profileId) return;
+    if (raw == null || !canFillCustomData(source, raw)) {
+      await globalState.showMessage(
+        title: context.appLocalizations.quickFill,
+        cancelable: false,
+        message: TextSpan(text: overwriteCopy(
+          context,
+          '订阅内容已变化或无法完整转换。已保留原设置，可在运行配置中查看完整内容。',
+          'The source changed or cannot be converted without loss. Your settings were kept. See Runtime configuration for details.',
+        )),
+      );
+      return;
+    }
+    await persistOverwrite(
+      context,
+      () => database.setProfileCustomData(
+        profileId,
+        source.proxyGroups,
+        source.rules,
+        expectedGroups: groups,
+        expectedRules: rules,
+      ),
     );
   }
 

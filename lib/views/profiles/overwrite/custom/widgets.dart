@@ -16,10 +16,14 @@ class InfoMessageButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return SizedBox.square(
-      dimension: 40,
+      dimension: 48,
       child: IconButton(
+        tooltip: message,
         onPressed: () {
-          globalState.showMessage(message: TextSpan(text: message));
+          globalState.showMessage(
+            message: TextSpan(text: message),
+            cancelable: false,
+          );
         },
         style: IconButton.styleFrom(
           padding: EdgeInsets.zero,

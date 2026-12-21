@@ -575,7 +575,7 @@ class CommonAction extends _$CommonAction {
     _showingUpdate = true;
     try {
       var status = data?.status ?? UpdateStatus.failed;
-      final zh = _updateChinese;
+      final zh = _useChineseNotices;
       if (!request.updates.enabled) {
         if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
         return;
@@ -712,7 +712,7 @@ class CommonAction extends _$CommonAction {
 }
 
 Future<bool> confirmUpdateRetry(UpdateInstallOutcome outcome) async {
-  final zh = _updateChinese;
+  final zh = _useChineseNotices;
   final message = switch (outcome) {
     UpdateInstallOutcome.launched ||
     UpdateInstallOutcome.cancelled ||
@@ -738,7 +738,7 @@ Future<bool> confirmUpdateRetry(UpdateInstallOutcome outcome) async {
   ) == true;
 }
 
-bool get _updateChinese {
+bool get _useChineseNotices {
   final context = globalState.navigatorKey.currentContext;
   return context != null && Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
 }
@@ -799,7 +799,7 @@ class UpdateDownloadProgressDialog extends StatelessWidget {
                     Expanded(
                       child: Text(
                         installing
-                            ? (_updateChinese ? '正交给系统安装器' : 'Opening installer')
+                            ? (_useChineseNotices ? '正交给系统安装器' : 'Opening installer')
                             : percent == null
                             ? currentAppLocalizations.downloadingApk
                             : currentAppLocalizations.downloadingApkProgress(
@@ -3058,7 +3058,9 @@ class CoreAction extends _$CoreAction {
         message: message,
         hasSession: hasSession,
       )) {
-        globalState.showNotifier(message);
+        globalState.showNotifier(
+          _useChineseNotices ? '内核连接失败，请重试' : 'Could not connect to the core. Try again.',
+        );
       } else {
         commonPrint.log(
           'core-connect:suppress-disconnect-notice',
@@ -3871,7 +3873,11 @@ class ProxiesAction extends _$ProxiesAction {
     ProxyTrace.noteSelectCoreAck(gen: selection.gen, group: group, result: result);
     updateGroupsDebounce(expectedProfileId: identity.profileId);
     if (!selected) {
-      if (outcome.state != SelectionState.expired) globalState.showNotifier(result);
+      if (outcome.state != SelectionState.expired) {
+        globalState.showNotifier(
+          _useChineseNotices ? '未能确认节点已切换，请刷新后重试' : 'Could not confirm the proxy switch. Refresh and retry.',
+        );
+      }
       return;
     }
     if (ref.read(appSettingProvider).closeConnections) {

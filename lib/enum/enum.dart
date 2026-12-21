@@ -397,7 +397,11 @@ enum RuleAction {
   OR('OR'),
   NOT('NOT'),
   SUB_RULE('SUB-RULE'),
-  MATCH('MATCH');
+  MATCH('MATCH'),
+  DOMAIN_WILDCARD('DOMAIN-WILDCARD'),
+  PROCESS_NAME_WILDCARD('PROCESS-NAME-WILDCARD'),
+  PROCESS_PATH_WILDCARD('PROCESS-PATH-WILDCARD'),
+  REMATCH_NAME('REMATCH-NAME');
 
   final String value;
 
@@ -431,6 +435,14 @@ extension RuleActionExt on RuleAction {
     final appLocalizations = context.appLocalizations;
     return switch (this) {
       RuleAction.DOMAIN => appLocalizations.ruleActionDomainDesc,
+      RuleAction.DOMAIN_WILDCARD => Localizations.localeOf(context).languageCode == 'zh'
+          ? '使用通配符匹配域名。' : 'Match a domain with wildcards.',
+      RuleAction.PROCESS_NAME_WILDCARD => Localizations.localeOf(context).languageCode == 'zh'
+          ? '使用通配符匹配进程名称。' : 'Match a process name with wildcards.',
+      RuleAction.PROCESS_PATH_WILDCARD => Localizations.localeOf(context).languageCode == 'zh'
+          ? '使用通配符匹配进程路径。' : 'Match a process path with wildcards.',
+      RuleAction.REMATCH_NAME => Localizations.localeOf(context).languageCode == 'zh'
+          ? '匹配重新分流时设置的名称。' : 'Match the name set during rule rematching.',
       RuleAction.DOMAIN_SUFFIX => appLocalizations.ruleActionDomainSuffixDesc,
       RuleAction.DOMAIN_KEYWORD => appLocalizations.ruleActionDomainKeywordDesc,
       RuleAction.DOMAIN_REGEX => appLocalizations.ruleActionDomainRegexDesc,

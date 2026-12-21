@@ -3,8 +3,17 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/profile_url.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+
+String? scannedProfileUrl(Iterable<Barcode> barcodes) {
+  for (final barcode in barcodes) {
+    final value = barcode.rawValue?.trim();
+    if (value != null && validProfileUrl(value)) return value;
+  }
+  return null;
+}
 
 class Picker {
   Future<PlatformFile?> pickerFile({bool withData = true}) async {
@@ -13,7 +22,7 @@ class Picker {
       allowMultiple: false,
       initialDirectory: await appPath.downloadDirPath,
     );
-    return filePickerResult?.files.first;
+    return filePickerResult?.files.firstOrNull;
   }
 
   Future<String?> saveFile(String fileName, Uint8List bytes) async {
@@ -30,21 +39,10 @@ class Picker {
   }
 
   Future<String?> saveFileWithPath(String fileName, String localPath) async {
-    final localFile = File(localPath);
-    if (!await localFile.exists()) {
-      await localFile.create(recursive: true);
-    }
-    final bytes = Platform.isAndroid ? await localFile.readAsBytes() : null;
-    final path = await FilePicker.saveFile(
-      fileName: fileName,
-      initialDirectory: await appPath.downloadDirPath,
-      bytes: bytes,
-    );
-    if (path != null && bytes == null) {
-      await localFile.copy(path);
-    }
-    await localFile.safeDelete();
-    return path;
+    // The caller owns the temporary archive and cleans it in finally.
+    final bytes = await File(localPath).readAsBytes();
+    if (bytes.isEmpty) throw const FormatException();
+    return saveFile(fileName, bytes);
   }
 
   Future<String?> pickerConfigQRCode() async {
@@ -52,13 +50,14 @@ class Picker {
     if (xFile == null) {
       return null;
     }
-    final controller = MobileScannerController();
-    final capture = await controller.analyzeImage(
+    // Analyze without creating or disposing another controller. Disposing
+    // one would tear down the camera shared with the scanner route.
+    final capture = await MobileScannerPlatform.instance.analyzeImage(
       xFile.path,
-      formats: [BarcodeFormat.qrCode],
+      formats: const [BarcodeFormat.qrCode],
     );
-    final result = capture?.barcodes.first.rawValue;
-    if (result == null || !result.isUrl) {
+    final result = scannedProfileUrl(capture?.barcodes ?? const []);
+    if (result == null) {
       throw currentAppLocalizations.pleaseUploadValidQrcode;
     }
     return result;

@@ -231,16 +231,46 @@ class Database extends _$Database {
     });
   }
 
+  // Do not rely on foreign keys when late dialog results arrive after deletion.
+  Future<void> requireProfile(int profileId) async {
+    final owner = await (select(profiles)..where((row) => row.id.equals(profileId)))
+        .getSingleOrNull();
+    if (owner == null) throw StateError('The profile is no longer available');
+  }
+
   Future<void> setProfileCustomData(
     int profileId,
     List<ProxyGroup> groups,
-    List<Rule> rules,
-  ) async {
+    List<Rule> rules, {
+    required List<ProxyGroup> expectedGroups,
+    required List<Rule> expectedRules,
+  }) => transaction(() async {
+    await requireProfile(profileId);
+    final currentGroups = await proxyGroupsDao.query(profileId).get();
+    final currentRules = await rulesDao.queryProfileCustomRules(profileId).get();
+    if (!const ListEquality<ProxyGroup>().equals(currentGroups, expectedGroups) ||
+        !const ListEquality<Rule>().equals(currentRules, expectedRules)) {
+      throw StateError('Custom data changed');
+    }
+    // Source IDs are not database ownership. A prior fill may still be linked
+    // to a different scene or a restored subscription.
+    final freshGroups = [
+      for (final group in groups)
+        group.copyWith(id: snowflake.id, profileId: profileId),
+    ];
+    final freshRules = [
+      for (final rule in rules) rule.copyWith(id: snowflake.id),
+    ];
+    await rulesDao.deleteScopedRules(profileId, RuleScene.custom, currentRules);
     await batch((b) {
-      proxyGroupsDao.setAllWithBatch(profileId, b, groups);
-      rulesDao.setCustomRulesWithBatch(profileId, b, rules);
+      final orders = indexing.generateNKeys(freshGroups.length);
+      b.deleteWhere(proxyGroups, (row) => row.profileId.equals(profileId));
+      b.insertAll(proxyGroups, freshGroups.mapIndexed(
+        (i, group) => group.toCompanion(profileId, orders[i]),
+      ));
+      rulesDao.setCustomRulesWithBatch(profileId, b, freshRules);
     });
-  }
+  });
 
   /// Deletes one complete profile-owned database lifetime without relying on
   /// SQLite foreign-key enforcement.

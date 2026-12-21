@@ -93,26 +93,112 @@ class ProxyGroupsDao extends DatabaseAccessor<Database>
     required ProxyGroup proxyGroup,
     required String order,
   }) async {
-    return proxyGroups.insertOnConflictUpdate(
-      proxyGroup.toCompanion(profileId, order),
-    );
+    // A drag can finish after the editor committed a rename.
+    return (proxyGroups.update()..where(
+      (row) => row.profileId.equals(profileId) & row.id.equals(proxyGroup.id),
+    )).write(ProxyGroupsCompanion(order: Value(order)));
   }
 
-  Future<void> renameProxies(
-    int profileId, {
-    required String oldName,
-    required String newName,
+  Future<bool> deleteGroup(int profileId, ProxyGroup original) {
+    return transaction(() async {
+      final groups = await query(profileId).get();
+      final saved = groups.firstWhereOrNull((item) => item.id == original.id);
+      if (saved != original) throw StateError('The group changed while editing');
+      if (groups.any((group) =>
+          group.id != original.id &&
+          group.proxies?.contains(original.name) == true)) {
+        return false;
+      }
+      final rules = await attachedDatabase.rulesDao
+          .queryProfileCustomRules(profileId)
+          .get();
+      if (rules.any((rule) =>
+          rule.ruleAction != RuleAction.SUB_RULE &&
+          rule.ruleTarget == original.name)) {
+        return false;
+      }
+      final count = await proxyGroups.deleteWhere((row) =>
+          row.profileId.equals(profileId) & row.id.equals(original.id));
+      if (count != 1) throw StateError('Could not delete group');
+      return true;
+    });
+  }
+
+  /// Null means the name is taken. Otherwise return the rule identities
+  /// whose pending edit callbacks can no longer restore the old target.
+  Future<Set<int>?> saveGroup(
+    int profileId,
+    ProxyGroup draft, {
+    required ProxyGroup? original,
+    List<ProxyGroup>? expectedGroups,
   }) {
-    return customUpdate(
-      'UPDATE ${proxyGroups.entityName} '
-      'SET ${proxyGroups.proxies.name} = REPLACE(${proxyGroups.proxies.name}, ?, ?) '
-      'WHERE ${proxyGroups.profileId.name} = ?',
-      variables: [
-        Variable.withString('"$oldName"'),
-        Variable.withString('"$newName"'),
-        Variable.withInt(profileId),
-      ],
-    );
+    return transaction(() async {
+      final profiles = attachedDatabase.profiles;
+      final owner = await (profiles.select()
+            ..where((row) => row.id.equals(profileId)))
+          .getSingleOrNull();
+      if (owner == null ||
+          (draft.profileId != null && draft.profileId != profileId)) {
+        throw StateError('The profile is no longer available');
+      }
+      final groups = await query(profileId).get();
+      if (expectedGroups != null &&
+          !const ListEquality<ProxyGroup>().equals(groups, expectedGroups)) {
+        throw StateError('The group graph changed');
+      }
+      final saved = groups.firstWhereOrNull((item) => item.id == draft.id);
+      if (original != saved) {
+        throw StateError('The group changed while editing');
+      }
+      if (groups.any((item) => item.id != draft.id && item.name == draft.name)) {
+        return null;
+      }
+      final changedRules = <int>{};
+      if (saved != null && saved.name != draft.name) {
+        if (groups.any((item) => item.id != saved.id && item.name == saved.name)) {
+          throw StateError('Ambiguous group reference');
+        }
+        changedRules.addAll(await attachedDatabase.rulesDao.renameCustomRuleTarget(
+          profileId,
+          oldName: saved.name,
+          newName: draft.name,
+        ));
+        await batch((b) {
+          for (final group in groups) {
+            final members = group.proxies;
+            if (group.id == saved.id ||
+                members == null ||
+                !members.contains(saved.name)) {
+              continue;
+            }
+            // Use the list converter. Replacing raw JSON would break escaped
+            // names, including quotes and backslashes, or change a substring.
+            b.update(
+              proxyGroups,
+              ProxyGroupsCompanion(proxies: Value([
+                for (final member in members)
+                  member == saved.name ? draft.name : member,
+              ])),
+              where: (row) =>
+                  row.profileId.equals(profileId) & row.id.equals(group.id),
+            );
+          }
+        });
+      }
+      final icon = draft.icon?.value;
+      if (icon != null) await attachedDatabase.iconRecordsDao.put(icon);
+      if (saved == null) {
+        // Insert only. A colliding ID must never reassign another profile's row.
+        final order = indexing.generateKeyBetween(null, groups.firstOrNull?.order);
+        await into(proxyGroups).insert(draft.toCompanion(profileId, order));
+      } else {
+        final count = await (proxyGroups.update()..where(
+          (row) => row.profileId.equals(profileId) & row.id.equals(saved.id),
+        )).write(draft.copyWith(order: saved.order).toCompanion(profileId));
+        if (count != 1) throw StateError('Could not update group');
+      }
+      return changedRules;
+    });
   }
 
   void setAllWithBatch(

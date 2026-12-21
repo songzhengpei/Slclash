@@ -66,6 +66,15 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
   }
 
   Future<void> _handleDelete() async {
+    final owner = _profileId;
+    final ids = ref.read(itemsProvider(key)).toSet();
+    final rows = ref.read(profileCustomRulesProvider(owner)).asData?.value;
+    if (rows == null || ids.isEmpty) return;
+    final selected = rows.where((rule) => ids.contains(rule.id)).toList();
+    if (selected.length != ids.length) {
+      context.showNotifier(context.appLocalizations.notReady);
+      return;
+    }
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       title: appLocalizations.tip,
@@ -75,12 +84,15 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
       ),
     );
-    if (res != true || !mounted) return;
-    final selectedRules = ref.read(itemsProvider(key));
-    ref
-        .read(profileCustomRulesProvider(_profileId).notifier)
-        .delAll(selectedRules.cast<int>());
-    ref.read(itemsProvider(key).notifier).value = {};
+    if (!mounted || res != true || owner != _profileId) return;
+    final saved = await persistOverwrite(
+      context,
+      () => ref.read(profileCustomRulesProvider(owner).notifier).delAll(selected),
+    );
+    if (!mounted || !saved || owner != _profileId) return;
+    ref.read(itemsProvider(key).notifier).update(
+      (current) => current.difference(ids),
+    );
   }
 
   void _handleAddOrUpdate({Rule? rule}) {
@@ -301,10 +313,7 @@ class _AddOrEditRuleNestedSheetState
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _originRule = ref.read(ruleProvider);
-    });
+    _originRule = ref.read(ruleProvider);
   }
 
   Future<void> _handleClose() async {
@@ -322,7 +331,20 @@ class _AddOrEditRuleNestedSheetState
     }
   }
 
+  bool _writing = false;
+
+  Future<bool> _save() async {
+    if (_writing) return false;
+    _writing = true;
+    try {
+      return await _handleSaveRule(context, ref, _originRule);
+    } finally {
+      _writing = false;
+    }
+  }
+
   Future<void> _handleExit() async {
+    if (_writing) return;
     final rule = ref.read(ruleProvider);
     if (_originRule == rule) {
       Navigator.of(context).pop();
@@ -337,9 +359,7 @@ class _AddOrEditRuleNestedSheetState
       Navigator.of(context).pop();
       return;
     }
-    if (_handleSaveRule(context, ref)) {
-      Navigator.of(context).pop();
-    }
+    if (await _save() && mounted) Navigator.of(context).pop();
   }
 
   Future<void> _handlePop() async {
@@ -359,7 +379,7 @@ class _AddOrEditRuleNestedSheetState
         return [
           PagedSheetRoute(
             builder: (context) {
-              return const _AddOrEditRuleView();
+              return _AddOrEditRuleView(_originRule, _save);
             },
           ),
         ];
@@ -430,7 +450,10 @@ String _ruleTypeLabel(BuildContext context) {
 }
 
 class _AddOrEditRuleView extends ConsumerStatefulWidget {
-  const _AddOrEditRuleView();
+  const _AddOrEditRuleView(this.original, this.save);
+
+  final Rule original;
+  final Future<bool> Function() save;
 
   @override
   ConsumerState<_AddOrEditRuleView> createState() => _AddOrEditRuleViewState();
@@ -671,14 +694,12 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
   }
 
   Future<void> _handleSave() async {
-    if (_handleSaveRule(context, ref)) {
-      context.safeNestedPop();
-    }
+    if (await widget.save() && mounted) context.safeNestedPop();
   }
 
   Future<void> _handleDelete() async {
     final profileId = ProfileIdProvider.of(context)!.profileId;
-    final id = ref.read(ruleProvider).id;
+    final original = widget.original;
     final labels = context.appLocalizations;
     final confirmed = await globalState.showMessage(
       danger: true,
@@ -686,8 +707,11 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
       message: TextSpan(text: labels.deleteTip(labels.rule)),
     );
     if (!mounted || confirmed != true) return;
-    ref.read(profileCustomRulesProvider(profileId).notifier).delAll([id]);
-    context.safeNestedPop();
+    final saved = await persistOverwrite(
+      context,
+      () => ref.read(profileCustomRulesProvider(profileId).notifier).delAll([original]),
+    );
+    if (mounted && saved) context.safeNestedPop();
   }
 
   @override
@@ -1137,7 +1161,7 @@ class _SubRuleSelectedView extends ConsumerWidget {
   }
 }
 
-bool _handleSaveRule(BuildContext context, WidgetRef ref) {
+Future<bool> _handleSaveRule(BuildContext context, WidgetRef ref, Rule original) async {
   final rule = ref.read(ruleProvider);
   final appLocalizations = context.appLocalizations;
   final profileId = ProfileIdProvider.of(context)!.profileId;
@@ -1150,7 +1174,7 @@ bool _handleSaveRule(BuildContext context, WidgetRef ref) {
           config.ruleProviders,
         )) {
           RuleIssue.content => rule.ruleAction == RuleAction.RULE_SET
-              ? appLocalizations.proxyProvidersNotEmpty
+              ? overwriteCopy(context, '请选择规则集', 'Select a rule set.')
               : appLocalizations.contentNotEmpty,
           RuleIssue.target => rule.ruleAction == RuleAction.SUB_RULE
               ? appLocalizations.subRuleNotEmpty
@@ -1170,6 +1194,11 @@ bool _handleSaveRule(BuildContext context, WidgetRef ref) {
   if (rule.id == -1) {
     addedRule = rule.copyWith(id: snowflake.id);
   }
-  ref.read(profileCustomRulesProvider(profileId).notifier).put(addedRule);
-  return true;
+  return persistOverwrite(
+    context,
+    () => ref.read(profileCustomRulesProvider(profileId).notifier).put(
+      addedRule,
+      previous: original.id == -1 ? null : original,
+    ),
+  );
 }

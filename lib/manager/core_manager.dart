@@ -171,10 +171,11 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       return;
     }
     ref.read(logsProvider.notifier).addAll(logs);
-    for (final log in logs) {
-      if (log.logLevel == LogLevel.error) {
-        globalState.showNotifier(log.payload);
-      }
+    // The log viewer already contains the original lines. Do not duplicate
+    // private endpoints or credentials in transient overlays on other routes.
+    if (logs.any((log) => log.logLevel == LogLevel.error)) {
+      final zh = Localizations.localeOf(context).languageCode == 'zh';
+      globalState.showNotifier(zh ? '内核报告错误，请查看日志' : 'Core error. See logs for details.');
     }
   }
 
@@ -238,7 +239,10 @@ class _CoreContainerState extends ConsumerState<CoreManager>
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
       message: message,
     )) {
-      context.showNotifier(message);
+      if (mounted) {
+        final zh = Localizations.localeOf(context).languageCode == 'zh';
+        context.showNotifier(zh ? '内核连接已断开' : 'Core disconnected.');
+      }
     }
     await coreController.shutdown(false);
     super.onCrash(message);

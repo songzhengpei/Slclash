@@ -25,13 +25,15 @@ class _StandardContentState extends ConsumerState<StandardContent> {
   late int _profileId;
 
   Future<void> _handleAddOrUpdate([Rule? rule]) async {
+    final owner = _profileId;
     final res = await globalState.showCommonDialog<Rule>(
       child: AddOrEditRuleDialog(rule: rule),
     );
-    if (res == null) {
-      return;
-    }
-    ref.read(profileAddedRulesProvider(_profileId).notifier).put(res);
+    if (!mounted || res == null || owner != _profileId) return;
+    await persistOverwrite(
+      context,
+      () => ref.read(profileAddedRulesProvider(owner).notifier).put(res, previous: rule),
+    );
   }
 
   void _handleSelected(int ruleId) {
@@ -56,6 +58,15 @@ class _StandardContentState extends ConsumerState<StandardContent> {
   }
 
   Future<void> _handleDelete() async {
+    final owner = _profileId;
+    final ids = ref.read(itemsProvider(_key)).toSet();
+    final rows = ref.read(profileAddedRulesProvider(owner)).asData?.value;
+    if (rows == null || ids.isEmpty) return;
+    final selected = rows.where((rule) => ids.contains(rule.id)).toList();
+    if (selected.length != ids.length) {
+      context.showNotifier(context.appLocalizations.notReady);
+      return;
+    }
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       danger: true,
@@ -65,14 +76,15 @@ class _StandardContentState extends ConsumerState<StandardContent> {
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
       ),
     );
-    if (res != true) {
-      return;
-    }
-    final selectedRules = ref.read(itemsProvider(_key));
-    ref
-        .read(profileAddedRulesProvider(_profileId).notifier)
-        .delAll(selectedRules.cast<int>());
-    ref.read(itemsProvider(_key).notifier).value = {};
+    if (!mounted || res != true || owner != _profileId) return;
+    final saved = await persistOverwrite(
+      context,
+      () => ref.read(profileAddedRulesProvider(owner).notifier).delAll(selected),
+    );
+    if (!mounted || !saved || owner != _profileId) return;
+    ref.read(itemsProvider(_key).notifier).update(
+      (current) => current.difference(ids),
+    );
   }
 
   @override

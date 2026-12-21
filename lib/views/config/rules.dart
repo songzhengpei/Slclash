@@ -1,7 +1,5 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/database/database.dart' show database;
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/features.dart';
 import 'package:fl_clash/models/clash_config.dart';
@@ -25,27 +23,23 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   final _key = utils.id;
   bool _writing = false;
 
-  Future<bool> _write(
-    List<Rule> original,
-    Future<void> Function() commit,
-  ) async {
+  void _showFailure() {
+    if (!mounted) return;
+    context.showNotifier(
+      Localizations.localeOf(context).languageCode == 'zh'
+          ? '规则已改变或保存失败，请重试'
+          : 'Rules changed or could not be saved. Try again.',
+    );
+  }
+
+  Future<bool> _write(Future<void> Function() commit) async {
     if (_writing) return false;
     _writing = true;
     try {
-      await database.transaction(() async {
-        final current = await database.rulesDao.queryGlobalAddedRules().get();
-        if (!listEquals(original, current)) throw StateError('Rules changed');
-        await commit();
-      });
+      await commit();
       return true;
     } catch (_) {
-      if (mounted) {
-        context.showNotifier(
-          Localizations.localeOf(context).languageCode == 'zh'
-              ? '规则已改变或保存失败，请重试'
-              : 'Rules changed or could not be saved. Try again.',
-        );
-      }
+      _showFailure();
       return false;
     } finally {
       _writing = false;
@@ -54,29 +48,29 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
 
   Future<void> _reorder(List<Rule> rules, int from, int to) async {
     if (from == to || _writing) return;
-    await _write(rules, () async {
-      final next = [...rules];
-      final moved = next.removeAt(from);
-      final order = indexing.generateKeyBetween(
-        next.safeGet(to - 1)?.order,
-        next.safeGet(to)?.order,
-      )!;
-      await database.rulesDao.orderGlobalRule(ruleId: moved.id, order: order);
-    });
+    await _write(
+      () => ref
+          .read(globalRulesProvider.notifier)
+          .order(from, to, snapshot: rules),
+    );
   }
 
   Future<void> _handleAddOrUpdate([Rule? rule]) async {
-    final rules = ref.read(globalRulesProvider).asData?.value;
-    if (_writing || rules == null) return;
+    if (_writing) return;
+    final rules = ref.read(globalRulesProvider).unwrapPrevious().asData?.value;
+    if (rules == null || (rule != null && !rules.contains(rule))) {
+      _showFailure();
+      return;
+    }
+    final snapshot = List<Rule>.unmodifiable(rules);
     final res = await globalState.showCommonDialog<Rule>(
       child: AddOrEditRuleDialog(rule: rule),
     );
     if (!mounted || res == null) return;
     await _write(
-      rules,
-      () => database.rulesDao.putGlobalRule(
-        res.autoOrder(res, null, rules.firstOrNull?.order),
-      ),
+      () => ref
+          .read(globalRulesProvider.notifier)
+          .put(res, previous: rule, snapshot: snapshot),
     );
   }
 
@@ -98,9 +92,16 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   }
 
   Future<void> _handleDelete() async {
-    final rules = ref.read(globalRulesProvider).asData?.value;
-    if (_writing || rules == null) return;
+    if (_writing) return;
+    final rules = ref.read(globalRulesProvider).unwrapPrevious().asData?.value;
     final selected = ref.read(itemsProvider(_key)).cast<int>().toSet();
+    if (rules == null ||
+        selected.isEmpty ||
+        !rules.map((r) => r.id).toSet().containsAll(selected)) {
+      _showFailure();
+      return;
+    }
+    final snapshot = List<Rule>.unmodifiable(rules);
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       danger: true,
@@ -111,9 +112,15 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       ),
     );
     if (!mounted || res != true) return;
+    final current = ref.read(itemsProvider(_key));
+    if (current.length != selected.length || !current.containsAll(selected)) {
+      _showFailure();
+      return;
+    }
     final saved = await _write(
-      rules,
-      () => database.rulesDao.delRules(selected),
+      () => ref
+          .read(globalRulesProvider.notifier)
+          .delAll(selected, snapshot: snapshot),
     );
     if (mounted && saved) ref.read(itemsProvider(_key).notifier).value = {};
   }
@@ -121,6 +128,22 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    ref.listen(globalRulesProvider, (before, after) {
+      final selected = ref.read(itemsProvider(_key));
+      if (selected.isEmpty) return;
+      // IDs from an earlier rule list must not select newly imported rows.
+      final originals = {
+        for (final row in before?.value ?? const <Rule>[]) row.id: row,
+      };
+      final kept = {
+        for (final row
+            in after.unwrapPrevious().asData?.value ?? const <Rule>[])
+          if (selected.contains(row.id) && originals[row.id] == row) row.id,
+      };
+      if (kept.length != selected.length) {
+        ref.read(itemsProvider(_key).notifier).value = kept;
+      }
+    });
     final rules = ref.watch(globalRulesProvider).value ?? [];
     final selectedRules = ref.watch(itemsProvider(_key));
     return CommonPopScope(
@@ -217,7 +240,6 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
                           child: child,
                         )
                       : null,
-                  itemExtent: useR46 ? null : ruleItemHeight,
                   itemCount: rules.length,
                   onReorderItem: (from, to) => _reorder(rules, from, to),
                 ),

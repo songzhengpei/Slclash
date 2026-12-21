@@ -199,10 +199,11 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(appLocalizations.includeAllProxyProviders),
+                        Flexible(child: Text(appLocalizations.includeAllProxyProviders)),
                         SizedBox.square(
-                          dimension: 28,
+                          dimension: 48,
                           child: IconButton(
+                            tooltip: appLocalizations.includeAllProxyProvidersTip,
                             padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             style: IconButton.styleFrom(

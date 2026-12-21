@@ -200,10 +200,11 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(appLocalizations.includeAllProxies),
+                        Flexible(child: Text(appLocalizations.includeAllProxies)),
                         SizedBox.square(
-                          dimension: 28,
+                          dimension: 48,
                           child: IconButton(
+                            tooltip: appLocalizations.includeAllProxiesTip,
                             padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             style: IconButton.styleFrom(

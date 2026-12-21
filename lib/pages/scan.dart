@@ -14,13 +14,7 @@ import 'package:fl_clash/theme/typography/typography_context.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-String? scannedProfileUrl(Iterable<Barcode> barcodes) {
-  for (final barcode in barcodes) {
-    final value = barcode.rawValue?.trim();
-    if (value != null && validProfileUrl(value)) return value;
-  }
-  return null;
-}
+export 'package:fl_clash/common/picker.dart' show scannedProfileUrl;
 
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});

@@ -298,6 +298,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
             autofocus: true,
             autocorrect: false,
             enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
             obscureText: _secret(path),
             onChanged: (v) => redraw(() => key = v.trim()),
           ),
