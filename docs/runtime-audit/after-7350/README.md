@@ -2,6 +2,24 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7358 阶段交付
+
+[两组改前与改后对照](transports.md) · [构建源码 2c387387](https://github.com/songzhengpei/Slclash/commit/2c38738710485b50bc4021dc3a687ab77a3647ac) · [入口审查](surfaces.md) · [独立复核](independent.md)
+
+**在旧体验版中编辑过 Shadowsocks 或 Snell 插件凭据的用户，建议先升级。** 旧版在订阅刷新后有机会把覆写带到另一个插件。7358 在缺少身份依据或检测到变化时暂停相关重放。看到冲突提示时，请重新确认节点与插件。问题用合成数据复现，未发现用户手机发生泄露的证据。
+
+- 区分插件、传输和身份认证的适用条件。保留预填内容，切换与取消各自的草稿，补充 XHTTP 和 Snell 版本校验。
+- 修复两个 JLS 构造器的自有证书池传递。九组本机协议收发测试通过。外部回退握手仍待验证。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7358/SlClash7358.apk)|`d6b65f075ff8477ba725ced248007be8e59fb0b35974382107c1e961393ef4ae`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7358/SlClash7358.zip)|`4c6369134b5cebf45b9105042bd7499fb2d1205536b29affdbf56841ab7de95f`|
+
+QA17 独立签名与 7357 相同，包名 `com.slclash.app.qa17.profile`，版本码 `1793167358`。12 个 ARM64 原生库通过 16 KiB 对齐检查。隐私标记检查通过。ZIP 内 APK 与直链相同。已回下载 APK、ZIP 和[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7358/SHA256.txt)，三者均与本地产物逐字节一致。保留旧下载，没有触发正式版或 Beta 渠道发布。
+
+全仓 Flutter 2,615 项通过，3 项原有跳过。详见[回归范围](transports.md)。任务 20–23 部分验证，24–27 未终验。
+
 ## 7357 阶段交付
 
 [前后对比与六张截图](edits.md) · [构建源码 5cd2bcdb](https://github.com/songzhengpei/Slclash/commit/5cd2bcdbe059f9a0b1139d1f5d50e8574dbfb753) · [入口审查](surfaces.md) · [独立复核](independent.md)

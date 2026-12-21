@@ -1,6 +1,6 @@
 # 7357 · 运行读数、编辑与恢复
 
-[源码](https://github.com/songzhengpei/Slclash/tree/5cd2bcdbe059f9a0b1139d1f5d50e8574dbfb753) · [施工单](tasks.csv) · [基线 264 处审查](surface-review-7356.tsv) · [新增与替代入口](surface-delta-7357.tsv) · [当前 274 处索引](surfaces.tsv)
+[源码](https://github.com/songzhengpei/Slclash/tree/5cd2bcdbe059f9a0b1139d1f5d50e8574dbfb753) · [施工单](tasks.csv) · [基线 264 处审查](surface-review-7356.tsv) · [新增与替代入口](surface-delta-7357.tsv) · [7357 的 274 处索引](https://github.com/songzhengpei/Slclash/blob/1f4d3d651b3c2a24c0cb82b279219859763caa7e/docs/runtime-audit/after-7350/surfaces.tsv)
 
 ## 手机上可以先试的四件事
 
