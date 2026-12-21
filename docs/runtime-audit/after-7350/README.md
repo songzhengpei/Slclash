@@ -2,6 +2,20 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7362 阶段交付
+
+[改前改后与验证范围](udp.md) · [独立复核](independent.md) · [构建源码 1929aac2](https://github.com/songzhengpei/Slclash/commit/1929aac2d3284d66cceac71dfe5c8b4d56052b70)
+
+- 修复 VMess XUDP、VLESS XUDP 和 Sudoku 的 UDP 入口端口丢失。使用自定义入口的用户请留意，之前被跳过的 `IN-PORT` 规则可能开始生效。
+- 修正 Shadowsocks、TUIC 部分流式封装的上传量偏高。保留历史统计。27 组本机配置完成双向收发与分流复验，Android 真机、长期与渠道验收仍待进行。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7362/SlClash7362.apk)|`16539a75ec509a4cdfdf6c5fd3a8cc0265694e15977d3afe97fa81ac5d8aa8de`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7362/SlClash7362.zip)|`d909bf0c1316dc573e2061e844f84313f14b22677cbf5de8d0fba79a5492d84e`|
+
+版本码 1793167362，包名 `com.slclash.app.qa17.profile`，与 7361 同一 QA17 证书。已验证 12 个 ARM64 原生库和 ZIP 内的 APK。从[独立下载分支](https://github.com/songzhengpei/Slclash/tree/801d27e28fd0167f6caa6e4a9ded22a2a871a3c4)回下载两份文件与[校验摘要](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7362/SHA256.txt)，均与本地一致。保留旧版，未触发正式版或 Beta 发布。
+
 ## 7361 阶段交付
 
 [改前改后与 12 组界面对照](accounts.md) · [动作验证](route-results.tsv) · [独立复查](independent.md) · [逐项状态](tasks.csv) · [构建源码 f69ac701](https://github.com/songzhengpei/Slclash/commit/f69ac7016755e97c0876972efc1795f5369c00b0)
