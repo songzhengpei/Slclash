@@ -31,3 +31,20 @@ CORE_DIR=/path/to/patched/core bash tool/runtime_consumers/collect.sh --check
 ```
 
 [类型扫描器](../../../tool/runtime_consumers/scan.go) 使用 go/types 的选择表达式，不使用字符串同名搜索。为导出分析包关闭 CGO，最终 APK 的原生库使用 CGO。未补丁副本或不同构建标记可能导致源码行号差异。矩阵不能替代按协议、操作系统及真实服务的逐项行为验收。
+
+## 7352 按协议拆分
+
+[逐协议清单](branches.tsv)把同名字段按解码分支分开，保留 Go 类型、声明、是否必填、解码前初值和该声明的访问位置。共 1,851 条，其中出站 958、独立入站 809、组 84。同一声明可在不同分支出现。关联 [总清单](consumers.tsv) 查控件分类、使用限制与来源，上层托管限制优先。只列主解码器和它们引用的结构体。插件、smux 等由其他解码器展开的动态键仍需查总清单。内联节点复用出站路径。
+
+[核查程序](../../../tool/runtime_consumers/decoder/audit.py)从固定版本提取主解码器分派及构造初值。在宿主机使用 with_gvisor 和 cmfa 运行 Mihomo 的 structure.Decoder。读取 Flutter 编辑模型测试的合成 YAML 往返结果，28 种出站、20 种独立监听和 4 种策略组全部成功解码。逐项删去 136 个主对象必填字段，均被相应解码器拒绝。嵌套项的必填标签只在父结构参与解码时适用。没有通过这一步创建节点、监听、下载提供方或发起握手。Go 类型访问仍按 Android ARM64 导出包读取。
+
+- zero 表示 Go 类型零值，nil 表示未初始化，后续构造器仍可能改写。25 个非零初值由同一程序生成[提示数据](../../../lib/services/mihomo_config/runtime_decoder_seeds.dart)。页面只在缺省时解释，显式空、false、0、null 保持原文。例如独立 TUIC 和 ShadowQUIC 的 max-idle-time 分别为 15,000 和 30,000 毫秒。上层选项和同名节点选项不能互相套用。
+- 3 个声明没有找到同类型访问。adapter/outbound/masque.go 将 name-cert-verify 标为占位项，adapter/outbound/openvpn.go 将 UDP 能力写死为 true，adapter/outbound/vless.go 改读 ws-opts.headers。保留订阅字段，并在协议专页和详情提示。与总清单只看路径相比，这里新增发现前两项。通用 experimental.fingerprints 仍未确认。
+- 引用位置可能是赋值或转交，无法独自证明实际流量使用了该值。网络实效和回退测试另见[7352 本地实验](listeners.md)。
+
+复跑时先将 CORE_DIR 指向构建使用的已打补丁副本。在仓库根目录运行下列命令。去掉 --check 会更新清单和解码初值文件。只使用测试自带的合成样例。
+
+```sh
+CORE_DIR=/path/to/patched/core bash tool/runtime_consumers/collect.sh --branches --check
+flutter test --no-pub test/views/runtime_protocol_walk_test.dart
+```

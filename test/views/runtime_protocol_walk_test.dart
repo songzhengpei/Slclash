@@ -16,7 +16,15 @@ void main() {
       testWidgets('scroll through $section / ${entry.key} controls', (
         tester,
       ) async {
-        final row = <String, dynamic>{'name': 'example', 'type': entry.key};
+        final data = <String, dynamic>{
+          'name': 'example',
+          'type': entry.key,
+          if (section == 'listeners' && entry.key == 'tuic') ...{
+            'certificate': 'fixture-cert',
+            'private-key': 'fixture-key',
+          },
+        };
+        final row = {...data};
         final model = RuntimeProtocolDraft(
           {
             section: [row],
@@ -51,14 +59,16 @@ void main() {
           for (final w in tester.widgetList<InkWell>(find.byType(InkWell))) {
             final key = w.key;
             if (key is! ValueKey<String> ||
-                !key.value.startsWith('protocol-field-'))
+                !key.value.startsWith('protocol-field-')) {
               continue;
+            }
             final field = key.value.substring('protocol-field-'.length);
             if (reachable.contains(field)) continue;
             final finder = find.byKey(key);
             if (finder.hitTestable().evaluate().isEmpty) continue;
-            if (!model.managed([section, '0', field]))
+            if (!model.managed([section, '0', field])) {
               expect(w.onTap, isNotNull, reason: field);
+            }
             reachable.add(field);
             if (seeds.contains(field)) {
               final note = find.descendant(
@@ -67,7 +77,7 @@ void main() {
               );
               expect(note, findsOneWidget, reason: field);
               notes.add(field);
-              if (entry.key == 'tuic' && field == 'max-idle-time') {
+              if (entry.key == 'tuic' && field == 'max-udp-relay-packet-size') {
                 await captureAudit(tester, 'decoder-tuic');
               }
             }
@@ -83,7 +93,7 @@ void main() {
         }
         expect(controls.difference(reachable), isEmpty);
         expect(notes, unorderedEquals(seeds));
-        expect(row, {'name': 'example', 'type': entry.key});
+        expect(row, data);
         expect(tester.takeException(), isNull);
       });
     }
