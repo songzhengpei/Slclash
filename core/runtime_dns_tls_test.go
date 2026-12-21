@@ -80,33 +80,51 @@ func checkEncryptedDNS(t *testing.T) {
 		{"DoT", "tls://" + listener.Addr().String(), &dot, &dotHello},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for i, trust := range []bool{false, true, false, true} {
+			apply := func(trust bool) resolver.Service {
+				t.Helper()
 				body := fmt.Sprintf("dns: {enable: true, use-hosts: false, use-system-hosts: false, default-nameserver: [127.0.0.1], nameserver: [%q]}\n", tc.url)
 				if trust {
 					body += fmt.Sprintf("tls: {custom-certifactes: [%q]}\n", string(cert))
 				}
 				installFixture(t, body)
+				return resolver.CurrentDNS().DefaultService
+			}
+			query := func(t *testing.T, service resolver.Service, name string, trust bool) {
+				t.Helper()
 				start, hellos := tc.count.Load(), tc.hello.Load()
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				r, err := resolver.CurrentDNS().DefaultService.ServeMsg(ctx, new(dns.Msg).SetQuestion("encrypted.invalid.", dns.TypeA))
+				r, err := service.ServeMsg(ctx, new(dns.Msg).SetQuestion(name, dns.TypeA))
 				timedOut := ctx.Err() != nil
 				cancel()
 				if timedOut || tc.hello.Load() <= hellos {
-					t.Fatalf("step %d timed out or never made a new TLS handshake", i)
+					t.Fatal("timed out or never made a new TLS handshake")
 				}
 				delta := tc.count.Load() - start
 				if !trust {
 					if delta != 0 || (r != nil && len(r.Answer) != 0) {
-						t.Fatalf("untrusted step %d accepted a query or returned an answer", i)
+						t.Fatal("untrusted resolver accepted a query or returned an answer")
 					}
-					continue
+					return
 				}
 				if err != nil || r == nil || len(r.Answer) != 1 || delta < 1 {
-					t.Fatalf("trusted step %d, queries=%d, err=%v", i, delta, err)
+					t.Fatalf("trusted resolver: queries=%d, err=%v", delta, err)
 				}
 				if a, ok := r.Answer[0].(*dns.A); !ok || a.A.String() != "192.0.2.44" {
 					t.Fatal("unexpected DNS answer")
 				}
+			}
+			for _, trust := range []bool{false, true, false, true} {
+				query(t, apply(trust), "encrypted.invalid.", trust)
+			}
+			// An existing request can hold a service snapshot but delay the first
+			// upstream dial until a different profile has already been installed.
+			for _, trust := range []bool{false, true} {
+				t.Run(fmt.Sprintf("retained-%t", trust), func(t *testing.T) {
+					old := apply(trust)
+					current := apply(!trust)
+					query(t, old, "delayed.invalid.", trust)
+					query(t, current, "delayed.invalid.", !trust)
+				})
 			}
 		})
 	}

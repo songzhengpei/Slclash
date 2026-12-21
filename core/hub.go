@@ -12,7 +12,6 @@ import (
 	"github.com/metacubex/mihomo/common/convert"
 	"github.com/metacubex/mihomo/common/observable"
 	"github.com/metacubex/mihomo/common/utils"
-	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/mmdb"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -150,11 +149,9 @@ func handleShutdown() bool {
 	isRunning = false
 	stopListeners()
 	executor.Shutdown()
-	ca.ResetCertificate()
+	retireProfileLocked()
 	servicesReady = false
 	activeConfigSHA = ""
-	externalProviders.AdvanceLocked(false)
-	invalidateProxiesCacheLocked()
 	handleForceGC()
 	isInit = false
 	return true
@@ -906,7 +903,7 @@ func handleQuickSetup(initParams, setupParams string) string {
 	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap)
 	if err != nil {
 		stopListeners()
-		ca.ResetCertificate()
+		retireProfileLocked()
 		servicesReady = false
 		activeConfigSHA = ""
 		return err.Error()

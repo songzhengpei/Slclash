@@ -1,0 +1,421 @@
+diff --git a/adapter/outbound/masque.go b/adapter/outbound/masque.go
+index 2031560..47fe0d2 100644
+--- a/adapter/outbound/masque.go
++++ b/adapter/outbound/masque.go
+@@ -258,8 +258,9 @@ func NewMasque(option MasqueOption) (*Masque, error) {
+ 			nss[i].ProxyAdapter = outbound
+ 		}
+ 		outbound.resolver = dns.NewResolver(dns.Config{
+-			Main: nss,
+-			IPv6: has6,
++			TrustRoots: option.TrustRoots,
++			Main:       nss,
++			IPv6:       has6,
+ 		})
+ 	}
+ 
+diff --git a/adapter/outbound/openvpn.go b/adapter/outbound/openvpn.go
+index c9563db..a4c80bd 100644
+--- a/adapter/outbound/openvpn.go
++++ b/adapter/outbound/openvpn.go
+@@ -353,8 +353,9 @@ func (o *OpenVPN) startLocked(handshakeCtx context.Context) (ipStack, resolver.R
+ 			nss[i].ProxyAdapter = o
+ 		}
+ 		o.resolver = dns.NewResolver(dns.Config{
+-			Main: nss,
+-			IPv6: openVPNPrefixesHas6(push.Prefixes),
++			TrustRoots: o.option.TrustRoots,
++			Main:       nss,
++			IPv6:       openVPNPrefixesHas6(push.Prefixes),
+ 		})
+ 	}
+ 	o.startPacketLoops()
+diff --git a/adapter/outbound/wireguard.go b/adapter/outbound/wireguard.go
+index 9a36d07..373facb 100644
+--- a/adapter/outbound/wireguard.go
++++ b/adapter/outbound/wireguard.go
+@@ -487,8 +487,9 @@ func NewWireGuard(option WireGuardOption) (*WireGuard, error) {
+ 			nss[i].ProxyAdapter = outbound
+ 		}
+ 		outbound.resolver = dns.NewResolver(dns.Config{
+-			Main: nss,
+-			IPv6: has6,
++			TrustRoots: option.TrustRoots,
++			Main:       nss,
++			IPv6:       has6,
+ 		})
+ 	}
+ 
+diff --git a/adapter/outbound/zerotier.go b/adapter/outbound/zerotier.go
+index 14ca502..ac88117 100644
+--- a/adapter/outbound/zerotier.go
++++ b/adapter/outbound/zerotier.go
+@@ -1082,7 +1082,7 @@ func (z *ZeroTier) resolverForNetworkConfig(config ZT.NetworkConfigData) (resolv
+ 	for i := range nameServers {
+ 		nameServers[i].ProxyAdapter = z
+ 	}
+-	return resolver.Resolver(dns.NewResolver(dns.Config{Main: nameServers, IPv6: config.HasManagedIPv6()})), nil
++	return resolver.Resolver(dns.NewResolver(dns.Config{TrustRoots: z.option.TrustRoots, Main: nameServers, IPv6: config.HasManagedIPv6()})), nil
+ }
+ 
+ func (z *ZeroTier) runStackPackets(runtime *zeroTierRuntime, device ipStack) {
+diff --git a/dns/doh.go b/dns/doh.go
+index b56d8ff..65bbdcb 100644
+--- a/dns/doh.go
++++ b/dns/doh.go
+@@ -2,6 +2,7 @@ package dns
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"encoding/base64"
+ 	"errors"
+ 	"fmt"
+@@ -36,9 +37,9 @@ const (
+ 	// connections in HTTP transport.
+ 	transportDefaultIdleConnTimeout = 5 * time.Minute
+ 
+-	dialTimeout        = 10 * time.Second
++	dialTimeout = 10 * time.Second
+ 
+-	maxElapsedTime  = time.Second * 30
++	maxElapsedTime = time.Second * 30
+ )
+ 
+ var DefaultHTTPVersions = []C.HTTPVersion{C.HTTPVersion11, C.HTTPVersion2}
+@@ -46,6 +47,7 @@ var DefaultHTTPVersions = []C.HTTPVersion{C.HTTPVersion11, C.HTTPVersion2}
+ // dnsOverHTTPS is a struct that implements the Upstream interface for the
+ // DNS-over-HTTPS protocol.
+ type dnsOverHTTPS struct {
++	trustRoots *x509.CertPool
+ 	// The Client's Transport typically has internal state (cached TCP
+ 	// connections), so Clients should be reused instead of created as
+ 	// needed. Clients are safe for concurrent use by multiple goroutines.
+@@ -69,7 +71,7 @@ type dnsOverHTTPS struct {
+ var _ dnsClient = (*dnsOverHTTPS)(nil)
+ 
+ // newDoH returns the DNS-over-HTTPS Upstream.
+-func newDoHClient(urlString string, r resolver.Resolver, preferH3 bool, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) dnsClient {
++func newDoHClient(roots *x509.CertPool, urlString string, r resolver.Resolver, preferH3 bool, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) dnsClient {
+ 	u, _ := url.Parse(urlString)
+ 	httpVersions := DefaultHTTPVersions
+ 	if preferH3 {
+@@ -81,9 +83,10 @@ func newDoHClient(urlString string, r resolver.Resolver, preferH3 bool, params m
+ 	}
+ 
+ 	doh := &dnsOverHTTPS{
+-		url:    u,
+-		addr:   u.String(),
+-		dialer: newDNSDialer(r, proxyAdapter, proxyName),
++		trustRoots: roots,
++		url:        u,
++		addr:       u.String(),
++		dialer:     newDNSDialer(r, proxyAdapter, proxyName),
+ 		quicConfig: &quic.Config{
+ 			KeepAlivePeriod: QUICKeepAlivePeriod,
+ 			TokenStore:      newQUICTokenStore(),
+@@ -401,6 +404,7 @@ func (doh *dnsOverHTTPS) createTransport(ctx context.Context) (t http.RoundTripp
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: doh.trustRoots,
+ 		TLSConfig: &tls.Config{
+ 			InsecureSkipVerify:     doh.skipCertVerify,
+ 			MinVersion:             tls.VersionTLS12,
+diff --git a/dns/doq.go b/dns/doq.go
+index 5ff96a3..fe59e4a 100644
+--- a/dns/doq.go
++++ b/dns/doq.go
+@@ -2,6 +2,7 @@ package dns
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"encoding/binary"
+ 	"errors"
+ 	"fmt"
+@@ -47,6 +48,7 @@ const (
+ // dnsOverQUIC is a struct that implements the Upstream interface for the
+ // DNS-over-QUIC protocol (spec: https://www.rfc-editor.org/rfc/rfc9250.html).
+ type dnsOverQUIC struct {
++	trustRoots *x509.CertPool
+ 	// quicConfig is the QUIC configuration that is used for establishing
+ 	// connections to the upstream.  This configuration includes the TokenStore
+ 	// that needs to be stored for the lifetime of dnsOverQUIC since we can
+@@ -69,10 +71,11 @@ type dnsOverQUIC struct {
+ var _ dnsClient = (*dnsOverQUIC)(nil)
+ 
+ // newDoQ returns the DNS-over-QUIC Upstream.
+-func newDoQ(addr string, resolver resolver.Resolver, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) *dnsOverQUIC {
++func newDoQ(roots *x509.CertPool, addr string, resolver resolver.Resolver, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) *dnsOverQUIC {
+ 	doq := &dnsOverQUIC{
+-		addr:   addr,
+-		dialer: newDNSDialer(resolver, proxyAdapter, proxyName),
++		trustRoots: roots,
++		addr:       addr,
++		dialer:     newDNSDialer(resolver, proxyAdapter, proxyName),
+ 		quicConfig: &quic.Config{
+ 			KeepAlivePeriod: QUICKeepAlivePeriod,
+ 			TokenStore:      newQUICTokenStore(),
+@@ -344,6 +347,7 @@ func (doq *dnsOverQUIC) openConnection(ctx context.Context) (quicConn *quic.Conn
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: doq.trustRoots,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         host,
+ 			InsecureSkipVerify: doq.skipCertVerify,
+diff --git a/dns/dot.go b/dns/dot.go
+index 78baef1..17f2ad1 100644
+--- a/dns/dot.go
++++ b/dns/dot.go
+@@ -2,6 +2,7 @@ package dns
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"fmt"
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	"net"
+@@ -20,6 +21,7 @@ import (
+ const maxOldDotConns = 8
+ 
+ type dnsOverTLS struct {
++	trustRoots     *x509.CertPool
+ 	port           string
+ 	host           string
+ 	dialer         *dnsDialer
+@@ -125,6 +127,7 @@ func (t *dnsOverTLS) dialContext(ctx context.Context) (net.Conn, error) {
+ 	}
+ 
+ 	tlsConfig, err := ca.GetTLSConfig(ca.Option{
++		RootCAs: t.trustRoots,
+ 		TLSConfig: &tls.Config{
+ 			ServerName:         t.host,
+ 			InsecureSkipVerify: t.skipCertVerify,
+@@ -162,12 +165,13 @@ func (t *dnsOverTLS) Close() error {
+ 	return nil
+ }
+ 
+-func newDoTClient(addr string, resolver resolver.Resolver, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) *dnsOverTLS {
++func newDoTClient(roots *x509.CertPool, addr string, resolver resolver.Resolver, params map[string]string, proxyAdapter C.ProxyAdapter, proxyName string) *dnsOverTLS {
+ 	host, port, _ := net.SplitHostPort(addr)
+ 	c := &dnsOverTLS{
+-		port:   port,
+-		host:   host,
+-		dialer: newDNSDialer(resolver, proxyAdapter, proxyName),
++		trustRoots: roots,
++		port:       port,
++		host:       host,
++		dialer:     newDNSDialer(resolver, proxyAdapter, proxyName),
+ 	}
+ 	c.connections.SetBaseCap(maxOldDotConns)
+ 	if params["skip-cert-verify"] == "true" {
+diff --git a/dns/profile_roots_test.go b/dns/profile_roots_test.go
+new file mode 100644
+index 0000000..52e2bc3
+--- /dev/null
++++ b/dns/profile_roots_test.go
+@@ -0,0 +1,63 @@
++package dns
++
++import (
++	"crypto/x509"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/ca"
++)
++
++func TestDNSProfileRoots(t *testing.T) {
++	old := ca.GetCertPool()
++	defer ca.PublishCertPool(old)
++	profile := x509.NewCertPool()
++	for _, explicit := range []bool{false, true} {
++		endpoints := func(addr string) []NameServer {
++			return []NameServer{{Net: "https", Addr: "https://" + addr + "/dns-query", PreferH3: true}, {Net: "tls", Addr: addr}, {Net: "quic", Addr: addr}}
++		}
++		policy := func(addr string) []Policy {
++			return []Policy{{Domain: "policy.invalid", NameServers: endpoints(addr)}}
++		}
++		cfg := Config{
++			Default: endpoints("127.0.0.1:1001"), Main: endpoints("127.0.0.1:1002"),
++			Fallback: endpoints("127.0.0.1:1003"), ProxyServer: endpoints("127.0.0.1:1004"),
++			DirectServer: endpoints("127.0.0.1:1005"), Policy: policy("127.0.0.1:1006"),
++			ProxyServerPolicy: policy("127.0.0.1:1007"), DirectFollowPolicy: true,
++		}
++		ca.PublishCertPool(profile)
++		if explicit {
++			ca.PublishCertPool(old)
++			cfg.TrustRoots = profile
++		}
++		rs := NewResolver(cfg)
++		ca.PublishCertPool(x509.NewCertPool())
++		for role, clients := range map[string][]dnsClient{
++			"bootstrap": rs.defaultResolver.main, "main": rs.main, "fallback": rs.fallback,
++			"node": rs.ProxyResolver.main, "direct": rs.DirectResolver.main,
++			"ordinary policy": rs.policy[0].Match("policy.invalid"),
++			"direct policy":   rs.DirectResolver.policy[0].Match("policy.invalid"),
++			"node policy":     rs.ProxyResolver.policy[0].Match("policy.invalid"),
++		} {
++			if len(clients) != 3 {
++				t.Fatalf("%s: missing transports", role)
++			}
++			for i, c := range clients {
++				wrapped := c.(*networkDNSClient)
++				for _, client := range []dnsClient{wrapped.current.client, wrapped.create()} {
++					var got *x509.CertPool
++					switch i {
++					case 0:
++						got = client.(*dnsOverHTTPS).trustRoots
++					case 1:
++						got = client.(*dnsOverTLS).trustRoots
++					case 2:
++						got = client.(*dnsOverQUIC).trustRoots
++					}
++					if got != profile {
++						t.Errorf("%s %T: lost initial roots, explicit=%v", role, client, explicit)
++					}
++				}
++			}
++		}
++	}
++}
+diff --git a/dns/resolver.go b/dns/resolver.go
+index bd54c00..1e27ee6 100644
+--- a/dns/resolver.go
++++ b/dns/resolver.go
+@@ -2,6 +2,7 @@ package dns
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"errors"
+ 	"net/netip"
+ 	"sync"
+@@ -509,6 +510,7 @@ type Policy struct {
+ }
+ 
+ type Config struct {
++	TrustRoots           *x509.CertPool `json:"-" yaml:"-"`
+ 	Main, Fallback       []NameServer
+ 	Default              []NameServer
+ 	ProxyServer          []NameServer
+@@ -582,8 +584,11 @@ func (r *Resolver) RuntimeHosts() *resolver.Hosts {
+ }
+ 
+ func NewResolver(config Config) (rs Resolvers) {
++	// Each role, including bootstrap, must retain this resolver's trust
++	// policy across delayed handshakes and network transport recreation.
++	roots := config.TrustRoots
+ 	defaultResolver := &Resolver{
+-		main:        transform(config.Default, nil),
++		main:        transformWithRoots(config.Default, nil, roots),
+ 		cache:       config.newCache(),
+ 		ipv6Timeout: time.Duration(config.IPv6Timeout) * time.Millisecond,
+ 	}
+@@ -608,7 +613,7 @@ func NewResolver(config Config) (rs Resolvers) {
+ 			if dc != nil { // reuse raw transport, re-wrap the client
+ 				dc = rewrapClient(dc, ns.Params)
+ 			} else { // no reusable transport: build from scratch
+-				built := transform([]NameServer{ns}, defaultResolver)
++				built := transformWithRoots([]NameServer{ns}, defaultResolver, roots)
+ 				if len(built) == 0 {
+ 					continue
+ 				}
+diff --git a/dns/util.go b/dns/util.go
+index 84a50f6..53a011c 100644
+--- a/dns/util.go
++++ b/dns/util.go
+@@ -2,6 +2,7 @@ package dns
+ 
+ import (
+ 	"context"
++	"crypto/x509"
+ 	"errors"
+ 	"fmt"
+ 	"net/netip"
+@@ -10,6 +11,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/picker"
++	"github.com/metacubex/mihomo/component/ca"
+ 	"github.com/metacubex/mihomo/component/ech/echparser"
+ 	"github.com/metacubex/mihomo/component/resolver"
+ 	"github.com/metacubex/mihomo/log"
+@@ -114,18 +116,27 @@ func isIPRequest(q D.Question) bool {
+ }
+ 
+ func transform(servers []NameServer, resolver resolver.Resolver) []dnsClient {
++	return transformWithRoots(servers, resolver, nil)
++}
++
++func transformWithRoots(servers []NameServer, resolver resolver.Resolver, roots *x509.CertPool) []dnsClient {
+ 	ret := make([]dnsClient, 0, len(servers))
+ 	for _, ns := range servers {
+ 		s := ns
++		// Capture before creating the factory, including for transports
++		// rebuilt after a network change. Plain system DNS needs no CA.
++		if roots == nil && (s.Net == "tls" || s.Net == "https" || s.Net == "quic") {
++			roots = ca.GetCertPool()
++		}
+ 		var c dnsClient
+ 		switch s.Net {
+ 		case "tls":
+ 			c = newNetworkDNSClient(func() dnsClient {
+-				return newDoTClient(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++				return newDoTClient(roots, s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
+ 			})
+ 		case "https":
+ 			c = newNetworkDNSClient(func() dnsClient {
+-				return newDoHClient(s.Addr, resolver, s.PreferH3, s.Params, s.ProxyAdapter, s.ProxyName)
++				return newDoHClient(roots, s.Addr, resolver, s.PreferH3, s.Params, s.ProxyAdapter, s.ProxyName)
+ 			})
+ 		case "dhcp":
+ 			c = newDHCPClient(s.Addr)
+@@ -139,7 +150,7 @@ func transform(servers []NameServer, resolver resolver.Resolver) []dnsClient {
+ 			c = newRCodeClient(s.Addr)
+ 		case "quic":
+ 			c = newNetworkDNSClient(func() dnsClient {
+-				return newDoQ(s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
++				return newDoQ(roots, s.Addr, resolver, s.Params, s.ProxyAdapter, s.ProxyName)
+ 			})
+ 		default:
+ 			c = newClient(s.Addr, resolver, s.Net, s.Params, s.ProxyAdapter, s.ProxyName)
+diff --git a/hub/executor/executor.go b/hub/executor/executor.go
+index c2af128..29985a9 100644
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -1,6 +1,7 @@
+ package executor
+ 
+ import (
++	"crypto/x509"
+ 	"fmt"
+ 	"net"
+ 	"net/netip"
+@@ -96,7 +97,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
+ 	updateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+ 	updateSniffer(cfg.Sniffer)
+ 	updateGeneral(cfg.General, true)
+-	updateDNS(cfg.DNS, cfg.General.IPv6, cfg.Hosts)
++	updateDNS(cfg.DNS, cfg.General.IPv6, cfg.Hosts, cfg.TLS.RootCAs)
+ 	updateNTP(cfg.NTP) // initialize NTP after DNS because an NTP server may be a hostname.
+ 	updateListeners(cfg.General, cfg.Listeners, force)
+ 	updateTun(cfg.General) // tun should not care "force"
+@@ -226,7 +227,7 @@ func updateNTP(c *config.NTP) {
+ 	}
+ }
+ 
+-func updateDNS(c *config.DNS, generalIPv6 bool, tree *trie.DomainTrie[resolver.HostValue]) {
++func updateDNS(c *config.DNS, generalIPv6 bool, tree *trie.DomainTrie[resolver.HostValue], roots *x509.CertPool) {
+ 	next := resolver.DNSState{DefaultHosts: resolver.NewHosts(tree)}
+ 	if !c.Enable {
+ 		resolver.PublishDNS(next)
+@@ -237,6 +238,7 @@ func updateDNS(c *config.DNS, generalIPv6 bool, tree *trie.DomainTrie[resolver.H
+ 	ipv6 := c.IPv6 && generalIPv6
+ 	next.DefaultHosts.UseSystemHosts = c.UseSystemHosts
+ 	r := dns.NewResolverWithHosts(dns.Config{
++		TrustRoots:           roots,
+ 		Main:                 c.NameServer,
+ 		Fallback:             c.Fallback,
+ 		IPv6:                 ipv6,

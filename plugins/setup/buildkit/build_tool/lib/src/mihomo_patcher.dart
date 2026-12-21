@@ -37,6 +37,7 @@ class MihomoPatcher {
       'atomic-resolver.patch',
       'profile-trust.patch',
       'plugin-trust.patch',
+      'dns-trust.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

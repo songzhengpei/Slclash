@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/component/ca"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/transport/restls"
 	"github.com/metacubex/mihomo/transport/vmess"
@@ -116,7 +117,8 @@ func checkTLSTrust(t *testing.T) {
 	}
 	// The failed install temporarily removes custom trust. Recovery must
 	// restore both the published roots and the previously submitted proxies.
-	original := "profile: {store-selected: false}\n" + doc(true, "example.com")
+	dnsConfig := fmt.Sprintf("dns: {enable: true, nameserver: [%q], use-system-hosts: false}\n", server.URL+"/dns-query")
+	original := "profile: {store-selected: false}\n" + doc(true, "example.com") + dnsConfig
 	installFixture(t, original)
 	previousInit := isInit
 	isInit = true
@@ -128,17 +130,20 @@ func checkTLSTrust(t *testing.T) {
 	writeCandidateFixture(t, C.Path.HomeDir(), "config.yaml", original)
 	writeCandidateFixture(t, C.Path.HomeDir(), name, next)
 	result := applyCandidateLocked(candidateRequest{name, documentSHA([]byte(next)), "{}", ""})
-	if result.Rollback != "restored" || result.Stage != "listeners" || !probe("endpoint") || !ca.GetCertPool().Equal(active) {
+	if result.Rollback != "restored" || resolver.CurrentDNS().DefaultService == nil || result.Stage != "listeners" || !probe("endpoint") || !ca.GetCertPool().Equal(active) {
 		t.Fatal("failed to restore trust after listener failure", result.Stage, result.Rollback)
 	}
 	// No matching on-disk predecessor. Do not leave rejected trust active.
 	writeCandidateFixture(t, C.Path.HomeDir(), "config.yaml", "{}")
-	rejected := doc(true, "example.com") + fmt.Sprintf("external-controller: 127.0.0.1:%d\n", occupied)
+	rejected := doc(true, "example.com") + dnsConfig + fmt.Sprintf("external-controller: 127.0.0.1:%d\n", occupied)
 	writeCandidateFixture(t, C.Path.HomeDir(), name, rejected)
 	result = applyCandidateLocked(candidateRequest{name, documentSHA([]byte(rejected)), "{}", ""})
 	baseline, _ := ca.NewCertPool(nil)
 	if result.Rollback != "failed" || result.Stage != "listeners" || !ca.GetCertPool().Equal(baseline) {
 		t.Fatal("failed rollback left trust active", result.Stage, result.Rollback)
+	}
+	if state := resolver.CurrentDNS(); state.DefaultService != nil || state.DefaultResolver != nil || state.DirectHostResolver != nil || state.ProxyServerHostResolver != nil || state.DefaultHostMapper != nil {
+		t.Error("failed rollback left rejected DNS published")
 	}
 	installFixture(t, "")
 }

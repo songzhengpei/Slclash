@@ -76,6 +76,7 @@ CONTRACTS = {
     "atomic-resolver.patch": ("component/resolver", ("TestDNSGeneration",)),
     "profile-trust.patch": ("component/ca", ("TestTrustPoolIsolation",)),
     "plugin-trust.patch": ("adapter/outbound", ("TestProfilePluginRoots",)),
+    "dns-trust.patch": ("dns", ("TestDNSProfileRoots",)),
 }
 
 

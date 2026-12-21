@@ -14,6 +14,7 @@ import (
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/component/trie"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
@@ -121,6 +122,15 @@ func updateListeners() error {
 		return err
 	}
 	return reserveDNS()
+}
+
+// A rejected or closed profile is no longer a source for new lookups.
+// A normal pause keeps the accepted generation, including its trust policy.
+func retireProfileLocked() {
+	resolver.PublishDNS(resolver.DNSState{DefaultHosts: resolver.NewHosts(trie.New[resolver.HostValue]())})
+	ca.ResetCertificate()
+	externalProviders.AdvanceLocked(false)
+	invalidateProxiesCacheLocked()
 }
 
 func stopListeners() {
@@ -486,13 +496,13 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	patchSelectGroup(params.SelectedMap)
 	if isRunning {
 		if err := checkInbounds(next, groups.inboundNames); err != nil {
-			ca.ResetCertificate()
+			retireProfileLocked()
 			stopListeners()
 			return err
 		}
 	}
 	if err := updateListeners(); err != nil {
-		ca.ResetCertificate()
+		retireProfileLocked()
 		stopListeners()
 		return err
 	}
