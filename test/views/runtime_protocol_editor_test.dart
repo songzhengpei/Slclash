@@ -179,7 +179,7 @@ void main() {
     expect(draft.dirty, isTrue);
     await _tap(tester, find.text('reject').first);
     await _tap(tester, find.byTooltip('整项恢复跟随'));
-    expect(find.textContaining('上层没有这一项'), findsOneWidget);
+    expect(find.textContaining('这是新添加的项目，恢复后将移除。'), findsOneWidget);
     await _tap(tester, find.text('恢复跟随'));
     expect(draft.values, draft.initial);
     expect(draft.values['proxies'].single['name'], 'keep');

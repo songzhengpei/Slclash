@@ -138,7 +138,7 @@ void main() {
       expect(controller.text, 'mode: direct');
     }
     await _back(tester);
-    await _tap(tester, '确定');
+    await _tap(tester, '保存');
     expect(returned, ['mode: direct']);
     expect(calls, 3);
   });

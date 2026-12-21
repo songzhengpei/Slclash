@@ -217,7 +217,16 @@ void main() {
           globalState.container.read(themeSettingProvider).dynamicColor,
           isTrue,
         );
-        await _tap(tester, english ? 'Original' : '原色');
+        // The launcher icon also uses the English label Original.
+        final original = find.text(english ? 'Original' : '原色').first;
+        await tester.ensureVisible(original);
+        await tester.pumpAndSettle();
+        await tester.tap(original);
+        await tester.pumpAndSettle();
+        expect(
+          globalState.container.read(themeSettingProvider).schemeVariant,
+          DynamicSchemeVariant.content,
+        );
         expect(
           colors().primary,
           ColorScheme.fromSeed(

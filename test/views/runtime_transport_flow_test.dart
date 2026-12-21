@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/runtime_editor.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_document.dart';
@@ -81,7 +83,7 @@ Future<RuntimeDraft> _mount(
   );
   // Private values are masked, so locate their exact rendered key instead.
   final target = current == null
-      ? find.byWidgetPredicate((w) => w is Text && w.data == path.join('.'))
+      ? find.byKey(ValueKey('runtime-field-${jsonEncode(path)}'))
       : find.text(current);
   await _tap(tester, target.first);
   return draft;

@@ -304,10 +304,18 @@ void main() {
       locale: const Locale('en'),
     );
     expect(find.text('Pause for selected apps'), findsOneWidget);
-    await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
+    final route = find.byType(RouteAddressItem);
+    await tester.scrollUntilVisible(
+      route,
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     expect(find.text('Automatic'), findsNothing);
-    expect(find.byType(RouteAddressItem).hitTestable(), findsOneWidget);
+    expect(route.hitTestable(), findsOneWidget);
+    await tester.tap(route);
+    await tester.pumpAndSettle();
+    expect(find.byType(ListInputPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('legacy path retains original smart pause section', (
