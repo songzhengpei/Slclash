@@ -25,7 +25,7 @@ geodata-mode	D4	config.RawConfig.GeodataMode	config/config.go:799@parseGeneral	�
 geosite-matcher	D4	config.RawConfig.GeositeMatcher	config/config.go:801@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—		文本	运行
 geox-url	D4	config.RawConfig.GeoXUrl	config/config.go:792@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	对象	对象	预计
 global-client-fingerprint	D4	config.RawConfig.GlobalClientFingerprint	config/config.go:765@parseGeneral	平台不适用	内核已移除，仅记录诊断，请改节点字段	—		文本	预计
-global-ua	D4	config.RawConfig.GlobalUA	config/config.go:804@parseGeneral	类型访问	仅在对应资源加载、请求或更新时使用	—	clash.meta/1.10.0	文本	仅比对
+global-ua	D4	config.RawConfig.GlobalUA	config/config.go:1033@parseRuleProviders	类型访问	仅在对应资源加载、请求或更新时使用	—	clash.meta/1.10.0	文本	仅比对
 hosts	D1	config.RawConfig.Hosts	config/config.go:1155@parseHosts	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	对象	对象	预计
 inbound-mptcp	D3	config.RawConfig.InboundMPTCP	config/config.go:783@parseGeneral	类型访问	声明和实际绑定分别核对，未测对外可达	—	false	开关	运行
 inbound-tfo	D3	config.RawConfig.InboundTfo	config/config.go:782@parseGeneral	类型访问	声明和实际绑定分别核对，未测对外可达	—	false	开关	运行
@@ -443,7 +443,7 @@ proxies/*/auth	D2	adapter/outbound.HysteriaOption.Auth;adapter/outbound.OpenVPNO
 proxies/*/auth-key	D2	adapter/outbound.TailscaleOption.AuthKey	adapter/outbound/tailscale.go:151@NewTailscale	类型访问	取决于协议、提供方装载及实际规则命中	tailscale	未声明	文本	预计
 proxies/*/auth-str	D2	adapter/outbound.HysteriaOption.AuthString	adapter/outbound/hysteria.go:224@NewHysteria	类型访问	取决于协议、提供方装载及实际规则命中	hysteria	未声明	文本	预计
 proxies/*/authenticated-length	D2	adapter/outbound.VmessOption.AuthenticatedLength	adapter/outbound/vmess.go:491@NewVmess	类型访问	取决于协议、提供方装载及实际规则命中	vmess	未声明	开关	预计
-proxies/*/bbr-profile	D2	adapter/outbound.Hysteria2Option.BBRProfile;adapter/outbound.MasqueOption.BBRProfile;adapter/outbound.ShadowQuicOption.BBRProfile;adapter/outbound.TrustTunnelOption.BBRProfile;adapter/outbound.TuicOption.BBRProfile	adapter/outbound/hysteria2.go:241@NewHysteria2;adapter/outbound/masque.go:275@dialQuic;adapter/outbound/shadowquic.go:184@NewShadowQuic;adapter/outbound/trusttunnel.go:130@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	hysteria2,tuic,shadowquic,masque,trusttunnel	未声明	文本	预计
+proxies/*/bbr-profile	D2	adapter/outbound.Hysteria2Option.BBRProfile;adapter/outbound.MasqueOption.BBRProfile;adapter/outbound.ShadowQuicOption.BBRProfile;adapter/outbound.TrustTunnelOption.BBRProfile;adapter/outbound.TuicOption.BBRProfile	adapter/outbound/hysteria2.go:241@NewHysteria2;adapter/outbound/masque.go:276@dialQuic;adapter/outbound/shadowquic.go:184@NewShadowQuic;adapter/outbound/trusttunnel.go:130@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	hysteria2,tuic,shadowquic,masque,trusttunnel	未声明	文本	预计
 proxies/*/ca	D2	adapter/outbound.OpenVPNOption.CA	adapter/outbound/openvpn.go:110@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	文本	预计
 proxies/*/cert	D2	adapter/outbound.OpenVPNOption.Cert	adapter/outbound/openvpn.go:111@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	文本	预计
 proxies/*/certificate	D2	adapter/outbound.AnyTLSOption.Certificate;adapter/outbound.GostRelayOption.Certificate;adapter/outbound.HttpOption.Certificate;adapter/outbound.Hysteria2Option.Certificate;adapter/outbound.HysteriaOption.Certificate;adapter/outbound.Socks5Option.Certificate;adapter/outbound.TrojanOption.Certificate;adapter/outbound.TrustTunnelOption.Certificate;adapter/outbound.TuicOption.Certificate;adapter/outbound.VlessOption.Certificate;adapter/outbound.VmessOption.Certificate	adapter/outbound/anytls.go:160@NewAnyTLS;adapter/outbound/gost_relay.go:106@NewGostRelay;adapter/outbound/http.go:167@NewHttp;adapter/outbound/hysteria.go:174@NewHysteria;adapter/outbound/hysteria2.go:187@NewHysteria2;adapter/outbound/socks5.go:185@NewSocks5;adapter/outbound/trojan.go:118@StreamConnContext;adapter/outbound/trusttunnel.go:147@NewTrustTunnel;adapter/outbound/tuic.go:154@NewTuic;adapter/outbound/vless.go:192@StreamConnContext;adapter/outbound/vmess.go:213@StreamConnContext	类型访问	取决于协议、提供方装载及实际规则命中	socks5,http,vmess,vless,trojan,hysteria,hysteria2,tuic,gost-relay,anytls,trusttunnel	未声明	文本	预计
@@ -451,11 +451,11 @@ proxies/*/cipher	D2	adapter/outbound.OpenVPNOption.Cipher;adapter/outbound.Shado
 proxies/*/client-fingerprint	D2	adapter/outbound.AnyTLSOption.ClientFingerprint;adapter/outbound.GostRelayOption.ClientFingerprint;adapter/outbound.ShadowSocksOption.ClientFingerprint;adapter/outbound.SnellOption.ClientFingerprint;adapter/outbound.TrojanOption.ClientFingerprint;adapter/outbound.TrustTunnelOption.ClientFingerprint;adapter/outbound.VlessOption.ClientFingerprint;adapter/outbound.VmessOption.ClientFingerprint	adapter/outbound/anytls.go:132@NewAnyTLS;adapter/outbound/gost_relay.go:108@NewGostRelay;adapter/outbound/shadowsocks.go:425@NewShadowSocks;adapter/outbound/snell.go:203@NewSnell;adapter/outbound/trojan.go:120@StreamConnContext;adapter/outbound/trusttunnel.go:149@NewTrustTunnel;adapter/outbound/vless.go:167@StreamConnContext;adapter/outbound/vmess.go:187@StreamConnContext	类型访问	取决于协议、提供方装载及实际规则命中	ss,vmess,vless,snell,trojan,gost-relay,anytls,trusttunnel	未声明	文本	预计
 proxies/*/client-metadata	D2	adapter/outbound.AnyTLSOption.ClientMetadata	adapter/outbound/anytls.go:118@NewAnyTLS	类型访问	取决于协议、提供方装载及实际规则命中	anytls	未声明	文本	预计
 proxies/*/comp-lzo	D2	adapter/outbound.OpenVPNOption.CompLZO	adapter/outbound/openvpn.go:109@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	文本	预计
-proxies/*/congestion-controller	D2	adapter/outbound.MasqueOption.CongestionController;adapter/outbound.ShadowQuicOption.CongestionController;adapter/outbound.TrustTunnelOption.CongestionController;adapter/outbound.TuicOption.CongestionController	adapter/outbound/masque.go:275@dialQuic;adapter/outbound/shadowquic.go:180@NewShadowQuic;adapter/outbound/trusttunnel.go:128@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	tuic,shadowquic,masque,trusttunnel	未声明	文本	预计
+proxies/*/congestion-controller	D2	adapter/outbound.MasqueOption.CongestionController;adapter/outbound.ShadowQuicOption.CongestionController;adapter/outbound.TrustTunnelOption.CongestionController;adapter/outbound.TuicOption.CongestionController	adapter/outbound/masque.go:276@dialQuic;adapter/outbound/shadowquic.go:180@NewShadowQuic;adapter/outbound/trusttunnel.go:128@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	tuic,shadowquic,masque,trusttunnel	未声明	文本	预计
 proxies/*/control-url	D2	adapter/outbound.TailscaleOption.ControlURL	adapter/outbound/tailscale.go:126@NewTailscale	类型访问	取决于协议、提供方装载及实际规则命中	tailscale	未声明	文本	预计
 proxies/*/custom-table	D2	adapter/outbound.SudokuOption.CustomTable	adapter/outbound/sudoku.go:217@NewSudoku	类型访问	取决于协议、提供方装载及实际规则命中	sudoku	未声明	文本	预计
 proxies/*/custom-tables	D2	adapter/outbound.SudokuOption.CustomTables	adapter/outbound/sudoku.go:217@NewSudoku	类型访问	取决于协议、提供方装载及实际规则命中	sudoku	未声明	列表	预计
-proxies/*/cwnd	D2	adapter/outbound.Hysteria2Option.CWND;adapter/outbound.MasqueOption.CWND;adapter/outbound.ShadowQuicOption.CWND;adapter/outbound.TrustTunnelOption.CWND;adapter/outbound.TuicOption.CWND	adapter/outbound/hysteria2.go:241@NewHysteria2;adapter/outbound/masque.go:275@dialQuic;adapter/outbound/shadowquic.go:125@NewShadowQuic;adapter/outbound/trusttunnel.go:129@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	hysteria2,tuic,shadowquic,masque,trusttunnel	未声明	整数	预计
+proxies/*/cwnd	D2	adapter/outbound.Hysteria2Option.CWND;adapter/outbound.MasqueOption.CWND;adapter/outbound.ShadowQuicOption.CWND;adapter/outbound.TrustTunnelOption.CWND;adapter/outbound.TuicOption.CWND	adapter/outbound/hysteria2.go:241@NewHysteria2;adapter/outbound/masque.go:276@dialQuic;adapter/outbound/shadowquic.go:125@NewShadowQuic;adapter/outbound/trusttunnel.go:129@NewTrustTunnel;adapter/outbound/tuic.go:127@dial	类型访问	取决于协议、提供方装载及实际规则命中	hysteria2,tuic,shadowquic,masque,trusttunnel	未声明	整数	预计
 proxies/*/data-ciphers	D2	adapter/outbound.OpenVPNOption.DataCiphers	adapter/outbound/openvpn.go:106@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	列表	预计
 proxies/*/data-ciphers-fallback	D2	adapter/outbound.OpenVPNOption.DataCipherFallback	adapter/outbound/openvpn.go:107@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	文本	预计
 proxies/*/dev	D2	adapter/outbound.OpenVPNOption.Dev	adapter/outbound/openvpn.go:104@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	文本	预计
@@ -567,7 +567,7 @@ proxies/*/password	D2	adapter/outbound.AnyTLSOption.Password;adapter/outbound.Go
 proxies/*/path-root	D2	adapter/outbound.SudokuOption.PathRoot	adapter/outbound/sudoku.go:178@NewSudoku	类型访问	取决于协议、提供方装载及实际规则命中	sudoku	未声明	文本	预计
 proxies/*/peer-info	D2	adapter/outbound.OpenVPNOption.PeerInfo	adapter/outbound/openvpn.go:119@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	对象	预计
 proxies/*/peers	D2	adapter/outbound.EasyTierOption.Peers;adapter/outbound.WireGuardOption.Peers	adapter/outbound/easytier.go:102@structuredConfig;adapter/outbound/wireguard.go:378@NewWireGuard	类型访问	取决于协议、提供方装载及实际规则命中	wireguard,easytier	未声明	列表	预计
-proxies/*/persistent-keepalive	D2	adapter/outbound.WireGuardOption.PersistentKeepalive	adapter/outbound/wireguard.go:757@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	数值（s）	预计
+proxies/*/persistent-keepalive	D2	adapter/outbound.WireGuardOption.PersistentKeepalive	adapter/outbound/wireguard.go:758@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	数值（s）	预计
 proxies/*/physical-mtu	D2	adapter/outbound.ZeroTierOption.PhysicalMTU	adapter/outbound/zerotier.go:222@NewZeroTier	类型访问	取决于协议、提供方装载及实际规则命中	zerotier	未声明	整数	预计
 proxies/*/ping	D2	adapter/outbound.OpenVPNOption.Ping	adapter/outbound/openvpn.go:120@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	数值（s）	预计
 proxies/*/ping-restart	D2	adapter/outbound.OpenVPNOption.PingRestart	adapter/outbound/openvpn.go:121@NewOpenVPN	类型访问	取决于协议、提供方装载及实际规则命中	openvpn	未声明	整数	预计
@@ -595,7 +595,7 @@ proxies/*/realm-opts	D2	adapter/outbound.Hysteria2Option.RealmOpts	adapter/outbo
 proxies/*/recv-window	D2	adapter/outbound.HysteriaOption.ReceiveWindow;adapter/outbound.ShadowQuicOption.ReceiveWindow;adapter/outbound.TuicOption.ReceiveWindow	adapter/outbound/hysteria.go:196@NewHysteria;adapter/outbound/shadowquic.go:142@NewShadowQuic;adapter/outbound/tuic.go:212@NewTuic	类型访问	取决于协议、提供方装载及实际规则命中	hysteria,tuic,shadowquic	未声明	整数	预计
 proxies/*/recv-window-conn	D2	adapter/outbound.HysteriaOption.ReceiveWindowConn;adapter/outbound.ShadowQuicOption.ReceiveWindowConn;adapter/outbound.TuicOption.ReceiveWindowConn	adapter/outbound/hysteria.go:194@NewHysteria;adapter/outbound/shadowquic.go:140@NewShadowQuic;adapter/outbound/tuic.go:210@NewTuic	类型访问	取决于协议、提供方装载及实际规则命中	hysteria,tuic,shadowquic	未声明	整数	预计
 proxies/*/reduce-rtt	D2	adapter/outbound.TuicOption.ReduceRtt	adapter/outbound/tuic.go:123@dial	类型访问	取决于协议、提供方装载及实际规则命中	tuic	未声明	开关	预计
-proxies/*/refresh-server-ip-interval	D2	adapter/outbound.WireGuardOption.RefreshServerIPInterval	adapter/outbound/wireguard.go:610@updateServerAddr	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	数值（s）	预计
+proxies/*/refresh-server-ip-interval	D2	adapter/outbound.WireGuardOption.RefreshServerIPInterval	adapter/outbound/wireguard.go:611@updateServerAddr	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	数值（s）	预计
 proxies/*/remote-dns-resolve	D2	adapter/outbound.MasqueOption.RemoteDnsResolve;adapter/outbound.OpenVPNOption.RemoteDnsResolve;adapter/outbound.WireGuardOption.RemoteDnsResolve;adapter/outbound.ZeroTierOption.RemoteDnsResolve	adapter/outbound/masque.go:252@NewMasque;adapter/outbound/openvpn.go:146@NewOpenVPN;adapter/outbound/wireguard.go:481@NewWireGuard;adapter/outbound/zerotier.go:1059@resolverForNetworkConfig	类型访问	取决于协议、提供方装载及实际规则命中	wireguard,masque,openvpn,zerotier	未声明	开关	预计
 proxies/*/remote-trace-level	D2	adapter/outbound.ZeroTierOption.RemoteTraceLevel	adapter/outbound/zerotier.go:273@NewZeroTier	类型访问	取决于协议、提供方装载及实际规则命中	zerotier	未声明	整数	预计
 proxies/*/remote-trace-target	D2	adapter/outbound.ZeroTierOption.RemoteTraceTarget	adapter/outbound/zerotier.go:267@NewZeroTier	类型访问	取决于协议、提供方装载及实际规则命中	zerotier	未声明	文本	预计
@@ -644,42 +644,42 @@ proxies/*/uri	D2	adapter/outbound.MasqueOption.URI	adapter/outbound/masque.go:16
 proxies/*/username	D2	adapter/outbound.GostRelayOption.Username;adapter/outbound.HttpOption.UserName;adapter/outbound.MieruOption.UserName;adapter/outbound.OpenVPNOption.Username;adapter/outbound.ShadowQuicOption.Username;adapter/outbound.Socks5Option.UserName;adapter/outbound.SshOption.UserName;adapter/outbound.TrustTunnelOption.UserName	adapter/outbound/gost_relay.go:101@NewGostRelay;adapter/outbound/http.go:187@NewHttp;adapter/outbound/mieru.go:282@buildMieruClientConfig;adapter/outbound/openvpn.go:117@NewOpenVPN;adapter/outbound/shadowquic.go:109@NewShadowQuic;adapter/outbound/socks5.go:207@NewSocks5;adapter/outbound/ssh.go:149@NewSsh;adapter/outbound/trusttunnel.go:125@NewTrustTunnel	类型访问	取决于协议、提供方装载及实际规则命中	socks5,http,shadowquic,gost-relay,ssh,mieru,trusttunnel,openvpn	未声明	文本	预计
 proxies/*/uuid	D2	adapter/outbound.TuicOption.UUID;adapter/outbound.VlessOption.UUID;adapter/outbound.VmessOption.UUID	adapter/outbound/tuic.go:300@NewTuic;adapter/outbound/vless.go:490@NewVless;adapter/outbound/vmess.go:495@NewVmess	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,tuic	未声明	文本	预计
 proxies/*/version	D2	adapter/outbound.SnellOption.Version	adapter/outbound/snell.go:252@NewSnell	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	整数	预计
-proxies/*/workers	D2	adapter/outbound.WireGuardOption.Workers	adapter/outbound/wireguard.go:569@init0	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/workers	D2	adapter/outbound.WireGuardOption.Workers	adapter/outbound/wireguard.go:570@init0	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
 proxies/*/ws-headers	D2	adapter/outbound.VlessOption.WSHeaders	—	仅声明	取决于协议、提供方装载及实际规则命中	vless	未声明	对象	预计
 proxies/*/ws-opts	D2	adapter/outbound.TrojanOption.WSOpts;adapter/outbound.VlessOption.WSOpts;adapter/outbound.VmessOption.WSOpts	adapter/outbound/trojan.go:100@StreamConnContext;adapter/outbound/vless.go:162@StreamConnContext;adapter/outbound/vmess.go:182@StreamConnContext	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan	未声明	对象	预计
 proxies/*/xhttp-opts	D2	adapter/outbound.VlessOption.XHTTPOpts	adapter/outbound/vless.go:619@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	对象	预计
 proxies/*/xudp	D2	adapter/outbound.VlessOption.XUDP;adapter/outbound.VmessOption.XUDP	adapter/outbound/vless.go:298@streamConnContext;adapter/outbound/vmess.go:302@streamConnContext	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless	未声明	开关	预计
 proxies/*/zero-rtt	D2	adapter/outbound.ShadowQuicOption.ZeroRTT	adapter/outbound/shadowquic.go:113@NewShadowQuic	类型访问	取决于协议、提供方装载及实际规则命中	shadowquic	未声明	开关	预计
-proxies/*/amnezia-wg-option/content-padding-addition	D2	adapter/outbound.AmneziaWGOption.ContentPaddingAddition	adapter/outbound/wireguard.go:696@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/disable-cookies	D2	adapter/outbound.AmneziaWGOption.DisableCookies	adapter/outbound/wireguard.go:717@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	开关	预计
-proxies/*/amnezia-wg-option/h1	D2	adapter/outbound.AmneziaWGOption.H1	adapter/outbound/wireguard.go:654@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/h2	D2	adapter/outbound.AmneziaWGOption.H2	adapter/outbound/wireguard.go:657@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/h3	D2	adapter/outbound.AmneziaWGOption.H3	adapter/outbound/wireguard.go:660@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/h4	D2	adapter/outbound.AmneziaWGOption.H4	adapter/outbound/wireguard.go:663@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/content-padding-addition	D2	adapter/outbound.AmneziaWGOption.ContentPaddingAddition	adapter/outbound/wireguard.go:697@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/disable-cookies	D2	adapter/outbound.AmneziaWGOption.DisableCookies	adapter/outbound/wireguard.go:718@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	开关	预计
+proxies/*/amnezia-wg-option/h1	D2	adapter/outbound.AmneziaWGOption.H1	adapter/outbound/wireguard.go:655@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/h2	D2	adapter/outbound.AmneziaWGOption.H2	adapter/outbound/wireguard.go:658@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/h3	D2	adapter/outbound.AmneziaWGOption.H3	adapter/outbound/wireguard.go:661@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/h4	D2	adapter/outbound.AmneziaWGOption.H4	adapter/outbound/wireguard.go:664@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
 proxies/*/amnezia-wg-option/header-protection-key	D2	adapter/outbound.AmneziaWGOption.HeaderProtectionKey	adapter/outbound/wireguard.go:450@NewWireGuard	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/i1	D2	adapter/outbound.AmneziaWGOption.I1	adapter/outbound/wireguard.go:666@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/i2	D2	adapter/outbound.AmneziaWGOption.I2	adapter/outbound/wireguard.go:669@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/i3	D2	adapter/outbound.AmneziaWGOption.I3	adapter/outbound/wireguard.go:672@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/i4	D2	adapter/outbound.AmneziaWGOption.I4	adapter/outbound/wireguard.go:675@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/i5	D2	adapter/outbound.AmneziaWGOption.I5	adapter/outbound/wireguard.go:678@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/itime	D2	adapter/outbound.AmneziaWGOption.Itime	adapter/outbound/wireguard.go:690@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/j1	D2	adapter/outbound.AmneziaWGOption.J1	adapter/outbound/wireguard.go:681@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/j2	D2	adapter/outbound.AmneziaWGOption.J2	adapter/outbound/wireguard.go:684@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/j3	D2	adapter/outbound.AmneziaWGOption.J3	adapter/outbound/wireguard.go:687@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/jc	D2	adapter/outbound.AmneziaWGOption.JC	adapter/outbound/wireguard.go:633@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/jmax	D2	adapter/outbound.AmneziaWGOption.JMax	adapter/outbound/wireguard.go:639@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/jmin	D2	adapter/outbound.AmneziaWGOption.JMin	adapter/outbound/wireguard.go:636@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/keepalive-timeout	D2	adapter/outbound.AmneziaWGOption.KeepaliveTimeout	adapter/outbound/wireguard.go:708@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/max-handshake-attempts	D2	adapter/outbound.AmneziaWGOption.MaxHandshakeAttempts	adapter/outbound/wireguard.go:711@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/random-trailers	D2	adapter/outbound.AmneziaWGOption.RandomTrailers	adapter/outbound/wireguard.go:714@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	开关	预计
-proxies/*/amnezia-wg-option/reject-after-time	D2	adapter/outbound.AmneziaWGOption.RejectAfterTime	adapter/outbound/wireguard.go:705@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/rekey-after-time	D2	adapter/outbound.AmneziaWGOption.RekeyAfterTime	adapter/outbound/wireguard.go:699@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/rekey-timeout	D2	adapter/outbound.AmneziaWGOption.RekeyTimeout	adapter/outbound/wireguard.go:702@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
-proxies/*/amnezia-wg-option/s1	D2	adapter/outbound.AmneziaWGOption.S1	adapter/outbound/wireguard.go:642@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/s2	D2	adapter/outbound.AmneziaWGOption.S2	adapter/outbound/wireguard.go:645@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/s3	D2	adapter/outbound.AmneziaWGOption.S3	adapter/outbound/wireguard.go:648@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/s4	D2	adapter/outbound.AmneziaWGOption.S4	adapter/outbound/wireguard.go:651@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
-proxies/*/amnezia-wg-option/version	D2	adapter/outbound.AmneziaWGOption.Version	adapter/outbound/wireguard.go:568@init0	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/i1	D2	adapter/outbound.AmneziaWGOption.I1	adapter/outbound/wireguard.go:667@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/i2	D2	adapter/outbound.AmneziaWGOption.I2	adapter/outbound/wireguard.go:670@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/i3	D2	adapter/outbound.AmneziaWGOption.I3	adapter/outbound/wireguard.go:673@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/i4	D2	adapter/outbound.AmneziaWGOption.I4	adapter/outbound/wireguard.go:676@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/i5	D2	adapter/outbound.AmneziaWGOption.I5	adapter/outbound/wireguard.go:679@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/itime	D2	adapter/outbound.AmneziaWGOption.Itime	adapter/outbound/wireguard.go:691@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/j1	D2	adapter/outbound.AmneziaWGOption.J1	adapter/outbound/wireguard.go:682@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/j2	D2	adapter/outbound.AmneziaWGOption.J2	adapter/outbound/wireguard.go:685@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/j3	D2	adapter/outbound.AmneziaWGOption.J3	adapter/outbound/wireguard.go:688@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/jc	D2	adapter/outbound.AmneziaWGOption.JC	adapter/outbound/wireguard.go:634@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/jmax	D2	adapter/outbound.AmneziaWGOption.JMax	adapter/outbound/wireguard.go:640@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/jmin	D2	adapter/outbound.AmneziaWGOption.JMin	adapter/outbound/wireguard.go:637@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/keepalive-timeout	D2	adapter/outbound.AmneziaWGOption.KeepaliveTimeout	adapter/outbound/wireguard.go:709@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/max-handshake-attempts	D2	adapter/outbound.AmneziaWGOption.MaxHandshakeAttempts	adapter/outbound/wireguard.go:712@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/random-trailers	D2	adapter/outbound.AmneziaWGOption.RandomTrailers	adapter/outbound/wireguard.go:715@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	开关	预计
+proxies/*/amnezia-wg-option/reject-after-time	D2	adapter/outbound.AmneziaWGOption.RejectAfterTime	adapter/outbound/wireguard.go:706@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/rekey-after-time	D2	adapter/outbound.AmneziaWGOption.RekeyAfterTime	adapter/outbound/wireguard.go:700@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/rekey-timeout	D2	adapter/outbound.AmneziaWGOption.RekeyTimeout	adapter/outbound/wireguard.go:703@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	文本	预计
+proxies/*/amnezia-wg-option/s1	D2	adapter/outbound.AmneziaWGOption.S1	adapter/outbound/wireguard.go:643@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/s2	D2	adapter/outbound.AmneziaWGOption.S2	adapter/outbound/wireguard.go:646@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/s3	D2	adapter/outbound.AmneziaWGOption.S3	adapter/outbound/wireguard.go:649@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/s4	D2	adapter/outbound.AmneziaWGOption.S4	adapter/outbound/wireguard.go:652@genIpcConf	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
+proxies/*/amnezia-wg-option/version	D2	adapter/outbound.AmneziaWGOption.Version	adapter/outbound/wireguard.go:569@init0	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	整数	预计
 proxies/*/ech-opts/config	D2	adapter/outbound.ECHOptions.Config	adapter/outbound/ech.go:24@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,hysteria,hysteria2,tuic,anytls,trusttunnel	未声明	文本	预计
 proxies/*/ech-opts/enable	D2	adapter/outbound.ECHOptions.Enable	adapter/outbound/ech.go:20@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,hysteria,hysteria2,tuic,anytls,trusttunnel	未声明	开关	预计
 proxies/*/ech-opts/query-server-name	D2	adapter/outbound.ECHOptions.QueryServerName	adapter/outbound/ech.go:34@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,hysteria,hysteria2,tuic,anytls,trusttunnel	未声明	文本	预计
@@ -745,7 +745,7 @@ proxies/*/obfs-opts/restls-script	D2	adapter/outbound.restlsOption.RestlsScript	
 proxies/*/obfs-opts/skip-cert-verify	D2	adapter/outbound.restlsOption.SkipCertVerify;adapter/outbound.shadowTLSOption.SkipCertVerify	adapter/outbound/shadowsocks.go:426@NewShadowSocks;adapter/outbound/shadowsocks.go:447@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	开关	预计
 proxies/*/obfs-opts/username	D2	adapter/outbound.jlsOption.Username	adapter/outbound/shadowsocks.go:463@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	文本	预计
 proxies/*/obfs-opts/version	D2	adapter/outbound.shadowTLSOption.Version	adapter/outbound/shadowsocks.go:428@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	整数	预计
-proxies/*/obfs-opts/version-hint	D2	adapter/outbound.restlsOption.VersionHint	adapter/outbound/shadowsocks.go:443@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	文本	预计
+proxies/*/obfs-opts/version-hint	D2	adapter/outbound.restlsOption.VersionHint	adapter/outbound/shadowsocks.go:443@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	snell	未声明	选项	预计
 proxies/*/orbit/*/seed	D2	adapter/outbound.ZeroTierOrbitOption.Seed	adapter/outbound/zerotier.go:244@NewZeroTier	类型访问	取决于协议、提供方装载及实际规则命中	zerotier	未声明	文本	预计
 proxies/*/orbit/*/world	D2	adapter/outbound.ZeroTierOrbitOption.World	adapter/outbound/zerotier.go:244@NewZeroTier	类型访问	取决于协议、提供方装载及实际规则命中	zerotier	未声明	文本	预计
 proxies/*/peers/*/allowed-ips	D2	adapter/outbound.WireGuardPeerOption.AllowedIPs	adapter/outbound/wireguard.go:424@NewWireGuard	类型访问	取决于协议、提供方装载及实际规则命中	wireguard	未声明	列表	预计
@@ -798,7 +798,7 @@ proxies/*/plugin-opts/username	D2	adapter/outbound.jlsOption.Username	adapter/ou
 proxies/*/plugin-opts/v2ray-http-upgrade	D2	adapter/outbound.v2rayObfsOption.V2rayHttpUpgrade	adapter/outbound/shadowsocks.go:359@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	ss / v2ray-plugin	未声明	开关	预计
 proxies/*/plugin-opts/v2ray-http-upgrade-fast-open	D2	adapter/outbound.v2rayObfsOption.V2rayHttpUpgradeFastOpen	adapter/outbound/shadowsocks.go:360@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	ss / v2ray-plugin	未声明	开关	预计
 proxies/*/plugin-opts/version	D2	adapter/outbound.shadowTLSOption.Version	adapter/outbound/shadowsocks.go:428@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	ss / shadow-tls	未声明	整数	预计
-proxies/*/plugin-opts/version-hint	D2	adapter/outbound.restlsOption.VersionHint	adapter/outbound/shadowsocks.go:443@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	ss / restls	未声明	文本	预计
+proxies/*/plugin-opts/version-hint	D2	adapter/outbound.restlsOption.VersionHint	adapter/outbound/shadowsocks.go:443@NewShadowSocks	类型访问	取决于协议、提供方装载及实际规则命中	ss / restls	未声明	选项	预计
 proxies/*/plugin-opts/ech-opts/config	D2	adapter/outbound.ECHOptions.Config	adapter/outbound/ech.go:24@Parse	类型访问	取决于协议、提供方装载及实际规则命中	ss / v2ray-plugin,ss / gost-plugin	未声明	文本	预计
 proxies/*/plugin-opts/ech-opts/enable	D2	adapter/outbound.ECHOptions.Enable	adapter/outbound/ech.go:20@Parse	类型访问	取决于协议、提供方装载及实际规则命中	ss / v2ray-plugin,ss / gost-plugin	未声明	开关	预计
 proxies/*/plugin-opts/ech-opts/query-server-name	D2	adapter/outbound.ECHOptions.QueryServerName	adapter/outbound/ech.go:34@Parse	类型访问	取决于协议、提供方装载及实际规则命中	ss / v2ray-plugin,ss / gost-plugin	未声明	文本	预计
@@ -819,7 +819,7 @@ proxies/*/realm-opts/stun-servers	D2	adapter/outbound.Hysteria2RealmOption.STUNS
 proxies/*/realm-opts/token	D2	adapter/outbound.Hysteria2RealmOption.Token	adapter/outbound/hysteria2.go:297@NewHysteria2	类型访问	取决于协议、提供方装载及实际规则命中	hysteria2	未声明	文本	预计
 proxies/*/restls-opts/password	D2	adapter/outbound.RestlsOptions.Password	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	文本	预计
 proxies/*/restls-opts/restls-script	D2	adapter/outbound.RestlsOptions.RestlsScript	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	文本	预计
-proxies/*/restls-opts/version-hint	D2	adapter/outbound.RestlsOptions.VersionHint	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	文本	预计
+proxies/*/restls-opts/version-hint	D2	adapter/outbound.RestlsOptions.VersionHint	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	选项	预计
 proxies/*/shadow-tls-opts/password	D2	adapter/outbound.ShadowTLSOptions.Password	adapter/outbound/shadowtls.go:11@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	文本	预计
 proxies/*/shadow-tls-opts/version	D2	adapter/outbound.ShadowTLSOptions.Version	adapter/outbound/shadowtls.go:11@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vmess,vless,trojan,anytls	未声明	整数	预计
 proxies/*/smux/brutal-opts	D2	adapter/outbound.SingMuxOption.BrutalOpts	adapter/outbound/singmux.go:114@NewSingMux	类型访问	取决于协议、提供方装载及实际规则命中	ss,ssr,socks5,http,vmess,vless,snell,trojan,hysteria,hysteria2,wireguard,tuic,shadowquic,gost-relay,direct,dns,reject,rematch,ssh,mieru,anytls,sudoku,masque,trusttunnel,openvpn,tailscale,zerotier,easytier	未声明	对象	预计
@@ -876,7 +876,7 @@ proxies/*/ws-opts/v2ray-http-upgrade-fast-open	D2	adapter/outbound.WSOptions.V2r
 proxies/*/xhttp-opts/download-settings	D2	adapter/outbound.XHTTPOptions.DownloadSettings	adapter/outbound/vless.go:725@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	对象	预计
 proxies/*/xhttp-opts/headers	D2	adapter/outbound.XHTTPOptions.Headers	adapter/outbound/vless.go:649@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	对象	预计
 proxies/*/xhttp-opts/host	D2	adapter/outbound.XHTTPOptions.Host	adapter/outbound/vless.go:619@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
-proxies/*/xhttp-opts/mode	D2	adapter/outbound.XHTTPOptions.Mode	adapter/outbound/vless.go:648@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
+proxies/*/xhttp-opts/mode	D2	adapter/outbound.XHTTPOptions.Mode	adapter/outbound/vless.go:648@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	选项	预计
 proxies/*/xhttp-opts/no-grpc-header	D2	adapter/outbound.XHTTPOptions.NoGRPCHeader	adapter/outbound/vless.go:650@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	开关	预计
 proxies/*/xhttp-opts/path	D2	adapter/outbound.XHTTPOptions.Path	adapter/outbound/vless.go:647@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
 proxies/*/xhttp-opts/reuse-settings	D2	adapter/outbound.XHTTPOptions.ReuseSettings	adapter/outbound/vless.go:634@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	对象	预计
@@ -928,7 +928,7 @@ proxies/*/xhttp-opts/download-settings/reality-opts/short-id	D2	adapter/outbound
 proxies/*/xhttp-opts/download-settings/reality-opts/support-x25519mlkem768	D2	adapter/outbound.RealityOptions.SupportX25519MLKEM768	adapter/outbound/reality.go:23@Parse	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	开关	预计
 proxies/*/xhttp-opts/download-settings/restls-opts/password	D2	adapter/outbound.RestlsOptions.Password	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
 proxies/*/xhttp-opts/download-settings/restls-opts/restls-script	D2	adapter/outbound.RestlsOptions.RestlsScript	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
-proxies/*/xhttp-opts/download-settings/restls-opts/version-hint	D2	adapter/outbound.RestlsOptions.VersionHint	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
+proxies/*/xhttp-opts/download-settings/restls-opts/version-hint	D2	adapter/outbound.RestlsOptions.VersionHint	adapter/outbound/restls.go:20@parseWithRoots	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	选项	预计
 proxies/*/xhttp-opts/download-settings/reuse-settings/c-max-reuse-times	D2	adapter/outbound.XHTTPReuseSettings.CMaxReuseTimes	adapter/outbound/vless.go:638@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
 proxies/*/xhttp-opts/download-settings/reuse-settings/h-keep-alive-period	D2	adapter/outbound.XHTTPReuseSettings.HKeepAlivePeriod	adapter/outbound/vless.go:642@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	数值（s）	预计
 proxies/*/xhttp-opts/download-settings/reuse-settings/h-max-request-times	D2	adapter/outbound.XHTTPReuseSettings.HMaxRequestTimes	adapter/outbound/vless.go:639@NewVless	类型访问	取决于协议、提供方装载及实际规则命中	vless	未声明	文本	预计
@@ -972,15 +972,15 @@ proxy-providers/*/dialer-proxy	D2	adapter/provider.proxyProviderSchema.DialerPro
 proxy-providers/*/exclude-filter	D2	adapter/provider.proxyProviderSchema.ExcludeFilter	adapter/provider/parser.go:74@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
 proxy-providers/*/exclude-type	D2	adapter/provider.proxyProviderSchema.ExcludeType	adapter/provider/parser.go:74@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
 proxy-providers/*/filter	D2	adapter/provider.proxyProviderSchema.Filter	adapter/provider/parser.go:74@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
-proxy-providers/*/header	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:95@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	对象	预计
+proxy-providers/*/header	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:96@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	对象	预计
 proxy-providers/*/health-check	D2	adapter/provider.proxyProviderSchema.HealthCheck	adapter/provider/parser.go:60@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	对象	预计
-proxy-providers/*/interval	D2	adapter/provider.proxyProviderSchema.Interval	adapter/provider/parser.go:102@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	数值（s）	预计
+proxy-providers/*/interval	D2	adapter/provider.proxyProviderSchema.Interval	adapter/provider/parser.go:103@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	数值（s）	预计
 proxy-providers/*/override	D2	adapter/provider.proxyProviderSchema.Override	adapter/provider/parser.go:74@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	对象	预计
 proxy-providers/*/path	D2	adapter/provider.proxyProviderSchema.Path	adapter/provider/parser.go:82@ParseProxyProvider	类型访问	应用或平台管理，订阅原文保留	file,http,inline	未声明	文本	预计
-proxy-providers/*/payload	D2	adapter/provider.proxyProviderSchema.Payload	adapter/provider/parser.go:104@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	列表	预计
-proxy-providers/*/proxy	D2	adapter/provider.proxyProviderSchema.Proxy	adapter/provider/parser.go:95@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	引用	预计
-proxy-providers/*/size-limit	D2	adapter/provider.proxyProviderSchema.SizeLimit	adapter/provider/parser.go:95@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	整数	预计
-proxy-providers/*/type	D2	adapter/provider.proxyProviderSchema.Type	adapter/provider/parser.go:80@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
+proxy-providers/*/payload	D2	adapter/provider.proxyProviderSchema.Payload	adapter/provider/parser.go:105@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	列表	预计
+proxy-providers/*/proxy	D2	adapter/provider.proxyProviderSchema.Proxy	adapter/provider/parser.go:96@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	引用	预计
+proxy-providers/*/size-limit	D2	adapter/provider.proxyProviderSchema.SizeLimit	adapter/provider/parser.go:96@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	整数	预计
+proxy-providers/*/type	D2	adapter/provider.proxyProviderSchema.Type	adapter/provider/parser.go:100@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
 proxy-providers/*/url	D2	adapter/provider.proxyProviderSchema.URL	adapter/provider/parser.go:88@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
 proxy-providers/*/health-check/enable	D2	adapter/provider.healthCheckSchema.Enable	adapter/provider/parser.go:66@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	开关	预计
 proxy-providers/*/health-check/expected-status	D2	adapter/provider.healthCheckSchema.ExpectedStatus	adapter/provider/parser.go:60@ParseProxyProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
@@ -1006,17 +1006,17 @@ proxy-providers/*/override/udp-over-tcp	D2	adapter/provider.overrideSchema.UDPOv
 proxy-providers/*/override/up	D2	adapter/provider.overrideSchema.Up	adapter/provider/override.go:52@Apply	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
 proxy-providers/*/override/proxy-name/*/pattern	D2	adapter/provider.overrideProxyNameSchema.Pattern	adapter/provider/override.go:79@Apply	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
 proxy-providers/*/override/proxy-name/*/target	D2	adapter/provider.overrideProxyNameSchema.Target	adapter/provider/override.go:79@Apply	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
-rule-providers/*/behavior	D2	rules/provider.ruleProviderSchema.Behavior	rules/provider/parse.go:34@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
-rule-providers/*/format	D2	rules/provider.ruleProviderSchema.Format	rules/provider/parse.go:38@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	选项	预计
-rule-providers/*/header	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:59@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	对象	预计
-rule-providers/*/interval	D2	rules/provider.ruleProviderSchema.Interval	rules/provider/parse.go:66@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	数值（s）	预计
-rule-providers/*/path	D2	rules/provider.ruleProviderSchema.Path	rules/provider/parse.go:46@ParseRuleProvider	类型访问	应用或平台管理，订阅原文保留	file,http,inline	未声明	文本	预计
-rule-providers/*/path-in-bundle	D2	rules/provider.ruleProviderSchema.PathInBundle	rules/provider/parse.go:68@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	文本	预计
-rule-providers/*/payload	D2	rules/provider.ruleProviderSchema.Payload	rules/provider/parse.go:61@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	列表	预计
-rule-providers/*/proxy	D2	rules/provider.ruleProviderSchema.Proxy	rules/provider/parse.go:59@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	引用	预计
-rule-providers/*/size-limit	D2	rules/provider.ruleProviderSchema.SizeLimit	rules/provider/parse.go:59@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	整数	预计
-rule-providers/*/type	D2	rules/provider.ruleProviderSchema.Type	rules/provider/parse.go:44@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
-rule-providers/*/url	D2	rules/provider.ruleProviderSchema.URL	rules/provider/parse.go:52@ParseRuleProvider	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
+rule-providers/*/behavior	D2	rules/provider.ruleProviderSchema.Behavior	rules/provider/parse.go:39@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
+rule-providers/*/format	D2	rules/provider.ruleProviderSchema.Format	rules/provider/parse.go:43@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	选项	预计
+rule-providers/*/header	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:64@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	对象	预计
+rule-providers/*/interval	D2	rules/provider.ruleProviderSchema.Interval	rules/provider/parse.go:71@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	数值（s）	预计
+rule-providers/*/path	D2	rules/provider.ruleProviderSchema.Path	rules/provider/parse.go:51@ParseRuleProviderWithOptions	类型访问	应用或平台管理，订阅原文保留	file,http,inline	未声明	文本	预计
+rule-providers/*/path-in-bundle	D2	rules/provider.ruleProviderSchema.PathInBundle	rules/provider/parse.go:73@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http	未声明	文本	预计
+rule-providers/*/payload	D2	rules/provider.ruleProviderSchema.Payload	rules/provider/parse.go:66@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	列表	预计
+rule-providers/*/proxy	D2	rules/provider.ruleProviderSchema.Proxy	rules/provider/parse.go:64@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	引用	预计
+rule-providers/*/size-limit	D2	rules/provider.ruleProviderSchema.SizeLimit	rules/provider/parse.go:64@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	整数	预计
+rule-providers/*/type	D2	rules/provider.ruleProviderSchema.Type	rules/provider/parse.go:49@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	分支切换	预计
+rule-providers/*/url	D2	rules/provider.ruleProviderSchema.URL	rules/provider/parse.go:57@ParseRuleProviderWithOptions	类型访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
 sniffer/enable	D1	config.RawSniffer.Enable	config/config.go:1784@parseSniffer	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	false	开关	运行
 sniffer/force-dns-mapping	D1	config.RawSniffer.ForceDnsMapping	config/config.go:1785@parseSniffer	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	true	开关	解析
 sniffer/force-domain	D1	config.RawSniffer.ForceDomain	config/config.go:1845@parseSniffer	类型访问	只在对应解析、嗅探或虚拟网卡路径使用	—	列表（0）	列表	预计
@@ -1207,15 +1207,15 @@ proxy-groups/*	D2	config.RawConfig.ProxyGroup	config/config.go:892@parseProxies	
 proxy-groups/*/proxies/*	D2	adapter/outboundgroup.GroupCommonOption.Proxies	adapter/outboundgroup/parser.go:105@ParseProxyGroup	容器访问	取决于协议、提供方装载及实际规则命中	url-test,select,fallback,load-balance	未声明	引用	预计
 proxy-groups/*/use/*	D2	adapter/outboundgroup.GroupCommonOption.Use	adapter/outboundgroup/parser.go:112@ParseProxyGroup	容器访问	取决于协议、提供方装载及实际规则命中	url-test,select,fallback,load-balance	未声明	引用	预计
 proxy-providers/*	D2	config.RawConfig.ProxyProvider	config/config.go:893@parseProxies	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	协议编辑器	预计
-proxy-providers/*/header/*	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:95@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	列表	预计
-proxy-providers/*/header/*/*	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:95@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
+proxy-providers/*/header/*	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:96@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	列表	预计
+proxy-providers/*/header/*/*	D2	adapter/provider.proxyProviderSchema.Header	adapter/provider/parser.go:96@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
 proxy-providers/*/override/override-expr/*	D2	adapter/provider.overrideSchema.OverrideExpr	adapter/provider/override.go:91@Apply	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	文本	预计
 proxy-providers/*/override/proxy-name/*	D2	adapter/provider.overrideSchema.ProxyName	adapter/provider/override.go:77@Apply	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	对象	预计
-proxy-providers/*/payload/*	D2	adapter/provider.proxyProviderSchema.Payload	adapter/provider/parser.go:104@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	协议编辑器	预计
+proxy-providers/*/payload/*	D2	adapter/provider.proxyProviderSchema.Payload	adapter/provider/parser.go:105@ParseProxyProvider	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	协议编辑器	预计
 rule-providers/*	D2	config.RawConfig.RuleProvider	config/config.go:1032@parseRuleProviders	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	协议编辑器	预计
-rule-providers/*/header/*	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:59@ParseRuleProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	列表	预计
-rule-providers/*/header/*/*	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:59@ParseRuleProvider	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
-rule-providers/*/payload/*	D2	rules/provider.ruleProviderSchema.Payload	rules/provider/parse.go:61@ParseRuleProvider	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	按行为选择域名、CIDR 或规则	预计
+rule-providers/*/header/*	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:64@ParseRuleProviderWithOptions	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	列表	预计
+rule-providers/*/header/*/*	D2	rules/provider.ruleProviderSchema.Header	rules/provider/parse.go:64@ParseRuleProviderWithOptions	容器访问	取决于协议、提供方装载及实际规则命中	http	未声明	文本	预计
+rule-providers/*/payload/*	D2	rules/provider.ruleProviderSchema.Payload	rules/provider/parse.go:66@ParseRuleProviderWithOptions	容器访问	取决于协议、提供方装载及实际规则命中	file,http,inline	未声明	按行为选择域名、CIDR 或规则	预计
 rules/*	D2	config.RawConfig.Rule	config/config.go:708@ParseRawConfig	容器访问	取决于协议、提供方装载及实际规则命中	—	未声明	规则条件与引用	预计
 skip-auth-prefixes/*	D3	config.RawConfig.SkipAuthPrefixes	config/config.go:778@parseGeneral	容器访问	声明和实际绑定分别核对，未测对外可达	—	未声明	文本	预计
 sniffer/force-domain/*	D1	config.RawSniffer.ForceDomain	config/config.go:1845@parseSniffer	容器访问	只在对应解析、嗅探或虚拟网卡路径使用	—	未声明	文本	预计

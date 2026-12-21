@@ -2,6 +2,25 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7359 阶段交付
+
+[切换前后的实际区别与复验](isolation.md) · [构建源码 66bde7a1](https://github.com/songzhengpei/Slclash/commit/66bde7a152f197e72f9dc7993df2b2020a37ea33) · [独立复验](independent.md) · [配置核对表](consumers.md)
+
+**使用自定义 CA 或同一网址搭配多份认证头的用户，建议先升级再刷新。** 合成测试复现旧解析器和提供方的延迟请求可能借用另一份配置的信任。未发现用户手机实际泄露的证据。
+
+- 切换时保留各自的加密 DNS 和提供方信任设置。无法回退时撤销被拒绝的 DNS 和提供方入口。普通暂停保留已接受配置。
+- 隔离同名提供方的额度、下载请求标识及条件请求。旧任务关闭后无法再提交响应。
+- 显式请求头或自定义 CA 变化后单独存放节点和规则正文。首次使用可能需要重新下载。普通 URL 旧缓存仍可使用，历史来源无法完全追溯。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7359/SlClash7359.apk)|`b1f27b8d3b0d69d05faff764f50cb239936b22096175ad26a672d3e9e4a6beb5`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7359/SlClash7359.zip)|`2cc06d4d2c5d116a160be1f0e5a35cfba070ad9d2e2b7338538a7ef9ca313f23`|
+
+QA17 独立签名与 7358 相同，包名 `com.slclash.app.qa17.profile`，版本码 `1793167359`。12 个 ARM64 原生库通过 16 KiB 对齐检查。ZIP 内外 APK 相同。APK、ZIP 和[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7359/SHA256.txt)已从公开地址回下载并逐字节核对，旧版保留。未触发正式版或 Beta 发布。
+
+Flutter 全仓 2,617 项通过，3 项原有跳过。四种加密 DNS 在本机完成收发。设备、长期运行、渠道升级和整体验收仍未完成。
+
 ## 7358 阶段交付
 
 [两组改前与改后对照](transports.md) · [构建源码 2c387387](https://github.com/songzhengpei/Slclash/commit/2c38738710485b50bc4021dc3a687ab77a3647ac) · [入口审查](surfaces.md) · [独立复核](independent.md)

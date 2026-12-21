@@ -1,10 +1,10 @@
-# 7358 应用入口、弹窗和系统交接
+# 7359 应用入口、弹窗和系统交接
 
 [原 43 条主路径](../routes.md) · [运行配置](readings.md) · [调用位置表](surfaces.tsv) · [工具记录](tools.md)
 
 ## 如何核对
 
-在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。表中行号已随 7358 刷新，对应 2c387387 的应用源码。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
+在仓库根目录执行 `dart run tool/runtime_consumers/surfaces.dart --check`。7359 在 66bde7a1 对 7358 的位置表重跑检查，未发生变化。去掉检查参数会重建清单，逐条复核增删后再更新本页。[扫描器](../../../tool/runtime_consumers/surfaces.dart)使用 Dart 语法树定位已知调用，排除注释、生成文件、翻译文件和 HTTP 客户端的 openUrl。
 
 432 个文件中，72 个文件含 276 个需核对的调用。102 处对话框、25 处弹层、45 处页面跳转、25 处系统交接、79 处提示或可能展示错误的共用调用。同一条路径可以包含多处调用。静态分析包含共用控件、旧布局和非 Android 分支，无法遍历动态回调、所有插件内部弹窗及系统 UI。表中数字不计入已通过的页面或动作数。
 

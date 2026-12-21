@@ -49,3 +49,7 @@ CGO_ENABLED=0 go test -run '^TestRuntime(Consumers|OfflinePreflight)$' -count=5 
 - 未信任时，服务端没有收到解密后的 DNS 问题，应用也没有返回缓存中的答案。
 - 信任时，服务端确实收到查询，应用收到测试用地址 192.0.2.44。
 - 7358 对应的已打补丁内核单测及整组进程隔离回归连续五轮通过。复跑可在构建副本的 core 目录执行 `CGO_ENABLED=0 go test -count=5 -run '^TestRuntimeConsumers$' .`。这轮增加测试，不改应用逻辑。未验证 DNS over QUIC、HTTP/3、外部 DNS、进行中的旧查询或 Android 换网。
+
+## 7359 续验
+
+[切换订阅后的 DNS 和提供方](isolation.md)补充旧请求握手、在途响应、DoQ 与 HTTP/3、失败回退的证据与未验范围。7358 的切换用例只查询新解析器，未能发现旧解析器晚握手的问题。
