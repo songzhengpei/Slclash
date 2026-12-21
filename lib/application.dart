@@ -21,6 +21,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
+import 'package:intl/intl.dart' show Intl;
+
 import 'pages/pages.dart';
 
 class Application extends ConsumerStatefulWidget {
@@ -323,14 +325,20 @@ class ApplicationState extends ConsumerState<Application> {
   }
 
   void _initLink() {
-    linkManager.initAppLinksListen((url) async {
-      final res = await globalState.showMessage(
+    linkManager.initAppLinksListen(
+      confirm: (origin, replaced) => globalState.showMessage(
         title: currentAppLocalizations.addProfile,
         message: TextSpan(
           children: [
+            if (replaced)
+              TextSpan(
+                text: Intl.getCurrentLocale().startsWith('zh')
+                    ? '收到了新链接，请重新确认。\n'
+                    : 'A new link arrived. Please confirm again.\n',
+              ),
             TextSpan(text: currentAppLocalizations.doYouWantToPass),
             TextSpan(
-              text: ' $url ',
+              text: ' $origin ',
               style: context.typography.body.copyWith(
                 color: context.colorScheme.primary,
                 decoration: TextDecoration.underline,
@@ -340,10 +348,13 @@ class ApplicationState extends ConsumerState<Application> {
             TextSpan(text: currentAppLocalizations.createProfile),
           ],
         ),
-      );
-      if (res != true) return;
-      ref.read(profilesActionProvider.notifier).addProfileFormURL(url);
-    });
+      ),
+      install: (url) =>
+          ref.read(profilesActionProvider.notifier).addProfileFormURL(url),
+      failed: () => globalState.showNotifier(
+        currentAppLocalizations.profileUrlInvalidValidationDesc,
+      ),
+    );
   }
 
   void _autoUpdateProfilesTask() {

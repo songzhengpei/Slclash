@@ -1,4 +1,3 @@
-import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -16,7 +15,6 @@ Future<bool> _ensurePreviewCore() =>
 typedef ProfilePreview = ({String yaml, RuntimeDocument document});
 
 Future<ProfilePreview> _generatePreview(int id) async {
-  // Mirror getProfileWithId without presenting raw configuration errors.
   // getProfile already returns the materialized YAML and its digest.
   final container = globalState.container;
   final settings = container
@@ -104,7 +102,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
   @override
   void didUpdateWidget(PreviewProfileView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.previewStyle && oldWidget.profile != widget.profile) {
+    if (oldWidget.profile != widget.profile) {
       _failed = false;
       _document = null;
       contentNotifier.value = null;
@@ -117,18 +115,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      if (widget.previewStyle) {
-        await _generate();
-        return;
-      }
-      final configMap = await globalState.container
-          .read(setupActionProvider.notifier)
-          .getProfileWithId(widget.profile.id);
-      final content = await encodeYamlTask(configMap);
-      if (!mounted) {
-        return;
-      }
-      contentNotifier.value = content;
+      await _generate();
     });
   }
 
@@ -145,7 +132,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
       builder: (_, content, _) {
         final title = widget.profile.realLabel;
 
-        if (widget.previewStyle) {
+        if (widget.previewStyle || _failed || content == '') {
           return EditorPage(
             key: ValueKey((widget.profile.id, content != null)),
             profilePreview: true,
@@ -172,7 +159,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
           );
         }
         return EditorPage(
-          key: const Key('content'),
+          key: ValueKey((widget.profile.id, content != null)),
           title: title,
           content: content,
         );

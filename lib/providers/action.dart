@@ -2236,22 +2236,6 @@ class SetupAction extends _$SetupAction {
     return res;
   }
 
-  Future<String> getProfileWithId(int profileId) async {
-    try {
-      final setupState = await ref.read(setupStateProvider(profileId).future);
-      final patchClashConfig = ref.read(patchClashConfigProvider);
-      final res = await getProfile(
-        setupState: setupState,
-        patchConfig: patchClashConfig,
-        preview: true,
-      );
-      return res.a;
-    } catch (e) {
-      globalState.showNotifier(e.toString());
-    }
-    return '';
-  }
-
   Future<Result<bool>> _requestAdmin(bool enableTun) async {
     final realTunEnable = ref.read(realTunEnableProvider);
     if (enableTun != realTunEnable && realTunEnable == false) {

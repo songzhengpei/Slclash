@@ -18,7 +18,6 @@ dependencies:
   json_annotation: ^4.11.0
   file_picker: ^11.0.2
   mobile_scanner: ^7.0.1
-  app_links: ^7.0.0
   collection: ^1.19.1
   animations: ^2.1.1
   package_info_plus: ^9.0.0

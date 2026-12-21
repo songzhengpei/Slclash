@@ -190,6 +190,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'classic preview uses the same private generation and retry path',
+    (tester) async {
+      var requests = 0;
+      await tester.pumpWidget(
+        _host(
+          PreviewProfileView(
+            profile: _profile,
+            previewStyle: false,
+            ensureCoreReady: () async => true,
+            generateYaml: (_) async {
+              if (++requests == 1) throw StateError('PRIVATE_URL');
+              return _yaml;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PRIVATE_URL'), findsNothing);
+      expect(find.text('Preview unavailable'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      expect(editor.controller!.text, _yaml);
+      expect(editor.readOnly, isTrue);
+    },
+  );
+
   testWidgets('failure stays private, empty YAML and retry are distinct', (
     tester,
   ) async {

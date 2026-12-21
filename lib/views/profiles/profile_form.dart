@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/profile_url.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -7,17 +8,9 @@ import 'package:flutter/material.dart';
 
 import 'url_import_decoration.dart';
 
-const bool useR38 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R38');
+export 'package:fl_clash/common/profile_url.dart';
 
-bool validProfileUrl(String value) {
-  if (RegExp(r'\s').hasMatch(value)) return false;
-  final uri = Uri.tryParse(value);
-  return uri != null &&
-      (uri.scheme == 'https' || uri.scheme == 'http') &&
-      uri.host.isNotEmpty &&
-      uri.port > 0 &&
-      uri.port <= 65535;
-}
+const bool useR38 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R38');
 
 // The scheduler adds this duration to the last update DateTime. Guard both
 // Duration multiplication overflow and DateTime's upper bound.
