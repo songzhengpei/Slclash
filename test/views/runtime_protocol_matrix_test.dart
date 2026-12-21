@@ -110,6 +110,7 @@ const _samples = <String, Map<String, Document>>{
     },
     'anytls': {},
     'mieru': {
+      'port': 443,
       'transport': 'UDP',
       'users': {'example': 'x'},
     },

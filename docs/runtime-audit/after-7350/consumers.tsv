@@ -1039,7 +1039,7 @@ tls/private-key	D3	config.RawTLS.PrivateKey	config/config.go:880@parseTLS	类型
 tuic-server/alpn	D3	config.RawTuicServer.ALPN	config/config.go:1775@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	列表（1）	列表	预计
 tuic-server/authentication-timeout	D3	config.RawTuicServer.AuthenticationTimeout	config/config.go:1774@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	1000	数值（ms）	解析
 tuic-server/certificate	D3	config.RawTuicServer.Certificate	config/config.go:1770@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—		文本	预计
-tuic-server/congestion-controller	D3	config.RawTuicServer.CongestionController	config/config.go:1772@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	文本	预计
+tuic-server/congestion-controller	D3	config.RawTuicServer.CongestionController	config/config.go:1772@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	选项	预计
 tuic-server/cwnd	D3	config.RawTuicServer.CWND	config/config.go:1777@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	未声明	整数	预计
 tuic-server/enable	D3	config.RawTuicServer.Enable	config/config.go:1766@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—	false	开关	解析
 tuic-server/listen	D3	config.RawTuicServer.Listen	config/config.go:1767@parseTuicServer	类型访问	声明和实际绑定分别核对，未测对外可达	—		监听地址	预计

@@ -76,6 +76,21 @@ const _names = <String, String>{
   'max-udp-relay-packet-size': 'UDP 转发包上限',
   'authentication-timeout': '认证超时',
   'congestion-controller': '拥塞控制',
+  'obfs': '混淆',
+  'obfs-password': '混淆密码',
+  'obfs-min-packet-size': '最小包长',
+  'obfs-max-packet-size': '最大包长',
+  'hop-interval': '跳跃间隔',
+  'handshake-timeout': '握手超时',
+  'handshake-mode': '握手模式',
+  'multiplexing': '复用级别',
+  'tcp-idle-timeout': 'TCP 空闲超时',
+  'heartbeat-interval': '心跳间隔',
+  'request-timeout': '请求超时',
+  'udp-relay-mode': 'UDP 转发模式',
+  'disable-sni': '禁用 SNI',
+  'skip-cert-verify': '跳过证书验证',
+  'sni': '服务器名称（SNI）',
   'lazy': '按需检测',
   'dns-hijack': 'DNS 劫持',
   'max-realms': '域数量上限',
@@ -192,6 +207,75 @@ const _groups = [
 
 bool _secret(List<String> p) => p.any(privateOptionName);
 
+String? _datagramLabel(RuntimeFieldSpec spec, RuntimeTranslate t) {
+  final key = spec.path.last;
+  final english = const {
+    'obfs': 'Obfuscation',
+    'obfs-password': 'Obfuscation password',
+    'obfs-min-packet-size': 'Minimum packet size',
+    'obfs-max-packet-size': 'Maximum packet size',
+    'hop-interval': 'Hop interval',
+    'handshake-timeout': 'Handshake timeout',
+    'handshake-mode': 'Handshake mode',
+    'multiplexing': 'Multiplexing',
+    'tcp-idle-timeout': 'TCP idle timeout',
+    'heartbeat-interval': 'Heartbeat interval',
+    'request-timeout': 'Request timeout',
+    'udp-relay-mode': 'UDP relay mode',
+    'congestion-controller': 'Congestion control',
+    'disable-sni': 'Disable SNI',
+    'skip-cert-verify': 'Skip certificate verification',
+    'sni': 'Server name (SNI)',
+    'max-idle-time': 'Idle timeout',
+    'authentication-timeout': 'Authentication timeout',
+  }[key];
+  if (key == 'ports' && spec.datagramType == 'hysteria2') {
+    return t('跳跃端口', 'Hopping ports');
+  }
+  if (key == 'port-range' && spec.datagramType == 'mieru') {
+    return t('端口范围', 'Port range');
+  }
+  if (english == null || spec.datagramType == null) return null;
+  return t(spec.datagramObfs ? '混淆方式' : _names[key]!, english);
+}
+
+// Only show known wire values. An opaque extension in a recognized field
+// remains masked in search, protocol rows and the layer comparison.
+String? _datagramSummary(
+  RuntimeFieldSpec spec,
+  dynamic value,
+  RuntimeTranslate t,
+) {
+  if (value == null) return null;
+  if (spec.datagramChoice) {
+    if (value == '') {
+      return spec.datagramObfs ? t('无', 'None') : t('空', 'Empty');
+    }
+    if (!spec.choices!.contains(value)) return '••••';
+    return switch (value) {
+      'HANDSHAKE_DEFAULT' || 'MULTIPLEXING_DEFAULT' => t('默认', 'Default'),
+      'HANDSHAKE_STANDARD' => t('标准', 'Standard'),
+      'HANDSHAKE_NO_WAIT' => t('不等待', 'No wait'),
+      'MULTIPLEXING_OFF' => t('关闭', 'Off'),
+      'MULTIPLEXING_LOW' => t('低', 'Low'),
+      'MULTIPLEXING_MIDDLE' => t('中', 'Medium'),
+      'MULTIPLEXING_HIGH' => t('高', 'High'),
+      _ => value.toString(),
+    };
+  }
+  if (const {
+        'obfs-min-packet-size',
+        'obfs-max-packet-size',
+      }.contains(spec.path.last) &&
+      spec.datagramType == 'hysteria2') {
+    final length = value.toString();
+    if (RegExp(r'^[0-9]{1,4}$').hasMatch(length) && int.parse(length) <= 2048) {
+      return '$length B';
+    }
+  }
+  return null;
+}
+
 extension _RuntimeFields on _RuntimeViewState {
   List<String> _displayPath(List<String> p) {
     final result = [...p];
@@ -227,6 +311,10 @@ extension _RuntimeFields on _RuntimeViewState {
   String _summary(List<String> p, dynamic v) {
     if (v == null) return '—';
     if (v is Map || v is List) return '${v.length} ${t('项', 'items')}';
+    if (p.length > 1) {
+      final summary = _datagramSummary(RuntimeFieldSpec(draft.values, p), v, t);
+      if (summary != null) return summary;
+    }
     if (v is bool && _disabledFeature(p) != null) {
       return v ? t('已禁用', 'Disabled') : t('未禁用', 'Not disabled');
     }
@@ -244,6 +332,10 @@ extension _RuntimeFields on _RuntimeViewState {
   String _title(List<String> p) {
     final display = _displayPath(p).last;
     if (display != p.last) return display;
+    if (_datagramLabel(RuntimeFieldSpec(draft.values, p), t)
+        case final label?) {
+      return label;
+    }
     if (p.length == 1 && p.first == 'ipv6') return t('内核 IPv6', 'Core IPv6');
     if (deepConfigEquals(p, dnsIpv6Path)) return 'DNS IPv6';
     if (p.first == 'ntp' && p.length == 2) {
@@ -809,6 +901,8 @@ extension _RuntimeFields on _RuntimeViewState {
             (p.length == 2 &&
                 projection.providerSizes(readback).forPath(p) != null)
         ? _notice(p, reading, edited)
+        : RuntimeFieldSpec(draft.values, p).tuicDisableSni
+        ? RuntimeFieldSpec(draft.values, p).decoderNote(t)
         : null;
     final summary = parent is List && value is! Map
         ? _summary(p, value)

@@ -8,6 +8,7 @@ bool _matchesTransport(String field, Object? network) =>
     field == 'ws-headers' && network == 'ws';
 
 bool _proxyFieldAvailable(Map row, String key) {
+  if (!_datagramFieldAvailable(row, key, listener: false)) return false;
   final type = row['type'];
   if (key == 'plugin-opts') return _filled(row['plugin']);
   if (type == 'snell' && key == 'mode') {
@@ -22,7 +23,7 @@ bool _proxyFieldAvailable(Map row, String key) {
 /// A decoder may continue reading a legacy key after a canonical selector
 /// is removed. Keep such edits in YAML, where both spellings are visible.
 bool selectorNeedsYaml(Document root, List<String> path) {
-  final base = path.firstOrNull == 'proxies'
+  final base = const {'proxies', 'listeners'}.contains(path.firstOrNull)
       ? 2
       : path.firstOrNull == 'proxy-providers' &&
             path.length >= 4 &&
@@ -56,6 +57,11 @@ bool selectorNeedsYaml(Document root, List<String> path) {
         alias(row, 'plugin') ||
         alias(row, 'plugin-opts');
   }
+  if (row['type'] == 'hysteria2' && same(field, 'obfs')) {
+    return field != 'obfs' ||
+        alias(row, 'obfs') ||
+        _hy2ObfsFields.any((name) => alias(row, name));
+  }
   final fields = _transportFields[row['type']];
   if (fields != null && same(field, 'network')) {
     return field != 'network' ||
@@ -70,11 +76,20 @@ bool selectorNeedsYaml(Document root, List<String> path) {
 Iterable<String> runtimeSuggestedFields(Document root, List<String> path) {
   final names = runtimeFieldsFor(root, path).keys;
   if (names.isEmpty ||
-      !const {'proxies', 'proxy-providers'}.contains(path.firstOrNull)) {
+      !const {
+        'proxies',
+        'proxy-providers',
+        'listeners',
+      }.contains(path.firstOrNull)) {
     return names;
   }
   final template = runtimePattern(path);
   final value = valueAt(root, path);
+  if (template == 'listeners/*' && value is Map) {
+    return names.where(
+      (key) => _datagramFieldAvailable(value, key, listener: true),
+    );
+  }
   if (template == 'proxies/*' && value is Map) {
     return names.where((key) => _proxyFieldAvailable(value, key));
   }
@@ -163,7 +178,7 @@ const _listenerNeeds = {
   'tuic': ['certificate', 'private-key'],
   'shadowquic': ['jls-upstream'],
   'anytls': <String>[],
-  'mieru': ['transport', 'users'],
+  'mieru': ['port', 'transport', 'users'],
   'sudoku': ['key'],
   'trusttunnel': ['certificate', 'private-key'],
 };
@@ -267,6 +282,7 @@ class RuntimeProtocolDraft {
     }
     final type = before['type'];
     final dependents = switch (key) {
+      'obfs' when type == 'hysteria2' => _hy2ObfsFields,
       'plugin' => const {'plugin-opts'},
       'network' => _transportFields[type] ?? const <String>{},
       'behavior' => const {'payload'},
@@ -348,6 +364,9 @@ class RuntimeProtocolDraft {
       }
     }
     if (pattern == 'proxies/*') return _proxyFieldAvailable(row, key);
+    if (pattern == 'listeners/*') {
+      return _datagramFieldAvailable(row, key, listener: true);
+    }
     if (pattern == 'proxy-groups/*') {
       if (key == 'hash-key') return row['strategy'] != 'round-robin';
       if (key == 'use') {
@@ -409,7 +428,15 @@ class RuntimeProtocolDraft {
       return null;
     }
     if (pattern == 'proxy-groups/*') return _validateGroup();
-    if (has('port') && !validRuntimeRanges(data['port'].toString())) {
+    final listener = pattern == 'listeners/*';
+    final issueForBranch = _validateDatagram(data, listener: listener);
+    if (issueForBranch != null) return issueForBranch;
+    final singlePort =
+        has('port') &&
+        !(!listener &&
+            (type == 'mieru' || type == 'hysteria2') &&
+            _transportInt(data['port']) == 0);
+    if (singlePort && !validRuntimeRanges(data['port'].toString())) {
       return issue('port');
     }
     if (has('transport') && !{'TCP', 'UDP'}.contains(data['transport'])) {
@@ -476,10 +503,10 @@ class RuntimeProtocolDraft {
       );
     }
     if (type == 'mieru') {
-      if (has('port') && has('port-range')) {
+      if (singlePort && has('port-range')) {
         return issue('port / port-range', ProtocolProblem.conflict);
       }
-      if (!has('port') && !has('port-range')) {
+      if (!singlePort && !has('port-range')) {
         return issue('port / port-range', ProtocolProblem.alternative);
       }
       if (has('port-range') &&
@@ -489,22 +516,11 @@ class RuntimeProtocolDraft {
       }
     }
     if (type == 'hysteria' || type == 'hysteria2') {
-      if (!has('port') && !has('ports')) {
+      if (!singlePort && !has('ports')) {
         return issue('port / ports', ProtocolProblem.alternative);
       }
       if (has('ports') && !validRuntimeRanges(data['ports'].toString())) {
         return issue('ports');
-      }
-      if (type == 'hysteria2' && has('obfs') && !has('obfs-password')) {
-        return issue('obfs-password', ProtocolProblem.missing);
-      }
-    }
-    if (type == 'tuic') {
-      if (has('token') && (has('uuid') || has('password'))) {
-        return issue('token / uuid', ProtocolProblem.conflict);
-      }
-      if (!has('token') && (!has('uuid') || !has('password'))) {
-        return issue('token / uuid + password', ProtocolProblem.alternative);
       }
     }
     if (type == 'wireguard' || type == 'masque') {

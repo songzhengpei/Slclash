@@ -1,5 +1,6 @@
 import 'runtime_document.dart';
 import 'runtime_edits.dart';
+import 'runtime_tuic.dart';
 import 'structural_config_diff.dart';
 
 class StaleDraft implements Exception {}
@@ -85,6 +86,8 @@ Future<void> validatePreview(
   if (preview.conflicts.isNotEmpty) {
     throw InvalidDraft(ordinal, 'conflict');
   }
+  final invalidAuth = tuicDocumentIssue(preview.submitted);
+  if (invalidAuth != null) throw InvalidDraft(ordinal, invalidAuth);
   final error = await validate(preview.submitted);
   if (error.isNotEmpty) {
     // Never interpolate transport errors, source contents or parser messages.

@@ -1039,7 +1039,7 @@ tls/private-key	string	文本	""	继承	预计	—
 tuic-server/alpn	list	列表	列表（1）	继承	预计	—
 tuic-server/authentication-timeout	int	数值（ms）	1000	继承	解析	—
 tuic-server/certificate	string	文本	""	继承	预计	—
-tuic-server/congestion-controller	string	文本	未声明	继承	预计	—
+tuic-server/congestion-controller	string	选项	未声明	继承	预计	—
 tuic-server/cwnd	int	整数	未声明	继承	预计	—
 tuic-server/enable	bool	开关	false	继承	解析	—
 tuic-server/listen	string	监听地址	""	继承	预计	—

@@ -6,6 +6,80 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const source = (source: <String, dynamic>{}, normalized: <String, dynamic>{});
   const input = RuntimeInput(source, {}, '1/a', version: 'first');
+  test(
+    'TUIC YAML trial reports only a safe path and skips invalid credentials',
+    () async {
+      const bad = {'type': 'tuic', 'uuid': 'PRIVATE', 'password': 'PRIVATE'};
+      for (final (fields, expected) in <(Document, String)>[
+        (
+          {
+            'proxies': [bad],
+          },
+          'proxies[0].uuid',
+        ),
+        (
+          {
+            'listeners': [
+              {
+                'type': 'tuic',
+                'users': {'PRIVATE': 'x'},
+              },
+            ],
+          },
+          'listeners[0].users',
+        ),
+        (
+          {
+            'tuic-server': {
+              'enable': true,
+              'token': [''],
+            },
+          },
+          'tuic-server.token',
+        ),
+        (
+          {
+            'proxy-providers': {
+              'PRIVATE': {
+                'type': 'inline',
+                'payload': [bad],
+              },
+            },
+          },
+          'proxy-providers[0].payload[0].uuid',
+        ),
+      ]) {
+        final preview = RuntimeDocument(input, {}, fields, {}, false, false);
+        await expectLater(
+          validatePreview(
+            preview,
+            2,
+            (_) async => fail('invalid auth forwarded'),
+          ),
+          throwsA(
+            isA<InvalidDraft>().having((e) => e.field, 'field', expected),
+          ),
+        );
+      }
+      const active = RuntimeDocument(
+        input,
+        {},
+        {
+          'proxies': [
+            {...bad, 'Token': 'active'},
+          ],
+          'tuic-server': {
+            'enable': false,
+            'token': [''],
+          },
+        },
+        {},
+        false,
+        false,
+      );
+      await validatePreview(active, 2, (_) async => '');
+    },
+  );
   const doc = RuntimeDocument(input, {}, {}, {}, false, false);
   const other = RuntimeDocument(
     RuntimeInput(source, {}, '2/b', version: 'second'),

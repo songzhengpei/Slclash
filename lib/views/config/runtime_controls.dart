@@ -258,7 +258,9 @@ class RuntimeFieldControl {
     }
     if (spec.range) {
       if (!validRuntimeRanges(raw) ||
-          spec.pattern == 'proxies/*/ports' && raw.contains('/') ||
+          spec.pattern == 'proxies/*/ports' &&
+              spec.datagramType != 'hysteria2' &&
+              raw.contains('/') ||
           spec.pattern.startsWith('sniffer/') && raw.contains(RegExp('[,/]'))) {
         final hint = spec.rangeHint;
         return fail(t('端口范围无效，例如 $hint', 'Invalid port range. Use $hint'));
@@ -269,6 +271,8 @@ class RuntimeFieldControl {
       final number = int.tryParse(raw, radix: 10);
       final min =
           spec.path.length == 1 ||
+              spec.pattern == 'proxies/*/port' &&
+                  const {'mieru', 'hysteria2'}.contains(spec.datagramType) ||
               {
                 'proxies/*/primary-port',
                 'proxies/*/secondary-port',
@@ -620,7 +624,8 @@ class RuntimeFieldControl {
             options,
             (v) => text = v,
             labels: {
-              if (_secret(spec.path) &&
+              if (spec.datagramObfs) '': t('无', 'None'),
+              if ((_secret(spec.path) || spec.datagramChoice) &&
                   text.isNotEmpty &&
                   !options.contains(text))
                 text: t('保留原值', 'Keep original'),

@@ -136,8 +136,63 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     return true;
   }
 
+  // Alternatives belong together without becoming individually mandatory.
+  // Reordering the visible keys must never add/remove values in the draft.
+  ({String title, String hint, List<String> keys})? get _alternatives {
+    if (!main) return null;
+    return switch ((model.pattern, model.row['type'])) {
+      ('proxies/*', 'hysteria2') => (
+        title: t('连接端口', 'Server ports'),
+        hint: t('端口和跳跃端口至少填一项，可同时设置。', 'Set a port, hopping ports, or both.'),
+        keys: const ['port', 'ports', 'hop-interval'],
+      ),
+      ('proxies/*', 'mieru') => (
+        title: t('连接端口', 'Server ports'),
+        hint: t('端口和端口范围只能选一项。', 'Choose either a port or a port range.'),
+        keys: const ['port', 'port-range'],
+      ),
+      ('proxies/*', 'tuic') => (
+        title: t('身份验证', 'Authentication'),
+        hint: t(
+          'v4 使用令牌，v5 使用 UUID 和密码。',
+          'Use a token for v4 or a UUID and password for v5.',
+        ),
+        keys: const ['token', 'uuid', 'password'],
+      ),
+      ('listeners/*', 'tuic') => (
+        title: t('客户端认证', 'Client authentication'),
+        hint: t(
+          '两种认证可同时配置。均为空时，即使端口已监听也无法验证客户端。',
+          'Both methods can be used together. With neither configured, a bound listener cannot authenticate clients.',
+        ),
+        keys: const ['token', 'users'],
+      ),
+      _ => null,
+    };
+  }
+
   String _label(List<String> p) {
     final key = p.last;
+    if (main && p.length == path.length + 1) {
+      final label = switch ((model.pattern, model.row['type'], key)) {
+        ('proxies/*', 'hysteria2', 'ports') => t('跳跃端口', 'Hopping ports'),
+        ('proxies/*', 'hysteria2', 'hop-interval') => t('跳跃间隔', 'Hop interval'),
+        ('proxies/*', 'mieru', 'port-range') => t('端口范围', 'Port range'),
+        ('proxies/*', 'mieru', 'transport') => t('传输协议', 'Transport'),
+        ('proxies/*', 'tuic', 'token') ||
+        ('listeners/*', 'tuic', 'token') => t('v4 令牌', 'v4 token'),
+        ('proxies/*', 'tuic', 'uuid') => 'v5 UUID',
+        ('proxies/*', 'tuic', 'password') => t('v5 密码', 'v5 password'),
+        ('listeners/*', 'tuic', 'users') => t('v5 用户', 'v5 users'),
+        ('listeners/*', 'tuic', 'certificate') => t(
+          '服务端证书',
+          'Server certificate',
+        ),
+        ('listeners/*', 'tuic', 'private-key') => t('证书私钥', 'Private key'),
+        _ => null,
+      };
+      if (label != null) return label;
+    }
     switch (runtimePattern(p)) {
       case 'proxies/*/obfs-opts':
         return t('混淆设置', 'Obfuscation');
@@ -193,9 +248,15 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     if (key == 'skip-cert-verify') {
       return t('跳过证书验证', 'Skip certificate verification');
     }
+    if (key == 'rule' && model.pattern == 'listeners/*') {
+      return t('指定子规则', 'Sub-rules');
+    }
     if (key == 'port') return t('端口', 'Port');
     if (key == 'proxies' && p.first == 'proxy-groups') {
       return t('组内成员', 'Members');
+    }
+    if (_datagramLabel(RuntimeFieldSpec(model.root, p), t) case final label?) {
+      return label;
     }
     return t(_names[key] ?? key, key);
   }
@@ -209,6 +270,10 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         p.last == 'mode' &&
         RuntimeFieldSpec(model.root, p).choices?.contains(value) == true) {
       return value.toString();
+    }
+    if (_datagramSummary(RuntimeFieldSpec(model.root, p), value, t)
+        case final summary?) {
+      return summary;
     }
     if (_secret(p) || value.toString().contains('://')) return '••••';
     if (value is bool) return value ? t('开启', 'On') : t('关闭', 'Off');
@@ -228,7 +293,37 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
   }
 
   String _issue(ProtocolIssue issue) {
-    final field = issue.field;
+    if (main && model.row['type'] == 'tuic') {
+      switch (issue.field) {
+        case 'token / uuid + password':
+          return t(
+            '请填 v4 令牌，或同时填 v5 UUID 和密码',
+            'Enter a v4 token or both a v5 UUID and password.',
+          );
+        case 'token / uuid':
+          return t('v4 和 v5 认证只能选一种', 'Choose either v4 or v5 authentication.');
+        case 'uuid':
+          return t('请检查 v5 UUID 格式', 'Check the v5 UUID format.');
+        case 'users':
+          return t(
+            '请检查 v5 用户的 UUID 是否有效且唯一，密码不能为空',
+            'Use a valid, unique UUID and a nonempty password for each v5 user.',
+          );
+        case 'token':
+          return t('请检查 v4 令牌，不能包含空值', 'Check v4 tokens for empty values.');
+      }
+    }
+    if (main && issue.field == 'port / port-range') {
+      return issue.problem == ProtocolProblem.conflict
+          ? t('端口和端口范围不能同时使用', 'Choose either a port or a range.')
+          : t('请填端口或端口范围', 'Enter a port or a port range.');
+    }
+    if (main && issue.field == 'port / ports') {
+      return t('请填端口或跳跃端口', 'Enter a port or hopping ports.');
+    }
+    final field = main && model.fields.containsKey(issue.field)
+        ? _label([...path, issue.field])
+        : issue.field;
     return switch (issue.problem) {
       ProtocolProblem.missing => t('请填写 $field', 'Required · $field'),
       ProtocolProblem.conflict => t('$field 不能同时使用', 'Incompatible · $field'),
@@ -416,7 +511,7 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
     if (next != null && mounted) await _open([...path, next]);
   }
 
-  Widget _row(String key, int index, int length, Set<String> required) {
+  Widget _row(String key, int index, int length, Set<int> starts) {
     final p = [...path, key];
     final parent = current;
     final value = valueAt(model.root, p);
@@ -443,8 +538,8 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
             note != null && value == null && !locked
         ? ''
         : _summary(p, value);
-    final groupStart = index == 0 || index == required.length;
-    final groupEnd = index == length - 1 || index + 1 == required.length;
+    final groupStart = starts.contains(index);
+    final groupEnd = index == length - 1 || starts.contains(index + 1);
     final radius = BorderRadius.vertical(
       top: Radius.circular(groupStart ? 19 : 0),
       bottom: Radius.circular(groupEnd ? 19 : 0),
@@ -496,7 +591,9 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                       child: Text(
                         summary,
                         textAlign: TextAlign.end,
-                        maxLines: _secret(p) ? 1 : 2,
+                        maxLines: _secret(p) || key == 'sni' || key == 'server'
+                            ? 1
+                            : 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.typography.supporting.copyWith(
                           color: colors.textSecondary,
@@ -568,8 +665,22 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         ? model.requiredFields.toSet()
         : <String>{if (snell || plugin) ...pluginRequired(selectedPlugin)};
     final fields = runtimeFieldsFor(model.root, path);
+    final alternatives = _alternatives;
+    final groupedKeys = {
+      for (final key in alternatives?.keys ?? const <String>[])
+        if (!required.contains(key) &&
+            (model.row.containsKey(key) ||
+                fields.containsKey(key) && _available(key)))
+          key,
+    };
+    final starts = <int>{
+      0,
+      required.length,
+      required.length + groupedKeys.length,
+    };
     final keys = <String>{
       ...required,
+      ...groupedKeys,
       if (snell) 'mode',
       if (data is Map) ...data.keys.cast<String>(),
       if (data is Map) ...fields.keys.where(_available),
@@ -678,12 +789,15 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                     data is List ? '$index' : keys[index],
                     index,
                     count,
-                    required,
+                    starts,
                   );
-                  if ((!main && required.isEmpty) ||
-                      index != 0 && index != required.length) {
+                  if ((!main && required.isEmpty) || !starts.contains(index)) {
                     return row;
                   }
+                  final group =
+                      index == required.length && groupedKeys.isNotEmpty
+                      ? alternatives
+                      : null;
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -699,13 +813,23 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
                           child: Text(
                             index == 0
                                 ? t('必填项', 'Required')
-                                : t('其他设置', 'Options'),
+                                : group?.title ?? t('其他设置', 'Options'),
                             style: c.typography.sectionTitle.copyWith(
                               color: colors.textSecondary,
                             ),
                           ),
                         ),
                       ),
+                      if (group != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                          child: Text(
+                            group.hint,
+                            style: c.typography.supporting.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
                       row,
                     ],
                   );
