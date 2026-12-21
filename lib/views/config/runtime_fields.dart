@@ -292,10 +292,14 @@ String? _datagramSummary(
   RuntimeTranslate t,
 ) {
   if (value == null) return null;
-  if (spec.packetRelay && value == 'quic') {
-    return t('QUIC 单向流', 'QUIC stream');
+  if (spec.packetRelay) {
+    return switch (value) {
+      'quic' => t('单向流', 'QUIC stream'),
+      'native' => t('数据报', 'QUIC datagrams'),
+      _ => '••••',
+    };
   }
-  if (spec.packetVersion || spec.packetEncoding || spec.packetRelay) {
+  if (spec.packetVersion || spec.packetEncoding) {
     return spec.packetChoiceLabel(value.toString(), t) ?? '••••';
   }
   if (spec.packetFlag) {
