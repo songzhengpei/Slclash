@@ -36,6 +36,7 @@ class MihomoPatcher {
       'atomic-access.patch',
       'atomic-resolver.patch',
       'profile-trust.patch',
+      'plugin-trust.patch',
     ];
 
     // Later patches can change lines introduced by earlier ones. Check the

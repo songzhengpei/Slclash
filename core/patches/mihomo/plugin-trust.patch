@@ -1,0 +1,83 @@
+diff --git a/adapter/outbound/profile_trust_test.go b/adapter/outbound/profile_trust_test.go
+new file mode 100644
+index 0000000..29a058b
+--- /dev/null
++++ b/adapter/outbound/profile_trust_test.go
+@@ -0,0 +1,53 @@
++package outbound
++
++import (
++	"crypto/x509"
++	"testing"
++
++	"github.com/metacubex/mihomo/component/ca"
++)
++
++func TestProfilePluginRoots(t *testing.T) {
++	original := ca.GetCertPool()
++	defer ca.PublishCertPool(original)
++	roots := x509.NewCertPool()
++	base := BasicOption{TrustRoots: roots}
++	for _, plugin := range []string{"jls", "restls", "shadow-tls"} {
++		t.Run(plugin, func(t *testing.T) {
++			opts := map[string]any{"host": "example.com", "password": "fixture"}
++			switch plugin {
++			case "jls":
++				opts["username"] = "fixture"
++			case "restls":
++				opts["version-hint"] = "tls13"
++			}
++			ss, err := NewShadowSocks(ShadowSocksOption{BasicOption: base, Name: "SS", Server: "127.0.0.1", Port: 443, Cipher: "aes-128-gcm", Password: "fixture", Plugin: plugin, PluginOpts: opts})
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer ss.Close()
++			opts["mode"] = plugin
++			sn, err := NewSnell(SnellOption{BasicOption: base, Name: "SN", Server: "127.0.0.1", Port: 443, Psk: "fixture", ObfsOpts: opts})
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer sn.Close()
++			ca.ResetCertificate()
++			var ssRoots, snRoots *x509.CertPool
++			switch plugin {
++			case "jls":
++				ssRoots, snRoots = ss.jlsConfig.RootCAs, sn.jlsConfig.RootCAs
++			case "restls":
++				ssRoots, snRoots = ss.restlsConfig.RootCAs, sn.restlsConfig.RootCAs
++			case "shadow-tls":
++				ssRoots, snRoots = ss.shadowTLSOption.RootCAs, sn.shadowTLSOption.RootCAs
++			}
++			if ssRoots != roots {
++				t.Error("Shadowsocks plugin lost profile roots")
++			}
++			if snRoots != roots {
++				t.Error("Snell plugin lost profile roots")
++			}
++		})
++	}
++}
+diff --git a/adapter/outbound/shadowsocks.go b/adapter/outbound/shadowsocks.go
+index 55bb704..b3cf508 100644
+--- a/adapter/outbound/shadowsocks.go
++++ b/adapter/outbound/shadowsocks.go
+@@ -464,6 +464,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
+ 		if err != nil {
+ 			return nil, fmt.Errorf("ss %s initialize jls-plugin error: %w", addr, err)
+ 		}
++		jlsConfig.RootCAs = option.TrustRoots
+ 		jlsConfig.ClientFingerprint = option.ClientFingerprint
+ 	} else if option.Plugin == kcptun.Mode {
+ 		obfsMode = kcptun.Mode
+diff --git a/adapter/outbound/snell.go b/adapter/outbound/snell.go
+index c23d661..71da61e 100644
+--- a/adapter/outbound/snell.go
++++ b/adapter/outbound/snell.go
+@@ -242,6 +242,7 @@ func NewSnell(option SnellOption) (*Snell, error) {
+ 		if err != nil {
+ 			return nil, fmt.Errorf("snell %s initialize jls-plugin error: %w", addr, err)
+ 		}
++		jlsConfig.RootCAs = option.TrustRoots
+ 		jlsConfig.ClientFingerprint = option.ClientFingerprint
+ 	default:
+ 		return nil, fmt.Errorf("snell %s obfs mode error: %s", addr, obfsOption.Mode)

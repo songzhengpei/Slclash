@@ -75,6 +75,7 @@ CONTRACTS = {
     "atomic-access.patch": ("adapter/inbound", ("TestAccessPolicyReload", "TestAccessPolicyFreezesAuthentication")),
     "atomic-resolver.patch": ("component/resolver", ("TestDNSGeneration",)),
     "profile-trust.patch": ("component/ca", ("TestTrustPoolIsolation",)),
+    "plugin-trust.patch": ("adapter/outbound", ("TestProfilePluginRoots",)),
 }
 
 
