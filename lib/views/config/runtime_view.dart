@@ -1182,7 +1182,7 @@ class _RuntimeViewState extends ConsumerState<RuntimeView>
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                      const SlIcon(SurgeIcons.down, size: 20),
                     ],
                   ),
                 ),
