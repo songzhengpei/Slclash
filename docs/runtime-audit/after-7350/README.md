@@ -2,6 +2,27 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7356 阶段交付
+
+[应用及构建源码 24af3994](https://github.com/songzhengpei/Slclash/commit/24af3994c86394e6c39db2ac1e7549c18fa02963) · [端口对比与八张截图](services.md) · [规则实测](controls.md) · [嗅探实测](consumers.md) · [独立复核](independent.md) · [逐项验收](tasks.csv)
+
+|原来的问题|7356 的变化|
+|---|---|
+|配置已提交，实际服务不一定占到了端口。|核对旧式服务、顶层转发、控制器和 DNS 双协议。失败拒绝确认，符合条件时恢复上一版。端口 0 保留内部 DNS。|
+|控制器密钥更新后，旧长连接可能继续收到数据。|回收旧会话及其升级连接。默认代理入口在接入时固定访问与认证策略。|
+|切换解析配置时，旧请求可能查到新 Hosts。|一起发布解析器、服务、映射和 Hosts。后台读写增加竞争回归。|
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7356/SlClash7356.apk)|`aeb454588c5d116a9b93c13cd960c05e3831d6820b3189f86f8554353903340e`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7356/SlClash7356.zip)|`8144effc89fcc922c65d69d1547ac49703090d952013169ae5ea2031b3f1a0b5`|
+
+[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7356/SHA256.txt)、APK 和 ZIP 均已从公开直链下载并逐字节比对。包名 com.slclash.app.qa17.profile，版本码 1793167356。QA17 证书与 7354 一致，旧包保留。重新签名后 1,032 个有效载荷条目一致，12 个 ARM64 原生库通过 16 KiB 对齐检查，解压 APK 一致。扫描未发现私密样本和签名私钥。7355 在主机竞争检测发现问题后仅作内部对照，未公开。
+
+**验证范围**　Flutter 全仓通过 2,534 项，3 项既有跳过，分析 95 条提示，无错误或警告。Profile 参数的运行状态页面测试 43 项通过。干净副本首次运行 Go 缺少由 Flutter 生成的合成样本，补齐后通过。加入延迟握手测试后的 Go 四包共 169 个通过事件，含子测试。另有 40 项内核补丁检查、3 项 Android DNS 和 5 项 TUN 主机检查、9 项检查脚本测试、10 项构建工具测试。重放全部 17 个补丁通过。
+
+**附加核对**　应用构建提交之后仅增加测试与记录。4fb6d1eb 验证全部 37 种规则，4ccdf4f4 验证合成 HTTP 和 TLS 嗅探。加入嗅探后运行切换测试通过 3 轮竞争检测，访问、解析、控制器专项各 5 轮。未验证手机 VPN 实际接管、跨用户、换网、长期运行、真实渠道升级和全部应用交互。没有触发正式版或 Beta 发布。
+
 ## 7354 阶段交付
 
 [业务源码 8da75c9f](https://github.com/songzhengpei/Slclash/commit/8da75c9fd1c8d946cc8ddb2c7aad126284054563) · [前后对比与四张样图](dns-clock.md) · [独立复核](independent.md) · [进度表](tasks.csv)
