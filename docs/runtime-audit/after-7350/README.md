@@ -2,6 +2,23 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7357 阶段交付
+
+[前后对比与六张截图](edits.md) · [构建源码 5cd2bcdb](https://github.com/songzhengpei/Slclash/commit/5cd2bcdbe059f9a0b1139d1f5d50e8574dbfb753) · [入口审查](surfaces.md) · [独立复核](independent.md)
+
+- 运行页区分 Android 保活限制、保存值和 QUIC、IP4P 进程开关。回环服务核对资源请求头、条件请求和失败恢复。
+- 修复组改名、历史共享规则、开关归属、复杂条件、快速填充和立即返回时可能丢失的编辑。访问控制导入前核对来源与目标。
+- 修复换订阅后部分节点错误沿用上一份自定义证书的情况。若使用自定义 CA，建议优先安装本版。已在本机回环服务复现旧问题并确认修复。
+
+|文件|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7357/SlClash7357.apk)|`ef5318e65cb65663cd6ffc9662288764f2fa2f5b261d2c9d84a6af81862b43db`|
+|[备用 ZIP](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7357/SlClash7357.zip)|`1809749069c0a91ebfc47e6f3deab6970c3a679540dd2d7d737b29d7c2c64f8b`|
+
+沿用 QA17 独立签名，包名 `com.slclash.app.qa17.profile`，版本码 `1793167357`。12 个 ARM64 原生库完成 16 KiB 对齐检查，ZIP 内 APK 与直链相同。已回下载 APK、ZIP 和[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7357/SHA256.txt)，三者均与本地产物逐字节一致。历史分支保留。没有触发正式版或 Beta 渠道发布。
+
+全仓 Flutter 2,579 项通过，3 项原有跳过。Go 运行测试和竞争检测通过。详见[回归范围](edits.md)。仍待外部协议、真机网络、渠道升级及第 1、3、7 天观察，不作最终验收。
+
 ## 7356 阶段交付
 
 [应用及构建源码 24af3994](https://github.com/songzhengpei/Slclash/commit/24af3994c86394e6c39db2ac1e7549c18fa02963) · [端口对比与八张截图](services.md) · [规则实测](controls.md) · [嗅探实测](consumers.md) · [独立复核](independent.md) · [逐项验收](tasks.csv)
