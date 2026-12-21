@@ -332,13 +332,20 @@ class _RuntimeProtocolEditorState extends State<RuntimeProtocolEditor> {
         : list
         ? '#${index + 1}'
         : _label(p);
+    final note = RuntimeFieldSpec(model.root, p).decoderNote(t);
     final subtitle = locked
         ? t('由应用托管', 'Managed by app')
-        : RuntimeFieldSpec(model.root, p).decoderNote(t) ??
+        : note ??
               (main && !model.available(key)
                   ? t('此分支未使用，保留原值', 'Inactive. Original retained')
                   : null);
-    final summary = list && !nested && !_secret(p) ? '' : _summary(p, value);
+    // An omitted option already has its decoder seed on the left. Let
+    // that explanation use the full width instead of repeating "Unset".
+    final summary =
+        list && !nested && !_secret(p) ||
+            note != null && value == null && !locked
+        ? ''
+        : _summary(p, value);
     final groupStart = index == 0 || index == required.length;
     final groupEnd = index == length - 1 || index + 1 == required.length;
     final radius = BorderRadius.vertical(

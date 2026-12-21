@@ -214,10 +214,7 @@ class RuntimeFieldSpec {
       num() when unit != null => '$initial $unit',
       _ => initial.toString(),
     };
-    return t(
-      '未填写时，内核解码初值为 $label',
-      'Initial decoder value when omitted · $label',
-    );
+    return t('内核解码初值 · $label', 'Initial decoder value when omitted · $label');
   }
 
   String? get schema {
