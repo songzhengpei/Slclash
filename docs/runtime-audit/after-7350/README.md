@@ -2,6 +2,26 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7353 阶段交付
+
+[应用源码 14cca559](https://github.com/songzhengpei/Slclash/commit/14cca55906edcdae27d92059c6b8395dcffce803) · [独立复核](independent.md) · [逐项进度](tasks.csv)
+
+|原来|本轮改动和验证|
+|---|---|
+|规则集即使为空，也只能看到已声明的规则|在预计出站和各提供方明细中显示内核报告的数量。运行版本不符或有未应用的草稿时不挪用旧值。[四主题对照](providers.md)|
+|更新规则集时，读取计数和请求匹配可能与更新并发读写|在固定内核复现，增加一处原子快照补丁，读操作各自使用同一份策略。已复跑并发检测。[复核记录](independent.md)|
+|浏览器导入链接可能进入日志和确认框，旧版预览失败可能显示原始错误|改用 Android 内存传递，确认显示来源网站。若地址变化，重新请求确认。统一预览重试。无法撤回旧日志。[弹窗和入口](surfaces.md)|
+|更新逻辑缺少线上旧记录与现有发布模板的联合验证|用公开历史记录和两套模板离线验证，覆盖同通道和手动切换。[更新测试](surfaces.md)|
+
+|下载内容|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7353/SlClash7353.apk)|`8b8532a9dd5a1c134190ffe3d0dad6f34f45f8fd85e8d85562504ecfb9a941d8`|
+|[ZIP 内含相同 APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7353/SlClash7353.zip)|`bd13defa7343d7f5d7537553da0646d749398ce954da8259d8e2972036bdbc01`|
+
+[校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7353/SHA256.txt)、APK 和 ZIP 已从公开地址下载并逐字节核对。旧版保留。包名 com.slclash.app.qa17.profile，versionCode 1793167353，签名沿用 QA17。验证 1,032 个签名以外的条目、12 个 ARM64 原生库、16 KiB 对齐及 ZIP 解包。核对新接收器和提供方代码已入包，旧插件日志标记不在包中。扫描未检出私密样本和签名私钥。
+
+Flutter 全仓 2511 项通过，3 项原有跳过分别为主机 QuickJS 不可用、RawConfig 未知顶层键、RawDNS 与 RawTun 未知同级键。静态检查 95 条提示，无错误或警告。Android JVM 共 342 项通过，其中 app 43、service 254、common 45。Go 固定补丁副本四个包共 168 个通过事件，含子测试。未触发正式版或 Beta 发布。实机安装、系统交接、网络切换与长期运行仍待验证。
+
 ## 7352 阶段交付
 
 [应用源码 e2780722](https://github.com/songzhengpei/Slclash/commit/e2780722023e128f048386591c408a0b6fd77a7e) · [本轮独立复核](independent.md) · [逐项进度](tasks.csv)

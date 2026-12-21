@@ -325,6 +325,87 @@ void main() {
     expect(container.read(appSettingProvider).developerMode, isTrue);
     await tester.pump(const Duration(seconds: 5));
   });
+  for (final large in [false, true]) {
+    testWidgets(
+      'developer actions require distinct consent and support back, large=$large',
+      (tester) async {
+        final previous = globalState.isPre;
+        addTearDown(() => globalState.isPre = previous);
+        globalState.isPre = true;
+        final container = await _mount(
+          tester,
+          const DeveloperView(renewal: true),
+          large: large,
+        );
+        final before = container.read(appSettingProvider);
+        final labels = AppLocalizations.current;
+        final actions = {
+          labels.crashTest: labels.confirmForceCrashCore,
+          labels.clearData: labels.confirmClearAllData,
+        };
+        for (final entry in actions.entries) {
+          final trigger = find.text(entry.key);
+          await tester.ensureVisible(trigger);
+          await tester.pumpAndSettle();
+          await tester.tap(trigger);
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(entry.value, findRichText: true),
+            findsWidgets,
+          );
+          for (final other in actions.values.where(
+            (value) => value != entry.value,
+          )) {
+            expect(
+              find.textContaining(other, findRichText: true),
+              findsNothing,
+            );
+          }
+          if (entry.key == labels.crashTest) {
+            await tester.binding.handlePopRoute();
+          } else {
+            await tester.ensureVisible(find.text(labels.cancel));
+            await tester.tap(find.text(labels.cancel));
+          }
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining(entry.value, findRichText: true),
+            findsNothing,
+          );
+          expect(find.byType(DeveloperView), findsOneWidget);
+          expect(container.read(appSettingProvider), before);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+  }
+  for (final large in [false, true]) {
+    testWidgets(
+      'external project link can be cancelled or dismissed, large=$large',
+      (tester) async {
+        await _mount(tester, const AboutView(renewal: true), large: large);
+        final labels = AppLocalizations.current;
+        const url = 'https://github.com/MetaCubeX/mihomo/tree/v1.19.34';
+        for (final back in [false, true]) {
+          final attempt = globalState.openUrl(url);
+          await tester.pumpAndSettle();
+          expect(find.text(url), findsOneWidget);
+          expect(find.text(labels.externalLink), findsWidgets);
+          if (back) {
+            await tester.binding.handlePopRoute();
+          } else {
+            await tester.ensureVisible(find.text(labels.cancel));
+            await tester.tap(find.text(labels.cancel));
+          }
+          await tester.pumpAndSettle();
+          await attempt;
+          expect(find.text(url), findsNothing);
+          expect(find.byType(AboutView), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+  }
   testWidgets('factory reset cancellation preserves local settings', (
     tester,
   ) async {
