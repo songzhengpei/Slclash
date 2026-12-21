@@ -7,6 +7,7 @@ import sys
 ROOT = Path('core/Clash.Meta')
 SCHEMA = defaultdict(dict)
 ITEMS = {}
+DECLARATIONS = defaultdict(set)
 VARIANTS = defaultdict(dict)
 
 
@@ -25,6 +26,7 @@ def decoder_types(file):
 
 def fields(folder, tag, target, roots, variants=None):
     structs = {}
+    names = {}
     aliases = {}
     for file in sorted((ROOT / folder).glob('*.go')):
         if file.name.endswith(('_test.go', '_stub.go')):
@@ -37,6 +39,7 @@ def fields(folder, tag, target, roots, variants=None):
                 match = re.match(r'^\s*\w+\s+(.+?)\s+`[^`]*?\b' + tag + r':"([^",]*)', line)
                 if match and match[2] not in ('', '-'):
                     rows.append((match[2], match[1].lstrip('*')))
+                    names[name, match[2]] = line.split()[0]
                 elif embedded := re.fullmatch(r'\s*\*?(\w+Option)\s*', line):
                     rows.append((None, embedded[1]))
             structs[name] = rows
@@ -70,13 +73,16 @@ def fields(folder, tag, target, roots, variants=None):
             if variant is not None:
                 variant[path][key] = kind(tp)
             child = '/'.join(filter(None, (path, key)))
+            DECLARATIONS[child].add(f'{folder}.{name}.{names[name, key]}')
             if 'OrderedMap' in tp:
                 tp = 'map[string]any'
             while tp.startswith(('[]', 'map[string]')):
                 tp = tp[2:] if tp.startswith('[]') else tp[len('map[string]'):]
                 tp = tp.lstrip('*')
                 merge(ITEMS, child, kind(tp))
+                parent = child
                 child += '/*'
+                DECLARATIONS[child].update(DECLARATIONS[parent])
             visit(tp, child, variant, (*seen, name))
 
     for name in roots:
