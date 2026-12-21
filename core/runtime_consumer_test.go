@@ -34,6 +34,9 @@ func TestRuntimeConsumers(t *testing.T) {
 	isRunning = true
 	t.Run("switch", checkRuntimeSwitch)
 	t.Run("dns", checkResolver)
+	t.Run("inbound", checkInbound)
+	t.Run("lifecycle", checkListenerLifecycle)
+	t.Run("range", checkRangeRollback)
 }
 
 func installFixture(t *testing.T, body string) map[string]any {

@@ -614,6 +614,7 @@ func handleStartLog() {
 				if logData.LogLevel < log.Level() {
 					continue
 				}
+				logData.Payload = inboundLogLine(logData.Payload)
 				batch = append(batch, logData)
 				if len(batch) >= logEventBatchMaxSize {
 					flush()

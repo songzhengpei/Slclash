@@ -67,6 +67,9 @@ func checkRuntimeReferences(c *config.RawConfig) string {
 			if !acceptedType(row["type"], section.kinds) {
 				return fmt.Sprintf("%s[%d].type", section.key, i)
 			}
+			if section.key == "listeners" && invalidTunnelNetwork(row) {
+				return fmt.Sprintf("listeners[%d].network", i)
+			}
 			name, _ := row["name"].(string)
 			if name == "" || names[name] {
 				return fmt.Sprintf("%s[%d].name", section.key, i)

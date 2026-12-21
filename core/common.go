@@ -88,6 +88,10 @@ func updateListeners() error {
 	listeners := currentConfig.Listeners
 	general := currentConfig.General
 	listener.PatchInboundListeners(listeners, tunnel.Tunnel, true)
+	listener.PatchTunnel(currentConfig.Tunnels, tunnel.Tunnel)
+	if err := checkInbounds(currentConfig, currentGroups.inboundNames); err != nil {
+		return err
+	}
 
 	allowLan := general.AllowLan
 	listener.SetAllowLan(allowLan)
@@ -324,6 +328,7 @@ func applyConfigLocked(params *SetupParams) error {
 type groupManifest struct {
 	targetIndex             map[string]int
 	names                   []string
+	inboundNames            []string
 	explicitFallbackMembers map[string]bool
 }
 
@@ -358,6 +363,13 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 			}
 		}
 	}
+	for i, row := range raw.Listeners {
+		if invalidTunnelNetwork(row) {
+			return nil, groups, fmt.Errorf("listeners[%d].network", i)
+		}
+		name := fmt.Sprint(row["name"])
+		groups.inboundNames = append(groups.inboundNames, name)
+	}
 	next, err := config.ParseRawConfig(raw)
 	return next, groups, err
 }
@@ -374,12 +386,31 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL
 	}
+	releaseChangedPorts(next.General)
+	observeInbounds(next)
 	currentConfig, currentGroups = next, groups
 	activeConfigSHA = ""
-	hub.ApplyConfig(currentConfig)
+	if isRunning {
+		hub.ApplyConfig(currentConfig)
+	} else {
+		// hub.ApplyConfig forces ports open, even when the Android session
+		// owner has not yet authorized start. Keep these for updateListeners.
+		staged := *next
+		g := *next.General
+		g.Port, g.SocksPort, g.MixedPort, g.RedirPort, g.TProxyPort = 0, 0, 0, 0, 0
+		g.ShadowSocksConfig, g.VmessConfig, g.TuicServer = "", "", LC.TuicServer{}
+		staged.General, staged.Listeners, staged.Tunnels = &g, nil, nil
+		hub.ApplyConfig(&staged)
+	}
 	externalProviders.AdvanceLocked(true)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)
+	if isRunning {
+		if err := checkInbounds(next, groups.inboundNames); err != nil {
+			stopListeners()
+			return err
+		}
+	}
 	if err := updateListeners(); err != nil {
 		return err
 	}

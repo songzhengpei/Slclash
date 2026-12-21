@@ -5,6 +5,10 @@ import "testing"
 func TestRuntimeOfflinePreflight(t *testing.T) {
 	active := currentConfig
 	for input, want := range map[string]string{
+		"listeners: [{type: tunnel, name: t, network: []}]":                                   "listeners[0].network",
+		"listeners: [{type: tunnel, name: t, network: [tcp, bad]}]":                           "listeners[0].network",
+		"listeners: [{type: tunnel, name: t, network: [udp, udp]}]":                           "listeners[0].network",
+		"listeners: [{type: tunnel, name: t, network: [udp, tcp], target: '127.0.0.1:80'}]":   "",
 		"rules: [\"IP-CIDR,not-a-cidr,DIRECT\"]":                                              "rules[0]",
 		"rules: [\"DST-PORT,99999,DIRECT\"]":                                                  "rules[0]",
 		"rules: [\"AND,((RULE-SET,private),(DOMAIN,example.org)),DIRECT\"]":                   "rules[0]",
