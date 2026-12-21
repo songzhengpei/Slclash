@@ -28,6 +28,8 @@
 
 [`legacy-bind.patch`](legacy-bind.patch) shares the app's existing named-listener socket reservation code with the legacy listener constructors. A failed TCP bind had left a live UDP worker before the constructor returned, beyond the reach of wrapper cleanup. VMess stops its service on startup failure. Unchanged TUIC requests retain the listener even when its effective datagram limit differs from the requested one.
 
+[`embedded-controller.patch`](embedded-controller.patch) exposes the existing private HTTP router and socket binding to the app. The app must verify ownership before acknowledgement and defer Serve until dependencies pass. The global background start function in the pinned dependency supports neither.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).

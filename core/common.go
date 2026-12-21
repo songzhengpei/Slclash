@@ -17,8 +17,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/hub"
-	"github.com/metacubex/mihomo/hub/route"
+	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/log"
@@ -39,6 +38,7 @@ var (
 	currentGroups  groupManifest
 	version        = 0
 	isRunning      = false
+	servicesReady  bool // accepted session, independent of document readback identity
 	defaultTestURL = constant.DefaultTestURL
 	runLock        sync.Mutex
 	mBatch, _      = batch.New[bool](context.Background(), batch.WithConcurrencyNum[bool](50))
@@ -117,10 +117,14 @@ func updateListeners() error {
 	if runtime.GOOS != "android" {
 		listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 	}
-	return verifyConfiguredListeners()
+	if err := verifyConfiguredListeners(); err != nil {
+		return err
+	}
+	return reserveController()
 }
 
 func stopListeners() {
+	closeController()
 	clockService.ReCreateNTPService("", 0, "", nil, false)
 	listener.ReCreateMixed(0, tunnel.Tunnel)
 	listener.PatchInboundListeners(map[string]constant.InboundListener{}, tunnel.Tunnel, true)
@@ -180,10 +184,23 @@ func updateConfig(params *UpdateParams) error {
 	defer runLock.Unlock()
 	// The legacy update endpoint does not carry a matching document.
 	activeConfigSHA = ""
-	return updateConfigLocked(params)
+	if currentConfig == nil {
+		return errors.New("no runtime config")
+	}
+	if isRunning && !servicesReady {
+		return errors.New("runtime not ready")
+	}
+	err := updateConfigLocked(params)
+	if err == nil {
+		serveController()
+	}
+	return err
 }
 
 func updateConfigLocked(params *UpdateParams) error {
+	if params.ExternalController != nil && (!validController(*params.ExternalController) || currentConfig.Controller == nil) {
+		return errors.New("invalid external-controller")
+	}
 	advanceSelectionEpoch()
 	general := currentConfig.General
 	if params.AllowLan != nil {
@@ -224,13 +241,6 @@ func updateConfigLocked(params *UpdateParams) error {
 		general.IPv6 = *params.IPv6
 		resolver.DisableIPv6 = !general.IPv6
 	}
-	if params.ExternalController != nil {
-		currentConfig.Controller.ExternalController = *params.ExternalController
-		route.ReCreateServer(&route.Config{
-			Addr: currentConfig.Controller.ExternalController,
-		})
-	}
-
 	if params.Tun != nil {
 		general.Tun.Enable = params.Tun.Enable
 		general.Tun.AutoRoute = *params.Tun.AutoRoute
@@ -240,7 +250,17 @@ func updateConfigLocked(params *UpdateParams) error {
 		general.Tun.Stack = *params.Tun.Stack
 	}
 
-	return updateListeners()
+	if params.ExternalController == nil {
+		return updateListeners()
+	}
+	controller := currentConfig.Controller
+	old := controller.ExternalController
+	controller.ExternalController = *params.ExternalController
+	if err := updateListeners(); err != nil {
+		controller.ExternalController = old
+		return err
+	}
+	return nil
 }
 
 // Mihomo's listener setters log bind failures instead of returning them.
@@ -325,7 +345,7 @@ func applyConfig(params *SetupParams) error {
 	runLock.Lock()
 	err := applyConfigLocked(params)
 	if err == nil {
-		startClockLocked()
+		activateServicesLocked()
 	}
 	runLock.Unlock()
 	releaseUnusedOSMemory()
@@ -406,6 +426,10 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 		name := fmt.Sprint(value)
 		groups.inboundNames = append(groups.inboundNames, name)
 	}
+	// Imported subscriptions are normalized by the app before installation.
+	if !validController(raw.ExternalController) || raw.ExternalControllerTLS != "" || raw.ExternalControllerPipe != "" || raw.ExternalControllerUnix != "" {
+		return nil, groups, errors.New("unsupported external-controller")
+	}
 	next, err := config.ParseRawConfig(raw)
 	return next, groups, err
 }
@@ -422,10 +446,12 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL
 	}
+	closeController()
 	releaseForwards(next.Tunnels)
 	releaseChangedPorts(next.General)
 	observeInbounds(next)
 	currentConfig, currentGroups = next, groups
+	servicesReady = false
 	activeConfigSHA = ""
 	// Clear any previous clock while applying. Start the requested one
 	// only once this document has passed listener verification.
@@ -433,14 +459,15 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	staged.NTP = &config.NTP{}
 	staged.Tunnels = nil
 	if !isRunning {
-		// hub.ApplyConfig forces ports open, even when the Android session
+		// executor.ApplyConfig forces ports open, even when the Android session
 		// owner has not yet authorized start. Keep these for updateListeners.
 		g := *next.General
 		g.Port, g.SocksPort, g.MixedPort, g.RedirPort, g.TProxyPort = 0, 0, 0, 0, 0
 		g.ShadowSocksConfig, g.VmessConfig, g.TuicServer = "", "", LC.TuicServer{}
 		staged.General, staged.Listeners = &g, nil
 	}
-	hub.ApplyConfig(&staged)
+	// The app owns the HTTP controller. Skip hub.ApplyConfig and its asynchronous route startup.
+	executor.ApplyConfig(&staged, true)
 	externalProviders.AdvanceLocked(true)
 	invalidateProxiesCacheLocked()
 	patchSelectGroup(params.SelectedMap)

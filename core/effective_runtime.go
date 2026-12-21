@@ -30,6 +30,7 @@ func effectiveRuntime(expected string) map[string]any {
 		}
 	}
 	addProviderSizes(snapshot, currentConfig, currentGroups)
+	snapshot["controllerStarted"] = localController != nil && localController.serving.Load()
 	if currentConfig.General != nil {
 		bound := listener.GetPorts()
 		tuic := listener.GetTuicConf()

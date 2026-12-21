@@ -71,6 +71,7 @@ CONTRACTS = {
     "fake-ip-pool-scope.patch": ("component/fakeip", ("TestFakeIPPoolScope",)),
     "ntp-ownership.patch": ("ntp/ntp", ("TestClockOwnership",)),
     "legacy-bind.patch": ("listener", ("TestLegacyBindFailureReleasesUDP","TestUnchangedTuicKeepsListener")),
+    "embedded-controller.patch": ("hub/route", ("TestEmbeddedController",)),
 }
 
 

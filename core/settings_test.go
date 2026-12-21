@@ -28,8 +28,9 @@ func TestHotUpdateReportsOccupiedPort(t *testing.T) {
 	port := occupied.Addr().(*net.TCPAddr).Port
 	previous, running := currentConfig, isRunning
 	currentConfig = &config.Config{General: &config.General{}}
-	isRunning = true
-	t.Cleanup(func() { stopListeners(); currentConfig, isRunning = previous, running })
+	prevReady := servicesReady
+	isRunning, servicesReady = true, true
+	t.Cleanup(func() { servicesReady = prevReady; stopListeners(); currentConfig, isRunning = previous, running })
 	if err := updateConfig(&UpdateParams{MixedPort: &port}); err == nil {
 		t.Fatal("occupied listener must fail acknowledgement")
 	}

@@ -32,6 +32,7 @@ class MihomoPatcher {
       'fake-ip-pool-scope.patch',
       'ntp-ownership.patch',
       'legacy-bind.patch',
+      'embedded-controller.patch',
     ]) {
       _applyPatch(name);
     }

@@ -38,6 +38,7 @@ func TestRuntimeConsumers(t *testing.T) {
 	t.Run("fakeIPChange", checkFakeIPChange)
 	t.Run("inbound", checkInbound)
 	t.Run("legacy", checkLegacyAndForwards)
+	t.Run("controller", checkController)
 	t.Run("lifecycle", checkListenerLifecycle)
 	t.Run("range", checkRangeRollback)
 	t.Run("routes", checkRoutes)
@@ -61,7 +62,7 @@ func installFixture(t *testing.T, body string) map[string]any {
 	if err = verifyConfiguredListeners(); err != nil {
 		t.Fatal(err)
 	}
-	startClockLocked()
+	activateServicesLocked()
 	result := effectiveRuntime(digest)
 	if result == nil || effectiveRuntime("wrong") != nil {
 		t.Fatal("wrong document identity")

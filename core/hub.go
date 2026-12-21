@@ -80,8 +80,17 @@ func handleStartListener() error {
 
 // Only submit an NTP request after the session owns the listeners and
 // the selected proxy is available. Repeated listener starts are idempotent.
-func startClockLocked() {
-	if !isRunning || currentConfig == nil || activeConfigSHA == "" || currentConfig.NTP == nil {
+func activateServicesLocked() {
+	servicesReady = currentConfig != nil && activeConfigSHA != ""
+	resumeServicesLocked()
+}
+
+func resumeServicesLocked() {
+	if !isRunning || !servicesReady {
+		return
+	}
+	serveController()
+	if currentConfig.NTP == nil {
 		return
 	}
 	n := currentConfig.NTP
@@ -92,13 +101,16 @@ func startClockLocked() {
 }
 
 func startListenerLocked() error {
+	if currentConfig != nil && !servicesReady {
+		return errors.New("runtime not ready")
+	}
 	isRunning = true
 	if err := updateListeners(); err != nil {
 		stopListenerLocked()
 		return err
 	}
 	resolver.ResetConnection()
-	startClockLocked()
+	resumeServicesLocked()
 	return nil
 }
 
@@ -136,6 +148,7 @@ func handleShutdown() bool {
 	isRunning = false
 	stopListeners()
 	executor.Shutdown()
+	servicesReady = false
 	activeConfigSHA = ""
 	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
@@ -742,14 +755,15 @@ func setupConfigLocked(bytes []byte) string {
 	err := UnmarshalJson(bytes, params)
 	if err != nil {
 		logError("unmarshalRawConfig error %v", err)
-		_ = applyConfigLocked(defaultSetupParams())
+		// Invalid setup must not replace a confirmed runtime or reserve a
+		// controller that the caller will never activate.
 		return err.Error()
 	}
 	err = applyConfigLocked(params)
 	if err != nil {
 		return err.Error()
 	}
-	startClockLocked()
+	activateServicesLocked()
 	return ""
 }
 
@@ -888,13 +902,15 @@ func handleQuickSetup(initParams, setupParams string) string {
 	}
 	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap)
 	if err != nil {
+		stopListeners()
+		servicesReady = false
 		activeConfigSHA = ""
 		return err.Error()
 	}
 	// Android opts in with a one-use ticket on the wire only. Legacy callers
 	// still receive empty success, even when using an explicit empty fallback.
 	selectionTemporaryOnly = degraded
-	startClockLocked()
+	activateServicesLocked()
 	if degraded && request.DegradedTicket != "" {
 		return "slclash-degraded:" + request.DegradedTicket
 	}

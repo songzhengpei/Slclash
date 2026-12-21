@@ -1,0 +1,81 @@
+diff --git a/hub/route/embedded.go b/hub/route/embedded.go
+new file mode 100644
+index 0000000..992b77f
+--- /dev/null
++++ b/hub/route/embedded.go
+@@ -0,0 +1,30 @@
++package route
++
++import (
++	"context"
++	"errors"
++	"net"
++
++	"github.com/metacubex/http"
++	"github.com/metacubex/mihomo/adapter/inbound"
++)
++
++// BindEmbeddedHTTP leaves serving and closing the bound socket to the
++// session owner. It never starts the asynchronous global controller.
++func BindEmbeddedHTTP(cfg *Config) (srv *http.Server, ln net.Listener, err error) {
++	// chi rejects conflicting mount paths with a panic. Never return a
++	// configured path or router diagnostic to the caller.
++	defer func() {
++		if recover() != nil {
++			srv, ln, err = nil, nil, errors.New("invalid controller routes")
++		}
++	}()
++	srv = &http.Server{Handler: router(cfg.IsDebug, cfg.Secret, cfg.DohServer, cfg.Cors)}
++	lc := inbound.NewListenConfig()
++	lc.SetRouteMark(cfg.RoutingMark)
++	ln, err = lc.Listen(context.Background(), "tcp", cfg.Addr)
++	if err != nil {
++		return nil, nil, errors.New("controller bind failed")
++	}
++	return srv, ln, nil
++}
+diff --git a/hub/route/embedded_test.go b/hub/route/embedded_test.go
+new file mode 100644
+index 0000000..3fcbe61
+--- /dev/null
++++ b/hub/route/embedded_test.go
+@@ -0,0 +1,39 @@
++package route
++
++import (
++	"net/http"
++	"testing"
++	"time"
++)
++
++func TestEmbeddedController(t *testing.T) {
++	cfg := &Config{Addr: "127.0.0.1:0", Secret: "fixture"}
++	srv, ln, err := BindEmbeddedHTTP(cfg)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	defer srv.Close()
++	go srv.Serve(ln)
++	cfg.Addr = ln.Addr().String()
++	if _, l, err := BindEmbeddedHTTP(cfg); err == nil || l != nil {
++		t.Fatal("accepted occupied address")
++	}
++	client := &http.Client{Timeout: 2 * time.Second}
++	for token, want := range map[string]int{"": 401, "Bearer fixture": 200} {
++		req, _ := http.NewRequest("GET", "http://"+cfg.Addr+"/", nil)
++		req.Header.Set("Authorization", token)
++		resp, err := client.Do(req)
++		if err != nil {
++			t.Fatal(err)
++		}
++		resp.Body.Close()
++		if resp.StatusCode != want {
++			t.Fatalf("unexpected status %d", resp.StatusCode)
++		}
++	}
++	cfg.Addr, cfg.DohServer = "127.0.0.1:0", "/configs"
++	if _, l, err := BindEmbeddedHTTP(cfg); l != nil || err == nil || err.Error() != "invalid controller routes" {
++		t.Fatal("accepted conflicting mount")
++	}
++}

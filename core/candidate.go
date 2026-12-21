@@ -88,9 +88,11 @@ func applyCandidateLocked(req candidateRequest) candidateResult {
 	}
 	if err == nil {
 		selectionTemporaryOnly = degraded
-		startClockLocked()
+		activateServicesLocked()
 		return candidateResult{Stage: "applied", Rollback: "none", Degraded: degraded}
 	}
+	stopListeners()
+	servicesReady = false
 	activeConfigSHA = ""
 	result := candidateResult{Stage: stage, Message: err.Error(), Rollback: "failed"}
 	// Never re-use a parsed object whose providers have already been started.
@@ -113,11 +115,13 @@ func restoreDocumentLocked(digest string, params *SetupParams) bool {
 	// A rollback cannot certify the old generation if its providers now
 	// resolve only to an empty fallback. Leave recovery to the native owner.
 	if degraded, err := checkDependencies(old, groups, old.General.Mode, params.SelectedMap); err != nil || degraded {
+		stopListeners()
+		servicesReady = false
 		activeConfigSHA = ""
 		return false
 	}
 	selectionTemporaryOnly = false
-	startClockLocked()
+	activateServicesLocked()
 	return true
 }
 
@@ -219,12 +223,15 @@ func applyHotCandidateLocked(req candidateRequest, buf []byte) candidateResult {
 		revert := &UpdateParams{AllowLan: &g.AllowLan, MixedPort: &g.MixedPort, Mode: &g.Mode, LogLevel: &g.LogLevel, FindProcessMode: &g.FindProcessMode, TCPConcurrent: &g.TCPConcurrent, UnifiedDelay: &g.UnifiedDelay}
 		result := candidateResult{Stage: "listeners", Message: err.Error(), Rollback: "restored"}
 		if updateConfigLocked(revert) != nil {
+			stopListeners()
+			servicesReady = false
 			activeConfigSHA = ""
 			result.Rollback = "failed"
 		}
 		return result
 	}
 	activeConfigSHA = req.ExpectedSHA256
+	serveController()
 	selectionTemporaryOnly = degraded
 	return candidateResult{Stage: "applied", Rollback: "none", Degraded: degraded}
 }
