@@ -2,6 +2,43 @@
 
 [复核后的实施方案](plan.md) · [逐项验收](tasks.csv)
 
+## 7351 阶段交付
+
+[改前改后与界面截图](changes.md) · [三轮独立复核](independent.md) · [控件与协议](controls.md) · [1,261 条来源与消费者](consumers.md) · [工具与弹层](tools.md)
+
+本轮以 7350 的 beta 代码为起点。应用源码 [87be0fb1](https://github.com/songzhengpei/Slclash/commit/87be0fb19fe43a5fcc7b7f9c44e4aecb84ef5d24)。只推送 beta 与独立下载分支，未触发正式版或 Beta 发布。M2 已交付体验包，M3 和 M4 的剩余项目见施工单，尤其是手机、真实安装与长期数据。
+
+|下载内容|SHA-256|
+|---|---|
+|[ARM64 Profile APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7351/SlClash7351.apk)|`1041a5ef188cae6a218fa7954f16e0a4093078b327172ebe21ff15f4e307d82f`|
+|[ZIP 内含相同 APK](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7351/SlClash7351.zip)|`df3a5f1645c18ca243c718fbda722dbced8a2a6446b07c32f7cf2888c5fc0464`|
+
+[公开校验文件](https://raw.githubusercontent.com/songzhengpei/Slclash/qa17-download-7351/SHA256.txt)与两个包均已匿名下载并逐字节比对。旧包保留。包名 com.slclash.app.qa17.profile，versionCode 1793167351，沿用 QA17 的内部 versionName 9.9.10。签名证书 SHA-256 为 `9308100b4e20e3ecdc9f22cd4a46d644316316e77b9138db649ac89098c92327`，与 7350 核对一致。核实 12 个 ARM64 原生库、16 KiB 对齐、签名与 ZIP 内容。检查包内未发现授权样本地址、测试临时目录、密钥文件或 PEM 私钥。Apache Tika 的固定文件类型识别文本与 7350 一致。未安装到手机。
+
+## 交付验证
+
+|步骤|结果与边界|
+|---|---|
+|Flutter 3.44.1|最终业务源码运行 `flutter test --no-pub --concurrency=3 -r expanded`，2,426 项通过，3 项原有跳过。后添加的大样本单独运行，未叠加进全仓计数。Profile 参数另跑实际试算控件及注入试算数据的 17 项与工具搜索、端口等 28 项。|
+|静态检查|`dart analyze lib test` 未发现错误和警告，保留 95 条提示。字段生成结果和消费者索引在实际打包用的补丁副本上复查。|
+|Go|独立补丁副本中包装层 115、兼容性夹具 30、提供方 13、TUN 6，共 164 个通过事件，含子测试。第一轮未建立 Flutter 夹具路径，补齐后重新运行。|
+|Android JVM|app 41、service 254、common 45，共 340 项，无失败或跳过。没有以单元测试推断真机授权或网络已经验证。|
+|离线样本|三份授权样本均通过源解析与引用检查，合成结果对比覆盖 712、150、200 条路径，未检出 YAML 差异。输入和输出检查在禁用网络调用的独立进程中执行，Flutter 在本地进行合成与覆写回退。未实例化原始节点，未执行私人脚本，实际应用内核只用白名单标量、直连测试规则和关闭监听的净化配置。三个净化用例均拒绝无效规则和协议。测试结束删除本轮私密副本。|
+|大配置|[合成压力样本](../../../test/mihomo/runtime_large_profile_test.dart)含 500 节点、10,000 规则、1,335,969 字节。编辑最后一行后，其他节点、规则和源字节保持不变，覆写记录小于 500 字符。两次宿主机 JIT 草稿及投影分别用时 137 ms 与 59 ms。该读数不能代表手机首屏、峰值内存、P95 和帧率。|
+
+[脚本阶段及规范化测试](../../../test/mihomo/runtime_config_regression_test.dart)保留三个已有跳过。宿主 Flutter 测试缺少 QuickJS 原生桥，另两项直接测试 RawConfig 原本会丢失的未知顶层键、DNS 与 TUN 同级键。实际应用会合并原文，另有保全测试。未将跳过项当作通过。
+
+在独立副本重新执行依赖锁定和 build_runner 生成，一共五个 Riverpod 调试源码哈希变化。已在 fe376a5b 同步并逐文件比对 lib，旧哈希字符串不在 7351 的 libapp.so。重新运行 81 项相关回归通过。其余提交只涉及文档、测试与核查工具。安装包使用 87be0fb1 的应用源码。
+
+## 使用与回退
+
+1. 先开[运行配置](readings.md)，看当前订阅、上次提交及读数是否匹配。离线预览不验证端口占用或联网效果。
+2. 保存前按订阅核对影响。密钥等限定到明确选择的来源。来源身份变化后不自动沿用，旧版证据不足时进入冲突检查。受限密码和普通 UDP 可以共存。共享端点与密码不兼容时阻止保存。
+3. 在原作用域恢复跟随，先确认预计变化再提交。旧版未绑定的具名记录不自动猜测身份。改写非敏感旧记录时保留受修订约束的只读旧副本，显式清除优先。旧版本客户端不认识分区与身份保护，避免用降级代替撤销。
+4. 切后台、超时、智能暂停或换源后等待读数重新核实。服务未确认或仅部分应用时，不据此判断代理已连通。恢复失败时检查当前偏好和设备会话，之后可重新应用当前设置。
+
+[仪表盘](dashboard.md) · [订阅与代理](profiles.md) · [出站](outbound.md) · [端口及 DNS](ports-dns.md) · [Android 网络](android.md) · [设计复核](design-review.md)
+
 ## M0 基线
 
 固定 beta 29a1ecf8、Mihomo 0455d0d。设计沿用 R40、R41b、四个快捷入口和定版首页。六条任务先验证只读解释和失败保护，写入需另验。任务状态以测试对应的代码和证据为准。未采集设备结果。

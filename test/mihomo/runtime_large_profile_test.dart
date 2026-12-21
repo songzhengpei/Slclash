@@ -5,6 +5,7 @@ import 'package:fl_clash/services/mihomo_config/runtime_draft.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_edits.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_evidence.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_trial.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'runtime_document_test.dart' show materialize;
@@ -56,7 +57,7 @@ void main() {
       expect(valueAt(after.submitted, ['proxies', '499', 'udp']), true);
       expect((after.submitted['proxies'] as List).length, 500);
       // Informational only. CI contention and host JIT are not device metrics.
-      print(
+      debugPrint(
         'fixture bytes ${bytes.length}, draft/projection ${timer.elapsedMilliseconds} ms',
       );
     },
