@@ -326,7 +326,7 @@ void main() {
         expect(row[key], 'quic');
         expect(row.containsKey('udp-relay-mode'), isFalse);
         expect(row['token'], 'PRIVATE_TOKEN');
-        expect(find.text(quic), findsOneWidget);
+        expect(find.text(t('QUIC 单向流', 'QUIC stream')), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

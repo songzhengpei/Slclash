@@ -292,6 +292,9 @@ String? _datagramSummary(
   RuntimeTranslate t,
 ) {
   if (value == null) return null;
+  if (spec.packetRelay && value == 'quic') {
+    return t('QUIC 单向流', 'QUIC stream');
+  }
   if (spec.packetVersion || spec.packetEncoding || spec.packetRelay) {
     return spec.packetChoiceLabel(value.toString(), t) ?? '••••';
   }
