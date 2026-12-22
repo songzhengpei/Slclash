@@ -355,11 +355,23 @@ class GlobalState {
     return result;
   }
 
-  void showNotifier(String text, {MessageActionState? actionState}) {
+  void showNotifier(
+    String text, {
+    MessageActionState? actionState,
+    String? tag,
+    bool compact = false,
+    Duration? duration,
+  }) {
     if (text.isEmpty) {
       return;
     }
-    navigatorKey.currentContext?.showNotifier(text, actionState: actionState);
+    navigatorKey.currentContext?.showNotifier(
+      text,
+      actionState: actionState,
+      tag: tag,
+      compact: compact,
+      duration: duration,
+    );
   }
 
   Future<void> openUrl(String url) async {

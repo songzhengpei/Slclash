@@ -27,78 +27,81 @@ class StatusManager extends StatefulWidget {
   State<StatusManager> createState() => StatusManagerState();
 }
 
-class StatusManagerState extends State<StatusManager> {
-  final _messagesNotifier = ValueNotifier<List<CommonMessage>>([]);
-  final _bufferMessages = Queue<CommonMessage>();
-  final _activeTimers = <String, Timer>{};
-  bool _isDisplayingMessage = false;
+typedef _Notice = ({CommonMessage message, String? tag, bool compact});
 
-  @override
-  void initState() {
-    super.initState();
-  }
+class StatusManagerState extends State<StatusManager> {
+  final _current = ValueNotifier<_Notice?>(null);
+  final _bufferMessages = Queue<_Notice>();
+  Timer? _timer;
 
   @override
   void dispose() {
-    _messagesNotifier.dispose();
-    for (final timer in _activeTimers.values) {
-      timer.cancel();
-    }
-    _activeTimers.clear();
+    _current.dispose();
+    _timer?.cancel();
     _bufferMessages.clear();
     super.dispose();
   }
 
-  void message(String text, {MessageActionState? actionState}) {
-    final commonMessage = CommonMessage(
+  void message(
+    String text, {
+    MessageActionState? actionState,
+    String? tag,
+    bool compact = false,
+    Duration? duration,
+  }) {
+    final message = CommonMessage(
       id: utils.uuidV4,
       text: text,
       actionState: actionState,
     );
-    _bufferMessages.add(commonMessage);
+    final notice = (
+      message: duration == null
+          ? message
+          : message.copyWith(duration: duration),
+      tag: tag,
+      compact: compact,
+    );
     commonPrint.log('message: $text');
-    _processQueue();
+    if (tag != null) {
+      _bufferMessages.removeWhere((item) => item.tag == tag);
+    }
+    if (_current.value == null || (tag != null && _current.value?.tag == tag)) {
+      _show(notice);
+    } else {
+      _bufferMessages.add(notice);
+    }
+  }
+
+  void _show(_Notice notice) {
+    _timer?.cancel();
+    _current.value = notice;
+    _timer = Timer(notice.message.duration, () {
+      _cancelMessage(notice.message.id);
+    });
   }
 
   void _cancelMessage(String id) {
-    _bufferMessages.removeWhere((msg) => msg.id == id);
-    if (_activeTimers.containsKey(id)) {
-      _removeMessage(id);
+    if (_current.value?.message.id != id) return;
+    if (_bufferMessages.isEmpty) {
+      _timer?.cancel();
+      _current.value = null;
+    } else {
+      _show(_bufferMessages.removeFirst());
     }
   }
 
-  void _processQueue() {
-    if (_isDisplayingMessage || _bufferMessages.isEmpty) {
-      return;
-    }
-    _isDisplayingMessage = true;
-    final message = _bufferMessages.removeFirst();
-    _messagesNotifier.value = List.from(_messagesNotifier.value)..add(message);
-    final timer = Timer(message.duration, () {
-      _removeMessage(message.id);
-    });
-    _activeTimers[message.id] = timer;
-  }
-
-  void _removeMessage(String id) {
-    _activeTimers.remove(id)?.cancel();
-    final currentMessages = List<CommonMessage>.from(_messagesNotifier.value);
-    currentMessages.removeWhere((msg) => msg.id == id);
-    _messagesNotifier.value = currentMessages;
-    _isDisplayingMessage = false;
-    _processQueue();
-  }
-
-  Widget _feedback(CommonMessage message, double maxWidth) {
+  Widget _feedback(_Notice notice, [double maxWidth = 500]) {
+    final message = notice.message;
     final action = message.actionState;
     Future<void> onAction() async {
       _cancelMessage(message.id);
       action!.action();
     }
 
-    if (widget.renewal) {
+    if (widget.renewal || notice.compact) {
       return SurgeFeedback(
         message: message.text,
+        compact: notice.compact,
         tone: SurgeFeedbackTone.info,
         maxLines: 3,
         action: action == null
@@ -149,57 +152,69 @@ class StatusManagerState extends State<StatusManager> {
     return Stack(
       children: [
         widget.child,
-        Consumer(
-          builder: (_, ref, child) {
-            final top = ref.watch(overlayTopOffsetProvider);
-            return Container(
-              margin: EdgeInsets.only(
-                top: top + MediaQuery.of(context).viewPadding.top + 8,
-              ),
-              child: child,
-            );
-          },
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: AnimatedSize(
-                  duration: animateDuration,
-                  child: ValueListenableBuilder(
-                    valueListenable: _messagesNotifier,
-                    builder: (_, messages, _) {
-                      return FadeThroughBox(
-                        alignment: widget.renewal
-                            ? Alignment.center
-                            : Alignment.centerRight,
-                        child: messages.isEmpty
-                            ? const SizedBox()
-                            : LayoutBuilder(
-                                key: Key(messages.last.id),
-                                builder: (_, constraints) {
-                                  return Dismissible(
-                                    key: ValueKey(messages.last.id),
-                                    onDismissed: (_) {
-                                      _cancelMessage(messages.last.id);
-                                    },
-                                    child: _feedback(
-                                      messages.last,
-                                      constraints.maxWidth,
-                                    ),
-                                  );
-                                },
-                              ),
-                      );
-                    },
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ValueListenableBuilder(
+              valueListenable: _current,
+              builder: (_, notice, _) {
+                final top = MediaQuery.viewPaddingOf(context).top + 8;
+                if (notice != null && notice.compact) {
+                  // Place short settings messages over the entire title,
+                  // leaving the back button and trailing actions in place.
+                  final settings = notice.tag == 'settings-apply';
+                  return IgnorePointer(
+                    ignoring: notice.message.actionState == null,
+                    child: Padding(
+                      padding: settings
+                          ? EdgeInsets.fromLTRB(44, top, 86, 0)
+                          : EdgeInsets.fromLTRB(12, top, 12, 0),
+                      child: Align(
+                        alignment: settings ? Alignment.topLeft : Alignment.topCenter,
+                        heightFactor: 1,
+                        child: settings
+                            ? ConstrainedBox(
+                                constraints: const BoxConstraints(minWidth: 142),
+                                child: _feedback(notice),
+                              )
+                            : _feedback(notice),
+                      ),
+                    ),
+                  );
+                }
+                return Consumer(
+                  builder: (_, ref, child) => Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      top + ref.watch(overlayTopOffsetProvider),
+                      12,
+                      0,
+                    ),
+                    child: child,
                   ),
-                ),
-              ),
-              // LoadingIndicator(),
-            ],
-          ),
+                  child: AnimatedSize(
+                    duration: animateDuration,
+                    child: FadeThroughBox(
+                      alignment: widget.renewal
+                          ? Alignment.center
+                          : Alignment.centerRight,
+                      child: notice == null
+                          ? const SizedBox()
+                          : LayoutBuilder(
+                              key: Key(notice.tag ?? notice.message.id),
+                              builder: (_, constraints) => Dismissible(
+                                key: ValueKey(notice.message.id),
+                                onDismissed: (_) =>
+                                    _cancelMessage(notice.message.id),
+                                child: _feedback(notice, constraints.maxWidth),
+                              ),
+                            ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
         ),
       ],
     );

@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
@@ -13,6 +12,8 @@ import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
+import 'package:fl_clash/services/mihomo_config/yaml_diff.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart';
@@ -83,121 +84,115 @@ Future<bool> confirmOverrideAction(BuildContext context, String label, String me
     ) ==
     true;
 
-class YamlOverrideActions {
-  YamlOverrideActions(this.ref, this.profile, this.scope);
+typedef StudioData = ({String source, String effective, String patch, YamlDiff diff});
+
+StudioData _prepare((String, String, String) texts) {
+  final source = maskAuthenticationYaml(texts.$1);
+  final effective = maskAuthenticationYaml(texts.$2);
+  final patch = maskAuthenticationYaml(texts.$3);
+  final diff = diffYaml(source, effective);
+  // Compute folds before returning to the UI isolate.
+  diff.onlyChanges;
+  return (source: source, effective: effective, patch: patch, diff: diff);
+}
+
+class YamlStudioProblem implements Exception {
+  const YamlStudioProblem(this.message);
+  final String message;
+}
+
+/// One editing session bound to the original profile lifetime. Never publish
+/// a candidate until the kernel and owner checks have both completed.
+class YamlStudioSession {
+  YamlStudioSession(this.ref, this.profile, this.scope);
   final WidgetRef ref;
   final Profile profile;
-  final String? scope;
+  String? scope;
+  String _initial = '';
+  ConfigOverrides? snapshot;
 
-  bool get _current => ref.context.mounted && ref.read(currentProfileProvider) == profile;
+  bool get current => ref.context.mounted && ref.read(currentProfileProvider) == profile;
 
-  Future<void> view({required bool original}) async {
+  Future<StudioData> _read(ConfigOverrides before, ConfigOverrides next, {required bool saving}) async {
     final context = ref.context;
     final docs = ref.read(yamlDocumentsProvider);
-    try {
-      final before = ref.read(configOverridesProvider);
-      final String text;
-      if (original) {
-        text = await docs.source(profile.id, scope);
-      } else {
-        final result = await docs.compose(profile.id, before);
-        if (result.scopeKey != scope) throw const _Changed();
-        text = result.yaml;
+    final id = profile.id;
+    final source = await docs.source(id, scope);
+    if (!current) throw const _Changed();
+    final result = await docs.compose(id, next);
+    if (result.scopeKey != scope || !current) throw const _Changed();
+    if (saving) {
+      bool accepted;
+      try {
+        accepted = await docs.validate(result.yaml);
+      } catch (_) {
+        accepted = false;
       }
-      if (!context.mounted || ModalRoute.isCurrentOf(context) == false) return;
-      if (!_current || ref.read(configOverridesProvider) != before) throw const _Changed();
-      final visible = maskAuthenticationYaml(text);
-      await Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          builder: (_) =>
-              EditorPage(title: original ? '订阅原文' : '最终生效 YAML', content: visible, profilePreview: true),
-        ),
-      );
-    } catch (_) {
-      if (context.mounted) globalState.showNotifier('无法读取配置，请检查订阅后重试');
+      if (!accepted) throw const YamlStudioProblem('内核未通过校验，请检查字段取值和代理组引用。');
     }
+    final patch = next.profiles[scope]?.yamlPatch ?? '';
+    final texts = (source, result.yaml, patch);
+    final data = source.length + result.yaml.length + patch.length > 32000 || source.split('\n').length > 300
+        ? await compute(_prepare, texts)
+        : _prepare(texts);
+    if (!current ||
+        await docs.scopeFor(id) != scope ||
+        !current ||
+        ref.read(configOverridesProvider) != before) {
+      throw const _Changed();
+    }
+    if (!context.mounted || (saving && ModalRoute.isCurrentOf(context) == false)) throw const _Changed();
+    _initial = patch;
+    snapshot = next;
+    if (saving && next != before) ref.read(configOverridesProvider.notifier).value = next;
+    return data;
   }
 
-  Future<void> edit() async {
-    final initial = ref.read(configOverridesProvider).profiles[scope]?.yamlPatch ?? '';
-    final String visible;
-    try {
-      visible = maskAuthenticationYaml(initial);
-    } catch (_) {
-      globalState.showNotifier('无法安全显示认证信息，请检查覆写 YAML');
-      return;
-    }
-    await Navigator.push<void>(
-      ref.context,
-      MaterialPageRoute(
-        builder: (_) => EditorPage(
-          title: '覆写 YAML',
-          textActions: true,
-          content: visible,
-          onPop: (context, _, draft) async =>
-              draft == visible || await confirmOverrideAction(context, '放弃修改', '覆写 YAML 尚未保存，要放弃这次修改吗？'),
-          onSave: (context, _, draft) => _save(context, initial, draft),
-        ),
-      ),
-    );
+  Future<StudioData> load() {
+    final before = ref.read(configOverridesProvider);
+    return _read(before, before, saving: false);
   }
 
-  Future<void> _save(BuildContext editor, String initial, String draft) async {
+  Future<StudioData> save(String text) async {
     String problem = '请检查 YAML 缩进，顶层需要使用“键: 值”格式。';
     try {
-      draft = restoreAuthenticationYaml(draft, initial);
-      final empty = draft.trim().isEmpty;
-      if (!empty) parseMihomoSourceConfig(draft);
-      if (!_current) throw const _Changed();
-      final docs = ref.read(yamlDocumentsProvider);
+      final String draft;
+      try {
+        draft = restoreAuthenticationYaml(text, _initial);
+      } on YamlException {
+        rethrow;
+      } on FormatException {
+        throw const YamlStudioProblem('认证账号需要保留原位的密码占位符，不能用别名引用。请在端口与局域网中管理账号。');
+      }
+      if (draft.trim().isNotEmpty) parseMihomoSourceConfig(draft);
+      if (!current) throw const _Changed();
       final before = ref.read(configOverridesProvider);
-      if ((before.profiles[scope]?.yamlPatch ?? '') != initial) throw const _Changed();
+      if ((before.profiles[scope]?.yamlPatch ?? '') != _initial) throw const _Changed();
       problem = '无法读取当前订阅，请确认订阅可用后重试。';
-      if (scope == null && empty) {
-        Navigator.pop(editor);
-        return;
+      final docs = ref.read(yamlDocumentsProvider);
+      final id = profile.id;
+      if (await docs.scopeFor(id) != scope || !current) throw const _Changed();
+      if (scope == null && draft.trim().isNotEmpty) {
+        final target = await docs.createScope(id);
+        if (!current || !target.startsWith('$id:') || before.profiles.containsKey(target)) {
+          throw const _Changed();
+        }
+        scope = target;
+        ref.invalidate(overrideScopeProvider);
       }
-      final target = scope ?? await docs.createScope(profile.id);
-      if (!_current) throw const _Changed();
-      if (scope == null) ref.invalidate(overrideScopeProvider);
-      if (!target.startsWith('${profile.id}:') || (scope == null && before.profiles.containsKey(target))) {
-        throw const _Changed();
-      }
-      final candidate = before.setYamlPatch(target, draft);
-      if (!empty) {
-        problem = '无法合并到当前订阅，请检查字段名称、类型和取值。';
-        final result = await docs.compose(profile.id, candidate);
-        if (result.scopeKey != target) throw const _Changed();
-        problem = '内核未通过校验，请检查字段取值和代理组引用。';
-        if (!await docs.validate(result.yaml)) throw const FormatException();
-      }
-      final current = await docs.scopeFor(profile.id);
-      if (!editor.mounted || ModalRoute.isCurrentOf(editor) == false) return;
-      if (!_current || current != target || ref.read(configOverridesProvider) != before) {
-        throw const _Changed();
-      }
-      ref.read(configOverridesProvider.notifier).value = candidate;
-      Navigator.pop(editor);
-      return;
+      final next = scope == null ? before : before.setYamlPatch(scope!, draft);
+      problem = '无法合并到当前订阅，请检查字段名称、类型和取值。';
+      return await _read(before, next, saving: true);
+    } on YamlStudioProblem {
+      rethrow;
     } on YamlException catch (error) {
       final point = error.span?.start;
       if (point != null) problem = '第 ${point.line + 1} 行、第 ${point.column + 1} 列附近有语法错误，请检查缩进和标点。';
     } on _Changed {
       problem = '订阅或设置已更新，请重新打开编辑器。';
     } catch (_) {
-      // Never echo source excerpts, URLs or validator output into a dialog.
+      // Never echo config excerpts, addresses or validator output.
     }
-    if (!editor.mounted || ModalRoute.isCurrentOf(editor) == false) return;
-    await globalState.showCommonDialog<void>(
-      context: editor,
-      child: Builder(
-        builder: (dialog) => CommonDialog(
-          title: '覆写未保存',
-          actions: configDialogActions(dialog, confirm: '继续编辑'),
-          child: Text(problem),
-        ),
-      ),
-    );
+    throw YamlStudioProblem(problem);
   }
 }

@@ -399,6 +399,8 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -720));
       await tester.pumpAndSettle();
       final before = container.read(networkSettingProvider).appendSystemDns;
+      await tester.ensureVisible(_switch('追加系统 DNS'));
+      await tester.pumpAndSettle();
       await _tap(tester, _switch('追加系统 DNS'));
       expect(container.read(networkSettingProvider).appendSystemDns, !before);
       expect(container.read(configOverridesProvider), const ConfigOverrides.empty());

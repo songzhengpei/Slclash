@@ -79,6 +79,9 @@ class ConfigSelectTile extends _ConfigTile {
   final VoidCallback onTap;
   final String? value;
   final Widget? valueWidget;
+  static const _maxValueWidth = 110.0;
+  static const _gap = 5.0;
+  static const _arrow = 18.0;
 
   @override
   Widget trailing(BuildContext context) {
@@ -88,16 +91,16 @@ class ConfigSelectTile extends _ConfigTile {
       children: [
         if (valueWidget != null || value != null) ...[
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 110),
+            constraints: const BoxConstraints(maxWidth: _maxValueWidth),
             child: valueWidget ?? Text(
               value!,
               style: context.typography.supporting.copyWith(color: color),
               textAlign: TextAlign.end,
             ),
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: _gap),
         ],
-        SlIcon(SurgeIcons.chevronRight, size: 18, color: color),
+        SlIcon(SurgeIcons.chevronRight, size: _arrow, color: color),
       ],
     );
   }
@@ -129,44 +132,67 @@ abstract class _ConfigTile extends StatelessWidget {
     final select = this is ConfigSelectTile;
     const silent = {FieldSource.profile, FieldSource.coreDefault};
     final resetHint = source == FieldSource.globalOverride ? '长按清除覆写' : '长按恢复原值';
-    final labels = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final showBadge = source != null && !silent.contains(source);
+    final titleStyle = context.typography.rowTitle.copyWith(color: surge.textPrimary);
+    final heading = Text(title, style: titleStyle);
+    final detail = Wrap(
+      spacing: 6,
+      runSpacing: 3,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(title, style: context.typography.rowTitle.copyWith(color: surge.textPrimary)),
-            if (source != null && !silent.contains(source))
-              ConfigSourceBadge(source!),
-          ],
-        ),
-        if (subtitle?.isNotEmpty ?? false) ...[
-          const SizedBox(height: 3),
-          Wrap(
-            spacing: 12,
-            runSpacing: 3,
-            children: [
-              Text(
-                subtitle!,
-                maxLines: subtitleLines,
-                overflow: subtitleLines == null ? null : TextOverflow.ellipsis,
-                style: context.typography.supporting.copyWith(color: surge.textSecondary),
-              ),
-              if (preview?.isNotEmpty == true)
-                Text(
-                  preview!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.typography.supporting.copyWith(color: surge.textPrimary),
-                ),
-            ],
+        if (showBadge) ConfigSourceBadge(source!),
+        if (subtitle?.isNotEmpty == true)
+          Text(
+            subtitle!,
+            maxLines: subtitleLines,
+            overflow: subtitleLines == null ? null : TextOverflow.ellipsis,
+            style: context.typography.supporting.copyWith(color: surge.textSecondary),
           ),
-        ],
+        if (preview?.isNotEmpty == true)
+          Text(
+            preview!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.typography.supporting.copyWith(color: surge.textPrimary),
+          ),
       ],
     );
+    const gap = 8.0;
+    Widget row(Widget left) => Row(
+      children: [Expanded(child: left), const SizedBox(width: gap), trailing(context)],
+    );
+    Widget labels(Widget top, Widget bottom) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 3,
+        children: [top, if (detail.children.isNotEmpty) bottom],
+      ),
+    );
+    Widget content() {
+      final regular = row(labels(heading, detail));
+      if (this case ConfigSelectTile(value: final String summary) when detail.children.isNotEmpty) {
+        return LayoutBuilder(
+          builder: (context, box) {
+            double width(String text, TextStyle style) => TextPainter.computeWidth(
+              text: TextSpan(text: text, style: style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            );
+            const reserved = gap + ConfigSelectTile._arrow + ConfigSelectTile._gap;
+            final available = box.maxWidth - reserved - width(title, titleStyle);
+            if (available >= ConfigSelectTile._maxValueWidth ||
+                available >= width(summary, context.typography.supporting)) {
+              return regular;
+            }
+            // Give the title the entire row when the value would force it to wrap.
+            return labels(FittedBox(fit: BoxFit.scaleDown, child: heading), row(detail));
+          },
+        );
+      }
+      return regular;
+    }
     return MergeSemantics(
       child: Semantics(
         button: select ? true : null,
@@ -177,15 +203,7 @@ abstract class _ConfigTile extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 51),
             padding: const EdgeInsets.only(left: 16, right: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 9), child: labels),
-                ),
-                const SizedBox(width: 8),
-                trailing(context),
-              ],
-            ),
+            child: content(),
           ),
         ),
       ),

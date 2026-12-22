@@ -9,7 +9,8 @@ void main() {
     'both structured scopes validate ranges, enum names and UA credentials',
     () {
       for (final entry in {
-        'mixed-port': [-1, 80, 1023, 65536, '1234'],
+        for (final key in ['mixed-port', 'port', 'socks-port'])
+          key: [-1, 80, 1023, 65536, '1234'],
         'external-controller': [
           '0.0.0.0:9090',
           '127.0.0.1:0',
@@ -44,7 +45,8 @@ void main() {
         }
       }
       for (final entry in {
-        'mixed-port': [0, 1024, 65535],
+        for (final key in ['mixed-port', 'port', 'socks-port'])
+          key: [0, 1024, 65535],
         'external-controller': ['', '127.0.0.1:1', '127.0.0.1:65535'],
         'keep-alive-interval': [0, 3600],
         'log-level': ['silent', 'error', 'warning', 'info', 'debug'],

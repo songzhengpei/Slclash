@@ -13,6 +13,7 @@ import 'config_field_tile.dart';
 import 'config_scope_page.dart';
 import 'override_labels.dart';
 import 'yaml_override_actions.dart';
+import 'yaml_studio_page.dart';
 
 const advancedKeys = {
   'unified-delay',
@@ -165,7 +166,7 @@ class _TestUrl extends ConsumerWidget {
     void save(String value) {
       if (!context.mounted) return;
       ref.read(appSettingProvider.notifier).update((s) => s.copyWith(testUrl: value));
-      globalState.showNotifier(t('本机测速链接已保存', 'Device test URL saved'));
+      showSettingsMessage(t('本机测速链接已保存', 'Device test URL saved'));
     }
 
     return ConfigSection(t('测速（本机）', 'Speed test (device)'), [
@@ -205,7 +206,6 @@ class _YamlSection extends ConsumerWidget {
         child: Text(t('无法读取订阅，点此重试', 'Unable to read profile. Retry')),
       );
     }
-    final actions = YamlOverrideActions(ref, profile, owner);
     final patch = ref.watch(configOverridesProvider).profiles[owner]?.yamlPatch;
     Future<void> clear() async {
       if (owner == null ||
@@ -229,22 +229,17 @@ class _YamlSection extends ConsumerWidget {
 
     return ConfigSection(t('配置源码与高级覆写', 'Source & advanced overrides'), [
       ConfigSelectTile(
-        title: t('查看最终生效 YAML', 'View effective YAML'),
-        subtitle: t('查看合成后的完整运行配置', 'View the merged runtime configuration'),
-        onTap: () => actions.view(original: false),
-      ),
-      ConfigSelectTile(
-        title: t('查看订阅原文', 'View profile source'),
-        subtitle: t('只读查看未修改的订阅源文件', 'Read the original profile file'),
-        onTap: () => actions.view(original: true),
-      ),
-      ConfigSelectTile(
-        title: t('覆写 YAML（高级）', 'Override YAML (advanced)'),
-        subtitle: t('补充编辑其余 Mihomo 高级字段（仅当前订阅）', 'Edit other Mihomo fields for this profile only'),
-        value: patch == null ? t('未设置', 'Not set') : t('已配置', 'Configured'),
+        title: t('配置 YAML（对比 · 编辑）', 'Config YAML (Diff & Edit)'),
+        subtitle: t('对比生效配置与订阅原文，或编辑高级覆写', 'Compare the effective config with the source or edit overrides'),
+        value: patch == null ? t('查看 / 编辑', 'View / Edit') : t('已覆写', 'Overridden'),
         source: patch == null ? null : FieldSource.profileOverride,
         onReset: patch == null ? null : clear,
-        onTap: actions.edit,
+        onTap: () => Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => YamlStudioPage(profile: profile, scope: owner),
+          ),
+        ),
       ),
     ]);
   }

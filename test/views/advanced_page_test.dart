@@ -1,20 +1,20 @@
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/context.dart';
+import 'package:fl_clash/manager/status_manager.dart';
+import 'package:fl_clash/services/settings/settings_apply_queue.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
+import 'package:fl_clash/widgets/surge/surge_feedback.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
-import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
-import 'package:fl_clash/services/mihomo_config/effective_config.dart';
-import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/views/config/advanced_page.dart';
 import 'package:fl_clash/views/config/authentication_mask.dart';
-import 'package:fl_clash/views/config/yaml_override_actions.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:re_editor/re_editor.dart';
 
 import 'config_page_harness.dart';
+import 'yaml_studio_harness.dart';
 
 const _original = {
   'unified-delay': false,
@@ -35,29 +35,6 @@ const _changed = {
   'geodata-loader': 'standard',
   'global-ua': 'clash.meta',
 };
-
-class _Documents implements YamlDocuments {
-  String? validated;
-  @override
-  Future<String?> scopeFor(int id) async => configTestScope;
-  @override
-  Future<String> createScope(int id) async => configTestScope;
-  @override
-  Future<String> source(int id, String? scope) async =>
-      '# source\nauthentication:\n  - "alice:private:part"\nipv6: true\n';
-
-  @override
-  Future<EffectiveConfig> compose(int id, ConfigOverrides overrides) async => synthesizeEffectiveConfig(
-    source: parseMihomoSourceConfig(await source(id, configTestScope)),
-    overrides: overrides,
-    scopeKey: configTestScope,
-  );
-  @override
-  Future<bool> validate(String yaml) async {
-    validated = yaml;
-    return true;
-  }
-}
 
 Future<void> _tap(WidgetTester tester, String title) async {
   final target = find.text(title).last;
@@ -95,6 +72,37 @@ Future<void> _seven(WidgetTester tester, {bool revert = false}) async {
 }
 
 void main() {
+  testWidgets('compact profile feedback fits between toolbar controls and above both scopes', (tester) async {
+    await mountConfigPage(
+      tester,
+      const StatusManager(child: AdvancedPage()),
+      width: 320,
+      edits: const ConfigOverrides.empty().setField('global-ua', 'clash.meta', scope: configTestScope),
+    );
+    final context = tester.element(find.byType(AdvancedPage));
+    final message = settingsNotice(
+      context,
+      const SettingsApplyStatus(SettingsApplyPhase.deferred, scope: SettingsEditScope.allProfiles),
+      '已保存为全局覆写（所有订阅），启动后生效',
+    );
+    expect(message, '所有订阅已保存，启动后生效');
+    context.showNotifier(
+      message,
+      tag: 'settings-apply',
+      compact: true,
+      duration: const Duration(milliseconds: 1800),
+    );
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(find.byType(SurgeFeedback));
+    expect(rect.right, lessThan(tester.getTopLeft(find.text('清空覆写')).dx));
+    expect(rect.bottom, lessThan(tester.getTopLeft(find.text('所有订阅')).dy));
+    expect(rect.left, greaterThanOrEqualTo(44));
+    await _tap(tester, '所有订阅');
+    expect(find.text('测速链接'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(SurgeFeedback), findsNothing);
+  });
+
   for (final all in [false, true]) {
     testWidgets('all seven options save in their own scope, all=$all', (tester) async {
       final c = await mountConfigPage(tester, const AdvancedPage(), source: _original, height: 1120);
@@ -147,7 +155,8 @@ void main() {
       expect(c.read(configOverridesProvider), all ? patch : shared);
     }
     await _tap(tester, '当前订阅 · 日常线路');
-    await tester.longPress(find.text('覆写 YAML（高级）'));
+    expect(find.text('已覆写'), findsOneWidget);
+    await tester.longPress(find.text('配置 YAML（对比 · 编辑）'));
     await tester.pumpAndSettle();
     await _tap(tester, '清除覆写 YAML');
     expect(c.read(configOverridesProvider), base);
@@ -158,11 +167,11 @@ void main() {
   ) async {
     final c = await mountConfigPage(tester, const AdvancedPage(), width: 320, selected: false);
     expect(find.textContaining('当前未选择订阅'), findsOneWidget);
-    expect(find.text('查看最终生效 YAML'), findsNothing);
+    expect(find.text('配置 YAML（对比 · 编辑）'), findsNothing);
     await _tap(tester, '保活间隔');
     await _submit(tester, '3601');
     expect(find.textContaining('请输入 0–3600'), findsOneWidget);
-    await _submit(tester, '30');
+    await _submit(tester, ' 30 ');
     await _tap(tester, '全局用户代理（UA）');
     for (final text in ['', 'agent\nother', 'user:pass', 'Token=private']) {
       await _submit(tester, text);
@@ -192,7 +201,7 @@ void main() {
       );
       expect(find.text('测速链接'), findsNothing);
       await _tap(tester, '所有订阅');
-      for (final title in ['查看最终生效 YAML', '查看订阅原文', '覆写 YAML（高级）']) {
+      for (final title in ['配置 YAML（对比 · 编辑）', '查看最终生效 YAML', '查看订阅原文', '覆写 YAML（高级）']) {
         expect(find.text(title), findsNothing);
       }
       expect(find.text('https://resolver.example.org'), findsOneWidget);
@@ -203,7 +212,7 @@ void main() {
         expect(find.textContaining('有效的 HTTP'), findsOneWidget);
         expect(c.read(appSettingProvider).testUrl, value);
       }
-      await _submit(tester, 'http://example.com/secret');
+      await _submit(tester, '  http://example.com/secret  ');
       expect(c.read(appSettingProvider).testUrl, 'http://example.com/secret');
       expect(find.text('http://example.com'), findsOneWidget);
       await _tap(tester, '测速链接');
@@ -213,43 +222,15 @@ void main() {
     });
   }
 
-  testWidgets('source, effective and editable YAML mask passwords and preserve unrelated edits', (
-    tester,
-  ) async {
-    final documents = _Documents();
-    const patch = 'authentication: ["bob:private:patch"]\n';
-    final c = await mountConfigPage(
-      tester,
-      const AdvancedPage(),
-      documents: documents,
-      height: 1060,
-      edits: const ConfigOverrides.empty().setYamlPatch(configTestScope, patch),
-    );
-    for (final (name, user) in [('查看订阅原文', 'alice'), ('查看最终生效 YAML', 'bob'), ('覆写 YAML（高级）', 'bob')]) {
-      await _tap(tester, name);
-      final page = tester.widget<EditorPage>(find.byType(EditorPage));
-      final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
-      expect(page.content, isNot(contains('private')));
-      expect(editor.controller!.text, contains('$user:••••••'));
-      if (name == '覆写 YAML（高级）') {
-        expect(editor.readOnly, isFalse);
-        editor.controller!.text += '\nipv6: false';
-        await tester.pumpAndSettle();
-        await _tap(tester, '保存');
-      } else {
-        expect(editor.readOnly, isTrue);
-        Navigator.pop(tester.element(find.byType(EditorPage)));
-        await tester.pumpAndSettle();
-      }
+  testWidgets('one YAML entry opens the comparison inside the current profile', (tester) async {
+    await mountConfigPage(tester, const AdvancedPage(), height: 1000, documents: StudioDocuments());
+    expect(find.text('查看 / 编辑'), findsOneWidget);
+    for (final title in ['查看订阅原文', '查看最终生效 YAML', '覆写 YAML（高级）']) {
+      expect(find.text(title), findsNothing);
     }
-    expect(documents.validated, contains('bob:private:patch'));
-    final saved = parseMihomoSourceConfig(
-      c.read(configOverridesProvider).profiles[configTestScope]!.yamlPatch!,
-    );
-    expect(saved, {
-      'authentication': ['bob:private:patch'],
-      'ipv6': false,
-    });
+    await _tap(tester, '配置 YAML（对比 · 编辑）');
+    expect(find.text('差异对比'), findsOneWidget);
+    expect(find.text('仅看差异'), findsOneWidget);
   });
 
   test('masked passwords cannot move to another field', () {

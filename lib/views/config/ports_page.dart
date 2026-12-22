@@ -10,15 +10,13 @@ import 'config_scope_page.dart';
 import 'override_labels.dart';
 import 'ports_editors.dart';
 
-const _shared = {'mixed-port', 'allow-lan', 'external-controller'};
-const _keys = {..._shared, 'port', 'socks-port', 'authentication'};
+const _shared = {'mixed-port', 'port', 'socks-port', 'allow-lan', 'external-controller'};
+const _keys = {..._shared, 'authentication'};
 
 String _yaml(EffectiveConfig effective, bool all) => codec.yaml.encode({
   for (final key in _shared) key: effective.field<dynamic>([key]).value,
-  if (!all) ...{
-    for (final key in ['port', 'socks-port']) key: effective.field<int>([key]).value,
+  if (!all)
     'authentication': effective.field<List<String>>(['authentication']).value.map(maskedAccount).toList(),
-  },
 });
 
 class PortsPage extends StatelessWidget {
@@ -78,7 +76,7 @@ class PortsPage extends StatelessWidget {
         title: title,
         subtitle: 'port · socks-port',
         value: active.isEmpty ? t('未启用', 'Off') : active.join('\n'),
-        source: http.overridden ? http.source : socks.source,
+        source: socks.source == FieldSource.profileOverride || !http.overridden ? socks.source : http.source,
         onReset: reset,
         onTap: () => editors.separate(title, http.value, socks.value, reset),
       );
@@ -89,7 +87,10 @@ class PortsPage extends StatelessWidget {
       final count = accounts.value.length;
       return ConfigSelectTile(
         title: title,
-        subtitle: 'authentication',
+        subtitle: t(
+          'authentication · 同一 Wi-Fi 下其他设备连接代理时使用的账号和密码',
+          'authentication · Sign-in details for devices sharing your proxy over Wi-Fi',
+        ),
         preview: accounts.value.map((item) => maskedAccount(item).split(':').first).join(' · '),
         value: count == 0
             ? t('未设置', 'Not set')
@@ -112,7 +113,7 @@ class PortsPage extends StatelessWidget {
           onReset: data.reset('mixed-port'),
           onTap: () => editors.mixed(mixedTitle, mixed.configuredValue),
         ),
-        if (!data.all) separatePorts(),
+        separatePorts(),
       ]),
       ConfigSection(t('局域网共享与控制', 'LAN sharing & control'), [
         ConfigSwitchTile(

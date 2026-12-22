@@ -143,7 +143,7 @@ void main() {
     expect(find.textContaining('HTTP 8080'), findsOneWidget);
     expect(find.textContaining('SOCKS 1080'), findsOneWidget);
     await _press(tester, '所有订阅');
-    expect(find.text(_separate), findsNothing);
+    expect(find.text(_separate), findsOneWidget);
     await _press(tester, _mixed);
     await _edit(tester, '1080');
     await _press(tester, '保存');
@@ -160,17 +160,70 @@ void main() {
     expect(_fields(c), {'socks-port': 1080});
   });
 
-  test('shared overrides reject all profile-only ports and credentials', () {
-    const invalid = {
-      'port': 8080,
-      'socks-port': 1080,
-      'authentication': ['alice:secretOne'],
-    };
-    for (final entry in invalid.entries) {
-      expect(globalAllowedKeys, isNot(contains(entry.key)));
-      expect(const ConfigOverrides.empty().setField(entry.key, entry.value).global, isEmpty);
+  test('shared imports and edits allow standalone ports but reject credentials', () {
+    const ports = {'port': 8080, 'socks-port': 1080};
+    const accounts = ['alice:secretOne'];
+    expect(globalAllowedKeys, isNot(contains('authentication')));
+    expect(const ConfigOverrides.empty().setField('authentication', accounts).global, isEmpty);
+    expect(
+      ConfigOverrides.fromJson({
+        'global': {...ports, 'authentication': accounts},
+      }).global,
+      ports,
+    );
+  });
+
+  testWidgets('shared changes never copy untouched ports; profile edits take precedence', (tester) async {
+    final c = await mountConfigPage(tester, const PortsPage(), source: _source);
+    await _press(tester, '所有订阅');
+    await _press(tester, _separate);
+    await _press(tester, '保存');
+    expect(c.read(configOverridesProvider).global, isEmpty);
+    await _press(tester, _separate);
+    await _edit(tester, '18080');
+    await _press(tester, '保存');
+    expect(c.read(configOverridesProvider).global, {'port': 18080});
+    await _press(tester, '当前订阅 · 日常线路');
+    expect(find.text('共用设置'), findsOneWidget);
+    await _press(tester, _separate);
+    await _edit(tester, '11080', 1);
+    await _press(tester, '保存');
+    expect(_fields(c), {'socks-port': 11080});
+    expect(find.text('已修改'), findsOneWidget);
+    await _press(tester, '所有订阅');
+    await _press(tester, _separate);
+    await _edit(tester, '11080');
+    await _press(tester, '保存');
+    expect(find.textContaining('已被当前订阅使用'), findsOneWidget);
+    await _edit(tester, '18080');
+    await _edit(tester, '', 1);
+    await _press(tester, '保存');
+    expect(c.read(configOverridesProvider).global, {'port': 18080, 'socks-port': 0});
+    await _press(tester, _separate);
+    await _press(tester, '清除覆写');
+    expect(c.read(configOverridesProvider).global, isEmpty);
+    expect(_fields(c), {'socks-port': 11080});
+  });
+
+  testWidgets('shared HTTP conflicts with either shared or profile mixed ports', (tester) async {
+    final edits = const ConfigOverrides.empty().setField('mixed-port', 8899, scope: configTestScope);
+    final c = await mountConfigPage(
+      tester,
+      const PortsPage(),
+      source: const {'mixed-port': 8080},
+      edits: edits,
+    );
+    await _press(tester, '所有订阅');
+    await _press(tester, _separate);
+    for (final port in ['8080', '8899']) {
+      await _edit(tester, port);
+      await _press(tester, '保存');
+      expect(find.textContaining('已用于混合代理'), findsOneWidget);
     }
-    expect(ConfigOverrides.fromJson({'global': invalid}).global, isEmpty);
+    await _edit(tester, '8888');
+    await _edit(tester, '1080', 1);
+    await _press(tester, '保存');
+    expect(c.read(configOverridesProvider).global, {'port': 8888, 'socks-port': 1080});
   });
 
   testWidgets('only masked credentials reach previews, lists and scoped YAML', (tester) async {
@@ -205,7 +258,13 @@ void main() {
     await _press(tester, 'YAML');
     _masked();
     final shared = tester.widget<ConfigYamlDialog>(find.byType(ConfigYamlDialog)).yaml;
-    expect(loadYaml(shared), {'mixed-port': 7892, 'allow-lan': true, 'external-controller': ''});
+    expect(loadYaml(shared), {
+      'mixed-port': 7892,
+      'port': 7890,
+      'socks-port': 7891,
+      'allow-lan': true,
+      'external-controller': '',
+    });
     expect(shared, isNot(contains('alice')));
     expect(shared, isNot(contains('bob')));
   });
@@ -250,8 +309,9 @@ void main() {
     expect(_on(tester, _lan), isTrue);
     expect(warning, findsOneWidget);
     await _press(tester, _accounts);
-    await _press(tester, '添加账号');
-    _dialog(tester, '添加账号');
+    _dialog(tester, _accounts);
+    expect(find.byType(CommonDialog), findsOneWidget);
+    expect(find.text('添加账号'), findsNothing);
     expect(find.text('用户名'), findsOneWidget);
     expect(find.text('密码'), findsOneWidget);
     bool hidden() => tester.widget<TextField>(find.byType(TextField).last).obscureText;
@@ -266,7 +326,7 @@ void main() {
       await _edit(tester, user);
       await _edit(tester, password, 1);
       await _press(tester, '添加');
-      _dialog(tester, '添加账号');
+      _dialog(tester, _accounts);
     }
     await _edit(tester, 'newSecret:trailingSecret', 1);
     await tester.tap(find.byTooltip('显示密码'));
@@ -277,6 +337,8 @@ void main() {
     expect(hidden(), isTrue);
     await _press(tester, '添加');
     expect(find.text('alice · ••••••'), findsOneWidget);
+    expect(find.byType(CommonDialog), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, isEmpty);
     _masked();
     expect(_fields(c), {'allow-lan': true});
     await _press(tester, '保存');
@@ -291,6 +353,28 @@ void main() {
     expect(warning, findsOneWidget);
     expect(_fields(c), {'allow-lan': true});
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('inline save rejects partial and duplicate accounts, then accepts a pending entry', (
+    tester,
+  ) async {
+    final c = await mountConfigPage(tester, const PortsPage(), source: _source);
+    expect(find.textContaining('authentication ·'), findsOneWidget);
+    await _press(tester, _accounts);
+    await _edit(tester, 'alice');
+    await _press(tester, '保存');
+    expect(find.textContaining('用户名已存在'), findsOneWidget);
+    expect(find.textContaining('请填写不含空格的密码'), findsOneWidget);
+    await _edit(tester, 'carol');
+    await _edit(tester, 'newSecret', 1);
+    await _press(tester, '保存');
+    expect(_fields(c)['authentication'], [
+      'alice:secretOne',
+      'bob:secretTwo:trailingSecret',
+      'carol:newSecret',
+    ]);
+    expect(find.text('3 个账号'), findsOneWidget);
+    _masked();
   });
 
   testWidgets('controller sanitizes unsafe addresses, then enables only loopback', (tester) async {
@@ -348,7 +432,8 @@ void main() {
     final c = await mountConfigPage(tester, const PortsPage(), selected: false, width: 320, scale: 1.3);
     expect(find.byType(ConfigScopeBar), findsNothing);
     expect(find.textContaining('当前未选择订阅'), findsOneWidget);
-    for (final hidden in [_separate, _accounts, 'YAML']) {
+    expect(find.text(_separate), findsOneWidget);
+    for (final hidden in [_accounts, 'YAML']) {
       expect(find.text(hidden), findsNothing);
     }
     await _press(tester, _lan);

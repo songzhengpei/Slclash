@@ -3,7 +3,6 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
-import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -31,7 +30,7 @@ class NetworkPage extends ConsumerWidget {
       if (before.smartAutoStop != after.smartAutoStop ||
           !listEquals(before.smartAutoStopNetworks, after.smartAutoStopNetworks) ||
           !listEquals(before.smartAutoStopApplications, after.smartAutoStopApplications)) {
-        globalState.showNotifier(settingsText(context, '本机智能暂停设置已保存', 'Device Smart Pause settings saved'));
+        showSettingsMessage(settingsText(context, '本机智能暂停设置已保存', 'Device Smart Pause settings saved'));
       }
     });
     final profile = ref.watch(currentProfileProvider);

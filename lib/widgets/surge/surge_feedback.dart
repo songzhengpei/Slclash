@@ -14,12 +14,14 @@ class SurgeFeedback extends StatelessWidget {
     this.tone = SurgeFeedbackTone.info,
     this.action,
     this.maxLines,
+    this.compact = false,
   });
 
   final String message;
   final SurgeFeedbackTone tone;
   final Widget? action;
   final int? maxLines;
+  final bool compact;
 
   // Balance only an unusually short second line when the action is below.
   // Reflow the original text so shaping, punctuation and semantics stay intact.
@@ -80,12 +82,24 @@ class SurgeFeedback extends StatelessWidget {
     final base =
         surge?.elevatedCard ??
         (dark ? const Color(0xff2b2b2a) : const Color(0xfffcfcfa));
-    final style = SlclashTypeScale.itemLabel.copyWith(color: ink);
+    final narrow =
+        compact &&
+        MediaQuery.sizeOf(context).width <= 360 &&
+        message.length > 11;
+    final style =
+        (narrow
+                ? SlclashTypeScale.compactDescription
+                : SlclashTypeScale.itemLabel)
+            .copyWith(color: ink);
     final text = Text(
       message,
       style: style,
-      maxLines: maxLines,
-      overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      textAlign: compact ? TextAlign.center : null,
+      maxLines: compact ? 1 : maxLines,
+      overflow: compact || maxLines != null ? TextOverflow.ellipsis : null,
+      textScaler: compact
+          ? MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15)
+          : null,
     );
     final lineHeight =
         MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
@@ -153,13 +167,17 @@ class SurgeFeedback extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 500, minHeight: 46),
-        padding: button == null
+        constraints: compact
+            ? const BoxConstraints(maxWidth: 500, minHeight: 36, maxHeight: 40)
+            : const BoxConstraints(maxWidth: 500, minHeight: 46),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 7)
+            : button == null
             ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
             : const EdgeInsets.fromLTRB(16, 6, 6, 6),
         decoration: BoxDecoration(
           color: base.withValues(alpha: 1),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(compact ? 20 : 18),
           border: Border.all(
             color: ink.withValues(alpha: dark ? .16 : .12),
             width: .7,
@@ -174,6 +192,15 @@ class SurgeFeedback extends StatelessWidget {
         ),
         child: button == null
             ? label
+            : compact
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: label),
+                  const SizedBox(width: 8),
+                  Flexible(child: button),
+                ],
+              )
             : LayoutBuilder(
                 builder: (context, bounds) {
                   final scaler = MediaQuery.textScalerOf(context);

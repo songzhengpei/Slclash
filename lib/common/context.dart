@@ -30,10 +30,19 @@ extension BuildContextExtension on BuildContext {
     }
   }
 
-  void showNotifier(String text, {MessageActionState? actionState}) {
+  void showNotifier(
+    String text, {
+    MessageActionState? actionState,
+    String? tag,
+    bool compact = false,
+    Duration? duration,
+  }) {
     return findAncestorStateOfType<StatusManagerState>()?.message(
       text,
       actionState: actionState,
+      tag: tag,
+      compact: compact,
+      duration: duration,
     );
   }
 

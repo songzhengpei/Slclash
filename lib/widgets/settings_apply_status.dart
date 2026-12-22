@@ -11,6 +11,43 @@ import 'package:fl_clash/state.dart';
 String settingsText(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
+void showSettingsMessage(String message) => globalState.showNotifier(
+  message,
+  tag: 'settings-apply',
+  compact: true,
+  duration: const Duration(milliseconds: 1800),
+);
+
+// Reserve room for the back button and the clear action on phones.
+String settingsNotice(
+  BuildContext context,
+  SettingsApplyStatus status,
+  String full,
+) {
+  if ((MediaQuery.maybeSizeOf(context)?.width ?? 800) >= 460) return full;
+  String t(String zh, String en) => settingsText(context, zh, en);
+  final scope = switch (status.scope) {
+    SettingsEditScope.currentProfile => t('当前订阅', 'This profile'),
+    SettingsEditScope.allProfiles => t('所有订阅', 'All profiles'),
+    SettingsEditScope.device => t('本机', 'Device'),
+    null => t('设置', 'Settings'),
+  };
+  return switch (status.phase) {
+    SettingsApplyPhase.deferred => t('$scope已保存，启动后生效', '$scope on start'),
+    SettingsApplyPhase.applying => t(
+      '$scope · VPN 重连中',
+      '$scope · Reconnecting',
+    ),
+    SettingsApplyPhase.applied
+        when status.scope == SettingsEditScope.allProfiles =>
+      t('全局覆写已对所有订阅生效', 'All profiles updated'),
+    SettingsApplyPhase.applied
+        when Localizations.localeOf(context).languageCode != 'zh' =>
+      '$scope updated',
+    _ => full,
+  };
+}
+
 /// Uses the app's transient notification and error-dialog system. No page row.
 class SettingsApplyFeedback extends ConsumerWidget {
   const SettingsApplyFeedback({super.key, required this.child, this.onMessage});
@@ -108,7 +145,7 @@ class SettingsApplyFeedback extends ConsumerWidget {
               if (value == true) retry();
             });
       } else {
-        globalState.showNotifier(message);
+        showSettingsMessage(settingsNotice(localContext, status, message));
       }
     });
     return child;

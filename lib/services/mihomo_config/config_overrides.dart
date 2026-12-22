@@ -34,6 +34,8 @@ const globalAllowedKeys = {
   'sniffer.skip-dst-address',
   'sniffer.sniff',
   'mixed-port',
+  'port',
+  'socks-port',
   'allow-lan',
   'external-controller',
   'mode',

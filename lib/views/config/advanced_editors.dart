@@ -57,7 +57,7 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
   String t(String zh, String en) => settingsText(context, zh, en);
 
   void save() {
-    final value = input.text;
+    final value = input.text.trim();
     final message = switch (widget.kind) {
       AdvancedInput.interval when !RegExp(r'^\d+$').hasMatch(value) || (int.tryParse(value) ?? 3601) > 3600 =>
         t('请输入 0–3600 之间的整数', 'Enter a whole number from 0 to 3600'),
@@ -76,7 +76,7 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
       return;
     }
     Navigator.pop(context);
-    widget.onSave(value.trim());
+    widget.onSave(value);
   }
 
   @override

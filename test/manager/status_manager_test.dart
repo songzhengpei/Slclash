@@ -16,6 +16,7 @@ Future<BuildContext> _host(
   double width = 384,
   double scale = 1,
   StaticThemeSpec spec = StaticThemeSpec.grayBlackLight,
+  VoidCallback? onTap,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 400));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -40,7 +41,17 @@ Future<BuildContext> _host(
             viewPadding: const EdgeInsets.only(top: 24),
             textScaler: TextScaler.linear(scale),
           ),
-          child: StatusManager(renewal: renewal, child: const Scaffold()),
+          child: StatusManager(
+            renewal: renewal,
+            child: Scaffold(
+              body: onTap == null
+                  ? null
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                    ),
+            ),
+          ),
         ),
       ),
     ),
@@ -49,6 +60,107 @@ Future<BuildContext> _host(
 }
 
 void main() {
+  for (final renewal in [true, false]) {
+    testWidgets(
+      'compact notice stays within toolbar and passes taps, renewal=$renewal',
+      (tester) async {
+        var taps = 0;
+        final context = await _host(
+          tester,
+          renewal: renewal,
+          width: 320,
+          scale: 1.8,
+          onTap: () => taps++,
+        );
+        const message = '已保存为全局覆写（所有订阅），启动后生效';
+        context.showNotifier(message, compact: true);
+        await tester.pumpAndSettle();
+        final feedback = find.byType(SurgeFeedback);
+        final bounds = tester.getRect(feedback);
+        expect(bounds.height, inInclusiveRange(36, 40));
+        expect(bounds.center.dx, closeTo(160, .01));
+        expect(bounds.top, greaterThanOrEqualTo(24));
+        expect(bounds.bottom, lessThanOrEqualTo(24 + kToolbarHeight - 8));
+        expect(tester.widget<Text>(find.text(message)).maxLines, 1);
+        expect(
+          tester.widget<Text>(find.text(message)).overflow,
+          TextOverflow.ellipsis,
+        );
+        expect(
+          find.ancestor(of: feedback, matching: find.byType(IgnorePointer)),
+          findsWidgets,
+        );
+        await tester.tapAt(bounds.center);
+        await tester.tapAt(const Offset(24, 52));
+        await tester.tapAt(const Offset(160, 96));
+        expect(taps, 3);
+        expect(tester.takeException(), isNull);
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+  }
+
+  testWidgets(
+    'replacement is immediate, renews expiry and preserves unrelated messages',
+    (tester) async {
+      final context = await _host(tester);
+      void show(String text) => context.showNotifier(
+        text,
+        tag: 'settings-apply',
+        compact: true,
+        duration: const Duration(milliseconds: 1800),
+      );
+      show('第一条');
+      context.showNotifier('最后一条');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1200));
+      show('替换');
+      await tester.pump();
+      expect(find.text('第一条'), findsNothing);
+      expect(find.text('替换'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1799));
+      expect(find.text('替换'), findsOneWidget);
+      expect(find.text('最后一条'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text('替换'), findsNothing);
+      expect(find.text('最后一条'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.byType(SurgeFeedback), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'only the latest queued tag survives and compact actions remain tappable',
+    (tester) async {
+      final context = await _host(tester, width: 320);
+      var taps = 0;
+      context.showNotifier('前一条', duration: const Duration(seconds: 1));
+      context.showNotifier('旧消息', compact: true, tag: 'draft');
+      context.showNotifier(
+        '新消息',
+        compact: true,
+        tag: 'draft',
+        actionState: MessageActionState(actionText: '查看', action: () => taps++),
+      );
+      await tester.pump();
+      expect(find.text('前一条'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('旧消息'), findsNothing);
+      expect(find.text('新消息'), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(SurgeFeedback)).height,
+        lessThanOrEqualTo(40),
+      );
+      await tester.tap(find.text('查看'));
+      await tester.pumpAndSettle();
+      expect(taps, 1);
+      expect(find.byType(SurgeFeedback), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'neutral status stays centered below safe area and queue advances after three seconds',
     (tester) async {

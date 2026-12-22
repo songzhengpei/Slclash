@@ -351,7 +351,7 @@ hosts: {test.example: 1.2.3.4}
       final imported = ConfigOverrides.fromJson({'global': input});
       input['secret'] = 'changed';
       expect(imported.global, {'ipv6': true});
-      expect(globalAllowedKeys, hasLength(41));
+      expect(globalAllowedKeys, hasLength(43));
       for (final entry in sensitive.entries) {
         expect(empty.setField(entry.key, entry.value).global, isEmpty);
       }
