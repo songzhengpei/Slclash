@@ -13,6 +13,8 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import com.follow.clash.common.Phase4Mark
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -26,6 +28,15 @@ object UsageAccess {
             AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 }
+
+internal fun observesForeground(snapshot: SessionSnapshot, recovering: Boolean, handover: SessionSnapshot?) =
+    when (snapshot.state) {
+        SessionState.RUNNING, SessionState.PAUSED -> true
+        SessionState.STARTING -> recovering || snapshot === handover
+        else -> false
+    }
+
+internal data class ForegroundMatch(val matched: Boolean, val since: Long?)
 
 /** Only the current foreground candidate is retained; no usage history or package logging. */
 internal class ForegroundAppCondition(
@@ -77,6 +88,13 @@ internal class ForegroundAppCondition(
             if (now >= deadline) { held = false; releaseAt = null }
         }
         return held
+    }
+
+    // One observation supplies both the policy decision and its continuity
+    // witness. Failed reads cannot extend either the outage or departure grace.
+    fun afterFailedRead(selected: Set<String>, since: Long, now: Long): ForegroundMatch {
+        if (now - since >= 30_000L) reset()
+        return ForegroundMatch(matches(selected, now), continuousSince())
     }
 
     fun nextPollDelayMillis(selected: Set<String>, sessionPaused: Boolean): Long =
@@ -254,7 +272,7 @@ internal class ForegroundAppObserver(
             var previousPollDelay: Long? = null
             while (isActive) {
                 val (changed, pollDelay) = synchronized(this@ForegroundAppObserver) {
-                    val current = sampleLocked()
+                    val current = sampleLocked().matched
                     val changed = publication.changed(current, condition)
                     val unavailable = wasLocked || !usageAccessAvailable ||
                         readFailureSince != null || selected.isEmpty()
@@ -273,20 +291,13 @@ internal class ForegroundAppObserver(
     }
 
     @Synchronized
-    fun matched(): Boolean = sampleLocked()
-
-    @Synchronized
-    fun continuity(): Long? =
-        // A frozen live hold retains its original timestamp. A cold locked
-        // observer has no timestamp and cannot manufacture continuity.
-        if (!usageAccessAvailable || readFailureSince != null) null
-        else condition.continuousSince()
+    fun sample(): ForegroundMatch = sampleLocked()
 
     private fun isLocked(): Boolean =
         !context.getSystemService(PowerManager::class.java).isInteractive ||
             context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    private fun sampleLocked(): Boolean {
+    private fun sampleLocked(): ForegroundMatch {
         // Reuse this check for scheduling; do not make a second AppOps call per poll.
         usageAccessAvailable = selected.isNotEmpty() && UsageAccess.granted(context)
         if (!usageAccessAvailable) {
@@ -294,13 +305,16 @@ internal class ForegroundAppObserver(
             condition.reset()
             readFailureSince = null
             queryWindow.reset()
-            return false
+            return ForegroundMatch(false, null)
         }
         if (isLocked()) {
             wasLocked = true
-            condition.freeze(SystemClock.elapsedRealtime())
-            // Keep an existing application pause across lock; no usage queries while locked.
-            return keepPausedOnLock || condition.matches(selected, SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            condition.freeze(now)
+            // A lock freezes the confirmed visit, including one held during
+            // a short read outage. Check the outage again on unlock, never
+            // auto-resume an existing pause because queries are suspended.
+            return ForegroundMatch(keepPausedOnLock || condition.matches(selected, now), condition.continuousSince())
         }
         condition.thaw(SystemClock.elapsedRealtime())
         keepPausedOnLock = false
@@ -337,9 +351,9 @@ internal class ForegroundAppObserver(
             // Retain confirmed state for a bounded outage; retry from a fresh seed.
             queryWindow.reset()
             val since = readFailureSince ?: elapsedNow.also { readFailureSince = it }
-            if (elapsedNow - since >= 30_000L) condition.reset()
+            return condition.afterFailedRead(selected, since, elapsedNow)
         }
-        return condition.matches(selected, SystemClock.elapsedRealtime())
+        return ForegroundMatch(condition.matches(selected, SystemClock.elapsedRealtime()), condition.continuousSince())
     }
 
     @Synchronized

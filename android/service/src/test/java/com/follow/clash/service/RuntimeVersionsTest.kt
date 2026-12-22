@@ -1,5 +1,8 @@
 package com.follow.clash.service
 
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.SessionState
+import com.follow.clash.service.modules.PhysicalNetworkSnapshot
 import com.follow.clash.service.models.ServiceErrorCode
 import com.google.gson.JsonObject
 import java.io.File
@@ -71,6 +74,27 @@ class RuntimeVersionsTest {
         } finally {
             base.deleteRecursively()
         }
+    }
+
+    @Test fun pausedResumeBindsOriginalWifiToFinalArchiveEvenWhenDegraded() = files {
+        installA()
+        val running = SessionSnapshot(7, SessionState.RUNNING, 123)
+        val config = SmartPauseConfig(true, listOf("10.2.0.0/16"))
+        val wifi = PhysicalNetworkSnapshot(1, 90, "wifi", listOf("10.2.0.8"), emptyList())
+        val pending = candidate("B").copy(image = b.copy(degraded = true),
+            receipt = ticket.copy(state = SessionState.PAUSED))
+        val witness = requireNotNull(ManualResumeStamp.capture(running.copy(state = SessionState.PAUSED),
+            pending.image.version, config, 9, wifi, null))
+        val original = ManualResumeBinding(witness, pending.image.version)
+        pending.publish(store(), "ticket", false, true, { true }) { durable ->
+            assertEquals(a, durable)
+            val saved = requireNotNull(original.forCheckpoint(running, durable.version, config, 9, true))
+            assertTrue(saved.stamp.continues(ManualResumeStamp.capture(running, a.version, config, 9, wifi, null)))
+            assertFalse(saved.stamp.continues(ManualResumeStamp.capture(
+                running, a.version, config, 9, wifi.copy(networkId = 91), null)))
+            true
+        }
+        verifyA()
     }
 
     @Test

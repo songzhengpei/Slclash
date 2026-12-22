@@ -141,8 +141,7 @@ class RemoteService : Service(), CoroutineScope {
             android.provider.Settings.Global.getInt(contentResolver, "boot_count", -1)
         }.getOrDefault(-1)
     }
-    private var savedManualResume: ManualResumeStamp? = null
-    private var restoreManualResume = false
+    private var savedManualResume: ManualResumeBinding? = null
     @Volatile private var smartPauseConfig = SmartPauseConfig()
     @Volatile private var latestPhysicalNetwork: PhysicalNetworkSnapshot? = null
     private val foregroundAppObserver by lazy {
@@ -165,6 +164,7 @@ class RemoteService : Service(), CoroutineScope {
     private var latestApplicationMatched = false
     private var applicationRetentionStartedAt = 0L
     private var pendingRecovery: VpnRecoveryCheckpoint? = null
+    @Volatile private var handoverStarting: SessionSnapshot? = null
     private var recoveryWaiter: CheckpointRecoveryLoop? = null
     private val recoveryStore by lazy { VpnRecoveryStore(this) }
     @Volatile private var activeSetupPayload: QuickSetupPayload? = null
@@ -232,8 +232,8 @@ class RemoteService : Service(), CoroutineScope {
         if (attached.state == SessionState.RUNNING || attached.state == SessionState.PAUSED) {
             recoveryStore.peekValid()?.forObserverReattach(attached)?.let {
                 // Enabling the observer can publish its first sample immediately.
-                savedManualResume = it.manualResume
-                restoreManualResume = it.manualResume != null
+                activeSetupPayload = it.setup
+                savedManualResume = it.resumeBinding()
                 applicationRetentionStartedAt = it.applicationRetentionStartedAt
                 foregroundAppObserver.beginSession(applicationRetentionStartedAt)
                 updateForegroundAppObserver(it)
@@ -318,17 +318,18 @@ class RemoteService : Service(), CoroutineScope {
         val policyConfig = config.copy(
             enabled = config.enabled && State.options?.enable == true,
         )
-        latestApplicationMatched = policyConfig.enabled && foregroundAppObserver.matched()
-        val restoring = recovering || (restoreManualResume && current.state == SessionState.RUNNING)
+        val application = if (policyConfig.enabled) foregroundAppObserver.sample() else null
+        latestApplicationMatched = application?.matched == true
+        val restoring = recovering || (savedManualResume?.awaitingCheck == true && current.state == SessionState.RUNNING)
         val checkingLive = current.state == SessionState.RUNNING && previousOverride && savedManualResume != null
-        var witnessed: ManualResumeStamp? = null
+        var witnessed: ManualResumeBinding? = null
         var manualProofExpired = false
         if (restoring || checkingLive) {
-            val proof = if (recovering) recovery?.checkpoint?.manualResume else savedManualResume
+            val proof = if (recovering) recovery?.checkpoint?.manualResume else savedManualResume?.stamp
             val setup = recovery?.checkpoint?.setup ?: activeSetupPayload ?: recoveryStore.peekValid()?.setup
-            witnessed = setup?.let { captureManualResume(current, it, policyConfig, network) }
+            witnessed = setup?.let { captureManualResume(current, it.runtimeVersion, policyConfig, network, application?.since) }
             val decision = smartPausePolicy.recheckManualResume(
-                proof, witnessed,
+                proof, witnessed?.stamp,
                 policyConfig.enabled && policyConfig.trustedNetworks.isNotEmpty() &&
                     networkState == SmartPausePhysicalNetwork.UNKNOWN && !unknownExhausted,
             )
@@ -336,7 +337,7 @@ class RemoteService : Service(), CoroutineScope {
                 if (!recovering) scheduleUnknownRetry()
                 return null
             }
-            restoreManualResume = false
+            if (restoring && !recovering) savedManualResume = savedManualResume?.copy(awaitingCheck = false)
             manualProofExpired = proof?.wifi != null && decision == ResumeContinuity.UNPROVEN
             if (proof != null && (restoring || decision == ResumeContinuity.UNPROVEN)) Phase4Mark.emit(
                 "smart_pause_override_recovery",
@@ -439,7 +440,7 @@ class RemoteService : Service(), CoroutineScope {
     private suspend fun completePendingRecoveryLocked(
         action: SmartPauseAction,
         recovery: RecoveryOwner,
-        witnessed: ManualResumeStamp?,
+        witnessed: ManualResumeBinding?,
     ): Boolean {
         val checkpoint = recovery.checkpoint
         val starting = recovery.starting
@@ -571,7 +572,7 @@ class RemoteService : Service(), CoroutineScope {
         current: SessionSnapshot, pause: Boolean, source: String,
         trigger: String? = null,
         authorize: Boolean = false,
-        witnessed: ManualResumeStamp? = null,
+        witnessed: ManualResumeBinding? = null,
     ): Boolean {
         val owner = VpnRecoveryStore.access.current
         if (!lifecycle.allows(owner) || (!pause && (settingsGate.busy || !mayActivateRuntime()))) return false
@@ -685,7 +686,8 @@ class RemoteService : Service(), CoroutineScope {
             ),
         )
         val config = smartPauseConfig
-        latestApplicationMatched = config.enabled && foregroundAppObserver.matched()
+        val application = if (config.enabled) foregroundAppObserver.sample() else null
+        latestApplicationMatched = application?.matched == true
         val network = latestPhysicalNetwork
         val protect = config.enabled && source == PausedResumeSource.USER &&
             (manualResumeTrusted(source, network, config) || latestApplicationMatched)
@@ -694,10 +696,7 @@ class RemoteService : Service(), CoroutineScope {
         val witnessed = if (protect) {
             val version = pendingRuntime?.image?.version ?: activeSetupPayload?.runtimeVersion
                 ?: recoveryStore.peekValid()?.setup?.runtimeVersion
-            ManualResumeStamp.capture(
-                current, version, config, bootCount, network,
-                if (latestApplicationMatched) foregroundAppObserver.continuity() else null,
-            )
+            captureManualResume(current, version, config, network, application?.since)
         } else null
         val success = smartPausePolicy.commitResume(protect) {
             transitionSmartPauseLocked(
@@ -743,19 +742,21 @@ class RemoteService : Service(), CoroutineScope {
 
     private fun captureManualResume(
         snapshot: SessionSnapshot,
-        setup: QuickSetupPayload,
-        config: SmartPauseConfig = smartPauseConfig,
-        network: PhysicalNetworkSnapshot? = latestPhysicalNetwork,
-    ) = ManualResumeStamp.capture(
-        snapshot, setup.runtimeVersion, config, bootCount, network,
-        if (latestApplicationMatched) foregroundAppObserver.continuity() else null,
-    )
+        version: String?,
+        config: SmartPauseConfig,
+        network: PhysicalNetworkSnapshot?,
+        appSince: Long?,
+    ): ManualResumeBinding? {
+        version ?: return null
+        val stamp = ManualResumeStamp.capture(snapshot, version, config, bootCount, network, appSince) ?: return null
+        return ManualResumeBinding(stamp, version)
+    }
 
     // A second trigger can overlap the first. Keep the latest witnessed
     // interval while running, and erase the proof once all triggers clear.
     private fun updateManualResumeEvidence(
         current: SessionSnapshot,
-        next: ManualResumeStamp?,
+        next: ManualResumeBinding?,
     ) {
         if (next == savedManualResume) return
         val checkpoint = recoveryStore.peekValid() ?: return
@@ -763,7 +764,7 @@ class RemoteService : Service(), CoroutineScope {
         if (checkpoint.state != SessionState.RUNNING || checkpoint.sessionId != current.sessionId ||
             checkpoint.startedAt != current.startedAt || checkpoint.setup != setup
         ) return
-        if (recoveryStore.save(checkpoint.copy(manualResume = next, updatedAt = System.currentTimeMillis()))) {
+        if (recoveryStore.save(checkpoint.copy(manualResume = next?.stamp, updatedAt = System.currentTimeMillis()))) {
             savedManualResume = next
         } else {
             Phase4Mark.emit("smart_pause_override_save", mapOf("result" to false))
@@ -775,7 +776,7 @@ class RemoteService : Service(), CoroutineScope {
         state: String,
         options: VpnOptions,
         setup: QuickSetupPayload,
-        witnessed: ManualResumeStamp?,
+        witnessed: ManualResumeBinding?,
         recoveryFailures: Int = 0,
     ) = VpnRecoveryCheckpoint(
         installEpoch = recoveryStore.installEpoch,
@@ -788,7 +789,7 @@ class RemoteService : Service(), CoroutineScope {
         updatedAt = System.currentTimeMillis(),
         applicationPauseActive = state == SessionState.PAUSED && latestApplicationMatched,
         applicationRetentionStartedAt = applicationRetentionStartedAt,
-        manualResume = witnessed.takeIf { state == SessionState.RUNNING && smartPausePolicy.manualOverride },
+        manualResume = witnessed?.stamp,
     )
 
     private fun persistCheckpoint(
@@ -797,7 +798,7 @@ class RemoteService : Service(), CoroutineScope {
         options: VpnOptions? = State.options,
         setup: QuickSetupPayload? = activeSetupPayload,
         authorize: Boolean = false,
-        witnessed: ManualResumeStamp? = savedManualResume,
+        witnessed: ManualResumeBinding? = savedManualResume,
     ): Boolean {
         options ?: return false
         val resolvedSetup = setup ?: recoveryStore.peekValid()?.setup
@@ -808,14 +809,9 @@ class RemoteService : Service(), CoroutineScope {
         }
         val owner = VpnRecoveryStore.access.current
         if (!lifecycle.allows(owner)) return false
-        val priorVersion = activeSetupPayload?.runtimeVersion
-        val changedSource = State.snapshot.state == SessionState.RUNNING && priorVersion != null &&
-            priorVersion.substringBeforeLast(':') != resolvedSetup.runtimeVersion?.substringBeforeLast(':')
-        val proof = if (changedSource) {
-            witnessed?.rebindLive(
-                snapshot, requireNotNull(priorVersion), resolvedSetup.runtimeVersion, smartPauseConfig, bootCount,
-            )
-        } else witnessed
+        val proof = witnessed?.forCheckpoint(
+            snapshot, resolvedSetup.runtimeVersion, smartPauseConfig, bootCount, smartPausePolicy.manualOverride,
+        )
         val checkpoint = checkpointFor(snapshot, state, options, resolvedSetup, proof)
         val saved = recoveryStore.save(checkpoint, authorize)
         Phase4Mark.emit(
@@ -829,12 +825,14 @@ class RemoteService : Service(), CoroutineScope {
         )
         if (!saved || !lifecycle.allows(owner)) return false
 
+        val prior = witnessed?.version ?: activeSetupPayload?.runtimeVersion
+        val changedSource = prior != null &&
+            prior.substringBeforeLast(':') != resolvedSetup.runtimeVersion?.substringBeforeLast(':')
         if (changedSource && state == SessionState.RUNNING && smartPausePolicy.manualOverride) {
-            Phase4Mark.emit("smart_override_transfer", mapOf("result" to (checkpoint.manualResume != null)))
+            Phase4Mark.emit("smart_override_transfer", mapOf("result" to (proof != null)))
         }
-        savedManualResume = checkpoint.manualResume
-        restoreManualResume = false
-        if (state == SessionState.PAUSED || (changedSource && checkpoint.manualResume == null)) {
+        savedManualResume = proof
+        if (state == SessionState.PAUSED || (proof == null && (witnessed != null || changedSource))) {
             smartPausePolicy.onSessionStopped()
         }
 
@@ -1189,7 +1187,6 @@ class RemoteService : Service(), CoroutineScope {
         networkObserveModule.setCoreDnsUpdatesEnabled(snapshot.state != SessionState.STOPPED)
         if (snapshot.state == SessionState.STOPPED) {
             savedManualResume = null
-            restoreManualResume = false
             discardRuntime()
             pendingRecovery = null
             recoveryWaiter = null
@@ -1215,11 +1212,11 @@ class RemoteService : Service(), CoroutineScope {
         }
     }
     private fun updateForegroundAppObserver(checkpoint: VpnRecoveryCheckpoint? = pendingRecovery) {
-        val state = State.snapshot.state
+        val snapshot = State.snapshot
+        val state = snapshot.state
         foregroundAppObserver.update(
             smartPauseConfig.enabled && State.options?.enable == true &&
-                (state == SessionState.RUNNING || state == SessionState.PAUSED ||
-                    (state == SessionState.STARTING && pendingRecovery != null)),
+                observesForeground(snapshot, pendingRecovery != null, handoverStarting),
             smartPauseConfig.triggerApplications,
             keepPausedOnLock = checkpoint?.let {
                 it.state == SessionState.PAUSED && it.applicationPauseActive
@@ -1678,7 +1675,7 @@ class RemoteService : Service(), CoroutineScope {
         sync: Boolean = false,
         intent: Long = lifecycle.version,
         deadline: Long = Long.MAX_VALUE,
-        witnessed: ManualResumeStamp? = savedManualResume,
+        witnessed: ManualResumeBinding? = savedManualResume,
     ): Boolean {
         val candidate = pendingRuntime
         if (candidate == null || (candidate.needsSync && !sync)) {
@@ -2181,7 +2178,11 @@ class RemoteService : Service(), CoroutineScope {
             check(clearDelegate(owner)) { "Settings superseded during shutdown" }
             check(currentIntent()) { "Settings superseded by stop/pause" }
             State.options = next
-            applySession(original.copy(state = SessionState.STARTING))
+            // Replacing a TUN does not end the current foreground visit. In
+            // particular a locked phone cannot reconstruct it from usage events.
+            val starting = original.copy(state = SessionState.STARTING)
+            handoverStarting = starting
+            applySession(starting)
             ensurePhysicalDelegateLocked(next)
             check(currentIntent()) { "Settings superseded by stop/pause" }
             val started = delegate?.useService {
@@ -2215,6 +2216,8 @@ class RemoteService : Service(), CoroutineScope {
                 applySession(SessionSnapshot.stopped())
             }
             return error.message?.takeIf { it.isNotBlank() } ?: "VPN settings handover failed"
+        } finally {
+            handoverStarting = null
         }
     }
 

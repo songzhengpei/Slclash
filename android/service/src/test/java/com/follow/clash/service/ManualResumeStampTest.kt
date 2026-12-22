@@ -120,6 +120,38 @@ class ManualResumeStampTest {
         assertNull(original.rebindLive(running, version, null, config, 8))
     }
 
+    @Test fun firstSwitchAfterAttachRetainsProofButStillRequiresVerification() {
+        val restored = requireNotNull(checkpoint.copy(manualResume = proof()).forObserverReattach(running))
+        val binding = requireNotNull(restored.resumeBinding())
+        val next = version.replace("12:", "34:").replace('b', 'e')
+        val pending = requireNotNull(binding.forCheckpoint(running, next, config, 8, overrideActive = false))
+        assertTrue(pending.awaitingCheck)
+        val policy = SmartPausePolicy()
+        assertEquals(ResumeContinuity.WAITING, policy.recheckManualResume(pending.stamp, null, true))
+        assertFalse(policy.manualOverride)
+        assertEquals(ResumeContinuity.CONTINUED,
+            policy.recheckManualResume(pending.stamp, proof(revision = next), false))
+        val live = requireNotNull(pending.copy(awaitingCheck = false)
+            .forCheckpoint(running, version, config, 8, policy.manualOverride))
+        assertEquals(proof(), live.stamp)
+        assertFalse(live.awaitingCheck)
+        assertEquals(ResumeContinuity.UNPROVEN, policy.recheckManualResume(
+            live.stamp, proof(network = wifi.copy(networkId = 91)), false))
+        assertFalse(policy.manualOverride)
+    }
+
+    @Test fun checkpointCannotResurrectExpiredOrMismatchedEvidence() {
+        val binding = requireNotNull(checkpoint.copy(manualResume = proof()).resumeBinding())
+        assertNull(binding.copy(awaitingCheck = false).forCheckpoint(running, version, config, 8, false))
+        assertNull(binding.forCheckpoint(running.copy(state = SessionState.PAUSED), version, config, 8, true))
+        assertNull(binding.forCheckpoint(running.copy(startedAt = 44), version, config, 8, true))
+        assertNull(binding.forCheckpoint(running, version, config, 9, true))
+        assertNull(binding.forCheckpoint(running, version, config.copy(enabled = false), 8, true))
+        assertNull(binding.forCheckpoint(running, null, config, 8, true))
+        assertNull(binding.copy(version = version.replace('b', 'e')).forCheckpoint(running, version, config, 8, true))
+        assertNull(checkpoint.copy(state = SessionState.PAUSED, manualResume = proof()).resumeBinding())
+    }
+
     @Test fun overlapRequiresOneUninterruptedOriginalCondition() {
         val old = requireNotNull(proof(app = 123))
         assertTrue(old.continues(proof()))

@@ -1,11 +1,50 @@
 package com.follow.clash.service
 
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.SessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ForegroundAppConditionTest {
+    @Test fun onlyTheCurrentTunHandoverOrRecoveryKeepsObservingWhileStarting() {
+        val starting = SessionSnapshot(31, SessionState.STARTING, 40)
+        assertTrue(observesForeground(starting, false, starting))
+        assertTrue(observesForeground(starting, true, null))
+        assertFalse(observesForeground(starting.copy(), false, starting))
+        assertFalse(observesForeground(starting, false, null))
+        assertFalse(observesForeground(starting.copy(state = SessionState.STOPPED), true, starting))
+    }
+
+    @Test fun failureThenLockFreezesTheVisitUntilUsageReadsResume() {
+        val condition = ForegroundAppCondition()
+        val selected = setOf("app")
+        condition.resumed("app", 50, selected, 50)
+        assertTrue(condition.afterFailedRead(selected, 100, 110).matched)
+        condition.freeze(120)
+        assertTrue(condition.matches(selected, 60000))
+        assertEquals(50L, condition.continuousSince())
+        condition.thaw(60001)
+        assertEquals(ForegroundMatch(false, null), condition.afterFailedRead(selected, 100, 60002))
+    }
+
+    @Test fun transientReadFailureKeepsOnlyTheConfirmedHoldUntilItsDeadline() {
+        val selected = setOf("app")
+        val condition = ForegroundAppCondition()
+        condition.resumed("app", 100, selected, 100)
+        assertEquals(ForegroundMatch(true, 100L), condition.afterFailedRead(selected, 200, 200))
+        assertEquals(ForegroundMatch(true, 100L), condition.afterFailedRead(selected, 200, 30199))
+        assertEquals(ForegroundMatch(false, null), condition.afterFailedRead(selected, 200, 30200))
+        condition.resumed("app", 40000, selected, 40000)
+        condition.resumed("other", 40010, selected, 40010)
+        assertEquals(ForegroundMatch(false, null), condition.afterFailedRead(selected, 50000, 70010))
+        condition.resumed("app", 90000, selected, 90000)
+        assertEquals(ForegroundMatch(true, 90000L), condition.afterFailedRead(selected, 90001, 90002))
+        condition.reset()
+        assertEquals(ForegroundMatch(false, null), condition.afterFailedRead(selected, 90001, 90003))
+    }
+
     private val selected = setOf("app.a", "app.b")
     private fun ForegroundAppCondition.visit(name: String, at: Long) = resumed(name, at, selected, at)
 

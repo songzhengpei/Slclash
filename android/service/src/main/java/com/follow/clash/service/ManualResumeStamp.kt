@@ -52,9 +52,9 @@ internal data class ManualResumeStamp(
             ((wifi != null && wifi == next.wifi) ||
                 (application != null && application == next.application))
 
-    // Transfer only an already verified live override. Keep the original
+    // Verify the original scope before moving a witness. Keep the original
     // network/foreground witnesses: a replacement trigger during a commit
-    // must still fail the next continuity check. Recovery never calls this.
+    // must still fail the next continuity check. This never grants an override.
     fun rebindLive(
         session: SessionSnapshot,
         previous: String,
@@ -116,6 +116,34 @@ internal data class ManualResumeStamp(
             return ManualResumeStamp(scope, wifi, app)
         }
     }
+}
+
+// The version belongs to the sample, not to the current service state. A
+// suspended resume can publish a different (last healthy) recovery image.
+internal data class ManualResumeBinding(
+    val stamp: ManualResumeStamp,
+    val version: String,
+    val awaitingCheck: Boolean = false,
+) {
+    fun forCheckpoint(
+        running: SessionSnapshot,
+        durableVersion: String?,
+        config: SmartPauseConfig,
+        boot: Int,
+        overrideActive: Boolean,
+    ): ManualResumeBinding? {
+        if (!overrideActive && !awaitingCheck) return null
+        val next = durableVersion ?: return null
+        val moved = stamp.rebindLive(running, version, next, config, boot) ?: return null
+        return copy(stamp = moved, version = next)
+    }
+}
+
+// Only use after the checkpoint has passed forObserverReattach. Pending
+// evidence may be persisted across commits, but must pass a real observation.
+internal fun VpnRecoveryCheckpoint.resumeBinding(): ManualResumeBinding? {
+    if (state != SessionState.RUNNING) return null
+    return ManualResumeBinding(manualResume ?: return null, setup.runtimeVersion ?: return null, awaitingCheck = true)
 }
 
 // Called under the session mutex. The checkpoint encoder sees the intended
