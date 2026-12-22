@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:fl_clash/pages/editor.dart' show ContextMenuControllerImpl;
 import 'package:fl_clash/services/mihomo_config/yaml_diff.dart';
+import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -18,7 +19,7 @@ class YamlDiffView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final mono = context.typography.technical.copyWith(fontFamily: 'monospace', height: 1.55);
+    final mono = context.typography.yamlBlock;
     final em = MediaQuery.textScalerOf(context).scale(mono.fontSize!);
     final maxLine = lines.fold<int>(0, (n, r) => max(n, max(r.before ?? 0, r.after ?? 0)));
     final digits = max(2, maxLine.toString().length);
@@ -78,9 +79,8 @@ class YamlDiffView extends StatelessWidget {
                           child: Text(
                             line.sign,
                             textAlign: TextAlign.center,
-                            style: mono.copyWith(
+                            style: context.typography.diffMarker.copyWith(
                               color: accent == null ? null : Color.lerp(accent, surge.textPrimary, .35),
-                              fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
@@ -130,7 +130,7 @@ class _YamlCodePaneState extends State<YamlCodePane> {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final mono = context.typography.technical.copyWith(fontFamily: 'monospace');
+    final mono = context.typography.configCode;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final palette = dark ? atomOneDarkTheme : atomOneLightTheme;
     final editor = CodeEditor(
@@ -149,18 +149,9 @@ class _YamlCodePaneState extends State<YamlCodePane> {
         textStyle: mono.copyWith(color: surge.textSecondary),
         focusedTextStyle: mono.copyWith(color: surge.textPrimary),
       ),
-      style: CodeEditorStyle(
-        fontFamily: mono.fontFamily,
-        fontFamilyFallback: [
-          if (context.typography.rowTitle.fontFamily case final String family) family,
-          'sans-serif',
-        ],
-        fontSize: mono.fontSize,
-        textColor: surge.textPrimary,
-        backgroundColor: surge.card,
-        hintTextColor: surge.textSecondary,
-        highlightColor: surge.primary.withValues(alpha: .18),
-        codeTheme: CodeHighlightTheme(
+      style: context.typography.yamlEditorStyle(
+        surge,
+        CodeHighlightTheme(
           languages: {'yaml': CodeHighlightThemeMode(mode: langYaml)},
           theme: {
             ...palette,

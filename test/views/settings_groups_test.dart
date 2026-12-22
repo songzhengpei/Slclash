@@ -2,6 +2,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/application_setting.dart';
+import 'package:fl_clash/views/config/settings_groups.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -22,9 +23,7 @@ Future<ProviderContainer> _mount(
   await tester.binding.setSurfaceSize(Size(width, 803));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final container = ProviderContainer(
-    overrides: [
-      viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
-    ],
+    overrides: [viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803))],
   );
   globalState.container = container;
   addTearDown(container.dispose);
@@ -74,7 +73,47 @@ void main() {
         tester,
         page: const ApplicationSettingView(renewal: true),
       );
-      expect(find.byType(SurgeListSurface), findsNWidgets(2));
+      expect(SettingsGlyph.values.map((glyph) => glyph.name), [
+        'minimize',
+        'run',
+        'hidden',
+        'animate',
+        'close',
+        'usage',
+        'update',
+      ]);
+      final groups = find.byType(SurgeListSurface);
+      expect(groups, findsNWidgets(2));
+      expect(find.text('启动与显示'), findsOneWidget);
+      expect(find.text('连接与维护'), findsOneWidget);
+      final labels = AppLocalizations.of(tester.element(groups.first));
+      final rows = [
+        [
+          labels.minimizeOnExit,
+          labels.autoRun,
+          labels.exclude,
+          labels.tabAnimation,
+        ],
+        [
+          labels.autoCloseConnections,
+          labels.onlyStatisticsProxy,
+          labels.autoCheckUpdate,
+        ],
+      ];
+      for (final (i, titles) in rows.indexed) {
+        final group = groups.at(i);
+        expect(
+          find.descendant(of: group, matching: find.byType(SurgeSwitch)),
+          findsNWidgets(titles.length),
+        );
+        for (final title in titles) {
+          expect(
+            find.descendant(of: group, matching: find.text(title)),
+            findsOneWidget,
+          );
+        }
+      }
+      expect(find.text(labels.tabAnimationDesc), findsNothing);
       final original = c.read(appSettingProvider);
       final switches = find.byType(SurgeSwitch);
       expect(switches, findsNWidgets(7));
@@ -98,25 +137,25 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  for (final page in const [
-    ApplicationSettingView(renewal: true),
-  ]) {
-    testWidgets('narrow English dark layout reflows for ${page.runtimeType}', (
+  testWidgets('narrow English dark application settings reflow', (
+    tester,
+  ) async {
+    await _mount(
       tester,
-    ) async {
-      await _mount(
-        tester,
-        page: page,
-        width: 320,
-        scale: 1.8,
-        dark: true,
-        locale: const Locale('en'),
-      );
-      await tester.fling(find.byType(ListView), const Offset(0, -1800), 2200);
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    });
-  }
+      page: const ApplicationSettingView(renewal: true),
+      width: 320,
+      scale: 1.8,
+      dark: true,
+      locale: const Locale('en'),
+    );
+    final maintenance = find.text('Connections & maintenance');
+    await tester.scrollUntilVisible(maintenance, 200);
+    await tester.pumpAndSettle();
+    expect(maintenance, findsOneWidget);
+    await tester.scrollUntilVisible(find.byType(AutoCheckUpdateItem), 200);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('debug keeps the original layout by default', (tester) async {
     expect(const ApplicationSettingView().renewal, isFalse);
     await _mount(tester, page: const ApplicationSettingView());

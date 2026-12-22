@@ -49,18 +49,9 @@ void main() {
     expect(await path.readAsBytes(), bytes);
   });
 
-  test('all shared keys have public names and sensitive previews are masked', () {
+  test('search labels cover shared settings and rule providers', () {
     expect(overrideLabels.keys, containsAll(globalAllowedKeys));
-    expect(overridePreview('authentication', ['alice:password']), '••••••');
-    expect(overridePreview('secret', 'private'), '••••••');
-    expect(overridePreview('custom', 'user%40domain'), '••••••');
-    expect(
-      overridePreview('nested', {
-        'sub': ['a@b'],
-      }),
-      '••••••',
-    );
-    expect(overridePreview('dns.nameserver', ['1.1.1.1', 'https://dns.example/dns-query']), '2 项');
+    expect(overrideLabels['rule-providers'], '规则集');
   });
 
   testWidgets('syntax, root, synthesis and core failures keep the draft and do not persist', (tester) async {

@@ -1,6 +1,7 @@
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart' show SurgeField, surgeInputDecoration;
 import 'package:fl_clash/widgets/settings_apply_status.dart';
@@ -186,8 +187,7 @@ class PortsEditors {
                             contentPadding: const EdgeInsets.only(left: 12),
                             title: Text(
                               maskedAccount(draft[i]).replaceFirst(':', ' · '),
-                              style: dialog.typography.technical.copyWith(
-                                fontFamily: 'monospace',
+                              style: dialog.typography.configCode.copyWith(
                                 color: surge.textPrimary,
                               ),
                               maxLines: 1,

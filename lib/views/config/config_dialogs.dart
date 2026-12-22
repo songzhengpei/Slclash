@@ -1,4 +1,5 @@
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart' show surgeInputDecoration, SurgeDialogActionRow, SurgeDialogActionButton, SurgeField;
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -88,7 +89,7 @@ class ConfigOptionDialog<T> extends StatelessWidget {
 }
 
 TextStyle _code(BuildContext context) =>
-    context.typography.technical.copyWith(fontFamily: 'monospace', color: SurgeTheme.of(context).textPrimary);
+    context.typography.configCode.copyWith(color: SurgeTheme.of(context).textPrimary);
 
 Widget _entries(
   BuildContext context,
@@ -454,6 +455,9 @@ class ConfigYamlDialog extends StatelessWidget {
     title: '生效 YAML',
     wide: true,
     actions: configDialogActions(context, confirm: '关闭'),
-    child: SelectableText(yaml, style: _code(context).copyWith(height: 1.55)),
+    child: SelectableText(
+      yaml,
+      style: context.typography.yamlBlock.copyWith(color: SurgeTheme.of(context).textPrimary),
+    ),
   );
 }

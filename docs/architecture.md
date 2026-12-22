@@ -4,19 +4,23 @@
 
 - Android `VpnService` 配置地址、路由、应用范围和 MTU，将 TUN 文件描述符交给 Go。Go 包装层接入 Mihomo TUN 栈，并通过原生回调保护出站 socket，避免这些连接再次进入 VPN。
 - Mihomo 处理 DNS、规则和策略组，建立出站连接并转发 TCP/UDP。Flutter 通过 Android 服务管理配置、会话和运行状态。
-- Android 原生服务确认 VPN 会话。Flutter UI 重建时从原生会话同步状态。诊断运行中的 VPN 时分别确认服务、TUN 和业务请求的连通性。
+- Android 原生服务确认 VPN 会话。虚拟网卡建立且 TUN 启动后，原生服务生成 [VpnReceipt](../android/service/src/main/java/com/follow/clash/service/VpnReceipt.kt)。Flutter 重建时同步原生会话，[校验回执](../lib/services/settings/vpn_receipt.dart)时只接受与当前运行会话匹配的结果。诊断运行中的 VPN 时分别确认服务、TUN 和业务请求的连通性。
 - 策略组、代理选择和检测从内核运行时读取数据。使用 `getRuntimeLeafProxies()` 获取包含 Provider 节点的叶子列表。
 
 入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [RemoteService](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
 
 ## 运行配置
 
-- 原文与 Mihomo 归一化结果来自同一份订阅快照。同一字段以归一化结果为准，并保留原文独有字段。`proxies`、`proxy-groups`、`listeners` 的对象按 `name` 合并。
-- 配置脚本的结构化修改合并到保全后的配置。应用补丁按字段所有权修改 DNS、TUN 等配置，再提交运行配置。保存的偏好和已应用的运行配置分别确认。
-- DNS 支持订阅配置、应用覆写和自动补全。IPv6 的三个设置分别控制 VPN 地址族接管、内核 IPv6 能力和当前 DNS 来源的普通 AAAA 应答。内核 IPv6 关闭时限制 DNS 的 IPv6 能力，VPN 接管开关独立生效。
-- 保留有效订阅和当前会话，按现有事务提交及回退流程处理配置变更。涵盖保存、校验、内核应用和需要时的 VPN 重建。
+- [ConfigPipeline](../lib/services/mihomo_config/config_pipeline.dart) 以[同一份订阅快照](../lib/services/mihomo_config/source_config.dart)的原文和 Mihomo 归一化结果为底，保留原文独有的字段。`proxies`、`proxy-groups`、`listeners` 中的对象按 `name` 合并。合成和预览均不改写订阅原文。
+- 按订阅设置[应用附加规则、自定义策略组与规则或脚本](../lib/providers/action.dart)，再补齐移动端所需的 DNS、端口等缺项。随后依次应用 [ConfigOverrides](../lib/services/mihomo_config/config_overrides.dart) 的全局覆写和当前订阅覆写，最后处理端口避让、追加系统 DNS 和应用托管字段。
+- `ConfigOverrides.global` 只接受白名单内的非敏感设置。`ConfigOverrides.profiles[scopeKey]` 按订阅 ID 和来源标记隔离，先应用结构化 `fields`，再合并高级覆写 `yamlPatch`。同网址刷新保留覆写，更换来源后不沿用旧覆写。
+- [EffectiveConfig](../lib/services/mihomo_config/effective_config.dart) 提供运行与预览共用的 YAML。设置页通过 `EffectiveField` 读取生效值、配置值、来源和限制。顶层 `ipv6` 关闭时限制 `dns.ipv6`，保留用户设置的 DNS 解析偏好。
+- Android VPN 虚拟网卡的 IPv6 地址族跟随生效 YAML 的 `ipv6`。[启动和编辑设置](../lib/services/settings/settings_contract.dart)时从生效配置生成 VPN 参数。运行中地址族变化时重建网卡，[切换或刷新订阅](../android/service/src/main/java/com/follow/clash/service/ProfileIpv6.kt)时在同一会话锁内提交配置和网卡变更，提交失败时尝试恢复原网卡。
+- 仪表盘通过 [effectiveModeProvider](../lib/providers/state.dart) 与[流量与规则](../lib/views/config/traffic_rules_page.dart)使用同一生效模式。仪表盘切换模式时一次写入全局 `mode` 并清除当前订阅冲突的模式覆写，其他订阅的局部设置保留。
+- [设置应用队列](../lib/services/settings/settings_apply_queue.dart)分别跟踪已保存的偏好和已确认的运行配置。仅变更 `mode`、`allow-lan`、`log-level` 等热字段时，[运行提交](../lib/services/settings/settings_commit.dart)核对变更前后的 YAML，只发送已变更的字段。无法确认仅有热字段变化时重载配置。应用失败时按原会话和配置版本回退，保留后续编辑。
+- `authentication` 只允许单订阅覆写。账号列表、[配置 YAML](../lib/views/config/yaml_studio_page.dart) 的原文与生效预览、差异对比和覆写编辑均[隐藏密码](../lib/views/config/authentication_mask.dart)。保存时只按原位置还原未改动的密码占位符。[规则集详情和分流页 YAML 摘要](../lib/views/config/traffic_rules_views.dart)仅展示规则集名称、类型、行为和来源协议与主机，省略凭据、路径、参数和请求头。
 
-入口：[订阅原文保全](../lib/services/mihomo_config/source_config.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart) · [设置应用队列](../lib/services/settings/settings_apply_queue.dart)
+入口：[订阅规则合成](../lib/common/task.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart)
 
 ## 订阅源与备份
 

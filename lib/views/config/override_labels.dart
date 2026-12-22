@@ -1,6 +1,4 @@
-import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
-
-/// Public names for search and the structured override list, in display order.
+/// Public field labels for tool search and settings rows.
 const overrideLabels = <String, String>{
   'dns.enable': '启用 DNS',
   'dns.enhanced-mode': '解析模式',
@@ -49,6 +47,7 @@ const overrideLabels = <String, String>{
   'external-controller': '本地控制端口',
   'mode': '代理模式',
   'rules': '分流规则',
+  'rule-providers': '规则集',
   'appSettingProps.testUrl': '测速链接',
   'unified-delay': '统一延迟',
   'tcp-concurrent': 'TCP 并发连接',
@@ -58,34 +57,3 @@ const overrideLabels = <String, String>{
   'geodata-loader': '地理数据加载器',
   'global-ua': '全局用户代理',
 };
-
-final _sensitive = RegExp(
-  r'auth|secret|password|passwd|token|key|credential|uuid|cookie|header|username|private|psk',
-  caseSensitive: false,
-);
-
-bool _containsCredential(dynamic value) => switch (value) {
-  String() => !isSafeSharedDnsText(value),
-  List() => value.any(_containsCredential),
-  Map() => value.entries.any(
-    (e) => _sensitive.hasMatch(e.key) || _containsCredential(e.key) || _containsCredential(e.value),
-  ),
-  _ => false,
-};
-
-String overridePreview(String key, dynamic value) {
-  if (_sensitive.hasMatch(key) || _containsCredential(value)) return '••••••';
-  return switch (value) {
-    String() when value.contains('://') => '••••••',
-    bool() => value ? '开启' : '关闭',
-    List() => '${value.length} 项',
-    Map() => '${value.length} 项',
-    'fake-ip' => 'Fake-IP',
-    'redir-host' => 'Redir-Host',
-    'rule' when key == 'mode' => '规则',
-    'global' when key == 'mode' => '全局',
-    'direct' when key == 'mode' => '直连',
-    null || '' => '未设置',
-    _ => '$value',
-  };
-}
