@@ -205,9 +205,9 @@ void _testBaseline(String baseline) {
         runtimeBase,
         writeTo: p.join('build', 'mihomo-runtime-fixtures', 'e2e_standard.yaml'),
       );
-      // Slclash-owned top-level values win (PatchClashConfig defaults).
+      // Explicit subscription values win over mobile defaults.
       expect(runtime['mode'], 'rule');
-      expect(runtime['global-ua'], 'Slclash-e2e-UA');
+      expect(runtime['global-ua'], 'Slclash-e2e-standard');
       // Kernel-owned fields are preserved through the runtime patch.
       final dns = runtime['dns'] as Map;
       expect(dns['cache-algorithm'], 'arc');
@@ -308,12 +308,12 @@ void _testBaseline(String baseline) {
         result,
         writeTo: p.join('build', 'mihomo-runtime-fixtures', 'e2e_script.yaml'),
       );
-      // Slclash ownership still runs after the Script result.
-      expect(runtime['mode'], 'rule');
+      // Script changes survive, while missing DNS servers are supplied.
+      expect(runtime['mode'], 'global');
       final dns = runtime['dns'] as Map;
       expect(dns['cache-algorithm'], 'arc');
       expect(dns['direct-nameserver'], ['223.5.5.5']);
-      expect(dns.containsKey('nameserver'), isFalse);
+      expect(dns['nameserver'], [...defaultDns.nameserver, 'system://']);
       expect(runtime['rules'], ['DOMAIN,script.example,PROXY', 'MATCH,DIRECT']);
     });
 

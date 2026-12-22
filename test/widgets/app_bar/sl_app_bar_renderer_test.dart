@@ -58,7 +58,7 @@ void main() {
                 tooltip: '搜索',
                 onPressed: () {},
               ),
-              SlAppBarOverflowAction(
+              const SlAppBarOverflowAction(
                 tooltip: '更多',
                 popup: Card(child: Text('menu')),
                 enabled: true,
@@ -118,9 +118,9 @@ void main() {
                 tooltip: '搜索',
                 onPressed: () {},
               ),
-              SlAppBarOverflowAction(
+              const SlAppBarOverflowAction(
                 tooltip: '更多',
-                popup: const Card(child: Text('menu')),
+                popup: Card(child: Text('menu')),
               ),
             ],
           ),

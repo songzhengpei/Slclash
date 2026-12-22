@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'generated/config.g.dart';
@@ -97,6 +98,12 @@ class _PatchClashConfig extends _$PatchClashConfig
   }
 }
 
+@Riverpod(name: 'configOverridesProvider')
+class _ConfigOverrides extends _$ConfigOverrides with AutoDisposeNotifierMixin {
+  @override
+  ConfigOverrides build() => const ConfigOverrides.empty();
+}
+
 @Riverpod(name: 'configProvider')
 Config _config(Ref ref) {
   final appSettingProps = ref.watch(appSettingProvider);
@@ -111,6 +118,7 @@ Config _config(Ref ref) {
   final proxiesStyleProps = ref.watch(proxiesStyleSettingProvider);
   final patchClashConfig = ref.watch(patchClashConfigProvider);
   return Config(
+    configOverrides: ref.watch(configOverridesProvider),
     appSettingProps: appSettingProps,
     windowProps: windowProps,
     vpnProps: vpnProps,
@@ -127,6 +135,7 @@ Config _config(Ref ref) {
 
 List<Override> buildConfigOverrides(Config config) {
   return [
+    configOverridesProvider.overrideWithBuild((_, _) => config.configOverrides),
     appSettingProvider.overrideWithBuild((_, _) => config.appSettingProps),
     windowSettingProvider.overrideWithBuild((_, _) => config.windowProps),
     vpnSettingProvider.overrideWithBuild((_, _) => config.vpnProps),

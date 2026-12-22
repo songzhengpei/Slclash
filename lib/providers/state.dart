@@ -1,6 +1,7 @@
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -578,6 +579,11 @@ VM3<bool, int, ProxiesSortType> needUpdateGroups(Ref ref) {
 
 @riverpod
 SharedState sharedState(Ref ref) {
+  final settings = ref.watch(configProvider);
+  final record = settingsRuntimeRecord.value;
+  final document = record?.config.currentProfileId == settings.currentProfileId
+      ? record?.yaml
+      : null;
   ref.watch((appSettingProvider).select((state) => state.locale));
   final currentProfileVM2 = ref.watch(
     currentProfileProvider.select(
@@ -605,7 +611,7 @@ SharedState sharedState(Ref ref) {
     stopTip: currentAppLocalizations.stopVpn,
     startTip: currentAppLocalizations.startVpn,
     setupParams: SetupParams(selectedMap: selectedMap, testUrl: testUrl),
-    vpnOptions: settingsVpnOptions(ref.watch(configProvider)),
+    vpnOptions: settingsVpnOptions(settings, document: document),
   );
 }
 

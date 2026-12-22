@@ -580,6 +580,58 @@ abstract class _$PatchClashConfig extends $Notifier<PatchClashConfig> {
   }
 }
 
+@ProviderFor(_ConfigOverrides)
+final configOverridesProvider = _ConfigOverridesProvider._();
+
+final class _ConfigOverridesProvider
+    extends $NotifierProvider<_ConfigOverrides, ConfigOverrides> {
+  _ConfigOverridesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'configOverridesProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$_configOverridesHash();
+
+  @$internal
+  @override
+  _ConfigOverrides create() => _ConfigOverrides();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ConfigOverrides value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ConfigOverrides>(value),
+    );
+  }
+}
+
+String _$_configOverridesHash() => r'5a289d6bc27a72c93710b28f4d95dfa5b9123f24';
+
+abstract class _$ConfigOverrides extends $Notifier<ConfigOverrides> {
+  ConfigOverrides build();
+  @$mustCallSuper
+  @override
+  void runBuild() {
+    final ref = this.ref as $Ref<ConfigOverrides, ConfigOverrides>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<ConfigOverrides, ConfigOverrides>,
+              ConfigOverrides,
+              Object?,
+              Object?
+            >;
+    element.handleCreate(ref, build);
+  }
+}
+
 @ProviderFor(_config)
 final configProvider = _ConfigProvider._();
 
@@ -618,4 +670,4 @@ final class _ConfigProvider extends $FunctionalProvider<Config, Config, Config>
   }
 }
 
-String _$_configHash() => r'17dad8563f5727690a7fd484815e7344e6a46ffa';
+String _$_configHash() => r'366b7f1eb4dbd6afad1d29d15a83cdcb3ccf3b44';

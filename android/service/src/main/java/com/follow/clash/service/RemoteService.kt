@@ -1598,6 +1598,7 @@ class RemoteService : Service(), CoroutineScope {
         result: IOperationResultInterface, fence: SettingsFence?, message: String = "",
         outcome: CandidateOutcome? = null,
         degraded: Boolean = outcome?.degraded == true,
+        readOptions: Boolean = false,
     ) {
         if (fence == null) {
             replyOperation(result, ServiceOperationResult.failure(
@@ -1608,6 +1609,10 @@ class RemoteService : Service(), CoroutineScope {
                 success = true, message = Gson().toJson(SettingsReceipt(
                     fence, message, outcome?.stage, outcome?.rollback,
                     listenerFailure?.takeIf { it == fence }?.configRevision, degraded,
+                    vpn = if (readOptions) {
+                        val bound = delegate?.serviceState?.value?.first as? VpnService
+                        vpnReadback(State.snapshot, State.options, bound?.currentReceipt())
+                    } else null,
                 )),
             ))
         }
@@ -2175,7 +2180,7 @@ class RemoteService : Service(), CoroutineScope {
                         runLock.withLock {
                             replySettings(result, currentSettings()?.exposedForRestore(restoring()).takeIf {
                                 SystemClock.elapsedRealtime() < deadline
-                            })
+                            }, readOptions = true)
                         }
                     } else {
                         submitSettings(Gson().fromJson(request, SettingsRequest::class.java), deadline, result)

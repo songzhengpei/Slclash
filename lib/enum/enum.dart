@@ -251,6 +251,7 @@ enum ActionMethod {
   getTraffic,
   getTotalTraffic,
   getTrafficSnapshot,
+  getEffectiveRuntime,
   getDashboardRuntime,
   resetTraffic,
   asyncTestDelay,

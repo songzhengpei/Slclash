@@ -1,9 +1,10 @@
+import 'dart:ui' show Tristate;
+
 import 'package:fl_clash/widgets/app_bar/sl_app_bar_action.dart';
 import 'package:fl_clash/widgets/app_bar/sl_app_bar_buttons.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _app(Widget child) {
@@ -102,7 +103,7 @@ void main() {
     testWidgets('semantics disabled when onPressed is null', (tester) async {
       await tester.pumpWidget(
         _app(
-          SlAppBarIconButton(
+          const SlAppBarIconButton(
             icon: SurgeIcons.search,
             tooltip: '搜索',
             onPressed: null,
@@ -110,8 +111,8 @@ void main() {
         ),
       );
       final node = tester.getSemantics(find.bySemanticsLabel('搜索'));
-      expect(node.hasFlag(SemanticsFlag.isButton), isTrue);
-      expect(node.hasFlag(SemanticsFlag.isEnabled), isFalse);
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.flagsCollection.isEnabled, Tristate.isFalse);
     });
 
     testWidgets('semantics disabled when enabled is false', (tester) async {
@@ -126,8 +127,8 @@ void main() {
         ),
       );
       final node = tester.getSemantics(find.bySemanticsLabel('搜索'));
-      expect(node.hasFlag(SemanticsFlag.isButton), isTrue);
-      expect(node.hasFlag(SemanticsFlag.isEnabled), isFalse);
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.flagsCollection.isEnabled, Tristate.isFalse);
     });
 
     testWidgets('uses onSurfaceVariant for normal tone', (tester) async {
@@ -192,9 +193,9 @@ void main() {
     testWidgets('opens popup on tap when enabled', (tester) async {
       await tester.pumpWidget(
         _app(
-          SlAppBarOverflowButton(
+          const SlAppBarOverflowButton(
             tooltip: '更多',
-            popup: const Card(child: Text('menu items')),
+            popup: Card(child: Text('menu items')),
           ),
         ),
       );
@@ -221,9 +222,9 @@ void main() {
     testWidgets('disposes without exception', (tester) async {
       await tester.pumpWidget(
         _app(
-          SlAppBarOverflowButton(
+          const SlAppBarOverflowButton(
             tooltip: '更多',
-            popup: const Card(child: Text('menu items')),
+            popup: Card(child: Text('menu items')),
           ),
         ),
       );

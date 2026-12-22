@@ -660,7 +660,8 @@ class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
                       }
                       return commonProxyDecorator(child, index, animation);
                     },
-                    onReorder: _handleReorder,
+                    onReorderItem: (from, to) =>
+                        _handleReorder(from, to > from ? to + 1 : to),
                     itemBuilder: (_, index) {
                       final profile = _profiles[index];
                       return _ProfileSortOption(
@@ -2922,9 +2923,13 @@ class _ReorderableProfilesSheetState extends State<ReorderableProfilesSheet> {
           proxyDecorator: (child, index, animation) {
             return commonProxyDecorator(_buildItem(index), index, animation);
           },
-          onReorder: (oldIndex, newIndex) {
+          onReorderItem: (oldIndex, newIndex) {
             setState(() {
-              reorderProfileList(profiles, oldIndex, newIndex);
+              reorderProfileList(
+                profiles,
+                oldIndex,
+                newIndex > oldIndex ? newIndex + 1 : newIndex,
+              );
             });
           },
           itemBuilder: (_, index) {

@@ -260,7 +260,7 @@ class _StandardContentState extends ConsumerState<StandardContent> {
                   );
                 },
                 itemExtent: widget.renewal ? null : ruleItemHeight,
-                onReorder: (oldIndex, newIndex) {
+                onReorderItem: (oldIndex, newIndex) {
                   final nextIndex = oldIndex < newIndex
                       ? newIndex + 1
                       : newIndex;

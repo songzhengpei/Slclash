@@ -47,10 +47,10 @@ void main() {
     testWidgets('root page shows no leading button', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Root',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
         ),
       );
@@ -76,13 +76,13 @@ void main() {
           ),
           home: const SizedBox(),
           routes: {
-            '/detail': (_) => SheetProvider(
+            '/detail': (_) => const SheetProvider(
               type: SheetType.page,
               child: Scaffold(
                 body: AdaptiveSheetScaffold(
                   title: 'Detail',
-                  body: const SizedBox(height: 200),
-                  appBarActions: const [],
+                  body: SizedBox(height: 200),
+                  appBarActions: [],
                 ),
               ),
             ),
@@ -123,13 +123,13 @@ void main() {
     testWidgets('overflow action opens popup', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Overflow',
-            body: const SizedBox(height: 200),
+            body: SizedBox(height: 200),
             appBarActions: [
               SlAppBarOverflowAction(
                 tooltip: '更多',
-                popup: const Card(child: Text('popup content')),
+                popup: Card(child: Text('popup content')),
               ),
             ],
           ),
@@ -169,10 +169,10 @@ void main() {
     testWidgets('bottom sheet title centered with no trailing', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Centered',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           sheetType: SheetType.bottomSheet,
         ),
@@ -262,10 +262,10 @@ void main() {
 
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '窄屏标题测试',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
         ),
       );
@@ -280,10 +280,10 @@ void main() {
 
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '中等宽度标题',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
         ),
       );
@@ -298,10 +298,10 @@ void main() {
 
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '标准宽度标题测试',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
         ),
       );
@@ -316,10 +316,10 @@ void main() {
 
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '这是一个很长的标题用于测试省略号',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           textScaleFactor: 2.0,
         ),
@@ -337,10 +337,10 @@ void main() {
     testWidgets('scale 1.0 no overflow', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '字体缩放',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           textScaleFactor: 1.0,
         ),
@@ -351,10 +351,10 @@ void main() {
     testWidgets('scale 1.3 no overflow', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '字体缩放',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           textScaleFactor: 1.3,
         ),
@@ -365,10 +365,10 @@ void main() {
     testWidgets('scale 2.0 no overflow', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '字体缩放',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           textScaleFactor: 2.0,
         ),
@@ -379,10 +379,10 @@ void main() {
     testWidgets('scale 2.0 title still single line ellipsis', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: '这是一个很长的标题用于测试省略号',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           textScaleFactor: 2.0,
         ),
@@ -398,10 +398,10 @@ void main() {
     testWidgets('bottom sheet toolbar height is 48dp', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Bottom',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           sheetType: SheetType.bottomSheet,
         ),
@@ -418,12 +418,12 @@ void main() {
     ) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Test',
-            body: const SizedBox(height: 200),
+            body: SizedBox(height: 200),
             appBarActions: [
-              const SlAppBarIconAction(icon: SurgeIcons.delete, tooltip: '删除'),
-              const SlAppBarIconAction(
+              SlAppBarIconAction(icon: SurgeIcons.delete, tooltip: '删除'),
+              SlAppBarIconAction(
                 icon: SurgeIcons.settings,
                 tooltip: '设置',
               ),

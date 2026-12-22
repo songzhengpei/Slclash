@@ -90,6 +90,8 @@ mixin CoreInterface {
 
   FutureOr<String> getTrafficSnapshot(bool onlyStatisticsProxy);
 
+  Future<Map<String, dynamic>?> getEffectiveRuntime(String digest);
+
   Future<Object?> getDashboardRuntime([String? fields]);
 
   FutureOr<String> getCountryCode(String ip);
@@ -131,6 +133,7 @@ abstract class CoreHandlerInterface with CoreInterface {
       ActionMethod.getTraffic ||
       ActionMethod.getTotalTraffic ||
       ActionMethod.getTrafficSnapshot ||
+      ActionMethod.getEffectiveRuntime ||
       ActionMethod.getDashboardRuntime ||
       ActionMethod.getMemory ||
       ActionMethod.getConnections => false,
@@ -494,6 +497,13 @@ abstract class CoreHandlerInterface with CoreInterface {
         ) ??
         '';
   }
+
+  @override
+  Future<Map<String, dynamic>?> getEffectiveRuntime(String digest) =>
+      _invoke<Map<String, dynamic>>(
+        method: ActionMethod.getEffectiveRuntime,
+        data: digest,
+      );
 
   @override
   Future<Object?> getDashboardRuntime([String? fields]) =>

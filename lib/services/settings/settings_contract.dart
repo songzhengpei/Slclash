@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
@@ -37,11 +38,22 @@ List<String> settingsRouteAddresses(Config config) =>
     ? defaultBypassPrivateRouteAddress
     : config.patchClashConfig.tun.routeAddress;
 
-VpnOptions settingsVpnOptions(Config config) {
+// Match only the top-level scalar emitted by the runtime YAML writer.
+// Keep the saved auto-port preference separate from the Android endpoint.
+int? runtimeMixedPort(String? document) {
+  if (document == null) return null;
+  final match = RegExp(
+    r'^mixed-port: (\d+)\r?$',
+    multiLine: true,
+  ).firstMatch(document);
+  return match == null ? null : int.tryParse(match[1]!);
+}
+
+VpnOptions settingsVpnOptions(Config config, {String? document}) {
   final vpn = config.vpnProps;
   return VpnOptions(
     enable: vpn.enable,
-    port: config.patchClashConfig.mixedPort,
+    port: runtimeMixedPort(document) ?? config.patchClashConfig.mixedPort,
     ipv6: vpn.ipv6,
     dnsHijacking: vpn.dnsHijacking, // legacy storage only
     accessControlProps: vpn.accessControlProps,
@@ -80,6 +92,7 @@ Map<String, dynamic> vpnInstanceKey(Config config) {
 
 /// Only these stored settings participate in network application/rollback.
 Map<String, dynamic> runtimeSettings(Config config) => {
+  'configOverrides': config.configOverrides.toJson(),
   'patch': jsonDecode(jsonEncode(config.patchClashConfig)),
   'overrideDns': config.overrideDns,
   'appendSystemDns': config.networkProps.appendSystemDns,
@@ -140,25 +153,34 @@ SettingsApplyKind settingsApplyKind(Config before, Config after) {
 /// Roll back only failed leaves still equal to that attempt. Newer edits win.
 dynamic rollbackSettingsLeaves(dynamic before, dynamic attempted, dynamic now) {
   if (deepConfigEquals(before, attempted)) return now;
-  if (before is Map && attempted is Map && now is Map) {
-    final result = Map<String, dynamic>.from(now);
-    for (final key in {...before.keys, ...attempted.keys}) {
-      if (!before.containsKey(key) &&
-          now.containsKey(key) &&
-          deepConfigEquals(now[key], attempted[key])) {
-        result.remove(key);
-      } else if (before.containsKey(key)) {
-        final value = rollbackSettingsLeaves(
-          before[key],
-          attempted[key],
-          now[key],
-        );
-        if (value != null || before[key] == null) result[key as String] = value;
-      }
-    }
-    return result;
+  // A first edit can add a whole scope. Recurse when a later edit
+  // has added a sibling, including when undoing a scope deletion.
+  if (now is Map &&
+      (before == null || before is Map) &&
+      (attempted == null || attempted is Map)) {
+    return _rollbackMap(before ?? const {}, attempted ?? const {}, now);
   }
   return deepConfigEquals(now, attempted) ? before : now;
+}
+
+Map<String, dynamic> _rollbackMap(Map before, Map attempted, Map now) {
+  final result = Map<String, dynamic>.from(now);
+  for (final key in {...before.keys, ...attempted.keys}) {
+    if (!before.containsKey(key) &&
+        now.containsKey(key) &&
+        deepConfigEquals(now[key], attempted[key])) {
+      result.remove(key);
+    } else if (before.containsKey(key) ||
+        (attempted[key] is Map && now[key] is Map)) {
+      final value = rollbackSettingsLeaves(
+        before[key],
+        attempted[key],
+        now[key],
+      );
+      if (value != null || before[key] == null) result[key as String] = value;
+    }
+  }
+  return result;
 }
 
 Config rollbackSettings(
@@ -187,6 +209,7 @@ Config rollbackSettings(
     ..addAll(Map<String, dynamic>.from(data['vpn'] as Map))
     ..['accessControlProps'] = access;
   return now.copyWith(
+    configOverrides: ConfigOverrides.fromJson(data['configOverrides']),
     patchClashConfig: PatchClashConfig.fromJson(
       Map<String, dynamic>.from(data['patch'] as Map),
     ),

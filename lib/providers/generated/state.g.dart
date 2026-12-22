@@ -1916,7 +1916,7 @@ final class SharedStateProvider
   }
 }
 
-String _$sharedStateHash() => r'e7fb05e5577566e98d7c9673f60c509aa0fcb553';
+String _$sharedStateHash() => r'c93692595ca674429f8b0136cccffa1baf3cd8a4';
 
 @ProviderFor(overlayTopOffset)
 final overlayTopOffsetProvider = OverlayTopOffsetProvider._();

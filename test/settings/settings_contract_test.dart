@@ -156,7 +156,7 @@ void main() {
     }
   });
   test('both rule parameters survive serialization', () {
-    final rule = Rule(
+    const rule = Rule(
       ruleAction: RuleAction.IP_CIDR,
       content: '10.0.0.0/8',
       ruleTarget: 'DIRECT',

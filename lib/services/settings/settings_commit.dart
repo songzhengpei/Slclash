@@ -390,8 +390,17 @@ Future<void> commitRunningSettings({
       document: materialized,
       expectedCurrent: baseline?.yaml,
     );
-    if (baseline == null || kind == SettingsApplyKind.vpn) {
-      await write('reconfigure', jsonEncode(settingsVpnOptions(candidate)));
+    final options = settingsVpnOptions(candidate, document: materialized);
+    if (baseline == null ||
+        kind == SettingsApplyKind.vpn ||
+        (options.enable &&
+            options.systemProxy &&
+            options.port !=
+                settingsVpnOptions(
+                  baseline.config,
+                  document: baseline.yaml,
+                ).port)) {
+      await write('reconfigure', jsonEncode(options));
       reconfigured = true;
     }
     await write('sync', syncData(candidate));
@@ -417,7 +426,9 @@ Future<void> commitRunningSettings({
         if (reconfigured) {
           await write(
             'reconfigure',
-            jsonEncode(settingsVpnOptions(baseline.config)),
+            jsonEncode(
+              settingsVpnOptions(baseline.config, document: baseline.yaml),
+            ),
           );
         }
         await write('sync', syncData(baseline.config));

@@ -172,7 +172,7 @@ void main() {
       },
     );
 
-    test('applies global UA hosts and geox URL settings', () async {
+    test('keeps explicit UA and hosts, fills missing geox URL settings', () async {
       const patch = PatchClashConfig(
         globalUa: 'Configured-UA',
         hosts: {'patched.example': '192.0.2.1, 192.0.2.2'},
@@ -181,9 +181,9 @@ void main() {
         _fixture('mihomo_current_features.yaml'),
         patch: patch,
       );
-      expect(output['global-ua'], 'Configured-UA');
+      expect(output['global-ua'], 'Slclash-fixture');
       expect(output['hosts']['fixture.example'], '192.0.2.20');
-      expect(output['hosts']['patched.example'], ['192.0.2.1', '192.0.2.2']);
+      expect(output['hosts'], isNot(contains('patched.example')));
       expect(output['geox-url'], isA<Map>());
     });
   });
@@ -306,7 +306,7 @@ function main(config) {
           'Non-blocking audit: flutter_js native QuickJS is unavailable in host-side Flutter tests.',
     );
 
-    test('applies runtime patch after the script result', () async {
+    test('script mode wins over mobile defaults', () async {
       final scripted = _fixture('script.yaml')
         ..['mode'] = 'direct'
         ..['script-added'] = {
@@ -316,7 +316,7 @@ function main(config) {
         ..remove('hosts');
       const patch = PatchClashConfig(mode: Mode.global);
       final output = await _materialize(scripted, patch: patch);
-      expect(output['mode'], 'global');
+      expect(output['mode'], 'direct');
       expect(output['script-added'], {
         'scalar': true,
         'list': [1, 2],

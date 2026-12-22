@@ -1,0 +1,273 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
+import 'package:fl_clash/services/mihomo_config/source_config.dart';
+import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final a = profileScopeKey(1, 'a');
+  final b = profileScopeKey(2, 'b');
+  const empty = ConfigOverrides.empty();
+  const original = Config(themeProps: defaultThemeProps);
+
+  test(
+    'same snapshot retains explicit values and leaves bytes untouched',
+    () async {
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/source.yaml');
+      final bytes = utf8.encode('''# original
+mode: direct
+mixed-port: 17890
+ipv6: true
+dns:
+  enable: true
+  nameserver: [1.1.1.1]
+  enhanced-mode: redir-host
+  ipv6: true
+  future: 5
+sniffer: {enable: true}
+tcp-concurrent: false
+unified-delay: false
+find-process-mode: strict
+log-level: warning
+keep-alive-interval: 42
+global-ua: custom
+geodata-loader: standard
+geox-url: {mmdb: custom}
+hosts: {test.example: 1.2.3.4}
+''');
+      await file.writeAsBytes(bytes);
+      final parts = await loadMihomoSnapshotParts(
+        loadSnapshot: file.readAsBytes,
+        normalizeSnapshot: (data) async {
+          expect(data, bytes);
+          return {
+            'dns': {'enable': true},
+            'mode': 'direct',
+          };
+        },
+      );
+      final config = synthesizeEffectiveConfig(
+        source: parts.source,
+        normalized: parts.normalized,
+      );
+      for (final key in parts.source.keys) {
+        expect(config.field([key]).source, FieldSource.profile, reason: key);
+        if (parts.source[key] is Map) {
+          for (final sub in (parts.source[key] as Map).keys) {
+            final field = config.field([key, sub]);
+            expect(field.value, parts.source[key][sub]);
+            expect(field.source, FieldSource.profile);
+          }
+        } else {
+          expect(config.resolved[key], parts.source[key]);
+        }
+      }
+      expect(config.isMinimalNoRules, isFalse);
+      expect(parseMihomoSourceConfig(config.yaml)['mode'], 'direct');
+      expect(await file.readAsBytes(), bytes);
+    },
+  );
+
+  test('normalizer defaults are not authored, auto port skips listeners', () {
+    final config = synthesizeEffectiveConfig(
+      source: {'proxies': []},
+      normalized: {
+        'mixed-port': 0,
+        'mode': 'global',
+        'ipv6': true,
+        'dns': {'enable': false, 'enhanced-mode': 'normal'},
+      },
+    );
+    expect(config.isMinimalNoRules, isTrue);
+    for (final key in [
+      'dns.enable',
+      'dns.enhanced-mode',
+      'dns.nameserver',
+      'mixed-port',
+      'ipv6',
+    ]) {
+      expect(config.field(key.split('.')).source, FieldSource.appDefault);
+    }
+    expect(config.resolved['dns']['nameserver'], contains('system://'));
+    expect(config.resolved['dns']['enhanced-mode'], 'fake-ip');
+    expect(config.resolved['mixed-port'], 7890);
+    final ports = synthesizeEffectiveConfig(
+      source: {
+        'mixed-port': 0,
+        'port': 7890,
+        'socks-port': 7891,
+        'dns': {'listen': '127.0.0.1:7892'},
+        'external-controller': '127.0.0.1:7893',
+        'listeners': [
+          {'port': 7894},
+        ],
+      },
+    );
+    expect(ports.resolved['mixed-port'], 7895);
+    expect(settingsVpnOptions(original, document: ports.yaml).port, 7895);
+    expect(original.patchClashConfig.mixedPort, defaultMixedPort);
+  });
+
+  test(
+    'global import, writes and mutable aliases cannot smuggle credentials',
+    () {
+      final sensitive = {
+        'authentication': ['user:pw'],
+        'proxies': [],
+        'secret': 'pw',
+        'listeners': [],
+        'hosts': {},
+        'dns.nameserver': ['https://user:pw@example.com'],
+      };
+      final input = {'ipv6': true, ...sensitive};
+      final imported = ConfigOverrides.fromJson({'global': input});
+      input['secret'] = 'changed';
+      expect(imported.global, {'ipv6': true});
+      expect(globalAllowedKeys, hasLength(21));
+      for (final entry in sensitive.entries) {
+        expect(empty.setField(entry.key, entry.value).global, isEmpty);
+      }
+      expect(() => imported.global['secret'] = 'pw', throwsUnsupportedError);
+      final old = jsonDecode(jsonEncode(original)) as Map<String, dynamic>;
+      old.remove('configOverrides');
+      expect(Config.fromJson(old).configOverrides, empty);
+      final edited = imported
+          .setField('secret', 'local', scope: a)
+          .setYamlPatch(a, 'mode: direct');
+      expect(
+        Config.fromJson(
+          jsonDecode(jsonEncode(original.copyWith(configOverrides: edited))),
+        ).configOverrides,
+        edited,
+      );
+    },
+  );
+
+  test(
+    'refresh retains edits, replacement isolates, clear restores following',
+    () {
+      final edits = empty
+          .setField('mode', 'global')
+          .setField('mode', 'direct', scope: a);
+      EffectiveField mode(String scope, ConfigOverrides input, String value) =>
+          synthesizeEffectiveConfig(
+            source: {'mode': value},
+            scopeKey: scope,
+            overrides: input,
+          ).field(['mode']);
+      for (final other in [b, profileScopeKey(1, 'new')]) {
+        expect(mode(other, edits, 'rule').source, FieldSource.globalOverride);
+        expect(mode(other, edits, 'rule').value, 'global');
+      }
+      expect(mode(a, edits, 'rule').value, 'direct');
+      expect(mode(a, edits, 'global').source, FieldSource.profileOverride);
+      final cleared = edits.clearField('mode', scope: a);
+      expect(mode(a, cleared, 'rule').value, 'global');
+      expect(mode(a, cleared.clearScope(), 'rule').source, FieldSource.profile);
+      expect(edits.clearScope(a), cleared);
+    },
+  );
+
+  test('legacy editor does not override untouched subscription keys', () {
+    final config = synthesizeEffectiveConfig(
+      source: {
+        'dns': {
+          'enable': true,
+          'nameserver': ['1.1.1.1:53'],
+          'enhanced-mode': 'redir-host',
+        },
+      },
+      patch: const PatchClashConfig(dns: Dns(preferH3: true)),
+      overrideDns: true,
+    );
+    final servers = config.field<List<String>>(['dns', 'nameserver']);
+    expect(servers.value, ['1.1.1.1:53']);
+    expect(servers.source, FieldSource.profile);
+    expect(config.resolved['dns']['enhanced-mode'], 'redir-host');
+    expect(config.resolved['dns']['prefer-h3'], isTrue);
+  });
+
+  test('YAML wins locally, locks survive and IPv6 intent returns', () {
+    final edits = empty.setField('dns.ipv6', false, scope: a).setYamlPatch(
+      a,
+      '''
+dns: {ipv6: true}
+external-ui: forbidden
+profile: {store-selected: true}
+tun: {enable: true, mtu: 1400}
+''',
+    );
+    EffectiveConfig resolve(bool enabled) => synthesizeEffectiveConfig(
+      source: {
+        'ipv6': enabled,
+        'dns': {
+          'enable': true,
+          'nameserver': ['system://', '1.1.1.1'],
+        },
+      },
+      scopeKey: a,
+      overrides: edits,
+      appendSystemDns: true,
+    );
+    final off = resolve(false);
+    final v6 = off.field<bool>(['dns', 'ipv6']);
+    expect(v6.source, FieldSource.profileOverride);
+    expect(v6.value, isFalse);
+    expect(v6.constraint, isNotEmpty);
+    expect(off.resolved['external-ui'], '');
+    expect(off.resolved['profile']['store-selected'], isFalse);
+    expect(off.resolved['tun']['enable'], defaultTun.enable);
+    expect(off.resolved['tun']['mtu'], 1400);
+    expect(off.resolved['dns']['nameserver'], ['1.1.1.1', 'system://']);
+    expect(resolve(true).field(['dns', 'ipv6']).value, isTrue);
+    final src = {
+      'ipv6': false,
+      'dns': {'enable': true, 'ipv6': true},
+    };
+    final field = synthesizeEffectiveConfig(source: src).field(['dns', 'ipv6']);
+    expect(field.sourceValue, isTrue);
+    expect(field.value, isFalse);
+    expect((src['dns'] as Map)['ipv6'], isTrue);
+  });
+
+  test(
+    'invalid YAML rolls back the attempted leaf and retains newer edits',
+    () {
+      final before = original.copyWith(
+        configOverrides: empty.setField('ipv6', true),
+      );
+      final attempt = before.copyWith(
+        configOverrides: before.configOverrides.setYamlPatch(a, 'dns: ['),
+      );
+      expect(settingsApplyKind(before, attempt), SettingsApplyKind.reload);
+      expect(
+        () => synthesizeEffectiveConfig(
+          source: {},
+          scopeKey: a,
+          overrides: attempt.configOverrides,
+        ),
+        throwsA(anything),
+      );
+      final now = attempt.copyWith(
+        configOverrides: attempt.configOverrides.setField(
+          'mode',
+          'direct',
+          scope: a,
+        ),
+      );
+      final result = rollbackSettings(before, attempt, now);
+      expect(
+        result.configOverrides,
+        before.configOverrides.setField('mode', 'direct', scope: a),
+      );
+      expect(rollbackSettings(before, attempt, attempt), before);
+    },
+  );
+}

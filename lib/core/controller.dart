@@ -211,7 +211,7 @@ class CoreController {
   }
 
   Future<bool> closeConnections() async {
-    return await _interface.closeConnections();
+    return _interface.closeConnections();
   }
 
   Future<void> resetConnections() async {
@@ -347,6 +347,9 @@ class CoreController {
       throw res.message;
     }
   }
+
+  Future<Map<String, dynamic>?> getEffectiveRuntime(String digest) =>
+      _interface.getEffectiveRuntime(digest);
 
   Future<Traffic> getTraffic(bool onlyStatisticsProxy) async {
     final trafficString = await _interface.getTraffic(onlyStatisticsProxy);

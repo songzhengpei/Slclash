@@ -314,7 +314,7 @@ void main() {
   group('selection transaction', () {
     test('Core A tap B error restores A and skips connection side effects', () {
       final h = _SelectionHarness()..map['g'] = 'A';
-      h.coreSelect = (_, __) => 'Must be a Selector';
+      h.coreSelect = (_, _) => 'Must be a Selector';
       h.optimisticTap('g', 'B');
       expect(h.map['g'], 'B');
       h.dispatchSelect('g', 'B');
@@ -471,7 +471,7 @@ class _SelectionHarness {
   var close = 0;
   var reset = 0;
   var checkIp = 0;
-  String Function(String group, String proxy) coreSelect = (_, __) => '';
+  String Function(String group, String proxy) coreSelect = (_, _) => '';
 
   void optimisticTap(String group, String name) {
     session.captureBaseline(group, map[group]);

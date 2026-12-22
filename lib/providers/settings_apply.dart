@@ -1,3 +1,4 @@
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
@@ -34,6 +35,8 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
             isLatest: latest,
           ),
       restorePreferences: (config) async {
+        ref.read(configOverridesProvider.notifier).value =
+            config.configOverrides;
         ref.read(patchClashConfigProvider.notifier).value =
             config.patchClashConfig;
         ref.read(vpnSettingProvider.notifier).value = config.vpnProps;
@@ -68,8 +71,13 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
               ref.read(currentProfileIdProvider)) {
         return;
       }
-      _queue.acknowledged(record.config, savedRevision: record.savedEditRevision);
+      _queue.acknowledged(
+        record.config,
+        savedRevision: record.savedEditRevision,
+      );
+      ref.invalidate(sharedStateProvider);
       ref.invalidate(dnsSettingsSourceProvider);
+      ref.invalidate(effectiveConfigProvider);
     }
 
     settingsRuntimeRecord.addListener(committed);
@@ -115,4 +123,26 @@ final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
   return enabled == null
       ? null
       : dnsSettingsSource(sourceEnabled: enabled!, overrideDns: override);
+});
+
+/// Watching inputs discards stale results during a profile switch.
+final effectiveConfigProvider = FutureProvider.autoDispose<EffectiveConfig?>((
+  ref,
+) async {
+  final profile = ref.watch(currentProfileProvider);
+  if (profile == null) return null;
+  final settings = ref.watch(configProvider);
+  ref.watch(coreStatusProvider);
+  final action = ref.read(setupActionProvider.notifier);
+  final setup = await ref.watch(setupStateProvider(profile.id).future);
+  if (!ref.mounted) return null;
+  EffectiveConfig? result;
+  await action.getProfile(
+    setupState: setup,
+    patchConfig: settings.patchClashConfig.copyWith.tun(enable: false),
+    settingsSnapshot: settings,
+    preview: true,
+    onEffective: (config) => result = config,
+  );
+  return result;
 });

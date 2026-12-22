@@ -349,6 +349,11 @@ _Config _$ConfigFromJson(Map<String, dynamic> json) => _Config(
   windowProps: json['windowProps'] == null
       ? defaultWindowProps
       : WindowProps.fromJson(json['windowProps'] as Map<String, dynamic>?),
+  configOverrides: json['configOverrides'] == null
+      ? const ConfigOverrides.empty()
+      : ConfigOverrides.fromJson(
+          json['configOverrides'] as Map<String, dynamic>,
+        ),
   patchClashConfig: json['patchClashConfig'] == null
       ? defaultClashConfig
       : PatchClashConfig.fromJson(
@@ -367,5 +372,6 @@ Map<String, dynamic> _$ConfigToJson(_Config instance) => <String, dynamic>{
   'themeProps': instance.themeProps,
   'proxiesStyleProps': instance.proxiesStyleProps,
   'windowProps': instance.windowProps,
+  'configOverrides': instance.configOverrides,
   'patchClashConfig': instance.patchClashConfig,
 };

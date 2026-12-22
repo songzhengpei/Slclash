@@ -322,6 +322,10 @@ func applyConfigLocked(params *SetupParams) error {
 }
 
 type groupManifest struct {
+	// ParseRawConfig consumes RespectRules and injects built-in proxies.
+	// Keep only scalar evidence from the same accepted document.
+	respectRules            bool
+	proxyCount              int
 	names                   []string
 	explicitFallbackMembers map[string]bool
 }
@@ -338,6 +342,8 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 		}
 	}
 	// ParseRawConfig sorts groups in place. Preserve the user's order first.
+	groups.respectRules = raw.DNS.RespectRules
+	groups.proxyCount = len(raw.Proxy)
 	groups.names = make([]string, 0, len(raw.ProxyGroup))
 	groups.explicitFallbackMembers = make(map[string]bool)
 	for _, mapping := range raw.ProxyGroup {

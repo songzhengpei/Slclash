@@ -282,6 +282,7 @@ const _$ActionMethodEnumMap = {
   ActionMethod.getTraffic: 'getTraffic',
   ActionMethod.getTotalTraffic: 'getTotalTraffic',
   ActionMethod.getTrafficSnapshot: 'getTrafficSnapshot',
+  ActionMethod.getEffectiveRuntime: 'getEffectiveRuntime',
   ActionMethod.getDashboardRuntime: 'getDashboardRuntime',
   ActionMethod.resetTraffic: 'resetTraffic',
   ActionMethod.asyncTestDelay: 'asyncTestDelay',

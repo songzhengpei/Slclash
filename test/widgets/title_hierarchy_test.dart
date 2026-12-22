@@ -58,7 +58,7 @@ void main() {
   group('Standard App Bar title', () {
     testWidgets('uses appBarTitle (19sp / w500)', (tester) async {
       await tester.pumpWidget(
-        _app(CommonScaffold(title: 'Standard', body: const SizedBox())),
+        _app(const CommonScaffold(title: 'Standard', body: SizedBox())),
       );
       await tester.pumpAndSettle();
 
@@ -77,10 +77,10 @@ void main() {
     ) async {
       await tester.pumpWidget(
         _app(
-          CommonScaffold(
+          const CommonScaffold(
             title: 'Root',
             titleVariant: SlAppBarTitleVariant.root,
-            body: const SizedBox(),
+            body: SizedBox(),
           ),
         ),
       );
@@ -152,10 +152,10 @@ void main() {
     testWidgets('bottom sheet uses sheetTitle (18sp / w500)', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Bottom Sheet',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           sheetType: SheetType.bottomSheet,
         ),
@@ -174,10 +174,10 @@ void main() {
     testWidgets('side sheet uses sheetTitle (18sp / w500)', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Side Sheet',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           sheetType: SheetType.sideSheet,
         ),
@@ -196,10 +196,10 @@ void main() {
     testWidgets('page sheet uses sheetTitle (18sp / w500)', (tester) async {
       await tester.pumpWidget(
         _sheetApp(
-          AdaptiveSheetScaffold(
+          const AdaptiveSheetScaffold(
             title: 'Page Sheet',
-            body: const SizedBox(height: 200),
-            appBarActions: const [],
+            body: SizedBox(height: 200),
+            appBarActions: [],
           ),
           sheetType: SheetType.page,
         ),

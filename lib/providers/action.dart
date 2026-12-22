@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
@@ -28,6 +27,9 @@ import 'package:fl_clash/services/settings/settings_commit.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
 import 'package:fl_clash/services/backup/backup_file_guard.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
@@ -42,7 +44,6 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:yaml/yaml.dart';
@@ -1884,7 +1885,10 @@ class SetupAction extends _$SetupAction {
             setupData: jsonEncode(_setupParams),
             syncData: (config) => jsonEncode(
               ref.read(sharedStateProvider).copyWith(
-                vpnOptions: settingsVpnOptions(config),
+                vpnOptions: settingsVpnOptions(
+                  config,
+                  document: identical(config, candidate) ? materialized.a : previous?.yaml,
+                ),
               ),
             ),
             active: () => active() && ref.read(isStartProvider),
@@ -1977,21 +1981,14 @@ class SetupAction extends _$SetupAction {
     required PatchClashConfig patchConfig,
     Config? settingsSnapshot,
     void Function(bool enabled)? onDnsSource,
+    void Function(EffectiveConfig)? onEffective,
+    bool preview = false,
   }) async {
     final profileId = setupState.profileId;
     if (profileId == null) return const VM2('', '');
+    final Config settings = settingsSnapshot ?? ref.read(configProvider);
     final defaultUA = globalState.packageInfo.ua;
-    final networkVM2 = settingsSnapshot != null
-        ? VM2(settingsSnapshot.networkProps.appendSystemDns, settingsSnapshot.networkProps.routeMode)
-        : ref.read(
-      networkSettingProvider.select(
-        (state) => VM2(state.appendSystemDns, state.routeMode),
-      ),
-    );
-    final bool overrideDns = settingsSnapshot == null
-        ? ref.read(overrideDnsProvider) : settingsSnapshot.overrideDns;
-    final appendSystemDns = networkVM2.a;
-    final routeMode = networkVM2.b;
+    final routeMode = settings.networkProps.routeMode;
     String? scriptContent;
     final List<Rule> addedRules = [];
     final List<ProxyGroup> proxyGroups = [];
@@ -2008,97 +2005,53 @@ class SetupAction extends _$SetupAction {
       tun: patchConfig.tun.getRealTun(routeMode),
     );
     final usesScript = setupState.overwriteType == OverwriteType.script;
-    final Map<String, dynamic> rawConfig;
-    // Both Script and non-Script profiles read ONE snapshot whose bytes feed
-    // both the generic source parse and the Mihomo normalization. The same
-    // snapshot bytes reach Core through a unique snapshot file whose path
-    // travels over the Android Binder instead of the whole profile: the Binder
-    // transaction buffer is ~1MB and large subscriptions would overflow it.
-    // The file is removed once Core has normalized it.
-    Future<MihomoConfigMap> normalizeSnapshot(List<int> snapshot) async {
-      final snapshotDir = await appPath.profilesPath;
-      // Timestamp plus random suffix makes the name collision-resistant even
-      // under concurrent materializations of the same profile; a shared name
-      // could otherwise let one task overwrite or delete another task's
-      // in-flight snapshot.
-      final snapshotFile = File(
-        p.join(
-          snapshotDir,
-          '.$profileId.snapshot-'
-          '${DateTime.now().microsecondsSinceEpoch}.'
-          '${Random().nextInt(1 << 16)}.yaml',
-        ),
-      );
-      try {
-        await snapshotFile.writeAsBytes(snapshot, flush: true);
-        return await coreController.getConfigAtPath(snapshotFile.path);
-      } finally {
-        if (await snapshotFile.exists()) {
-          await snapshotFile.delete();
-        }
+    final home = await appPath.homeDirPath;
+    final path = await appPath.getProfilePath(profileId.toString());
+    String? scope;
+    // Hold the source gate across both reads. Send only the path over
+    // Binder. Preview never creates a file, owner token or core session.
+    final rawConfig = await profileSourceMutationOwner.readCommitted(profileId, () async {
+      await requireSettledProfileSource(home, profileId);
+      final marker = profileOwnerFile(home, profileId);
+      if (await marker.exists()) {
+        scope = profileScopeKey(profileId, await marker.readAsString());
       }
-    }
+      Future<MihomoConfigMap> normalized() async {
+        if (preview && !coreController.isCompleted) {
+          return parseMihomoSourceConfig(await File(path).readAsString());
+        }
+        return coreController.getConfigAtPath(path);
+      }
 
-    // A staged rename is visible while SQLite COMMIT is still fallible.
-    // Read bytes only after that source transaction (or its undo) completes.
-    Future<Uint8List> loadCommittedSnapshot() =>
-        profileSourceMutationOwner.readCommitted(profileId, () async {
-          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
-          final profilePath = await appPath.getProfilePath(
-            profileId.toString(),
-          );
-          return File(profilePath).readAsBytes();
-        });
-    Future<MihomoConfigMap> loadCommittedNormalized() =>
-        profileSourceMutationOwner.readCommitted(profileId, () async {
-          await requireSettledProfileSource(await appPath.homeDirPath, profileId);
-          return coreController.getConfig(profileId);
-        });
-
-    if (usesScript) {
-      rawConfig = await resolveScriptSnapshotRuntimeBase(
-        loadSnapshot: loadCommittedSnapshot,
-        normalizeSnapshot: normalizeSnapshot,
-        fallbackNormalized: () async {
-          final configMap = await loadCommittedNormalized();
-          return scriptContent?.isNotEmpty == true
-              ? await handleEvaluate(scriptContent!, configMap)
-              : configMap;
-        },
-        evaluateScript: (scriptInput) async => scriptContent?.isNotEmpty == true
-            ? await handleEvaluate(scriptContent!, scriptInput)
-            : scriptInput,
-        onPreservationFailure: (error, _) {
-          commonPrint.log(
-            'script source preservation failed for profileId=$profileId: '
-            '$error; falling back to normalized-only script config',
-            logLevel: LogLevel.warning,
-          );
-        },
-        onScriptApplyFailure: (error, _) {
-          commonPrint.log(
-            'script preservation apply failed for profileId=$profileId: '
-            '$error; using first script evaluation result',
-            logLevel: LogLevel.warning,
-          );
-        },
+      Future<MihomoConfigMap> evaluate(MihomoConfigMap input) async =>
+          scriptContent?.isNotEmpty == true
+              ? await handleEvaluate(scriptContent!, input)
+              : input;
+      void report(Object error, StackTrace trace) {
+        commonPrint.log(
+          'source preservation failed for profileId=$profileId: ${error.runtimeType}',
+          logLevel: LogLevel.warning,
+        );
+      }
+      if (usesScript) {
+        return resolveScriptSnapshotRuntimeBase(
+          loadSnapshot: File(path).readAsBytes,
+          normalizeSnapshot: (_) => normalized(),
+          fallbackNormalized: () async => evaluate(await normalized()),
+          mergeBase: profileBase,
+          evaluateScript: evaluate,
+          onPreservationFailure: report,
+          onScriptApplyFailure: report,
+        );
+      }
+      return resolveSnapshotRuntimeBase(
+        loadSnapshot: File(path).readAsBytes,
+        normalizeSnapshot: (_) => normalized(),
+        fallbackNormalized: normalized,
+        mergeBase: profileBase,
+        onPreservationFailure: report,
       );
-    } else {
-      // Any failure falls back to the normalized-only path without mixing
-      // snapshots.
-      rawConfig = await resolveSnapshotRuntimeBase(
-        loadSnapshot: loadCommittedSnapshot,
-        normalizeSnapshot: normalizeSnapshot,
-        fallbackNormalized: loadCommittedNormalized,
-        onPreservationFailure: (error, _) {
-          commonPrint.log(
-            'source snapshot preservation failed for profileId=$profileId: '
-            '$error; falling back to normalized-only config',
-            logLevel: LogLevel.warning,
-          );
-        },
-      );
-    }
+    });
     onDnsSource?.call(rawConfig['dns']?['enable'] == true);
     final directory = await appPath.profilesPath;
     final res = makeRealProfileTask(
@@ -2109,11 +2062,14 @@ class SetupAction extends _$SetupAction {
         profileId: profileId,
         rawConfig: rawConfig,
         realPatchConfig: realPatchConfig,
-        overrideDns: overrideDns,
-        appendSystemDns: appendSystemDns,
+        overrideDns: settings.overrideDns,
+        appendSystemDns: settings.networkProps.appendSystemDns,
         addedRules: addedRules,
         defaultUA: defaultUA,
       ),
+      overrides: settings.configOverrides,
+      scopeKey: scope,
+      onEffective: onEffective,
     );
     return res;
   }
@@ -2257,8 +2213,6 @@ class SetupAction extends _$SetupAction {
       final setupState = await ref.read(setupStateProvider(profile?.id).future);
       if (system.isAndroid) {
         globalState.lastVpnState = ref.read(vpnStateProvider);
-        final sharedState = ref.read(sharedStateProvider);
-        preferences.saveShareState(sharedState);
       }
       final vm2 = await getProfile(
         setupState: setupState,
@@ -2407,6 +2361,15 @@ class SetupAction extends _$SetupAction {
                     applied.configRevision.isEmpty ||
                     applied.configRevision == remote.configRevision) {
                   throw StateError('Profile application was not acknowledged');
+                }
+                if (!recovered && !degraded) {
+                  final shared = ref.read(sharedStateProvider);
+                  final options = settingsVpnOptions(settingsSnapshot, document: yamlString);
+                  final resolved = shared.copyWith(vpnOptions: options);
+                  if (preloadInvoke != null && shared.vpnOptions?.port != options.port) {
+                    await channel.syncState(resolved.needSyncSharedState);
+                  }
+                  await preferences.saveShareState(resolved);
                 }
                 await preloadInvoke?.call();
                 // Preloading may transition STOPPED to RUNNING. A revision
@@ -2729,6 +2692,7 @@ class BackupAction extends _$BackupAction {
           restoredConfig.networkProps;
       ref.read(themeSettingProvider.notifier).value = restoredConfig.themeProps;
       ref.read(davSettingProvider.notifier).value = restoredConfig.davProps;
+      ref.read(configOverridesProvider.notifier).value = restoredConfig.configOverrides;
       ref.read(overrideDnsProvider.notifier).value = restoredConfig.overrideDns;
       ref.read(hotKeyActionsProvider.notifier).value =
           restoredConfig.hotKeyActions;
@@ -3139,6 +3103,7 @@ class StoreAction extends _$StoreAction {
     ref.read(hotKeyActionsProvider.notifier).value = [];
     ref.read(proxiesStyleSettingProvider.notifier).value =
         defaultProxiesStyleProps;
+    ref.read(configOverridesProvider.notifier).value = const ConfigOverrides.empty();
     ref.read(patchClashConfigProvider.notifier).value = defaultClashConfig;
   }
 

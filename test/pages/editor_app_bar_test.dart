@@ -1,4 +1,3 @@
-import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/state.dart';
@@ -59,7 +58,7 @@ void main() {
         _editorApp(
           title: 'Test',
           content: 'hello',
-          onSave: (_, __, ___) {},
+          onSave: (_, _, _) {},
         ),
       );
       await tester.pumpAndSettle();
@@ -90,7 +89,7 @@ void main() {
         _editorApp(
           title: 'Test',
           content: 'hello',
-          onSave: (_, __, ___) {},
+          onSave: (_, _, _) {},
         ),
       );
       await tester.pumpAndSettle();
@@ -107,7 +106,7 @@ void main() {
         _editorApp(
           title: 'Test Title',
           content: 'hello',
-          onSave: (_, __, ___) {},
+          onSave: (_, _, _) {},
         ),
       );
       await tester.pumpAndSettle();
@@ -122,7 +121,7 @@ void main() {
           title: 'Original',
           content: 'hello',
           titleEditable: true,
-          onSave: (_, __, ___) {},
+          onSave: (_, _, _) {},
         ),
       );
       await tester.pumpAndSettle();
@@ -155,7 +154,7 @@ void main() {
           title: 'Read Only Title',
           content: 'hello',
           titleEditable: false,
-          onSave: (_, __, ___) {},
+          onSave: (_, _, _) {},
         ),
       );
       await tester.pumpAndSettle();

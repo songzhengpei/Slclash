@@ -10,8 +10,9 @@ import 'package:fl_clash/common/provider_cache.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/services/mihomo_config/runtime_config_patch.dart';
-import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
@@ -86,146 +87,26 @@ Future<List<Group>> _toGroupsTask(ComputeGroupsState state) async {
 }
 
 Future<VM2<String, String>> makeRealProfileTask(
-  MakeRealProfileState data,
-) async {
-  return compute<MakeRealProfileState, VM2<String, String>>(
+  MakeRealProfileState data, {
+  ConfigOverrides overrides = const ConfigOverrides.empty(),
+  String? scopeKey,
+  void Function(EffectiveConfig)? onEffective,
+}) async {
+  final effective = await compute(
     _makeRealProfileTask,
-    data,
+    (data, overrides, scopeKey),
   );
+  onEffective?.call(effective);
+  return VM2(effective.yaml, effective.yaml.toMd5());
 }
 
-Future<VM2<String, String>> _makeRealProfileTask(
-  MakeRealProfileState data,
+Future<EffectiveConfig> _makeRealProfileTask(
+  (MakeRealProfileState, ConfigOverrides, String?) input,
 ) async {
+  final (data, overrides, scopeKey) = input;
   final rawConfig = Map<String, dynamic>.from(data.rawConfig);
-  final realPatchConfig = data.realPatchConfig;
-  final profilesPath = data.profilesPath;
-  final profileId = data.profileId;
-  final overrideDns = data.overrideDns;
+  final cache = await ProviderCache.read(data.profilesPath, data.profileId);
   final addedRules = data.addedRules;
-  final appendSystemDns = data.appendSystemDns;
-  final defaultUA = data.defaultUA;
-  final cache = await ProviderCache.read(profilesPath, profileId);
-  String getProvidersFilePathInner(String type, String url) =>
-      cache.file(type, url.toMd5());
-
-  rawConfig['external-controller'] = realPatchConfig.externalController.value;
-  rawConfig['external-ui'] = '';
-  rawConfig['interface-name'] = '';
-  rawConfig['external-ui-url'] = '';
-  rawConfig['tcp-concurrent'] = realPatchConfig.tcpConcurrent;
-  rawConfig['unified-delay'] = realPatchConfig.unifiedDelay;
-  rawConfig['ipv6'] = realPatchConfig.ipv6;
-  rawConfig['log-level'] = realPatchConfig.logLevel.name;
-  rawConfig['port'] = 0;
-  rawConfig['socks-port'] = 0;
-  rawConfig['keep-alive-interval'] = realPatchConfig.keepAliveInterval;
-  rawConfig['mixed-port'] = realPatchConfig.mixedPort;
-  rawConfig['port'] = realPatchConfig.port;
-  rawConfig['socks-port'] = realPatchConfig.socksPort;
-  rawConfig['redir-port'] = realPatchConfig.redirPort;
-  rawConfig['tproxy-port'] = realPatchConfig.tproxyPort;
-  rawConfig['find-process-mode'] = realPatchConfig.findProcessMode.name;
-  rawConfig['allow-lan'] = realPatchConfig.allowLan;
-  rawConfig['mode'] = realPatchConfig.mode.name;
-  applyOwnedTunPatch(rawConfig, {
-    'enable': realPatchConfig.tun.enable,
-    'device': realPatchConfig.tun.device,
-    'dns-hijack': realPatchConfig.tun.dnsHijack,
-    'stack': realPatchConfig.tun.stack.name,
-    'route-address': realPatchConfig.tun.routeAddress,
-    'auto-route': realPatchConfig.tun.autoRoute,
-  });
-  rawConfig['geodata-loader'] = realPatchConfig.geodataLoader.name;
-  if (rawConfig['sniffer']?['sniff'] != null) {
-    for (final value in (rawConfig['sniffer']?['sniff'] as Map).values) {
-      if (value['ports'] != null && value['ports'] is List) {
-        value['ports'] =
-            value['ports']?.map((item) => item.toString()).toList() ?? [];
-      }
-    }
-  }
-  if (rawConfig['profile'] == null) {
-    rawConfig['profile'] = {};
-  }
-  if (rawConfig['proxy-providers'] != null) {
-    final proxyProviders = rawConfig['proxy-providers'] as Map;
-    for (final key in proxyProviders.keys) {
-      final proxyProvider = proxyProviders[key];
-      if (proxyProvider['type'] != 'http') {
-        continue;
-      }
-      if (proxyProvider['url'] != null) {
-        proxyProvider['path'] = getProvidersFilePathInner(
-          'proxies',
-          proxyProvider['url'],
-        );
-      }
-    }
-  }
-  if (rawConfig['rule-providers'] != null) {
-    final ruleProviders = rawConfig['rule-providers'] as Map;
-    for (final key in ruleProviders.keys) {
-      final ruleProvider = ruleProviders[key];
-      if (ruleProvider['type'] != 'http') {
-        continue;
-      }
-      if (ruleProvider['url'] != null) {
-        ruleProvider['path'] = getProvidersFilePathInner(
-          'rules',
-          ruleProvider['url'],
-        );
-      }
-    }
-  }
-  rawConfig['profile']['store-selected'] = false;
-  applyOwnedGeoXUrlPatch(rawConfig, realPatchConfig.geoXUrl.toJson());
-  rawConfig['global-ua'] = realPatchConfig.globalUa ?? defaultUA;
-  if (rawConfig['hosts'] == null) {
-    rawConfig['hosts'] = {};
-  }
-  for (final host in realPatchConfig.hosts.entries) {
-    rawConfig['hosts'][host.key] = host.value.splitByMultipleSeparators;
-  }
-  if (rawConfig['dns'] == null) {
-    rawConfig['dns'] = {};
-  }
-  final isEnableDns = rawConfig['dns']['enable'] == true;
-  const systemDns = 'system://';
-  if (dnsSettingsSource(sourceEnabled: isEnableDns, overrideDns: overrideDns) !=
-      DnsSettingsSource.subscription) {
-    final dns = switch (!isEnableDns) {
-      true => realPatchConfig.dns.copyWith(
-        nameserver: [...realPatchConfig.dns.nameserver, systemDns],
-      ),
-      false => realPatchConfig.dns,
-    };
-    // Dns.toJson emits exactly the Slclash-owned keys; nameserver-policy is
-    // re-serialized with the multiple-separator splitting and fallback-filter
-    // is expanded to a plain map so the ownership patch can merge it.
-    final dnsPatch = dns.toJson()
-      ..['nameserver-policy'] = {
-        for (final entry in dns.nameserverPolicy.entries)
-          entry.key: entry.value.splitByMultipleSeparators,
-      }
-      ..['fallback-filter'] = {
-        'geoip': dns.fallbackFilter.geoip,
-        'geoip-code': dns.fallbackFilter.geoipCode,
-        'geosite': dns.fallbackFilter.geosite,
-        'ipcidr': dns.fallbackFilter.ipcidr,
-        'domain': dns.fallbackFilter.domain,
-      };
-    applyOwnedDnsPatch(rawConfig, dnsPatch);
-  }
-  alignDnsIpv6WithCore(rawConfig, coreIpv6: realPatchConfig.ipv6);
-  if (appendSystemDns) {
-    final List<String> nameserver = List<String>.from(
-      rawConfig['dns']['nameserver'] ?? [],
-    );
-    if (!nameserver.contains(systemDns)) {
-      rawConfig['dns']['nameserver'] = [...nameserver, systemDns];
-    }
-  }
   List<String> rules = [];
   if (data.rules.isEmpty) {
     if (rawConfig['rules'] != null) {
@@ -272,11 +153,21 @@ Future<VM2<String, String>> _makeRealProfileTask(
     rules = data.rules.map((item) => item.rawValue).toList();
   }
   if (data.proxyGroups.isNotEmpty) {
-    rawConfig['proxy-groups'] = data.proxyGroups;
+    rawConfig['proxy-groups'] = [
+      for (final group in data.proxyGroups) group.toJson(),
+    ];
   }
   rawConfig['rules'] = rules;
-  final yaml = await _encodeYaml(Map<String, dynamic>.from(rawConfig));
-  return VM2(yaml, yaml.toMd5());
+  return synthesizeEffectiveConfig(
+    source: rawConfig,
+    patch: data.realPatchConfig,
+    overrideDns: data.overrideDns,
+    appendSystemDns: data.appendSystemDns,
+    defaultUA: data.defaultUA,
+    providerDirectory: cache.directory,
+    scopeKey: scopeKey,
+    overrides: overrides,
+  );
 }
 
 Future<List<String>> shakingProfileTask(

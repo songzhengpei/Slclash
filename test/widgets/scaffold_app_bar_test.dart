@@ -72,9 +72,9 @@ void main() {
                 tooltip: '搜索',
                 onPressed: () {},
               ),
-              SlAppBarOverflowAction(
+              const SlAppBarOverflowAction(
                 tooltip: '更多',
-                popup: const Card(child: Text('menu')),
+                popup: Card(child: Text('menu')),
               ),
             ],
           ),
@@ -88,13 +88,13 @@ void main() {
     testWidgets('renders overflow action with popup', (tester) async {
       await tester.pumpWidget(
         _app(
-          CommonScaffold(
+          const CommonScaffold(
             title: 'Test',
-            body: const SizedBox(),
+            body: SizedBox(),
             appBarActions: [
               SlAppBarOverflowAction(
                 tooltip: '更多',
-                popup: const Card(child: Text('popup content')),
+                popup: Card(child: Text('popup content')),
               ),
             ],
           ),
@@ -110,9 +110,9 @@ void main() {
     testWidgets('no leading button on root route', (tester) async {
       await tester.pumpWidget(
         _app(
-          CommonScaffold(
+          const CommonScaffold(
             title: 'Test',
-            body: const SizedBox(),
+            body: SizedBox(),
           ),
         ),
       );

@@ -132,7 +132,8 @@ void main() {
           patch: const PatchClashConfig(geoXUrl: patch),
         );
         final geoXUrl = output['geox-url'] as Map;
-        expect(geoXUrl['mmdb'], 'app-mmdb');
+        expect(geoXUrl['mmdb'], 'source-mmdb');
+        expect(geoXUrl['asn'], 'app-asn');
         expect(geoXUrl['future-dataset'], 'keep');
         expect(geoXUrl['future-nested'], {'enabled': true});
       },
@@ -307,7 +308,7 @@ void main() {
       },
     );
 
-    test('fallback-filter owned subfields are overridden', () async {
+    test('legacy filter edit leaves default-valued siblings with the source', () async {
       final input = _fixture('dns_ownership.yaml');
       final output = await _materialize(
         input,
@@ -315,7 +316,7 @@ void main() {
         overrideDns: true,
       );
       final filter = output['dns']['fallback-filter'] as Map;
-      expect(filter['geoip'], isTrue);
+      expect(filter['geoip'], isFalse);
       expect(filter['geosite'], ['cn']);
     });
 
@@ -329,7 +330,7 @@ void main() {
       );
       final filter = output['dns']['fallback-filter'] as Map;
       expect(filter['future-field'], 'filter-future');
-      expect(filter['geoip'], isTrue);
+      expect(filter['geoip'], isFalse);
     });
 
     test('nameserver-policy is replaced as an atomic Slclash map', () async {
@@ -352,7 +353,7 @@ void main() {
         final output = await _materialize(input, patch: ownedPatch);
         final dns = output['dns'] as Map;
         expect(dns['enable'], isTrue);
-        expect(dns['nameserver'], ['https://doh.pub/dns-query', 'system://']);
+        expect(dns['nameserver'], ['1.1.1.1']);
         expect(dns['cache-algorithm'], 'arc');
       },
     );

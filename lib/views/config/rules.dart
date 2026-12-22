@@ -168,7 +168,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
                       : null,
                   itemExtent: useR46 ? null : ruleItemHeight,
                   itemCount: rules.length,
-                  onReorder: ref.read(globalRulesProvider.notifier).order,
+                  onReorderItem: (from, to) => ref
+                      .read(globalRulesProvider.notifier)
+                      .order(from, to > from ? to + 1 : to),
                 ),
         ),
       ),

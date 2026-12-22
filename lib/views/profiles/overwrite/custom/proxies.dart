@@ -291,7 +291,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                     animation,
                   );
                 },
-                onReorder: (int oldIndex, int newIndex) {
+                onReorderItem: (int oldIndex, int newIndex) {
                   _handleReorder(oldIndex, newIndex);
                 },
               )
