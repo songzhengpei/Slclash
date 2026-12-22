@@ -24,21 +24,25 @@ EffectiveConfig（最终生效配置 + 每个字段的精确来源与约束信�
 UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层来源推断：
 
 - `value`：当前生效值
-- `source`（极简 4 态）：
+- `source`（极简 5 态，仅 3 态贴轻标签）：
   - `profile` — 订阅原配（**首屏静默干净，不贴标签**）
-  - `appDefault` — **自动补全**（轻胶囊提示，简陋订阅一目了然）
+  - `coreDefault` — 内核常规默认（订阅未写的普通可选开关，**首屏静默干净，不贴标签**）
+  - `appDefault` — **自动补全**（仅客户端为跑通 Mihomo 主动注入的必要补全项才贴轻胶囊）
   - `globalOverride` — **共用设置**（轻胶囊提示）
-  - `profileOverride` — **已修改**（轻胶囊提示，支持一键恢复跟随）
+  - `profileOverride` — **已修改**（轻胶囊提示；改回继承值时自动清除，支持一键「恢复原值」）
 - `constraint`（可选）：受其他项限制时的一句人话说明（例如 *“代理 IPv6 已关闭，当前暂不解析 IPv6”*），绝不回写篡改用户意图。
 - `liveNote`（可选）：仅当内核运行值与配置期望不同（如端口自动避让为 `7892`）或 VPN 未建立时轻提示。
 
 ### 三层存储归属（彻底消灭双轨）
 1. **本机设备层**（全局共用，即时生效）：`vpnProps`（VPN 开关、系统代理、VPN IPv6、智能暂停、应用范围、允许绕过）、`networkProps`（路由模式、绕过域名、追加系统 DNS）、`appSettingProps.testUrl`。
 2. **运行配置覆写层**（新增简洁模型 `ConfigOverrides` 持久化于 `Config`）：
-   - `global`：`Map<String, dynamic>`，仅接受白名单内的非敏感键；
+   - `global`：`Map<String, dynamic>`，仅接受白名单内的非敏感键（含常用 DNS 覆写项，严格拦截含凭据的 URL 及认证/节点/密钥）；
    - `profiles`：`Map<String, ProfileOverrideEntry>`（按稳定订阅范围键隔离），包含该订阅的结构化 `fields` 与可选 `yamlPatch`（Tier 3 兜底）；
    - **升级兼容**：读取旧版 `v2.2.8` 配置时默认空 `ConfigOverrides`，绝不把历史 `PatchClashConfig` 默认值推断为用户显式覆写。
 3. **订阅原有覆写层**：保留现有「标准附加规则 / 自定义策略组与规则 / 脚本」，统一收敛到工具页「订阅覆写与脚本」。
+4. **交互与反馈规范（M1.5 定版，推广至全工具页）**：
+   - 全部二级弹层统一采用居中磨砂 **`CommonDialog`（标题居中）** + 可复用 `ConfigListDialog` / `ConfigMapDialog`（告别多行大文本框和底部黑条）；
+   - 顶部状态反馈统一走既有 `SettingsApplyFeedback`（`globalState.showNotifier`），绝不使用底部常驻黑色 `SnackBar`。
 
 ---
 
@@ -49,7 +53,7 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 1. **运行工具**：请求 · 连接 · 资源 · 日志（四宫格快捷卡）
 2. **网络连接**：
    - `网络与 VPN`（本机 VPN / 智能暂停 / IPv6 三层清晰展示 / 嗅探 / 原生回执）
-   - `DNS`（**M1 标杆**：订阅直显 + 补全可视 + 行内开关 + 常用预设 + 一键恢复）
+   - `DNS`（**M1 标杆**：订阅直显 + 补全可视 + 行内开关 + 常用预设 + 居中弹窗列表/映射编辑）
    - `端口与局域网`（混合端口 / 局域网访问 / 单订阅认证 / 本地控制端口）
    - `应用范围`（复用 `AccessView`）
 3. **代理与分流**：
@@ -65,22 +69,21 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 
 ## 3. Tier 1 核心可视化字段总表（31 项）
 
-> 规则：以下 31 项做消费级原生控件；其余所有 Mihomo 高级/冷门字段通过「我的修改与 YAML → 覆写 YAML」编辑，Android 不消费字段严禁进入常规页面。
+> 规则：以下 31 项做消费级原生控件（保留英文小字副标题）；其余所有 Mihomo 高级/冷门字段通过「我的修改与 YAML → 覆写 YAML」编辑，Android 不消费字段严禁进入常规页面。
 
-### A. DNS（M1，10 项）
+### A. DNS（M1/M1.5 标杆，10 项）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 | 补全/约束 |
 |---|---|---|---|---|---|---|
-| 1 | 启用 DNS | `dns.enable` | 订阅 | ✅ | 行内 Switch | 订阅未启用时自动补全并标「自动补全」 |
-| 2 | 解析模式 | `dns.enhanced-mode` | 订阅 | ✅ | 底部单选（Fake-IP / Redir-Host） | 缺项补全 `fake-ip` |
-| 3 | IPv6 地址解析 | `dns.ipv6` | 订阅 | ✅ | 行内 Switch | 顶层 `ipv6=false` 时轻提示受限，保留原值 |
-| 4 | 默认服务器 | `dns.nameserver` | 订阅 | ✅ | 列表页 + 常用预设一键套用 | 缺项补全预设 + `system://` |
-| 5 | 备用服务器 | `dns.fallback` | 订阅 | ✅ | 列表页 | 空时显示「未启用」 |
-| 6 | 引导 DNS | `dns.default-nameserver` | 订阅 | ✅ | 列表页 | 缺项补全默认引导 DNS |
-| 7 | 指定域名解析 | `dns.nameserver-policy` | 订阅 | ❌ | 键值列表页 | 按需展开 |
-| 8 | 代理节点域名解析 | `dns.proxy-server-nameserver` | 订阅 | ❌ | 列表页 | 按需展开 |
-| 9 | 遵循分流规则 / 优先 H3 / 使用 Hosts / 系统 Hosts | `dns.respect-rules`、`dns.prefer-h3`、`dns.use-hosts`、`dns.use-system-hosts` | 订阅 | ✅ | 行内 Switch | 归入「解析行为」 |
-| 10 | 追加系统 DNS | `networkProps.appendSystemDns` | **本机** | — | 行内 Switch | 明确分组「这台手机 · 所有订阅共用」 |
-| *收编* | Fake-IP 过滤 / Hosts 映射 / 常用预设 | `dns.fake-ip-filter`、`hosts` | 订阅 | ❌ | 子页入口与预设弹层 | **收编并删除独立旧 `DnsSettingsPage`** |
+| 1 | 启用 DNS | `dns.enable` | 订阅 | ✅ | 行内 Switch | 订阅未启用时主动补全并标「自动补全」 |
+| 2 | 解析模式 & Fake-IP 设置 | `dns.enhanced-mode`、`fake-ip-range`、`fake-ip-filter` | 订阅 | ✅ | 居中单选 / 居中列表弹窗 | 简陋订阅补全 `fake-ip` |
+| 3 | IPv6 解析 | `dns.ipv6` | 订阅 | ✅ | 行内 Switch | 顶层 `ipv6=false` 时轻提示受限，保留意图 |
+| 4 | 默认 DNS | `dns.nameserver` | 订阅 | ✅ | 居中清单弹窗 + 常用预设 | 缺项补全预设并标「自动补全」 |
+| 5 | 备用 DNS（含备用过滤策略） | `dns.fallback`、`dns.fallback-filter.*` | 订阅 | ✅ | 居中清单弹窗 | 空时显示「未启用」 |
+| 6 | 基础 DNS | `dns.default-nameserver` | 订阅 | ✅ | 居中清单弹窗 | 仅解析加密 DNS 域名的纯 IP；简陋订阅补全 |
+| 7 | 节点域名 DNS | `dns.proxy-server-nameserver` | 订阅 | ✅ | 居中清单弹窗 | 一级平铺展示 |
+| 8 | 域名解析策略 / 自定义 Hosts | `dns.nameserver-policy`、`hosts` | 订阅 | ✅ | 居中键值清单弹窗（点条编辑） | 一级平铺展示 |
+| 9 | 遵循分流规则 / 优先 HTTP/3 / 启用自定义 Hosts / 启用系统 Hosts | `dns.respect-rules`、`dns.prefer-h3`、`dns.use-hosts`、`dns.use-system-hosts` | 订阅 | ✅ | 行内 Switch | 普通可选默认归 `coreDefault`（静默不贴补全） |
+| 10 | 追加系统 DNS | `networkProps.appendSystemDns` | **所有订阅** | — | 行内 Switch | 归入「所有订阅」视图，当前订阅页保持纯净 |
 
 ### B. 网络与 VPN（M3，8 项）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 |
