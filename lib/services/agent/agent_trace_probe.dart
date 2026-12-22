@@ -107,37 +107,58 @@ class _TraceCapture with CoreEventListener {
   }
 }
 
-Future<JsonMap> probeTraceTarget(Uri uri) async {
+Future<JsonMap> probeTraceTarget(
+  Uri uri, {
+  Future<SettingsFence?> Function()? readFence,
+  Future<List<InternetAddress>> Function(String) lookup =
+      InternetAddress.lookup,
+  Future<DiagnosticsHttpResponse?> Function({
+        required Uri uri,
+        required Duration timeout,
+        int? mixedPort,
+        InternetAddress? pinnedAddress,
+      })
+      httpGet =
+      diagnosticsHttpGet,
+}) async {
   const budget = Duration(seconds: 3);
   final clock = Stopwatch()..start();
   Duration left() => budget - clock.elapsed;
   bool viaProxy = false;
   JsonMap failure(String reason) => {'viaProxy': viaProxy, 'error': reason};
   try {
-    final fence = await service?.freshSettingsFence().timeout(left());
+    final fence = await (readFence ?? service?.freshSettingsFence)
+        ?.call()
+        .timeout(left());
     if (fence == null) return failure('Unconfirmed VPN state');
     viaProxy = fence.state == 'RUNNING';
     final port = viaProxy ? (fence.vpn?['port']) : null;
     if (viaProxy && (port is! int || port <= 0 || port > 65535)) {
       return failure('Unconfirmed VPN mixed port');
     }
-    final literal = InternetAddress.tryParse(uri.host);
-    final addresses = literal == null
-        ? await InternetAddress.lookup(uri.host).timeout(left())
-        : [literal];
-    if (addresses.isEmpty || !addresses.every(publicTraceAddress)) {
-      return failure('Non-public DNS answer');
+    // The mixed port resolves the original host. Local DNS may return a
+    // synthetic Fake-IP that is neither the proxy's target nor a direct pin.
+    InternetAddress? pinnedAddress;
+    if (!viaProxy) {
+      final literal = InternetAddress.tryParse(uri.host);
+      final addresses = literal == null
+          ? await lookup(uri.host).timeout(left())
+          : [literal];
+      if (addresses.isEmpty || !addresses.every(publicTraceAddress)) {
+        return failure('Non-public DNS answer');
+      }
+      pinnedAddress = addresses.first;
     }
     if (left() <= Duration.zero) return failure('Probe timeout');
     final capture = _TraceCapture(uri);
     coreEventManager.addListener(capture);
     try {
       CoreEventTypeLease.acquire(CoreEventType.request, capture);
-      final reply = await diagnosticsHttpGet(
+      final reply = await httpGet(
         uri: uri,
         timeout: left(),
         mixedPort: port,
-        pinnedAddress: addresses.first,
+        pinnedAddress: pinnedAddress,
       ).timeout(left());
       if (reply == null) return failure('No HTTP response');
       final route = await capture.hit.future.timeout(
