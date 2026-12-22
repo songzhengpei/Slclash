@@ -25,6 +25,14 @@ const globalAllowedKeys = {
   'hosts',
   'ipv6',
   'sniffer.enable',
+  'sniffer.override-destination',
+  'sniffer.force-dns-mapping',
+  'sniffer.parse-pure-ip',
+  'sniffer.force-domain',
+  'sniffer.skip-domain',
+  'sniffer.skip-src-address',
+  'sniffer.skip-dst-address',
+  'sniffer.sniff',
   'mixed-port',
   'allow-lan',
   'external-controller',
@@ -78,6 +86,56 @@ bool isSafeSharedDnsText(String value) {
 
 bool _safeList(dynamic value) => value is List && value.every(_safeText);
 
+// Keep Mihomo patterns such as +.example.org, geosite:cn and rule-set:local.
+final _invalidDomain = RegExp(r'[\s\x00-\x1f\x7f%/?#&=]');
+
+bool isSniffDomain(String value) =>
+    value.isNotEmpty &&
+    !_invalidDomain.hasMatch(value) &&
+    isSafeSharedDnsText(value);
+
+final _cidrPattern = RegExp(r'^([0-9a-fA-F:.]+)/([0-9]{1,3})$');
+
+bool _sniffCidr(dynamic value) {
+  if (value is! String) return false;
+  final match = _cidrPattern.firstMatch(value);
+  if (match == null) return false;
+  final address = InternetAddress.tryParse(match[1]!);
+  return address != null &&
+      int.parse(match[2]!) <= address.rawAddress.length * 8;
+}
+
+final _portPattern = RegExp(r'^([0-9]{1,5})(?:-([0-9]{1,5}))?$');
+
+bool isSniffPort(String value) {
+  final match = _portPattern.firstMatch(value);
+  if (match == null) return false;
+  final start = int.parse(match[1]!);
+  final end = match[2] == null ? start : int.parse(match[2]!);
+  return 1 <= start && start <= end && end <= 65535;
+}
+
+bool _sniffProtocols(dynamic value) {
+  if (value is! Map) return false;
+  for (final entry in value.entries) {
+    if (!const {'HTTP', 'TLS', 'QUIC'}.contains(entry.key)) return false;
+    final spec = entry.value;
+    if (spec is! Map ||
+        !spec.keys.every(const {'ports', 'override-destination'}.contains) ||
+        (spec.containsKey('override-destination') &&
+            spec['override-destination'] is! bool)) {
+      return false;
+    }
+    final ports = spec['ports'];
+    if (ports is! List || ports.isEmpty) return false;
+    for (final port in ports) {
+      if (port is! String && port is! int) return false;
+      if (!isSniffPort(port.toString())) return false;
+    }
+  }
+  return true;
+}
+
 bool isFakeIpRange(String value) {
   final parts = value.split('/');
   return parts.length == 2 &&
@@ -88,6 +146,11 @@ bool isFakeIpRange(String value) {
 bool _allowed(String key, dynamic value) {
   if (!globalAllowedKeys.contains(key)) return false;
   return switch (key) {
+    'sniffer.force-domain' || 'sniffer.skip-domain' =>
+      value is List && value.every((s) => s is String && isSniffDomain(s)),
+    'sniffer.skip-src-address' ||
+    'sniffer.skip-dst-address' => value is List && value.every(_sniffCidr),
+    'sniffer.sniff' => _sniffProtocols(value),
     'dns.fake-ip-range' => value is String && isFakeIpRange(value),
     'dns.fallback-filter.geoip-code' =>
       value is String && RegExp(r'^[A-Za-z]{2}$').hasMatch(value),

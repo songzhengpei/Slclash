@@ -15,6 +15,7 @@ import 'config_field_tile.dart';
 import 'config_override_actions.dart';
 import 'network_editors.dart';
 import 'network_trigger_preview.dart';
+import 'override_labels.dart';
 
 class NetworkPage extends ConsumerWidget {
   const NetworkPage({super.key});
@@ -53,7 +54,7 @@ class _NetworkSettingsState extends ConsumerState<_NetworkSettings> {
         ? preview?.value
         : null;
     final modified = (all ? edits.global : local?.fields ?? const <String, dynamic>{}).keys
-        .where(const {'ipv6', 'sniffer.enable'}.contains)
+        .where((key) => key == 'ipv6' || key.startsWith('sniffer.'))
         .toSet();
     void save(Map<String, dynamic> changes) =>
         editConfigOverrides(ref, profile?.id, all, all ? null : owner, changes);
@@ -61,16 +62,63 @@ class _NetworkSettingsState extends ConsumerState<_NetworkSettings> {
     final surge = SurgeTheme.of(context);
     String t(String zh, String en) => settingsText(context, zh, en);
 
-    Widget field(String name, String title) {
-      final value = config!.field<bool>(name.split('.'));
-      final restricted = name == 'ipv6' && config.field<dynamic>(['dns', 'ipv6']).constraint != null;
+    VoidCallback? reset(String key) => modified.contains(key) ? () => save({key: null}) : null;
+
+    Widget toggle(String key, String title, {String? subtitle}) {
+      final value = config!.field<bool>(key.split('.'));
       return ConfigSwitchTile(
         title: title,
-        subtitle: restricted ? t('ipv6 · 关闭时 DNS IPv6 解析不生效', 'ipv6 · DNS IPv6 is inactive while off') : name,
+        subtitle: subtitle ?? (key == 'sniffer.enable' ? key : key.split('.').last),
         value: value.configuredValue,
         source: value.source,
-        onChanged: (next) => save({name: next}),
-        onReset: modified.contains(name) ? () => save({name: null}) : null,
+        onChanged: (next) => save({key: next}),
+        onReset: reset(key),
+      );
+    }
+
+    Widget list(String name, String en) {
+      final key = 'sniffer.$name';
+      final title = t(overrideLabels[key]!, en);
+      final field = config!.field<List<String>>(['sniffer', name]);
+      final items = field.configuredValue;
+      return ConfigSelectTile(
+        title: title,
+        subtitle: name,
+        preview: _preview(items),
+        value: _count(context, items),
+        source: field.source,
+        onReset: reset(key),
+        onTap: () => editors.sniffList(
+          title: title,
+          domains: name.endsWith('-domain'),
+          items: items,
+          global: all,
+          reset: reset(key),
+          save: (next) => save({key: next}),
+        ),
+      );
+    }
+
+    Widget protocols() {
+      const key = 'sniffer.sniff';
+      final title = t(overrideLabels[key]!, 'Sniffing protocols & ports');
+      final field = config!.field<Map<String, dynamic>>(['sniffer', 'sniff']);
+      final items = field.configuredValue;
+      final names = items.keys.map((k) => k.toUpperCase()).toList();
+      return ConfigSelectTile(
+        title: title,
+        subtitle: 'sniff',
+        preview: names.join(' · '),
+        value: _count(context, names),
+        source: field.source,
+        onReset: reset(key),
+        onTap: () => editors.protocols(
+          title: title,
+          items: items,
+          global: all,
+          reset: reset(key),
+          save: (next) => save({key: next}),
+        ),
       );
     }
 
@@ -122,29 +170,53 @@ class _NetworkSettingsState extends ConsumerState<_NetworkSettings> {
                 style: context.typography.supporting.copyWith(color: surge.textSecondary),
               ),
             ),
-          _Group(t('订阅网络配置', 'Profile network settings'), [
-            if (config != null) ...[
-              field('ipv6', t('代理 IPv6', 'Proxy IPv6')),
-              field('sniffer.enable', t('流量嗅探', 'Traffic sniffing')),
-            ] else if (preview?.isLoading == true)
-              const LinearProgressIndicator()
-            else
-              TextButton(
-                onPressed: () {
-                  ref.invalidate(effectiveConfigProvider);
-                  ref.invalidate(sharedEffectiveConfigProvider);
-                },
-                child: Text(t('无法读取订阅，点此重试', 'Unable to read profile. Retry')),
+          if (config != null) ...[
+            const SizedBox(height: 12),
+            SurgeListSurface(
+              child: toggle(
+                'ipv6',
+                'IPv6',
+                subtitle: config.field<dynamic>(['dns', 'ipv6']).constraint != null
+                    ? t('关闭时 DNS 不返回此类地址', 'DNS won’t return these addresses while off')
+                    : t('同时控制代理内核和本机 VPN', 'Applies to the proxy core and VPN'),
               ),
-          ]),
-          const _DeviceVpn(),
-          const NetworkSmartPauseGroup(key: Key('smart-pause-section')),
-          const _Routing(),
+            ),
+            _Group(t('流量嗅探', 'Traffic sniffing'), [
+              for (final (key, en) in const [
+                ('sniffer.enable', 'Enable sniffing'),
+                ('sniffer.override-destination', 'Override destination'),
+                ('sniffer.force-dns-mapping', 'Sniff DNS mappings'),
+                ('sniffer.parse-pure-ip', 'Sniff IP-only traffic'),
+              ])
+                toggle(key, t(overrideLabels[key]!, en)),
+              protocols(),
+              list('skip-domain', 'Skip domains'),
+              list('force-domain', 'Force sniffing for domains'),
+              list('skip-src-address', 'Skip source networks'),
+              list('skip-dst-address', 'Skip destination networks'),
+            ]),
+          ] else if (preview?.isLoading == true)
+            const LinearProgressIndicator()
+          else
+            TextButton(
+              onPressed: () {
+                ref.invalidate(effectiveConfigProvider);
+                ref.invalidate(sharedEffectiveConfigProvider);
+              },
+              child: Text(t('无法读取订阅，点此重试', 'Unable to read profile. Retry')),
+            ),
+          if (all) ...[
+            const _DeviceVpn(),
+            const NetworkSmartPauseGroup(key: Key('smart-pause-section')),
+            const _Routing(),
+          ],
         ],
       ),
     );
   }
 }
+
+String? _preview(List<String> values) => values.isEmpty ? null : values.take(3).join(' · ');
 
 String _count(BuildContext context, List<String> values) => values.isEmpty
     ? settingsText(context, '未设置', 'Not set')
@@ -157,39 +229,16 @@ class _DeviceVpn extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final vpn = ref.watch(vpnSettingProvider);
     final domains = ref.watch(networkSettingProvider.select((state) => state.bypassDomain));
-    final status = ref.watch(vpnStatusProvider);
     final editors = NetworkEditors(ref);
     String t(String zh, String en) => settingsText(context, zh, en);
     void update(VpnProps Function(VpnProps) change) => ref.read(vpnSettingProvider.notifier).update(change);
 
-    return _Group(t('Android VPN（这台手机）', 'Android VPN · This device'), [
+    return _Group(t('Android VPN（本机）', 'Android VPN · This device'), [
       ConfigSwitchTile(
-        title: t('VPN 接管', 'Use VPN'),
-        subtitle: t('通过 Android VPN 接管流量', 'Route device traffic through Android VPN'),
+        title: t('VPN 接管（TUN）', 'Use VPN (TUN)'),
+        subtitle: t('通过 Android VPN 建立 TUN 虚拟网卡接管流量', 'Route traffic through the Android VPN TUN interface'),
         value: vpn.enable,
         onChanged: (value) => update((old) => old.copyWith(enable: value)),
-      ),
-      ConfigSwitchTile(
-        title: t('VPN IPv6 接管', 'VPN IPv6'),
-        subtitle: t(
-          '允许 VPN 虚拟网卡接管应用 IPv6 流量（独立于上方代理 IPv6）',
-          'Capture app IPv6 traffic independently of proxy IPv6',
-        ),
-        value: vpn.ipv6,
-        onChanged: (value) => update((old) => old.copyWith(ipv6: value)),
-      ),
-      ConfigSwitchTile(
-        title: t('系统代理', 'System proxy'),
-        subtitle: t('向支持代理的应用提供 HTTP 系统代理', 'Advertise an HTTP proxy to compatible apps'),
-        value: vpn.systemProxy,
-        onChanged: (value) => update((old) => old.copyWith(systemProxy: value)),
-      ),
-      ConfigSelectTile(
-        title: t('绕过域名', 'Bypass domains'),
-        subtitle: domains.isEmpty ? null : domains.take(2).join(' · '),
-        subtitleLines: 1,
-        value: _count(context, domains),
-        onTap: editors.bypass,
       ),
       ConfigSwitchTile(
         title: t('允许绕过', 'Allow bypass'),
@@ -197,11 +246,20 @@ class _DeviceVpn extends ConsumerWidget {
         value: vpn.allowBypass,
         onChanged: (value) => update((old) => old.copyWith(allowBypass: value)),
       ),
-      ConfigSelectTile(
-        title: t('VPN 连接状态', 'VPN status'),
-        value: status.summary(context),
-        onTap: editors.status,
+      ConfigSwitchTile(
+        title: t('系统代理', 'System proxy'),
+        subtitle: t('向支持代理的应用提供本机 HTTP 代理', 'Advertise a local HTTP proxy to compatible apps'),
+        value: vpn.systemProxy,
+        onChanged: (value) => update((old) => old.copyWith(systemProxy: value)),
       ),
+      if (vpn.systemProxy)
+        ConfigSelectTile(
+          title: t('系统代理绕过域名', 'System proxy bypass domains'),
+          subtitle: _preview(domains) ?? t('仅对本机 HTTP 系统代理生效', 'Only for the local HTTP system proxy'),
+          subtitleLines: 1,
+          value: _count(context, domains),
+          onTap: editors.bypass,
+        ),
     ]);
   }
 }
@@ -214,7 +272,7 @@ class NetworkSmartPauseGroup extends ConsumerWidget {
     final vpn = ref.watch(vpnSettingProvider);
     final networks = vpn.smartAutoStopNetworks;
     String t(String zh, String en) => settingsText(context, zh, en);
-    return _Group(t('智能暂停（这台手机）', 'Smart Pause · This device'), [
+    return _Group(t('智能暂停（本机）', 'Smart Pause · This device'), [
       ConfigSwitchTile(
         title: t('智能暂停', 'Smart Pause'),
         subtitle: t(
@@ -228,7 +286,9 @@ class NetworkSmartPauseGroup extends ConsumerWidget {
       if (vpn.smartAutoStop) ...[
         ConfigSelectTile(
           title: t('可信网络', 'Trusted Networks'),
-          value: networks.isEmpty ? _count(context, networks) : networks.take(2).join(' · '),
+          subtitle: _preview(networks),
+          subtitleLines: 1,
+          value: _count(context, networks),
           onTap: NetworkEditors(ref).trusted,
         ),
         ConfigSelectTile(
@@ -250,7 +310,7 @@ class _Routing extends ConsumerWidget {
     final mode = ref.watch(networkSettingProvider.select((state) => state.routeMode));
     final editors = NetworkEditors(ref);
     String t(String zh, String en) => settingsText(context, zh, en);
-    return _Group(t('路由与协议栈（这台手机）', 'Routing & stack · This device'), [
+    return _Group(t('路由与协议栈（本机）', 'Routing & stack · This device'), [
       ConfigSelectTile(
         title: t('TUN 协议栈', 'TUN stack'),
         subtitle: 'tun.stack',
@@ -266,7 +326,8 @@ class _Routing extends ConsumerWidget {
       if (mode != RouteMode.bypassPrivate)
         ConfigSelectTile(
           title: t('自定义路由地址', 'Custom routes'),
-          subtitle: 'tun.route-address',
+          subtitle: _preview(tun.routeAddress) ?? 'tun.route-address',
+          subtitleLines: 1,
           value: _count(context, tun.routeAddress),
           onTap: editors.routes,
         ),

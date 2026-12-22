@@ -9,8 +9,6 @@ List<Widget> configDialogActions(
   BuildContext context, {
   String resetLabel = '恢复原值',
   VoidCallback? onReset,
-  String? cancelLabel,
-  VoidCallback? onCancel,
   String? confirm,
   VoidCallback? onSave,
 }) {
@@ -20,11 +18,11 @@ List<Widget> configDialogActions(
   // The original secondary fill almost disappears against frosted glass.
   final colors = surge.copyWith(fill: Color.lerp(surge.card, surge.textPrimary, .23));
   final extensions = theme.extensions.values.where((e) => e is! SurgeTheme);
-  final cancel = cancelLabel ?? MaterialLocalizations.of(context).cancelButtonLabel;
+  final cancel = MaterialLocalizations.of(context).cancelButtonLabel;
   final closeButton = SurgeDialogActionButton(label: confirm ?? cancel, onPressed: close, primary: confirm != null);
   final bar = onSave == null
       ? Row(children: [closeButton])
-      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: onCancel ?? close, submitLabel: confirm ?? '保存', onSubmit: onSave);
+      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: close, submitLabel: confirm ?? '保存', onSubmit: onSave);
   void reset() {
     close();
     onReset?.call();

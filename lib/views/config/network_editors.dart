@@ -2,34 +2,19 @@ import 'package:fl_clash/common/network_matcher.dart';
 import 'package:fl_clash/common/yaml.dart' as codec;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
-import 'package:fl_clash/services/settings/vpn_receipt.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
+import 'package:fl_clash/widgets/input.dart' show SurgeField, surgeInputDecoration;
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_dialogs.dart';
-
-final networkFenceReaderProvider = Provider<Future<SettingsFence?> Function()>(
-  (_) =>
-      () async => service?.freshSettingsFence(),
-);
-
-// The page and dialog share one event-driven read. Invalidation also drops
-// late replies from a previous session.
-final networkFenceProvider = FutureProvider.autoDispose<SettingsFence?>((ref) {
-  ref.watch(isStartProvider);
-  ref.watch(settingsApplyProvider);
-  ref.watch(vpnSettingProvider);
-  return ref.watch(networkFenceReaderProvider)();
-});
 
 class NetworkEditors {
   const NetworkEditors(this.ref);
@@ -42,13 +27,11 @@ class NetworkEditors {
   }
 
   void yaml(EffectiveConfig config) {
-    final tun = Map.of(config.field<Map<String, dynamic>>(['tun']).value)..remove('mtu');
     _show(
       ConfigYamlDialog(
         yaml: codec.yaml.encode({
           'ipv6': config.field<bool>(['ipv6']).value,
           'sniffer': config.field<dynamic>(['sniffer']).value,
-          'tun': tun,
         }),
       ),
     );
@@ -66,7 +49,7 @@ class NetworkEditors {
           actions: configDialogActions(dialog, confirm: label, onSave: () => Navigator.pop(dialog, true)),
           child: Text(
             _t(
-              '清空$scope的代理 IPv6 和流量嗅探覆写？DNS 和本机 VPN 设置将保留。',
+              '清空$scope的 IPv6 和流量嗅探覆写？DNS 和本机 VPN 设置将保留。',
               'Clear $scope IPv6 and sniffing overrides? DNS and device VPN settings will stay unchanged.',
             ),
           ),
@@ -76,12 +59,124 @@ class NetworkEditors {
     if (accepted == true && ref.context.mounted) reset();
   }
 
+  void sniffList({
+    required String title,
+    required bool domains,
+    required List<String> items,
+    required bool global,
+    required VoidCallback? reset,
+    required ValueChanged<List<String>> save,
+  }) => _show(
+    ConfigListDialog(
+      title: title,
+      values: items,
+      addLabel: domains ? _t('添加域名', 'Add domain') : _t('添加网段', 'Add network'),
+      hint: domains
+          ? _t('例如 +.example.com', 'Example: +.example.com')
+          : _t('例如 192.168.1.0/24 或 2001:db8::/32', 'Example: 192.168.1.0/24 or 2001:db8::/32'),
+      validate: domains
+          ? (s) =>
+                isSniffDomain(s) ? null : _t('请输入不含空格或凭据的域名', 'Enter a domain without spaces or credentials')
+          : validateRouteCidr,
+      resetLabel: global ? _t('清除覆写', 'Clear override') : _t('恢复原值', 'Reset'),
+      onReset: reset,
+      onSave: save,
+    ),
+  );
+
+  void protocols({
+    required String title,
+    required Map<String, dynamic> items,
+    required bool global,
+    required VoidCallback? reset,
+    required ValueChanged<Map<String, dynamic>> save,
+  }) {
+    const names = ['HTTP', 'TLS', 'QUIC'];
+    final form = GlobalKey<FormState>();
+    final original = {for (final e in items.entries) e.key.toUpperCase(): e.value};
+    final inputs = <String, String>{
+      for (final name in names) name: (original[name]?['ports'] as List?)?.join(', ') ?? '',
+    };
+    List<String> ports(String text) => text.split(RegExp(r'[,，\s]+')).where((s) => s.isNotEmpty).toList();
+    final help = _t(
+      '用逗号或空格分隔，例如 80, 8080-8880。留空移除该协议。',
+      'Separate ports with commas or spaces, e.g. 80, 8080-8880. Leave blank to remove.',
+    );
+    _show(
+      Builder(
+        builder: (dialog) => CommonDialog(
+          title: title,
+          actions: configDialogActions(
+            dialog,
+            resetLabel: global ? _t('清除覆写', 'Clear override') : _t('恢复原值', 'Reset'),
+            onReset: reset,
+            onSave: () {
+              if (!form.currentState!.validate()) return;
+              final next = Map<String, dynamic>.of(original);
+              for (final name in names) {
+                final values = ports(inputs[name]!);
+                if (values.isEmpty) {
+                  next.remove(name);
+                } else {
+                  next[name] = <String, dynamic>{...?original[name] as Map?, 'ports': values};
+                }
+              }
+              Navigator.pop(dialog);
+              save(next);
+            },
+          ),
+          child: Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                for (final name in names)
+                  SurgeField(
+                    label: _t('$name 端口', '$name ports'),
+                    child: TextFormField(
+                      initialValue: inputs[name],
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textInputAction: name == names.last ? TextInputAction.done : TextInputAction.next,
+                      decoration: surgeInputDecoration(
+                        dialog,
+                        dialogGlass: useR50,
+                      ).copyWith(errorMaxLines: 3),
+                      onChanged: (s) => inputs[name] = s,
+                      validator: (value) {
+                        final text = value?.trim() ?? '';
+                        final entries = ports(text);
+                        if (text.isEmpty || (entries.isNotEmpty && entries.every(isSniffPort))) return null;
+                        return _t(
+                          '请输入 1–65535 的端口或从小到大的端口段',
+                          'Enter ports from 1 to 65535 or an ascending range',
+                        );
+                      },
+                    ),
+                  ),
+                Text(
+                  help,
+                  style: dialog.typography.supporting.copyWith(color: SurgeTheme.of(dialog).textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void bypass() {
     void save(List<String> values) =>
         ref.read(networkSettingProvider.notifier).update((old) => old.copyWith(bypassDomain: values));
     _show(
       ConfigListDialog(
-        title: _t('绕过域名', 'Bypass domains'),
+        title: _t('系统代理绕过域名', 'System proxy bypass domains'),
+        hint: _t(
+          '仅作用于本机 HTTP 系统代理，不影响订阅的 skip-domain 或分流规则',
+          'Only affects the Android HTTP proxy, not skip-domain or routing rules.',
+        ),
         values: ref.read(networkSettingProvider).bypassDomain,
         addLabel: _t('添加域名或网段', 'Add domain or network'),
         validate: (s) => s.isEmpty || RegExp(r'\s').hasMatch(s)
@@ -163,148 +258,4 @@ class NetworkEditors {
           ref.read(networkSettingProvider.notifier).update((old) => old.copyWith(routeMode: value)),
     ),
   );
-
-  void status() => _show(const VpnStatusDialog());
-}
-
-class VpnStatus {
-  VpnStatus(this.fence, this.started);
-  final SettingsFence? fence;
-  final bool started;
-
-  bool get running => fence == null ? started : fence!.state == 'RUNNING';
-
-  Map? get receipt {
-    final value = fence?.vpn?['receipt'];
-    if (!running || fence?.vpn?['enable'] != true || value is! Map || !establishedVpn(value)) return null;
-    if (value['sessionId'] != fence?.sessionId) return null;
-    return value;
-  }
-
-  String? failure(BuildContext context) {
-    String t(String zh, String en) => settingsText(context, zh, en);
-    return switch (fence?.vpn?['failure']) {
-      'permission' => t('缺少 VPN 权限', 'VPN permission required'),
-      'establish' => t('VPN 接口建立失败', 'VPN interface failed'),
-      'revoked' => t('VPN 权限已撤销', 'VPN permission revoked'),
-      'listener' => t('代理端口监听失败', 'Proxy listener failed'),
-      'tun' => t('TUN 启动失败', 'TUN failed to start'),
-      _ => null,
-    };
-  }
-
-  String summary(BuildContext context) {
-    String t(String zh, String en) => settingsText(context, zh, en);
-    final error = failure(context);
-    if (error != null) return error;
-    if (!running) return t('未运行', 'Stopped');
-    if (fence?.vpn?['enable'] == false) return t('仅代理运行中', 'Proxy only');
-    final facts = receipt;
-    if (facts == null) return t('等待确认', 'Awaiting confirmation');
-    return facts['ipv6'] == true ? t('已接管 · IPv6', 'Connected · IPv6') : t('已接管', 'Connected');
-  }
-}
-
-final vpnStatusProvider = Provider.autoDispose(
-  (ref) => VpnStatus(ref.watch(networkFenceProvider).asData?.value, ref.watch(isStartProvider)),
-);
-
-class VpnStatusDialog extends ConsumerWidget {
-  const VpnStatusDialog({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(vpnStatusProvider);
-    final facts = status.receipt;
-    final surge = SurgeTheme.of(context);
-    String t(String zh, String en) => settingsText(context, zh, en);
-    final unknown = t('暂无法确认', 'Unknown');
-    String enabled(String key) => switch (facts?[key]) {
-      true => t('已开启', 'On'),
-      false => t('未开启', 'Off'),
-      _ => unknown,
-    };
-    String? count(String key) => switch (facts?[key]) {
-      final int number when number >= 0 => '$number',
-      _ => null,
-    };
-    final stack = facts?['stack'];
-    final routes = count('routeCount');
-    final accepted = count('appsAccepted');
-    final skipped = count('appsSkipped');
-    final appMode = switch (facts?['accessMode']) {
-      'all' => t('全部应用', 'All apps'),
-      'allow' => t('仅选中', 'Selected only'),
-      'exclude' => t('排除所选', 'Exclude selected'),
-      _ => unknown,
-    };
-    final appCounts =
-        accepted != null && skipped != null && const {'allow', 'exclude'}.contains(facts?['accessMode']);
-    Widget row(String title, String value) => Row(
-      children: [
-        Expanded(
-          child: Text(title, style: context.typography.supporting.copyWith(color: surge.textSecondary)),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          flex: 2,
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: context.typography.rowTitle.copyWith(color: surge.textPrimary),
-          ),
-        ),
-      ],
-    );
-
-    return CommonDialog(
-      title: t('VPN 连接状态', 'VPN status'),
-      actions: configDialogActions(
-        context,
-        cancelLabel: t('刷新', 'Refresh'),
-        onCancel: () => ref.invalidate(networkFenceProvider),
-        confirm: t('关闭', 'Close'),
-        onSave: () => Navigator.pop(context),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          row(
-            t('接口状态', 'Interface'),
-            status.failure(context) ??
-                (facts != null
-                    ? t('已建立', 'Established')
-                    : status.running && status.fence?.vpn?['enable'] != false
-                    ? t('等待确认', 'Awaiting confirmation')
-                    : t('未建立', 'Not established')),
-          ),
-          row(
-            t('协议栈', 'Stack'),
-            const {'mixed', 'system', 'gvisor', 'mips'}.contains(stack) ? stack : unknown,
-          ),
-          row(t('IPv6 接管', 'IPv6'), enabled('ipv6')),
-          row(t('路由条数', 'Routes'), routes == null ? unknown : t('$routes 条', routes)),
-          row(t('系统代理', 'System proxy'), switch (facts?['proxy']) {
-            'off' => t('未启用', 'Off'),
-            'attached' => t('已附加到 VPN', 'Attached to VPN'),
-            'associated' => t('已关联', 'Associated'),
-            'unsupported' => t('当前系统不支持', 'Unsupported'),
-            _ => unknown,
-          }),
-          row(
-            t('应用范围', 'Apps'),
-            appCounts
-                ? '$appMode\n${t('生效 $accepted · 跳过 $skipped', '$accepted accepted · $skipped skipped')}'
-                : appMode,
-          ),
-          row(t('允许绕过', 'Allow bypass'), enabled('allowBypass')),
-          Text(
-            t('VPN 运行时自动接管设备常规 DNS 请求。', 'Automatic DNS capture is active while the VPN is running.'),
-            style: context.typography.supporting.copyWith(color: surge.textSecondary),
-          ),
-        ],
-      ),
-    );
-  }
 }

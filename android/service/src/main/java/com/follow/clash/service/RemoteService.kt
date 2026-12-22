@@ -1914,9 +1914,37 @@ class RemoteService : Service(), CoroutineScope {
                                             checkSettings(owned, deadline)
                                         }
                                         pendingRuntime = candidate
-                                        if (running && profile &&
-                                            !publishRuntime(State.snapshot, State.options, false, deadline = deadline)) {
-                                            undoRuntimeCommit(owned, candidate, deadline, result)
+                                        if (running && profile) {
+                                            val intent = lifecycle.version
+                                            val committed = publishProfileWithIpv6(
+                                                State.options, request.data,
+                                                reconfigure = { reconfigureSettings(it, intent).isEmpty() },
+                                                publish = {
+                                                    publishRuntime(
+                                                        State.snapshot, State.options, false,
+                                                        intent = intent, deadline = deadline,
+                                                    )
+                                                },
+                                                isolate = { isolateUnconfirmedRuntime(expected) },
+                                            )
+                                            // A TUN replacement advances the physical session epoch.
+                                            val after = currentSettings()
+                                            if (committed) {
+                                                val receipt = after?.takeIf {
+                                                    it.sessionId == expected.sessionId && it.state == expected.state &&
+                                                        it.configRevision == expected.configRevision &&
+                                                        lifecycle.version == intent && !settingsBlocked()
+                                                }
+                                                replySettings(result, receipt, outcome.message, outcome)
+                                            } else {
+                                                val repair = checkNotNull(settingsGate.replayFence(
+                                                    expected, State.snapshot, after, settingsBlocked(),
+                                                ))
+                                                undoRuntimeCommit(
+                                                    owned.copy(expected = repair), candidate.copy(receipt = repair),
+                                                    deadline, result,
+                                                )
+                                            }
                                             return@launch
                                         }
                                     } else if (permitsProfileRetry(owned, outcome)) {

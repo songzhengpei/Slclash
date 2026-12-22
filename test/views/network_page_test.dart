@@ -1,10 +1,5 @@
-import 'dart:async';
-
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/plugins/service.dart';
-import 'package:fl_clash/services/settings/settings_apply_queue.dart';
 import 'package:fl_clash/views/config/config_dialogs.dart';
-import 'package:fl_clash/views/config/network_editors.dart';
 import 'package:fl_clash/views/config/network_trigger_preview.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -25,44 +20,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yaml/yaml.dart';
 
-class _Apply extends SettingsApply {
-  @override
-  SettingsApplyStatus build() => const SettingsApplyStatus(SettingsApplyPhase.idle);
-  void applied() => state = const SettingsApplyStatus(SettingsApplyPhase.applied);
-}
-
-SettingsFence _fence({bool running = false, Map<String, dynamic>? vpn}) => SettingsFence(
-  sessionId: 7,
-  state: running ? 'RUNNING' : 'STOPPED',
-  epoch: 'test',
-  configRevision: '1',
-  vpn: vpn,
-);
-
-const _receipt = {
-  'sessionId': 7,
-  'instance': 1,
-  'enable': true,
-  'established': true,
-  'tunStarted': true,
-  'stack': 'mixed',
-  'routeCount': 4,
-  'ipv6': true,
-  'proxy': 'attached',
-  'accessMode': 'allow',
-  'appsAccepted': 8,
-  'appsSkipped': 1,
-  'allowBypass': false,
-  'package': 'private.application',
-  'ip': '192.0.2.9',
-  'domain': 'private.example',
-};
-final _connected = _fence(running: true, vpn: {'enable': true, 'ipv6': false, 'receipt': _receipt});
-
 const _scope = '9:owner';
 const _complete = {
   'ipv6': true,
-  'sniffer': {'enable': true},
+  'sniffer': {
+    'enable': true,
+    'force-dns-mapping': false,
+    'sniff': {
+      'HTTP': {
+        'ports': [80, '8080-8880'],
+        'override-destination': false,
+      },
+      'TLS': {
+        'ports': [443, 8443],
+      },
+      'QUIC': {
+        'ports': [443],
+      },
+    },
+    'skip-domain': ['+.example.org', 'api.example.net'],
+    'force-domain': ['+.example.com'],
+    'skip-src-address': ['192.0.2.0/24'],
+    'skip-dst-address': ['2001:db8::/32'],
+  },
   'dns': {
     'enable': true,
     'enhanced-mode': 'fake-ip',
@@ -82,7 +62,7 @@ Future<ProviderContainer> _mount(
   Locale locale = const Locale('zh', 'CN'),
   double scale = 1,
   VpnProps vpn = const VpnProps(),
-  Future<SettingsFence?> Function()? reader,
+  List<String> routes = const [],
   ConfigOverrides edits = const ConfigOverrides.empty(),
 }) async {
   final size = Size(width, height);
@@ -91,8 +71,9 @@ Future<ProviderContainer> _mount(
   addTearDown(tester.view.reset);
   final container = ProviderContainer(
     overrides: [
-      networkFenceReaderProvider.overrideWithValue(reader ?? () async => _fence()),
-      settingsApplyProvider.overrideWith(_Apply.new),
+      patchClashConfigProvider.overrideWithBuild(
+        (_, _) => defaultClashConfig.copyWith.tun(routeAddress: routes),
+      ),
       vpnSettingProvider.overrideWithBuild((_, _) => vpn),
       networkSettingProvider.overrideWithBuild(
         (_, _) => const NetworkProps(bypassDomain: ['*.lan', '*.example.org']),
@@ -192,62 +173,173 @@ bool _on(WidgetTester tester, String name) => tester.widget<Switch>(_switch(name
 void main() {
   setUpAll(() => globalState.mihomoVersion = '1.19.30');
 
-  testWidgets('missing proxy IPv6 is supplied, sniffing is silent and both edits are reversible', (
-    tester,
-  ) async {
+  testWidgets('missing IPv6 and optional switches are reversible', (tester) async {
     final container = await _mount(tester, source: const {});
     expect(find.text('当前订阅 · 日常线路'), findsOneWidget);
     expect(find.text('自动补全'), findsOneWidget);
-    expect(_on(tester, '代理 IPv6'), isFalse);
-    expect(_on(tester, '流量嗅探'), isFalse);
+    expect(_on(tester, 'IPv6'), isFalse);
+    expect(_on(tester, '启用流量嗅探'), isFalse);
     expect(find.text('sniffer.enable'), findsOneWidget);
-    await _tap(tester, _switch('代理 IPv6'));
+    for (final name in ['覆盖目标地址', '强制 DNS 映射嗅探', '纯 IP 流量嗅探']) {
+      expect(_on(tester, name), isTrue);
+      await _press(tester, name);
+      expect(_on(tester, name), isFalse);
+      expect(find.text('已修改'), findsOneWidget);
+      await _press(tester, name);
+      expect(container.read(configOverridesProvider).profiles, isEmpty);
+      expect(find.text('已修改'), findsNothing);
+    }
+    await _tap(tester, _switch('IPv6'));
     expect(container.read(configOverridesProvider).profiles[_scope]!.fields, {'ipv6': true});
     expect(find.text('已修改'), findsOneWidget);
-    await _press(tester, '代理 IPv6');
+    await _press(tester, 'IPv6');
     expect(container.read(configOverridesProvider).profiles, isEmpty);
     expect(find.text('已修改'), findsNothing);
     expect(find.text('自动补全'), findsOneWidget);
-    await _press(tester, '流量嗅探');
+    await _press(tester, '启用流量嗅探');
     expect(find.text('清空覆写'), findsOneWidget);
-    await tester.longPress(find.text('流量嗅探'));
+    await tester.longPress(find.text('启用流量嗅探'));
     await tester.pumpAndSettle();
     expect(find.text('清空覆写'), findsNothing);
     expect(container.read(configOverridesProvider).profiles, isEmpty);
   });
 
-  testWidgets('complete source stays silent, shared and local changes remain isolated', (tester) async {
-    final c = await _mount(tester);
+  testWidgets('only shared shows device settings, YAML stays scoped', (tester) async {
+    final c = await _mount(tester, height: 2300);
     expect(find.byType(ConfigSourceBadge), findsNothing);
-    expect(_on(tester, '代理 IPv6'), isTrue);
-    expect(_on(tester, '流量嗅探'), isTrue);
-    await _press(tester, '所有订阅');
-    await _press(tester, '代理 IPv6');
+    const device = [
+      'Android VPN（本机）',
+      'VPN 接管（TUN）',
+      '系统代理',
+      '智能暂停（本机）',
+      '智能暂停',
+      '路由与协议栈（本机）',
+      'TUN 协议栈',
+      '路由模式',
+    ];
+    for (final all in [false, true]) {
+      if (all) await _press(tester, '所有订阅');
+      for (final name in device) {
+        expect(find.text(name), all ? findsOneWidget : findsNothing);
+      }
+      for (final old in ['这台手机', 'VPN IPv6 接管', 'VPN 连接状态', '代理 IPv6']) {
+        expect(find.textContaining(old), findsNothing);
+      }
+      expect(find.textContaining(RegExp('ipv6', caseSensitive: false)), findsOneWidget);
+      expect(find.text('同时控制代理内核和本机 VPN'), findsOneWidget);
+      expect(_on(tester, 'IPv6'), isTrue);
+      expect(_on(tester, '启用流量嗅探'), isTrue);
+      expect(_on(tester, '强制 DNS 映射嗅探'), isFalse);
+      for (final name in [
+        'sniffer.enable',
+        'override-destination',
+        'parse-pure-ip',
+        'force-dns-mapping',
+        'sniff',
+        'skip-domain',
+        'force-domain',
+        'skip-src-address',
+        'skip-dst-address',
+        'HTTP · TLS · QUIC',
+        '+.example.org · api.example.net',
+        '+.example.com',
+        '192.0.2.0/24',
+        '2001:db8::/32',
+      ]) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
+    }
+    await _press(tester, 'IPv6');
     expect(c.read(configOverridesProvider).profiles, isEmpty);
     expect(c.read(configOverridesProvider).global, {'ipv6': false});
     expect(find.text('共用设置'), findsOneWidget);
-    expect(find.textContaining('DNS IPv6 解析不生效'), findsOneWidget);
-    await _press(tester, 'VPN IPv6 接管');
-    expect(c.read(vpnSettingProvider).ipv6, isTrue);
-    expect(_on(tester, '代理 IPv6'), isFalse);
+    expect(find.textContaining('关闭时 DNS 不返回此类地址'), findsOneWidget);
     await _press(tester, '当前订阅 · 日常线路');
-    await _press(tester, '代理 IPv6');
+    await _press(tester, 'IPv6');
     expect(c.read(configOverridesProvider).profiles[_scope]!.fields, {'ipv6': true});
-    expect(find.textContaining('DNS IPv6 解析不生效'), findsNothing);
+    expect(find.textContaining('关闭时 DNS 不返回此类地址'), findsNothing);
     await _press(tester, '所有订阅');
-    expect(_on(tester, '代理 IPv6'), isFalse);
-    expect(_on(tester, 'VPN IPv6 接管'), isTrue);
+    expect(_on(tester, 'IPv6'), isFalse);
     await _press(tester, 'YAML');
     _dialog(tester, '生效 YAML');
     final yaml = loadYaml(tester.widget<SelectableText>(find.byType(SelectableText)).data!);
-    expect(yaml.keys, unorderedEquals(['ipv6', 'sniffer', 'tun']));
+    expect(yaml.keys, unorderedEquals(['ipv6', 'sniffer']));
     expect(yaml['ipv6'], isTrue);
-    expect(yaml['tun']['mtu'], isNull);
+    expect(yaml['sniffer']['skip-domain'], ['+.example.org', 'api.example.net']);
     await _press(tester, '关闭');
     await _press(tester, '当前订阅 · 日常线路');
-    await _press(tester, '代理 IPv6');
+    await _press(tester, 'IPv6');
     expect(c.read(configOverridesProvider).profiles, isEmpty);
     expect(c.read(configOverridesProvider).global, {'ipv6': false});
+  });
+
+  testWidgets('protocol ports validate, retain flags, remove individual protocols and reset', (tester) async {
+    final c = await _mount(tester, width: 320);
+    for (final all in [false, true]) {
+      if (all) await _press(tester, '所有订阅');
+      await _press(tester, '嗅探协议与端口');
+      _dialog(tester, '嗅探协议与端口');
+      final fields = find.byType(TextField);
+      expect(fields, findsNWidgets(3));
+      for (final (i, name) in ['HTTP', 'TLS', 'QUIC'].indexed) {
+        _externalLabel(tester, '$name 端口', fields.at(i));
+        await tester.enterText(fields.at(i), ['65536', '443-80', 'abc'][i]);
+      }
+      await _press(tester, '保存');
+      expect(find.textContaining('1–65535'), findsNWidgets(3));
+      expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
+      await tester.enterText(fields.first, '80,  8080-8880  9999');
+      await tester.enterText(fields.at(1), '');
+      await tester.enterText(fields.last, '443，8443');
+      await _press(tester, '保存');
+      final edits = c.read(configOverridesProvider);
+      final changes = all ? edits.global : edits.profiles[_scope]!.fields;
+      expect(changes['sniffer.sniff'], {
+        'HTTP': {
+          'ports': ['80', '8080-8880', '9999'],
+          'override-destination': false,
+        },
+        'QUIC': {
+          'ports': ['443', '8443'],
+        },
+      });
+      expect(find.text('HTTP · QUIC'), findsOneWidget);
+      await _press(tester, '嗅探协议与端口');
+      await _press(tester, all ? '清除覆写' : '恢复原值');
+      expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
+    }
+  });
+
+  testWidgets('domain and CIDR edits validate and reset independently in both scopes', (tester) async {
+    final c = await _mount(tester, height: 1300);
+    for (final all in [false, true]) {
+      if (all) await _press(tester, '所有订阅');
+      for (final (title, key) in [
+        ('跳过嗅探域名', 'skip-domain'),
+        ('强制嗅探域名', 'force-domain'),
+        ('跳过源 IP 网段', 'skip-src-address'),
+        ('跳过目标 IP 网段', 'skip-dst-address'),
+      ]) {
+        final domain = key.endsWith('domain');
+        final item = domain ? '+.test.local' : '198.51.100.0/24';
+        await _press(tester, title);
+        _dialog(tester, title);
+        await tester.enterText(
+          find.byType(TextField),
+          domain ? 'user:secret@example.com' : '198.51.100.0/55',
+        );
+        await _press(tester, '保存');
+        expect(find.byType(ConfigListDialog), findsOneWidget);
+        await tester.enterText(find.byType(TextField), item);
+        await _press(tester, '保存');
+        final edits = c.read(configOverridesProvider);
+        final changes = all ? edits.global : edits.profiles[_scope]!.fields;
+        expect(changes['sniffer.$key'], contains(item));
+        await tester.longPress(find.text(title));
+        await tester.pumpAndSettle();
+        expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
+      }
+    }
   });
 
   testWidgets('clear only removes network fields in the selected scope', (tester) async {
@@ -260,8 +352,8 @@ void main() {
     final vpn = c.read(vpnSettingProvider);
     for (final all in [false, true]) {
       if (all) await _press(tester, '所有订阅');
-      await _press(tester, '流量嗅探');
-      await _press(tester, '代理 IPv6');
+      await _press(tester, '启用流量嗅探');
+      await _press(tester, 'IPv6');
       await _press(tester, '清空覆写');
       _dialog(tester, '清空覆写');
       expect(find.textContaining('DNS 和本机 VPN 设置将保留'), findsOneWidget);
@@ -276,13 +368,13 @@ void main() {
   });
 
   testWidgets('no profile allows shared edits, device controls and both route modes', (tester) async {
-    final c = await _mount(tester, selected: false);
+    final c = await _mount(tester, selected: false, height: 2100);
     expect(find.byType(ConfigScopeBar), findsNothing);
     expect(find.text('YAML'), findsNothing);
     expect(find.textContaining('当前未选择订阅'), findsOneWidget);
-    await _press(tester, '流量嗅探');
+    await _press(tester, '启用流量嗅探');
     expect(c.read(configOverridesProvider).global, {'sniffer.enable': true});
-    await _press(tester, 'VPN 接管');
+    await _press(tester, 'VPN 接管（TUN）');
     await _press(tester, '允许绕过');
     await _press(tester, '智能暂停');
     expect(
@@ -318,13 +410,16 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('bypass list validates, saves and resets with the system proxy off', (tester) async {
-    final c = await _mount(tester);
+  testWidgets('bypass only expands with system proxy, validates, saves and resets', (tester) async {
+    final c = await _mount(tester, selected: false);
     await _press(tester, '系统代理');
     expect(c.read(vpnSettingProvider).systemProxy, isFalse);
+    expect(find.text('系统代理绕过域名'), findsNothing);
+    await _press(tester, '系统代理');
     expect(find.text('*.lan · *.example.org'), findsOneWidget);
-    await _press(tester, '绕过域名');
-    _dialog(tester, '绕过域名');
+    await _press(tester, '系统代理绕过域名');
+    _dialog(tester, '系统代理绕过域名');
+    expect(find.textContaining('不影响订阅的 skip-domain'), findsOneWidget);
     _externalLabel(tester, '添加域名或网段', find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'a b');
     await _press(tester, '保存');
@@ -332,7 +427,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'internal.test');
     await _press(tester, '保存');
     expect(c.read(networkSettingProvider).bypassDomain.last, 'internal.test');
-    await _press(tester, '绕过域名');
+    await _press(tester, '系统代理绕过域名');
     await _press(tester, '恢复默认');
     expect(c.read(networkSettingProvider).bypassDomain, defaultBypassDomain);
     expect(find.byType(CommonDialog), findsNothing);
@@ -344,7 +439,7 @@ void main() {
       smartAutoStopNetworks: ['192.0.2.0/24', '10。0。0。5'],
       smartAutoStopApplications: ['example.app1', 'example.app2'],
     );
-    final c = await _mount(tester, vpn: initial);
+    final c = await _mount(tester, vpn: initial, selected: false);
     await _press(tester, '智能暂停');
     expect(find.byType(NetworkTriggerPreview), findsNothing);
     expect(c.read(vpnSettingProvider), initial.copyWith(smartAutoStop: false));
@@ -374,105 +469,30 @@ void main() {
     ]);
   });
 
-  testWidgets('status reads are event driven, classify failures and ignore late replies', (tester) async {
-    var next = _fence();
-    var calls = 0;
-    final lateReply = Completer<SettingsFence?>();
-    final c = await _mount(
-      tester,
-      reader: () async {
-        calls++;
-        return calls == 1 ? lateReply.future : next;
-      },
-    );
-    expect(calls, 1);
-    expect(find.text('未运行'), findsOneWidget);
-    c.read(runTimeProvider.notifier).value = 1;
-    await tester.pumpAndSettle();
-    expect(calls, 2);
-    next = _fence(running: true, vpn: {'enable': false});
-    (c.read(settingsApplyProvider.notifier) as _Apply).applied();
-    await tester.pumpAndSettle();
-    expect(find.text('仅代理运行中'), findsOneWidget);
-    lateReply.complete(_connected);
-    await tester.pumpAndSettle();
-    expect(find.text('仅代理运行中'), findsOneWidget);
-    next = _fence(running: true, vpn: {'enable': true});
-    await _press(tester, 'VPN 接管');
-    expect(find.text('等待确认'), findsOneWidget);
-    for (final item in const {
-      'permission': '缺少 VPN 权限',
-      'establish': 'VPN 接口建立失败',
-      'revoked': 'VPN 权限已撤销',
-      'listener': '代理端口监听失败',
-      'tun': 'TUN 启动失败',
-    }.entries) {
-      next = _fence(vpn: {'failure': item.key});
-      c.invalidate(networkFenceProvider);
-      await tester.pumpAndSettle();
-      expect(find.text(item.value), findsOneWidget);
-    }
-    final count = calls;
-    await tester.pump(const Duration(seconds: 20));
-    expect(calls, count);
-  });
-
-  testWidgets('VPN facts are drawn only from the active receipt and refresh safely', (tester) async {
-    var next = _connected;
-    await _mount(tester, reader: () async => next, dark: true, width: 320);
-    expect(find.text('已接管 · IPv6'), findsOneWidget);
-    await _press(tester, 'VPN 连接状态');
-    _dialog(tester, 'VPN 连接状态');
-    final dialog = find.byType(CommonDialog);
-    for (final text in ['已建立', 'mixed', '4 条', '已附加到 VPN', '仅选中', '生效 8 · 跳过 1', '自动接管设备常规 DNS']) {
-      expect(find.descendant(of: dialog, matching: find.textContaining(text)), findsOneWidget);
-    }
-    next = _fence(
-      running: true,
-      vpn: {
-        'enable': true,
-        'receipt': {
-          ..._receipt,
-          'stack': 'private.stack',
-          'accessMode': 'private.app',
-          'proxy': 'private.example',
-        },
-      },
-    );
-    await _press(tester, '刷新');
-    expect(find.textContaining('private.'), findsNothing);
-    expect(find.textContaining('192.0.2.9'), findsNothing);
-    expect(find.textContaining(RegExp('规范化|回读|基线|重放|试算|固定原值|核对依据|兜底规则')), findsNothing);
-    next = _fence(
-      running: true,
-      vpn: {
-        'enable': true,
-        'receipt': {..._receipt, 'sessionId': 99},
-      },
-    );
-    await _press(tester, '刷新');
-    expect(find.text('已建立'), findsNothing);
-    await _press(tester, '关闭');
-    expect(find.text('等待确认'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   for (final dark in [false, true]) {
     testWidgets('320 dp, dark $dark, large text and long previews scroll without overflow', (tester) async {
       await _mount(
         tester,
+        selected: false,
         dark: dark,
         width: 320,
         scale: 1.6,
+        routes: const ['0.0.0.0/0', '::/0'],
         locale: dark ? const Locale('en') : const Locale('zh', 'CN'),
         vpn: const VpnProps(
           smartAutoStop: true,
           smartAutoStopNetworks: ['198.51.100.128/25', '192.0.2.0/24'],
         ),
       );
-      await tester.drag(find.byType(ListView), const Offset(0, -2400));
-      await tester.pumpAndSettle();
-      expect(find.text('tun.route-address'), findsOneWidget);
+      for (final sample in ['198.51.100.128/25 · 192.0.2.0/24', '0.0.0.0/0 · ::/0']) {
+        final text = find.text(sample);
+        await tester.scrollUntilVisible(text, 320, scrollable: find.byType(Scrollable).first);
+        await tester.pumpAndSettle();
+        final row = find.widgetWithText(ConfigSelectTile, sample);
+        expect(tester.widget<ConfigSelectTile>(row).value, dark ? '2' : '2 项');
+        expect(tester.widget<Text>(text).maxLines, 1);
+        expect(tester.widget<Text>(text).overflow, TextOverflow.ellipsis);
+      }
       expect(find.byType(SnackBar), findsNothing);
       expect(tester.takeException(), isNull);
     });

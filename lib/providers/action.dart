@@ -2323,7 +2323,9 @@ class SetupAction extends _$SetupAction {
                 setupData: setupData,
                 expected: remote,
                 operation: 'profileSetup',
-                data: setupData,
+                // setupData carries the core parameters. A running profile
+                // change also needs the effective address family before publish.
+                data: jsonEncode(runtimeIpv6(yamlString)),
                 materialized: yamlString,
                 configFile: File(configFilePath),
               );
@@ -2365,7 +2367,9 @@ class SetupAction extends _$SetupAction {
                   final shared = ref.read(sharedStateProvider);
                   final options = settingsVpnOptions(settingsSnapshot, document: yamlString);
                   final resolved = shared.copyWith(vpnOptions: options);
-                  if (preloadInvoke != null && shared.vpnOptions?.port != options.port) {
+                  if (preloadInvoke != null &&
+                      (shared.vpnOptions?.port != options.port ||
+                          shared.vpnOptions?.ipv6 != options.ipv6)) {
                     await channel.syncState(resolved.needSyncSharedState);
                   }
                   await preferences.saveShareState(resolved);

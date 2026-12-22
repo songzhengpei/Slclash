@@ -391,15 +391,15 @@ Future<void> commitRunningSettings({
       expectedCurrent: baseline?.yaml,
     );
     final options = settingsVpnOptions(candidate, document: materialized);
+    final previousOptions = baseline == null
+        ? null
+        : settingsVpnOptions(baseline.config, document: baseline.yaml);
     if (baseline == null ||
         kind == SettingsApplyKind.vpn ||
         (options.enable &&
-            options.systemProxy &&
-            options.port !=
-                settingsVpnOptions(
-                  baseline.config,
-                  document: baseline.yaml,
-                ).port)) {
+            (options.ipv6 != previousOptions?.ipv6 ||
+                (options.systemProxy &&
+                    options.port != previousOptions?.port)))) {
       await write('reconfigure', jsonEncode(options));
       reconfigured = true;
     }

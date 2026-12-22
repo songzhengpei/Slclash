@@ -10,7 +10,6 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/config/advanced.dart';
-import 'package:fl_clash/views/config/network_editors.dart';
 import 'package:fl_clash/views/tools.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -46,7 +45,6 @@ Future<ProviderContainer> mountToolsHome(
               ),
       ),
       overrideScopeProvider.overrideWith((_) async => scope),
-      networkFenceReaderProvider.overrideWithValue(() async => null),
       configOverridesProvider.overrideWithBuild((_, _) => edits),
       effectiveConfigProvider.overrideWith((_) async {
         onPreview?.call();

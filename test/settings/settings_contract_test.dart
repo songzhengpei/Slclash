@@ -1,10 +1,43 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 
 void main() {
   const initial = Config(currentProfileId: 1, themeProps: defaultThemeProps);
+  test('VPN follows only the runtime YAML top-level IPv6 scalar', () {
+    expect(runtimeIpv6('dns:\r\n  ipv6: false\r\nipv6: true\r\n'), isTrue);
+    expect(runtimeIpv6('ipv6: false\ndns:\n  ipv6: true\n'), isFalse);
+    for (final text in [
+      null,
+      '',
+      'dns:\n  ipv6: false',
+      'ipv6: "false"',
+      'ipv6: falsehood',
+    ]) {
+      expect(runtimeIpv6(text), isNull);
+      final saved = initial.copyWith.vpnProps(ipv6: true);
+      expect(settingsVpnOptions(saved, document: text).ipv6, isTrue);
+    }
+  });
+  test(
+    'effective IPv6 overrides legacy VPN preferences in both directions',
+    () {
+      for (final enabled in [true, false]) {
+        final config = initial.copyWith.vpnProps(ipv6: !enabled);
+        final effective = synthesizeEffectiveConfig(
+          source: {'ipv6': !enabled},
+          overrides: config.configOverrides.setField('ipv6', enabled),
+        );
+        expect(
+          settingsVpnOptions(config, document: effective.yaml).ipv6,
+          enabled,
+        );
+        expect(settingsVpnOptions(config).ipv6, !enabled);
+      }
+    },
+  );
   test(
     'application pause selection does not rebuild a VPN or reload the core',
     () {

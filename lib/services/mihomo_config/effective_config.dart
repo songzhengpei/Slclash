@@ -40,6 +40,13 @@ dynamic _read(Map root, List<String> path) {
 }
 
 class EffectiveConfig {
+  // Mihomo applies these defaults without adding keys to the source document.
+  static const _snifferDefaults = {
+    'sniffer.override-destination': true,
+    'sniffer.force-dns-mapping': true,
+    'sniffer.parse-pure-ip': true,
+  };
+
   EffectiveConfig({
     required this.resolved,
     required this.yaml,
@@ -72,9 +79,16 @@ class EffectiveConfig {
 
   // YAML collections arrive as List<dynamic> even for a string-only field.
   EffectiveField<T> field<T>(List<String> path) {
-    dynamic typed(dynamic value) => value is List && T == (List<String>)
-        ? List<String>.unmodifiable(value)
-        : value;
+    final key = path.join('.');
+    dynamic typed(dynamic value) {
+      if (value is! List || T != (List<String>)) return value;
+      // Raw YAML can mix numeric ports and string ranges in one list.
+      if (key.startsWith('sniffer.sniff.') && key.endsWith('.ports')) {
+        return List<String>.unmodifiable(value.map((p) => p.toString()));
+      }
+      return List<String>.unmodifiable(value);
+    }
+
     T safe(dynamic raw) {
       if (raw == null && T == (List<String>)) return const <String>[] as T;
       if (raw == null && T == (Map<String, dynamic>)) {
@@ -85,8 +99,7 @@ class EffectiveConfig {
       throw FormatException('Invalid field ${path.join('.')}');
     }
 
-    final key = path.join('.');
-    final value = safe(_read(resolved, path));
+    final value = safe(_read(resolved, path) ?? _snifferDefaults[key]);
     final sourceValue = _read(_source, path);
     FieldSource? origin = _mergedMaps.contains(key)
         ? FieldSource.profileOverride

@@ -38,12 +38,21 @@ int? runtimeMixedPort(String? document) {
   return match == null ? null : int.tryParse(match[1]!);
 }
 
+bool? runtimeIpv6(String? document) {
+  if (document == null) return null;
+  final match = RegExp(
+    r'^ipv6: (true|false)\r?$',
+    multiLine: true,
+  ).firstMatch(document);
+  return match == null ? null : match[1] == 'true';
+}
+
 VpnOptions settingsVpnOptions(Config config, {String? document}) {
   final vpn = config.vpnProps;
   return VpnOptions(
     enable: vpn.enable,
     port: runtimeMixedPort(document) ?? config.patchClashConfig.mixedPort,
-    ipv6: vpn.ipv6,
+    ipv6: runtimeIpv6(document) ?? vpn.ipv6,
     dnsHijacking: vpn.dnsHijacking, // legacy storage only
     accessControlProps: vpn.accessControlProps,
     allowBypass: vpn.allowBypass,

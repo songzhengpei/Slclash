@@ -7,6 +7,7 @@ import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
 import 'package:fl_clash/services/settings/settings_commit.dart';
@@ -49,6 +50,7 @@ class _Service extends Fake implements Service {
   final File file;
   SettingsFence? current = stamp();
   final calls = <String>[];
+  final vpnIpv6 = <bool>[];
   String runtime = document('A');
   Future<void> Function(String operation)? beforeReturn;
   bool lostReply = false;
@@ -116,6 +118,7 @@ class _Service extends Fake implements Service {
       if (profileOwner != 'owner' || profileId != 1) return rejected;
       current = stamp(revision: 'restored', state: 'STOPPED');
     } else if (operation == 'reconfigure') {
+      vpnIpv6.add(jsonDecode(data)['ipv6'] as bool);
       current = stamp(revision: expected.configRevision, epoch: 'e$count');
       if (failReconfigure) {
         failReconfigure = false;
@@ -177,14 +180,16 @@ void main() {
     String group = 'A',
     SettingsFence? initial,
     SettingsApplyKind kind = SettingsApplyKind.hot,
+    Config? candidate,
+    String? materialized,
   }) => commitRunningSettings(
     channel: channel,
     initial: initial ?? stamp(),
     profileOwner: 'owner',
     previous: baselineInvalidated ? null : baseline,
     kind: kind,
-    candidate: changed,
-    materialized: document(group, mode: 'global'),
+    candidate: candidate ?? changed,
+    materialized: materialized ?? document(group, mode: 'global'),
     configFile: file,
     setupData: '{}',
     syncData: (_) => '{}',
@@ -503,6 +508,77 @@ void main() {
       expect(channel.calls, isEmpty);
       expect((await retry(receipt))?.fence?.configRevision, 'restored');
       expect(channel.calls, ['profileFallback']);
+    },
+  );
+
+  Future<void> changeIpv6(bool value, {bool vpn = true, bool? original}) async {
+    final before = base.copyWith.vpnProps(enable: vpn, systemProxy: false);
+    final candidate = before.copyWith(
+      configOverrides: before.configOverrides.setField('ipv6', value),
+    );
+    String render(Config config) => synthesizeEffectiveConfig(
+      source: {'ipv6': original ?? !value},
+      overrides: config.configOverrides,
+    ).yaml;
+    channel.runtime = render(before);
+    await file.writeAsString(channel.runtime);
+    baseline = SettingsRuntimeRecord(
+      before,
+      channel.runtime,
+      configRevision: 'r0',
+      profileOwner: 'owner',
+    );
+    final kind = settingsApplyKind(before, candidate);
+    expect(kind, SettingsApplyKind.reload);
+    await apply(
+      kind: kind,
+      candidate: candidate,
+      materialized: render(candidate),
+    );
+  }
+
+  for (final enabled in [true, false]) {
+    test('IPv6=$enabled rebuilds the VPN without a system proxy', () async {
+      await changeIpv6(enabled);
+      expect(channel.calls, ['setupConfig', 'reconfigure', 'sync']);
+      expect(channel.vpnIpv6, [enabled]);
+      expect(runtimeIpv6(confirmed!.yaml), enabled);
+      expect(confirmed!.config.configOverrides.global['ipv6'], enabled);
+    });
+  }
+
+  test('a disabled VPN needs only the core IPv6 reload', () async {
+    await changeIpv6(true, vpn: false);
+    expect(channel.calls, ['setupConfig', 'sync']);
+    expect(runtimeIpv6(confirmed!.yaml), isTrue);
+  });
+
+  test('an unchanged effective IPv6 value does not rebuild the VPN', () async {
+    await changeIpv6(true, original: true);
+    expect(channel.calls, ['setupConfig', 'sync']);
+  });
+
+  test(
+    'failed sync restores the previous YAML and VPN IPv6 together',
+    () async {
+      channel.failSync = true;
+      await expectLater(
+        changeIpv6(false),
+        throwsA(isA<SettingsApplyFailure>()),
+      );
+      expect(channel.calls, [
+        'setupConfig',
+        'reconfigure',
+        'sync',
+        'setupConfig',
+        'reconfigure',
+        'sync',
+      ]);
+      expect(channel.vpnIpv6, [false, true]);
+      expect(confirmed!.config, baseline.config);
+      expect(confirmed!.yaml, baseline.yaml);
+      expect(channel.runtime, baseline.yaml);
+      expect(await file.readAsString(), baseline.yaml);
     },
   );
 

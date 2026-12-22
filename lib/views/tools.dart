@@ -35,7 +35,8 @@ ToolGlyph _destination(String key) {
   if (key.startsWith('dns.') || key == 'hosts' || key == 'networkProps.appendSystemDns') return ToolGlyph.dns;
   if (key.startsWith('vpnProps.') ||
       key.startsWith('networkProps.') ||
-      const {'ipv6', 'VpnReceipt', 'sniffer.enable', 'tun.stack'}.contains(key)) {
+      key.startsWith('sniffer.') ||
+      const {'ipv6', 'tun.stack'}.contains(key)) {
     return ToolGlyph.network;
   }
   return switch (key) {
@@ -148,7 +149,8 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         () => showExtend(context, builder: (_) => page);
     final groups = <Widget>[];
     final fieldMatches = {
-      if (query.isNotEmpty)
+      // A direct DNS search should not pick up sniffer.force-dns-mapping.
+      if (query.isNotEmpty && query != 'dns')
         for (final field in overrideLabels.entries)
           if (_matches(field.key) || _matches(field.value)) _destination(field.key),
     };

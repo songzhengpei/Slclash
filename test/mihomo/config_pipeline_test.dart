@@ -351,7 +351,7 @@ hosts: {test.example: 1.2.3.4}
       final imported = ConfigOverrides.fromJson({'global': input});
       input['secret'] = 'changed';
       expect(imported.global, {'ipv6': true});
-      expect(globalAllowedKeys, hasLength(33));
+      expect(globalAllowedKeys, hasLength(41));
       for (final entry in sensitive.entries) {
         expect(empty.setField(entry.key, entry.value).global, isEmpty);
       }
@@ -438,6 +438,9 @@ tun: {enable: true, mtu: 1400}
       appendSystemDns: true,
     );
     final off = resolve(false);
+    final legacy = original.copyWith.vpnProps(ipv6: true);
+    expect(settingsVpnOptions(legacy, document: off.yaml).ipv6, isFalse);
+    expect(settingsVpnOptions(original, document: resolve(true).yaml).ipv6, isTrue);
     final v6 = off.field<bool>(['dns', 'ipv6']);
     expect(v6.source, FieldSource.profileOverride);
     expect(v6.value, isFalse);

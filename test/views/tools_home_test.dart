@@ -156,13 +156,22 @@ void main() {
 
   testWidgets('search opens NetworkPage directly even without a profile', (tester) async {
     await mountToolsHome(tester, scope: null);
-    await _search(tester, 'sniffer.enable');
+    for (final key in ['VpnReceipt', 'vpnProps.ipv6']) {
+      await _search(tester, key);
+      _expectGroups({});
+    }
+    for (final key in ['skip-domain', 'force-domain', '嗅探', 'sniffer', 'skip-src-address', 'sniffer.enable']) {
+      await _search(tester, key);
+      expect(find.text('网络与 VPN'), findsOneWidget);
+      expect(find.byType(ToolEntry), findsOneWidget);
+    }
     _expectGroups({'网络连接'});
     await tester.tap(find.text('网络与 VPN'));
     await tester.pumpAndSettle();
     expect(find.byType(NetworkPage), findsOneWidget);
     expect(find.text('网络与 VPN'), findsOneWidget);
-    expect(find.text('VPN 接管'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('VPN 接管（TUN）'), 240, scrollable: find.byType(Scrollable).first);
+    expect(find.text('VPN 接管（TUN）'), findsOneWidget);
     Navigator.pop(tester.element(find.byType(NetworkPage)));
     await tester.pumpAndSettle();
     await _exitSearch(tester);
