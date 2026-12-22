@@ -58,3 +58,8 @@
 - UI 使用 Material `TextTheme` 和 `SurgeTypography` 语义角色。修改全局字阶从主题定义入手，组件沿用现有角色。
 
 入口：[媒体检测回归](../test/views/profiles/media_check_test.dart) · [字体主题](../lib/theme/typography/) · [字体检查](../test/theme/typography/)
+
+## MCP 控制面
+
+[SlClash MCP](mcp.md) 默认关闭，使用 Streamable HTTP 的 `POST /mcp` 返回 JSON。端口、监听选项与密钥仅保存在本机，不进入统一备份。
+配置覆写复用 `ConfigOverrides` 和 `SettingsApplyQueue` 单写者通道，不改订阅原文。手机日志页和 MCP 通过独立租约共享内核日志流，未新增 Mihomo 补丁。
