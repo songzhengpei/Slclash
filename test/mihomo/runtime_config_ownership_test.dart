@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 
 import 'package:fl_clash/common/task.dart';
@@ -30,7 +31,7 @@ Map<String, dynamic> _fixture(String name) {
 Future<Map<String, dynamic>> _materialize(
   Map<String, dynamic> rawConfig, {
   PatchClashConfig patch = const PatchClashConfig(),
-  bool overrideDns = false,
+  Map<String, dynamic> fields = const {},
   bool appendSystemDns = false,
   String? writeTo,
 }) async {
@@ -40,13 +41,16 @@ Future<Map<String, dynamic>> _materialize(
       profileId: 42,
       rawConfig: rawConfig,
       realPatchConfig: patch,
-      overrideDns: overrideDns,
       appendSystemDns: appendSystemDns,
       proxyGroups: const [],
       rules: const [],
       addedRules: const [],
       defaultUA: 'Slclash-test-UA',
     ),
+    overrides: ConfigOverrides(
+      profiles: {'42:owner': ProfileOverrideEntry(fields: fields)},
+    ),
+    scopeKey: '42:owner',
   );
   if (writeTo != null) {
     final file = File(writeTo);
@@ -69,7 +73,7 @@ void main() {
               .copyWith.patchClashConfig(ipv6: core)
               .copyWith.patchClashConfig.dns(ipv6: aaaa);
           final output = await _materialize({'dns': {'enable': true}},
-              patch: config.patchClashConfig, overrideDns: true);
+              patch: config.patchClashConfig, fields: {'dns.ipv6': aaaa});
           expect(settingsVpnOptions(config).ipv6, capture);
           expect(output['ipv6'], core);
           expect((output['dns'] as Map)['ipv6'], core && aaaa);
@@ -248,6 +252,11 @@ void main() {
   });
 
   group('DNS ownership contract', () {
+    const ownedFields = {
+      'dns.nameserver': ['https://doh.pub/dns-query'],
+      'dns.nameserver-policy': {'patched.example': '8.8.8.8'},
+      'dns.fallback-filter.geosite': ['cn'],
+    };
     const ownedPatch = PatchClashConfig(
       dns: Dns(
         nameserver: ['https://doh.pub/dns-query'],
@@ -257,7 +266,7 @@ void main() {
     );
 
     test(
-      'overrideDns=false with source enabled keeps the profile DNS untouched',
+      'enabled source keeps the profile DNS untouched',
       () async {
         final input = _fixture('dns_ownership.yaml');
         final output = await _materialize(input);
@@ -269,24 +278,22 @@ void main() {
       },
     );
 
-    test('overrideDns=true applies Slclash-owned DNS fields', () async {
+    test('a local edit applies Slclash-owned DNS fields', () async {
       final input = _fixture('dns_ownership.yaml');
       final output = await _materialize(
         input,
-        patch: ownedPatch,
-        overrideDns: true,
+        fields: ownedFields,
       );
       final dns = output['dns'] as Map;
       expect(dns['enable'], isTrue);
       expect(dns['nameserver'], ['https://doh.pub/dns-query']);
     });
 
-    test('overrideDns=true preserves real kernel-owned DNS fields', () async {
+    test('a local edit preserves real kernel-owned DNS fields', () async {
       final input = _fixture('dns_ownership.yaml');
       final output = await _materialize(
         input,
-        patch: ownedPatch,
-        overrideDns: true,
+        fields: ownedFields,
       );
       final dns = output['dns'] as Map;
       expect(dns['cache-algorithm'], 'arc');
@@ -301,19 +308,17 @@ void main() {
           ..['dns']['future-option'] = 'dns-future';
         final output = await _materialize(
           input,
-          patch: ownedPatch,
-          overrideDns: true,
+          fields: ownedFields,
         );
         expect((output['dns'] as Map)['future-option'], 'dns-future');
       },
     );
 
-    test('legacy filter edit leaves default-valued siblings with the source', () async {
+    test('a filter edit leaves default-valued siblings with the source', () async {
       final input = _fixture('dns_ownership.yaml');
       final output = await _materialize(
         input,
-        patch: ownedPatch,
-        overrideDns: true,
+        fields: ownedFields,
       );
       final filter = output['dns']['fallback-filter'] as Map;
       expect(filter['geoip'], isFalse);
@@ -325,8 +330,7 @@ void main() {
         ..['dns']['fallback-filter']['future-field'] = 'filter-future';
       final output = await _materialize(
         input,
-        patch: ownedPatch,
-        overrideDns: true,
+        fields: ownedFields,
       );
       final filter = output['dns']['fallback-filter'] as Map;
       expect(filter['future-field'], 'filter-future');
@@ -338,8 +342,7 @@ void main() {
         ..['dns']['nameserver-policy'] = {'source.example': '1.1.1.1'};
       final output = await _materialize(
         input,
-        patch: ownedPatch,
-        overrideDns: true,
+        fields: ownedFields,
       );
       final policy = output['dns']['nameserver-policy'] as Map;
       expect(policy, {'patched.example': '8.8.8.8'});
@@ -438,7 +441,10 @@ void main() {
         final output = await _materialize(
           _fixture('dns_ownership.yaml'),
           patch: validityPatch,
-          overrideDns: true,
+          fields: const {
+            'dns.nameserver-policy': <String, dynamic>{},
+            'dns.fallback-filter.geoip': false,
+          },
           writeTo: p.join(
             'build',
             'mihomo-runtime-fixtures',

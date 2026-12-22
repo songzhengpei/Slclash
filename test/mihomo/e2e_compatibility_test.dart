@@ -39,7 +39,6 @@ Map<String, dynamic> _bridgeToDart(Map<String, dynamic> bridge) {
 Future<Map<String, dynamic>> _materialize(
   Map<String, dynamic> rawConfig, {
   PatchClashConfig patch = const PatchClashConfig(),
-  bool overrideDns = false,
   String? writeTo,
 }) async {
   final output = await makeRealProfileTask(
@@ -48,7 +47,6 @@ Future<Map<String, dynamic>> _materialize(
       profileId: 42,
       rawConfig: rawConfig,
       realPatchConfig: patch,
-      overrideDns: overrideDns,
       appendSystemDns: false,
       proxyGroups: const [],
       rules: const [],

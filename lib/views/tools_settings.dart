@@ -32,7 +32,7 @@ List<Widget> _settings(WidgetRef ref, bool developer) {
         ),
         _ToolsEntry(
           _Glyph.dns,
-          copy('覆写与解析', 'Override & resolution'),
+          copy('服务器与解析', 'Servers & resolution'),
           const _DnsItem(),
         ),
         _ToolsEntry(

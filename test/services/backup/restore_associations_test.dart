@@ -326,7 +326,6 @@ void main() {
               profileId: row.id,
               rawConfig: jsonDecode(jsonEncode(source)) as Map<String, dynamic>,
               realPatchConfig: const PatchClashConfig(),
-              overrideDns: false,
               appendSystemDns: false,
               proxyGroups: const [],
               rules: const [],

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 
 import 'package:fl_clash/common/javascript.dart';
 import 'package:fl_clash/common/task.dart';
@@ -30,7 +31,7 @@ Map<String, dynamic> _fixture(String name) {
 Future<Map<String, dynamic>> _materialize(
   Map<String, dynamic> rawConfig, {
   PatchClashConfig patch = const PatchClashConfig(),
-  bool overrideDns = false,
+  Map<String, dynamic> fields = const {},
   bool appendSystemDns = false,
   List<Rule> rules = const [],
   List<Rule> addedRules = const [],
@@ -43,13 +44,16 @@ Future<Map<String, dynamic>> _materialize(
       profileId: 42,
       rawConfig: rawConfig,
       realPatchConfig: patch,
-      overrideDns: overrideDns,
       appendSystemDns: appendSystemDns,
       proxyGroups: proxyGroups,
       rules: rules,
       addedRules: addedRules,
       defaultUA: 'Slclash-test-UA',
     ),
+    overrides: ConfigOverrides(
+      profiles: {'42:owner': ProfileOverrideEntry(fields: fields)},
+    ),
+    scopeKey: '42:owner',
   );
   if (writeTo != null) {
     final file = File(writeTo);
@@ -200,13 +204,12 @@ void main() {
     test('rebuilds DNS using configured override behavior', () async {
       final input = _fixture('dns_override.yaml')
         ..['dns']['future-dns-option'] = 'removed';
-      const patch = PatchClashConfig(
-        dns: Dns(
-          nameserver: ['9.9.9.9'],
-          nameserverPolicy: {'example.com': '1.1.1.1,8.8.8.8'},
-        ),
-      );
-      final output = await _materialize(input, patch: patch, overrideDns: true);
+      final output = await _materialize(input, fields: const {
+        'dns.nameserver': ['9.9.9.9'],
+        'dns.nameserver-policy': {
+          'example.com': ['1.1.1.1', '8.8.8.8'],
+        },
+      });
       expect(output['dns']['nameserver'], ['9.9.9.9']);
       expect(output['dns']['nameserver-policy']['example.com'], [
         '1.1.1.1',

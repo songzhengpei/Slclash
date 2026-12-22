@@ -6,12 +6,14 @@ class EffectiveField<T> {
   const EffectiveField({
     required this.value,
     required this.source,
+    required this.configuredValue,
     this.sourceValue,
     this.appDefaultValue,
     this.constraint,
     this.liveNote,
   });
   final T value;
+  final T configuredValue;
   final FieldSource source;
   final T? sourceValue;
   final T? appDefaultValue;
@@ -38,19 +40,25 @@ class EffectiveConfig {
     required MihomoConfigMap source,
     required MihomoConfigMap defaults,
     required Map<String, FieldSource> origins,
+    required Set<String> mergedMaps,
     required Map<String, String> constraints,
+    required MihomoConfigMap configured,
     this.scopeKey,
   }) : _source = source,
        _defaults = defaults,
        _origins = origins,
-       _constraints = constraints;
+       _mergedMaps = mergedMaps,
+       _constraints = constraints,
+       _configured = configured;
 
   final MihomoConfigMap resolved;
   final String yaml;
   final String? scopeKey;
   final MihomoConfigMap _source;
+  final MihomoConfigMap _configured;
   final MihomoConfigMap _defaults;
   final Map<String, FieldSource> _origins;
+  final Set<String> _mergedMaps;
   final Map<String, String> _constraints;
 
   bool get isMinimalNoRules =>
@@ -61,13 +69,30 @@ class EffectiveConfig {
     dynamic typed(dynamic value) => value is List && T == (List<String>)
         ? List<String>.unmodifiable(value)
         : value;
+    T safe(dynamic raw) {
+      if (raw == null && T == (List<String>)) return const <String>[] as T;
+      if (raw == null && T == (Map<String, dynamic>)) {
+        return const <String, dynamic>{} as T;
+      }
+      final value = typed(raw);
+      if (value is T) return value;
+      throw FormatException('Invalid field ${path.join('.')}');
+    }
+
+    final key = path.join('.');
+    final value = safe(_read(resolved, path));
     final sourceValue = _read(_source, path);
-    FieldSource? origin;
+    FieldSource? origin = _mergedMaps.contains(key)
+        ? FieldSource.profileOverride
+        : null;
     for (var n = path.length; n > 0 && origin == null; n--) {
       origin = _origins[path.take(n).join('.')];
     }
     return EffectiveField<T>(
-      value: typed(_read(resolved, path)) as T,
+      value: value,
+      configuredValue: _configured.containsKey(key)
+          ? safe(_configured[key])
+          : value,
       source:
           origin ??
           (sourceValue == null ? FieldSource.appDefault : FieldSource.profile),

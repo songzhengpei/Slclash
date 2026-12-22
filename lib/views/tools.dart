@@ -8,8 +8,7 @@ import 'package:fl_clash/views/about.dart';
 import 'package:fl_clash/views/application_setting.dart';
 import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/config/config.dart';
-import 'package:fl_clash/views/config/dns.dart';
-import 'package:fl_clash/views/config/dns_source.dart';
+import 'package:fl_clash/views/config/dns_page.dart';
 import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/views/hotkey.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -22,8 +21,6 @@ import 'package:intl/intl.dart';
 import 'config/advanced.dart';
 import 'developer.dart';
 import 'theme.dart';
-import 'package:fl_clash/providers/settings_apply.dart';
-import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 
 import 'tools_shortcuts.dart';
@@ -345,64 +342,7 @@ class _DnsItem extends StatelessWidget {
       leading: const SlIcon(SurgeIcons.dns),
       title: 'DNS',
       subtitle: appLocalizations.dnsDesc,
-      child: const _DnsPage(),
-    );
-  }
-}
-
-class _DnsPage extends ConsumerWidget {
-  const _DnsPage();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final editable = !useR42 || ref.watch(dnsPanelSourceProvider).editable;
-    return CommonScaffold(
-      title: 'DNS',
-      appBarActions: [
-        if (editable)
-          SlAppBarIconAction(
-            icon: SurgeIcons.replay,
-            tooltip: appLocalizations.reset,
-            onPressed: () async {
-              final container = ProviderScope.containerOf(context, listen: false);
-              if (useR42 && !container.read(dnsPanelSourceProvider).editable) {
-                return;
-              }
-              final profileId = container.read(currentProfileIdProvider);
-              final source = container
-                  .read(dnsSettingsSourceProvider)
-                  .asData
-                  ?.value;
-              if (source == null || source == DnsSettingsSource.subscription) {
-                globalState.showNotifier(
-                  settingsText(
-                    context,
-                    '当前未采用 APP DNS，请先确认来源或开启覆写。',
-                    'APP DNS is not active; resolve the source or enable override first.',
-                  ),
-                );
-                return;
-              }
-              final res = await globalState.showMessage(
-                danger: true,
-                confirmText: useR50 ? appLocalizations.reset : null,
-                title: appLocalizations.reset,
-                message: TextSpan(text: appLocalizations.resetTip),
-              );
-              if (res != true || !context.mounted) return;
-              if (useR42 &&
-                  (profileId != container.read(currentProfileIdProvider) ||
-                      !container.read(dnsPanelSourceProvider).editable)) {
-                return;
-              }
-              container
-                  .read(patchClashConfigProvider.notifier)
-                  .update((state) => state.copyWith(dns: defaultDns));
-            },
-          ),
-      ],
-      body: const DnsListView(),
+      child: const DnsPage(),
     );
   }
 }

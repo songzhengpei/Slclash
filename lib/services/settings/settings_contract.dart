@@ -8,17 +8,6 @@ import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
 
 enum SettingsApplyKind { none, hot, reload, vpn }
 
-enum DnsSettingsSource { subscription, override, automatic }
-
-DnsSettingsSource dnsSettingsSource({
-  required bool sourceEnabled,
-  required bool overrideDns,
-}) => !sourceEnabled
-    ? DnsSettingsSource.automatic
-    : overrideDns
-    ? DnsSettingsSource.override
-    : DnsSettingsSource.subscription;
-
 String? validateRouteCidr(String? value) {
   final parts = (value ?? '').trim().split('/');
   if (parts.length != 2) return 'CIDR: 192.168.1.0/24 / 2001:db8::/32';
@@ -94,7 +83,6 @@ Map<String, dynamic> vpnInstanceKey(Config config) {
 Map<String, dynamic> runtimeSettings(Config config) => {
   'configOverrides': config.configOverrides.toJson(),
   'patch': jsonDecode(jsonEncode(config.patchClashConfig)),
-  'overrideDns': config.overrideDns,
   'appendSystemDns': config.networkProps.appendSystemDns,
   'routeMode': config.networkProps.routeMode.name,
   'bypassDomain': config.networkProps.bypassDomain,
@@ -213,7 +201,6 @@ Config rollbackSettings(
     patchClashConfig: PatchClashConfig.fromJson(
       Map<String, dynamic>.from(data['patch'] as Map),
     ),
-    overrideDns: data['overrideDns'] as bool,
     networkProps: now.networkProps.copyWith(
       appendSystemDns: data['appendSystemDns'] as bool,
       routeMode: RouteMode.values.byName(data['routeMode'] as String),

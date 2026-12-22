@@ -433,7 +433,6 @@ class Phase4PerfCommands {
         'coreIpv6' => current.copyWith.patchClashConfig(ipv6: enabled),
         'dnsIpv6' => current.copyWith.patchClashConfig.dns(ipv6: enabled),
         'dnsListen' => current.copyWith.patchClashConfig.dns(listen: value),
-        'overrideDns' => current.copyWith(overrideDns: enabled),
         'stack' => current.copyWith.patchClashConfig.tun(
           stack: TunStack.values.byName(value),
         ),
@@ -458,7 +457,6 @@ class Phase4PerfCommands {
           next.patchClashConfig;
       container.read(vpnSettingProvider.notifier).value = next.vpnProps;
       container.read(networkSettingProvider.notifier).value = next.networkProps;
-      container.read(overrideDnsProvider.notifier).value = next.overrideDns;
     }
     final status = container.read(settingsApplyProvider);
     final config = container.read(configProvider);

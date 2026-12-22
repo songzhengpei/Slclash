@@ -1,10 +1,7 @@
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/providers/app.dart';
-import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
-import 'package:fl_clash/services/settings/settings_contract.dart';
-import 'package:fl_clash/views/config/dns.dart';
 import 'package:fl_clash/views/config/network.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/input.dart';
@@ -100,43 +97,6 @@ void main() {
     expect(find.byType(Switch), findsNothing);
     expect(find.textContaining('Automatic'), findsOneWidget);
   });
-
-  for (final source in DnsSettingsSource.values) {
-    testWidgets('DNS preset edit gate matches $source', (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            dnsSettingsSourceProvider.overrideWith((ref) async => source),
-          ],
-          child: app(const DnsListView()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final gate = find
-          .ancestor(
-            of: find.byType(DnsOptions),
-            matching: find.byType(IgnorePointer),
-          )
-          .first;
-      expect(gate, findsOneWidget);
-      expect(
-        tester.widget<IgnorePointer>(gate).ignoring,
-        source == DnsSettingsSource.subscription,
-      );
-      expect(find.byType(OverrideItem), findsOneWidget);
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(DnsListView)),
-      );
-      final before = container.read(patchClashConfigProvider).dns.enable;
-      await tester.tap(find.byType(StatusItem), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(patchClashConfigProvider).dns.enable,
-        source == DnsSettingsSource.subscription ? before : !before,
-      );
-      expect(tester.takeException(), isNull);
-    });
-  }
 
   testWidgets(
     'feedback uses notifications, leaves page unchanged, and exposes retry',

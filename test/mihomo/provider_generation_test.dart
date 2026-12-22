@@ -47,7 +47,6 @@ void main() {
           },
         },
         realPatchConfig: const PatchClashConfig(),
-        overrideDns: false,
         appendSystemDns: false,
         proxyGroups: const [],
         rules: const [],

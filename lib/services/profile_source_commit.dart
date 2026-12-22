@@ -21,14 +21,20 @@ File profileOwnerFile(String home, int id) =>
 Future<String> captureProfileOwner(String home, int id) =>
     profileSourceMutationOwner.readCommitted(id, () => _ensureOwner(home, id));
 
+/// Caller holds the source gate. Preview must never create or repair a marker.
+Future<String?> readProfileOwner(String home, int id) async {
+  final file = profileOwnerFile(home, id);
+  if (!await _fileExists(file) || await file.length() != 32) return null;
+  final value = String.fromCharCodes(await file.readAsBytes());
+  return RegExp(r'^[a-f0-9]{32}$').hasMatch(value) ? value : null;
+}
+
 Future<String> _ensureOwner(String home, int id) async {
   await requireSettledProfileSource(home, id);
   final file = profileOwnerFile(home, id);
   await _directoryExists(file.parent);
-  if (await _fileExists(file)) {
-    final value = await file.readAsString();
-    if (RegExp(r'^[a-f0-9]{32}$').hasMatch(value)) return value;
-  }
+  final existing = await readProfileOwner(home, id);
+  if (existing != null) return existing;
   final value = _randomToken();
   await file.parent.create(recursive: true);
   final stage = File('${file.path}.$value.tmp');

@@ -91,12 +91,12 @@ Future<void> _open(WidgetTester tester, String name) async {
 
 void main() {
   testWidgets(
-    'Android core settings retain all entries and direct provider updates',
+    'Android core settings leave DNS edits to the DNS page',
     (tester) async {
       final c = await _mount(tester);
       expect(find.byType(SurgeListSurface), findsNWidgets(3));
-      expect(find.byType(SurgeSwitch), findsNWidgets(8));
-      expect(find.byIcon(SurgeIcons.chevronRight), findsNWidgets(3));
+      expect(find.byType(SurgeSwitch), findsNWidgets(7));
+      expect(find.byIcon(SurgeIcons.chevronRight), findsNWidgets(2));
       expect(find.byIcon(SurgeIcons.expand), findsNWidgets(2));
       expect(find.textContaining('127.0.0.1:9090'), findsOneWidget);
       final original = c.read(patchClashConfigProvider);
@@ -106,7 +106,6 @@ void main() {
         '局域网代理',
         '外部控制器',
         '内核 IPv6',
-        '追加系统 DNS',
         '统一延迟',
         'TCP 并发',
         '查找进程',
@@ -125,7 +124,7 @@ void main() {
       expect(c.read(vpnSettingProvider), vpn);
       expect(
         c.read(networkSettingProvider).appendSystemDns,
-        !network.appendSystemDns,
+        network.appendSystemDns,
       );
       expect(tester.takeException(), isNull);
     },
@@ -141,7 +140,8 @@ void main() {
       ),
     );
     expect(find.text('https://resolver.example.org:8443'), findsOneWidget);
-    expect(find.text('example.org → 192.0.2.1'), findsOneWidget);
+    expect(find.text('Hosts'), findsNothing);
+    expect(find.text('追加系统 DNS'), findsNothing);
     expect(find.text('自定义'), findsOneWidget);
     expect(find.textContaining('private'), findsNothing);
     await _open(tester, '测速链接');
@@ -156,13 +156,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.read(appSettingProvider).testUrl, 'https://example.net/ping');
     expect(find.text('https://example.net'), findsOneWidget);
-    await _open(tester, 'Hosts');
-    expect(find.byType(MapInputPage), findsOneWidget);
-    globalState.navigatorKey.currentState!.pop({'host.example': '192.0.2.2'});
-    await tester.pumpAndSettle();
-    expect(c.read(patchClashConfigProvider).hosts, {
-      'host.example': '192.0.2.2',
-    });
     expect(tester.takeException(), isNull);
   });
   testWidgets(

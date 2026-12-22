@@ -372,57 +372,6 @@ abstract class _$DavSetting extends $Notifier<DAVProps?> {
   }
 }
 
-@ProviderFor(OverrideDns)
-final overrideDnsProvider = OverrideDnsProvider._();
-
-final class OverrideDnsProvider extends $NotifierProvider<OverrideDns, bool> {
-  OverrideDnsProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'overrideDnsProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$overrideDnsHash();
-
-  @$internal
-  @override
-  OverrideDns create() => OverrideDns();
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(bool value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<bool>(value),
-    );
-  }
-}
-
-String _$overrideDnsHash() => r'3d49994fa23389530643e8c80e588a58f14eec92';
-
-abstract class _$OverrideDns extends $Notifier<bool> {
-  bool build();
-  @$mustCallSuper
-  @override
-  void runBuild() {
-    final ref = this.ref as $Ref<bool, bool>;
-    final element =
-        ref.element
-            as $ClassProviderElement<
-              AnyNotifier<bool, bool>,
-              bool,
-              Object?,
-              Object?
-            >;
-    element.handleCreate(ref, build);
-  }
-}
-
 @ProviderFor(HotKeyActions)
 final hotKeyActionsProvider = HotKeyActionsProvider._();
 
@@ -670,4 +619,4 @@ final class _ConfigProvider extends $FunctionalProvider<Config, Config, Config>
   }
 }
 
-String _$_configHash() => r'366b7f1eb4dbd6afad1d29d15a83cdcb3ccf3b44';
+String _$_configHash() => r'e71e0ad3cd369733a74c74c68669d1810d20a04c';

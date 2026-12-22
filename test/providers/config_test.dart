@@ -116,17 +116,6 @@ void main() {
     });
   });
 
-  group('OverrideDns provider', () {
-    test('default is false', () {
-      expect(container.read(overrideDnsProvider), false);
-    });
-
-    test('can toggle on', () {
-      container.read(overrideDnsProvider.notifier).update((_) => true);
-      expect(container.read(overrideDnsProvider), true);
-    });
-  });
-
   group('HotKeyActions provider', () {
     test('default is empty list', () {
       expect(container.read(hotKeyActionsProvider), isEmpty);
@@ -166,11 +155,9 @@ void main() {
 
     test('reflects updated sub-provider values', () {
       container.read(currentProfileIdProvider.notifier).update((_) => 99);
-      container.read(overrideDnsProvider.notifier).update((_) => true);
 
       final config = container.read(configProvider);
       expect(config.currentProfileId, 99);
-      expect(config.overrideDns, true);
     });
   });
 
@@ -188,7 +175,7 @@ void main() {
       addTearDown(overrideContainer.dispose);
 
       expect(overrideContainer.read(currentProfileIdProvider), 7);
-      expect(overrideContainer.read(overrideDnsProvider), true);
+      expect(overrideContainer.read(configProvider).overrideDns, isFalse);
       expect(overrideContainer.read(themeSettingProvider), const ThemeProps());
       expect(
         overrideContainer.read(patchClashConfigProvider),

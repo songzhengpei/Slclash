@@ -5,7 +5,6 @@ import 'config_overrides.dart';
 import 'effective_config.dart';
 import 'runtime_config_patch.dart';
 import 'source_config.dart';
-import 'structural_config_diff.dart';
 
 /// RawConfig synthesizes zeroes, lists and entire maps. They must not
 /// masquerade as authored settings, including on the pre-script base.
@@ -89,7 +88,6 @@ EffectiveConfig synthesizeEffectiveConfig({
   String? scopeKey,
   String defaultUA = 'SlClash',
   bool appendSystemDns = false,
-  bool overrideDns = false,
   String providerDirectory = 'providers',
 }) {
   final base = profileBase(source, normalized);
@@ -97,6 +95,7 @@ EffectiveConfig synthesizeEffectiveConfig({
   final automatic = base['dns']?['enable'] != true;
   final defaults = _defaults(patch, defaultUA, automatic);
   final origins = <String, FieldSource>{};
+  final mergedMaps = <String>{};
   final constraints = <String, String>{};
   // Copy only the maps we mutate. Lists such as proxies can be very large.
   for (final key in {
@@ -128,22 +127,6 @@ EffectiveConfig synthesizeEffectiveConfig({
     origins[key] = origin;
   }
 
-  // Only the explicit legacy DNS switch opts into the old editor until M1.
-  if (overrideDns && patch.dns != defaultDns) {
-    final preset = _dnsDefaults(defaultDns);
-    for (final entry in _dnsDefaults(patch.dns).entries) {
-      final key = entry.key;
-      if (key == 'fallback-filter') {
-        for (final sub in (entry.value as Map).entries) {
-          if (!deepConfigEquals(sub.value, preset[key][sub.key])) {
-            set('dns.$key.${sub.key}', sub.value, FieldSource.profileOverride);
-          }
-        }
-      } else if (!deepConfigEquals(entry.value, preset[key])) {
-        set('dns.$key', entry.value, FieldSource.profileOverride);
-      }
-    }
-  }
   for (final entry in overrides.global.entries) {
     set(entry.key, entry.value, FieldSource.globalOverride);
   }
@@ -157,6 +140,8 @@ EffectiveConfig synthesizeEffectiveConfig({
         final key = entry.key;
         final path = '$prefix$key';
         if (entry.value is Map) {
+          // A recursive edit marks this map, not its untouched children.
+          mergedMaps.add(path);
           final child = target[key];
           final next = child is Map
               ? Map<String, dynamic>.of(child.cast<String, dynamic>())
@@ -174,6 +159,11 @@ EffectiveConfig synthesizeEffectiveConfig({
     if (text != null) merge(config, parseMihomoSourceConfig(text), '');
   }
 
+  final configured = <String, dynamic>{
+    'dns.ipv6': config['dns']['ipv6'],
+    'dns.nameserver': config['dns']['nameserver'],
+    for (final key in ['mixed-port', 'external-controller']) key: config[key],
+  };
   void lock(String key, dynamic value) {
     set(key, value, FieldSource.appDefault);
     constraints[key] = '由应用管理';
@@ -199,14 +189,18 @@ EffectiveConfig synthesizeEffectiveConfig({
       }
     }
   }
-  final controller = config['external-controller'] as String;
+  final controller = config['external-controller'];
+  if (controller is! String) {
+    throw const FormatException('Invalid external-controller');
+  }
   if (controller.isNotEmpty &&
       !RegExp(r'^127\.0\.0\.1:\d{1,5}$').hasMatch(controller)) {
     config['external-controller'] = '';
     constraints['external-controller'] = '仅允许本机访问控制端口';
   }
 
-  final coreIpv6 = config['ipv6'] as bool;
+  final coreIpv6 = config['ipv6'];
+  if (coreIpv6 is! bool) throw const FormatException('Invalid ipv6');
   if (!coreIpv6 && config['dns']['ipv6'] == true) {
     constraints['dns.ipv6'] = '代理 IPv6 已关闭，当前暂不解析 IPv6';
   }
@@ -218,7 +212,10 @@ EffectiveConfig synthesizeEffectiveConfig({
       'system://',
     ];
   }
-  final mixed = config['mixed-port'] as int;
+  final mixed = config['mixed-port'];
+  if (mixed is! int || mixed < 0 || mixed > 65535) {
+    throw const FormatException('Invalid mixed-port');
+  }
   if (mixed == 0 ||
       (base['mixed-port'] == null &&
           origins['mixed-port'] == null &&
@@ -242,10 +239,12 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   return EffectiveConfig(
     resolved: config,
+    configured: configured,
     yaml: yaml.encode(config),
     source: base,
     defaults: defaults,
     origins: origins,
+    mergedMaps: mergedMaps,
     constraints: constraints,
     scopeKey: scopeKey,
   );

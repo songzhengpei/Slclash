@@ -161,7 +161,6 @@ Future<EffectiveConfig> _makeRealProfileTask(
   return synthesizeEffectiveConfig(
     source: rawConfig,
     patch: data.realPatchConfig,
-    overrideDns: data.overrideDns,
     appendSystemDns: data.appendSystemDns,
     defaultUA: data.defaultUA,
     providerDirectory: cache.directory,

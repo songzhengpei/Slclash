@@ -220,7 +220,6 @@ void main() {
               autoRoute: true,
             ),
           ),
-          overrideDns: false,
           appendSystemDns: false,
           proxyGroups: const [],
           rules: const [],

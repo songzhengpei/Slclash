@@ -9,6 +9,8 @@ const globalAllowedKeys = {
   'dns.default-nameserver',
   'dns.respect-rules',
   'dns.use-hosts',
+  'dns.prefer-h3',
+  'dns.use-system-hosts',
   'ipv6',
   'sniffer.enable',
   'mixed-port',

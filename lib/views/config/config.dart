@@ -24,8 +24,6 @@ class ConfigView extends StatelessWidget {
                   Ipv6Item(),
                 ],
                 [
-                  HostsItem(),
-                  AppendSystemDNSItem(),
                   TestUrlItem(),
                   UnifiedDelayItem(),
                   TcpConcurrentItem(),
@@ -38,7 +36,13 @@ class ConfigView extends StatelessWidget {
                 ],
               ],
             )
-          : generateListView(generalItems),
+          : generateListView([
+              for (final item in generalItems)
+                if (item is! Divider &&
+                    item is! HostsItem &&
+                    item is! AppendSystemDNSItem)
+                  item,
+            ]),
     );
   }
 }

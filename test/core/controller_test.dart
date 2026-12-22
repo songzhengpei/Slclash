@@ -147,8 +147,6 @@ void main() {
           proxyGroups: [],
           addedRules: [],
           script: null,
-          overrideDns: false,
-          dns: Dns(),
         );
         when(() => mock.setupConfig(params)).thenAnswer((_) async => '');
         var preloaded = false;
@@ -174,8 +172,6 @@ void main() {
         proxyGroups: [],
         addedRules: [],
         script: null,
-        overrideDns: false,
-        dns: Dns(),
       );
       when(
         () => mock.setupConfig(params),
@@ -202,8 +198,6 @@ void main() {
         proxyGroups: [],
         addedRules: [],
         script: null,
-        overrideDns: false,
-        dns: Dns(),
       );
       when(() => mock.setupConfig(params)).thenAnswer(
         (_) async => CoreCommandOutcome.unconfirmed,

@@ -7,9 +7,79 @@ import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'legacy owner is read-only for preview and repaired on first write',
+    () async {
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final file = profileOwnerFile(dir.path, 1);
+      expect(await readProfileOwner(dir.path, 1), isNull);
+      expect(await file.exists(), isFalse);
+      final first = await captureProfileOwner(dir.path, 1);
+      expect(first, matches(r'^[a-f0-9]{32}$'));
+      expect(await readProfileOwner(dir.path, 1), first);
+      await file.writeAsBytes(List.filled(32, 255));
+      expect(await readProfileOwner(dir.path, 1), isNull);
+      final next = await captureProfileOwner(dir.path, 1);
+      expect(next, isNot(first));
+      expect(await captureProfileOwner(dir.path, 1), next);
+    },
+  );
+  test(
+    'absent collections are safe and invalid scalar types report format errors',
+    () {
+      final result = synthesizeEffectiveConfig(
+        source: {
+          'dns': {'enable': true},
+        },
+      );
+      for (final key in ['fallback', 'proxy-server-nameserver']) {
+        expect(result.field<List<String>>(['dns', key]).value, isEmpty);
+      }
+      expect(
+        result.field<Map<String, dynamic>>(['dns', 'nameserver-policy']).value,
+        isEmpty,
+      );
+      for (final key in ['ipv6', 'external-controller', 'mixed-port']) {
+        expect(
+          () => synthesizeEffectiveConfig(source: {key: []}),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+  test('DNS policies report YAML origin without relabeling siblings', () {
+    final edits = ConfigOverrides(
+      global: {'dns.prefer-h3': true, 'dns.use-system-hosts': false},
+    ).setYamlPatch('a', 'dns: {nameserver-policy: {example.org: 1.1.1.1}}');
+    final result = synthesizeEffectiveConfig(
+      source: {
+        'dns': {
+          'enable': true,
+          'nameserver-policy': {'kept.org': '8.8.8.8'},
+        },
+      },
+      overrides: edits,
+      scopeKey: 'a',
+    );
+    expect(
+      result.field(['dns', 'nameserver-policy']).source,
+      FieldSource.profileOverride,
+    );
+    expect(result.field(['dns']).source, FieldSource.profileOverride);
+    expect(
+      result.field(['dns', 'nameserver-policy', 'kept.org']).source,
+      FieldSource.profile,
+    );
+    expect(result.field(['dns', 'enable']).source, FieldSource.profile);
+    expect(result.field(['dns', 'prefer-h3']).value, true);
+    expect(result.field(['dns', 'use-system-hosts']).value, false);
+    expect(edits.setField('dns.prefer-h3', 1).global, edits.global);
+  });
   final a = profileScopeKey(1, 'a');
   final b = profileScopeKey(2, 'b');
   const empty = ConfigOverrides.empty();
@@ -130,7 +200,7 @@ hosts: {test.example: 1.2.3.4}
       final imported = ConfigOverrides.fromJson({'global': input});
       input['secret'] = 'changed';
       expect(imported.global, {'ipv6': true});
-      expect(globalAllowedKeys, hasLength(21));
+      expect(globalAllowedKeys, hasLength(23));
       for (final entry in sensitive.entries) {
         expect(empty.setField(entry.key, entry.value).global, isEmpty);
       }
@@ -175,7 +245,7 @@ hosts: {test.example: 1.2.3.4}
     },
   );
 
-  test('legacy editor does not override untouched subscription keys', () {
+  test('editing HTTP/3 does not override untouched subscription keys', () {
     final config = synthesizeEffectiveConfig(
       source: {
         'dns': {
@@ -184,8 +254,8 @@ hosts: {test.example: 1.2.3.4}
           'enhanced-mode': 'redir-host',
         },
       },
-      patch: const PatchClashConfig(dns: Dns(preferH3: true)),
-      overrideDns: true,
+      overrides: empty.setField('dns.prefer-h3', true, scope: a),
+      scopeKey: a,
     );
     final servers = config.field<List<String>>(['dns', 'nameserver']);
     expect(servers.value, ['1.1.1.1:53']);
@@ -220,6 +290,7 @@ tun: {enable: true, mtu: 1400}
     final v6 = off.field<bool>(['dns', 'ipv6']);
     expect(v6.source, FieldSource.profileOverride);
     expect(v6.value, isFalse);
+    expect(v6.configuredValue, isTrue);
     expect(v6.constraint, isNotEmpty);
     expect(off.resolved['external-ui'], '');
     expect(off.resolved['profile']['store-selected'], isFalse);

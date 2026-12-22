@@ -1980,7 +1980,6 @@ class SetupAction extends _$SetupAction {
     required SetupState setupState,
     required PatchClashConfig patchConfig,
     Config? settingsSnapshot,
-    void Function(bool enabled)? onDnsSource,
     void Function(EffectiveConfig)? onEffective,
     bool preview = false,
   }) async {
@@ -2007,15 +2006,18 @@ class SetupAction extends _$SetupAction {
     final usesScript = setupState.overwriteType == OverwriteType.script;
     final home = await appPath.homeDirPath;
     final path = await appPath.getProfilePath(profileId.toString());
+    // captureProfileOwner acquires the same gate, so never nest these reads.
+    final expectedOwner = preview ? null : await captureProfileOwner(home, profileId);
     String? scope;
     // Hold the source gate across both reads. Send only the path over
     // Binder. Preview never creates a file, owner token or core session.
     final rawConfig = await profileSourceMutationOwner.readCommitted(profileId, () async {
       await requireSettledProfileSource(home, profileId);
-      final marker = profileOwnerFile(home, profileId);
-      if (await marker.exists()) {
-        scope = profileScopeKey(profileId, await marker.readAsString());
+      final owner = await readProfileOwner(home, profileId);
+      if (!preview && owner != expectedOwner) {
+        throw const SettingsApplyCancelled();
       }
+      if (owner != null) scope = profileScopeKey(profileId, owner);
       Future<MihomoConfigMap> normalized() async {
         if (preview && !coreController.isCompleted) {
           return parseMihomoSourceConfig(await File(path).readAsString());
@@ -2052,7 +2054,6 @@ class SetupAction extends _$SetupAction {
         onPreservationFailure: report,
       );
     });
-    onDnsSource?.call(rawConfig['dns']?['enable'] == true);
     final directory = await appPath.profilesPath;
     final res = makeRealProfileTask(
       MakeRealProfileState(
@@ -2062,7 +2063,6 @@ class SetupAction extends _$SetupAction {
         profileId: profileId,
         rawConfig: rawConfig,
         realPatchConfig: realPatchConfig,
-        overrideDns: settings.overrideDns,
         appendSystemDns: settings.networkProps.appendSystemDns,
         addedRules: addedRules,
         defaultUA: defaultUA,
@@ -2693,7 +2693,6 @@ class BackupAction extends _$BackupAction {
       ref.read(themeSettingProvider.notifier).value = restoredConfig.themeProps;
       ref.read(davSettingProvider.notifier).value = restoredConfig.davProps;
       ref.read(configOverridesProvider.notifier).value = restoredConfig.configOverrides;
-      ref.read(overrideDnsProvider.notifier).value = restoredConfig.overrideDns;
       ref.read(hotKeyActionsProvider.notifier).value =
           restoredConfig.hotKeyActions;
       ref.read(proxiesStyleSettingProvider.notifier).value =
@@ -3099,7 +3098,6 @@ class StoreAction extends _$StoreAction {
         .beginRuntimeProfileTransition(null);
     ref.read(currentProfileIdProvider.notifier).value = null;
     ref.read(davSettingProvider.notifier).value = null;
-    ref.read(overrideDnsProvider.notifier).value = false;
     ref.read(hotKeyActionsProvider.notifier).value = [];
     ref.read(proxiesStyleSettingProvider.notifier).value =
         defaultProxiesStyleProps;

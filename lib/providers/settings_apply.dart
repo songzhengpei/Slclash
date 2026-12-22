@@ -1,9 +1,8 @@
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
-import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'action.dart';
 import 'app.dart';
@@ -41,7 +40,6 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
             config.patchClashConfig;
         ref.read(vpnSettingProvider.notifier).value = config.vpnProps;
         ref.read(networkSettingProvider.notifier).value = config.networkProps;
-        ref.read(overrideDnsProvider.notifier).value = config.overrideDns;
         await requireConfigSave(
           preferences.saveConfig(ref.read(configProvider)),
         );
@@ -76,7 +74,7 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
         savedRevision: record.savedEditRevision,
       );
       ref.invalidate(sharedStateProvider);
-      ref.invalidate(dnsSettingsSourceProvider);
+      ref.invalidate(sharedEffectiveConfigProvider);
       ref.invalidate(effectiveConfigProvider);
     }
 
@@ -97,41 +95,24 @@ class SettingsApply extends Notifier<SettingsApplyStatus> {
   }
 }
 
-/// Source resolution shares script evaluation / ownership input with the real
-/// materializer. Async provider invalidation prevents a previous profile result
-/// from being published as the current profile's source.
-final dnsSettingsSourceProvider = FutureProvider<DnsSettingsSource?>((
-  ref,
-) async {
-  final profile = ref.watch(currentProfileProvider);
-  final override = ref.watch(overrideDnsProvider);
-  ref.watch(coreStatusProvider);
-  if (profile == null || !coreController.isCompleted) return null;
-  final snapshot = ref.read(configProvider);
-  final setup = await ref.read(setupStateProvider(profile.id).future);
-  bool? enabled;
-  await ref
-      .read(setupActionProvider.notifier)
-      .getProfile(
-        setupState: setup,
-        patchConfig: snapshot.patchClashConfig,
-        settingsSnapshot: snapshot,
-        onDnsSource: (value) {
-          enabled = value;
-        },
-      );
-  return enabled == null
-      ? null
-      : dnsSettingsSource(sourceEnabled: enabled!, overrideDns: override);
-});
+final effectiveConfigProvider = FutureProvider.autoDispose<EffectiveConfig?>(
+  (ref) => _preview(ref, false),
+);
 
-/// Watching inputs discards stale results during a profile switch.
-final effectiveConfigProvider = FutureProvider.autoDispose<EffectiveConfig?>((
-  ref,
-) async {
+// Editing shared defaults must not display a local edit as a shared value.
+final sharedEffectiveConfigProvider = FutureProvider.autoDispose<EffectiveConfig?>(
+  (ref) => _preview(ref, true),
+);
+
+Future<EffectiveConfig?> _preview(Ref ref, bool shared) async {
   final profile = ref.watch(currentProfileProvider);
   if (profile == null) return null;
-  final settings = ref.watch(configProvider);
+  final snapshot = ref.watch(configProvider);
+  final settings = shared
+      ? snapshot.copyWith(
+          configOverrides: ConfigOverrides(global: snapshot.configOverrides.global),
+        )
+      : snapshot;
   ref.watch(coreStatusProvider);
   final action = ref.read(setupActionProvider.notifier);
   final setup = await ref.watch(setupStateProvider(profile.id).future);
@@ -145,4 +126,4 @@ final effectiveConfigProvider = FutureProvider.autoDispose<EffectiveConfig?>((
     onEffective: (config) => result = config,
   );
   return result;
-});
+}

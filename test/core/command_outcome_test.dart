@@ -154,8 +154,6 @@ void main() {
     proxyGroups: [],
     addedRules: [],
     script: null,
-    overrideDns: false,
-    dns: Dns(),
   );
   const updateParams = UpdateParams(
     tun: Tun(),

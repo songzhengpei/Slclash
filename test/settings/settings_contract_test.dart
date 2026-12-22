@@ -93,21 +93,13 @@ void main() {
       SettingsApplyKind.reload,
     );
   });
-  test('DNS source follows materializer truth table', () {
-    expect(
-      dnsSettingsSource(sourceEnabled: true, overrideDns: false),
-      DnsSettingsSource.subscription,
+  test('only explicit DNS edits trigger reload, not the old JSON flag', () {
+    final legacy = initial.copyWith(overrideDns: true);
+    expect(settingsApplyKind(initial, legacy), SettingsApplyKind.none);
+    final updated = legacy.copyWith(
+      configOverrides: legacy.configOverrides.setField('dns.prefer-h3', true),
     );
-    expect(
-      dnsSettingsSource(sourceEnabled: true, overrideDns: true),
-      DnsSettingsSource.override,
-    );
-    for (final override in [true, false]) {
-      expect(
-        dnsSettingsSource(sourceEnabled: false, overrideDns: override),
-        DnsSettingsSource.automatic,
-      );
-    }
+    expect(settingsApplyKind(legacy, updated), SettingsApplyKind.reload);
   });
   test(
     'failed leaf rollback preserves a newer DNS edit and display filters',

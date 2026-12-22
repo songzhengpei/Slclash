@@ -250,7 +250,6 @@ void main() {
               'geo-update-interval': hours,
             },
             realPatchConfig: const PatchClashConfig(),
-            overrideDns: false,
             appendSystemDns: false,
             proxyGroups: const [],
             rules: const [],
