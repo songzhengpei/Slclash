@@ -96,13 +96,13 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 
 > 注：原生 `VpnReceipt` 仅保留在底层会话校验链路（`settings_commit.dart` / `VpnReceipt.kt`），不再在设置页展示冗余的「VPN 连接状态」入口。
 
-### C. 端口与局域网（M4，5 项）
+### C. 端口与局域网（M4 / M4.5，5 项）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 |
 |---|---|---|---|---|---|
 | 18 | 混合代理端口 | `mixed-port` | 订阅 | ✅ | 居中数字输入（支持自动分配；避让时提示实际端口） |
-| 19 | 独立 HTTP / SOCKS 端口 | `port` / `socks-port` | 订阅 | ❌ | 折叠次级项（0 时不刷屏） |
+| 19 | 独立 HTTP / SOCKS 端口 | `port` / `socks-port` | 订阅 | ✅ | 首屏 1 行汇总（均为 0 时显示「未启用」），居中双输入框 |
 | 20 | 允许局域网连接 | `allow-lan` | 订阅 | ✅ | 行内 Switch（无认证开启时温和提示风险） |
-| 21 | 局域网认证账号 | `authentication` | 订阅 | **❌ 严禁全局** | 遮罩清单弹窗（仅当前订阅） |
+| 21 | 局域网认证账号 | `authentication` | 订阅 | **❌ 严禁全局** | 仅当前订阅，单层居中磨砂弹窗（脱敏列表 + 内联用户名/密码输入） |
 | 22 | 本地控制端口 | `external-controller` | 订阅 | ✅ | 行内 Switch（仅 `127.0.0.1` 回环） |
 
 ### D. 代理、分流与高级（M4–M5，8 项）
@@ -124,7 +124,7 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 - **M0（底座）**：`ConfigOverrides`、`ConfigPipeline` + `EffectiveField`、精简版 `effective_runtime.go`、`VpnReceipt.kt`、接入 `settings_contract` 与 `getProfile`、5 条核心契约单测。
 - **M1 / M1.5（DNS 标杆）**：全新 DNS 页 + 居中磨砂弹窗套件 + 删除旧 `DnsSettingsPage` → 真机验收定版。
 - **M2（工具首页 + 备份预览修正）**：统一工具首页骨架、搜索、备份精准预览弹窗。
-- **M3 / M3.5（网络与 VPN 精修定版）**：移除独立「我的修改与 YAML」入口与备份外层重复「恢复策略」；删除旧 `network.dart` / `network_settings.dart`；重构 `NetworkPage` 严格对齐 M1.5 双视图心智（`当前订阅` 仅展示 `ipv6` + 完整 `sniffer.*`，`所有订阅` 展示共用覆写 + 本机 VPN/智能暂停/路由），IPv6 合二为一自动同步 Android VPN 网卡，移除冗余 VPN 状态弹窗。
-- **M4（端口局域网 + 高级设置）**：端口避让、局域网安全开关、仅单订阅认证、Android 有效高级项（底部收纳「生效 YAML / 订阅原文 / 覆写 YAML（高级）」），清理旧 `ConfigView` 与 `general.dart`。
-- **M5（代理、规则与订阅覆写收敛）**：流量与规则页、极简订阅无规则引导、节点与策略组概览、订阅覆写与脚本统一收口；删除旧 `AdvancedConfigView`（消除重复「访问控制」），并从配置页每个订阅的 `more` 菜单中移走「覆写」入口。
+- **M3 / M3.5（网络与 VPN 精修定版）**：移除独立「我的修改与 YAML」入口与备份外层重复「恢复策略」；删除旧 `network.dart` / `network_settings.dart`；双视图纯净隔离（`当前订阅` 纯 `ipv6` + 完整 `sniffer.*`，`所有订阅` 含共用覆写 + 本机 VPN/智能暂停/路由），IPv6 合二为一自动同步 Android VPN 网卡 → 真机验收定版。
+- **M4 / M4.5（端口局域网 + 高级设置 + 统一 YAML 中心与全页体验精修）**：端口避让、独立 HTTP/SOCKS 端口双视图开放、单订阅脱敏认证单层内联弹窗、7 项核心内核参数 + 本机测速链接；清理旧 `ConfigView` 与 `general.dart`；全局紧凑不挡条顶部作用域提示、来源胶囊移至副标题行首根治折行、统一「配置 YAML（差异对比 · 生效/原文 · 高级覆写）」一体化页面。
+- **M5（代理、规则与订阅覆写扁平化收敛）**：拆掉旧 `AdvancedConfigView` 二级菜单并移走配置页订阅 `more → 覆写`，工具首页「代理与分流」一级平铺 `流量与规则 / 附加规则 / 覆写脚本 / 高级设置`，落地全新「流量与规则」页（含极简无规则订阅引导）。
 - **M6（减法收尾）**：清理过渡标志与死代码、更新架构文档、全链路真机验收。
