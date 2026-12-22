@@ -50,3 +50,59 @@
 5. **全量 Android 服务测试**：运行 `:service:testDebugUnitTest`（全部通过）。
 6. 构建最终 **ARM64 Profile APK**（校验签名、ARM64 ABI、16 KB 对齐），供用户做合并前的最终全链路实机体验。
 7. 提交并推送至 `origin/refactor/tools-v2`，汇报最终分支相对 `v2.2.8` 的完整统计（文件数、增删行、补丁数、三端全量测试结果与 APK 路径），等待主审终审与用户拍板是否合并到 `beta`。
+
+---
+
+## M6.5 终审一致性收口修订（基于 `beta` 提交 `703c35a8` 的独立审计）
+
+> **严格冻结范围**：工具页信息架构、Tier 1 字段范围、各页面布局、YAML 工作区设计、Dashboard 视觉、10/10 Mihomo 基线补丁全部冻结，**严禁**扩增新字段或重启全字段运行态对账工程。仅修复审计复现的 4 项工程一致性问题。
+
+### Fix 1（P1）：统一混合代理端口运行态单一来源
+- 新增 `effectiveMixedPortProvider`（在 `lib/providers/state.dart`），优先监听并读取 `settingsRuntimeRecord` 中已确认生效的 `runtimeMixedPort(record.yaml)`；无运行记录时回退至 `configOverrides`（当前订阅 → 全局）→ `effectiveConfigProvider` → `defaultMixedPort`（`7890`）。
+- 将以下所有旧端口消费方统一切换至 `effectiveMixedPortProvider`（**保持 Dashboard 视觉与布局 100% 不变**）：
+  - `lib/common/http.dart`（`FlClashHttpOverrides.handleFindProxy`）
+  - `lib/views/dashboard/widgets/network_overview_card.dart`（`_runRefresh` 网络诊断）
+  - `lib/providers/state.dart`（`modeAndPortProvider`、`updateParams`）
+- 新增回归测试：修改混合端口为 `19876`（或订阅自带非 7890 端口 / 自动端口避让）后，生效 YAML、Android VPN 参数、`FlClashHttpOverrides.handleFindProxy`、仪表盘诊断与 `modeAndPortProvider` 全部一致读取实际运行端口 `19876`。
+
+### Fix 2（P1）：收紧「所有订阅」全局 DNS 凭据隔离
+- 在 `lib/services/mihomo_config/config_overrides.dart` 中将 DNS 服务器端点校验独立为 `isSafeSharedDnsServer(String value)`（用于 `dns.nameserver`、`dns.fallback`、`dns.default-nameserver`、`dns.proxy-server-nameserver` 及 `dns.nameserver-policy` 的值；域名过滤列表与 `hosts` 继续走 `isSafeSharedDnsText` 避免误伤 `+.example.com` / `geosite:cn`）：
+  - 纯 IP / `ip:port` / `system://` / `dhcp://`（不含 `@`、`?`、空白）放行；
+  - 严禁 `sdns://`（加密 Stamp 可藏私有路径/凭据）；
+  - 对 `http://` / `https://` / `h3://` / `tls://` / `quic://` / `tcp://` / `udp://`：
+    - 严禁 `@` userinfo、严禁任何 `?` 查询字符串、检查 `#` 片段也不得含凭据或认证键值（保留合法 Mihomo 片段如 `#h3=true` / `#PROXY`）；
+    - `http://` / `https://` / `h3://` 的路径仅允许空路径（`''` / `'/'`）或标准 `'/dns-query'`（拦截 `/a1b2c3`、`/dns-query/9a8b7c` 等 NextDNS / ControlD / AdGuard Private 私有路径）；
+    - `tls://` / `quic://` / `tcp://` / `udp://` 仅允许空路径，并拦截已知私有 ID 子域模式（如 `*.dns.nextdns.io`、`*.dns.controld.com`、`*.d.adguard-dns.com`）。
+- 在 DNS 编辑器（`lib/views/config/dns_editors.dart`）与 `config_override_actions.dart` 中：当用户在「所有订阅」输入被拦截的私有 DNS 时给出清晰人话提示（「含个人路径、参数或认证信息的 DNS 仅支持在当前订阅中设置」），在「当前订阅」中仍正常放行。
+- 新增回归测试：验证主流公网 DNS（阿里/腾讯/Google/Cloudflare/Quad9 含 `#h3=true`）在「所有订阅」全部放行；含任意自定义查询参数或私有路径（NextDNS / ControlD / AdGuard Private / 模拟 token）的 DNS 均被「所有订阅」拦截且绝不跨订阅传播。
+
+### Fix 3（P2）：通用化高级覆写 YAML 冲突解除（消灭点不动的死开关）
+- 将 `lib/services/mihomo_config/config_overrides.dart` 中的 `withoutRoutingPatch` 泛化为通用路径助手（复用已有 `yaml_edit`）：
+  - `bool hasYamlPatchPath(String scope, List<String> path)`
+  - `ConfigOverrides withoutYamlPatchPath(String scope, List<String> path)`（支持顶层如 `['tcp-concurrent']` 与嵌套如 `['dns', 'ipv6']`、`['sniffer', 'enable']`；删除叶子后逐级清理变空的父级 Map，若根 Map 变空则置 `yamlPatch = null`；完整保留其余手写 YAML 与注释；遇 YAML alias 无法安全移除时 fail-closed 抛异常）。
+- 在 `lib/views/config/config_override_actions.dart` 的 `editConfigOverrides` 中：
+  - 当 `!all && scope != null` 且待编辑/恢复的任意键命中 `hasYamlPatchPath` 时，先弹出居中磨砂 `CommonDialog`（`confirmOverrideAction` 风格）：
+    - 标题：`解除高级覆写控制`
+    - 内容：`该设置当前由高级覆写 YAML 控制，是否从高级覆写中移除此项并应用当前修改？（其余高级覆写内容将保留）`
+  - 用户取消 → 不做任何修改；用户确认 → 原子调用 `withoutYamlPatchPath` 移除对应路径并写入新覆写（若 alias 导致无法安全移除，顶部轻提示引导至「配置 YAML → 高级覆写」手动编辑并安全中止）。
+- 在 `ConfigScopePage`、`DnsPage`、`NetworkPage` 中，若页面内的字段由 `yamlPatch` 控制，同样支持单条长按/弹窗内恢复原值（触发上述确认解除），确保全 App 没有任何「能点但改不动」的死控件。
+- 新增回归测试：在高级覆写中写入 `tcp-concurrent: false` 与另一项保留键（如 `profile: {store-fake-ip: true}`），进入高级设置页点击开启 TCP 并发 → 弹出确认 → 确认后 TCP 并发成功变为开启且 `profile.store-fake-ip` 完好保留。
+
+### Fix 4（P2）：彻底隔离历史 `PatchClashConfig` 渗入 + 对齐 Mihomo 原生默认与诚实来源标记
+- **切断旧版 `PatchClashConfig` 缺项渗入**：
+  - 修改 `lib/services/mihomo_config/config_pipeline.dart` 与 `lib/common/task.dart`：`synthesizeEffectiveConfig` 的默认补齐底座仅从 `patch.tun` 读取本机 Android TUN 参数（`stack` / `routeAddress` / `autoRoute`），**所有其他字段的缺省底座一律使用固定干净常量**，绝不让升级用户的历史 `PatchClashConfig`（旧 `allowLan`、旧 `dns` 等）在 `ConfigOverrides` 为空时渗入新订阅！
+- **对齐 Mihomo 原生默认并诚实标注客户端补全（不贴满标签）**：
+  - 将 4 项原本沿用旧桌面端偏好的缺省值对齐至 Mihomo 原生默认值（归 `FieldSource.coreDefault`，首屏保持静默干净；有需要的用户可在「所有订阅」一键全局开启）：
+    - `tcp-concurrent`: `false`
+    - `unified-delay`: `false`
+    - `log-level`: `'info'`
+    - `find-process-mode`: `'strict'`
+  - 当订阅已开启 DNS（`dns.enable: true`）但未填写 `dns.enhanced-mode` 时，移动端主动补齐 `'fake-ip'`，必须诚实标注 `origins['dns.enhanced-mode'] = FieldSource.appDefault`（`自动补全`），不再误标为 `coreDefault`。
+- 同步更新 `docs/architecture.md` 相关表述及对应单元测试（覆盖从旧 `v2.2.8` 配置升级、空 `ConfigOverrides` + 历史 `allowLan: true` / 旧 `dns` 绝不渗入新订阅；覆盖 4 项 Mihomo 默认值与 `dns.enhanced-mode` 诚实 `appDefault` 标记）。
+
+### M6.5 必跑验收清单（直接在 `beta` 提交推送）
+1. `python3 scripts/check_tools_v2_guardrails.py`（10/10 基线 Mihomo 补丁、0 新增、作用域内单文件 ≤ 500 行、0 禁用 UI 黑话、`docs/tools-v2/` ≤ 12 文件）
+2. 严格 `flutter analyze`（零错误零警告）
+3. 全量三端测试：完整 `flutter test` + `core/` 全量 `go test ./...` + Android `:service:testDebugUnitTest`（全部通过，且将本次 4 类独立审计回归用例纳入正式测试集）
+4. 构建最终 **ARM64 Profile APK**（签名、ARM64 ABI、16 KB 对齐校验通过），提交并推送至 `origin/beta`。
+
