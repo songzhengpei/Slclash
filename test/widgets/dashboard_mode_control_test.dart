@@ -543,7 +543,7 @@ void main() {
   }
 
   testWidgets(
-    'HeroModeSegmentedControl renders zero-jitter keycap thumb without SurgeSelectionLens or BackdropFilter',
+    'HeroModeSegmentedControl keeps the solid mode thumb centered without SurgeSelectionLens or BackdropFilter',
     (tester) async {
       final textTheme = buildSlclashTextTheme();
       for (final spec in [
@@ -625,8 +625,12 @@ void main() {
 
           final thumbBox =
               tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
-          expect(thumbBox.boxShadow, hasLength(1));
-          expect(thumbBox.gradient, isA<LinearGradient>());
+          expect(
+            thumbBox.color,
+            spec.brightness == Brightness.dark ? const Color(0xFF3B3C3F) : Colors.white,
+          );
+          expect(thumbBox.boxShadow, isNull);
+          expect(thumbBox.gradient, isNull);
           expect(tester.takeException(), isNull);
         }
       }

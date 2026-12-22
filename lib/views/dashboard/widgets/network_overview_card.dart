@@ -798,9 +798,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
         }
       });
       ref.listenManual(
-        patchClashConfigProvider.select(
-          (config) => (config.mode, config.mixedPort),
-        ),
+        modeAndPortProvider,
         (_, _) {
           if (_shouldUseClashRoute(ref)) {
             _invalidatePath();

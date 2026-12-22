@@ -295,6 +295,27 @@ void main() {
     expect(owner.isLatest(profile), isTrue);
   });
 
+  test('structured mode edits hot-update only the effective scalar, including local removal', () async {
+    final local = base.configOverrides.setField('mode', 'rule', scope: '1:owner');
+    final before = base.copyWith(configOverrides: local);
+    final candidate = before.copyWith(
+      configOverrides: local.clearField('mode', scope: '1:owner').setField('mode', 'global'),
+    );
+    expect(settingsApplyKind(base, before), SettingsApplyKind.hot);
+    expect(settingsApplyKind(before, candidate), SettingsApplyKind.hot);
+    expect(settingsApplyKind(candidate, base), SettingsApplyKind.hot);
+    expect(settingsApplyKind(candidate, candidate.copyWith(
+      configOverrides: candidate.configOverrides.setField('rules', ['MATCH,A'], scope: '1:owner'),
+    )), SettingsApplyKind.reload);
+    baseline = SettingsRuntimeRecord(before, channel.runtime, configRevision: 'r0', profileOwner: 'owner');
+    final actual = document('A', mode: 'global');
+    expect(hotSettingsDelta(baseline, candidate, actual.replaceFirst('MATCH,A', 'MATCH,B')), isNull);
+    expect(hotSettingsDelta(baseline, candidate, document('A', mode: 'direct')), isNull);
+    await apply(candidate: candidate, materialized: actual);
+    expect(channel.calls, ['updateConfig', 'sync']);
+    expect(hotSettingsDelta(confirmed!, base, document('A', mode: 'direct')), {'mode': 'direct'});
+  });
+
   test('pure mode edit writes only the changed Go field', () async {
     await apply();
     expect(channel.calls, ['updateConfig', 'sync']);

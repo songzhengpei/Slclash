@@ -120,6 +120,19 @@ const _hotFields = {
   'mixed-port',
 };
 
+// A first local edit creates a scope and the last reset removes it.
+// Ignore these empty containers when comparing non-hot settings.
+Map<String, dynamic> _coldOverrides(ConfigOverrides overrides) {
+  Map<String, dynamic> cold(Map<String, dynamic> fields) =>
+      Map.of(fields)..removeWhere((key, _) => _hotFields.contains(key));
+  return {
+    'global': cold(overrides.global),
+    for (final e in overrides.profiles.entries)
+      if (e.value.yamlPatch != null || e.value.fields.keys.any((k) => !_hotFields.contains(k)))
+        e.key: {'fields': cold(e.value.fields), 'yamlPatch': e.value.yamlPatch},
+  };
+}
+
 SettingsApplyKind settingsApplyKind(Config before, Config after) {
   if (deepConfigEquals(runtimeSettings(before), runtimeSettings(after))) {
     return SettingsApplyKind.none;
@@ -139,6 +152,10 @@ SettingsApplyKind settingsApplyKind(Config before, Config after) {
   for (final field in _hotFields) {
     oldPatch.remove(field);
     newPatch.remove(field);
+  }
+  if (before.configOverrides != after.configOverrides) {
+    oldMap['configOverrides'] = _coldOverrides(before.configOverrides);
+    newMap['configOverrides'] = _coldOverrides(after.configOverrides);
   }
   oldMap['patch'] = oldPatch;
   newMap['patch'] = newPatch;

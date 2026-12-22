@@ -49,7 +49,7 @@ final class CurrentGroupsStateProvider
 }
 
 String _$currentGroupsStateHash() =>
-    r'4ae9be4505a5e5aecc16a9f0f1a9724ef4f3f14e';
+    r'd26cc8320e77fd17cf1c3c3a27fc354040ac1e3b';
 
 @ProviderFor(navigationItemsState)
 final navigationItemsStateProvider = NavigationItemsStateProvider._();
@@ -187,7 +187,7 @@ final class UpdateParamsProvider
   }
 }
 
-String _$updateParamsHash() => r'012df72ab0e769a51c573f4692031506d7b1f1b4';
+String _$updateParamsHash() => r'4a76fe28e0af6266a9e57f2df727269ddb756c1d';
 
 @ProviderFor(vpnState)
 final vpnStateProvider = VpnStateProvider._();
@@ -1289,7 +1289,7 @@ final class CurrentProfileProvider
   }
 }
 
-String _$currentProfileHash() => r'55f3cb9570a0aa6b9e0b83a36693b69d52e753ab';
+String _$currentProfileHash() => r'22f9ba88f081a8b0911765eb9e3fe56bf0e2de1b';
 
 @ProviderFor(proxiesColumns)
 final proxiesColumnsProvider = ProxiesColumnsProvider._();

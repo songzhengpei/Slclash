@@ -195,6 +195,12 @@ EffectiveConfig synthesizeEffectiveConfig({
       }
     }
   }
+  final mode = config['mode'];
+  if (mode is String) config['mode'] = mode.toLowerCase();
+  if (!const {'rule', 'global', 'direct'}.contains(config['mode']) ||
+      config['rules'] is! List || (config['rules'] as List).any((item) => item is! String)) {
+    throw const FormatException('Invalid mode or rules');
+  }
   final accounts = config['authentication'];
   if (accounts != null &&
       (accounts is! List || accounts.any((item) => item is! String))) {

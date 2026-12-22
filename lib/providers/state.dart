@@ -16,8 +16,41 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'app.dart';
 import 'config.dart';
 import 'database.dart';
+import 'override_scope.dart';
+import 'settings_apply.dart';
 
 part 'generated/state.g.dart';
+
+final activeModeScopeProvider = Provider.autoDispose<String?>((ref) {
+  final id = ref.watch(currentProfileProvider.select((p) => p?.id));
+  if (id == null) return null;
+  final scope = ref.watch(effectiveConfigProvider.select((v) => v.value?.scopeKey));
+  if (scope != null && scope.startsWith('$id:')) return scope;
+  final owner = ref.watch(overrideScopeProvider).asData?.value;
+  return owner != null && owner.startsWith('$id:') ? owner : null;
+});
+
+final effectiveModeProvider = Provider.autoDispose<Mode>((ref) {
+  final edits = ref.watch(configOverridesProvider);
+  final id = ref.watch(currentProfileProvider.select((p) => p?.id));
+  final hasLocal = id != null && edits.profiles.keys.any((key) => key.startsWith('$id:'));
+  final local = hasLocal ? edits.profiles[ref.watch(activeModeScopeProvider)] : null;
+  final explicit = local?.routingPatch['mode'] ?? local?.fields['mode'] ?? edits.global['mode'];
+  final effective = id == null || explicit != null ? null : ref.watch(effectiveConfigProvider).value;
+  final scope = effective?.scopeKey;
+  final resolved = scope == null || scope.startsWith('$id:') ? effective?.resolved['mode'] : null;
+  return switch ((explicit ?? resolved)?.toString().toLowerCase()) {
+    'rule' => Mode.rule,
+    'global' => Mode.global,
+    'direct' => Mode.direct,
+    _ => ref.watch(patchClashConfigProvider.select((p) => p.mode)),
+  };
+});
+
+final modeAndPortProvider = Provider.autoDispose((ref) => (
+  ref.watch(effectiveModeProvider),
+  ref.watch(patchClashConfigProvider.select((p) => p.mixedPort)),
+));
 
 @riverpod
 GroupsState currentGroupsState(Ref ref) {
@@ -27,9 +60,7 @@ GroupsState currentGroupsState(Ref ref) {
     return const GroupsState(value: []);
   }
 
-  final mode = ref.watch(
-    patchClashConfigProvider.select((state) => state.mode),
-  );
+  final mode = ref.watch(effectiveModeProvider);
   final groups = ref.watch(groupsProvider.select(stripRuntimeNowFromGroups));
   return GroupsState(
     value: switch (mode) {
@@ -75,6 +106,7 @@ NavigationItemsState currentNavigationItemsState(Ref ref) {
 
 @riverpod
 UpdateParams updateParams(Ref ref) {
+  final mode = ref.watch(effectiveModeProvider);
   final routeMode = ref.watch(
     networkSettingProvider.select((state) => state.routeMode),
   );
@@ -84,7 +116,7 @@ UpdateParams updateParams(Ref ref) {
         tun: state.tun.getRealTun(routeMode),
         allowLan: state.allowLan,
         findProcessMode: state.findProcessMode,
-        mode: state.mode,
+        mode: mode,
         logLevel: state.logLevel,
         ipv6: state.ipv6,
         tcpConcurrent: state.tcpConcurrent,
@@ -415,6 +447,7 @@ HotKeyAction getHotKeyAction(Ref ref, HotAction hotAction) {
 @riverpod
 Profile? currentProfile(Ref ref) {
   final profileId = ref.watch(currentProfileIdProvider);
+  if (profileId == null) return null;
   return ref.watch(
     profilesProvider.select((state) => state.getProfile(profileId)),
   );

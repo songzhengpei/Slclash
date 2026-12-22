@@ -36,6 +36,7 @@ void main() {
                 Profile(
                   id: 2,
                   label: 'Other',
+                  url: 'https://example.org/sub',
                   autoUpdateDuration: Duration.zero,
                 ),
               ],
@@ -152,7 +153,15 @@ void main() {
         await tester.tapAt(tester.getTopLeft(menu) + const Offset(2, 2));
         await tester.pumpAndSettle();
         expect(find.byIcon(SurgeIcons.editFilled), findsOneWidget);
-        expect(find.byIcon(SurgeIcons.link), findsNothing);
+        final labels = AppLocalizations.of(tester.element(menu));
+        expect(find.text(labels.override), findsNothing);
+        for (final name in [labels.edit, labels.preview, labels.exportFile, labels.delete]) {
+          expect(find.text(name), findsOneWidget);
+        }
+        final remote = tester.getCenter(menu).dy == tester.getCenter(menus.last).dy;
+        for (final name in [labels.copyLink, labels.sync]) {
+          expect(find.text(name), remote ? findsOneWidget : findsNothing);
+        }
         await tester.tapAt(const Offset(4, 4));
         await tester.pumpAndSettle();
       }

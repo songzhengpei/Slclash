@@ -5,7 +5,10 @@ enum ToolGlyph {
   dns,
   config,
   access,
-  advanced,
+  traffic,
+  overwrite,
+  addedRules,
+  scripts,
   advancedSettings,
   app,
   theme,
@@ -56,7 +59,30 @@ class ToolIconPainter extends CustomPainter {
         box(2, 12, 6, 6, 1.5);
         line(11.5, 15, 14, 17.5);
         line(14, 17.5, 18.5, 12);
-      case ToolGlyph.advanced:
+      case ToolGlyph.traffic:
+        circle(4, 10, 2);
+        circle(16, 4, 2);
+        circle(16, 16, 2);
+        for (final y in [4.0, 16.0]) {
+          canvas.drawPath(
+            Path()..moveTo(6, 10)..cubicTo(11, 10, 9, y, 14, y),
+            pen,
+          );
+        }
+      case ToolGlyph.addedRules:
+        for (final y in [4.0, 10.0, 16.0]) {
+          line(2, y, 3, y);
+          line(6, y, y == 4 ? 17 : 9, y);
+        }
+        line(12, 13, 18, 13);
+        line(15, 10, 15, 16);
+      case ToolGlyph.scripts:
+        line(6, 6, 2, 10);
+        line(2, 10, 6, 14);
+        line(14, 6, 18, 10);
+        line(18, 10, 14, 14);
+        line(12, 3, 8, 17);
+      case ToolGlyph.overwrite:
         box(2, 2, 6, 6, 1.5);
         box(12, 12, 6, 6, 1.5);
         canvas.drawPath(

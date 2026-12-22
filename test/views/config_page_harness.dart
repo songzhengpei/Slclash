@@ -22,6 +22,7 @@ Future<ProviderContainer> mountConfigPage(
   Widget page, {
   Map<String, dynamic> source = const {},
   YamlDocuments? documents,
+  Profiles Function()? profiles,
   AppSettingProps appSettings = const AppSettingProps(),
   bool dark = false,
   double width = 384,
@@ -39,6 +40,7 @@ Future<ProviderContainer> mountConfigPage(
     overrides: [
       overrideScopeProvider.overrideWith((_) async => selected ? configTestScope : null),
       appSettingProvider.overrideWithBuild((_, _) => appSettings),
+      if (profiles != null) profilesProvider.overrideWith(profiles),
       if (documents != null) yamlDocumentsProvider.overrideWithValue(documents),
       viewSizeProvider.overrideWithBuild((_, _) => size),
       currentProfileProvider.overrideWith(

@@ -7,6 +7,9 @@ import 'package:fl_clash/views/config/advanced_page.dart';
 import 'package:fl_clash/views/config/ports_page.dart';
 import 'package:fl_clash/views/config/dns_page.dart';
 import 'package:fl_clash/views/config/network_page.dart';
+import 'package:fl_clash/views/config/rules.dart';
+import 'package:fl_clash/views/config/scripts.dart';
+import 'package:fl_clash/views/config/traffic_rules_page.dart';
 import 'package:fl_clash/views/tools_settings.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:flutter/material.dart';
@@ -58,7 +61,17 @@ void main() {
     expect(find.text('网络与 VPN'), findsOneWidget);
     await _search(tester, '覆写');
     _expectGroups({'代理与分流'});
-    expect(find.text('订阅覆写与脚本'), findsOneWidget);
+    expect(find.text('订阅覆写'), findsOneWidget);
+    expect(find.text('覆写脚本'), findsOneWidget);
+    for (final (key, title) in [
+      for (final key in ['mode', 'rules', 'rule-providers', '代理模式']) (key, '流量与规则'),
+      ('脚本', '覆写脚本'),
+      ('附加规则', '附加规则'),
+      ('订阅覆写', '订阅覆写'),
+    ]) {
+      await _search(tester, key);
+      expect(tester.widget<ToolEntry>(find.byType(ToolEntry)).title, title);
+    }
     for (final (key, title) in [
       for (final key in [
         'port',
@@ -74,8 +87,6 @@ void main() {
       ('应用范围', '分应用代理'),
       ('访问控制', '分应用代理'),
       ('备份', '备份与恢复'),
-      ('mode', '端口与局域网'),
-      ('代理模式', '端口与局域网'),
     ]) {
       await _search(tester, key);
       expect(find.widgetWithText(ToolEntry, title), findsOneWidget);
@@ -109,8 +120,11 @@ void main() {
       'IPv6 · 嗅探 · VPN',
       '解析 · 策略 · Hosts',
       '代理端口 · 局域网 · 认证',
-      '内核参数 · 覆写 YAML',
-      '规则 · 脚本',
+      '内核参数 · 配置 YAML',
+      '模式 · 分流规则 · 规则集',
+      '标准规则 · 自定义组 · 绑定脚本',
+      '全局共用附加规则',
+      '管理 JS 覆写脚本',
       '启动 · 流量统计 · 清理',
       '版本 · 源码 · 许可',
     ]) {
@@ -184,9 +198,12 @@ void main() {
     for (final (key, title, type) in [
       ('authentication', '端口与局域网', PortsPage),
       ('yaml', '高级设置', AdvancedPage),
+      ('mode', '流量与规则', TrafficRulesPage),
+      ('附加规则', '附加规则', AddedRulesView),
+      ('脚本', '覆写脚本', ScriptsView),
     ]) {
       await _search(tester, key);
-      await tester.tap(find.text(title));
+      await tester.tap(find.widgetWithText(ToolEntry, title));
       await tester.pumpAndSettle();
       expect(find.byType(type), findsOneWidget);
       Navigator.pop(tester.element(find.byType(type)));

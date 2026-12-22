@@ -13,7 +13,6 @@ import 'package:fl_clash/pages/scan.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
-import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/views/proxies/common.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
@@ -1951,10 +1950,6 @@ class _ProfileListItem extends StatelessWidget {
     }
   }
 
-  void _handlePushGenProfilePage(BuildContext context, int id) {
-    BaseNavigator.push(context, OverwriteView(profileId: id));
-  }
-
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
@@ -1988,9 +1983,6 @@ class _ProfileListItem extends StatelessWidget {
                     onSync: profile.type == ProfileType.url
                         ? _updateProfile
                         : null,
-                    onOverride: () {
-                      _handlePushGenProfilePage(context, profile.id);
-                    },
                     onCopyLink: profile.type == ProfileType.url
                         ? () {
                             _handleCopyLink(context);
@@ -2178,10 +2170,6 @@ class ProfileItem extends StatelessWidget {
     }
   }
 
-  void _handlePushGenProfilePage(BuildContext context, int id) {
-    BaseNavigator.push(context, OverwriteView(profileId: id));
-  }
-
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
@@ -2257,12 +2245,6 @@ class ProfileItem extends StatelessWidget {
                                     onSync: profile.type == ProfileType.url
                                         ? updateProfile
                                         : null,
-                                    onOverride: () {
-                                      _handlePushGenProfilePage(
-                                        context,
-                                        profile.id,
-                                      );
-                                    },
                                     onCopyLink: profile.type == ProfileType.url
                                         ? () {
                                             _handleCopyLink(context);
@@ -2324,7 +2306,6 @@ class _ProfileActionButton extends StatelessWidget {
     this.useRoundSurface = false,
     required this.onEdit,
     required this.onPreview,
-    required this.onOverride,
     required this.onExport,
     required this.onDelete,
     this.onSync,
@@ -2335,7 +2316,6 @@ class _ProfileActionButton extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onPreview;
   final VoidCallback? onSync;
-  final VoidCallback onOverride;
   final VoidCallback? onCopyLink;
   final VoidCallback onExport;
   final VoidCallback onDelete;
@@ -2363,11 +2343,6 @@ class _ProfileActionButton extends StatelessWidget {
               label: appLocalizations.sync,
               onTap: onSync!,
             ),
-          _ProfileActionMenuItem(
-            icon: SurgeIcons.tune,
-            label: appLocalizations.override,
-            onTap: onOverride,
-          ),
           if (onCopyLink != null)
             _ProfileActionMenuItem(
               icon: SurgeIcons.link,

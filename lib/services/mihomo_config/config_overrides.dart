@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:yaml/yaml.dart';
+import 'package:yaml_edit/yaml_edit.dart';
 
 const globalAllowedKeys = {
   'dns.enable',
@@ -190,6 +192,8 @@ bool? _validStructuredField(String key, dynamic value) => switch (key) {
   }.contains(value),
   'geodata-loader' => const {'memconservative', 'standard'}.contains(value),
   'global-ua' => value is String && isSafeGlobalUa(value),
+  'mode' => const {'rule', 'global', 'direct'}.contains(value),
+  'rules' => value is List && value.every((item) => item is String && item.trim().isNotEmpty),
   'authentication' => value is List && value.every((item) => item is String),
   'allow-lan' || 'unified-delay' || 'tcp-concurrent' => value is bool,
   _ => null,
@@ -224,7 +228,6 @@ bool _allowed(String key, dynamic value) {
                 (_safeText(entry.value) || _safeList(entry.value)),
           ),
     'dns.enhanced-mode' => _safeText(value),
-    'mode' => value is String,
     _ => value is bool,
   };
 }
@@ -235,9 +238,31 @@ class ProfileOverrideEntry {
   final Map<String, dynamic> fields;
   final String? yamlPatch;
 
+  // Older advanced drafts can set routing keys too. Never edit the subscription.
+  late final Map<String, dynamic> routingPatch = _routingPatch();
+  Map<String, dynamic> _routingPatch() {
+    if (yamlPatch == null) return const {};
+    try {
+      final root = loadYaml(yamlPatch!);
+      if (root is Map) {
+        return Map.unmodifiable({
+          for (final key in ['mode', 'rules'])
+            if (root.containsKey(key)) key: root[key],
+        });
+      }
+    } on YamlException {
+      // A malformed imported draft will be reported by the pipeline.
+    }
+    return const {};
+  }
+
   factory ProfileOverrideEntry.fromJson(Map<String, dynamic> json) =>
       ProfileOverrideEntry(
-        fields: json['fields'] ?? const {},
+        fields: {
+          for (final e in (json['fields'] as Map? ?? const {}).entries)
+            if (!(e.key == 'mode' || e.key == 'rules') || _validStructuredField(e.key, e.value) == true)
+              e.key as String: e.value,
+        },
         yamlPatch: json['yamlPatch'],
       );
   Map<String, dynamic> toJson() => {
@@ -300,6 +325,18 @@ class ConfigOverrides {
         yamlPatch: old?.yamlPatch,
       ),
     );
+  }
+
+  // Remove only a conflicting top-level routing key, keeping comments and
+  // unrelated user edits. Fail closed if an alias prevents a safe removal.
+  ConfigOverrides withoutRoutingPatch(String scope, String key) {
+    final entry = profiles[scope];
+    if (entry == null || !entry.routingPatch.containsKey(key)) return this;
+    final editor = YamlEditor(entry.yamlPatch!);
+    editor.remove([key]);
+    final remaining = editor.toString();
+    final parsed = loadYaml(remaining);
+    return setYamlPatch(scope, parsed == null || (parsed is Map && parsed.isEmpty) ? null : remaining);
   }
 
   ConfigOverrides clearField(String key, {String? scope}) {

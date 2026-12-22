@@ -347,9 +347,7 @@ class _SurgeDashboardHeroState extends ConsumerState<SurgeDashboardHero>
     final isSmartResuming = ref.watch(isSmartResumingProvider);
     final isSmartStopped = ref.watch(isSmartStoppedProvider);
     final isSmartPaused = isSmartStopped && !isStart;
-    final mode = ref.watch(
-      patchClashConfigProvider.select((state) => state.mode),
-    );
+    final mode = ref.watch(effectiveModeProvider);
     final coreStatus = ref.watch(coreStatusProvider);
     final connecting = heroConnectingPulseActive(
       isSmartStopped: isSmartStopped,

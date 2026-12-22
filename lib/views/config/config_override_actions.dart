@@ -6,6 +6,7 @@ import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The shared preview supplies the value to follow when a local edit is undone.
@@ -57,6 +58,14 @@ Future<void> editConfigOverrides(
       _ => inherited?.field<dynamic>(path).configuredValue,
     };
     final clear = value == null || (!all && const DeepCollectionEquality().equals(original, value));
+    if (scope != null && (key == 'mode' || key == 'rules')) {
+      try {
+        next = next.withoutRoutingPatch(scope, key);
+      } catch (_) {
+        showSettingsMessage('请先在高级覆写中移除 $key');
+        return;
+      }
+    }
     final updated = clear ? next.clearField(key, scope: scope) : next.setField(key, value, scope: scope);
     if (identical(updated, next)) {
       globalState.showNotifier('请检查共用设置的格式，地址不能包含账号或密钥');

@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/common.dart' show Measure;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -9,7 +10,7 @@ import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/config/advanced.dart';
+import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
 import 'package:fl_clash/views/tools.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -35,6 +36,12 @@ Future<ProviderContainer> mountToolsHome(
   final container = ProviderContainer(
     overrides: [
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
+      globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
+      scriptsProvider.overrideWithBuild((_, _) => Stream.value([])),
+      clashConfigProvider(9).overrideWith((_) async => const ClashConfig()),
+      profileAddedRulesProvider(9).overrideWithBuild((_, _) => Stream.value([])),
+      profileDisabledRuleIdsProvider(9).overrideWithBuild((_, _) => Stream.value([])),
+      profileProvider(9).overrideWith((ref) => ref.watch(currentProfileProvider)),
       currentProfileProvider.overrideWith(
         (_) => scope == null
             ? null
@@ -115,6 +122,7 @@ Future<ProviderContainer> mountToolsHome(
     ),
   );
   await tester.pumpAndSettle();
+  globalState.measure = Measure.of(tester.element(find.byType(ToolsView)), scale);
   return container;
 }
 
@@ -138,6 +146,8 @@ void main() {
     expect(find.text('配置管理'), findsNothing);
     expect(find.text('我的修改与 YAML'), findsNothing);
     expect(find.text('更多'), findsNothing);
+    expect(find.text('访问控制'), findsNothing);
+    expect(find.text('订阅覆写与脚本'), findsNothing);
     expect(find.text('开发者选项'), findsNothing);
     expect(find.text('WebDAV · 本地导入导出'), findsOneWidget);
     final entries = [
@@ -148,7 +158,10 @@ void main() {
       '端口与局域网',
       '分应用代理',
       '代理与分流',
-      '订阅覆写与脚本',
+      '流量与规则',
+      '订阅覆写',
+      '附加规则',
+      '覆写脚本',
       '高级设置',
       '应用与维护',
       '应用程序',
@@ -211,9 +224,9 @@ void main() {
     'settings continue to open the existing destination and locale picker',
     (tester) async {
       final container = await mountToolsHome(tester);
-      await tester.tap(find.text('订阅覆写与脚本'));
+      await tester.tap(find.text('订阅覆写'));
       await tester.pumpAndSettle();
-      expect(find.byType(AdvancedConfigView), findsOneWidget);
+      expect(tester.widget<OverwriteView>(find.byType(OverwriteView)).profileId, 9);
       globalState.navigatorKey.currentState!.pop();
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('语言'));
@@ -240,7 +253,8 @@ void main() {
       );
       expect(find.text('Runtime tools'), findsOneWidget);
       expect(find.text('Network connections'), findsOneWidget);
-      await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
+      await tester.scrollUntilVisible(find.text('About'), 500, scrollable: find.byType(Scrollable).first);
+      await tester.drag(find.byType(ListView), const Offset(0, -500));
       await tester.pumpAndSettle();
       expect(find.text('App & maintenance'), findsOneWidget);
       expect(find.text('WebDAV · Local files'), findsOneWidget);
@@ -248,6 +262,14 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('missing profile opens the selection hint', (tester) async {
+    await mountToolsHome(tester, scope: null);
+    await tester.tap(find.text('订阅覆写'));
+    await tester.pumpAndSettle();
+    expect(find.text('请先在配置页选择订阅'), findsOneWidget);
+    expect(find.byType(OverwriteView), findsNothing);
+  });
 
   testWidgets('language picker dismissal preserves the current locale', (
     tester,
@@ -257,6 +279,7 @@ void main() {
         .read(appSettingProvider.notifier)
         .update((s) => s.copyWith(locale: 'zh_CN'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('语言'));
     await tester.tap(find.text('语言'));
     await tester.pumpAndSettle();
     globalState.navigatorKey.currentState!.pop();

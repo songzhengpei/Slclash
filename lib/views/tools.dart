@@ -15,13 +15,16 @@ import 'about.dart';
 import 'access.dart';
 import 'application_setting.dart';
 import 'backup_and_restore.dart';
-import 'config/advanced.dart';
 import 'config/advanced_page.dart';
 import 'config/config_dialogs.dart';
 import 'config/dns_page.dart';
 import 'config/network_page.dart';
 import 'config/override_labels.dart';
 import 'config/ports_page.dart';
+import 'config/profile_overwrite_page.dart';
+import 'config/rules.dart';
+import 'config/scripts.dart';
+import 'config/traffic_rules_page.dart';
 import 'developer.dart';
 import 'hotkey.dart';
 import 'theme.dart';
@@ -39,7 +42,7 @@ ToolGlyph _destination(String key) {
   }
   if (advancedKeys.contains(key) || key == 'appSettingProps.testUrl') return ToolGlyph.advancedSettings;
   return switch (key) {
-    'rules' => ToolGlyph.advanced,
+    'mode' || 'rules' || 'rule-providers' => ToolGlyph.traffic,
     _ => ToolGlyph.config,
   };
 }
@@ -50,7 +53,10 @@ const _keywords = <ToolGlyph, List<String>>{
   ToolGlyph.dns: ['域名解析', 'fakeip', 'redir-host', 'append-system-dns'],
   ToolGlyph.config: ['端口与局域网', '基本配置', 'ports', 'lan'],
   ToolGlyph.access: ['分应用代理', '应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
-  ToolGlyph.advanced: ['订阅覆写与脚本', '进阶配置', '附加规则', '分流', 'script'],
+  ToolGlyph.traffic: ['流量与规则', '分流规则', '规则集', '默认出口', 'traffic', 'rule-providers'],
+  ToolGlyph.overwrite: ['订阅覆写', '标准规则', '自定义组', 'profile overrides'],
+  ToolGlyph.addedRules: ['附加规则', 'added rules'],
+  ToolGlyph.scripts: ['覆写脚本', 'script', 'js'],
   ToolGlyph.advancedSettings: ['高级设置', 'yaml', '源码', '覆写 yaml', 'advanced', '内核参数'],
   ToolGlyph.app: ['应用程序', '启动', '统计', 'app'],
   ToolGlyph.theme: ['主题', '外观', '深色', 'theme'],
@@ -119,19 +125,19 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     VoidCallback open(Widget page) =>
         () => showExtend(context, builder: (_) => page);
     final groups = <Widget>[];
+    // Exact routing keys should not also match dns.respect-rules or enhanced-mode.
+    final exact = const {'mode', 'rules', 'rule-providers'}.contains(query);
     final fieldMatches = {
-      // A direct DNS search should not pick up sniffer.force-dns-mapping.
-      if (query.isNotEmpty && query != 'dns')
+      if (exact) _destination(query),
+      if (!exact && query.isNotEmpty && query != 'dns')
         for (final field in overrideLabels.entries)
           if (_matches(field.key) || _matches(field.value)) _destination(field.key),
     };
     void group(String title, List<ToolEntry> entries) {
       final matches = entries
           .where(
-            (item) =>
-                _matches(item.title) ||
-                fieldMatches.contains(item.glyph) ||
-                _keywords[item.glyph]!.any(_matches),
+            (item) => fieldMatches.contains(item.glyph) ||
+                (!exact && (_matches(item.title) || _keywords[item.glyph]!.any(_matches))),
           )
           .toList();
       if (matches.isEmpty) return;
@@ -195,15 +201,33 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     ]);
     group(copy('代理与分流', 'Proxy & routing'), [
       ToolEntry(
-        ToolGlyph.advanced,
-        copy('订阅覆写与脚本', 'Profile overrides & scripts'),
-        copy('规则 · 脚本', 'Rules · Scripts'),
-        open(const AdvancedConfigView()),
+        ToolGlyph.traffic,
+        copy('流量与规则', 'Traffic & rules'),
+        copy('模式 · 分流规则 · 规则集', 'Mode · Rules · Rule sets'),
+        open(const TrafficRulesPage()),
+      ),
+      ToolEntry(
+        ToolGlyph.overwrite,
+        copy('订阅覆写', 'Profile overrides'),
+        copy('标准规则 · 自定义组 · 绑定脚本', 'Rules · Groups · Script'),
+        open(const ProfileOverwritePage()),
+      ),
+      ToolEntry(
+        ToolGlyph.addedRules,
+        copy('附加规则', 'Added rules'),
+        copy('全局共用附加规则', 'Shared rules for all profiles'),
+        open(const AddedRulesView()),
+      ),
+      ToolEntry(
+        ToolGlyph.scripts,
+        copy('覆写脚本', 'Override scripts'),
+        copy('管理 JS 覆写脚本', 'Manage JS override scripts'),
+        open(const ScriptsView()),
       ),
       ToolEntry(
         ToolGlyph.advancedSettings,
         copy('高级设置', 'Advanced'),
-        copy('内核参数 · 覆写 YAML', 'Core options · Override YAML'),
+        copy('内核参数 · 配置 YAML', 'Core options · Config YAML'),
         open(const AdvancedPage()),
       ),
     ]);

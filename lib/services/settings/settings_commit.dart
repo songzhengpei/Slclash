@@ -37,6 +37,42 @@ Map<String, Object>? hotSettingsDelta(
 ) {
   final old = _hotScalars(previous.config);
   final next = _hotScalars(candidate);
+  if (previous.config.configOverrides != candidate.configOverrides) {
+    // A reset can inherit an explicit subscription value different from the
+    // legacy patch. Compare the values actually emitted by the pipeline.
+    final owner = previous.profileOwner;
+    final id = candidate.currentProfileId;
+    final scope = owner == null || id == null ? null : '$id:$owner';
+    Object? explicit(Config config, String key) {
+      final edits = config.configOverrides;
+      return edits.profiles[scope]?.fields[key] ?? edits.global[key];
+    }
+
+    for (final key in next.keys) {
+      final was = explicit(previous.config, key);
+      final requested = explicit(candidate, key);
+      if (was == requested) continue;
+      final pattern = RegExp('^$key: "?([a-z0-9-]+)"?\$', multiLine: true);
+      Object? scalar(String text) {
+        final raw = pattern.firstMatch(text)?.group(1);
+        if (raw == null) return null;
+        return switch (next[key]) {
+          bool() => bool.tryParse(raw),
+          int() => int.tryParse(raw),
+          _ => raw,
+        };
+      }
+      final before = scalar(previous.yaml);
+      final after = scalar(materialized);
+      if (before == null || after == null ||
+          (was != null && was != before) ||
+          (requested != null && requested != after)) {
+        return null;
+      }
+      old[key] = before;
+      next[key] = after;
+    }
+  }
   final delta = <String, Object>{};
   final changes = <String, String>{};
   for (final entry in next.entries) {

@@ -4,12 +4,8 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/application_setting.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/config/advanced.dart';
-import 'package:fl_clash/views/config/scripts.dart';
-import 'package:fl_clash/views/config/rules.dart';
-import 'package:fl_clash/views/access.dart';
-import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/widgets.dart' show SurgeSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,18 +67,6 @@ Future<ProviderContainer> _mount(
 }
 
 void main() {
-  testWidgets('advanced settings point to the three original pages', (
-    tester,
-  ) async {
-    await _mount(tester, page: const AdvancedConfigView(renewal: true));
-    expect(find.byType(SurgeListSurface), findsOneWidget);
-    expect(find.byIcon(SurgeIcons.chevronRight), findsNWidgets(3));
-    final pages = tester
-        .widgetList<ListItem>(find.byType(ListItem))
-        .map((tile) => (tile.delegate as OpenDelegate).widget.runtimeType);
-    expect(pages, [AccessView, AddedRulesView, ScriptsView]);
-    expect(tester.takeException(), isNull);
-  });
   testWidgets(
     'two Android application groups retain seven independent settings',
     (tester) async {
@@ -115,7 +99,6 @@ void main() {
     },
   );
   for (final page in const [
-    AdvancedConfigView(renewal: true),
     ApplicationSettingView(renewal: true),
   ]) {
     testWidgets('narrow English dark layout reflows for ${page.runtimeType}', (
@@ -135,9 +118,8 @@ void main() {
     });
   }
   testWidgets('debug keeps the original layout by default', (tester) async {
-    expect(const AdvancedConfigView().renewal, isFalse);
     expect(const ApplicationSettingView().renewal, isFalse);
-    await _mount(tester, page: const AdvancedConfigView());
+    await _mount(tester, page: const ApplicationSettingView());
     expect(find.byType(SurgeListSurface), findsNothing);
   });
 }

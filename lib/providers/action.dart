@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart' show showSettingsMessage;
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken;
 
@@ -15,6 +16,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
 import 'package:fl_clash/services/dashboard_archive.dart';
@@ -512,12 +514,8 @@ class CommonAction extends _$CommonAction {
   }
 
   void updateMode() {
-    ref.read(patchClashConfigProvider.notifier).update((state) {
-      final index = Mode.values.indexWhere((item) => item == state.mode);
-      if (index == -1) return state;
-      final nextIndex = index + 1 > Mode.values.length - 1 ? 0 : index + 1;
-      return state.copyWith(mode: Mode.values[nextIndex]);
-    });
+    final next = (ref.read(effectiveModeProvider).index + 1) % Mode.values.length;
+    ref.read(setupActionProvider.notifier).changeMode(Mode.values[next]);
   }
 
   void updateRunTime() {
@@ -1730,10 +1728,26 @@ class SetupAction extends _$SetupAction {
     }, args: [silence, force]);
   }
 
-  void changeMode(Mode mode) {
-    ref
-        .read(patchClashConfigProvider.notifier)
-        .update((state) => state.copyWith(mode: mode));
+  int _modeRequest = 0;
+
+  Future<void> changeMode(Mode mode) async {
+    final request = ++_modeRequest;
+    final id = ref.read(currentProfileProvider)?.id;
+    var edits = ref.read(configOverridesProvider);
+    if (id != null && edits.profiles.keys.any((key) => key.startsWith('$id:'))) {
+      try {
+        final scope = ref.read(activeModeScopeProvider) ?? await ref.read(overrideScopeProvider.future);
+        if (!ref.mounted || request != _modeRequest || ref.read(currentProfileProvider)?.id != id) return;
+        edits = ref.read(configOverridesProvider);
+        if (scope != null && scope.startsWith('$id:')) {
+          edits = edits.withoutRoutingPatch(scope, 'mode').clearField('mode', scope: scope);
+        }
+      } catch (_) {
+        if (ref.mounted && request == _modeRequest) showSettingsMessage('无法切换模式，请检查当前订阅的高级覆写');
+        return;
+      }
+    }
+    ref.read(configOverridesProvider.notifier).value = edits.setField('mode', mode.name);
     if (mode == Mode.global) {
       ref
           .read(proxiesActionProvider.notifier)
