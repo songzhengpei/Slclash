@@ -6,6 +6,7 @@ import android.os.Process
 import android.os.SystemClock
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.service.modules.PhysicalNetworkSnapshot
+import com.google.gson.GsonBuilder
 
 internal data class SmartPauseDiagnosticEntry(
     val timestamp: Long,
@@ -99,4 +100,51 @@ internal object SmartPauseDiagnostics {
     }
 
     fun snapshot(): List<SmartPauseDiagnosticEntry> = entries.snapshot()
+
+    private val gson = GsonBuilder().serializeNulls().create()
+
+    fun toJson(
+        config: SmartPauseConfig,
+        manualOverride: Boolean,
+        latestNetwork: PhysicalNetworkSnapshot?,
+        history: List<SmartPauseDiagnosticEntry> = snapshot(),
+    ): String = gson.toJson(
+        mapOf(
+            "config" to mapOf(
+                "enabled" to config.enabled,
+                "closeConnections" to config.closeConnections,
+                "trustedNetworks" to config.trustedNetworks,
+                "triggerApplications" to config.triggerApplications,
+            ),
+            "manualOverride" to manualOverride,
+            "latestNetwork" to latestNetwork?.let {
+                mapOf(
+                    "transport" to it.transport,
+                    "networkId" to it.networkId,
+                    "generation" to it.generation,
+                    "ipv4Addresses" to it.ipv4Addresses,
+                    "isKnown" to it.isKnown,
+                    "reason" to it.reason.name,
+                )
+            },
+            "entries" to history.map {
+                mapOf(
+                    "timestamp" to it.timestamp,
+                    "sessionId" to it.sessionId,
+                    "reason" to it.reason,
+                    "runtimeState" to it.runtimeState,
+                    "previousDesiredState" to it.previousDesiredState?.name,
+                    "desiredState" to it.desiredState.name,
+                    "networkState" to it.networkState.name,
+                    "networkTransport" to it.networkTransport,
+                    "networkId" to it.networkId,
+                    "trusted" to it.trusted,
+                    "networkGeneration" to it.networkGeneration,
+                    "screenInteractive" to it.screenInteractive,
+                    "deviceIdle" to it.deviceIdle,
+                    "action" to it.action.name,
+                )
+            },
+        ),
+    )
 }

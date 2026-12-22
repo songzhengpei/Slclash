@@ -37,8 +37,6 @@ class CoreManager extends ConsumerStatefulWidget {
 
 class _CoreContainerState extends ConsumerState<CoreManager>
     with CoreEventListener {
-  bool _logStreamRunning = false;
-
   @override
   Widget build(BuildContext context) {
     return widget.child;
@@ -54,23 +52,15 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       currentPageLabel: ref.read(currentPageLabelProvider),
     );
 
-    coreEventManager.setEventTypeEnabled(CoreEventType.log, shouldCollectLogs);
+    if (shouldCollectLogs) {
+      CoreEventTypeLease.acquire(CoreEventType.log, this);
+    } else {
+      CoreEventTypeLease.release(CoreEventType.log, this);
+    }
     if (shouldCollectRequests) {
       CoreEventTypeLease.acquire(CoreEventType.request, this);
     } else {
       CoreEventTypeLease.release(CoreEventType.request, this);
-    }
-
-    if (!coreController.isCompleted) {
-      _logStreamRunning = false;
-      return;
-    }
-    if (shouldCollectLogs && !_logStreamRunning) {
-      _logStreamRunning = true;
-      coreController.startLog();
-    } else if (!shouldCollectLogs && _logStreamRunning) {
-      _logStreamRunning = false;
-      coreController.stopLog();
     }
   }
 
@@ -117,7 +107,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     );
     ref.listenManual(
       coreStatusProvider,
-      (prev, next) => _syncCoreEventControls(),
+      (prev, next) => CoreEventTypeLease.syncLogStream(next),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -128,12 +118,8 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> dispose() async {
-    coreEventManager.setEventTypeEnabled(CoreEventType.log, false);
+    CoreEventTypeLease.release(CoreEventType.log, this);
     CoreEventTypeLease.release(CoreEventType.request, this);
-    if (_logStreamRunning && coreController.isCompleted) {
-      coreController.stopLog();
-    }
-    _logStreamRunning = false;
     coreEventManager.removeListener(this);
     super.dispose();
   }

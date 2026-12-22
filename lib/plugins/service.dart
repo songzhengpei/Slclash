@@ -348,6 +348,17 @@ class Service {
     return DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
+  Future<Map<String, dynamic>?> getSmartPauseDiagnostics() async {
+    try {
+      final raw = await methodChannel
+          .invokeMethod<String>('getSmartPauseDiagnostics')
+          .timeout(const Duration(seconds: 3));
+      return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>> getSessionSnapshot() async {
     final raw = await methodChannel.invokeMethod<dynamic>('getSessionSnapshot');
     if (raw is Map) {
