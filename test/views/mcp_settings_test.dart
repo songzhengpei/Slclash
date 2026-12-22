@@ -96,7 +96,7 @@ void main() {
         find.bySemanticsLabel(RegExp('127\\.0\\.0\\.1:17899/mcp')),
         findsOneWidget,
       );
-      expect(find.textContaining('10 个工具 · 3 个诊断模板'), findsOneWidget);
+      expect(find.textContaining('13 个工具 · 4 个诊断模板'), findsOneWidget);
       await _tap(tester, '允许局域网访问');
       expect(settings().allowLan, true);
       expect(settings().enabled, false);

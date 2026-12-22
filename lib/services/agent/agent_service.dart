@@ -1,7 +1,10 @@
 import 'agent_data_source.dart';
+import 'agent_override_source.dart';
 import 'agent_prompts.dart';
+import 'agent_tools_override.dart';
 import 'agent_tools_readonly.dart';
 import 'agent_tools_runtime.dart';
+import 'agent_tools_trace.dart';
 import 'mcp_http_server.dart';
 import 'mcp_log_buffer.dart';
 import 'mcp_protocol.dart';
@@ -10,13 +13,18 @@ import 'mcp_protocol.dart';
 class AgentService {
   AgentService({
     AgentDataSource source = const SlClashAgentDataSource(),
+    AgentOverrideSource overrides = const SlClashOverrideSource(),
+    DateTime Function()? now,
     McpServerConfig config = const McpServerConfig(),
     Duration toolTimeout = const Duration(seconds: 20),
   }) {
+    _overrides = AgentOverrideTools(overrides, toolTimeout, now: now);
     protocol = McpProtocol(
       tools: [
         ...AgentReadonlyTools(source, logs).tools,
         ...AgentRuntimeTools(source, toolTimeout, () => _generation).tools,
+        traceTargetTool(source, logs),
+        ..._overrides.tools,
       ],
       prompts: agentPrompts,
       toolTimeout: toolTimeout,
@@ -26,6 +34,7 @@ class AgentService {
 
   final logs = McpLogBuffer();
   late final McpProtocol protocol;
+  late final AgentOverrideTools _overrides;
   late final McpHttpServer _server;
   bool get running => _server.running;
 
@@ -45,6 +54,7 @@ class AgentService {
 
   Future<void> stop() => _enqueue(() async {
     _generation++;
+    _overrides.invalidate();
     try {
       await _server.stop();
     } finally {

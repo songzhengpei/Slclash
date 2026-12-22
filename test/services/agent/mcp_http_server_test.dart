@@ -97,9 +97,10 @@ void main() {
       expect(notification.body, isNull);
       expect((await rpc('ping'))['result'], isEmpty);
       final tools = (await rpc('tools/list'))['result']['tools'] as List;
-      expect(tools, hasLength(10));
+      expect(tools, hasLength(13));
       for (final tool in tools) {
-        final control = tool['name'] == 'control_runtime';
+        final write = tool['name'] == 'apply_config_override';
+        final control = write || tool['name'] == 'control_runtime';
         final probe = const {
           'select_or_benchmark_proxy',
           'probe_media_node',
@@ -108,16 +109,19 @@ void main() {
         expect(tool['inputSchema']['properties'], isMap);
         expect(tool['annotations'], {
           'readOnlyHint': !control && !probe,
-          'destructiveHint': false,
+          'destructiveHint': write,
           'idempotentHint': !control && !probe,
-          'openWorldHint': probe || tool['name'] == 'run_full_checkup',
+          'openWorldHint':
+              probe ||
+              tool['name'] == 'run_full_checkup' ||
+              tool['name'] == 'trace_target',
         });
       }
       final call = (await rpc('tools/call', {'name': 'get_logs'}))['result'];
       expect(call['isError'], isFalse);
       expect(call['content'].single['type'], 'text');
       expect(jsonDecode(call['content'].single['text'])['capturing'], true);
-      expect((await rpc('prompts/list'))['result']['prompts'], hasLength(3));
+      expect((await rpc('prompts/list'))['result']['prompts'], hasLength(4));
       final prompt = (await rpc('prompts/get', {
         'name': 'slclash_diagnose_issue',
       }))['result'];

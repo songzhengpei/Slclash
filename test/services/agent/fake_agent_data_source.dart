@@ -90,6 +90,22 @@ EffectiveConfig configFixture({bool empty = false}) {
 }
 
 class FakeAgentDataSource implements AgentDataSource {
+  final traceRequests = <Uri>[];
+
+  @override
+  Future<JsonMap> traceProbe(Uri uri) async {
+    traceRequests.add(uri);
+    return {
+      'viaProxy': true,
+      'statusCode': 204,
+      'headerMs': 13,
+      'rule': 'Domain',
+      'rulePayload': uri.host,
+      'chains': ['Node', 'Auto'],
+      'destinationIP': '1.1.1.1',
+    };
+  }
+
   EffectiveConfig? config = configFixture();
   @override
   bool diagnosticsAvailable = true;

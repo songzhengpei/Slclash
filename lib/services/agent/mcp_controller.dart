@@ -104,6 +104,13 @@ final mcpLogCountProvider = Provider.autoDispose<int>((ref) {
 
 class McpController extends Notifier<McpState> {
   AgentService? _service;
+  // Resolve the same registry while disabled, without opening a listener.
+  static final _counts = () {
+    final registry = AgentService().protocol;
+    return (registry.toolCount, registry.promptCount);
+  }();
+  int get toolCount => _service?.protocol.toolCount ?? _counts.$1;
+  int get promptCount => _service?.protocol.promptCount ?? _counts.$2;
   late Future<void> _pending;
   int _addressRequest = 0;
 

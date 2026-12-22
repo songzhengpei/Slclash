@@ -36,6 +36,7 @@ Future<DiagnosticsHttpResponse?> diagnosticsHttpGet({
   required Uri uri,
   required Duration timeout,
   int? mixedPort,
+  InternetAddress? pinnedAddress,
   Map<String, String> headers = const {},
   bool readBody = false,
   DiagnosticsOnHeaders? onHeaders,
@@ -43,6 +44,19 @@ Future<DiagnosticsHttpResponse?> diagnosticsHttpGet({
   final client = HttpClient()..connectionTimeout = timeout;
   if (mixedPort != null && mixedPort > 0) {
     client.findProxy = (uri) => 'PROXY 127.0.0.1:$mixedPort';
+  } else if (pinnedAddress != null) {
+    // Connect to the vetted address without a second lookup. Preserve the
+    // original URI for the Host header and TLS certificate verification.
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionFactory = (target, _, _) async {
+      final task = await Socket.startConnect(pinnedAddress, target.port);
+      if (!target.isScheme('https')) return task;
+      // Supplying a factory replaces HttpClient's normal TLS handshake too.
+      final secure = task.socket.then(
+        (socket) => SecureSocket.secure(socket, host: target.host),
+      );
+      return ConnectionTask.fromSocket(secure, task.cancel);
+    };
   }
   final watch = Stopwatch()..start();
   HttpClientResponse? response;

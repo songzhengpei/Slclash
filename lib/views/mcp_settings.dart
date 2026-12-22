@@ -159,8 +159,8 @@ class McpSettingsPage extends ConsumerWidget {
           SurgeSection(
             title: t('接入桌面端', 'Desktop connection'),
             footer: t(
-              '10 个工具 · 3 个诊断模板 · 已缓存 $logs 条日志',
-              '10 tools · 3 prompts · $logs buffered logs',
+              '${controller.toolCount} 个工具 · ${controller.promptCount} 个诊断模板 · 已缓存 $logs 条日志',
+              '${controller.toolCount} tools · ${controller.promptCount} prompts · $logs buffered logs',
             ),
             children: [
               ListTile(

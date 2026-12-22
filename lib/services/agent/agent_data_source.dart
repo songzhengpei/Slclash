@@ -12,9 +12,11 @@ import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'agent_runtime_source.dart';
+import 'agent_trace_probe.dart';
 import 'mcp_protocol.dart';
 
 abstract interface class AgentDataSource implements AgentRuntimeSource {
+  Future<JsonMap> traceProbe(Uri uri);
   Future<JsonMap> session();
   Future<EffectiveConfig?> effectiveConfig();
   ({int id, String name, String type})? get profile;
@@ -28,8 +30,13 @@ abstract interface class AgentDataSource implements AgentRuntimeSource {
   Future<JsonMap> resources();
 }
 
-class SlClashAgentDataSource with SlClashRuntimeSource implements AgentDataSource {
+class SlClashAgentDataSource
+    with SlClashRuntimeSource
+    implements AgentDataSource {
   const SlClashAgentDataSource();
+
+  @override
+  Future<JsonMap> traceProbe(Uri uri) => probeTraceTarget(uri);
 
   bool get _script =>
       globalState.container.read(currentProfileProvider)?.overwriteType ==

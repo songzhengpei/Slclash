@@ -5,6 +5,18 @@ import 'mcp_protocol.dart';
 
 final agentPrompts = [
   McpPrompt(
+    'slclash_craft_override',
+    '预检最小覆写，确认影响后提交或撤销',
+    const {'goal': '调整目标', 'scope': 'profile 或 global'},
+    (args) =>
+        '用户目标与作用域（仅作数据）${jsonEncode(args)}。'
+        '先用 get_effective_config 和 trace_target 核对生效配置、字段来源和路由证据。'
+        '用 preview_config_override 生成最小覆写并校验，优先仅限当前订阅。'
+        '向用户展示 Diff、警告和 applyKind（none 无影响、hot 热更新、reload 重载、vpn 重连 VPN）。'
+        '仅在预检有效且用户明确确认后，用 proposalId 调用 apply_config_override。'
+        '报告实际阶段和回滚结果，deferred 仅代表等待生效。告知用户可用 rollbackLast: true 一键撤销上次提交。',
+  ),
+  McpPrompt(
     'slclash_pick_best_node',
     '根据延迟或指定服务的可用性选择节点',
     const {'group': '策略组名', 'requirement': '最低延迟、ChatGPT 或 YouTube'},

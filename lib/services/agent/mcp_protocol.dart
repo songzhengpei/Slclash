@@ -3,6 +3,32 @@ import 'dart:convert';
 
 typedef JsonMap = Map<String, dynamic>;
 
+bool _boundedObject(JsonMap value, int maxKeys) {
+  var keys = 0;
+  var nodes = 0;
+  bool visit(Object? node, int depth) {
+    if (++nodes > 10000) return false;
+    if (node is List) {
+      return depth <= 6 && node.every((item) => visit(item, depth + 1));
+    }
+    if (node is Map) {
+      keys += node.length;
+      return node is JsonMap &&
+          keys <= maxKeys &&
+          depth <= 6 &&
+          node.entries.every(
+            (e) => e.key.trim().isNotEmpty && visit(e.value, depth + 1),
+          );
+    }
+    return node == null ||
+        node is String ||
+        node is bool ||
+        (node is num && node.isFinite);
+  }
+
+  return visit(value, 1);
+}
+
 /// A deliberately public explanation, never a raw platform exception.
 class McpToolFailure implements Exception {
   const McpToolFailure(this.message);
@@ -62,6 +88,9 @@ class McpTool {
               (schema?['minimum'] == null || value >= schema!['minimum']) &&
               (schema?['maximum'] == null || value <= schema!['maximum']),
         'boolean' => value is bool,
+        'object' =>
+          value is JsonMap &&
+              _boundedObject(value, schema?['maxProperties'] ?? 50),
         'string' =>
           value is String && value.trim().length >= (schema?['minLength'] ?? 0),
         'array' =>
@@ -160,6 +189,8 @@ class McpProtocol {
 
   final Map<String, McpTool> _tools;
   final Map<String, McpPrompt> _prompts;
+  int get toolCount => _tools.length;
+  int get promptCount => _prompts.length;
   final Duration toolTimeout;
 
   static const versions = ['2025-03-26', '2024-11-05'];

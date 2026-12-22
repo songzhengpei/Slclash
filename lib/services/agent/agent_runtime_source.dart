@@ -12,8 +12,31 @@ import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/services/selection_commit.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:fl_clash/state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'mcp_protocol.dart';
+
+Future<String?> awaitAgentSelection(
+  ProviderContainer container,
+  String group,
+  String proxy,
+  void Function() dispatch,
+  Future<String?> Function() confirm,
+) async {
+  final finished = Completer<void>();
+  final subscription = container.listen(selectionPreviewProvider, (_, next) {
+    if (!finished.isCompleted && next[group] != proxy) finished.complete();
+  });
+  try {
+    if (container.read(selectionPreviewProvider)[group] != proxy) return null;
+    dispatch();
+    await finished.future.timeout(const Duration(seconds: 14));
+  } finally {
+    subscription.close();
+  }
+  if (container.read(selectionPreviewProvider).containsKey(group)) return null;
+  return confirm();
+}
 
 class AgentProxySnapshot {
   const AgentProxySnapshot({
@@ -215,30 +238,25 @@ mixin SlClashRuntimeSource implements AgentRuntimeSource {
     container
         .read(profilesActionProvider.notifier)
         .updateSelectedMapEntryForProfile(identity.profileId, group, proxy);
-    final finished = Completer<void>();
-    final subscription = container.listen(selectionPreviewProvider, (_, next) {
-      if (!finished.isCompleted && next[group] != proxy) finished.complete();
-    });
-    try {
-      actions.changeProxyDebounce(identity, group, proxy);
-      await finished.future.timeout(const Duration(seconds: 14));
-    } finally {
-      subscription.close();
-    }
-    if (!current() ||
-        container.read(selectionPreviewProvider).containsKey(group)) {
-      return null;
-    }
-    Map<String, String>? runtime;
-    final confirmed = await readConfirmedSelections(
-      channel: channel,
-      profileId: identity.profileId,
-      owner: owner,
-      expected: fence,
-      runtimeConfirmed: (choices) => runtime = choices,
+    return awaitAgentSelection(
+      container,
+      group,
+      proxy,
+      () => actions.changeProxyDebounce(identity, group, proxy),
+      () async {
+        if (!current()) return null;
+        Map<String, String>? runtime;
+        final confirmed = await readConfirmedSelections(
+          channel: channel,
+          profileId: identity.profileId,
+          owner: owner,
+          expected: fence,
+          runtimeConfirmed: (choices) => runtime = choices,
+        );
+        if (!current()) return null;
+        return (runtime ?? confirmed)?[group];
+      },
     );
-    if (!current()) return null;
-    return (runtime ?? confirmed)?[group];
   }
 
   @override
