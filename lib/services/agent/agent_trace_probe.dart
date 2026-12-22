@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/network_diagnostics_http.dart';
+import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/event_lease.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -88,28 +89,43 @@ class _TraceCapture with CoreEventListener {
   final Uri uri;
   final armed = DateTime.now();
   final hit = Completer<TrackerInfo?>();
-  @override
-  void onRequest(TrackerInfo item) {
-    if (hit.isCompleted ||
-        item.start.isBefore(armed.subtract(const Duration(seconds: 1)))) {
-      return;
+
+  bool _matches(TrackerInfo item) {
+    if (item.start.isBefore(armed.subtract(const Duration(seconds: 1)))) {
+      return false;
     }
     final m = item.metadata;
     final port = uri.port.toString();
-    if (m.destinationPort.isNotEmpty && m.destinationPort != port) return;
+    if (m.destinationPort.isNotEmpty && m.destinationPort != port) return false;
     final host = uri.host.toLowerCase();
     final remote = m.remoteDestination.toLowerCase();
-    if ([m.host.toLowerCase(), m.destinationIP, remote].contains(host) ||
+    return [m.host.toLowerCase(), m.destinationIP, remote].contains(host) ||
         remote == '$host:$port' ||
-        remote == '[$host]:$port') {
-      hit.complete(item);
+        remote == '[$host]:$port';
+  }
+
+  @override
+  void onRequest(TrackerInfo item) {
+    if (!hit.isCompleted && _matches(item)) hit.complete(item);
+  }
+
+  void matchLiveConnections(List<TrackerInfo> connections) {
+    if (hit.isCompleted) return;
+    TrackerInfo? newest;
+    for (final item in connections) {
+      if (_matches(item) &&
+          (newest == null || item.start.isAfter(newest.start))) {
+        newest = item;
+      }
     }
+    if (newest != null) hit.complete(newest);
   }
 }
 
 Future<JsonMap> probeTraceTarget(
   Uri uri, {
   Future<SettingsFence?> Function()? readFence,
+  Future<List<TrackerInfo>> Function()? listConnections,
   Future<List<InternetAddress>> Function(String) lookup =
       InternetAddress.lookup,
   Future<DiagnosticsHttpResponse?> Function({
@@ -117,6 +133,7 @@ Future<JsonMap> probeTraceTarget(
         required Duration timeout,
         int? mixedPort,
         InternetAddress? pinnedAddress,
+        DiagnosticsOnHeaders? onHeaders,
       })
       httpGet =
       diagnosticsHttpGet,
@@ -151,6 +168,13 @@ Future<JsonMap> probeTraceTarget(
     }
     if (left() <= Duration.zero) return failure('Probe timeout');
     final capture = _TraceCapture(uri);
+    final routeClock = Stopwatch();
+    Duration routeWait() => Duration(
+      milliseconds: (300 - routeClock.elapsedMilliseconds).clamp(
+        0,
+        left().inMilliseconds.clamp(0, 300),
+      ),
+    );
     coreEventManager.addListener(capture);
     try {
       CoreEventTypeLease.acquire(CoreEventType.request, capture);
@@ -159,10 +183,28 @@ Future<JsonMap> probeTraceTarget(
         timeout: left(),
         mixedPort: port,
         pinnedAddress: pinnedAddress,
+        onHeaders: (_) async {
+          // Some cores never emit request events. Snapshot before the HTTP
+          // client drains the response and closes the mixed-port connection.
+          if (!viaProxy || capture.hit.isCompleted || left() <= Duration.zero) {
+            return;
+          }
+          routeClock.start();
+          try {
+            final connections =
+                await (listConnections ?? coreController.getConnections)()
+                    .timeout(routeWait());
+            capture.matchLiveConnections(connections);
+          } catch (_) {
+            // Keep the HTTP result and allow a late request event.
+          } finally {
+            routeClock.stop();
+          }
+        },
       ).timeout(left());
       if (reply == null) return failure('No HTTP response');
       final route = await capture.hit.future.timeout(
-        Duration(milliseconds: left().inMilliseconds.clamp(0, 300)),
+        routeWait(),
         onTimeout: () => null,
       );
       return {
