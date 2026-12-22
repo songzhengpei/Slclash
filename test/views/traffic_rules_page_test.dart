@@ -181,10 +181,10 @@ void main() {
     expect(c.read(configOverridesProvider).global, isEmpty);
     c.read(patchClashConfigProvider.notifier).update((p) => p.copyWith(mode: Mode.direct));
     await tester.pumpAndSettle();
-    expect(c.read(effectiveModeProvider), Mode.direct);
+    expect(c.read(effectiveModeProvider), Mode.rule);
     expect(
       tester.widget<SurgeSegmentedControl<String>>(find.byType(SurgeSegmentedControl<String>)).value,
-      'direct',
+      'rule',
     );
   });
 

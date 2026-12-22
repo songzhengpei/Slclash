@@ -1,6 +1,7 @@
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -103,10 +104,10 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
 
     final all = global;
     final scope = all ? null : config.scopeKey;
-    final modified =
-        (all ? data.global : local?.fields ?? const <String, dynamic>{}).keys
-            .where((key) => key == 'hosts' || key.startsWith('dns.'))
-            .toSet();
+    final modified = modifiedConfigKeys(
+      data, all, owner,
+      globalAllowedKeys.where((key) => key == 'hosts' || key.startsWith('dns.')),
+    );
     void save(Map<String, dynamic> values) => editConfigOverrides(ref, widget.profile.id, all, scope, values);
     void reset(Set<String> keys) => save({for (final k in keys) k: null});
     VoidCallback? follow(String key) =>

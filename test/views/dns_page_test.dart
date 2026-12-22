@@ -377,7 +377,7 @@ void main() {
     await _press(tester, '节点域名 DNS');
     await tester.enterText(find.byType(TextField), 'https://resolver.example/dns-query?token=private');
     await _press(tester, '保存');
-    expect(find.text('共用地址不能包含账号或密钥'), findsOneWidget);
+    expect(find.text('含个人路径、参数或认证信息的 DNS 仅支持在当前订阅中设置'), findsOneWidget);
     expect(container.read(configOverridesProvider).global, isEmpty);
   });
 

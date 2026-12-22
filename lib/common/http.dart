@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 String formatNetworkRouteLog(Uri url, {required bool proxy}) =>
     'network-route host=${url.host} scheme=${url.scheme} proxy=$proxy';
@@ -18,9 +17,7 @@ class FlClashHttpOverrides extends HttpOverrides {
     final suspend = ref.read(suspendProvider);
     commonPrint.log(formatNetworkRouteLog(url, proxy: isStart));
     if (!isStart || suspend) return 'DIRECT';
-    final mixedPort = ref.read(
-      patchClashConfigProvider.select((state) => state.mixedPort),
-    );
+    final mixedPort = ref.read(effectiveMixedPortProvider);
     return 'PROXY localhost:$mixedPort';
   }
 

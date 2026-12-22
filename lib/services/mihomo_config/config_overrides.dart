@@ -8,17 +8,13 @@ const globalAllowedKeys = {
   'dns.enable',
   'dns.enhanced-mode',
   'dns.ipv6',
-  'dns.nameserver',
-  'dns.fallback',
-  'dns.default-nameserver',
+  ...sharedDnsServerKeys,
   'dns.respect-rules',
   'dns.use-hosts',
   'dns.prefer-h3',
   'dns.use-system-hosts',
   'dns.fake-ip-range',
   'dns.fake-ip-filter',
-  'dns.proxy-server-nameserver',
-  'dns.nameserver-policy',
   'dns.fallback-filter.geoip',
   'dns.fallback-filter.geoip-code',
   'dns.fallback-filter.geosite',
@@ -87,6 +83,57 @@ bool isSafeSharedDnsText(String value) {
     return false;
   }
 }
+
+const sharedDnsServerKeys = {
+  'dns.nameserver',
+  'dns.fallback',
+  'dns.default-nameserver',
+  'dns.proxy-server-nameserver',
+  'dns.nameserver-policy',
+};
+
+final _serverEndpoint = RegExp(r'^([a-z0-9]+)://([^/]*)(.*)$', caseSensitive: false);
+final _unsafeEndpoint = RegExp(r'[\s\x00-\x1f\x7f@?%\\]');
+final _fragment = RegExp(r'^(?:h3=(?:true|false)|[\w.\-\u0080-\uffff]+)$');
+const _privateDomains = ['dns.nextdns.io', 'dns.controld.com', 'd.adguard-dns.com'];
+
+bool isSafeSharedDnsServer(String value) {
+  if (value.isEmpty || _unsafeEndpoint.hasMatch(value)) return false;
+  final parts = value.split('#');
+  if (parts.length > 2 ||
+      (parts.length == 2 && !parts.last.split('&').every(_fragment.hasMatch))) {
+    return false;
+  }
+  final address = parts.first;
+  if (address == 'system://' || InternetAddress.tryParse(address) != null) return true;
+
+  final match = _serverEndpoint.firstMatch(address);
+  final scheme = match?[1]?.toLowerCase();
+  final authority = match?[2] ?? address;
+  final path = match?[3] ?? '';
+  if (scheme == 'dhcp') {
+    return path.isEmpty && RegExp(r'^[\w.-]*$').hasMatch(authority);
+  }
+  if (scheme != null) {
+    if (const {'http', 'https', 'h3'}.contains(scheme)) {
+      if (!const {'', '/', '/dns-query'}.contains(path)) return false;
+    } else if (!const {'tls', 'quic', 'tcp', 'udp'}.contains(scheme) || path.isNotEmpty) {
+      return false;
+    }
+  }
+
+  final uri = Uri.tryParse('udp://$authority');
+  if (uri == null || uri.host.isEmpty || uri.path.isNotEmpty || authority.endsWith(':')) return false;
+  if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) return false;
+  if (InternetAddress.tryParse(uri.host) != null) return true;
+  if (scheme == null) return false;
+  final host = uri.host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+  if (host.split('.').any((label) => !RegExp(r'^[a-z0-9-]+$').hasMatch(label))) return false;
+  return !_privateDomains.any((suffix) => host.endsWith('.$suffix'));
+}
+
+bool _safeServers(dynamic value) =>
+    value is List && value.every((item) => item is String && isSafeSharedDnsServer(item));
 
 bool _safeList(dynamic value) => value is List && value.every(_safeText);
 
@@ -215,12 +262,16 @@ bool _allowed(String key, dynamic value) {
     'dns.nameserver' ||
     'dns.fallback' ||
     'dns.default-nameserver' ||
-    'dns.proxy-server-nameserver' ||
+    'dns.proxy-server-nameserver' => _safeServers(value),
     'dns.fake-ip-filter' ||
     'dns.fallback-filter.geosite' ||
     'dns.fallback-filter.ipcidr' ||
     'dns.fallback-filter.domain' => _safeList(value),
-    'hosts' || 'dns.nameserver-policy' =>
+    'dns.nameserver-policy' =>
+      value is Map && value.entries.every((e) =>
+          _safeText(e.key) &&
+          (e.value is String ? isSafeSharedDnsServer(e.value) : _safeServers(e.value))),
+    'hosts' =>
       value is Map &&
           value.entries.every(
             (entry) =>
@@ -238,22 +289,17 @@ class ProfileOverrideEntry {
   final Map<String, dynamic> fields;
   final String? yamlPatch;
 
-  // Older advanced drafts can set routing keys too. Never edit the subscription.
-  late final Map<String, dynamic> routingPatch = _routingPatch();
-  Map<String, dynamic> _routingPatch() {
-    if (yamlPatch == null) return const {};
+  // Parse once per immutable entry. Keep malformed imported drafts for the
+  // pipeline to report rather than silently discarding user text.
+  late final YamlMap? patchMap = _parsePatch();
+  YamlMap? _parsePatch() {
+    if (yamlPatch == null) return null;
     try {
       final root = loadYaml(yamlPatch!);
-      if (root is Map) {
-        return Map.unmodifiable({
-          for (final key in ['mode', 'rules'])
-            if (root.containsKey(key)) key: root[key],
-        });
-      }
+      return root is YamlMap ? root : null;
     } on YamlException {
-      // A malformed imported draft will be reported by the pipeline.
+      return null;
     }
-    return const {};
   }
 
   factory ProfileOverrideEntry.fromJson(Map<String, dynamic> json) =>
@@ -327,16 +373,36 @@ class ConfigOverrides {
     );
   }
 
-  // Remove only a conflicting top-level routing key, keeping comments and
-  // unrelated user edits. Fail closed if an alias prevents a safe removal.
-  ConfigOverrides withoutRoutingPatch(String scope, String key) {
+  bool hasYamlPatchPath(String scope, List<String> path) {
+    dynamic node = profiles[scope]?.patchMap;
+    for (final part in path) {
+      if (node is! Map || !node.containsKey(part)) return false;
+      node = node[part];
+    }
+    return path.isNotEmpty;
+  }
+
+  ConfigOverrides withoutYamlPatchPath(String scope, List<String> path) {
     final entry = profiles[scope];
-    if (entry == null || !entry.routingPatch.containsKey(key)) return this;
-    final editor = YamlEditor(entry.yamlPatch!);
-    editor.remove([key]);
-    final remaining = editor.toString();
-    final parsed = loadYaml(remaining);
-    return setYamlPatch(scope, parsed == null || (parsed is Map && parsed.isEmpty) ? null : remaining);
+    if (entry?.yamlPatch == null || path.isEmpty) return this;
+    final text = entry!.yamlPatch!;
+    final root = entry.patchMap;
+    if (root == null) throw const FormatException('Invalid YAML patch');
+    if (!hasYamlPatchPath(scope, path)) return this;
+
+    // Check the full path for aliases before pruning any empty ancestors.
+    final editor = YamlEditor(text)..remove(path);
+    var parent = root;
+    var depth = 1;
+    for (var i = 1; i < path.length; i++) {
+      parent = parent[path[i - 1]] as YamlMap;
+      if (parent.length > 1) depth = i + 1;
+    }
+    if (depth == 1 && root.length == 1) return setYamlPatch(scope, null);
+    final result = depth == path.length
+        ? editor
+        : (YamlEditor(text)..remove(path.take(depth)));
+    return setYamlPatch(scope, result.toString());
   }
 
   ConfigOverrides clearField(String key, {String? scope}) {

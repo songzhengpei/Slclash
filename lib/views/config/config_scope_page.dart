@@ -58,11 +58,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
     final edits = ref.watch(configOverridesProvider);
     final actual = profile == null ? null : ref.watch(effectiveConfigProvider);
     final effective = profile == null
-        ? synthesizeEffectiveConfig(
-            source: const {},
-            overrides: edits,
-            patch: defaultClashConfig.copyWith(mode: ref.watch(patchClashConfigProvider.select((p) => p.mode))),
-          )
+        ? synthesizeEffectiveConfig(source: const {}, overrides: edits)
         : actual?.value;
     final owner = effective?.scopeKey;
     final local = edits.profiles[owner];
@@ -75,12 +71,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         shared?.hasError != true &&
         config.scopeKey == owner &&
         (owner == null || owner.startsWith('$id:'));
-    final fields = all ? edits.global : local?.fields ?? const <String, dynamic>{};
-    final modified = {
-      ...fields.keys.where(widget.keys.contains),
-      if (!all && local != null && widget.keys.contains('mode'))
-        ...local.routingPatch.keys.where(widget.keys.contains),
-    };
+    final modified = modifiedConfigKeys(edits, all, owner, widget.keys);
     final surge = SurgeTheme.of(context);
     String t(String zh, String en) => settingsText(context, zh, en);
     void save(Map<String, dynamic> changes) {

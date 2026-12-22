@@ -94,7 +94,7 @@ void main() {
       expect(minimal.field(['dns', name]).source, FieldSource.appDefault);
       expect(
         complete.field(['dns', name]).source,
-        isNot(FieldSource.appDefault),
+        name == 'enhanced-mode' ? FieldSource.appDefault : isNot(FieldSource.appDefault),
       );
     }
     for (final name in [

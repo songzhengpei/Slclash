@@ -12,6 +12,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
 import 'config_dialogs.dart';
+import 'config_override_actions.dart' show privateDnsMessage;
 
 const _primary = 'dns.nameserver';
 const _bootstrap = 'dns.default-nameserver';
@@ -24,7 +25,8 @@ const _equality = DeepCollectionEquality();
 bool _validServer(String server) {
   final address = server.split('#').first;
   if (InternetAddress.tryParse(address) != null) return true;
-  if (address == 'system' || address == 'system://') return true;
+  if (address == 'system' || address == 'system://' || address == 'dhcp://') return true;
+  if (address.startsWith('sdns://')) return RegExp(r'^sdns://[a-zA-Z0-9_-]+=*$').hasMatch(address);
   if (address.contains(RegExp(r'\s'))) return false;
   final uri = Uri.tryParse(
     address.contains('://') ? address : 'udp://$address',
@@ -39,7 +41,7 @@ bool _validServer(String server) {
       InternetAddress.tryParse(uri.host) == null) {
     return false;
   }
-  const protocols = {'udp', 'tcp', 'tls', 'https', 'http', 'quic'};
+  const protocols = {'udp', 'tcp', 'tls', 'https', 'http', 'h3', 'quic'};
   const special = {'dhcp', 'rcode', 'ts', 'tailscale', 'et', 'easytier'};
   return protocols.contains(uri.scheme) || special.contains(uri.scheme);
 }
@@ -136,8 +138,10 @@ class DnsEditors {
     return null;
   }
 
-  String? _checkServer(String address) =>
-      _checkText(address) ?? (_validServer(address) ? null : '请检查服务器地址');
+  String? _checkServer(String address) {
+    if (global && !isSafeSharedDnsServer(address)) return privateDnsMessage;
+    return _validServer(address) ? null : '请检查服务器地址';
+  }
 
   void servers(String key, String title) {
     final fallback = key == 'dns.fallback';
@@ -150,6 +154,7 @@ class DnsEditors {
         hint: key == _bootstrap ? '仅用于解析上方加密 DNS 域名的纯 IP 服务器' : null,
         validate: (address) {
           if (key != _bootstrap) return _checkServer(address);
+          if (global && !isSafeSharedDnsServer(address)) return privateDnsMessage;
           // Keep previously supplied encrypted bootstrap endpoints untouched.
           if (values.contains(address) ||
               InternetAddress.tryParse(address) != null) {

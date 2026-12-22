@@ -37,8 +37,8 @@ class AdvancedPage extends StatelessWidget {
       clearMessage: (all) {
         final scope = all ? t('所有订阅共用', 'shared') : t('当前订阅', 'current profile');
         return t(
-          '仅清空$scope的高级设置覆写，保留覆写 YAML、DNS、网络和端口设置。',
-          'Clear only $scope advanced overrides? Keep override YAML, DNS, network and port settings.',
+          '仅清空$scope的高级设置覆写，保留覆写 YAML 中的其他内容、DNS、网络和端口设置。',
+          'Clear only $scope advanced overrides? Keep other YAML entries, DNS, network and port settings.',
         );
       },
       builder: _sections,

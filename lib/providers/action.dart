@@ -1736,11 +1736,11 @@ class SetupAction extends _$SetupAction {
     var edits = ref.read(configOverridesProvider);
     if (id != null && edits.profiles.keys.any((key) => key.startsWith('$id:'))) {
       try {
-        final scope = ref.read(activeModeScopeProvider) ?? await ref.read(overrideScopeProvider.future);
+        final scope = ref.read(activeOverrideScopeProvider) ?? await ref.read(overrideScopeProvider.future);
         if (!ref.mounted || request != _modeRequest || ref.read(currentProfileProvider)?.id != id) return;
         edits = ref.read(configOverridesProvider);
         if (scope != null && scope.startsWith('$id:')) {
-          edits = edits.withoutRoutingPatch(scope, 'mode').clearField('mode', scope: scope);
+          edits = edits.withoutYamlPatchPath(scope, const ['mode']).clearField('mode', scope: scope);
         }
       } catch (_) {
         if (ref.mounted && request == _modeRequest) showSettingsMessage('无法切换模式，请检查当前订阅的高级覆写');

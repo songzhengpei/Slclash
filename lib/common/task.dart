@@ -160,7 +160,7 @@ Future<EffectiveConfig> _makeRealProfileTask(
   rawConfig['rules'] = rules;
   return synthesizeEffectiveConfig(
     source: rawConfig,
-    patch: data.realPatchConfig,
+    patch: defaultClashConfig.copyWith(tun: data.realPatchConfig.tun),
     appendSystemDns: data.appendSystemDns,
     defaultUA: data.defaultUA,
     providerDirectory: cache.directory,

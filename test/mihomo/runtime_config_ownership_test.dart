@@ -64,16 +64,16 @@ Future<Map<String, dynamic>> _materialize(
 
 void main() {
 
-  test('all eight independent IPv6 combinations reach materializer and VPN', () async {
+  test('IPv6 overrides reach the materializer independently of legacy VPN and patch flags', () async {
     for (final capture in [false, true]) {
       for (final core in [false, true]) {
         for (final aaaa in [false, true]) {
           final config = const Config(themeProps: defaultThemeProps)
               .copyWith.vpnProps(ipv6: capture)
-              .copyWith.patchClashConfig(ipv6: core)
+              .copyWith.patchClashConfig(ipv6: !core)
               .copyWith.patchClashConfig.dns(ipv6: aaaa);
           final output = await _materialize({'dns': {'enable': true}},
-              patch: config.patchClashConfig, fields: {'dns.ipv6': aaaa});
+              patch: config.patchClashConfig, fields: {'ipv6': core, 'dns.ipv6': aaaa});
           expect(settingsVpnOptions(config).ipv6, capture);
           expect(output['ipv6'], core);
           expect((output['dns'] as Map)['ipv6'], core && aaaa);
@@ -137,7 +137,7 @@ void main() {
         );
         final geoXUrl = output['geox-url'] as Map;
         expect(geoXUrl['mmdb'], 'source-mmdb');
-        expect(geoXUrl['asn'], 'app-asn');
+        expect(geoXUrl['asn'], defaultClashConfig.geoXUrl.asn);
         expect(geoXUrl['future-dataset'], 'keep');
         expect(geoXUrl['future-nested'], {'enabled': true});
       },
@@ -223,15 +223,12 @@ void main() {
         // Empty nameserverPolicy keeps the validity fixture free of
         // geosite:cn, which requires a local GeoSite.dat that CI-host
         // config.Parse cannot load.
-        const validityPatch = PatchClashConfig(
-          dns: Dns(
-            nameserverPolicy: {},
-            fallbackFilter: FallbackFilter(geoip: false, geosite: []),
-          ),
-        );
         final output = await _materialize(
           _fixture('tun_ownership.yaml'),
-          patch: validityPatch,
+          fields: const {
+            'dns.nameserver-policy': <String, dynamic>{},
+            'dns.fallback-filter.geoip': false,
+          },
           writeTo: p.join(
             'build',
             'mihomo-runtime-fixtures',
@@ -366,7 +363,7 @@ void main() {
       final output = await _materialize(input, patch: ownedPatch);
       final dns = output['dns'] as Map;
       expect(dns['enable'], isTrue);
-      expect(dns['nameserver'], ['https://doh.pub/dns-query', 'system://']);
+      expect(dns['nameserver'], [...defaultDns.nameserver, 'system://']);
     });
 
     test('appendSystemDns adds exactly one system resolver', () async {
@@ -396,7 +393,7 @@ void main() {
       final input = _fixture('dns_ownership.yaml')..['dns']['ipv6'] = true;
       final output = await _materialize(
         input,
-        patch: const PatchClashConfig(ipv6: true),
+        fields: const {'ipv6': true},
       );
       expect((output['dns'] as Map)['ipv6'], isTrue);
       expect((output['dns'] as Map)['nameserver'], ['1.1.1.1']);
@@ -432,15 +429,8 @@ void main() {
         // Empty nameserverPolicy keeps the validity fixture free of
         // geosite:cn, which requires a local GeoSite.dat that CI-host
         // config.Parse cannot load.
-        const validityPatch = PatchClashConfig(
-          dns: Dns(
-            nameserverPolicy: {},
-            fallbackFilter: FallbackFilter(geoip: false, geosite: []),
-          ),
-        );
         final output = await _materialize(
           _fixture('dns_ownership.yaml'),
-          patch: validityPatch,
           fields: const {
             'dns.nameserver-policy': <String, dynamic>{},
             'dns.fallback-filter.geoip': false,

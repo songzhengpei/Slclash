@@ -187,7 +187,7 @@ final class UpdateParamsProvider
   }
 }
 
-String _$updateParamsHash() => r'4a76fe28e0af6266a9e57f2df727269ddb756c1d';
+String _$updateParamsHash() => r'62133e8daae79282c2556f31f12c19cc7050e4fb';
 
 @ProviderFor(vpnState)
 final vpnStateProvider = VpnStateProvider._();

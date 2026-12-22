@@ -2,6 +2,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
@@ -64,9 +65,10 @@ class _NetworkSettingsState extends ConsumerState<_NetworkSettings> {
         : current && preview?.hasError == false && preview?.value?.scopeKey == owner
         ? preview?.value
         : null;
-    final modified = (all ? edits.global : local?.fields ?? const <String, dynamic>{}).keys
-        .where((key) => key == 'ipv6' || key.startsWith('sniffer.'))
-        .toSet();
+    final modified = modifiedConfigKeys(
+      edits, all, owner,
+      globalAllowedKeys.where((key) => key == 'ipv6' || key.startsWith('sniffer.')),
+    );
     void save(Map<String, dynamic> changes) =>
         editConfigOverrides(ref, profile?.id, all, all ? null : owner, changes);
     final editors = NetworkEditors(ref);

@@ -35,7 +35,10 @@ MihomoConfigMap _dnsDefaults(Dns dns) => dns.toJson()
   }
   ..['fallback-filter'] = dns.fallbackFilter.toJson();
 
-MihomoConfigMap _defaults(PatchClashConfig patch, String ua, bool automatic) {
+MihomoConfigMap _defaults(Tun tun, String ua, bool automatic) {
+  // Only the device TUN belongs to the legacy patch. Never inherit old
+  // desktop preferences or DNS credentials when a profile omits a field.
+  const patch = defaultClashConfig;
   final dns = _dnsDefaults(patch.dns);
   dns['enable'] = true;
   dns['nameserver'] = {...patch.dns.nameserver, 'system://'}.toList();
@@ -56,7 +59,11 @@ MihomoConfigMap _defaults(PatchClashConfig patch, String ua, bool automatic) {
   return patch.toJson()
     ..['global-ua'] = patch.globalUa ?? ua
     ..['geox-url'] = patch.geoXUrl.toJson()
-    ..['tun'] = patch.tun.toJson()
+    ..['tun'] = tun.toJson()
+    ..['tcp-concurrent'] = false
+    ..['unified-delay'] = false
+    ..['log-level'] = 'info'
+    ..['find-process-mode'] = 'strict'
     ..['dns'] = dns
     ..['hosts'] = {
       for (final h in patch.hosts.entries)
@@ -93,7 +100,7 @@ EffectiveConfig synthesizeEffectiveConfig({
   final base = profileBase(source, normalized);
   final config = Map<String, dynamic>.of(base);
   final automatic = base['dns']?['enable'] != true;
-  final defaults = _defaults(patch, defaultUA, automatic);
+  final defaults = _defaults(patch.tun, defaultUA, automatic);
   final origins = <String, FieldSource>{};
   final mergedMaps = <String>{};
   final constraints = <String, String>{};
@@ -114,9 +121,12 @@ EffectiveConfig synthesizeEffectiveConfig({
   if (automatic) {
     dns['enable'] = true;
     origins['dns.enable'] = FieldSource.appDefault;
-    for (final key in ['enhanced-mode', 'default-nameserver']) {
-      if (supplied?[key] == null) origins['dns.$key'] = FieldSource.appDefault;
+    if (supplied?['default-nameserver'] == null) {
+      origins['dns.default-nameserver'] = FieldSource.appDefault;
     }
+  }
+  if (supplied?['enhanced-mode'] == null) {
+    origins['dns.enhanced-mode'] = FieldSource.appDefault;
   }
   if (supplied?['nameserver'] == null || (dns['nameserver'] as List).isEmpty) {
     dns['nameserver'] = defaults['dns']['nameserver'];

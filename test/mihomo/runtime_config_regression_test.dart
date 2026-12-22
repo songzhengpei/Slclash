@@ -85,14 +85,18 @@ void main() {
         'real_source_preservation.yaml',
       ];
       for (final name in fixtures) {
+        final input = _fixture(name);
+        // Only replace generated defaults that would load GeoSite.dat on CI.
         await _materialize(
-          _fixture(name),
-          patch: const PatchClashConfig(
-            dns: Dns(
-              nameserverPolicy: {},
-              fallbackFilter: FallbackFilter(geoip: false, geosite: []),
-            ),
-          ),
+          input,
+          fields: {
+            if (input['dns']?['enable'] != true) ...{
+              if (input['dns']?['nameserver-policy'] == null)
+                'dns.nameserver-policy': <String, dynamic>{},
+              if (input['dns']?['fallback-filter']?['geoip'] == null)
+                'dns.fallback-filter.geoip': false,
+            },
+          },
           writeTo: p.join('build', 'mihomo-runtime-fixtures', name),
         );
       }
@@ -118,7 +122,16 @@ void main() {
         logLevel: LogLevel.warning,
         ipv6: true,
       );
-      final output = await _materialize(_fixture('base.yaml'), patch: patch);
+      final input = _fixture('base.yaml');
+      final inherited = await _materialize(input, patch: patch);
+      expect(inherited, await _materialize(input));
+      final output = await _materialize(
+        {...input, 'redir-port': 17893, 'tproxy-port': 17894},
+        fields: const {
+          'mixed-port': 17890, 'socks-port': 17891, 'port': 17892,
+          'mode': 'global', 'allow-lan': true, 'log-level': 'warning', 'ipv6': true,
+        },
+      );
       expect(output['mixed-port'], 17890);
       expect(output['socks-port'], 17891);
       expect(output['port'], 17892);

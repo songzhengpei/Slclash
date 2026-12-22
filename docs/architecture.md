@@ -13,11 +13,15 @@
 
 - [ConfigPipeline](../lib/services/mihomo_config/config_pipeline.dart) 以[同一份订阅快照](../lib/services/mihomo_config/source_config.dart)的原文和 Mihomo 归一化结果为底，保留原文独有的字段。`proxies`、`proxy-groups`、`listeners` 中的对象按 `name` 合并。合成和预览均不改写订阅原文。
 - 按订阅设置[应用附加规则、自定义策略组与规则或脚本](../lib/providers/action.dart)，再补齐移动端所需的 DNS、端口等缺项。随后依次应用 [ConfigOverrides](../lib/services/mihomo_config/config_overrides.dart) 的全局覆写和当前订阅覆写，最后处理端口避让、追加系统 DNS 和应用托管字段。
+- 旧版 `PatchClashConfig` 只提供本机 `tun` 参数。缺项按固定默认值补齐，不继承旧局域网开关、DNS 地址或端口。`tcp-concurrent` 与 `unified-delay` 默认关闭，`log-level` 为 `info`，`find-process-mode` 为 `strict`，这四项沿用内核默认值。缺少 `dns.enhanced-mode` 时客户端补入 `fake-ip` 并标注「自动补全」。
 - `ConfigOverrides.global` 只接受白名单内的非敏感设置。`ConfigOverrides.profiles[scopeKey]` 按订阅 ID 和来源标记隔离，先应用结构化 `fields`，再合并高级覆写 `yamlPatch`。同网址刷新保留覆写，更换来源后不沿用旧覆写。
+- 设置页修改或恢复受高级覆写控制的字段时，[确认后移除冲突路径](../lib/views/config/config_override_actions.dart)并一次提交。保留其他键和注释。无法安全处理 YAML 别名时中止，交由用户在高级覆写中编辑。
+- [应用内请求](../lib/common/http.dart)、仪表盘诊断和更新参数通过 [effectiveMixedPortProvider](../lib/providers/state.dart) 读取已确认运行配置的混合端口。尚无运行记录时，依次查找当前订阅和全局覆写、合成结果、默认端口 7890。自动分配时使用避让后的端口。
 - [EffectiveConfig](../lib/services/mihomo_config/effective_config.dart) 提供运行与预览共用的 YAML。设置页通过 `EffectiveField` 读取生效值、配置值、来源和限制。顶层 `ipv6` 关闭时限制 `dns.ipv6`，保留用户设置的 DNS 解析偏好。
 - Android VPN 虚拟网卡的 IPv6 地址族跟随生效 YAML 的 `ipv6`。[启动和编辑设置](../lib/services/settings/settings_contract.dart)时从生效配置生成 VPN 参数。运行中地址族变化时重建网卡，[切换或刷新订阅](../android/service/src/main/java/com/follow/clash/service/ProfileIpv6.kt)时在同一会话锁内提交配置和网卡变更，提交失败时尝试恢复原网卡。
 - 仪表盘通过 [effectiveModeProvider](../lib/providers/state.dart) 与[流量与规则](../lib/views/config/traffic_rules_page.dart)使用同一生效模式。仪表盘切换模式时一次写入全局 `mode` 并清除当前订阅冲突的模式覆写，其他订阅的局部设置保留。
 - [设置应用队列](../lib/services/settings/settings_apply_queue.dart)分别跟踪已保存的偏好和已确认的运行配置。仅变更 `mode`、`allow-lan`、`log-level` 等热字段时，[运行提交](../lib/services/settings/settings_commit.dart)核对变更前后的 YAML，只发送已变更的字段。无法确认仅有热字段变化时重载配置。应用失败时按原会话和配置版本回退，保留后续编辑。
+- 共用 DNS 服务器和策略值只接受无凭据的标准端点。个人路径、查询参数、私有标识子域和 DNS Stamp 仅限当前订阅。域名过滤规则与 Hosts 单独校验。
 - `authentication` 只允许单订阅覆写。账号列表、[配置 YAML](../lib/views/config/yaml_studio_page.dart) 的原文与生效预览、差异对比和覆写编辑均[隐藏密码](../lib/views/config/authentication_mask.dart)。保存时只按原位置还原未改动的密码占位符。[规则集详情和分流页 YAML 摘要](../lib/views/config/traffic_rules_views.dart)仅展示规则集名称、类型、行为和来源协议与主机，省略凭据、路径、参数和请求头。
 
 入口：[订阅规则合成](../lib/common/task.dart) · [字段所有权](../lib/services/mihomo_config/runtime_config_patch.dart) · [配置提交](../lib/services/mihomo_config/runtime_config_commit.dart)

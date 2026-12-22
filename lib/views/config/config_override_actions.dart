@@ -9,6 +9,25 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'yaml_override_actions.dart';
+
+const privateDnsMessage = '含个人路径、参数或认证信息的 DNS 仅支持在当前订阅中设置';
+
+Set<String> modifiedConfigKeys(
+  ConfigOverrides edits,
+  bool all,
+  String? scope,
+  Iterable<String> keys,
+) => {
+  for (final key in keys)
+    if (all
+        ? edits.global.containsKey(key)
+        : scope != null &&
+            (edits.profiles[scope]?.fields.containsKey(key) == true ||
+                edits.hasYamlPatchPath(scope, key.split('.'))))
+      key,
+};
+
 /// The shared preview supplies the value to follow when a local edit is undone.
 Future<void> editConfigOverrides(
   WidgetRef ref,
@@ -47,7 +66,36 @@ Future<void> editConfigOverrides(
     globalState.showNotifier('订阅已更新，请重新编辑');
     return;
   }
-  var next = ref.read(configOverridesProvider);
+  final before = ref.read(configOverridesProvider);
+  var next = before;
+  if (!all && scope != null) {
+    final paths = [
+      for (final key in changes.keys)
+        if (before.hasYamlPatchPath(scope, key.split('.'))) key.split('.'),
+    ];
+    if (paths.isNotEmpty) {
+      final confirmed = await confirmOverrideAction(
+        context,
+        '解除高级覆写控制',
+        '该设置当前由高级覆写 YAML 控制，是否从高级覆写中移除此项并应用当前修改？（其余高级覆写内容将保留）',
+      );
+      if (!confirmed || !context.mounted) return;
+      if (ref.read(currentProfileProvider)?.id != id ||
+          ref.read(effectiveConfigProvider).value?.scopeKey != scope ||
+          ref.read(configOverridesProvider) != before) {
+        showSettingsMessage('订阅或设置已更新，请重新编辑');
+        return;
+      }
+      try {
+        for (final path in paths) {
+          next = next.withoutYamlPatchPath(scope, path);
+        }
+      } catch (_) {
+        showSettingsMessage('无法安全移除此项，请在「配置 YAML → 高级覆写」中手动编辑');
+        return;
+      }
+    }
+  }
   for (final entry in changes.entries) {
     final key = entry.key;
     final value = entry.value;
@@ -58,17 +106,11 @@ Future<void> editConfigOverrides(
       _ => inherited?.field<dynamic>(path).configuredValue,
     };
     final clear = value == null || (!all && const DeepCollectionEquality().equals(original, value));
-    if (scope != null && (key == 'mode' || key == 'rules')) {
-      try {
-        next = next.withoutRoutingPatch(scope, key);
-      } catch (_) {
-        showSettingsMessage('请先在高级覆写中移除 $key');
-        return;
-      }
-    }
     final updated = clear ? next.clearField(key, scope: scope) : next.setField(key, value, scope: scope);
     if (identical(updated, next)) {
-      globalState.showNotifier('请检查共用设置的格式，地址不能包含账号或密钥');
+      globalState.showNotifier(
+        all && sharedDnsServerKeys.contains(key) ? privateDnsMessage : '请检查共用设置的格式，地址不能包含账号或密钥',
+      );
       return;
     }
     next = updated;
