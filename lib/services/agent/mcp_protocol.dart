@@ -3,12 +3,23 @@ import 'dart:convert';
 
 typedef JsonMap = Map<String, dynamic>;
 
+/// A deliberately public explanation, never a raw platform exception.
+class McpToolFailure implements Exception {
+  const McpToolFailure(this.message);
+  final String message;
+}
+
 class McpTool {
   const McpTool(
     this.name,
     this.description,
     this.properties,
     this.call, {
+    this.required = const [],
+    this.validArguments,
+    this.readOnly = true,
+    this.destructive = false,
+    this.idempotent = true,
     this.openWorld = false,
   });
 
@@ -16,6 +27,11 @@ class McpTool {
   final String description;
   final Map<String, JsonMap> properties;
   final Future<JsonMap> Function(JsonMap) call;
+  final List<String> required;
+  final bool Function(JsonMap)? validArguments;
+  final bool readOnly;
+  final bool destructive;
+  final bool idempotent;
   final bool openWorld;
 
   JsonMap describe() => {
@@ -24,19 +40,19 @@ class McpTool {
     'inputSchema': {
       'type': 'object',
       'properties': properties,
-      'required': <String>[],
+      'required': required,
       'additionalProperties': false,
     },
     'annotations': {
-      'readOnlyHint': true,
-      'destructiveHint': false,
-      'idempotentHint': true,
+      'readOnlyHint': readOnly,
+      'destructiveHint': destructive,
+      'idempotentHint': idempotent,
       'openWorldHint': openWorld,
     },
   };
 
-  // The six tool schemas use only optional scalar properties.
   JsonMap validate(JsonMap args) {
+    if (!required.every(args.containsKey)) throw const _InvalidParameters();
     for (final entry in args.entries) {
       final schema = properties[entry.key];
       final value = entry.value;
@@ -46,18 +62,36 @@ class McpTool {
               (schema?['minimum'] == null || value >= schema!['minimum']) &&
               (schema?['maximum'] == null || value <= schema!['maximum']),
         'boolean' => value is bool,
-        'string' => value is String,
+        'string' =>
+          value is String && value.trim().length >= (schema?['minLength'] ?? 0),
+        'array' =>
+          value is List &&
+              value.length >= (schema?['minItems'] ?? 0) &&
+              (schema?['maxItems'] == null ||
+                  value.length <= schema!['maxItems']) &&
+              schema?['items']?['type'] == 'string' &&
+              value.every(
+                (item) =>
+                    item is String &&
+                    item.trim().length >= (schema?['items']['minLength'] ?? 0),
+              ) &&
+              (schema?['uniqueItems'] != true ||
+                  value.toSet().length == value.length),
         _ => false,
       };
       if (!valid || schema?['enum']?.contains(value) == false) {
         throw const _InvalidParameters();
       }
     }
-    return {
+    final validated = <String, dynamic>{
       for (final p in properties.entries)
         if (p.value.containsKey('default')) p.key: p.value['default'],
       ...args,
     };
+    if (validArguments?.call(validated) == false) {
+      throw const _InvalidParameters();
+    }
+    return validated;
   }
 }
 
@@ -224,6 +258,8 @@ class McpProtocol {
       return _content(await tool.call(args).timeout(toolTimeout));
     } on TimeoutException {
       return _content({'error': 'Tool timeout'}, error: true);
+    } on McpToolFailure catch (failure) {
+      return _content({'error': failure.message}, error: true);
     } catch (_) {
       // Native and parser errors can contain raw credentials.
       return _content({'error': 'Tool execution failed'}, error: true);

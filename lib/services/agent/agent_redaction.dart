@@ -17,8 +17,6 @@ const configSections = [
 const _mask = '******';
 const _credentials = {
   'secret',
-  'external-controller',
-  'external-controller-tls',
   'password',
   'uuid',
   'private-key',
@@ -77,7 +75,7 @@ dynamic redactConfigValue(String key, dynamic value) {
           ]
         : _mask;
   }
-  if (_credentials.contains(lower)) return _mask;
+  if (_credentials.contains(lower)) return value == '' ? '' : _mask;
   if (value is List) {
     return [for (final item in value) redactConfigValue(key, item)];
   }

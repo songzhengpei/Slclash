@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart';
 
 class McpLogBuffer with CoreEventListener {
   McpLogBuffer({this.capacity = 500}) {
@@ -14,6 +15,8 @@ class McpLogBuffer with CoreEventListener {
   bool _capturing = false;
   bool get capturing => _capturing;
   int get bufferedCount => _logs.length;
+  final _count = ValueNotifier<int>(0);
+  ValueListenable<int> get count => _count;
 
   void start() {
     if (_capturing) return;
@@ -36,6 +39,7 @@ class McpLogBuffer with CoreEventListener {
       if (_logs.length == capacity) _logs.removeFirst();
       _logs.addLast(log);
     }
+    _count.value = _logs.length;
   }
 
   List<Log> query({String? level, String? text, int limit = 100}) {

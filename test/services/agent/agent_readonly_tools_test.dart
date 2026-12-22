@@ -87,7 +87,11 @@ void main() {
         if (section == 'all') {
           expect(data['authentication'].first, 'alice:••••••');
           expect(data['secret'], isNot('privateSecret'));
-          expect(jsonEncode(data), isNot(contains('0.0.0.0:9090')));
+          expect(data['external-controller'], '');
+          expect(
+            data['fields']['external-controller']['configuredValue'],
+            '0.0.0.0:9090',
+          );
           final node = data['proxies'].single;
           for (final key in credentialKeys) {
             expect(node[key], '******', reason: key);

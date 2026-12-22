@@ -242,19 +242,20 @@ class AgentReadonlyTools {
           'rule-providers': {
             if (providers != null)
               for (final p in providers.entries)
-                p.key: {
-                  for (final key in [
-                    'type',
-                    'behavior',
-                    'format',
-                    'interval',
-                    'path',
-                    'url',
-                    'header',
-                  ])
-                    if (p.value.containsKey(key))
-                      key: redactConfigValue(key, p.value[key]),
-                },
+                if (p.value is Map)
+                  p.key: {
+                    for (final key in [
+                      'type',
+                      'behavior',
+                      'format',
+                      'interval',
+                      'path',
+                      'url',
+                      'header',
+                    ])
+                      if (p.value.containsKey(key))
+                        key: redactConfigValue(key, p.value[key]),
+                  },
           },
         };
       }),

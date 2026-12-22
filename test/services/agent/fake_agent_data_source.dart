@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fl_clash/common/media_check_data.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/agent/agent_data_source.dart';
+import 'package:fl_clash/services/agent/agent_runtime_source.dart';
 import 'package:fl_clash/services/agent/mcp_protocol.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
@@ -96,6 +99,152 @@ class FakeAgentDataSource implements AgentDataSource {
   int probes = 0;
   Completer<void>? barrier;
   final started = <String>{};
+
+  final controls = <JsonMap>[];
+  final selected = <(String, String)>[];
+  final checks = <(String, String)>[];
+  final measurements = <(String, String)>[];
+  final names = ['Provider HK', 'A', 'B', for (var i = 0; i < 32; i++) 'N$i'];
+  final delays = {'A': 120, 'Provider HK': 20, 'B': -1};
+  bool current = true;
+  bool confirm = true;
+  int inFlight = 0;
+  int peak = 0;
+  int cacheReads = 0;
+  Completer<void>? waitForDelay;
+
+  @override
+  Future<AgentProxySnapshot> proxySnapshot({
+    required bool includeLeaves,
+    required bool includeCache,
+  }) async {
+    if (includeCache) cacheReads++;
+    return AgentProxySnapshot(
+      current: () => current,
+      testUrl: 'https://test.example/',
+      data: ProxiesData(
+        proxies: {
+          'Asia': {
+            'type': 'Selector',
+            'now': 'A',
+            'all': ['A', 'B', 'Provider HK'],
+          },
+          'Big': {
+            'type': 'Selector',
+            'now': 'B',
+            'all': ['DIRECT', 'Asia', ...names],
+          },
+          'Balance': {
+            'type': 'LoadBalance',
+            'all': ['A', 'B'],
+          },
+        },
+        all: const ['Asia', 'Big', 'Balance'],
+      ),
+      leaves: [
+        if (includeLeaves)
+          for (final name in names) Proxy(name: name, type: 'Vmess'),
+      ],
+      delays: delays,
+      media: {
+        if (includeCache)
+          'Provider HK': MediaCheckCacheEntry(
+            key: '1::Provider HK',
+            profileId: 1,
+            profileLabel: 'demo',
+            proxyName: 'Provider HK',
+            samples: const [
+              MediaHealthSample(
+                checkedAt: 1,
+                delay: 36,
+                green: true,
+                chatGPT: false,
+              ),
+            ],
+            modeTimes: const {'gpt': 1},
+            lastResult: MediaCheckResult.fromJson({
+              'name': 'Provider HK',
+              'chatgpt': {'status': 'clean', 'region': 'HK'},
+            }),
+          ),
+      },
+    );
+  }
+
+  @override
+  Future<JsonMap> controlRuntime(
+    String action, {
+    Mode? mode,
+    LogLevel? logLevel,
+    String? connectionId,
+  }) async {
+    final command = <String, dynamic>{
+      'action': action,
+      'mode': ?mode?.name,
+      'logLevel': ?logLevel?.name,
+      'connectionId': ?connectionId,
+    };
+    controls.add(command);
+    return {
+      'sessionSnapshot': {'sessionId': 2},
+    };
+  }
+
+  @override
+  Future<int> measureDelay(String url, String name) async {
+    measurements.add((url, name));
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    try {
+      await waitForDelay?.future;
+      await Future<void>.delayed(Duration.zero);
+      return delays[name] ?? 200;
+    } finally {
+      inFlight--;
+    }
+  }
+
+  @override
+  Future<String?> selectProxy(
+    String group,
+    String proxy,
+    bool Function() current,
+  ) async {
+    if (!current()) throw StateError('stale');
+    selected.add((group, proxy));
+    return confirm ? proxy : null;
+  }
+
+  @override
+  Future<List<String>> probeMedia(
+    List<String> names,
+    String kind,
+    bool Function() current,
+  ) async {
+    final health = kind == 'health';
+    checks.addAll(names.map((name) => (kind, name)));
+    return [
+      for (final name in names)
+        jsonEncode({
+          'name': name,
+          'checked-at': 1000,
+          'chatgpt': {
+            'status': kind == 'gpt' ? 'clean' : 'skipped',
+            'region': 'HK',
+          },
+          'youtube': {
+            'status': kind == 'youtube' ? 'available' : 'skipped',
+            'region': 'JP',
+          },
+          'https': {
+            'total': health ? 3 : 0,
+            'success': health ? 1 : 0,
+            'delay': health ? 70 : -1,
+            'values': health ? [70] : [],
+          },
+        }),
+    ];
+  }
 
   @override
   ({int id, String name, String type}) get profile =>

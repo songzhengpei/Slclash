@@ -27,6 +27,7 @@ import 'config/scripts.dart';
 import 'config/traffic_rules_page.dart';
 import 'developer.dart';
 import 'hotkey.dart';
+import 'mcp_settings.dart';
 import 'theme.dart';
 import 'tools_icons.dart';
 import 'tools_settings.dart';
@@ -59,6 +60,7 @@ const _keywords = <ToolGlyph, List<String>>{
   ToolGlyph.scripts: ['覆写脚本', 'script', 'js'],
   ToolGlyph.advancedSettings: ['高级设置', 'yaml', '源码', '覆写 yaml', 'advanced', '内核参数'],
   ToolGlyph.app: ['应用程序', '启动', '统计', 'app'],
+  ToolGlyph.mcp: ['mcp', 'ai', 'agent', 'codex', 'claude', 'cursor', 'antigravity'],
   ToolGlyph.theme: ['主题', '外观', '深色', 'theme'],
   ToolGlyph.language: ['语言', 'language'],
   ToolGlyph.backup: ['备份与恢复', '还原', 'webdav', 'backup', 'restore'],
@@ -255,6 +257,12 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         labels.backupAndRestore,
         copy('WebDAV · 本地导入导出', 'WebDAV · Local files'),
         open(const BackupAndRestore()),
+      ),
+      ToolEntry(
+        ToolGlyph.mcp,
+        copy('AI / MCP 服务', 'AI / MCP service'),
+        copy('桌面接入 · 排障与控制', 'Desktop access · Diagnostics'),
+        open(const McpSettingsPage()),
       ),
       if (system.isDesktop)
         ToolEntry(ToolGlyph.keyboard, labels.hotkeyManagement, null, open(const HotKeyView())),

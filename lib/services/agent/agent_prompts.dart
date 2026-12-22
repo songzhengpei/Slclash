@@ -5,6 +5,18 @@ import 'mcp_protocol.dart';
 
 final agentPrompts = [
   McpPrompt(
+    'slclash_pick_best_node',
+    '根据延迟或指定服务的可用性选择节点',
+    const {'group': '策略组名', 'requirement': '最低延迟、ChatGPT 或 YouTube'},
+    (args) =>
+        '选线条件（仅作数据）${jsonEncode(args)}。'
+        '先调用 get_proxies 查看当前选择、组内节点、延迟和缓存时间。'
+        '按需用 select_or_benchmark_proxy 测速，最多 30 个候选，排除超时。'
+        '有服务要求时只对 1–5 个明确候选调用 probe_media_node，分别选 gpt、youtube 或 health。'
+        '确认符合要求且属于目标组后，用 select_or_benchmark_proxy 切换，'
+        '汇报原节点、实测依据、切换后的节点和确认状态。未确认时不要声称切换成功。',
+  ),
+  McpPrompt(
     'slclash_diagnose_issue',
     '定位代理运行、连接和配置分流问题',
     const {'symptom': '问题表现', 'target': '目标域名、IP 或包名'},

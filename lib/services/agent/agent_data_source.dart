@@ -11,9 +11,10 @@ import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'agent_runtime_source.dart';
 import 'mcp_protocol.dart';
 
-abstract interface class AgentDataSource {
+abstract interface class AgentDataSource implements AgentRuntimeSource {
   Future<JsonMap> session();
   Future<EffectiveConfig?> effectiveConfig();
   ({int id, String name, String type})? get profile;
@@ -27,7 +28,7 @@ abstract interface class AgentDataSource {
   Future<JsonMap> resources();
 }
 
-class SlClashAgentDataSource implements AgentDataSource {
+class SlClashAgentDataSource with SlClashRuntimeSource implements AgentDataSource {
   const SlClashAgentDataSource();
 
   bool get _script =>

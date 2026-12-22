@@ -1,0 +1,258 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fl_clash/common/network.dart';
+import 'package:fl_clash/plugins/service.dart';
+import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/smart_auto_stop.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'agent_service.dart';
+import 'mcp_settings.dart';
+
+export 'mcp_settings.dart';
+
+enum McpStatus { stopped, starting, running, error }
+
+class McpState {
+  const McpState({
+    this.ready = false,
+    this.settings = const McpSettings(),
+    this.status = McpStatus.stopped,
+    this.error,
+    this.lanIps = const [],
+  });
+
+  final bool ready;
+  final McpSettings settings;
+  final McpStatus status;
+  final String? error;
+  final List<String> lanIps;
+
+  String? get listeningAddress =>
+      status == McpStatus.running ? '${settings.host}:${settings.port}' : null;
+
+  String get recommendedHost =>
+      settings.allowLan && lanIps.isNotEmpty ? lanIps.first : '127.0.0.1';
+
+  String get url => settings.urlFor(recommendedHost);
+
+  McpState withAddresses(List<String> ips) => McpState(
+    ready: ready,
+    settings: settings,
+    status: status,
+    error: error,
+    lanIps: List.unmodifiable(ips),
+  );
+}
+
+final mcpSettingsStoreProvider = Provider((_) => McpSettingsStore());
+
+final mcpAddressesProvider = Provider<Future<List<String>> Function()>(
+  (_) => _localAddresses,
+);
+
+Future<List<String>> _localAddresses() async {
+  List<String>? native;
+  try {
+    native = await service?.getLocalIpAddresses().timeout(
+      const Duration(seconds: 2),
+    );
+    if (native != null && native.length == 1) return native;
+  } catch (_) {
+    // The service channel may not yet be attached.
+  }
+  try {
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+    );
+    // A phone can have Wi-Fi and cellular interfaces up simultaneously.
+    // Keep Android's active address list, recommending Wi-Fi first.
+    final wifi = <String>{
+      for (final network in interfaces)
+        if (network.isWifi)
+          for (final ip in network.addresses) ip.address,
+    };
+    final active = native != null && native.isNotEmpty
+        ? native
+        : [
+            for (final network in interfaces)
+              if (!isFilteredNetworkInterface(network.name))
+                for (final ip in network.addresses) ip.address,
+          ];
+    return [
+      ...active.where(wifi.contains),
+      ...active.where((ip) => !wifi.contains(ip)),
+    ];
+  } catch (_) {
+    return native ?? const [];
+  }
+}
+
+final mcpControllerProvider =
+    NotifierProvider.autoDispose<McpController, McpState>(McpController.new);
+
+/// Listen only while the counter is visible. No timer or page-level log lease.
+final mcpLogCountProvider = Provider.autoDispose<int>((ref) {
+  if (ref.watch(mcpControllerProvider).status != McpStatus.running) return 0;
+  final count = ref.read(mcpControllerProvider.notifier)._service?.logs.count;
+  if (count == null) return 0;
+  count.addListener(ref.invalidateSelf);
+  ref.onDispose(() => count.removeListener(ref.invalidateSelf));
+  return count.value;
+});
+
+class McpController extends Notifier<McpState> {
+  AgentService? _service;
+  late Future<void> _pending;
+  int _addressRequest = 0;
+
+  @override
+  McpState build() {
+    ref.onDispose(() {
+      final active = _service;
+      _service = null;
+      if (active != null) {
+        _pending = active.stop().catchError((Object _) {});
+      }
+    });
+    ref.listen(connectivityResultsProvider, (_, _) {
+      unawaited(refreshAddresses());
+    });
+    ref.listen(appForegroundProvider, (_, foreground) {
+      if (foreground) unawaited(refreshAddresses());
+    });
+    _pending = Future.microtask(_restore);
+    return const McpState();
+  }
+
+  Future<void> get settled => _pending;
+
+  Future<void> _restore() async {
+    if (!ref.mounted) return;
+    try {
+      final settings = await ref.read(mcpSettingsStoreProvider).load();
+      if (ref.mounted) await _apply(settings);
+    } catch (_) {
+      if (!ref.mounted) return;
+      state = const McpState(
+        ready: true,
+        status: McpStatus.error,
+        error: '无法读取 MCP 设置，服务未开启',
+      );
+    }
+  }
+
+  Future<void> update({
+    bool? enabled,
+    bool? allowLan,
+    int? port,
+    String? bearerToken,
+  }) {
+    // Merge partial edits inside the queue so that rapid changes cannot
+    // restore an older port, token, or listener scope.
+    return _pending = _pending.then((_) async {
+      if (!ref.mounted) return;
+      final next = state.settings.copyWith(
+        enabled: enabled,
+        allowLan: allowLan,
+        port: port,
+        bearerToken: bearerToken,
+      );
+      final current = state.settings;
+      if (next.enabled == current.enabled &&
+          next.allowLan == current.allowLan &&
+          next.port == current.port &&
+          next.bearerToken == current.bearerToken &&
+          state.status != McpStatus.error) {
+        return;
+      }
+      try {
+        await ref.read(mcpSettingsStoreProvider).save(next);
+      } catch (_) {
+        // Never leave the old (possibly passwordless) listener active after
+        // a failed attempt to turn it off or change its credentials.
+        await _service?.stop();
+        if (!ref.mounted) return;
+        _service = null;
+        state = McpState(
+          ready: true,
+          settings: current,
+          lanIps: state.lanIps,
+          status: McpStatus.error,
+          error: 'MCP 设置未保存，服务已停止，请重试',
+        );
+        return;
+      }
+      if (ref.mounted) await _apply(next);
+    });
+  }
+
+  Future<void> _apply(McpSettings next) async {
+    final ips = next.allowLan ? state.lanIps : const <String>[];
+    state = McpState(
+      ready: true,
+      settings: next,
+      lanIps: ips,
+      status: next.enabled ? McpStatus.starting : McpStatus.stopped,
+    );
+    unawaited(refreshAddresses());
+    try {
+      await _service?.stop();
+      if (!ref.mounted) return;
+      _service = null;
+      if (!next.enabled) return;
+      final service = AgentService(config: next.serverConfig);
+      _service = service;
+      await service.start();
+      if (!ref.mounted) return;
+      state = McpState(
+        ready: true,
+        settings: next,
+        lanIps: state.lanIps,
+        status: McpStatus.running,
+      );
+    } catch (error) {
+      await _service?.stop();
+      if (!ref.mounted) return;
+      _service = null;
+      state = McpState(
+        ready: true,
+        settings: next,
+        lanIps: state.lanIps,
+        status: McpStatus.error,
+        error: error is SocketException
+            ? '无法监听端口 ${next.port}，请检查端口是否被占用'
+            : 'MCP 服务启动失败，请重试',
+      );
+    }
+  }
+
+  Future<void> refreshAddresses() async {
+    final request = ++_addressRequest;
+    if (!ref.mounted || !state.settings.allowLan) return;
+    final ips = <String>{};
+    try {
+      final addresses = await ref.read(mcpAddressesProvider)();
+      for (final value in addresses) {
+        final address = InternetAddress.tryParse(value);
+        if (address != null &&
+            address.type == InternetAddressType.IPv4 &&
+            !address.isLoopback &&
+            !address.isMulticast &&
+            !address.isLinkLocal &&
+            value != '0.0.0.0') {
+          ips.add(address.address);
+        }
+      }
+    } catch (_) {
+      // No usable address yet. Local access still works on a wildcard bind.
+    }
+    if (ref.mounted && request == _addressRequest) {
+      state = state.withAddresses(ips.toList());
+    }
+  }
+
+  String copyableClientConfig({String? hostOverride}) =>
+      state.settings.clientConfig(hostOverride ?? state.recommendedHost);
+}
