@@ -83,38 +83,39 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 | 9 | 遵循分流规则 / 优先 HTTP/3 / 启用自定义 Hosts / 启用系统 Hosts | `dns.respect-rules`、`dns.prefer-h3`、`dns.use-hosts`、`dns.use-system-hosts` | 订阅 | ✅ | 行内 Switch | 普通可选默认归 `coreDefault`（静默不贴补全） |
 | 10 | 追加系统 DNS | `networkProps.appendSystemDns` | **所有订阅** | — | 行内 Switch | 归入「所有订阅」视图，当前订阅页保持纯净 |
 
-### B. 网络与 VPN（M3，8 项）
+### B. 网络与 VPN（M3 / M3.5，与 DNS 页完全统一的「当前订阅 | 所有订阅」双视图）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 |
 |---|---|---|---|---|---|
-| 11 | Android VPN 接管 | `vpnProps.enable` | **本机** | — | 行内 Switch |
-| 12 | 系统代理 / 允许绕过 / 绕过域名 | `vpnProps.*` / `networkProps.bypassDomain` | **本机** | — | 行内 Switch + 居中清单弹窗 |
-| 13 | 智能暂停（可信网络 & 触发应用） | `vpnProps.smartAutoStop` | **本机** | — | 行内 Switch + 展开子项（居中清单弹窗 / 复用触发应用页） |
-| 14 | 手机 VPN IPv6 接管 | `vpnProps.ipv6` | **本机** | — | 行内 Switch |
-| 15 | 路由模式 & TUN 协议栈 | `networkProps.routeMode` / `tun.stack` | **本机** | — | 居中单选 + 自定义 CIDR 居中清单弹窗（不暴露无效 `tun.mtu`） |
-| 16 | 代理 IPv6（内核） | `ipv6` | 订阅 | ✅ | 行内 Switch（缺项移动端默认关标「自动补全」，清晰区分 VPN IPv6 与 DNS IPv6） |
-| 17 | 流量嗅探 | `sniffer.enable` | 订阅 | ✅ | 行内 Switch |
-| 18 | VPN 连接状态 | `VpnReceipt` | 只读 | — | 简洁状态行 + 居中详情弹窗（零隐私泄漏） |
+| 11 | IPv6（统一总开关） | `ipv6`（自动同步 Android VPN IPv6 网卡） | 订阅 | ✅ | 行内 Switch（缺项移动端默认关标「自动补全」；开/关自动同步内核与 VPN 虚拟网卡，不再保留独立的 `vpnProps.ipv6` 开关） |
+| 12 | 流量嗅探总开关与核心选项 | `sniffer.enable`、`override-destination`、`force-dns-mapping`、`parse-pure-ip` | 订阅 | ✅ | 行内 Switch（如实反映订阅原值，可选默认归 `coreDefault` 静默） |
+| 13 | 嗅探协议端口与域名/网段 | `sniffer.sniff`、`skip-domain`、`force-domain`、`skip-src-address`、`skip-dst-address` | 订阅 | ✅ | 居中弹窗编辑 / 居中清单弹窗（如实反映订阅里的 `skip-domain` 等） |
+| 14 | VPN 接管（TUN） | `vpnProps.enable` | **所有订阅（本机）** | — | 行内 Switch（明确即 Android TUN 开关，仅在「所有订阅」视图展示） |
+| 15 | 允许绕过 / 系统代理 & 系统代理绕过域名 | `vpnProps.allowBypass`、`vpnProps.systemProxy`、`networkProps.bypassDomain` | **所有订阅（本机）** | — | 行内 Switch + 居中清单弹窗（绕过域名仅在开启「系统代理」时展开并注明仅作用于 HTTP 系统代理） |
+| 16 | 智能暂停（可信网络 & 触发应用） | `vpnProps.smartAutoStop` | **所有订阅（本机）** | — | 行内 Switch + 展开子项（可信网络单行预览 + 项数，居中清单弹窗 / 复用触发应用页） |
+| 17 | 路由模式 & TUN 协议栈 | `networkProps.routeMode` / `tun.stack` / `tun.route-address` | **所有订阅（本机）** | — | 居中单选 + 自定义 CIDR 居中清单弹窗（不暴露无效 `tun.mtu`） |
+
+> 注：原生 `VpnReceipt` 仅保留在底层会话校验链路（`settings_commit.dart` / `VpnReceipt.kt`），不再在设置页展示冗余的「VPN 连接状态」入口。
 
 ### C. 端口与局域网（M4，5 项）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 |
 |---|---|---|---|---|---|
-| 19 | 混合代理端口 | `mixed-port` | 订阅 | ✅ | 居中数字输入（支持自动分配；避让时提示实际端口） |
-| 20 | 独立 HTTP / SOCKS 端口 | `port` / `socks-port` | 订阅 | ❌ | 折叠次级项（0 时不刷屏） |
-| 21 | 允许局域网连接 | `allow-lan` | 订阅 | ✅ | 行内 Switch（无认证开启时温和提示风险） |
-| 22 | 局域网认证账号 | `authentication` | 订阅 | **❌ 严禁全局** | 遮罩清单弹窗（仅当前订阅） |
-| 23 | 本地控制端口 | `external-controller` | 订阅 | ✅ | 行内 Switch（仅 `127.0.0.1` 回环） |
+| 18 | 混合代理端口 | `mixed-port` | 订阅 | ✅ | 居中数字输入（支持自动分配；避让时提示实际端口） |
+| 19 | 独立 HTTP / SOCKS 端口 | `port` / `socks-port` | 订阅 | ❌ | 折叠次级项（0 时不刷屏） |
+| 20 | 允许局域网连接 | `allow-lan` | 订阅 | ✅ | 行内 Switch（无认证开启时温和提示风险） |
+| 21 | 局域网认证账号 | `authentication` | 订阅 | **❌ 严禁全局** | 遮罩清单弹窗（仅当前订阅） |
+| 22 | 本地控制端口 | `external-controller` | 订阅 | ✅ | 行内 Switch（仅 `127.0.0.1` 回环） |
 
 ### D. 代理、分流与高级（M4–M5，8 项）
 | # | 显示名 | 键 | 归属 | 可全局 | 控件 |
 |---|---|---|---|---|---|
-| 24 | 代理模式 | `mode` | 订阅 | ✅ | 分段控件（规则 / 全局 / 直连） |
-| 25 | 无规则直连提示与默认出口 | `rules` 检测 | 订阅 | ❌ | 顶部引导卡（仅极简无规则订阅显示，可一键加可撤销 `MATCH`） |
-| 26 | 测速链接 | `appSettingProps.testUrl` | **本机** | — | 居中输入（摘要隐藏路径/参数） |
-| 27 | 统一延迟 | `unified-delay` | 订阅 | ✅ | 行内 Switch |
-| 28 | TCP 并发连接 | `tcp-concurrent` | 订阅 | ✅ | 行内 Switch |
-| 29 | 进程匹配模式 | `find-process-mode` | 订阅 | ✅ | 居中单选 |
-| 30 | 日志级别 | `log-level` | 订阅 | ✅ | 居中单选 |
-| 31 | 保活间隔 / 地理数据加载器 / UA | `keep-alive-interval`、`geodata-loader`、`global-ua` | 订阅 | ✅ | 简洁行项 + 居中编辑弹窗 |
+| 23 | 代理模式 | `mode` | 订阅 | ✅ | 分段控件（规则 / 全局 / 直连） |
+| 24 | 无规则直连提示与默认出口 | `rules` 检测 | 订阅 | ❌ | 顶部引导卡（仅极简无规则订阅显示，可一键加可撤销 `MATCH`） |
+| 25 | 测速链接 | `appSettingProps.testUrl` | **所有订阅（本机）** | — | 居中输入（摘要隐藏路径/参数） |
+| 26 | 统一延迟 | `unified-delay` | 订阅 | ✅ | 行内 Switch |
+| 27 | TCP 并发连接 | `tcp-concurrent` | 订阅 | ✅ | 行内 Switch |
+| 28 | 进程匹配模式 | `find-process-mode` | 订阅 | ✅ | 居中单选 |
+| 29 | 日志级别 | `log-level` | 订阅 | ✅ | 居中单选 |
+| 30 | 保活间隔 / 地理数据加载器 / UA | `keep-alive-interval`、`geodata-loader`、`global-ua` | 订阅 | ✅ | 简洁行项 + 居中编辑弹窗 |
 
 ---
 
@@ -123,7 +124,7 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 - **M0（底座）**：`ConfigOverrides`、`ConfigPipeline` + `EffectiveField`、精简版 `effective_runtime.go`、`VpnReceipt.kt`、接入 `settings_contract` 与 `getProfile`、5 条核心契约单测。
 - **M1 / M1.5（DNS 标杆）**：全新 DNS 页 + 居中磨砂弹窗套件 + 删除旧 `DnsSettingsPage` → 真机验收定版。
 - **M2（工具首页 + 备份预览修正）**：统一工具首页骨架、搜索、备份精准预览弹窗。
-- **M3（网络与 VPN + M2 精简收口）**：移除独立「我的修改与 YAML」入口与备份外层重复「恢复策略」；全新 `NetworkPage` 整合订阅 `ipv6` / `sniffer.enable` 与本机 VPN / 智能暂停 / 路由与协议栈 / 原生连接状态；彻底删除旧 `network.dart` 与 `network_settings.dart`。
+- **M3 / M3.5（网络与 VPN 精修定版）**：移除独立「我的修改与 YAML」入口与备份外层重复「恢复策略」；删除旧 `network.dart` / `network_settings.dart`；重构 `NetworkPage` 严格对齐 M1.5 双视图心智（`当前订阅` 仅展示 `ipv6` + 完整 `sniffer.*`，`所有订阅` 展示共用覆写 + 本机 VPN/智能暂停/路由），IPv6 合二为一自动同步 Android VPN 网卡，移除冗余 VPN 状态弹窗。
 - **M4（端口局域网 + 高级设置）**：端口避让、局域网安全开关、仅单订阅认证、Android 有效高级项（底部收纳「生效 YAML / 订阅原文 / 覆写 YAML（高级）」），清理旧 `ConfigView` 与 `general.dart`。
 - **M5（代理、规则与订阅覆写收敛）**：流量与规则页、极简订阅无规则引导、节点与策略组概览、订阅覆写与脚本统一收口；删除旧 `AdvancedConfigView`（消除重复「访问控制」），并从配置页每个订阅的 `more` 菜单中移走「覆写」入口。
 - **M6（减法收尾）**：清理过渡标志与死代码、更新架构文档、全链路真机验收。
