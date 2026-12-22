@@ -1,5 +1,6 @@
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
@@ -14,6 +15,9 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 
+import '../services/backup/backup_restore_preview_test.dart'
+    show subscriptionArchive;
+
 const _size = Size(384, 803);
 const _dav = WebDAVFormDialog(
   renewal: true,
@@ -22,10 +26,6 @@ const _dav = WebDAVFormDialog(
     user: 'sample',
     password: 'example',
   ),
-);
-const _strategy = RestoreStrategyDialog(
-  value: RestoreStrategy.compatible,
-  renewal: true,
 );
 WebDAVFileDialog _files() => WebDAVFileDialog(
   renewal: true,
@@ -72,15 +72,43 @@ void main() {
     expect(tester.state<FormState>(find.byType(Form)).validate(), isFalse);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('strategy selection is staged until save', (tester) async {
-    await _mount(tester, _strategy);
-    await tester.tap(find.text('覆盖'));
-    await tester.pumpAndSettle();
-    expect(find.text('保存'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(find.byType(RestoreStrategyDialog), findsNothing);
-  });
+  testWidgets(
+    'restore preview uses saved strategy and returns only the confirmed choice',
+    (tester) async {
+      await _mount(tester, const SizedBox.shrink());
+      final settings = globalState.container.read(appSettingProvider);
+      final preview = BackupRestorePreviewDialog(
+        prepared: await UnifiedBackupService.inspect(subscriptionArchive()),
+        strategy: settings.restoreStrategy,
+      );
+      final replace = settings.restoreStrategy == RestoreStrategy.override;
+      final other = replace
+          ? RestoreStrategy.compatible
+          : RestoreStrategy.override;
+      bool selected(String name) =>
+          tester.widget<ListTile>(find.widgetWithText(ListTile, name)).selected;
+
+      for (final confirm in [false, true]) {
+        final result = globalState.showCommonDialog<RestoreStrategy>(
+          child: preview,
+        );
+        await tester.pumpAndSettle();
+        expect(selected('覆盖'), replace);
+        expect(selected('合并'), !replace);
+        await tester.tap(find.text(replace ? '合并' : '覆盖'));
+        await tester.pumpAndSettle();
+        expect(selected('覆盖'), !replace);
+        expect(selected('合并'), replace);
+        await tester.tap(find.text(confirm ? '恢复' : '取消'));
+        await tester.pumpAndSettle();
+        expect(await result, confirm ? other : isNull);
+        expect(
+          globalState.container.read(appSettingProvider).restoreStrategy,
+          settings.restoreStrategy,
+        );
+      }
+    },
+  );
   testWidgets('remote backup requires selection and supports long lists', (
     tester,
   ) async {

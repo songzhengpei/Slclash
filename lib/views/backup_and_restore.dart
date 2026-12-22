@@ -295,21 +295,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         .update((state) => state?.copyWith(fileName: value));
   }
 
-  Future<void> _handleUpdateRestoreStrategy() async {
-    final restoreStrategy = ref.read(
-      appSettingProvider.select((state) => state.restoreStrategy),
-    );
-    final res = await globalState.showCommonDialog(
-      child: RestoreStrategyDialog(value: restoreStrategy),
-    );
-    if (res == null) {
-      return;
-    }
-    ref
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(restoreStrategy: res));
-  }
-
   Future<void> _handleFactoryReset() async {
     final res = await _showBackupConfirmation(
       title: context.appLocalizations.factoryReset,
@@ -328,9 +313,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final l = context.appLocalizations;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
-    final strategy = ref.watch(
-      appSettingProvider.select((state) => state.restoreStrategy),
-    );
     return ToolDetailList(
       children: [
         ToolDetailGroup(
@@ -412,12 +394,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         ToolDetailGroup(
           title: zh ? '恢复选项' : 'Restore options',
           children: [
-            ToolDetailRow(
-              ToolSymbol.strategy,
-              l.restoreStrategy,
-              detail: Intl.message('restoreStrategy_${strategy.name}'),
-              onTap: _handleUpdateRestoreStrategy,
-            ),
             ToolDetailRow(
               ToolSymbol.reset,
               l.factoryReset,
@@ -580,27 +556,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                   title: appLocalizations.options,
                   showDividers: true,
                   children: [
-                    Consumer(
-                      builder: (_, ref, _) {
-                        final restoreStrategy = ref.watch(
-                          appSettingProvider.select(
-                            (state) => state.restoreStrategy,
-                          ),
-                        );
-                        return ListItem(
-                          onTap: () {
-                            _handleUpdateRestoreStrategy();
-                          },
-                          title: Text(appLocalizations.restoreStrategy),
-                          trailing: _BackupPillButton(
-                            label: Intl.message(
-                              'restoreStrategy_${restoreStrategy.name}',
-                            ),
-                            onPressed: _handleUpdateRestoreStrategy,
-                          ),
-                        );
-                      },
-                    ),
                     ListItem(
                       onTap: _handleFactoryReset,
                       title: Text(appLocalizations.factoryReset),
@@ -1368,128 +1323,6 @@ class _SoftOsDialogAction extends StatelessWidget {
       ),
     );
   }
-}
-
-class RestoreStrategyDialog extends StatefulWidget {
-  final bool renewal;
-  const RestoreStrategyDialog({
-    super.key,
-    this.renewal = _renewDialogs,
-    required this.value,
-  });
-
-  final RestoreStrategy value;
-
-  @override
-  State<RestoreStrategyDialog> createState() => _RestoreStrategyDialogState();
-}
-
-class _RestoreStrategyDialogState extends State<RestoreStrategyDialog> {
-  late RestoreStrategy selected = widget.value;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    if (widget.renewal) {
-      final l = context.appLocalizations;
-      return CommonDialog(
-        renewal: true,
-        title: l.restoreStrategy,
-        actions: [
-          DialogActions(
-            cancel: l.cancel,
-            onCancel: () => Navigator.pop(context),
-            confirm: l.save,
-            onConfirm: () => Navigator.pop(context, selected),
-          ),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final strategy in RestoreStrategy.values)
-              _BackupChoice(
-                title: Intl.message('restoreStrategy_${strategy.name}'),
-                detail: _strategyDetail(context, strategy),
-                selected: selected == strategy,
-                onTap: () => setState(() => selected = strategy),
-              ),
-          ],
-        ),
-      );
-    }
-    return _SoftOsBackupDialog(
-      title: currentAppLocalizations.restoreStrategy,
-      message: currentAppLocalizations.selectRestoreStrategy,
-      actions: [
-        _SoftOsDialogAction(
-          label: context.appLocalizations.cancel,
-          onPressed: () => Navigator.pop(context),
-        ),
-        _SoftOsDialogAction(
-          label: context.appLocalizations.submit,
-          primary: true,
-          onPressed: () => Navigator.pop(context, selected),
-        ),
-      ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final strategy in RestoreStrategy.values) ...[
-            SurgePressable(
-              onTap: () => setState(() => selected = strategy),
-              semanticLabel: Intl.message('restoreStrategy_${strategy.name}'),
-              borderRadius: BorderRadius.circular(surge.radii.list),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 52),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: strategy == selected
-                      ? surge.primary.withValues(alpha: 0.10)
-                      : surge.fill.withValues(alpha: 0.62),
-                  borderRadius: BorderRadius.circular(surge.radii.list),
-                  border: Border.all(
-                    color: strategy == selected
-                        ? surge.primary.withValues(alpha: 0.24)
-                        : surge.separator,
-                    width: surge.spacing.hairline,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        Intl.message('restoreStrategy_${strategy.name}'),
-                        style: context.typography.rowTitle,
-                      ),
-                    ),
-                    if (strategy == selected)
-                      SlIcon(
-                        SurgeIcons.confirm,
-                        color: surge.primary,
-                        size: SurgeIconSize.regular,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            if (strategy != RestoreStrategy.values.last)
-              const SizedBox(height: 8),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-String _strategyDetail(BuildContext context, RestoreStrategy strategy) {
-  final zh = Localizations.localeOf(context).languageCode == 'zh';
-  return strategy == RestoreStrategy.override
-      ? (zh
-            ? '用备份替换本机的订阅列表。'
-            : 'Replace the local subscription list with the backup.')
-      : (zh
-            ? '合并备份，保留备份之外的订阅。'
-            : 'Merge and keep subscriptions absent from the backup.');
 }
 
 class _BackupChoice extends StatelessWidget {

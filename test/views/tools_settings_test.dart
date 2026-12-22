@@ -10,6 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/config/advanced.dart';
+import 'package:fl_clash/views/config/network_editors.dart';
 import 'package:fl_clash/views/tools.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -45,6 +46,7 @@ Future<ProviderContainer> mountToolsHome(
               ),
       ),
       overrideScopeProvider.overrideWith((_) async => scope),
+      networkFenceReaderProvider.overrideWithValue(() async => null),
       configOverridesProvider.overrideWithBuild((_, _) => edits),
       effectiveConfigProvider.overrideWith((_) async {
         onPreview?.call();
@@ -134,7 +136,9 @@ void main() {
       12,
     );
 
-    expect(find.byType(SurgeListSurface), findsNWidgets(4));
+    expect(find.byType(SurgeListSurface), findsNWidgets(3));
+    expect(find.text('配置管理'), findsNothing);
+    expect(find.text('我的修改与 YAML'), findsNothing);
     expect(find.text('更多'), findsNothing);
     expect(find.text('开发者模式'), findsNothing);
     expect(find.text('WebDAV / 文件'), findsOneWidget);
@@ -147,8 +151,6 @@ void main() {
       '应用范围',
       '代理与分流',
       '订阅覆写与脚本',
-      '配置管理',
-      '我的修改与 YAML',
       '应用与维护',
       '应用程序',
       '主题',

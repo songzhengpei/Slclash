@@ -4,7 +4,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
-import 'package:fl_clash/views/config/network.dart';
+import 'package:fl_clash/views/config/network_page.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_feedback.dart';
@@ -368,7 +368,7 @@ void main() {
               ).copyWith(textScaler: const TextScaler.linear(1.5)),
               child: child!,
             ),
-            home: const Scaffold(body: SmartAutoStopSection()),
+            home: const Scaffold(body: NetworkSmartPauseGroup(key: Key('smart-pause-section'))),
           ),
         ),
       );

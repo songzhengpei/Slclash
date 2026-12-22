@@ -329,7 +329,7 @@ void main() {
     expect(find.text(l.remoteBackupDesc), findsNothing);
     expect(find.text(l.localBackupDesc), findsOneWidget);
     expect(find.text(l.restoreFromFileDesc), findsOneWidget);
-    expect(find.text(AppLocalizations.current.restoreStrategy), findsOneWidget);
+    expect(find.text(l.restoreStrategy), findsNothing);
     expect(find.text('恢复出厂设置'), findsOneWidget);
     expect(find.byType(ToolDetailGroup), findsNWidgets(3));
     final options = find.byType(ToolDetailGroup).last;
@@ -337,10 +337,15 @@ void main() {
       find.descendant(of: options, matching: find.text(l.factoryReset)),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: options, matching: find.text(l.restoreStrategy)),
-      findsOneWidget,
-    );
+  });
+  testWidgets('legacy backup also chooses the strategy only at restore', (
+    tester,
+  ) async {
+    await _mount(tester, const BackupAndRestore(renewal: false));
+    final l = AppLocalizations.current;
+    expect(find.text(l.restoreFromFileDesc), findsOneWidget);
+    expect(find.text(l.factoryReset), findsOneWidget);
+    expect(find.text(l.restoreStrategy), findsNothing);
   });
   testWidgets('bound WebDAV masks identity and shows only the basename', (
     tester,

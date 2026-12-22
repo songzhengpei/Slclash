@@ -1,7 +1,8 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/config.dart';
-import 'package:fl_clash/views/config/network.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -28,9 +29,9 @@ class TUNButton extends StatelessWidget {
                     body: generateListView(
                       generateSection(
                         items: [
-                          if (system.isDesktop) const TUNItem(),
-                          if (system.isMacOS) const AutoSetSystemDnsItem(),
-                          const TunStackItem(),
+                          if (system.isDesktop) const _TunSwitch(),
+                          if (system.isMacOS) const _SystemDnsSwitch(),
+                          const _TunStackChoice(),
                         ],
                       ),
                     ),
@@ -80,7 +81,7 @@ class SystemProxyButton extends StatelessWidget {
               return AdaptiveSheetScaffold(
                 body: generateListView(
                   generateSection(
-                    items: [const SystemProxyItem(), const BypassDomainItem()],
+                    items: [const _SystemProxySwitch(), const _BypassDomains()],
                   ),
                 ),
                 title: appLocalizations.systemProxy,
@@ -127,9 +128,9 @@ class VpnButton extends StatelessWidget {
                 body: generateListView(
                   generateSection(
                     items: [
-                      const VPNItem(),
-                      const VpnSystemProxyItem(),
-                      const TunStackItem(),
+                      const _VpnSwitch(),
+                      const _VpnProxySwitch(),
+                      const _TunStackChoice(),
                     ],
                   ),
                 ),
@@ -221,6 +222,189 @@ class _QuickOptionCard extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VpnSwitch extends ConsumerWidget {
+  const _VpnSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final enable = ref.watch(
+      vpnSettingProvider.select((state) => state.enable),
+    );
+    return ListItem.switchItem(
+      title: const Text('VPN'),
+      subtitle: Text(appLocalizations.vpnEnableDesc),
+      delegate: SwitchDelegate(
+        value: enable,
+        onChanged: (value) async {
+          ref
+              .read(vpnSettingProvider.notifier)
+              .update((state) => state.copyWith(enable: value));
+        },
+      ),
+    );
+  }
+}
+
+class _TunSwitch extends ConsumerWidget {
+  const _TunSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final enable = ref.watch(
+      patchClashConfigProvider.select((state) => state.tun.enable),
+    );
+
+    return ListItem.switchItem(
+      title: Text(appLocalizations.tun),
+      subtitle: Text(appLocalizations.tunDesc),
+      delegate: SwitchDelegate(
+        value: enable,
+        onChanged: (value) async {
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((state) => state.copyWith.tun(enable: value));
+        },
+      ),
+    );
+  }
+}
+
+class _VpnProxySwitch extends ConsumerWidget {
+  const _VpnProxySwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final systemProxy = ref.watch(
+      vpnSettingProvider.select((state) => state.systemProxy),
+    );
+    return ListItem.switchItem(
+      title: Text(appLocalizations.systemProxy),
+      subtitle: Text(appLocalizations.systemProxyDesc),
+      delegate: SwitchDelegate(
+        value: systemProxy,
+        onChanged: (bool value) async {
+          ref
+              .read(vpnSettingProvider.notifier)
+              .update((state) => state.copyWith(systemProxy: value));
+        },
+      ),
+    );
+  }
+}
+
+class _SystemProxySwitch extends ConsumerWidget {
+  const _SystemProxySwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final systemProxy = ref.watch(
+      networkSettingProvider.select((state) => state.systemProxy),
+    );
+
+    return ListItem.switchItem(
+      title: Text(appLocalizations.systemProxy),
+      subtitle: Text(appLocalizations.systemProxyDesc),
+      delegate: SwitchDelegate(
+        value: systemProxy,
+        onChanged: (bool value) async {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((state) => state.copyWith(systemProxy: value));
+        },
+      ),
+    );
+  }
+}
+
+class _SystemDnsSwitch extends ConsumerWidget {
+  const _SystemDnsSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final autoSetSystemDns = ref.watch(
+      networkSettingProvider.select((state) => state.autoSetSystemDns),
+    );
+    return ListItem.switchItem(
+      title: Text(appLocalizations.autoSetSystemDns),
+      delegate: SwitchDelegate(
+        value: autoSetSystemDns,
+        onChanged: (bool value) async {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update((state) => state.copyWith(autoSetSystemDns: value));
+        },
+      ),
+    );
+  }
+}
+
+class _TunStackChoice extends ConsumerWidget {
+  const _TunStackChoice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final stack = ref.watch(
+      patchClashConfigProvider.select((state) => state.tun.stack),
+    );
+
+    return ListItem.options(
+      title: Text(appLocalizations.stackMode),
+      subtitle: Text(stack.name),
+      delegate: OptionsDelegate<TunStack>(
+        value: stack,
+        options: tunStacksForMihomoVersion(globalState.mihomoVersion),
+        textBuilder: (value) => value.name,
+        onChanged: (value) {
+          if (value == null) {
+            return;
+          }
+          ref
+              .read(patchClashConfigProvider.notifier)
+              .update((state) => state.copyWith.tun(stack: value));
+        },
+        title: appLocalizations.stackMode,
+      ),
+    );
+  }
+}
+
+class _BypassDomains extends ConsumerWidget {
+  const _BypassDomains();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final bypassDomain = ref.watch(
+      networkSettingProvider.select((state) => state.bypassDomain),
+    );
+    return ListItem.open(
+      title: Text(appLocalizations.bypassDomain),
+      subtitle: Text(appLocalizations.bypassDomainDesc),
+      delegate: OpenDelegate(
+        blur: false,
+        widget: ListInputPage(
+          title: appLocalizations.bypassDomain,
+          items: bypassDomain,
+          titleBuilder: (item) => Text(item),
+        ),
+        onChanged: (items) {
+          ref
+              .read(networkSettingProvider.notifier)
+              .update(
+                (state) => state.copyWith(bypassDomain: List.from(items)),
+              );
+        },
       ),
     );
   }

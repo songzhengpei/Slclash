@@ -4,7 +4,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/views/config/dns_page.dart';
-import 'package:fl_clash/views/config/my_overrides_page.dart';
+import 'package:fl_clash/views/config/network_page.dart';
 import 'package:fl_clash/views/tools_settings.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'tools_settings_test.dart' show mountToolsHome;
 
-const _groups = ['运行工具', '网络连接', '代理与分流', '配置管理', '应用与维护'];
+const _groups = ['运行工具', '网络连接', '代理与分流', '应用与维护'];
 
 Future<void> _search(WidgetTester tester, String text) async {
   if (find.byType(TextField).evaluate().isEmpty) {
@@ -36,13 +36,14 @@ Future<void> _exitSearch(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('five groups, shortcuts, static aliases and field names filter and clear', (tester) async {
+  testWidgets('four groups, shortcuts, static aliases and field names filter and clear', (tester) async {
     await mountToolsHome(tester, width: 320);
     _expectGroups(_groups.toSet());
     for (final name in ['请求', '连接', '资源', '日志']) {
       expect(find.descendant(of: find.byType(ToolsShortcuts), matching: find.text(name)), findsOneWidget);
     }
-    expect(find.text('查看源码'), findsOneWidget);
+    expect(find.text('配置管理'), findsNothing);
+    expect(find.text('我的修改与 YAML'), findsNothing);
     for (final key in ['dns', ' nameserver ', 'dns.fake-ip-range', 'FAKE-IP', '域名解析策略']) {
       await _search(tester, key);
       _expectGroups({'网络连接'});
@@ -54,13 +55,15 @@ void main() {
     expect(find.text('DNS'), findsOneWidget);
     expect(find.text('网络与 VPN'), findsOneWidget);
     await _search(tester, '覆写');
-    _expectGroups({'代理与分流', '配置管理'});
+    _expectGroups({'代理与分流'});
+    expect(find.text('订阅覆写与脚本'), findsOneWidget);
     for (final (key, title) in [
       ('port', '端口与局域网'),
       ('应用范围', '应用范围'),
       ('访问控制', '应用范围'),
       ('备份', '备份与恢复'),
-      ('yaml', '我的修改与 YAML'),
+      ('mode', '端口与局域网'),
+      ('代理模式', '端口与局域网'),
     ]) {
       await _search(tester, key);
       expect(find.widgetWithText(ToolEntry, title), findsOneWidget);
@@ -68,7 +71,7 @@ void main() {
     await _search(tester, '请求');
     _expectGroups({'运行工具'});
     expect(tester.widget<ToolsShortcuts>(find.byType(ToolsShortcuts)).items.single.label, PageLabel.requests);
-    await _search(tester, 'no-such-key');
+    await _search(tester, 'yaml');
     _expectGroups({});
     expect(find.text('没有匹配的工具'), findsOneWidget);
     await tester.tap(find.byTooltip('取消'));
@@ -89,7 +92,7 @@ void main() {
         .setYamlPatch('9:owner', 'global-ua: private-example')
         .setField('ipv6', true, scope: 'another:owner');
     final container = await mountToolsHome(tester, edits: edits, onPreview: () => previews++);
-    expect(find.text('已改 3 项'), findsOneWidget);
+    expect(find.text('已改 3 项'), findsNothing);
     container.read(appSettingProvider.notifier).update((s) => s.copyWith(testUrl: 'https://hidden.invalid'));
     for (final key in ['日常线路', 'hidden.invalid', 'private-password', 'private-example', '已改 3 项']) {
       await _search(tester, key);
@@ -143,20 +146,24 @@ void main() {
     expect(previews, 1);
   });
 
-  testWidgets('unscoped DNS results never label another profile and YAML search opens the new page', (
-    tester,
-  ) async {
+  testWidgets('unscoped DNS results never label another profile', (tester) async {
     final container = await mountToolsHome(tester, scope: null);
     final subscription = container.listen(effectiveConfigProvider, (_, _) {});
     await tester.pumpAndSettle();
     expect(find.text('自动补全'), findsNothing);
     subscription.close();
-    await _search(tester, 'yaml');
-    await tester.tap(find.text('我的修改与 YAML'));
+  });
+
+  testWidgets('search opens NetworkPage directly even without a profile', (tester) async {
+    await mountToolsHome(tester, scope: null);
+    await _search(tester, 'sniffer.enable');
+    _expectGroups({'网络连接'});
+    await tester.tap(find.text('网络与 VPN'));
     await tester.pumpAndSettle();
-    expect(find.byType(MyOverridesPage), findsOneWidget);
-    expect(find.text('请先选择订阅，再查看当前订阅的修改与 YAML。'), findsOneWidget);
-    Navigator.pop(tester.element(find.byType(MyOverridesPage)));
+    expect(find.byType(NetworkPage), findsOneWidget);
+    expect(find.text('网络与 VPN'), findsOneWidget);
+    expect(find.text('VPN 接管'), findsOneWidget);
+    Navigator.pop(tester.element(find.byType(NetworkPage)));
     await tester.pumpAndSettle();
     await _exitSearch(tester);
   });

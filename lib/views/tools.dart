@@ -22,8 +22,7 @@ import 'config/advanced.dart';
 import 'config/config.dart';
 import 'config/config_dialogs.dart';
 import 'config/dns_page.dart';
-import 'config/my_overrides_page.dart';
-import 'config/network.dart';
+import 'config/network_page.dart';
 import 'config/override_labels.dart';
 import 'developer.dart';
 import 'hotkey.dart';
@@ -41,7 +40,6 @@ ToolGlyph _destination(String key) {
   }
   return switch (key) {
     'rules' => ToolGlyph.advanced,
-    'mode' => ToolGlyph.overrides,
     _ => ToolGlyph.config,
   };
 }
@@ -53,7 +51,6 @@ const _keywords = <ToolGlyph, List<String>>{
   ToolGlyph.config: ['端口与局域网', '基本配置', '高级设置', 'ports', 'lan'],
   ToolGlyph.access: ['应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
   ToolGlyph.advanced: ['订阅覆写与脚本', '进阶配置', '附加规则', '分流', 'script'],
-  ToolGlyph.overrides: ['我的修改与 YAML', '覆写', '生效配置', '订阅原文', '源码', 'override'],
   ToolGlyph.app: ['应用程序', '启动', '统计', 'app'],
   ToolGlyph.theme: ['主题', '外观', '深色', 'theme'],
   ToolGlyph.language: ['语言', 'language'],
@@ -201,7 +198,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         ToolGlyph.network,
         network,
         vpn ? copy('VPN 模式', 'VPN mode') : copy('仅代理', 'Proxy only'),
-        open(CommonScaffold(title: network, body: const NetworkListView())),
+        open(const NetworkPage()),
       ),
       ToolEntry(
         ToolGlyph.dns,
@@ -234,18 +231,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         open(const AdvancedConfigView()),
       ),
     ]);
-    final edits = ref.watch(configOverridesProvider);
-    final local = edits.profiles[scope];
-    final count = edits.global.length + (local?.fields.length ?? 0) + (local?.yamlPatch == null ? 0 : 1);
-    group(copy('配置管理', 'Configuration'), [
-      ToolEntry(
-        ToolGlyph.overrides,
-        copy('我的修改与 YAML', 'My changes & YAML'),
-        count == 0 ? copy('查看源码', 'View source') : copy('已改 $count 项', '$count changed'),
-        open(const MyOverridesPage()),
-      ),
-    ]);
-
     final (locale, developer) = ref.watch(appSettingProvider.select((s) => (s.locale, s.developerMode)));
     final mode = ref.watch(themeSettingProvider.select((s) => s.themeMode));
     group(copy('应用与维护', 'App & maintenance'), [

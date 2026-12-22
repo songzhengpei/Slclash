@@ -67,6 +67,8 @@ class ConfigSelectTile extends _ConfigTile {
     required super.title,
     required this.onTap,
     this.value,
+    this.valueWidget,
+    super.subtitleLines,
     super.preview,
     super.source,
     super.subtitle,
@@ -76,6 +78,7 @@ class ConfigSelectTile extends _ConfigTile {
   @override
   final VoidCallback onTap;
   final String? value;
+  final Widget? valueWidget;
 
   @override
   Widget trailing(BuildContext context) {
@@ -83,10 +86,10 @@ class ConfigSelectTile extends _ConfigTile {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (value != null) ...[
+        if (valueWidget != null || value != null) ...[
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 110),
-            child: Text(
+            child: valueWidget ?? Text(
               value!,
               style: context.typography.supporting.copyWith(color: color),
               textAlign: TextAlign.end,
@@ -106,6 +109,7 @@ abstract class _ConfigTile extends StatelessWidget {
     required this.title,
     this.source,
     this.subtitle,
+    this.subtitleLines,
     this.preview,
     this.onReset,
   });
@@ -113,6 +117,7 @@ abstract class _ConfigTile extends StatelessWidget {
   final String title;
   final FieldSource? source;
   final String? subtitle;
+  final int? subtitleLines;
   final String? preview;
   final VoidCallback? onReset;
   VoidCallback get onTap;
@@ -146,6 +151,8 @@ abstract class _ConfigTile extends StatelessWidget {
             children: [
               Text(
                 subtitle!,
+                maxLines: subtitleLines,
+                overflow: subtitleLines == null ? null : TextOverflow.ellipsis,
                 style: context.typography.supporting.copyWith(color: surge.textSecondary),
               ),
               if (preview?.isNotEmpty == true)

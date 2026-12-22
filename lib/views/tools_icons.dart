@@ -6,7 +6,6 @@ enum ToolGlyph {
   config,
   access,
   advanced,
-  overrides,
   app,
   theme,
   language,
@@ -56,11 +55,6 @@ class ToolIconPainter extends CustomPainter {
         box(2, 12, 6, 6, 1.5);
         line(11.5, 15, 14, 17.5);
         line(14, 17.5, 18.5, 12);
-      case ToolGlyph.overrides:
-        box(3, 2, 14, 16, 2.5);
-        line(6.5, 6, 13.5, 6);
-        line(6.5, 10, 13.5, 10);
-        line(6.5, 14, 10, 14);
       case ToolGlyph.advanced:
         box(2, 2, 6, 6, 1.5);
         box(12, 12, 6, 6, 1.5);

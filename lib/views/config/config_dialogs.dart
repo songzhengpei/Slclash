@@ -9,6 +9,8 @@ List<Widget> configDialogActions(
   BuildContext context, {
   String resetLabel = '恢复原值',
   VoidCallback? onReset,
+  String? cancelLabel,
+  VoidCallback? onCancel,
   String? confirm,
   VoidCallback? onSave,
 }) {
@@ -18,11 +20,11 @@ List<Widget> configDialogActions(
   // The original secondary fill almost disappears against frosted glass.
   final colors = surge.copyWith(fill: Color.lerp(surge.card, surge.textPrimary, .23));
   final extensions = theme.extensions.values.where((e) => e is! SurgeTheme);
-  final cancel = MaterialLocalizations.of(context).cancelButtonLabel;
+  final cancel = cancelLabel ?? MaterialLocalizations.of(context).cancelButtonLabel;
   final closeButton = SurgeDialogActionButton(label: confirm ?? cancel, onPressed: close, primary: confirm != null);
   final bar = onSave == null
       ? Row(children: [closeButton])
-      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: close, submitLabel: confirm ?? '保存', onSubmit: onSave);
+      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: onCancel ?? close, submitLabel: confirm ?? '保存', onSubmit: onSave);
   void reset() {
     close();
     onReset?.call();
@@ -151,6 +153,7 @@ class ConfigListDialog extends StatefulWidget {
     required this.validate,
     this.resetLabel = '恢复原值',
     this.onReset,
+    this.normalize,
     this.allowEmpty = true,
     this.hint,
     this.addLabel = '添加地址',
@@ -164,6 +167,7 @@ class ConfigListDialog extends StatefulWidget {
   final ValueChanged<List<String>> onSave;
   final String? Function(String) validate;
   final VoidCallback? onReset;
+  final String Function(String)? normalize;
   final bool allowEmpty;
   final String? hint, sectionLabel;
   final Widget? header;
@@ -195,9 +199,13 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
   }
 
   bool apply() {
-    final value = input.text.trim();
+    final value = widget.normalize?.call(input.text) ?? input.text.trim();
     setState(() => error = value.isEmpty ? '请填写内容' : widget.validate(value));
     if (error != null) return false;
+    if (widget.normalize != null && items.indexed.any((e) => e.$1 != editing && e.$2 == value)) {
+      setState(() => error = '当前已存在');
+      return false;
+    }
     if (editing == null) {
       items.add(value);
     } else {
@@ -232,12 +240,15 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
       setState(() => error = '请至少添加一个地址');
       return;
     }
-    for (final (i, item) in items.indexed) {
-      final message = widget.validate(item);
-      if (message == null) continue;
-      edit(i);
-      setState(() => error = message);
-      return;
+    // New and edited values passed apply(). Leave legacy networks untouched.
+    if (widget.normalize == null) {
+      for (final (i, item) in items.indexed) {
+        final message = widget.validate(item);
+        if (message == null) continue;
+        edit(i);
+        setState(() => error = message);
+        return;
+      }
     }
     if (widget.beforeSave?.call() == false) return;
     Navigator.pop(context);

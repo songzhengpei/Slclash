@@ -10,31 +10,6 @@ import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class SmartAutoStopApplicationsItem extends ConsumerWidget {
-  const SmartAutoStopApplicationsItem({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final vpn = ref.watch(vpnSettingProvider);
-    if (!vpn.smartAutoStop) return const SizedBox.shrink();
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    return ListItem.open(
-      title: Text(zh ? '触发应用' : 'Trigger apps'),
-      subtitle: Text(
-        vpn.smartAutoStopApplications.isEmpty
-            ? (zh ? '未选择应用' : 'No apps selected')
-            : (zh
-                  ? '已选择 ${vpn.smartAutoStopApplications.length} 个应用'
-                  : '${vpn.smartAutoStopApplications.length} apps selected'),
-      ),
-      delegate: const OpenDelegate(
-        blur: false,
-        widget: SmartPauseApplicationsPage(),
-      ),
-    );
-  }
-}
-
 class SmartPauseApplicationsPage extends ConsumerStatefulWidget {
   const SmartPauseApplicationsPage({
     super.key,

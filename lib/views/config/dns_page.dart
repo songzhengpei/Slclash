@@ -1,11 +1,7 @@
-import 'package:collection/collection.dart';
-import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
-import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
-import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -14,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_dialogs.dart';
 import 'config_field_tile.dart';
+import 'config_override_actions.dart';
 import 'dns_editors.dart';
 
 class DnsPage extends ConsumerWidget {
@@ -43,73 +40,6 @@ class _DnsSettings extends ConsumerStatefulWidget {
 class _DnsSettingsState extends ConsumerState<_DnsSettings> {
   static const _clearLabel = '清空覆写';
   bool global = false;
-
-  Future<void> _edit(
-    bool all,
-    String? scope,
-    Map<String, dynamic> changes,
-  ) async {
-    if (!mounted) return;
-    final id = widget.profile.id;
-    EffectiveConfig? inherited;
-    if (!all) {
-      try {
-        if (changes.values.any((v) => v != null)) {
-          // Without local edits the actual preview already is the inherited one.
-          final hasLocal = ref
-              .read(configOverridesProvider)
-              .profiles
-              .containsKey(scope);
-          inherited = await ref.read(
-            (hasLocal ? sharedEffectiveConfigProvider : effectiveConfigProvider)
-                .future,
-          );
-          if (!mounted) return;
-          if (inherited == null || inherited.scopeKey != scope) {
-            globalState.showNotifier('订阅已更新，请重新编辑');
-            return;
-          }
-        }
-        scope ??= profileScopeKey(
-          id,
-          await captureProfileOwner(await appPath.homeDirPath, id),
-        );
-      } catch (_) {
-        if (mounted) globalState.showNotifier('无法保存，请稍后重试');
-        return;
-      }
-    }
-    if (!mounted || ref.read(currentProfileProvider)?.id != id) return;
-    if (scope != null && !scope.startsWith('$id:')) return;
-    final current = ref.read(effectiveConfigProvider).value?.scopeKey;
-    if (!all && current != null && current != scope) {
-      globalState.showNotifier('订阅已更新，请重新编辑');
-      return;
-    }
-    var next = ref.read(configOverridesProvider);
-    for (final entry in changes.entries) {
-      final key = entry.key;
-      final value = entry.value;
-      final path = key.split('.');
-      final original = switch (value) {
-        List() => inherited?.field<List<String>>(path).configuredValue,
-        Map() => inherited?.field<Map<String, dynamic>>(path).configuredValue,
-        _ => inherited?.field<dynamic>(path).configuredValue,
-      };
-      final clear =
-          value == null ||
-          (!all && const DeepCollectionEquality().equals(original, value));
-      final updated = clear
-          ? next.clearField(key, scope: scope)
-          : next.setField(key, value, scope: scope);
-      if (identical(updated, next)) {
-        globalState.showNotifier('请检查共用设置的格式，地址不能包含账号或密钥');
-        return;
-      }
-      next = updated;
-    }
-    ref.read(configOverridesProvider.notifier).value = next;
-  }
 
   Future<void> _confirmReset(bool all, VoidCallback reset) async {
     final accepted = await globalState.showCommonDialog<bool>(
@@ -177,7 +107,7 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
         (all ? data.global : local?.fields ?? const <String, dynamic>{}).keys
             .where((key) => key == 'hosts' || key.startsWith('dns.'))
             .toSet();
-    void save(Map<String, dynamic> values) => _edit(all, scope, values);
+    void save(Map<String, dynamic> values) => editConfigOverrides(ref, widget.profile.id, all, scope, values);
     void reset(Set<String> keys) => save({for (final k in keys) k: null});
     VoidCallback? follow(String key) =>
         modified.contains(key) ? () => reset({key}) : null;

@@ -2,7 +2,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
-import 'package:fl_clash/views/config/network.dart';
+import 'package:fl_clash/views/config/network_editors.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/input.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -92,10 +92,17 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      ProviderScope(child: app(const DNSHijackingItem())),
+      ProviderScope(
+        overrides: [
+          viewSizeProvider.overrideWithBuild((_, _) => const Size(400, 800)),
+          settingsApplyProvider.overrideWith(() => StatusStub(const SettingsApplyStatus(SettingsApplyPhase.idle))),
+          networkFenceReaderProvider.overrideWithValue(() async => null),
+        ],
+        child: app(const VpnStatusDialog()),
+      ),
     );
     expect(find.byType(Switch), findsNothing);
-    expect(find.textContaining('Automatic'), findsOneWidget);
+    expect(find.textContaining('Automatic DNS capture'), findsOneWidget);
   });
 
   testWidgets(
