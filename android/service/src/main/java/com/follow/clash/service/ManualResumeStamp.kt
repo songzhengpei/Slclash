@@ -52,6 +52,23 @@ internal data class ManualResumeStamp(
             ((wifi != null && wifi == next.wifi) ||
                 (application != null && application == next.application))
 
+    // Transfer only an already verified live override. Keep the original
+    // network/foreground witnesses: a replacement trigger during a commit
+    // must still fail the next continuity check. Recovery never calls this.
+    fun rebindLive(
+        session: SessionSnapshot,
+        previous: String,
+        next: String?,
+        config: SmartPauseConfig,
+        boot: Int,
+    ): ManualResumeStamp? {
+        if (session.state != SessionState.RUNNING || !config.enabled ||
+            !runtime.matches(previous) || next == null || !runtime.matches(next) ||
+            scope != scopeFor(session, previous, config, boot)
+        ) return null
+        return copy(scope = scopeFor(session, next, config, boot))
+    }
+
     companion object {
         private val digest = Regex("[0-9a-f]{64}")
         private val runtime = Regex("""[0-9]+:[0-9a-f]{32}:[0-9a-f]{64}:[0-9a-f]{64}""")
@@ -68,6 +85,13 @@ internal data class ManualResumeStamp(
 
         private fun hash(data: String) = MessageDigest.getInstance("SHA-256")
             .digest(data.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        private fun scopeFor(
+            session: SessionSnapshot, version: String, config: SmartPauseConfig, boot: Int,
+        ) = hash(
+            "$boot:${session.sessionId}:${session.startedAt}:${version.substringBeforeLast(':')}:" +
+                config.trustedNetworks.toSortedSet() + ":" + config.triggerApplications.toSortedSet(),
+        )
 
         // The final setup hash changes when a confirmed group choice changes.
         // It must not shorten a user override on the same materialized image.
@@ -88,10 +112,7 @@ internal data class ManualResumeStamp(
             val app = appSince?.takeIf { it > 0 && config.triggerApplications.isNotEmpty() }
                 ?.let { hash("app:$it") }
             if (wifi == null && app == null) return null
-            val scope = hash(
-                "$boot:${session.sessionId}:${session.startedAt}:${version.substringBeforeLast(':')}:" +
-                    config.trustedNetworks.toSortedSet() + ":" + config.triggerApplications.toSortedSet(),
-            )
+            val scope = scopeFor(session, version, config, boot)
             return ManualResumeStamp(scope, wifi, app)
         }
     }

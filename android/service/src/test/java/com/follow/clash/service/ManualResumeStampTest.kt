@@ -91,6 +91,35 @@ class ManualResumeStampTest {
         assertFalse(old.continues(proof(network = wifi.copy(ipv4Addresses = listOf("10.2.0.9")))))
     }
 
+    @Test fun liveProfileSwitchKeepsOverrideWithoutBorrowingNewTriggers() {
+        val other = version.replace("12:", "34:").replace('a', 'd').replace('b', 'e')
+        val original = requireNotNull(proof())
+        val moved = requireNotNull(original.rebindLive(running, version, other, config, 8))
+        val saved = checkpoint.copy(setup = checkpoint.setup.copy(runtimeVersion = other), manualResume = moved)
+        val restored = requireNotNull(VpnRecoveryCheckpointCodec.decode(VpnRecoveryCheckpointCodec.encode(saved)))
+        val policy = SmartPausePolicy()
+        assertEquals(ResumeContinuity.CONTINUED,
+            policy.recheckManualResume(restored.manualResume, proof(revision = other), false))
+        assertEquals(SmartPauseDesiredState.RUNNING,
+            policy.desiredState(config, running.state, SmartPausePhysicalNetwork.TRUSTED_WIFI, false))
+        assertFalse(moved.continues(original))
+        assertFalse(moved.continues(proof(revision = other, network = wifi.copy(networkId = 91))))
+        assertEquals(SmartPauseDesiredState.RUNNING,
+            policy.desiredState(config, running.state, SmartPausePhysicalNetwork.CELLULAR, false))
+        assertEquals(SmartPauseDesiredState.PAUSED,
+            policy.desiredState(config, running.state, SmartPausePhysicalNetwork.TRUSTED_WIFI, false))
+        val app = requireNotNull(proof(network = null, app = 123))
+        val rebound = requireNotNull(app.rebindLive(running, version, other, config, 8))
+        assertTrue(rebound.continues(proof(revision = other, network = null, app = 123)))
+        assertFalse(rebound.continues(proof(revision = other, network = null, app = 456)))
+        assertNull(original.rebindLive(running.copy(sessionId = 32), version, other, config, 8))
+        assertNull(original.rebindLive(running.copy(state = SessionState.PAUSED), version, other, config, 8))
+        assertNull(original.rebindLive(running, other, version, config, 8))
+        assertNull(original.rebindLive(running, version, other, config, 9))
+        assertNull(original.rebindLive(running, version, other, config.copy(triggerApplications = emptyList()), 8))
+        assertNull(original.rebindLive(running, version, null, config, 8))
+    }
+
     @Test fun overlapRequiresOneUninterruptedOriginalCondition() {
         val old = requireNotNull(proof(app = 123))
         assertTrue(old.continues(proof()))

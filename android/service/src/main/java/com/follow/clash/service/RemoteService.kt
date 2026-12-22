@@ -801,9 +801,12 @@ class RemoteService : Service(), CoroutineScope {
         val priorVersion = activeSetupPayload?.runtimeVersion
         val changedSource = State.snapshot.state == SessionState.RUNNING && priorVersion != null &&
             priorVersion.substringBeforeLast(':') != resolvedSetup.runtimeVersion?.substringBeforeLast(':')
-        val checkpoint = checkpointFor(snapshot, state, options, resolvedSetup, witnessed).let {
-            if (changedSource) it.copy(manualResume = null) else it
-        }
+        val proof = if (changedSource) {
+            witnessed?.rebindLive(
+                snapshot, requireNotNull(priorVersion), resolvedSetup.runtimeVersion, smartPauseConfig, bootCount,
+            )
+        } else witnessed
+        val checkpoint = checkpointFor(snapshot, state, options, resolvedSetup, proof)
         val saved = recoveryStore.save(checkpoint, authorize)
         Phase4Mark.emit(
             "vpn_recovery_checkpoint",
@@ -818,7 +821,9 @@ class RemoteService : Service(), CoroutineScope {
 
         savedManualResume = checkpoint.manualResume
         restoreManualResume = false
-        if (state == SessionState.PAUSED || changedSource) smartPausePolicy.onSessionStopped()
+        if (state == SessionState.PAUSED || (changedSource && checkpoint.manualResume == null)) {
+            smartPausePolicy.onSessionStopped()
+        }
 
         activeSetupPayload = resolvedSetup
         forceNonSticky = false
