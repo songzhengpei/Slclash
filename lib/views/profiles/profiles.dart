@@ -309,16 +309,6 @@ class _ProfilesViewState extends State<ProfilesView> {
                                         .read(currentProfileIdProvider.notifier)
                                         .value =
                                     profileId;
-                                unawaited(() async {
-                                  await ref
-                                      .read(proxiesActionProvider.notifier)
-                                      .hydrateProxyGroupsSnapshot();
-                                  await ref
-                                      .read(proxiesActionProvider.notifier)
-                                      .ensureCurrentProfileReady(
-                                        forceApply: true,
-                                      );
-                                }());
                               },
                             ),
                           ],

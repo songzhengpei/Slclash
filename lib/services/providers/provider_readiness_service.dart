@@ -58,7 +58,7 @@ class ProviderReadinessService<P, G> {
   ProviderReadinessService({this.log});
 
   final ProviderReadinessLog? log;
-  final Map<(int, bool), Future<ProviderReadinessResult>> _runningTasks = {};
+  final Map<(int, int, bool, bool), Future<ProviderReadinessResult>> _runningTasks = {};
 
   Future<ProviderReadinessResult> ensureCurrentProfileReady({
     DiagnosticTicket? diagnostic,
@@ -74,6 +74,8 @@ class ProviderReadinessService<P, G> {
     required bool Function(List<G> groups) groupsAreValid,
     required Future<void> Function(List<P> providers, List<G> groups)
     commitReady,
+    int epoch = 0,
+    bool alreadyApplied = false,
     bool forceApply = false,
     Duration timeout = const Duration(seconds: 10),
   }) {
@@ -86,7 +88,7 @@ class ProviderReadinessService<P, G> {
         ),
       );
     }
-    final taskKey = (targetProfileId, forceApply);
+    final taskKey = (targetProfileId, epoch, forceApply, alreadyApplied);
     final running = _runningTasks[taskKey];
     if (running != null) {
       diagnostic?.cancel();
@@ -105,6 +107,7 @@ class ProviderReadinessService<P, G> {
       readGroups: readGroups,
       groupsAreValid: groupsAreValid,
       commitReady: commitReady,
+      alreadyApplied: alreadyApplied,
       forceApply: forceApply,
       timeout: timeout,
     );
@@ -131,6 +134,7 @@ class ProviderReadinessService<P, G> {
     required bool Function(List<G> groups) groupsAreValid,
     required Future<void> Function(List<P> providers, List<G> groups)
     commitReady,
+    required bool alreadyApplied,
     required bool forceApply,
     required Duration timeout,
   }) async {
@@ -226,8 +230,8 @@ class ProviderReadinessService<P, G> {
       if (changed()) return changedResult();
       log?.call('provider-readiness:core-ready', null, watch.elapsed);
 
-      var appliedForMissingProviders = forceApply;
-      var appliedAfterEmptyGroups = forceApply;
+      var appliedForMissingProviders = forceApply || alreadyApplied;
+      var appliedAfterEmptyGroups = forceApply || alreadyApplied;
       var interval = const Duration(milliseconds: 250);
       while (watch.elapsed < timeout) {
         if (changed()) return changedResult();

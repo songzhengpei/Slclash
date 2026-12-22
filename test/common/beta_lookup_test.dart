@@ -305,6 +305,38 @@ void main() {
     expect(events, [DiagnosticEvent.ipWinner6, DiagnosticEvent.ipSuccess]);
   });
 
+  test('metadata throttling changes priority without changing a successful lookup', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(2);
+    adapter.reply(0);
+    await flush();
+    adapter.calls[1].complete(ResponseBody.fromString('', 429));
+    expect((await pending).data!.ip, '192.0.2.11');
+    expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+    final token = CancelToken();
+    final next = api.checkIp(cancelToken: token);
+    await adapter.waitForCalls(4);
+    expect(adapter.hosts.skip(2), ['api.myip.com', 'ipwho.is']);
+    token.cancel();
+    await next;
+  });
+
+  test('late throttling after cancellation does not demote live endpoints', () async {
+    final token = CancelToken();
+    final pending = api.checkIp(cancelToken: token);
+    await adapter.waitForCalls(2);
+    token.cancel();
+    await pending;
+    adapter.calls[1].complete(ResponseBody.fromString('', 429));
+    await flush();
+    final stop = CancelToken();
+    final next = api.checkIp(cancelToken: stop);
+    await adapter.waitForCalls(4);
+    expect(adapter.hosts.skip(2), ['api.myip.com', 'ipinfo.io']);
+    stop.cancel();
+    await next;
+  });
+
   test('rate limit advances fallback and demotes only that endpoint', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);

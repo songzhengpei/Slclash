@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -5,26 +7,9 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
-import 'package:fl_clash/providers/state.dart';
-import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-// A rejected setup must not be resubmitted by the display readiness path.
-// A null outcome means initialization skipped setup, so readiness still owns it.
-Future<void> finishProfileSwitch(
-  SetupConfigOutcome? outcome, {
-  required void Function() failed,
-  required Future<void> Function(bool forceApply) prepare,
-}) async {
-  if (outcome == SetupConfigOutcome.superseded) return;
-  if (outcome == SetupConfigOutcome.failed) {
-    failed();
-    return;
-  }
-  await prepare(outcome == null);
-}
 
 @visibleForTesting
 bool shouldCollectCoreLogs({
@@ -95,40 +80,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     super.initState();
     coreEventManager.addListener(this);
     ref.listenManual(currentProfileIdProvider, (prev, next) {
-      if (prev != next) {
-        WidgetsBinding.instance.addPostFrameCallback((_) async {
-          final targetProfileId = next;
-          ref.read(providersProvider.notifier).clear();
-          ref.read(groupsProvider.notifier).value = const [];
-          ref.read(groupsOwnerProfileIdProvider.notifier).set(null);
-          await ref
-              .read(proxiesActionProvider.notifier)
-              .hydrateProxyGroupsSnapshot();
-          if (targetProfileId == null) return;
-          final coreReady = await ref
-              .read(coreActionProvider.notifier)
-              .ensureCoreReady();
-          if (!coreReady ||
-              ref.read(currentProfileIdProvider) != targetProfileId) {
-            return;
-          }
-          final applied = await ref
-              .read(setupActionProvider.notifier)
-              .fullSetup();
-          if (ref.read(currentProfileIdProvider) != targetProfileId) return;
-          await finishProfileSwitch(
-            applied,
-            failed: () => ref
-                .read(proxyGroupsSnapshotProvider.notifier)
-                .failed(StateError('Profile activation failed')),
-            prepare: (forceApply) async {
-              await ref
-                  .read(proxiesActionProvider.notifier)
-                  .ensureCurrentProfileReady(forceApply: forceApply);
-            },
-          );
-        });
-      }
+      if (prev == next) return;
+      unawaited(ref.read(proxiesActionProvider.notifier)
+          .switchSelectedProfile(WidgetsBinding.instance.endOfFrame));
     });
 
     ref.listenManual(

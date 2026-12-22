@@ -37,6 +37,7 @@ import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/services/providers/provider_refresh_batch.dart';
+import 'package:fl_clash/services/providers/profile_switch.dart';
 import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
@@ -3354,8 +3355,55 @@ class ProxiesAction extends _$ProxiesAction {
     }
   }
 
+  final _switches = ProfileSwitchCoordinator();
+
+  Future<void> switchSelectedProfile(Future<void> frame) async {
+    final identity = captureRuntimeProfileIdentity();
+    bool current() => ref.mounted && (identity == null
+        ? ref.read(currentProfileIdProvider) == null
+        : isRuntimeIdentityCurrent(identity));
+
+    Future<bool> initialize() async {
+      await frame;
+      if (!current()) return false;
+      ref.read(providersProvider.notifier).clear();
+      ref.read(groupsProvider.notifier).value = const [];
+      ref.read(groupsOwnerProfileIdProvider.notifier).set(null);
+      ref.read(proxyGroupsSnapshotProvider.notifier).none();
+      await hydrateProxyGroupsSnapshot(profileId: identity?.profileId);
+      if (identity == null || !current()) return false;
+      return ref.read(coreActionProvider.notifier).ensureCoreReady();
+    }
+
+    if (identity == null) {
+      await initialize();
+      return;
+    }
+    final result = await _switches.select(
+      identity,
+      current: current,
+      initialize: initialize,
+      setup: () => ref.read(setupActionProvider.notifier).fullSetup(),
+      prepare: (force) => _prepareProfile(forceApply: force, alreadyApplied: !force),
+    );
+    if (current() && result.error != null &&
+        (result.status == ProviderReadinessStatus.failed ||
+            result.status == ProviderReadinessStatus.coreUnavailable)) {
+      ref.read(proxyGroupsSnapshotProvider.notifier).failed(result.error!);
+    }
+  }
+
   Future<ProviderReadinessResult> ensureCurrentProfileReady({
     bool forceApply = false,
+    Duration timeout = const Duration(seconds: 10),
+  }) {
+    return _switches.pending(captureRuntimeProfileIdentity()) ??
+        _prepareProfile(forceApply: forceApply, timeout: timeout);
+  }
+
+  Future<ProviderReadinessResult> _prepareProfile({
+    required bool forceApply,
+    bool alreadyApplied = false,
     Duration timeout = const Duration(seconds: 10),
   }) async {
     final profileId = ref.read(currentProfileIdProvider);
@@ -3368,7 +3416,7 @@ class ProxiesAction extends _$ProxiesAction {
       late final bool changed;
       try {
         connected = await ref.read(coreActionProvider.notifier).connectCore();
-        changed = ref.read(currentProfileIdProvider) != profileId;
+        changed = !ref.mounted || identity == null || !isRuntimeIdentityCurrent(identity);
       } catch (_) {
         operation.finish(DiagnosticEvent.providerUnavailable);
         rethrow;
@@ -3431,11 +3479,17 @@ class ProxiesAction extends _$ProxiesAction {
         _providerReads.requireLatest(cardRead);
         return _commitReady(identity, providers, groups);
       },
-      forceApply:
-          forceApply || identity == null || !isRuntimeIdentityActive(identity),
+      epoch: identity?.epoch ?? 0,
+      alreadyApplied: alreadyApplied,
+      forceApply: !alreadyApplied &&
+          (forceApply || identity == null || !isRuntimeIdentityActive(identity)),
       timeout: timeout,
     );
-    if (ref.read(currentProfileIdProvider) != profileId) return result;
+    if (!ref.mounted ||
+        ref.read(currentProfileIdProvider) != profileId ||
+        (identity != null && !isRuntimeIdentityCurrent(identity))) {
+      return result;
+    }
     switch (result.status) {
       case ProviderReadinessStatus.ready:
         break;
@@ -3789,11 +3843,16 @@ class ProxiesAction extends _$ProxiesAction {
       return false;
     }
 
+    // An old read of A must not replace the new projection after A → B → A.
+    final epoch = _runtimeEpoch;
+    bool current() => ref.mounted && _runtimeEpoch == epoch &&
+        ref.read(currentProfileIdProvider) == targetProfileId;
     try {
       final snapshot = await database.proxyGroupsSnapshotsDao.getSnapshot(
         targetProfileId,
       );
 
+      if (!current()) return false;
       if (snapshot == null || snapshot.groups.isEmpty) {
         if (profileId == null) {
           ref.read(proxyGroupsSnapshotProvider.notifier).none();
@@ -3821,9 +3880,7 @@ class ProxiesAction extends _$ProxiesAction {
         return false;
       }
       final currentFingerprint = await _computeProfileFingerprint(profile);
-      if (ref.read(currentProfileIdProvider) != targetProfileId) {
-        return false;
-      }
+      if (!current()) return false;
       if (snapshot.profileFingerprint == null ||
           snapshot.profileFingerprint != currentFingerprint) {
         commonPrint.log(
@@ -3846,7 +3903,7 @@ class ProxiesAction extends _$ProxiesAction {
       return true;
     } catch (e) {
       commonPrint.log('hydrateProxyGroupsSnapshot failed: $e');
-      if (ref.read(currentProfileIdProvider) == targetProfileId) {
+      if (current()) {
         ref.read(proxyGroupsSnapshotProvider.notifier).none();
       }
       return false;
@@ -4025,7 +4082,7 @@ class ProxiesAction extends _$ProxiesAction {
 
       var groups = await loadGroups();
       if (!targetIsCurrent()) return;
-      if (!_isSnapshotWritableGroups(groups)) {
+      if (!_isSnapshotWritableGroups(groups) && _switches.pending(identity) == null) {
         final displayOutcome = await ref
             .read(setupActionProvider.notifier)
             ._applyProfileForDisplayOutcome(inheritedContext: commitContext);

@@ -25,6 +25,7 @@ void main() {
     Future<List<_Provider>> Function()? providers,
     Future<List<int>> Function()? groups,
     Future<void> Function(List<_Provider>, List<int>)? commit,
+    bool alreadyApplied = false,
     bool forceApply = true,
     Duration timeout = const Duration(milliseconds: 120),
   }) => (instance ?? service()).ensureCurrentProfileReady(
@@ -39,9 +40,29 @@ void main() {
     readGroups: groups ?? () async => const [1],
     groupsAreValid: (value) => value.isNotEmpty && value.every((e) => e > 0),
     commitReady: commit ?? (_, _) async {},
+    alreadyApplied: alreadyApplied,
     forceApply: forceApply,
     timeout: timeout,
   );
+
+  test('a committed switch only polls for missing providers and empty groups', () async {
+    var applies = 0;
+    var reads = 0;
+    var groups = 0;
+    final result = await run(
+      alreadyApplied: true,
+      forceApply: false,
+      timeout: const Duration(seconds: 3),
+      apply: () async {
+        applies++;
+        return SetupConfigOutcome.applied;
+      },
+      providers: () async => ++reads == 1 ? [] : const [_Provider(true)],
+      groups: () async => ++groups == 1 ? [] : [1],
+    );
+    expect(result.status, ProviderReadinessStatus.ready);
+    expect(applies, 0);
+  });
 
   test(
     'forceApply false returns noProviders without connecting core',

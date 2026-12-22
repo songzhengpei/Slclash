@@ -189,12 +189,14 @@ class Request {
             (error is DioException && error.type == DioExceptionType.cancel)) {
           return cancel();
         }
-        if (first != null) return;
         final reason = _sourceFailure(error);
         _lookupPlan.failed(
           index,
           rateLimited: reason == DiagnosticEvent.ipSourceRateLimit,
         );
+        // An observed failure during metadata collection still affects
+        // scheduling. It cannot change the winner or the lookup diagnostics.
+        if (first != null) return;
         if (reason == DiagnosticEvent.ipSourceTimeout) timeouts++;
         failures++;
         operation.recordSource(index);
