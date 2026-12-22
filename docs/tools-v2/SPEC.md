@@ -1,0 +1,128 @@
+# SlClash Tools v2 · 架构规格与信息架构（SPEC）
+
+> 配套文件：[开发宪章](CHARTER.md)。所有模块均以本文档为单一事实规格。
+
+---
+
+## 1. 单一真相源：配置合成管道（`ConfigPipeline`）
+
+解决 `v2.2.8` 中 `_makeRealProfileTask` 盲目使用 `PatchClashConfig` 默认值覆盖订阅配置的问题。所有预览、展示与实际运行共用同一条纯函数管道：
+
+```text
+订阅原文（永不改写）
+  ↓ 1. Mihomo 规范化 + 原文未知键保全（复用现有 source_config.dart）
+  ↓ 2. 订阅脚本 / 附加规则 / 自定义组与规则
+  ↓ 3. 应用移动端补全（仅订阅缺项时补齐，如缺 DNS / 端口 / 移动端默认值）
+  ↓ 4. 全局默认覆写（仅允许白名单内的非敏感标量/列表项）
+  ↓ 5. 当前订阅局部覆写（结构化覆写 + Tier 3 覆写 YAML，最高用户优先级）
+  ↓ 6. 平台与安全约束（顶层 ipv6=false 限制 dns.ipv6、追加系统 DNS、端口避让、锁定托管键）
+  ↓
+EffectiveConfig（最终生效配置 + 每个字段的精确来源与约束信息）
+```
+
+### 统一对外模型：`EffectiveField<T>`
+UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层来源推断：
+
+- `value`：当前生效值
+- `source`（极简 4 态）：
+  - `profile` — 订阅原配（**首屏静默干净，不贴标签**）
+  - `appDefault` — **自动补全**（轻胶囊提示，简陋订阅一目了然）
+  - `globalOverride` — **共用设置**（轻胶囊提示）
+  - `profileOverride` — **已修改**（轻胶囊提示，支持一键恢复跟随）
+- `constraint`（可选）：受其他项限制时的一句人话说明（例如 *“代理 IPv6 已关闭，当前暂不解析 IPv6”*），绝不回写篡改用户意图。
+- `liveNote`（可选）：仅当内核运行值与配置期望不同（如端口自动避让为 `7892`）或 VPN 未建立时轻提示。
+
+### 三层存储归属（彻底消灭双轨）
+1. **本机设备层**（全局共用，即时生效）：`vpnProps`（VPN 开关、系统代理、VPN IPv6、智能暂停、应用范围、允许绕过）、`networkProps`（路由模式、绕过域名、追加系统 DNS）、`appSettingProps.testUrl`。
+2. **运行配置覆写层**（新增简洁模型 `ConfigOverrides` 持久化于 `Config`）：
+   - `global`：`Map<String, dynamic>`，仅接受白名单内的非敏感键；
+   - `profiles`：`Map<String, ProfileOverrideEntry>`（按稳定订阅范围键隔离），包含该订阅的结构化 `fields` 与可选 `yamlPatch`（Tier 3 兜底）；
+   - **升级兼容**：读取旧版 `v2.2.8` 配置时默认空 `ConfigOverrides`，绝不把历史 `PatchClashConfig` 默认值推断为用户显式覆写。
+3. **订阅原有覆写层**：保留现有「标准附加规则 / 自定义策略组与规则 / 脚本」，统一收敛到工具页「订阅覆写与脚本」。
+
+---
+
+## 2. 工具页信息架构（统一收口）
+
+沿用 R40 现代分组卡片风格，一级目录定型为 5 组：
+
+1. **运行工具**：请求 · 连接 · 资源 · 日志（四宫格快捷卡）
+2. **网络连接**：
+   - `网络与 VPN`（本机 VPN / 智能暂停 / IPv6 三层清晰展示 / 嗅探 / 原生回执）
+   - `DNS`（**M1 标杆**：订阅直显 + 补全可视 + 行内开关 + 常用预设 + 一键恢复）
+   - `端口与局域网`（混合端口 / 局域网访问 / 单订阅认证 / 本地控制端口）
+   - `应用范围`（复用 `AccessView`）
+3. **代理与分流**：
+   - `流量与规则`（代理模式 / 简陋订阅无规则直连引导 / 规则与规则集查看）
+   - `节点与策略组`（运行态概览 + 测速链接）
+   - `订阅覆写与脚本`（统一收纳附加规则、自定义组与规则、脚本管理）
+4. **配置管理**：
+   - `高级设置`（仅保留 Android 有效的核心内核项）
+   - `我的修改与 YAML`（按范围查看并逐项/一键恢复修改 + **查看生效 YAML** + **覆写 YAML 兜底编辑**）
+5. **应用与维护**：应用程序 · 主题 · 语言 · 备份与恢复（文案与实际行为对齐） · 开发者选项 · 关于
+
+---
+
+## 3. Tier 1 核心可视化字段总表（31 项）
+
+> 规则：以下 31 项做消费级原生控件；其余所有 Mihomo 高级/冷门字段通过「我的修改与 YAML → 覆写 YAML」编辑，Android 不消费字段严禁进入常规页面。
+
+### A. DNS（M1，10 项）
+| # | 显示名 | 键 | 归属 | 可全局 | 控件 | 补全/约束 |
+|---|---|---|---|---|---|---|
+| 1 | 启用 DNS | `dns.enable` | 订阅 | ✅ | 行内 Switch | 订阅未启用时自动补全并标「自动补全」 |
+| 2 | 解析模式 | `dns.enhanced-mode` | 订阅 | ✅ | 底部单选（Fake-IP / Redir-Host） | 缺项补全 `fake-ip` |
+| 3 | IPv6 地址解析 | `dns.ipv6` | 订阅 | ✅ | 行内 Switch | 顶层 `ipv6=false` 时轻提示受限，保留原值 |
+| 4 | 默认服务器 | `dns.nameserver` | 订阅 | ✅ | 列表页 + 常用预设一键套用 | 缺项补全预设 + `system://` |
+| 5 | 备用服务器 | `dns.fallback` | 订阅 | ✅ | 列表页 | 空时显示「未启用」 |
+| 6 | 引导 DNS | `dns.default-nameserver` | 订阅 | ✅ | 列表页 | 缺项补全默认引导 DNS |
+| 7 | 指定域名解析 | `dns.nameserver-policy` | 订阅 | ❌ | 键值列表页 | 按需展开 |
+| 8 | 代理节点域名解析 | `dns.proxy-server-nameserver` | 订阅 | ❌ | 列表页 | 按需展开 |
+| 9 | 遵循分流规则 / 使用 Hosts | `dns.respect-rules`、`dns.use-hosts` | 订阅 | ✅ | 行内 Switch | 归入「解析行为」 |
+| 10 | 追加系统 DNS | `networkProps.appendSystemDns` | **本机** | — | 行内 Switch | 明确分组「这台手机 · 所有订阅共用」 |
+| *收编* | Fake-IP 过滤 / Hosts 映射 / 常用预设 | `dns.fake-ip-filter`、`hosts` | 订阅 | ❌ | 子页入口与预设弹层 | **收编并删除独立旧 `DnsSettingsPage`** |
+
+### B. 网络与 VPN（M3，8 项）
+| # | 显示名 | 键 | 归属 | 可全局 | 控件 |
+|---|---|---|---|---|---|
+| 11 | Android VPN 接管 | `vpnProps.enable` | **本机** | — | 行内 Switch |
+| 12 | 系统代理 / 允许绕过 / 绕过域名 | `vpnProps.*` / `networkProps.bypassDomain` | **本机** | — | 行内 Switch + 子页 |
+| 13 | 智能暂停（可信网络 & 触发应用） | `vpnProps.smartAutoStop` | **本机** | — | 行内 Switch + 折叠子项 |
+| 14 | 手机 VPN IPv6 接管 | `vpnProps.ipv6` | **本机** | — | 行内 Switch |
+| 15 | 路由模式 & TUN 协议栈 | `networkProps.routeMode` / `tun.stack` | **本机** | — | 底部单选（不暴露无效 `tun.mtu`） |
+| 16 | 代理 IPv6（内核） | `ipv6` | 订阅 | ✅ | 行内 Switch（缺项移动端默认关，联动提示 DNS IPv6） |
+| 17 | 流量嗅探 | `sniffer.enable` | 订阅 | ✅ | 行内 Switch |
+| 18 | VPN 连接状态 | `VpnReceipt` | 只读 | — | 简洁状态行/弹层 |
+
+### C. 端口与局域网（M4，5 项）
+| # | 显示名 | 键 | 归属 | 可全局 | 控件 |
+|---|---|---|---|---|---|
+| 19 | 混合代理端口 | `mixed-port` | 订阅 | ✅ | 底部数字输入（支持自动分配；避让时提示实际端口） |
+| 20 | 独立 HTTP / SOCKS 端口 | `port` / `socks-port` | 订阅 | ❌ | 折叠次级项（0 时不刷屏） |
+| 21 | 允许局域网连接 | `allow-lan` | 订阅 | ✅ | 行内 Switch（无认证开启时温和提示风险） |
+| 22 | 局域网认证账号 | `authentication` | 订阅 | **❌ 严禁全局** | 遮罩列表（仅当前订阅） |
+| 23 | 本地控制端口 | `external-controller` | 订阅 | ✅ | 行内 Switch（仅 `127.0.0.1` 回环） |
+
+### D. 代理、分流与高级（M4–M5，8 项）
+| # | 显示名 | 键 | 归属 | 可全局 | 控件 |
+|---|---|---|---|---|---|
+| 24 | 代理模式 | `mode` | 订阅 | ✅ | 分段控件（规则 / 全局 / 直连） |
+| 25 | 无规则直连提示与默认出口 | `rules` 检测 | 订阅 | ❌ | 顶部引导卡（仅极简无规则订阅显示，可一键加可撤销 `MATCH`） |
+| 26 | 测速链接 | `appSettingProps.testUrl` | **本机** | — | 底部输入（摘要隐藏路径/参数） |
+| 27 | 统一延迟 | `unified-delay` | 订阅 | ✅ | 行内 Switch |
+| 28 | TCP 并发连接 | `tcp-concurrent` | 订阅 | ✅ | 行内 Switch |
+| 29 | 进程匹配模式 | `find-process-mode` | 订阅 | ✅ | 底部单选 |
+| 30 | 日志级别 | `log-level` | 订阅 | ✅ | 底部单选 |
+| 31 | 保活间隔 / 地理数据加载器 / UA | `keep-alive-interval`、`geodata-loader`、`global-ua` | 订阅 | ✅ | 简洁行项 |
+
+---
+
+## 4. 里程碑规划（逐模块签发，每步真机拍板）
+
+- **M0（底座）**：`ConfigOverrides`、`ConfigPipeline` + `EffectiveField`、精简版 `effective_runtime.go`、`VpnReceipt.kt`、接入 `settings_contract` 与 `getProfile`、5 条核心契约单测。
+- **M1（DNS 标杆）**：全新 DNS 页 + 收编删除旧 `DnsSettingsPage` → **真机 3 分钟定手感**。
+- **M2（工具首页 + 我的修改与 YAML + 备份修正）**：统一工具首页骨架、搜索、我的修改、生效/覆写 YAML、备份恢复文案修正。
+- **M3（网络与 VPN）**：整合手机 VPN / 智能暂停 / IPv6 三层清晰展示 / 嗅探 / 原生回执，收编旧 `DeviceNetworkPage`。
+- **M4（端口局域网 + 高级设置）**：端口避让、局域网安全开关、仅单订阅认证、Android 有效高级项，清理旧 `general.dart` 冗余页面。
+- **M5（代理、规则与订阅覆写收敛）**：流量与规则页、极简订阅无规则引导、节点与策略组概览、订阅覆写与脚本统一收口。
+- **M6（减法收尾）**：清理过渡标志与死代码、更新架构文档、全链路真机验收。
