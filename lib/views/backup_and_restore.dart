@@ -12,6 +12,7 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/services/backup/backup_file_guard.dart';
 import 'package:fl_clash/services/backup/backup_transfer.dart';
+import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/fade_box.dart';
@@ -27,6 +28,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
+
+import 'backup_restore_preview_dialog.dart';
+
+export 'backup_restore_preview_dialog.dart';
 
 const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
@@ -85,22 +90,13 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     required String title,
     required String message,
     String? confirmLabel,
-    String? fileName,
   }) async {
     if (_renewDialogs) {
-      final strategy = ref.read(appSettingProvider).restoreStrategy;
-      final settings = Localizations.localeOf(context).languageCode == 'zh'
-          ? '如备份包含应用设置，也可能一并恢复。'
-          : 'App settings may also be restored if included.';
       return await globalState.showMessage(
             title: title,
-            danger: fileName == null || strategy == RestoreStrategy.override,
+            danger: true,
             confirmText: confirmLabel,
-            message: TextSpan(
-              text: fileName == null
-                  ? message
-                  : '${p.basename(fileName)}\n\n${_strategyDetail(context, strategy)}\n$settings',
-            ),
+            message: TextSpan(text: message),
           ) ??
           false;
     }
@@ -180,14 +176,16 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
 
   Future<void> _restoreOnWebDAV() async {
     final appLocalizations = context.appLocalizations;
-    if (_client == null) return;
+    final client = _client;
+    if (client == null) return;
 
     final files = await globalState.loadingRun<List<DAVFileEntry>>(
-      () => _client!.listFiles(),
+      client.listFiles,
       tag: LoadingTag.backup_restore,
       title: appLocalizations.readingBackups,
     );
-    if (files == null || files.isEmpty) {
+    if (!mounted || files == null) return;
+    if (files.isEmpty) {
       _showBackupInfo(
         title: appLocalizations.restore,
         message: appLocalizations.noAvailableBackups,
@@ -198,30 +196,8 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final selected = await globalState.showCommonDialog<String>(
       child: WebDAVFileDialog(files: files),
     );
-    if (selected == null || !context.mounted) return;
-
-    final confirmed = await _showBackupConfirmation(
-      fileName: selected,
-      title: appLocalizations.restore,
-      message: appLocalizations.restoreProfilesOnlyWarning,
-      confirmLabel: appLocalizations.restore,
-    );
-    if (confirmed != true || !context.mounted) return;
-
-    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
-      () async {
-        final scope = BetaDiagnostics.scope();
-        await observeBackupTransfer(
-          scope, BackupTransfer.download, () => _client!.restoreFile(selected),
-        );
-        return globalState.container
-            .read(backupActionProvider.notifier)
-            .restore(scope: scope);
-      },
-      tag: LoadingTag.backup_restore,
-      title: appLocalizations.restore,
-    );
-    if (outcome != null) _showRestoreOutcome(outcome);
+    if (selected == null || !mounted) return;
+    await _restoreArchive(selected, client: client);
   }
 
   Future<void> _backupOnLocal() async {
@@ -251,33 +227,55 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 
   Future<void> _restoreOnLocal() async {
-    final appLocalizations = context.appLocalizations;
     final file = await picker.pickerFile(withData: false);
     final path = file?.path;
-    if (path == null) return;
-    final confirmed = await _showBackupConfirmation(
-      fileName: path,
-      title: appLocalizations.restore,
-      message: appLocalizations.restoreProfilesOnlyWarning,
-      confirmLabel: appLocalizations.restore,
-    );
-    if (confirmed != true || !mounted) return;
-    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
+    if (path == null || !mounted) return;
+    await _restoreArchive(path);
+  }
+
+  Future<void> _restoreArchive(String path, {DAVClient? client}) async {
+    final labels = context.appLocalizations;
+    final scope = BetaDiagnostics.scope();
+    final prepared = await globalState.loadingRun<PreparedRestore>(
       () async {
-        final scope = BetaDiagnostics.scope();
+        if (client != null) {
+          final downloaded = await observeBackupTransfer(
+            scope,
+            BackupTransfer.download,
+            () => client.restoreFile(path),
+          );
+          if (!downloaded) throw StateError(labels.noAvailableBackups);
+        }
+        final file = File(client == null ? path : await appPath.backupFilePath);
+        late PreparedRestore archive;
         await observeBackupTransfer(scope, BackupTransfer.read, () async {
-          await validateBackupArchiveFile(File(path));
-          await File(path).safeCopy(await appPath.backupFilePath);
+          await validateBackupArchiveFile(file);
+          archive = await UnifiedBackupService.inspect(await file.readAsBytes());
           return true;
         });
-        return globalState.container
-            .read(backupActionProvider.notifier)
-            .restore(scope: scope);
+        return archive;
       },
       tag: LoadingTag.backup_restore,
-      title: appLocalizations.restore,
+      title: labels.readingBackups,
     );
-    if (outcome != null) _showRestoreOutcome(outcome);
+    if (prepared == null || !mounted) return;
+    final strategy = await globalState.showCommonDialog<RestoreStrategy>(
+      context: context,
+      child: BackupRestorePreviewDialog(
+        prepared: prepared,
+        strategy: ref.read(appSettingProvider).restoreStrategy,
+        fileName: p.basename(path),
+      ),
+    );
+    if (strategy == null || !mounted) return;
+    final outcome = await globalState.loadingRun<BackupRestoreOutcome>(
+      () => globalState.container
+          .read(backupActionProvider.notifier)
+          .restore(prepared: prepared, strategy: strategy, scope: scope),
+      tag: LoadingTag.backup_restore,
+      title: labels.restore,
+    );
+    if (mounted && outcome != null) _showRestoreOutcome(outcome);
   }
 
   void _showRestoreOutcome(BackupRestoreOutcome outcome) {

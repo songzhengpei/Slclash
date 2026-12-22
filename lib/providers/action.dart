@@ -25,7 +25,6 @@ import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
 import 'package:fl_clash/services/settings/settings_commit.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
-import 'package:fl_clash/services/backup/backup_file_guard.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
@@ -2583,13 +2582,17 @@ class BackupAction extends _$BackupAction {
     return target.path;
   }
 
-  Future<BackupRestoreOutcome> restore({DiagnosticScope? scope}) async {
+  Future<BackupRestoreOutcome> restore({
+    required PreparedRestore prepared,
+    required RestoreStrategy strategy,
+    DiagnosticScope? scope,
+  }) async {
     ++_restores;
     final operation = (scope ?? BetaDiagnostics.scope()).begin(DiagnosticOperation.restore);
     final watch = Stopwatch()..start();
     var event = DiagnosticEvent.restoreFailed;
     try {
-      final result = await _restore();
+      final result = await _restore(prepared, strategy);
       if (result.committed) {
         event = result.activationSucceeded
             ? DiagnosticEvent.restoreSuccess
@@ -2602,19 +2605,13 @@ class BackupAction extends _$BackupAction {
     }
   }
 
-  Future<BackupRestoreOutcome> _restore() async {
+  Future<BackupRestoreOutcome> _restore(
+    PreparedRestore prepared,
+    RestoreStrategy restoreStrategy,
+  ) async {
     final restoreWatch = Stopwatch()..start();
-    final restoreStrategy = ref.read(
-      appSettingProvider.select((state) => state.restoreStrategy),
-    );
-    final backup = File(await appPath.backupFilePath);
-    final archiveLength = await backup.length();
     commonPrint.log(
-      'backup-restore:start strategy=${restoreStrategy.name} archiveBytes=$archiveLength',
-    );
-    await validateBackupArchiveFile(backup);
-    commonPrint.log(
-      'backup-restore:archive-validated elapsedMs=${restoreWatch.elapsedMilliseconds}',
+      'backup-restore:start strategy=${restoreStrategy.name} profileCount=${prepared.subscriptions}',
     );
     final coreWatch = Stopwatch()..start();
     final coreReady = await ensureRestoreValidationCoreReady(
@@ -2663,8 +2660,8 @@ class BackupAction extends _$BackupAction {
               'profileCount=${profileCount ?? '-'}',
             );
           },
-        ).restoreBytes(
-          await backup.readAsBytes(),
+        ).restorePrepared(
+          prepared,
           override: restoreStrategy == RestoreStrategy.override,
         );
     final restoredProfiles = await database.profilesDao.query().get();

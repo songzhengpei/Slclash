@@ -1,417 +1,294 @@
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/views/about.dart';
-import 'package:fl_clash/views/application_setting.dart';
-import 'package:fl_clash/views/backup_and_restore.dart';
-import 'package:fl_clash/views/config/config.dart';
-import 'package:fl_clash/views/config/dns_page.dart';
-import 'package:fl_clash/views/config/network.dart';
-import 'package:fl_clash/views/hotkey.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import 'about.dart';
+import 'access.dart';
+import 'application_setting.dart';
+import 'backup_and_restore.dart';
 import 'config/advanced.dart';
+import 'config/config.dart';
+import 'config/config_dialogs.dart';
+import 'config/dns_page.dart';
+import 'config/my_overrides_page.dart';
+import 'config/network.dart';
+import 'config/override_labels.dart';
 import 'developer.dart';
+import 'hotkey.dart';
 import 'theme.dart';
-import 'package:fl_clash/widgets/settings_apply_status.dart';
-
+import 'tools_icons.dart';
+import 'tools_settings.dart';
 import 'tools_shortcuts.dart';
 
-part 'tools_settings.dart';
+ToolGlyph _destination(String key) {
+  if (key.startsWith('dns.') || key == 'hosts' || key == 'networkProps.appendSystemDns') return ToolGlyph.dns;
+  if (key.startsWith('vpnProps.') ||
+      key.startsWith('networkProps.') ||
+      const {'ipv6', 'VpnReceipt', 'sniffer.enable', 'tun.stack'}.contains(key)) {
+    return ToolGlyph.network;
+  }
+  return switch (key) {
+    'rules' => ToolGlyph.advanced,
+    'mode' => ToolGlyph.overrides,
+    _ => ToolGlyph.config,
+  };
+}
 
-const bool useR40 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R40');
+// Search only public, static labels. Display hints can contain user data.
+const _keywords = <ToolGlyph, List<String>>{
+  ToolGlyph.network: ['网络与 VPN', '智能暂停', 'network', 'tun'],
+  ToolGlyph.dns: ['域名解析', 'fakeip', 'redir-host', 'append-system-dns'],
+  ToolGlyph.config: ['端口与局域网', '基本配置', '高级设置', 'ports', 'lan'],
+  ToolGlyph.access: ['应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
+  ToolGlyph.advanced: ['订阅覆写与脚本', '进阶配置', '附加规则', '分流', 'script'],
+  ToolGlyph.overrides: ['我的修改与 YAML', '覆写', '生效配置', '订阅原文', '源码', 'override'],
+  ToolGlyph.app: ['应用程序', '启动', '统计', 'app'],
+  ToolGlyph.theme: ['主题', '外观', '深色', 'theme'],
+  ToolGlyph.language: ['语言', 'language'],
+  ToolGlyph.backup: ['备份与恢复', '还原', 'webdav', 'backup', 'restore'],
+  ToolGlyph.keyboard: ['热键', 'hotkey'],
+  ToolGlyph.developer: ['开发者选项', 'developer'],
+  ToolGlyph.about: ['关于', '版本', 'about'],
+};
+
+const _shortcuts = {
+  PageLabel.requests: '请求',
+  PageLabel.connections: '连接',
+  PageLabel.resources: '资源',
+  PageLabel.logs: '日志',
+};
 
 class ToolsView extends ConsumerStatefulWidget {
-  const ToolsView({super.key, this.renewal = useR40});
-
-  final bool renewal;
+  const ToolsView({super.key});
 
   @override
   ConsumerState<ToolsView> createState() => _ToolViewState();
 }
 
 class _ToolViewState extends ConsumerState<ToolsView> {
-  Widget _buildNavigationMenuItem(NavigationItem navigationItem) {
-    return _SurgeOpenTile(
-      leading: navigationItem.icon,
-      title: Intl.message(navigationItem.label.name),
-      subtitle: navigationItem.description != null
-          ? Intl.message(navigationItem.description!)
-          : null,
-      child: navigationItem.builder(context),
-    );
-  }
+  String query = '';
+  late final search = AppBarSearchState(
+    onSearch: (value) => setState(() => query = value.trim().toLowerCase()),
+  );
 
-  List<Widget> _buildNavigationMenu(List<NavigationItem> navigationItems) {
-    return [
-      for (var index = 0; index < navigationItems.length; index++)
-        _SurgeTilePosition(
-          isLast: index == navigationItems.length - 1,
-          child: _buildNavigationMenuItem(navigationItems[index]),
-        ),
-    ];
-  }
-
-  Widget _getSettingList(bool enableDeveloperMode) {
-    final items = [
-      const _LocaleItem(),
-      const _ThemeItem(),
-      const _NetworkItem(),
-      const _DnsItem(),
-      const _BackupItem(),
-      if (system.isDesktop) const _HotkeyItem(),
-      const _ConfigItem(),
-      const _AdvancedConfigItem(),
-      const _SettingItem(),
-      if (enableDeveloperMode) const _DeveloperItem(),
-      const _InfoItem(),
-    ];
-    return SurgeSection(
-      title: context.appLocalizations.settings,
-      children: [
-        for (var index = 0; index < items.length; index++)
-          _SurgeTilePosition(
-            isLast: index == items.length - 1,
-            child: items[index],
-          ),
-      ],
-    );
-  }
+  // Only retain a label and its scope. A weak listener neither creates a
+  // preview nor keeps the auto-disposed pipeline alive after leaving DNS.
+  ({String? scope, String? label})? dns;
 
   @override
-  Widget build(BuildContext context) {
-    final vm2 = ref.watch(
-      appSettingProvider.select(
-        (state) => VM2(state.locale, state.developerMode),
-      ),
-    );
-    final items = widget.renewal
-        ? _settings(ref, vm2.b)
-        : [
-            Consumer(
-              builder: (_, ref, _) {
-                final state = ref.watch(moreToolsSelectorStateProvider);
-                if (state.navigationItems.isEmpty) {
-                  return Container();
-                }
-                return SurgeSection(
-                  title: context.appLocalizations.more,
-                  children: _buildNavigationMenu(state.navigationItems),
-                );
-              },
-            ),
-            _getSettingList(vm2.b),
-          ];
-    final surge = SurgeTheme.of(context);
-    return CommonScaffold(
-      backgroundColor: surge.background,
-      title: context.appLocalizations.tools,
-      appBarActions: const [],
-      titleVariant: SlAppBarTitleVariant.root,
-      body: ListView.builder(
-        key: toolsStoreKey,
-        itemCount: items.length,
-        itemBuilder: (_, index) => items[index],
-        padding: EdgeInsets.only(
-          top: widget.renewal ? 8 : 12,
-          bottom: SurgeBottomNavLayout.mainPageBottomPadding(context),
-        ),
-      ),
-    );
-  }
-}
-
-class _SurgeTilePosition extends StatelessWidget {
-  const _SurgeTilePosition({required this.child, required this.isLast});
-
-  final Widget child;
-  final bool isLast;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeTileDividerProvider(showDivider: !isLast, child: child);
-  }
-}
-
-class _SurgeTileDividerProvider extends InheritedWidget {
-  const _SurgeTileDividerProvider({
-    required this.showDivider,
-    required super.child,
-  });
-
-  final bool showDivider;
-
-  static bool of(BuildContext context) {
-    return context
-            .dependOnInheritedWidgetOfExactType<_SurgeTileDividerProvider>()
-            ?.showDivider ??
-        true;
-  }
-
-  @override
-  bool updateShouldNotify(_SurgeTileDividerProvider oldWidget) {
-    return showDivider != oldWidget.showDivider;
-  }
-}
-
-class _SurgeOpenTile extends StatelessWidget {
-  const _SurgeOpenTile({
-    required this.leading,
-    required this.title,
-    required this.child,
-    this.subtitle,
-  });
-
-  final Widget leading;
-  final String title;
-  final String? subtitle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    void open() => showExtend(context, builder: (_) => child);
-    final entry = _ToolsEntry.of(context);
-    if (entry != null) {
-      return _ToolsRow(entry: entry, title: title, onTap: open);
+  void initState() {
+    super.initState();
+    if (ref.exists(effectiveConfigProvider)) {
+      dns = _dnsHint(ref.read(effectiveConfigProvider).asData?.value);
     }
-    return SurgeListTile(
-      leading: leading,
-      title: title,
-      subtitle: subtitle,
-      showChevron: true,
-      showDivider: _SurgeTileDividerProvider.of(context),
-      titleTextStyle: context.typography.toolTileTitle,
-      subtitleTextStyle: context.typography.toolTileSubtitle,
-      onTap: open,
+    ref.listenManual(effectiveConfigProvider, (_, next) {
+      final hint = _dnsHint(next.asData?.value);
+      if (hint != dns) setState(() => dns = hint);
+    }, weak: true);
+  }
+
+  ({String? scope, String? label})? _dnsHint(EffectiveConfig? config) {
+    if (config == null) return null;
+    final mode = config.field<dynamic>(['dns', 'enhanced-mode']);
+    final label = mode.source == FieldSource.appDefault
+        ? 'auto'
+        : switch (mode.value) {
+            'fake-ip' => 'Fake-IP',
+            'redir-host' => 'Redir-Host',
+            _ => null,
+          };
+    return (scope: config.scopeKey, label: label);
+  }
+
+  void _chooseLanguage(String? current) {
+    final labels = context.appLocalizations;
+    globalState.showCommonDialog<void>(
+      context: context,
+      child: ConfigOptionDialog<String>(
+        title: labels.language,
+        options: [
+          (labels.defaultText, settingsText(context, '跟随系统语言', 'Use device language'), ''),
+          for (final locale in AppLocalizations.delegate.supportedLocales)
+            (_localeLabel(locale.toString()), locale.toLanguageTag(), locale.toString()),
+        ],
+        selected: current ?? '',
+        onSelect: (selected) => ref
+            .read(appSettingProvider.notifier)
+            .update((s) => s.copyWith(locale: selected.isEmpty ? null : selected)),
+      ),
     );
   }
-}
 
-class _SurgeActionTile extends StatelessWidget {
-  const _SurgeActionTile({
-    required this.leading,
-    required this.title,
-    required this.onTap,
-    this.subtitle,
-  });
-
-  final Widget leading;
-  final String title;
-  final String? subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SurgeListTile(
-      leading: leading,
-      title: title,
-      subtitle: subtitle,
-      showDivider: _SurgeTileDividerProvider.of(context),
-      titleTextStyle: context.typography.toolTileTitle,
-      subtitleTextStyle: context.typography.toolTileSubtitle,
-      onTap: onTap,
-    );
-  }
-}
-
-class _LocaleItem extends ConsumerWidget {
-  const _LocaleItem();
-
-  String _getLocaleString(BuildContext context, Locale? locale) {
-    if (locale == null) return context.appLocalizations.defaultText;
-    return switch (locale.toString()) {
-      'zh_CN' => context.appLocalizations.zh_CN,
-      _ => context.appLocalizations.en,
+  String _localeLabel(String? locale) {
+    final labels = context.appLocalizations;
+    if (locale == null || locale.isEmpty) return labels.defaultText;
+    return switch (utils.getLocaleForString(locale)?.languageCode) {
+      'zh' => labels.zh_CN,
+      'en' => labels.en,
+      _ => labels.defaultText,
     };
   }
 
+  bool _matches(String text) => text.toLowerCase().contains(query);
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final locale = ref.watch(
-      appSettingProvider.select((state) => state.locale),
-    );
-    final subTitle = locale ?? context.appLocalizations.defaultText;
-    final currentLocale = utils.getLocaleForString(locale);
-    Future<void> chooseLanguage() async {
-      final locale = await globalState.showCommonDialog<Locale?>(
-        child: OptionsDialog<Locale?>(
-          title: context.appLocalizations.language,
-          options: [null, ...AppLocalizations.delegate.supportedLocales],
-          textBuilder: (locale) => _getLocaleString(context, locale),
-          value: currentLocale,
+  Widget build(BuildContext context) {
+    final labels = context.appLocalizations;
+    String copy(String zh, String en) => settingsText(context, zh, en);
+    VoidCallback open(Widget page) =>
+        () => showExtend(context, builder: (_) => page);
+    final groups = <Widget>[];
+    final fieldMatches = {
+      if (query.isNotEmpty)
+        for (final field in overrideLabels.entries)
+          if (_matches(field.key) || _matches(field.value)) _destination(field.key),
+    };
+    void group(String title, List<ToolEntry> entries) {
+      final matches = entries
+          .where(
+            (item) =>
+                _matches(item.title) ||
+                fieldMatches.contains(item.glyph) ||
+                _keywords[item.glyph]!.any(_matches),
+          )
+          .toList();
+      if (matches.isEmpty) return;
+      groups.add(ToolsGroup(title: title, entries: matches, top: groups.isEmpty ? 0 : 16));
+    }
+
+    final items = ref
+        .watch(moreToolsSelectorStateProvider)
+        .navigationItems
+        .where(
+          (item) =>
+              _matches(Intl.message(item.label.name)) ||
+              _matches(item.label.name) ||
+              _matches(_shortcuts[item.label] ?? ''),
+        )
+        .toList();
+    if (items.isNotEmpty) {
+      groups.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 7),
+          child: Text(
+            copy('运行工具', 'Runtime tools'),
+            style: context.typography.sectionTitle.copyWith(color: SurgeTheme.of(context).textSecondary),
+          ),
         ),
       );
-      ref
-          .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(locale: locale?.toString()));
+      groups.add(ToolsShortcuts(items: items));
     }
 
-    final entry = _ToolsEntry.of(context);
-    if (entry != null) {
-      return _ToolsRow(
-        entry: entry,
-        title: context.appLocalizations.language,
-        localeLabel: _getLocaleString(context, currentLocale),
-        onTap: chooseLanguage,
-      );
-    }
-    return _SurgeActionTile(
-      leading: const SlIcon(SurgeIcons.language),
-      title: context.appLocalizations.language,
-      subtitle: Intl.message(subTitle),
-      onTap: chooseLanguage,
-    );
-  }
-}
-
-class _ThemeItem extends StatelessWidget {
-  const _ThemeItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.style),
-      title: context.appLocalizations.theme,
-      subtitle: context.appLocalizations.themeDesc,
-      child: const ThemeView(),
-    );
-  }
-}
-
-class _BackupItem extends StatelessWidget {
-  const _BackupItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.cloudSync),
-      title: context.appLocalizations.backupAndRestore,
-      subtitle: context.appLocalizations.backupAndRestoreDesc,
-      child: const BackupAndRestore(),
-    );
-  }
-}
-
-class _HotkeyItem extends StatelessWidget {
-  const _HotkeyItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.keyboard),
-      title: context.appLocalizations.hotkeyManagement,
-      subtitle: context.appLocalizations.hotkeyManagementDesc,
-      child: const HotKeyView(),
-    );
-  }
-}
-
-class _NetworkItem extends StatelessWidget {
-  const _NetworkItem();
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.vpnKey),
-      title: appLocalizations.network,
-      subtitle: appLocalizations.networkDesc,
-      child: CommonScaffold(
-        title: appLocalizations.network,
-        body: const NetworkListView(),
+    final scope = ref.watch(overrideScopeProvider).asData?.value;
+    final cached = scope != null && dns?.scope == scope ? dns?.label : null;
+    final (vpn, access) = ref.watch(vpnSettingProvider.select((s) => (s.enable, s.accessControlProps)));
+    final (lan, port) = ref.watch(patchClashConfigProvider.select((s) => (s.allowLan, s.mixedPort)));
+    final network = copy('网络与 VPN', 'Network & VPN');
+    group(copy('网络连接', 'Network connections'), [
+      ToolEntry(
+        ToolGlyph.network,
+        network,
+        vpn ? copy('VPN 模式', 'VPN mode') : copy('仅代理', 'Proxy only'),
+        open(CommonScaffold(title: network, body: const NetworkListView())),
       ),
-    );
-  }
-}
+      ToolEntry(
+        ToolGlyph.dns,
+        'DNS',
+        cached == 'auto' ? copy('自动补全', 'Auto') : cached,
+        open(const DnsPage()),
+      ),
+      ToolEntry(
+        ToolGlyph.config,
+        copy('端口与局域网', 'Ports & LAN'),
+        lan ? copy('局域网已开', 'LAN enabled') : '$port',
+        open(const ConfigView()),
+      ),
+      ToolEntry(
+        ToolGlyph.access,
+        copy('应用范围', 'App access'),
+        !access.enable
+            ? copy('未启用', 'Off')
+            : access.mode == AccessControlMode.acceptSelected
+            ? copy('仅选中', 'Selected only')
+            : copy('排除所选', 'Exclude selected'),
+        open(const AccessView()),
+      ),
+    ]);
+    group(copy('代理与分流', 'Proxy & routing'), [
+      ToolEntry(
+        ToolGlyph.advanced,
+        copy('订阅覆写与脚本', 'Profile overrides & scripts'),
+        copy('规则与脚本', 'Rules & scripts'),
+        open(const AdvancedConfigView()),
+      ),
+    ]);
+    final edits = ref.watch(configOverridesProvider);
+    final local = edits.profiles[scope];
+    final count = edits.global.length + (local?.fields.length ?? 0) + (local?.yamlPatch == null ? 0 : 1);
+    group(copy('配置管理', 'Configuration'), [
+      ToolEntry(
+        ToolGlyph.overrides,
+        copy('我的修改与 YAML', 'My changes & YAML'),
+        count == 0 ? copy('查看源码', 'View source') : copy('已改 $count 项', '$count changed'),
+        open(const MyOverridesPage()),
+      ),
+    ]);
 
-class _DnsItem extends StatelessWidget {
-  const _DnsItem();
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.dns),
-      title: 'DNS',
-      subtitle: appLocalizations.dnsDesc,
-      child: const DnsPage(),
-    );
-  }
-}
-
-class _ConfigItem extends StatelessWidget {
-  const _ConfigItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.edit),
-      title: context.appLocalizations.basicConfig,
-      subtitle: context.appLocalizations.basicConfigDesc,
-      child: const ConfigView(),
-    );
-  }
-}
-
-class _AdvancedConfigItem extends StatelessWidget {
-  const _AdvancedConfigItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.build),
-      title: context.appLocalizations.advancedConfig,
-      subtitle: context.appLocalizations.advancedConfigDesc,
-      child: const AdvancedConfigView(),
-    );
-  }
-}
-
-class _SettingItem extends StatelessWidget {
-  const _SettingItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.settings),
-      title: context.appLocalizations.application,
-      subtitle: context.appLocalizations.applicationDesc,
-      child: const ApplicationSettingView(),
-    );
-  }
-}
-
-class _InfoItem extends StatelessWidget {
-  const _InfoItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.info),
-      title: context.appLocalizations.about,
-      subtitle: context.appLocalizations.versionAndProjectLinks,
-      child: const AboutView(),
-    );
-  }
-}
-
-class _DeveloperItem extends StatelessWidget {
-  const _DeveloperItem();
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeOpenTile(
-      leading: const SlIcon(SurgeIcons.developer),
-      title: context.appLocalizations.developerMode,
-      child: const DeveloperView(),
+    final (locale, developer) = ref.watch(appSettingProvider.select((s) => (s.locale, s.developerMode)));
+    final mode = ref.watch(themeSettingProvider.select((s) => s.themeMode));
+    group(copy('应用与维护', 'App & maintenance'), [
+      ToolEntry(
+        ToolGlyph.app,
+        labels.application,
+        copy('启动与统计', 'Startup & usage'),
+        open(const ApplicationSettingView()),
+      ),
+      ToolEntry(ToolGlyph.theme, labels.theme, switch (mode) {
+        ThemeMode.system => labels.auto,
+        ThemeMode.light => labels.light,
+        ThemeMode.dark => labels.dark,
+      }, open(const ThemeView())),
+      ToolEntry(ToolGlyph.language, labels.language, _localeLabel(locale), () => _chooseLanguage(locale)),
+      ToolEntry(
+        ToolGlyph.backup,
+        labels.backupAndRestore,
+        'WebDAV / ${labels.file}',
+        open(const BackupAndRestore()),
+      ),
+      if (system.isDesktop)
+        ToolEntry(ToolGlyph.keyboard, labels.hotkeyManagement, null, open(const HotKeyView())),
+      if (developer) ToolEntry(ToolGlyph.developer, labels.developerMode, null, open(const DeveloperView())),
+      ToolEntry(ToolGlyph.about, labels.about, copy('版本与项目', 'Version & links'), open(const AboutView())),
+    ]);
+    return CommonScaffold(
+      backgroundColor: SurgeTheme.of(context).background,
+      title: labels.tools,
+      titleVariant: SlAppBarTitleVariant.root,
+      searchState: search,
+      body: groups.isEmpty
+          ? NullStatus(
+              renewed: true,
+              emptyIcon: SurgeIcons.search,
+              label: copy('没有匹配的工具', 'No matching tools'),
+              description: copy('试试其他名称或配置键名', 'Try another name or configuration key'),
+            )
+          : ListView(
+              key: query.isEmpty ? toolsStoreKey : ValueKey(query),
+              padding: EdgeInsets.only(top: 8, bottom: SurgeBottomNavLayout.mainPageBottomPadding(context)),
+              children: groups,
+            ),
     );
   }
 }

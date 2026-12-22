@@ -1,7 +1,11 @@
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
@@ -14,20 +18,46 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Future<ProviderContainer> _mount(
+Future<ProviderContainer> mountToolsHome(
   WidgetTester tester, {
   bool shortcuts = true,
-  bool renewal = true,
   bool dark = false,
   Locale locale = const Locale('zh', 'CN'),
   double width = 384,
   double scale = 1,
+  ConfigOverrides edits = const ConfigOverrides.empty(),
+  String? scope = '9:owner',
+  VoidCallback? onPreview,
+  Map<String, dynamic> source = const {},
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final container = ProviderContainer(
     overrides: [
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
+      currentProfileProvider.overrideWith(
+        (_) => scope == null
+            ? null
+            : const Profile(
+                id: 9,
+                label: '日常线路',
+                autoUpdateDuration: Duration.zero,
+              ),
+      ),
+      overrideScopeProvider.overrideWith((_) async => scope),
+      configOverridesProvider.overrideWithBuild((_, _) => edits),
+      effectiveConfigProvider.overrideWith((_) async {
+        onPreview?.call();
+        return synthesizeEffectiveConfig(
+          source: source,
+          scopeKey: scope,
+          overrides: edits,
+        );
+      }),
+      sharedEffectiveConfigProvider.overrideWith((_) async {
+        onPreview?.call();
+        return null;
+      }),
       moreToolsSelectorStateProvider.overrideWithValue(
         MoreToolsSelectorState(
           navigationItems: [
@@ -78,7 +108,7 @@ Future<ProviderContainer> _mount(
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: ToolsView(renewal: renewal),
+            child: const ToolsView(),
           ),
         ),
       ),
@@ -89,14 +119,14 @@ Future<ProviderContainer> _mount(
 }
 
 void main() {
-  testWidgets('groups keep all Android entries above bottom navigation', (
+  testWidgets('group order and alignment persist above bottom navigation', (
     tester,
   ) async {
-    await _mount(tester);
+    await mountToolsHome(tester);
     expect(find.byType(ToolsShortcuts), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('运行工具')).dx,
-      tester.getTopLeft(find.text('网络与内核')).dx,
+      tester.getTopLeft(find.text('网络连接')).dx,
     );
     expect(
       tester.getTopLeft(find.text('运行工具')).dy -
@@ -104,17 +134,21 @@ void main() {
       12,
     );
 
-    expect(find.byType(SurgeListSurface), findsNWidgets(2));
+    expect(find.byType(SurgeListSurface), findsNWidgets(4));
     expect(find.text('更多'), findsNothing);
     expect(find.text('开发者模式'), findsNothing);
     expect(find.text('WebDAV / 文件'), findsOneWidget);
     final entries = [
       '运行工具',
-      '网络与内核',
-      '网络',
+      '网络连接',
+      '网络与 VPN',
       'DNS',
-      '基本配置',
-      '进阶配置',
+      '端口与局域网',
+      '应用范围',
+      '代理与分流',
+      '订阅覆写与脚本',
+      '配置管理',
+      '我的修改与 YAML',
       '应用与维护',
       '应用程序',
       '主题',
@@ -130,18 +164,23 @@ void main() {
       expect(rect.top, greaterThan(y));
       y = rect.bottom;
     }
-    expect(y, lessThan(803 - SurgeBottomNavLayout.mainPageBottomPaddingFor(0)));
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.text('关于')).dy,
+      lessThan(803 - SurgeBottomNavLayout.mainPageBottomPaddingFor(0)),
+    );
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
     'empty shortcuts collapse; provider changes update labels and developer visibility',
     (tester) async {
-      final container = await _mount(tester, shortcuts: false);
+      final container = await mountToolsHome(tester, shortcuts: false);
       expect(find.byType(ToolsShortcuts), findsNothing);
       expect(find.text('运行工具'), findsNothing);
       expect(
-        tester.getTopLeft(find.text('网络与内核')).dy -
+        tester.getTopLeft(find.text('网络连接')).dy -
             tester.getTopLeft(find.byType(ListView)).dy,
         8,
       );
@@ -170,11 +209,13 @@ void main() {
   testWidgets(
     'settings continue to open the existing destination and locale picker',
     (tester) async {
-      final container = await _mount(tester);
-      await tester.tap(find.text('进阶配置'));
+      final container = await mountToolsHome(tester);
+      await tester.tap(find.text('订阅覆写与脚本'));
       await tester.pumpAndSettle();
       expect(find.byType(AdvancedConfigView), findsOneWidget);
       globalState.navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('语言'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('语言'));
       await tester.pumpAndSettle();
@@ -189,7 +230,7 @@ void main() {
   testWidgets(
     'large English labels reflow and last item can scroll above the nav',
     (tester) async {
-      await _mount(
+      await mountToolsHome(
         tester,
         width: 320,
         scale: 1.8,
@@ -197,7 +238,7 @@ void main() {
         locale: const Locale('en'),
       );
       expect(find.text('Runtime tools'), findsOneWidget);
-      expect(find.text('Network & core'), findsOneWidget);
+      expect(find.text('Network connections'), findsOneWidget);
       await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
       await tester.pumpAndSettle();
       expect(find.text('App & maintenance'), findsOneWidget);
@@ -207,14 +248,18 @@ void main() {
     },
   );
 
-  testWidgets('legacy layout is still the default outside Profile', (
+  testWidgets('language picker dismissal preserves the current locale', (
     tester,
   ) async {
-    expect(const ToolsView().renewal, isFalse);
-    await _mount(tester, renewal: false);
-    expect(find.text('更多'), findsOneWidget);
-    expect(find.text('设置'), findsOneWidget);
-    expect(find.byType(ToolsShortcuts), findsNothing);
-    expect(find.text('运行工具'), findsNothing);
+    final container = await mountToolsHome(tester, shortcuts: false);
+    container
+        .read(appSettingProvider.notifier)
+        .update((s) => s.copyWith(locale: 'zh_CN'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('语言'));
+    await tester.pumpAndSettle();
+    globalState.navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(container.read(appSettingProvider).locale, 'zh_CN');
   });
 }

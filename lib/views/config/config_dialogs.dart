@@ -9,7 +9,7 @@ List<Widget> configDialogActions(
   BuildContext context, {
   String resetLabel = '恢复原值',
   VoidCallback? onReset,
-  String confirm = '保存',
+  String? confirm,
   VoidCallback? onSave,
 }) {
   void close() => Navigator.pop(context);
@@ -18,10 +18,11 @@ List<Widget> configDialogActions(
   // The original secondary fill almost disappears against frosted glass.
   final colors = surge.copyWith(fill: Color.lerp(surge.card, surge.textPrimary, .23));
   final extensions = theme.extensions.values.where((e) => e is! SurgeTheme);
-  final closeButton = SurgeDialogActionButton(label: confirm, onPressed: close, primary: confirm != '取消');
+  final cancel = MaterialLocalizations.of(context).cancelButtonLabel;
+  final closeButton = SurgeDialogActionButton(label: confirm ?? cancel, onPressed: close, primary: confirm != null);
   final bar = onSave == null
       ? Row(children: [closeButton])
-      : SurgeDialogActionRow(cancelLabel: '取消', onCancel: close, submitLabel: confirm, onSubmit: onSave);
+      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: close, submitLabel: confirm ?? '保存', onSubmit: onSave);
   void reset() {
     close();
     onReset?.call();
@@ -58,7 +59,7 @@ class ConfigOptionDialog<T> extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       title: title,
-      actions: configDialogActions(context, confirm: '取消', resetLabel: resetLabel, onReset: onReset),
+      actions: configDialogActions(context, resetLabel: resetLabel, onReset: onReset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 10,

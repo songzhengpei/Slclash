@@ -33,6 +33,7 @@ class EditorPage extends ConsumerStatefulWidget {
   final List<Language> languages;
   final bool supportRemoteDownload;
   final bool titleEditable;
+  final bool textActions;
   final bool profilePreview;
   final bool previewStatusRenewal;
   final VoidCallback? onPreviewRetry;
@@ -50,6 +51,7 @@ class EditorPage extends ConsumerStatefulWidget {
     required this.title,
     required this.content,
     this.titleEditable = false,
+    this.textActions = false,
     this.profilePreview = false,
     this.previewStatusRenewal = useR54,
     this.onPreviewRetry,
@@ -69,6 +71,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   late TextEditingController _titleController;
   late FocusNode _focusNode;
   late bool readOnly = false;
+  bool _saving = false;
   late final SelectionToolbarController _toolbarController;
 
   @override
@@ -178,7 +181,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     final surge = SurgeTheme.of(context);
     final mono = context.typography.technical;
     final codeEditor = CodeEditor(
-      readOnly: readOnly,
+      readOnly: readOnly || _saving,
       autofocus: false,
       showCursorWhenReadOnly: false,
       findController: _findController,
@@ -283,22 +286,24 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                   ),
                 )
               : null,
-          title: TextField(
-            maxLength: 20,
-            enabled: widget.titleEditable,
-            controller: _titleController,
-            decoration: InputDecoration(
-              border: const NoInputBorder(),
-              counter: const SizedBox(),
-              hintText: appLocalizations.unnamed,
-            ),
-            style: writing
-                ? context.typography.appBarTitle.copyWith(
-                    color: surge.textPrimary,
-                  )
-                : context.textTheme.titleLarge,
-            autofocus: false,
-          ),
+          title: widget.textActions
+              ? Text(widget.title, style: context.typography.appBarTitle)
+              : TextField(
+                  maxLength: 20,
+                  enabled: widget.titleEditable,
+                  controller: _titleController,
+                  decoration: InputDecoration(
+                    border: const NoInputBorder(),
+                    counter: const SizedBox(),
+                    hintText: appLocalizations.unnamed,
+                  ),
+                  style: writing
+                      ? context.typography.appBarTitle.copyWith(
+                          color: surge.textPrimary,
+                        )
+                      : context.textTheme.titleLarge,
+                  autofocus: false,
+                ),
           actions: [
             ValueListenableBuilder(
               valueListenable: _controller,
@@ -310,6 +315,31 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                         !readOnly &&
                         (_controller.text != widget.content ||
                             _titleController.text != widget.title);
+                    if (widget.textActions && !readOnly) {
+                      Future<void> submit() async {
+                        if (_saving) return;
+                        setState(() => _saving = true);
+                        try {
+                          await widget.onSave!(context, widget.title, _controller.text);
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
+                      }
+
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: _saving ? null : _handleSearch,
+                            child: const Text('查找'),
+                          ),
+                          TextButton(
+                            onPressed: dirty && !_saving ? submit : null,
+                            child: Text(_saving ? '校验中' : '保存'),
+                          ),
+                        ],
+                      );
+                    }
                     final save = SlAppBarIconAction(
                       icon: SurgeIcons.save,
                       tooltip: appLocalizations.save,
