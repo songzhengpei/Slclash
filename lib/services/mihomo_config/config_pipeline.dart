@@ -107,12 +107,18 @@ EffectiveConfig synthesizeEffectiveConfig({
     if (config[key] is Map) config[key] = toPlainDartStructure(config[key]);
   }
   _fill(config, defaults);
+  // Only mark values that the mobile client actively supplies.
+  if (base['ipv6'] == null) origins['ipv6'] = FieldSource.appDefault;
   final dns = config['dns'] as Map;
+  final supplied = base['dns'] as Map?;
   if (automatic) {
     dns['enable'] = true;
     origins['dns.enable'] = FieldSource.appDefault;
+    for (final key in ['enhanced-mode', 'default-nameserver']) {
+      if (supplied?[key] == null) origins['dns.$key'] = FieldSource.appDefault;
+    }
   }
-  if ((dns['nameserver'] as List).isEmpty) {
+  if (supplied?['nameserver'] == null || (dns['nameserver'] as List).isEmpty) {
     dns['nameserver'] = defaults['dns']['nameserver'];
     origins['dns.nameserver'] = FieldSource.appDefault;
   }

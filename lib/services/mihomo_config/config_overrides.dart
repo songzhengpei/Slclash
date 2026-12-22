@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:collection/collection.dart';
 
 const globalAllowedKeys = {
@@ -11,6 +13,16 @@ const globalAllowedKeys = {
   'dns.use-hosts',
   'dns.prefer-h3',
   'dns.use-system-hosts',
+  'dns.fake-ip-range',
+  'dns.fake-ip-filter',
+  'dns.proxy-server-nameserver',
+  'dns.nameserver-policy',
+  'dns.fallback-filter.geoip',
+  'dns.fallback-filter.geoip-code',
+  'dns.fallback-filter.geosite',
+  'dns.fallback-filter.ipcidr',
+  'dns.fallback-filter.domain',
+  'hosts',
   'ipv6',
   'sniffer.enable',
   'mixed-port',
@@ -45,26 +57,61 @@ dynamic _freeze(dynamic value) {
   throw const FormatException('Invalid override value');
 }
 
+final _credential = RegExp(
+  r'@|[?&#](?:token|password|secret|key)=',
+  caseSensitive: false,
+);
+
+bool _safeText(dynamic value) => value is String && isSafeSharedDnsText(value);
+
+bool isSafeSharedDnsText(String value) {
+  if (_credential.hasMatch(value)) return false;
+  if (!value.contains('%')) return true;
+  try {
+    return !_credential.hasMatch(Uri.decodeComponent(value));
+  } on ArgumentError {
+    return false;
+  } on FormatException {
+    return false;
+  }
+}
+
+bool _safeList(dynamic value) => value is List && value.every(_safeText);
+
+bool isFakeIpRange(String value) {
+  final parts = value.split('/');
+  return parts.length == 2 &&
+      InternetAddress.tryParse(parts.first)?.type == InternetAddressType.IPv4 &&
+      RegExp(r'^(?:[0-9]|[12][0-9]|3[0-2])$').hasMatch(parts.last);
+}
+
 bool _allowed(String key, dynamic value) {
   if (!globalAllowedKeys.contains(key)) return false;
   return switch (key) {
-    'dns.nameserver' || 'dns.fallback' || 'dns.default-nameserver' =>
-      value is List &&
-          value.every(
-            (item) =>
-                item is String &&
-                !item.contains('@') &&
-                !RegExp(
-                  r'[?&](token|password|secret|key)=',
-                  caseSensitive: false,
-                ).hasMatch(item),
+    'dns.fake-ip-range' => value is String && isFakeIpRange(value),
+    'dns.fallback-filter.geoip-code' =>
+      value is String && RegExp(r'^[A-Za-z]{2}$').hasMatch(value),
+    'dns.nameserver' ||
+    'dns.fallback' ||
+    'dns.default-nameserver' ||
+    'dns.proxy-server-nameserver' ||
+    'dns.fake-ip-filter' ||
+    'dns.fallback-filter.geosite' ||
+    'dns.fallback-filter.ipcidr' ||
+    'dns.fallback-filter.domain' => _safeList(value),
+    'hosts' || 'dns.nameserver-policy' =>
+      value is Map &&
+          value.entries.every(
+            (entry) =>
+                _safeText(entry.key) &&
+                (_safeText(entry.value) || _safeList(entry.value)),
           ),
+    'dns.enhanced-mode' => _safeText(value),
     'mixed-port' || 'keep-alive-interval' => value is int,
     'external-controller' =>
       value is String &&
           (value.isEmpty || RegExp(r'^127\.0\.0\.1:\d{1,5}$').hasMatch(value)),
     'mode' ||
-    'dns.enhanced-mode' ||
     'find-process-mode' ||
     'log-level' ||
     'geodata-loader' ||

@@ -80,6 +80,155 @@ void main() {
     expect(result.field(['dns', 'use-system-hosts']).value, false);
     expect(edits.setField('dns.prefer-h3', 1).global, edits.global);
   });
+  test('only necessary DNS additions are marked as app defaults', () {
+    final minimal = synthesizeEffectiveConfig(source: {});
+    final complete = synthesizeEffectiveConfig(source: {
+      'dns': {'enable': true, 'nameserver': ['9.9.9.9']},
+    });
+    for (final name in [
+      'enable',
+      'enhanced-mode',
+      'nameserver',
+      'default-nameserver',
+    ]) {
+      expect(minimal.field(['dns', name]).source, FieldSource.appDefault);
+      expect(
+        complete.field(['dns', name]).source,
+        isNot(FieldSource.appDefault),
+      );
+    }
+    for (final name in [
+      'ipv6',
+      'respect-rules',
+      'prefer-h3',
+      'use-hosts',
+      'use-system-hosts',
+      'fallback',
+      'proxy-server-nameserver',
+      'fake-ip-filter',
+    ]) {
+      for (final config in [minimal, complete]) {
+        expect(
+          config.field(['dns', name]).source,
+          FieldSource.coreDefault,
+          reason: name,
+        );
+      }
+    }
+    final emptyList = synthesizeEffectiveConfig(
+      source: {
+        'dns': {'enable': true, 'nameserver': []},
+      },
+    );
+    expect(
+      emptyList.field(['dns', 'nameserver']).source,
+      FieldSource.appDefault,
+    );
+    final disabled = synthesizeEffectiveConfig(source: {
+      'dns': {'enable': false, 'enhanced-mode': 'redir-host', 'nameserver': ['1.1.1.1']},
+    });
+    expect(disabled.field(['dns', 'enable']).source, FieldSource.appDefault);
+    expect(
+      disabled.field(['dns', 'enhanced-mode']).source,
+      FieldSource.profile,
+    );
+    expect(disabled.field(['dns', 'nameserver']).source, FieldSource.profile);
+  });
+
+  test('shared DNS lists and maps round trip as typed overrides', () {
+    final shared = {
+      'dns.fake-ip-range': '198.18.0.1/16',
+      'dns.fake-ip-filter': ['*.lan'],
+      'dns.proxy-server-nameserver': ['tls://1.1.1.1'],
+      'dns.nameserver-policy': {
+        '+.example.org': ['8.8.8.8'],
+        'a.cn': '1.1.1.1',
+      },
+      'dns.fallback-filter.geoip': false,
+      'dns.fallback-filter.geoip-code': 'US',
+      'dns.fallback-filter.geosite': ['cn'],
+      'dns.fallback-filter.ipcidr': ['240.0.0.0/4'],
+      'dns.fallback-filter.domain': ['+.example.com'],
+      'hosts': {
+        'test.local': ['192.0.2.1'],
+        'other.local': '192.0.2.2',
+      },
+    };
+    final overrides = ConfigOverrides.fromJson({'global': shared});
+    expect(overrides.global, shared);
+    final config = synthesizeEffectiveConfig(source: {}, overrides: overrides);
+    for (final entry in shared.entries) {
+      final field = config.field(entry.key.split('.'));
+      expect(field.configuredValue, entry.value);
+      expect(field.source, FieldSource.globalOverride);
+    }
+  });
+
+  test(
+    'shared import and writes reject nested credentials and malformed values',
+    () {
+      void reject(String key, dynamic value) {
+        expect(
+          ConfigOverrides.fromJson({
+            'global': {key: value},
+          }).global,
+          isEmpty,
+          reason: key,
+        );
+        expect(
+          const ConfigOverrides.empty().setField(key, value).global,
+          isEmpty,
+          reason: key,
+        );
+      }
+
+      for (final text in [
+        'user@example.org',
+        '?ToKen=p',
+        '?password=x',
+        '?x=1&secret=a',
+        '?key=a',
+        '?%74oken=x',
+        'user%40example.org',
+      ]) {
+        for (final key in [
+          'dns.proxy-server-nameserver',
+          'dns.fake-ip-filter',
+          'dns.fallback-filter.geosite',
+          'dns.fallback-filter.domain',
+          'dns.fallback-filter.ipcidr',
+        ]) {
+          reject(key, [text]);
+        }
+        for (final key in ['hosts', 'dns.nameserver-policy']) {
+          reject(key, {text: 'a'});
+          reject(key, {'a': text});
+          reject(key, {
+            'a': ['b', text],
+          });
+        }
+      }
+      for (final value in [
+        '::1/64',
+        '192.0.2.3/33',
+        '192.0.2.3',
+        'bad/24',
+        true,
+      ]) {
+        reject('dns.fake-ip-range', value);
+      }
+      reject('dns.nameserver-policy', {
+        'example.org': {'secret': 'x'},
+      });
+      reject('hosts', {
+        'example.org': [true],
+      });
+      reject('dns.fallback-filter.geoip', 'true');
+      reject('dns.fallback-filter.geoip-code', false);
+      reject('dns.proxy-server-nameserver', [1]);
+    },
+  );
+
   final a = profileScopeKey(1, 'a');
   final b = profileScopeKey(2, 'b');
   const empty = ConfigOverrides.empty();
@@ -193,14 +342,16 @@ hosts: {test.example: 1.2.3.4}
         'proxies': [],
         'secret': 'pw',
         'listeners': [],
-        'hosts': {},
+        'hosts': {
+          'example.org': ['https://test.org?key=pw'],
+        },
         'dns.nameserver': ['https://user:pw@example.com'],
       };
       final input = {'ipv6': true, ...sensitive};
       final imported = ConfigOverrides.fromJson({'global': input});
       input['secret'] = 'changed';
       expect(imported.global, {'ipv6': true});
-      expect(globalAllowedKeys, hasLength(23));
+      expect(globalAllowedKeys, hasLength(33));
       for (final entry in sensitive.entries) {
         expect(empty.setField(entry.key, entry.value).global, isEmpty);
       }

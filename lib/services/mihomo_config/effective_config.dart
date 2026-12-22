@@ -1,6 +1,12 @@
 import 'source_config.dart';
 
-enum FieldSource { profile, appDefault, globalOverride, profileOverride }
+enum FieldSource {
+  profile,
+  coreDefault,
+  appDefault,
+  globalOverride,
+  profileOverride,
+}
 
 class EffectiveField<T> {
   const EffectiveField({
@@ -95,7 +101,7 @@ class EffectiveConfig {
           : value,
       source:
           origin ??
-          (sourceValue == null ? FieldSource.appDefault : FieldSource.profile),
+          (sourceValue == null ? FieldSource.coreDefault : FieldSource.profile),
       sourceValue: typed(sourceValue) as T?,
       appDefaultValue: typed(_read(_defaults, path)) as T?,
       constraint: _constraints[path.join('.')],

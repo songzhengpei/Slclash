@@ -6,6 +6,7 @@ import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -26,15 +27,12 @@ class DnsPage extends ConsumerWidget {
         body: Center(child: Text('请先选择订阅，再查看 DNS 设置。')),
       );
     }
-    return ScaffoldMessenger(
-      key: ValueKey(profile.id),
-      child: _DnsSettings(profile),
-    );
+    return _DnsSettings(profile, key: ValueKey(profile.id));
   }
 }
 
 class _DnsSettings extends ConsumerStatefulWidget {
-  const _DnsSettings(this.profile);
+  const _DnsSettings(this.profile, {super.key});
   final Profile profile;
 
   @override
@@ -44,38 +42,38 @@ class _DnsSettings extends ConsumerStatefulWidget {
 class _DnsSettingsState extends ConsumerState<_DnsSettings> {
   bool global = false;
 
-  void _notice(String message, [VoidCallback? undo]) {
-    ScaffoldMessenger.of(context)
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          action: undo == null
-              ? null
-              : SnackBarAction(label: '撤销', onPressed: undo),
-        ),
-      );
-  }
-
-  Map<String, dynamic> _fields(ConfigOverrides data, String? scope) =>
-      scope == null ? data.global : data.profiles[scope]?.fields ?? const {};
-
   Future<void> _edit(
     bool all,
     String? scope,
-    Map<String, dynamic> changes, {
-    bool undo = false,
-  }) async {
+    Map<String, dynamic> changes,
+  ) async {
     if (!mounted) return;
     final id = widget.profile.id;
-    if (!all && scope == null) {
+    EffectiveConfig? inherited;
+    if (!all) {
       try {
-        scope = profileScopeKey(
+        if (changes.values.any((v) => v != null)) {
+          // Without local edits the actual preview already is the inherited one.
+          final hasLocal = ref
+              .read(configOverridesProvider)
+              .profiles
+              .containsKey(scope);
+          inherited = await ref.read(
+            (hasLocal ? sharedEffectiveConfigProvider : effectiveConfigProvider)
+                .future,
+          );
+          if (!mounted) return;
+          if (inherited == null || inherited.scopeKey != scope) {
+            globalState.showNotifier('订阅已更新，请重新编辑');
+            return;
+          }
+        }
+        scope ??= profileScopeKey(
           id,
           await captureProfileOwner(await appPath.homeDirPath, id),
         );
       } catch (_) {
-        if (mounted) _notice('无法保存，请稍后重试');
+        if (mounted) globalState.showNotifier('无法保存，请稍后重试');
         return;
       }
     }
@@ -83,59 +81,62 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
     if (scope != null && !scope.startsWith('$id:')) return;
     final current = ref.read(effectiveConfigProvider).value?.scopeKey;
     if (!all && current != null && current != scope) {
-      _notice('订阅已更新，请重新编辑');
+      globalState.showNotifier('订阅已更新，请重新编辑');
       return;
     }
     var next = ref.read(configOverridesProvider);
-    final before = _fields(next, scope);
     for (final entry in changes.entries) {
       final key = entry.key;
       final value = entry.value;
-      final updated = value == null
+      final path = key.split('.');
+      final original = switch (value) {
+        List() => inherited?.field<List<String>>(path).configuredValue,
+        Map() => inherited?.field<Map<String, dynamic>>(path).configuredValue,
+        _ => inherited?.field<dynamic>(path).configuredValue,
+      };
+      final clear =
+          value == null ||
+          (!all && const DeepCollectionEquality().equals(original, value));
+      final updated = clear
           ? next.clearField(key, scope: scope)
           : next.setField(key, value, scope: scope);
       if (identical(updated, next)) {
-        _notice('此设置仅可用于当前订阅');
+        globalState.showNotifier('请检查共用设置的格式，地址不能包含账号或密钥');
         return;
       }
       next = updated;
     }
     ref.read(configOverridesProvider.notifier).value = next;
-    if (undo) return;
-    final reset = changes.values.every((v) => v == null);
-    _notice(
-      reset
-          ? '已恢复跟随'
-          : all
-          ? '已保存为共用设置'
-          : '已保存到当前订阅',
-      () {
-        if (!mounted) return;
-        final latest = _fields(ref.read(configOverridesProvider), scope);
-        final restore = {
-          for (final key in changes.keys)
-            if (const DeepCollectionEquality().equals(
-              latest[key],
-              changes[key],
-            ))
-              key: before[key],
-        };
-        if (restore.isNotEmpty) _edit(all, scope, restore, undo: true);
-      },
-    );
   }
 
-  void _system(bool value) {
-    void set(bool enabled) => ref
-        .read(networkSettingProvider.notifier)
-        .update((old) => old.copyWith(appendSystemDns: enabled));
-    set(value);
-    _notice('已更新这台手机的设置', () {
-      if (mounted &&
-          ref.read(networkSettingProvider).appendSystemDns == value) {
-        set(!value);
-      }
-    });
+  Future<void> _confirmReset(bool all, VoidCallback reset) async {
+    final label = all ? '清空覆写' : '恢复原值';
+    final accepted = await globalState.showCommonDialog<bool>(
+      context: context,
+      child: Builder(
+        builder: (dialog) => CommonDialog(
+          title: label,
+          renewal: useR50,
+          actions: [
+            SizedBox(
+              width: 300,
+              child: SurgeDialogActionRow(
+                cancelLabel: '取消',
+                submitLabel: label,
+                onCancel: () => Navigator.pop(dialog),
+                onSubmit: () => Navigator.pop(dialog, true),
+              ),
+            ),
+          ],
+          child: Text(
+            all
+                ? '将清空所有订阅共用的 DNS 覆写，保留各订阅单独的修改？'
+                : '将清除当前订阅的 DNS 修改，恢复为订阅原有配置？',
+          ),
+        ),
+      ),
+    );
+    if (mounted && accepted == true) reset();
   }
 
   @override
@@ -150,9 +151,10 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
       );
     }
     final local = data.profiles[owner];
-    final preview = global && local != null
-        ? ref.watch(sharedEffectiveConfigProvider)
-        : actual;
+    final shared = local == null
+        ? actual
+        : ref.watch(sharedEffectiveConfigProvider);
+    final preview = global ? shared : actual;
     final config = preview.value;
     if (actual.hasError ||
         preview.hasError ||
@@ -193,6 +195,16 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
       reset: reset,
     );
     final edit = editors(config);
+    final fakeKeys = {'dns.fake-ip-range', 'dns.fake-ip-filter'};
+    final fakeEdits = modified.intersection(fakeKeys);
+    final fakeSource = fakeKeys
+        .map((key) => config.field(key.split('.')).source)
+        .where(
+          (source) =>
+              source == FieldSource.profileOverride ||
+              source == FieldSource.globalOverride,
+        )
+        .toSet();
     final mode = config.field<String>(['dns', 'enhanced-mode']);
     final automatic = config.field<bool>(['dns', 'enable']).sourceValue != true;
     final surge = SurgeTheme.of(context);
@@ -227,6 +239,18 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
             .join(' · '),
         source: values.isEmpty && !field.overridden ? null : field.source,
         onTap: () => edit.servers(key, title),
+        onReset: follow(key),
+      );
+    }
+
+    Widget mapping(String key, String title) {
+      final field = config.field<Map<String, dynamic>>(key.split('.'));
+      return ConfigSelectTile(
+        title: title,
+        subtitle: key.split('.').last,
+        value: field.value.isEmpty ? '未设置' : '${field.value.length} 条',
+        source: field.source,
+        onTap: () => edit.mapping(key, title),
         onReset: follow(key),
       );
     }
@@ -276,19 +300,27 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
     return CommonScaffold(
       title: 'DNS',
       backgroundColor: surge.background,
-      appBarActions: [
-        SlAppBarIconAction(
-          icon: SurgeIcons.code,
-          tooltip: '生效 YAML',
-          onPressed: editors(actual.value!).yaml,
+      appBar: AppBar(
+        title: Text('DNS', style: context.typography.appBarTitle),
+        centerTitle: false,
+        leading: SlAppBarIconButton(
+          icon: SurgeIcons.back,
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          onPressed: () => Navigator.maybePop(context),
         ),
-        if (modified.isNotEmpty)
-          SlAppBarIconAction(
-            icon: SurgeIcons.replay,
-            tooltip: '恢复跟随',
-            onPressed: () => reset(modified),
+        actions: [
+          TextButton(
+            onPressed: editors(actual.value!).yaml,
+            child: const Text('YAML'),
           ),
-      ],
+          if (modified.isNotEmpty)
+            TextButton(
+              onPressed: () => _confirmReset(all, () => reset(modified)),
+              child: Text(all ? '清空覆写' : '恢复原值'),
+            ),
+          const SizedBox(width: 6),
+        ],
+      ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
@@ -333,17 +365,27 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
               onTap: edit.mode,
               onReset: follow('dns.enhanced-mode'),
             ),
-            if (!all && mode.value == 'fake-ip')
-              ConfigSelectTile(title: 'Fake-IP 设置', onTap: edit.fakeIp),
-            toggle('ipv6', 'IPv6 地址解析'),
+            if (mode.value == 'fake-ip')
+              ConfigSelectTile(
+                title: 'Fake-IP 设置',
+                subtitle: 'fake-ip-range / fake-ip-filter',
+                source: fakeSource.contains(FieldSource.profileOverride)
+                    ? FieldSource.profileOverride
+                    : fakeSource.firstOrNull,
+                onTap: edit.fakeIp,
+                onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
+              ),
+            toggle('ipv6', 'IPv6 解析'),
           ]),
           group(
-            'DNS 服务器',
+            'DNS 服务器与映射',
             [
-              servers('nameserver', '默认服务器'),
-              servers('fallback', '备用服务器'),
-              servers('default-nameserver', '引导 DNS'),
-              if (!all) ConfigSelectTile(title: '更多服务器与映射', onTap: edit.more),
+              servers('nameserver', '默认 DNS'),
+              servers('fallback', '备用 DNS'),
+              servers('default-nameserver', '基础 DNS'),
+              servers('proxy-server-nameserver', '节点域名 DNS'),
+              mapping('dns.nameserver-policy', '域名解析策略'),
+              mapping('hosts', '自定义 Hosts'),
             ],
             action: TextButton(
               onPressed: edit.presets,
@@ -352,18 +394,19 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
           ),
           group('解析行为', [
             toggle('respect-rules', '遵循分流规则'),
-            toggle('prefer-h3', '优先使用 HTTP/3'),
-            toggle('use-hosts', '使用 Hosts 映射'),
-            toggle('use-system-hosts', '使用系统 Hosts'),
-          ]),
-          if (!all)
-            group('这台手机 · 所有订阅共用', [
+            toggle('prefer-h3', '优先 HTTP/3'),
+            toggle('use-hosts', '启用自定义 Hosts'),
+            toggle('use-system-hosts', '启用系统 Hosts'),
+            if (all)
               ConfigSwitchTile(
                 title: '追加系统 DNS',
+                subtitle: 'append-system-dns',
                 value: ref.watch(networkSettingProvider).appendSystemDns,
-                onChanged: _system,
+                onChanged: (enabled) => ref
+                    .read(networkSettingProvider.notifier)
+                    .update((old) => old.copyWith(appendSystemDns: enabled)),
               ),
-            ]),
+          ]),
         ],
       ),
     );

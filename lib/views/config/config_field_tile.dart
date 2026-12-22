@@ -11,7 +11,7 @@ class ConfigSourceBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = switch (source) {
-      FieldSource.profile => null,
+      FieldSource.profile || FieldSource.coreDefault => null,
       FieldSource.appDefault => '自动补全',
       FieldSource.globalOverride => '共用设置',
       FieldSource.profileOverride => '已修改',
@@ -122,6 +122,8 @@ abstract class _ConfigTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final select = this is ConfigSelectTile;
+    const silent = {FieldSource.profile, FieldSource.coreDefault};
+    final resetHint = source == FieldSource.globalOverride ? '长按清除覆写' : '长按恢复原值';
     final labels = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -132,7 +134,8 @@ abstract class _ConfigTile extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(title, style: context.typography.rowTitle.copyWith(color: surge.textPrimary)),
-            if (source != null && source != FieldSource.profile) ConfigSourceBadge(source!),
+            if (source != null && !silent.contains(source))
+              ConfigSourceBadge(source!),
           ],
         ),
         if (subtitle?.isNotEmpty ?? false) ...[
@@ -160,7 +163,7 @@ abstract class _ConfigTile extends StatelessWidget {
     return MergeSemantics(
       child: Semantics(
         button: select ? true : null,
-        hint: onReset == null ? null : '长按恢复跟随',
+        hint: onReset == null ? null : resetHint,
         child: InkWell(
           onTap: onTap,
           onLongPress: onReset,
@@ -239,7 +242,7 @@ class ConfigScopeBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: surge.separator, width: .5),
       ),
-      child: Row(children: [segment(false, '仅此订阅 · $profileName'), segment(true, '所有订阅')]),
+      child: Row(children: [segment(false, '当前订阅 · $profileName'), segment(true, '所有订阅')]),
     );
   }
 }
