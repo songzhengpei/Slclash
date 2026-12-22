@@ -10,6 +10,7 @@ import 'package:fl_clash/views/config/network_page.dart';
 import 'package:fl_clash/views/config/rules.dart';
 import 'package:fl_clash/views/config/scripts.dart';
 import 'package:fl_clash/views/config/traffic_rules_page.dart';
+import 'package:fl_clash/views/mcp_settings.dart';
 import 'package:fl_clash/views/tools_settings.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:flutter/material.dart';
@@ -87,6 +88,8 @@ void main() {
       ('应用范围', '分应用代理'),
       ('访问控制', '分应用代理'),
       ('备份', '备份与恢复'),
+      for (final key in ['mcp', 'AI', 'agent', 'Codex', 'claude'])
+        (key, 'AI / MCP 服务'),
     ]) {
       await _search(tester, key);
       expect(find.widgetWithText(ToolEntry, title), findsOneWidget);
@@ -201,6 +204,7 @@ void main() {
       ('mode', '流量与规则', TrafficRulesPage),
       ('附加规则', '附加规则', AddedRulesView),
       ('脚本', '覆写脚本', ScriptsView),
+      ('mcp', 'AI / MCP 服务', McpSettingsPage),
     ]) {
       await _search(tester, key);
       await tester.tap(find.widgetWithText(ToolEntry, title));

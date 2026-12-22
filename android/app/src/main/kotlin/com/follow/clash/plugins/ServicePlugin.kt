@@ -74,6 +74,11 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             handleGetRunTime(result)
         }
 
+        "getSmartPauseDiagnostics" -> {
+            launch { result.success(Service.getSmartPauseDiagnostics()) }
+            Unit
+        }
+
         "getSessionSnapshot" -> {
             handleGetSessionSnapshot(result)
         }

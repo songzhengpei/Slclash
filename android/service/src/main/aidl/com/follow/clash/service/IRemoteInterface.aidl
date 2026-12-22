@@ -28,4 +28,5 @@ interface IRemoteInterface {
     void reevaluateSmartPause(in IResultInterface result);
     void settings(in String request, long deadline, in IOperationResultInterface result);
     void stopSession(long expectedSessionId, in IOperationResultInterface result);
+    String getSmartPauseDiagnostics();
 }

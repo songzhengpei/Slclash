@@ -16,6 +16,7 @@ class DiagnosticReport {
     const hour = Duration.millisecondsPerHour;
     final window = ((now + hour - 1) ~/ hour - hours) * hour;
     final start = max(window, snapshot.sinceMs);
+    windowStartMs = start;
     final version =
         RegExp(r'^\d{1,5}\.\d{1,5}\.\d{1,5}$').hasMatch(snapshot.version)
         ? snapshot.version
@@ -122,6 +123,7 @@ class DiagnosticReport {
         ]),
     ];
     final remote = stats[DiagnosticEvent.remoteConfirmed];
+    remoteLastConfirmedMs = remote?.last;
     heading = [
       'SlClash ${source.label} $version (${snapshot.build})',
       if (!snapshot.enabled)
@@ -191,6 +193,8 @@ class DiagnosticReport {
   }
 
   final int hours;
+  late final int windowStartMs;
+  late final int? remoteLastConfirmedMs;
   late final String fileName;
   late final String heading;
   late String note;

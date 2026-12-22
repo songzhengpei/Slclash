@@ -58,6 +58,26 @@ class ResourceUpdatePlan {
     }
   }
 
+  /// Read the current schedule without running or rescheduling any updates.
+  Future<Map<String, dynamic>> inspectState() async {
+    final mode = await loadMode();
+    final history = await _history();
+    final now = _now();
+    return {
+      'mode': mode,
+      'historyAvailable': history != null,
+      'resources': {
+        for (final key in _resources)
+          key: {
+            ...?history?[key]?.toJson(),
+            'hasHistory': history?.containsKey(key) ?? false,
+            'due': history != null && mode != 'off' &&
+                (history[key] ?? _Record()).due(now, _intervals[mode]!),
+          },
+      },
+    };
+  }
+
   Future<void> setMode(String name) {
     if (!_intervals.containsKey(name)) throw ArgumentError.value(name);
     // Invalidate an opening check before waiting on disk, even for off -> on.

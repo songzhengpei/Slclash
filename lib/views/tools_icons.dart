@@ -11,6 +11,7 @@ enum ToolGlyph {
   scripts,
   advancedSettings,
   app,
+  mcp,
   theme,
   language,
   backup,
@@ -113,6 +114,12 @@ class ToolIconPainter extends CustomPainter {
           for (final y in [2.5, 11.5]) {
             box(x, y, 6, 6, 1.5);
           }
+        }
+      case ToolGlyph.mcp:
+        box(2, 5, 16, 12, 4);
+        line(10, 2, 10, 5);
+        for (final x in [6.8, 13.2]) {
+          line(x, 10, x, 12);
         }
       case ToolGlyph.theme:
         circle(10, 10, 8);

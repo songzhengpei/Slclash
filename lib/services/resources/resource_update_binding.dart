@@ -45,6 +45,7 @@ class ResourceUpdateBinding {
   var _revision = 0;
 
   ValueListenable<String> get mode => _mode;
+  Future<Map<String, dynamic>> inspectState() => _plan.inspectState();
   ValueListenable<Set<String>> get updating => _updating;
 
   Future<void> setMode(String name) async {

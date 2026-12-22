@@ -10,12 +10,17 @@ import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/views/beta_diagnostics.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 
 class LogsView extends ConsumerStatefulWidget {
   const LogsView({super.key});
+
+  // showExtend pushes this view without changing the selected navigation tab.
+  static final _activeCount = ValueNotifier<int>(0);
+  static ValueListenable<int> get activeCount => _activeCount;
 
   @override
   ConsumerState<LogsView> createState() => _LogsViewState();
@@ -34,6 +39,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
   @override
   void initState() {
     super.initState();
+    LogsView._activeCount.value++;
     _logs = ref.read(logsProvider).list;
     _scrollController = ScrollController();
     _logsStateNotifier.value = _logsStateNotifier.value.copyWith(logs: _logs);
@@ -85,6 +91,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
 
   @override
   void dispose() {
+    LogsView._activeCount.value--;
     _logsStateNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -114,13 +121,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
       if (isEquality) {
         return;
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _logsStateNotifier.value = _logsStateNotifier.value.copyWith(
-            logs: _logs,
-          );
-        }
-      });
+      _logsStateNotifier.value = _logsStateNotifier.value.copyWith(logs: _logs);
     }, duration: commonDuration);
   }
 

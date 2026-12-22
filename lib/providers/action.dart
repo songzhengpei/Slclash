@@ -2006,6 +2006,7 @@ class SetupAction extends _$SetupAction {
     Config? settingsSnapshot,
     void Function(EffectiveConfig)? onEffective,
     bool preview = false,
+    String? unownedPreviewScope,
   }) async {
     final profileId = setupState.profileId;
     if (profileId == null) return const VM2('', '');
@@ -2092,7 +2093,8 @@ class SetupAction extends _$SetupAction {
         defaultUA: defaultUA,
       ),
       overrides: settings.configOverrides,
-      scopeKey: scope,
+      // A first local draft may be previewed before its owner is committed.
+      scopeKey: scope ?? (preview ? unownedPreviewScope : null),
       onEffective: onEffective,
     );
     return res;

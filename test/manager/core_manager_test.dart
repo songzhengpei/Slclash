@@ -25,6 +25,19 @@ void main() {
       );
     });
 
+    test('pushed logs view collects only while the app is in foreground', () {
+      for (final foreground in [true, false]) {
+        expect(
+          shouldCollectCoreLogs(
+            appForeground: foreground,
+            currentPageLabel: PageLabel.tools,
+            logsViewActive: true,
+          ),
+          foreground,
+        );
+      }
+    });
+
     test('does not collect logs in background', () {
       expect(
         shouldCollectCoreLogs(

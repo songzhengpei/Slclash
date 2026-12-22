@@ -74,6 +74,9 @@ class EffectiveConfig {
   final Set<String> _mergedMaps;
   final Map<String, String> _constraints;
 
+  int overrideCount(FieldSource source) =>
+      _origins.values.where((origin) => origin == source).length;
+
   bool get isMinimalNoRules =>
       resolved['mode'] == 'rule' && (resolved['rules'] as List).isEmpty;
 

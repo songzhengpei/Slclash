@@ -11,6 +11,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/phase4_perf.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/agent/mcp_controller.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
@@ -283,6 +284,10 @@ class ApplicationState extends ConsumerState<Application> {
         StartupTrace.mark('globalState.attach.begin');
         await globalState.attach();
         StartupTrace.mark('globalState.attach');
+        if (!mounted) return;
+        // The application owns the listener. Closing the settings page keeps
+        // MCP running, while disposal releases the auto-disposed provider.
+        ref.listenManual(mcpControllerProvider, (_, _) {});
       } else {
         exit(0);
       }

@@ -74,6 +74,10 @@ object Service {
 
     fun isBound(): Boolean = delegate.serviceState.value?.first != null
 
+    fun getSmartPauseDiagnostics(): String? = runCatching {
+        delegate.serviceState.value?.first?.getSmartPauseDiagnostics()
+    }.getOrNull()
+
     fun unbind() {
         delegate.unbind()
     }

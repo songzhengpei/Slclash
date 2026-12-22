@@ -8,6 +8,7 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/logs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,8 +16,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 bool shouldCollectCoreLogs({
   required bool appForeground,
   required PageLabel currentPageLabel,
+  bool logsViewActive = false,
 }) {
-  return appForeground && currentPageLabel == PageLabel.logs;
+  return appForeground &&
+      (currentPageLabel == PageLabel.logs || logsViewActive);
 }
 
 @visibleForTesting
@@ -38,40 +41,32 @@ class CoreManager extends ConsumerStatefulWidget {
 
 class _CoreContainerState extends ConsumerState<CoreManager>
     with CoreEventListener {
-  bool _logStreamRunning = false;
-
   @override
   Widget build(BuildContext context) {
     return widget.child;
   }
 
+  bool get _collectLogs => shouldCollectCoreLogs(
+    appForeground: ref.read(appForegroundProvider),
+    currentPageLabel: ref.read(currentPageLabelProvider),
+    logsViewActive: LogsView.activeCount.value > 0,
+  );
+
   void _syncCoreEventControls() {
-    final shouldCollectLogs = shouldCollectCoreLogs(
-      appForeground: ref.read(appForegroundProvider),
-      currentPageLabel: ref.read(currentPageLabelProvider),
-    );
     final shouldCollectRequests = shouldCollectCoreRequests(
       appForeground: ref.read(appForegroundProvider),
       currentPageLabel: ref.read(currentPageLabelProvider),
     );
 
-    coreEventManager.setEventTypeEnabled(CoreEventType.log, shouldCollectLogs);
+    if (_collectLogs) {
+      CoreEventTypeLease.acquire(CoreEventType.log, this);
+    } else {
+      CoreEventTypeLease.release(CoreEventType.log, this);
+    }
     if (shouldCollectRequests) {
       CoreEventTypeLease.acquire(CoreEventType.request, this);
     } else {
       CoreEventTypeLease.release(CoreEventType.request, this);
-    }
-
-    if (!coreController.isCompleted) {
-      _logStreamRunning = false;
-      return;
-    }
-    if (shouldCollectLogs && !_logStreamRunning) {
-      _logStreamRunning = true;
-      coreController.startLog();
-    } else if (!shouldCollectLogs && _logStreamRunning) {
-      _logStreamRunning = false;
-      coreController.stopLog();
     }
   }
 
@@ -79,6 +74,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   void initState() {
     super.initState();
     coreEventManager.addListener(this);
+    LogsView.activeCount.addListener(_syncCoreEventControls);
     ref.listenManual(currentProfileIdProvider, (prev, next) {
       if (prev == next) return;
       unawaited(ref.read(proxiesActionProvider.notifier)
@@ -95,7 +91,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     );
     ref.listenManual(
       coreStatusProvider,
-      (prev, next) => _syncCoreEventControls(),
+      (prev, next) => CoreEventTypeLease.syncLogStream(next),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -106,12 +102,9 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> dispose() async {
-    coreEventManager.setEventTypeEnabled(CoreEventType.log, false);
+    LogsView.activeCount.removeListener(_syncCoreEventControls);
+    CoreEventTypeLease.release(CoreEventType.log, this);
     CoreEventTypeLease.release(CoreEventType.request, this);
-    if (_logStreamRunning && coreController.isCompleted) {
-      coreController.stopLog();
-    }
-    _logStreamRunning = false;
     coreEventManager.removeListener(this);
     super.dispose();
   }
@@ -142,12 +135,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   void onLogs(List<Log> logs) {
-    if (!shouldCollectCoreLogs(
-      appForeground: ref.read(appForegroundProvider),
-      currentPageLabel: ref.read(currentPageLabelProvider),
-    )) {
-      return;
-    }
+    if (!_collectLogs) return;
     ref.read(logsProvider.notifier).addAll(logs);
     for (final log in logs) {
       if (log.logLevel == LogLevel.error) {

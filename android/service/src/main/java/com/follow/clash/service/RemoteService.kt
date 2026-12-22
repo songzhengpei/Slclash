@@ -2365,6 +2365,10 @@ class RemoteService : Service(), CoroutineScope {
             return State.snapshot.takeIf { it.state == SessionState.RUNNING }?.startedAt ?: 0L
         }
 
+        override fun getSmartPauseDiagnostics(): String = SmartPauseDiagnostics.toJson(
+            smartPauseConfig, smartPausePolicy.manualOverride, latestPhysicalNetwork,
+        )
+
         override fun getSessionSnapshot(): SessionSnapshot {
             val snapshot = exposedSnapshot()
             Phase4Mark.emit(

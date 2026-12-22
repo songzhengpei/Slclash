@@ -22,6 +22,7 @@ class NetworkDiagnosticsSession {
     CoreRouteCapture Function()? capture,
     this.listConnections,
     this.coreCountryLookup,
+    this.onRoute,
   }) : store = store ?? NetworkDiagnosticsStore(),
        httpGet = httpGet ?? diagnosticsHttpGet,
        geo = geo ?? ExplicitIpGeoLookup(httpGet: httpGet ?? diagnosticsHttpGet),
@@ -33,6 +34,7 @@ class NetworkDiagnosticsSession {
   final CoreRouteCapture Function() capture;
   final Future<List<TrackerInfo>> Function()? listConnections;
   final Future<String?> Function(String ip)? coreCountryLookup;
+  final void Function(String target, List<String> chains)? onRoute;
 
   var getConnectionsCalls = 0;
   var snapshotFallbacks = 0;
@@ -317,6 +319,7 @@ class NetworkDiagnosticsSession {
     int generation,
     TrackerInfo tracker,
   ) {
+    onRoute?.call(target.name, tracker.chains);
     StartupTrace.mark(
       mark,
       extras: {
