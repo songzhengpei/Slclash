@@ -78,7 +78,7 @@ UI 层只读取 `EffectiveConfig.field(path)`，不再在页面里手写多层�
 | 6 | 引导 DNS | `dns.default-nameserver` | 订阅 | ✅ | 列表页 | 缺项补全默认引导 DNS |
 | 7 | 指定域名解析 | `dns.nameserver-policy` | 订阅 | ❌ | 键值列表页 | 按需展开 |
 | 8 | 代理节点域名解析 | `dns.proxy-server-nameserver` | 订阅 | ❌ | 列表页 | 按需展开 |
-| 9 | 遵循分流规则 / 使用 Hosts | `dns.respect-rules`、`dns.use-hosts` | 订阅 | ✅ | 行内 Switch | 归入「解析行为」 |
+| 9 | 遵循分流规则 / 优先 H3 / 使用 Hosts / 系统 Hosts | `dns.respect-rules`、`dns.prefer-h3`、`dns.use-hosts`、`dns.use-system-hosts` | 订阅 | ✅ | 行内 Switch | 归入「解析行为」 |
 | 10 | 追加系统 DNS | `networkProps.appendSystemDns` | **本机** | — | 行内 Switch | 明确分组「这台手机 · 所有订阅共用」 |
 | *收编* | Fake-IP 过滤 / Hosts 映射 / 常用预设 | `dns.fake-ip-filter`、`hosts` | 订阅 | ❌ | 子页入口与预设弹层 | **收编并删除独立旧 `DnsSettingsPage`** |
 
