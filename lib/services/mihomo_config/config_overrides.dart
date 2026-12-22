@@ -143,8 +143,60 @@ bool isFakeIpRange(String value) {
       RegExp(r'^(?:[0-9]|[12][0-9]|3[0-2])$').hasMatch(parts.last);
 }
 
+bool isProxyPort(int value) => value == 0 || (value >= 1024 && value <= 65535);
+
+bool isControllerAddress(String value) {
+  final match = RegExp(r'^127\.0\.0\.1:(\d{1,5})$').firstMatch(value);
+  if (match == null) return false;
+  final port = int.parse(match[1]!);
+  return port >= 1 && port <= 65535;
+}
+
+final _unsafeUa = RegExp(
+  r'[\x00-\x1f\x7f\u0085\u2028\u2029@]|\b(?:bearer|basic)\s+|'
+  r'(?:token|password|passwd|secret|key|authorization|cookie)\s*[:=]|'
+  r'(?:^|\s)[^:\s]+:(?!//)\S+',
+  caseSensitive: false,
+);
+
+bool isSafeGlobalUa(String value) {
+  if (value.trim().isEmpty || _unsafeUa.hasMatch(value)) return false;
+  try {
+    return !value.contains('%') ||
+        !_unsafeUa.hasMatch(Uri.decodeComponent(value));
+  } on FormatException {
+    return false;
+  } on ArgumentError {
+    return false;
+  }
+}
+
+// Structured edits share the same validation in both scopes. Profile-only
+// keys still cannot pass the separate global allowlist.
+bool? _validStructuredField(String key, dynamic value) => switch (key) {
+  'mixed-port' || 'port' || 'socks-port' => value is int && isProxyPort(value),
+  'external-controller' =>
+    value is String && (value.isEmpty || isControllerAddress(value)),
+  'keep-alive-interval' => value is int && value >= 0 && value <= 3600,
+  'find-process-mode' => const {'strict', 'always', 'off'}.contains(value),
+  'log-level' => const {
+    'silent',
+    'error',
+    'warning',
+    'info',
+    'debug',
+  }.contains(value),
+  'geodata-loader' => const {'memconservative', 'standard'}.contains(value),
+  'global-ua' => value is String && isSafeGlobalUa(value),
+  'authentication' => value is List && value.every((item) => item is String),
+  'allow-lan' || 'unified-delay' || 'tcp-concurrent' => value is bool,
+  _ => null,
+};
+
 bool _allowed(String key, dynamic value) {
   if (!globalAllowedKeys.contains(key)) return false;
+  final valid = _validStructuredField(key, value);
+  if (valid != null) return valid;
   return switch (key) {
     'sniffer.force-domain' || 'sniffer.skip-domain' =>
       value is List && value.every((s) => s is String && isSniffDomain(s)),
@@ -170,15 +222,7 @@ bool _allowed(String key, dynamic value) {
                 (_safeText(entry.value) || _safeList(entry.value)),
           ),
     'dns.enhanced-mode' => _safeText(value),
-    'mixed-port' || 'keep-alive-interval' => value is int,
-    'external-controller' =>
-      value is String &&
-          (value.isEmpty || RegExp(r'^127\.0\.0\.1:\d{1,5}$').hasMatch(value)),
-    'mode' ||
-    'find-process-mode' ||
-    'log-level' ||
-    'geodata-loader' ||
-    'global-ua' => value is String,
+    'mode' => value is String,
     _ => value is bool,
   };
 }
@@ -245,6 +289,7 @@ class ConfigOverrides {
         profiles: profiles,
       );
     }
+    if (_validStructuredField(key, value) == false) return this;
     final old = profiles[scope];
     return _replace(
       scope,

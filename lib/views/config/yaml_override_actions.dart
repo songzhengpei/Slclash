@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart';
 
+import 'authentication_mask.dart';
 import 'config_dialogs.dart';
 
 final yamlDocumentsProvider = Provider((ref) => YamlDocuments(ref));
@@ -105,11 +106,12 @@ class YamlOverrideActions {
       }
       if (!context.mounted || ModalRoute.isCurrentOf(context) == false) return;
       if (!_current || ref.read(configOverridesProvider) != before) throw const _Changed();
+      final visible = maskAuthenticationYaml(text);
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
           builder: (_) =>
-              EditorPage(title: original ? '订阅原文' : '最终生效 YAML', content: text, profilePreview: true),
+              EditorPage(title: original ? '订阅原文' : '最终生效 YAML', content: visible, profilePreview: true),
         ),
       );
     } catch (_) {
@@ -119,15 +121,22 @@ class YamlOverrideActions {
 
   Future<void> edit() async {
     final initial = ref.read(configOverridesProvider).profiles[scope]?.yamlPatch ?? '';
+    final String visible;
+    try {
+      visible = maskAuthenticationYaml(initial);
+    } catch (_) {
+      globalState.showNotifier('无法安全显示认证信息，请检查覆写 YAML');
+      return;
+    }
     await Navigator.push<void>(
       ref.context,
       MaterialPageRoute(
         builder: (_) => EditorPage(
           title: '覆写 YAML',
           textActions: true,
-          content: initial,
+          content: visible,
           onPop: (context, _, draft) async =>
-              draft == initial || await confirmOverrideAction(context, '放弃修改', '覆写 YAML 尚未保存，要放弃这次修改吗？'),
+              draft == visible || await confirmOverrideAction(context, '放弃修改', '覆写 YAML 尚未保存，要放弃这次修改吗？'),
           onSave: (context, _, draft) => _save(context, initial, draft),
         ),
       ),
@@ -137,6 +146,7 @@ class YamlOverrideActions {
   Future<void> _save(BuildContext editor, String initial, String draft) async {
     String problem = '请检查 YAML 缩进，顶层需要使用“键: 值”格式。';
     try {
+      draft = restoreAuthenticationYaml(draft, initial);
       final empty = draft.trim().isEmpty;
       if (!empty) parseMihomoSourceConfig(draft);
       if (!_current) throw const _Changed();

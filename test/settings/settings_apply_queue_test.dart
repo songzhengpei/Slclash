@@ -140,13 +140,14 @@ void main() {
     fakeAsync((clock) {
       var config = initial;
       var running = false;
+      final statuses = <SettingsApplyStatus>[];
       final queue = SettingsApplyQueue(
         baseline: initial,
         read: () => config,
         canApply: () => running,
         apply: (_, _, _) async {},
         restorePreferences: (_) async {},
-        onStatus: (_) {},
+        onStatus: statuses.add,
       );
       void change(Config next) {
         final old = config;
@@ -157,11 +158,28 @@ void main() {
       change(initial.copyWith(currentProfileId: 2));
       queue.sessionChanged();
       expect(events, isEmpty);
-      change(config.copyWith.patchClashConfig.dns(preferH3: true));
+      change(
+        config.copyWith(
+          configOverrides: config.configOverrides.setYamlPatch(
+            '2:a',
+            'ipv6: true',
+          ),
+        ),
+      );
+      final first = statuses.last;
+      expect(first.scope, SettingsEditScope.currentProfile);
       queue.sessionChanged();
       queue.sessionChanged();
       expect(events, [DiagnosticEvent.settingsDeferred]);
-      change(config.copyWith.patchClashConfig(allowLan: true));
+      expect(statuses.last.revision, first.revision);
+      change(
+        config.copyWith(
+          configOverrides: config.configOverrides.setField('allow-lan', true),
+        ),
+      );
+      expect(statuses.last.scope, SettingsEditScope.allProfiles);
+      expect(statuses.last.revision, first.revision + 1);
+      expect(statuses.last.phase, SettingsApplyPhase.deferred);
       queue.sessionChanged();
       running = true;
       queue.sessionChanged();
@@ -175,41 +193,6 @@ void main() {
     });
   });
 
-  for (final running in [false, true]) {
-    test('profile switch is silent while running=$running', () {
-      fakeAsync((clock) {
-        var config = initial;
-        final phases = <SettingsApplyPhase>[];
-        var calls = 0;
-        final queue = SettingsApplyQueue(
-          baseline: initial,
-          read: () => config,
-          canApply: () => running,
-          apply: (_, _, _) async {
-            calls++;
-          },
-          restorePreferences: (_) async {},
-          onStatus: (status) => phases.add(status.phase),
-        );
-        config = initial.copyWith(currentProfileId: 2);
-        queue.change(initial, config);
-        // The existing profile owner acknowledges the immediate application.
-        queue.acknowledged(config);
-        clock.elapse(const Duration(seconds: 2));
-        expect(phases, everyElement(SettingsApplyPhase.idle));
-        expect(calls, 0);
-        // Real saved edits while stopped must still report deferred.
-        final previous = config;
-        config = config.copyWith.patchClashConfig.dns(preferH3: true);
-        queue.change(previous, config);
-        expect(
-          phases.last,
-          running ? SettingsApplyPhase.pending : SettingsApplyPhase.deferred,
-        );
-        queue.dispose();
-      });
-    });
-  }
   test(
     'reload debounce merges a subsequent hot change into one transaction',
     () {

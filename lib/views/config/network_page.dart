@@ -3,10 +3,12 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/smart_pause_applications.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -22,6 +24,16 @@ class NetworkPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // These local preferences bypass the runtime queue, including changes
+    // made on the trigger-app route while this page remains mounted.
+    ref.listen(vpnSettingProvider, (before, after) {
+      if (before == null) return;
+      if (before.smartAutoStop != after.smartAutoStop ||
+          !listEquals(before.smartAutoStopNetworks, after.smartAutoStopNetworks) ||
+          !listEquals(before.smartAutoStopApplications, after.smartAutoStopApplications)) {
+        globalState.showNotifier(settingsText(context, '本机智能暂停设置已保存', 'Device Smart Pause settings saved'));
+      }
+    });
     final profile = ref.watch(currentProfileProvider);
     return _NetworkSettings(profile, key: ValueKey(profile?.id));
   }

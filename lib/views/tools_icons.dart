@@ -6,6 +6,7 @@ enum ToolGlyph {
   config,
   access,
   advanced,
+  advancedSettings,
   app,
   theme,
   language,
@@ -72,6 +73,15 @@ class ToolIconPainter extends CustomPainter {
             ..lineTo(12, 15),
           pen,
         );
+      case ToolGlyph.advancedSettings:
+        box(4, 4, 12, 12, 2);
+        box(8, 8, 4, 4, 1);
+        for (final n in [7.0, 13.0]) {
+          line(n, 2, n, 4);
+          line(n, 16, n, 18);
+          line(2, n, 4, n);
+          line(16, n, 18, n);
+        }
       case ToolGlyph.app:
         for (final x in [2.5, 11.5]) {
           for (final y in [2.5, 11.5]) {

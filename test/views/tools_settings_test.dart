@@ -138,17 +138,18 @@ void main() {
     expect(find.text('配置管理'), findsNothing);
     expect(find.text('我的修改与 YAML'), findsNothing);
     expect(find.text('更多'), findsNothing);
-    expect(find.text('开发者模式'), findsNothing);
-    expect(find.text('WebDAV / 文件'), findsOneWidget);
+    expect(find.text('开发者选项'), findsNothing);
+    expect(find.text('WebDAV · 本地导入导出'), findsOneWidget);
     final entries = [
       '运行工具',
       '网络连接',
       '网络与 VPN',
       'DNS',
       '端口与局域网',
-      '应用范围',
+      '分应用代理',
       '代理与分流',
       '订阅覆写与脚本',
+      '高级设置',
       '应用与维护',
       '应用程序',
       '主题',
@@ -184,7 +185,7 @@ void main() {
             tester.getTopLeft(find.byType(ListView)).dy,
         8,
       );
-      expect(find.text('默认'), findsOneWidget);
+      expect(find.text('跟随系统'), findsWidgets);
       container
           .read(appSettingProvider.notifier)
           .update(
@@ -194,11 +195,11 @@ void main() {
           .read(themeSettingProvider.notifier)
           .update((state) => state.copyWith(themeMode: ThemeMode.dark));
       await tester.pumpAndSettle();
-      expect(find.text('中文简体'), findsOneWidget);
-      expect(find.text('开发者模式'), findsOneWidget);
+      expect(find.text('简体中文'), findsOneWidget);
+      expect(find.text('开发者选项'), findsOneWidget);
       expect(find.text('深色'), findsOneWidget);
       expect(
-        tester.getCenter(find.text('开发者模式')).dy,
+        tester.getCenter(find.text('开发者选项')).dy,
         lessThan(tester.getCenter(find.text('关于')).dy),
       );
       expect(find.byIcon(SurgeIcons.expand), findsOneWidget);
@@ -222,7 +223,7 @@ void main() {
       await tester.tap(find.text('英语'));
       await tester.pumpAndSettle();
       expect(container.read(appSettingProvider).locale, startsWith('en'));
-      expect(find.text('英语'), findsOneWidget);
+      expect(find.text('English'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -242,7 +243,7 @@ void main() {
       await tester.fling(find.byType(ListView), const Offset(0, -1400), 2200);
       await tester.pumpAndSettle();
       expect(find.text('App & maintenance'), findsOneWidget);
-      expect(find.text('WebDAV / File'), findsOneWidget);
+      expect(find.text('WebDAV · Local files'), findsOneWidget);
       expect(find.text('About').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

@@ -22,7 +22,8 @@ class SettingsApplyFeedback extends ConsumerWidget {
     ref.listen(settingsApplyProvider, (previous, status) {
       if (!ref.read(initProvider)) return;
       if (status.phase == SettingsApplyPhase.deferred &&
-          previous?.phase == status.phase) {
+          previous?.phase == status.phase &&
+          previous?.revision == status.revision) {
         return;
       }
       final localContext = globalState.navigatorKey.currentContext ?? context;
@@ -30,17 +31,60 @@ class SettingsApplyFeedback extends ConsumerWidget {
           Localizations.maybeLocaleOf(localContext)?.languageCode == 'zh';
       String text(String cn, String en) => zh ? cn : en;
       final message = switch (status.phase) {
-        SettingsApplyPhase.applied => text('设置已生效', 'Settings applied'),
-        SettingsApplyPhase.deferred => text(
-          '设置已保存，下次启动或恢复时生效',
-          'Saved; applies on next start or resume',
-        ),
+        SettingsApplyPhase.applied => switch (status.scope) {
+          SettingsEditScope.currentProfile => text(
+            '仅对当前订阅生效',
+            'Applied to current profile only',
+          ),
+          SettingsEditScope.allProfiles => text(
+            '已作为全局覆写生效（所有订阅）',
+            'Applied globally to all profiles',
+          ),
+          SettingsEditScope.device => text(
+            '本机设置已生效',
+            'Device settings applied',
+          ),
+          null => text('设置已生效', 'Settings applied'),
+        },
+        SettingsApplyPhase.deferred => switch (status.scope) {
+          SettingsEditScope.currentProfile => text(
+            '已保存至当前订阅，启动后生效',
+            'Saved to current profile; applies on start',
+          ),
+          SettingsEditScope.allProfiles => text(
+            '已保存为全局覆写（所有订阅），启动后生效',
+            'Saved globally for all profiles; applies on start',
+          ),
+          SettingsEditScope.device => text(
+            '本机设置已保存，启动后生效',
+            'Device settings saved; applies on start',
+          ),
+          null => text(
+            '设置已保存，下次启动或恢复时生效',
+            'Saved; applies on next start or resume',
+          ),
+        },
         SettingsApplyPhase.failed =>
           "${text('设置应用失败', 'Settings application failed')}\n${status.error ?? ''}",
-        SettingsApplyPhase.applying when status.reconnect => text(
-          '正在应用设置，VPN 将短暂重连',
-          'Applying settings; VPN will briefly reconnect',
-        ),
+        SettingsApplyPhase.applying when status.reconnect =>
+          switch (status.scope) {
+            SettingsEditScope.currentProfile => text(
+              '正在应用至当前订阅，VPN 将短暂重连',
+              'Applying to current profile; VPN will briefly reconnect',
+            ),
+            SettingsEditScope.allProfiles => text(
+              '正在应用全局覆写，VPN 将短暂重连',
+              'Applying globally to all profiles; VPN will briefly reconnect',
+            ),
+            SettingsEditScope.device => text(
+              '正在应用本机设置，VPN 将短暂重连',
+              'Applying device settings; VPN will briefly reconnect',
+            ),
+            null => text(
+              '正在应用设置，VPN 将短暂重连',
+              'Applying settings; VPN will briefly reconnect',
+            ),
+          },
         _ => null,
       };
       if (message == null) return;

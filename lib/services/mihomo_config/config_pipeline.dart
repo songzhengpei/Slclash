@@ -195,12 +195,16 @@ EffectiveConfig synthesizeEffectiveConfig({
       }
     }
   }
+  final accounts = config['authentication'];
+  if (accounts != null &&
+      (accounts is! List || accounts.any((item) => item is! String))) {
+    throw const FormatException('Invalid authentication');
+  }
   final controller = config['external-controller'];
   if (controller is! String) {
     throw const FormatException('Invalid external-controller');
   }
-  if (controller.isNotEmpty &&
-      !RegExp(r'^127\.0\.0\.1:\d{1,5}$').hasMatch(controller)) {
+  if (controller.isNotEmpty && !isControllerAddress(controller)) {
     config['external-controller'] = '';
     constraints['external-controller'] = '仅允许本机访问控制端口';
   }
@@ -232,6 +236,9 @@ EffectiveConfig synthesizeEffectiveConfig({
       constraints['mixed-port'] = '自动选择端口 $port';
     }
     if (origins['mixed-port'] == null) {
+      // A missing port follows automatic allocation just like an explicit
+      // zero. Expose the chosen port separately from that editing intent.
+      configured['mixed-port'] = 0;
       origins['mixed-port'] = FieldSource.appDefault;
     }
   }

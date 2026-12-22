@@ -3,6 +3,8 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/views/config/advanced_page.dart';
+import 'package:fl_clash/views/config/ports_page.dart';
 import 'package:fl_clash/views/config/dns_page.dart';
 import 'package:fl_clash/views/config/network_page.dart';
 import 'package:fl_clash/views/tools_settings.dart';
@@ -58,9 +60,19 @@ void main() {
     _expectGroups({'代理与分流'});
     expect(find.text('订阅覆写与脚本'), findsOneWidget);
     for (final (key, title) in [
-      ('port', '端口与局域网'),
-      ('应用范围', '应用范围'),
-      ('访问控制', '应用范围'),
+      for (final key in [
+        'port',
+        'mixed-port',
+        'socks-port',
+        'allow-lan',
+        'authentication',
+        'external-controller',
+      ])
+        (key, '端口与局域网'),
+      for (final key in [...advancedKeys, 'appSettingProps.testUrl', 'yaml', '源码', '覆写 yaml', '高级设置'])
+        (key, '高级设置'),
+      ('应用范围', '分应用代理'),
+      ('访问控制', '分应用代理'),
       ('备份', '备份与恢复'),
       ('mode', '端口与局域网'),
       ('代理模式', '端口与局域网'),
@@ -71,7 +83,7 @@ void main() {
     await _search(tester, '请求');
     _expectGroups({'运行工具'});
     expect(tester.widget<ToolsShortcuts>(find.byType(ToolsShortcuts)).items.single.label, PageLabel.requests);
-    await _search(tester, 'yaml');
+    await _search(tester, 'nonexistent');
     _expectGroups({});
     expect(find.text('没有匹配的工具'), findsOneWidget);
     await tester.tap(find.byTooltip('取消'));
@@ -92,6 +104,18 @@ void main() {
         .setYamlPatch('9:owner', 'global-ua: private-example')
         .setField('ipv6', true, scope: 'another:owner');
     final container = await mountToolsHome(tester, edits: edits, onPreview: () => previews++);
+    for (final hint in [
+      '全部应用',
+      'IPv6 · 嗅探 · VPN',
+      '解析 · 策略 · Hosts',
+      '代理端口 · 局域网 · 认证',
+      '内核参数 · 覆写 YAML',
+      '规则 · 脚本',
+      '启动 · 流量统计 · 清理',
+      '版本 · 源码 · 许可',
+    ]) {
+      expect(find.text(hint), findsOneWidget);
+    }
     expect(find.text('已改 3 项'), findsNothing);
     container.read(appSettingProvider.notifier).update((s) => s.copyWith(testUrl: 'https://hidden.invalid'));
     for (final key in ['日常线路', 'hidden.invalid', 'private-password', 'private-example', '已改 3 项']) {
@@ -112,14 +136,14 @@ void main() {
         );
     container.read(patchClashConfigProvider.notifier).update((s) => s.copyWith(allowLan: true));
     await tester.pumpAndSettle();
-    expect(find.text('仅代理'), findsOneWidget);
+    expect(find.text('仅代理'), findsNothing);
     expect(find.text('仅选中'), findsOneWidget);
-    expect(find.text('局域网已开'), findsOneWidget);
+    expect(find.text('局域网已开'), findsNothing);
     expect(container.read(configOverridesProvider), edits);
     expect(previews, 0);
   });
 
-  testWidgets('DNS opens from search and publishes a hint without a second preview', (tester) async {
+  testWidgets('DNS opens from search and keeps its static summary without a second preview', (tester) async {
     var previews = 0;
     await mountToolsHome(
       tester,
@@ -140,7 +164,8 @@ void main() {
     expect(find.byType(DnsPage), findsOneWidget);
     Navigator.pop(tester.element(find.byType(DnsPage)));
     await tester.pumpAndSettle();
-    expect(find.text('Redir-Host'), findsOneWidget);
+    expect(find.text('Redir-Host'), findsNothing);
+    expect(find.text('解析 · 策略 · Hosts'), findsOneWidget);
     await _search(tester, 'fake-ip');
     await _exitSearch(tester);
     expect(previews, 1);
@@ -154,13 +179,35 @@ void main() {
     subscription.close();
   });
 
+  testWidgets('new destinations open directly from public search keys', (tester) async {
+    await mountToolsHome(tester);
+    for (final (key, title, type) in [
+      ('authentication', '端口与局域网', PortsPage),
+      ('yaml', '高级设置', AdvancedPage),
+    ]) {
+      await _search(tester, key);
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(find.byType(type), findsOneWidget);
+      Navigator.pop(tester.element(find.byType(type)));
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('search opens NetworkPage directly even without a profile', (tester) async {
     await mountToolsHome(tester, scope: null);
     for (final key in ['VpnReceipt', 'vpnProps.ipv6']) {
       await _search(tester, key);
       _expectGroups({});
     }
-    for (final key in ['skip-domain', 'force-domain', '嗅探', 'sniffer', 'skip-src-address', 'sniffer.enable']) {
+    for (final key in [
+      'skip-domain',
+      'force-domain',
+      '嗅探',
+      'sniffer',
+      'skip-src-address',
+      'sniffer.enable',
+    ]) {
       await _search(tester, key);
       expect(find.text('网络与 VPN'), findsOneWidget);
       expect(find.byType(ToolEntry), findsOneWidget);

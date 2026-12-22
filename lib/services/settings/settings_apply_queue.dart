@@ -8,11 +8,39 @@ import '../mihomo_config/structural_config_diff.dart';
 
 enum SettingsApplyPhase { idle, pending, applying, applied, deferred, failed }
 
+enum SettingsEditScope { currentProfile, allProfiles, device }
+
 class SettingsApplyStatus {
-  const SettingsApplyStatus(this.phase, {this.reconnect = false, this.error});
+  const SettingsApplyStatus(
+    this.phase, {
+    this.reconnect = false,
+    this.error,
+    this.scope,
+    this.revision = 0,
+  });
   final SettingsApplyPhase phase;
   final bool reconnect;
   final String? error;
+  final SettingsEditScope? scope;
+  final int revision;
+}
+
+SettingsEditScope? _scopeOf(List<StructuralChange> changes) {
+  final scopes = {
+    for (final change in changes)
+      switch (change.path) {
+        ['configOverrides', 'profiles', ...] =>
+          SettingsEditScope.currentProfile,
+        ['configOverrides', 'global', ...] => SettingsEditScope.allProfiles,
+        ['vpn', ...] ||
+        ['patch', 'tun', ...] ||
+        [
+          'appendSystemDns' || 'routeMode' || 'bypassDomain',
+        ] => SettingsEditScope.device,
+        _ => null,
+      },
+  };
+  return scopes.length == 1 ? scopes.single : null;
 }
 
 /// One queue for settings, with a frozen attempt and conditional rollback.
@@ -38,6 +66,7 @@ class SettingsApplyQueue {
   Timer? _timer;
   int _revision = 0;
   int? _deferredRevision;
+  SettingsEditScope? _lastScope;
   DiagnosticScope? _editScope;
   int _context = 0;
   bool _busy = false;
@@ -61,6 +90,7 @@ class SettingsApplyQueue {
     if (_disposed) return;
     _savedEdits[++settingsSavedEditRevision] = rollback;
     _revision++;
+    _lastScope = null;
     _editScope = BetaDiagnostics.scope();
     _schedule();
   }
@@ -97,6 +127,7 @@ class SettingsApplyQueue {
       _invalidateContext();
       _forceRecovery = false;
       _revision++;
+      _lastScope = null;
       _editScope = null;
       _baseline = _baseline.copyWith(currentProfileId: next.currentProfileId);
       _savedEdits.clear();
@@ -105,18 +136,28 @@ class SettingsApplyQueue {
       onStatus(const SettingsApplyStatus(SettingsApplyPhase.idle));
       return;
     }
-    if (_restoring ||
-        settingsApplyKind(previous, next) == SettingsApplyKind.none) {
-      return;
-    }
-    if (_busy) {
-      _editsDuringAttempt.addAll(
-        diffStructuralChanges(runtimeSettings(previous), runtimeSettings(next)),
-      );
-    }
+    if (_restoring) return;
+    final changes = diffStructuralChanges(
+      runtimeSettings(previous),
+      runtimeSettings(next),
+    );
+    if (changes.isEmpty) return;
+    if (_busy) _editsDuringAttempt.addAll(changes);
+    _lastScope = _scopeOf(changes);
     _revision++;
     _editScope = BetaDiagnostics.scope();
     _schedule();
+  }
+
+  void _publish(SettingsApplyPhase phase, {bool reconnect = false}) {
+    onStatus(
+      SettingsApplyStatus(
+        phase,
+        reconnect: reconnect,
+        scope: _lastScope,
+        revision: _revision,
+      ),
+    );
   }
 
   // Rebinding and replaying the same saved edit can publish deferred
@@ -126,7 +167,7 @@ class SettingsApplyQueue {
       _deferredRevision = _revision;
       _editScope?.record(DiagnosticEvent.settingsDeferred);
     }
-    onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
+    _publish(SettingsApplyPhase.deferred);
   }
 
   void sessionChanged() {
@@ -144,23 +185,26 @@ class SettingsApplyQueue {
   void retry() {
     _forceRecovery = true;
     _revision++;
+    _lastScope = null;
     _editScope = BetaDiagnostics.scope();
     _schedule();
   }
 
   void _schedule() {
     _timer?.cancel();
-    final kind = _kind(read());
-    if (kind == SettingsApplyKind.none) return;
     if (!canApply()) {
       _deferred();
       return;
     }
-    onStatus(
-      SettingsApplyStatus(
-        SettingsApplyPhase.pending,
-        reconnect: kind == SettingsApplyKind.vpn,
-      ),
+    final kind = _kind(read());
+    // Reverting a pending edit still deserves feedback, without a reload.
+    if (kind == SettingsApplyKind.none) {
+      if (!_busy) _publish(SettingsApplyPhase.applied);
+      return;
+    }
+    _publish(
+      SettingsApplyPhase.pending,
+      reconnect: kind == SettingsApplyKind.vpn,
     );
     _timer = Timer(
       kind == SettingsApplyKind.hot && !_busy
@@ -185,11 +229,9 @@ class SettingsApplyQueue {
         attempt.currentProfileId == read().currentProfileId;
     _busy = true;
     _editsDuringAttempt.clear();
-    onStatus(
-      SettingsApplyStatus(
-        SettingsApplyPhase.applying,
-        reconnect: kind == SettingsApplyKind.vpn,
-      ),
+    _publish(
+      SettingsApplyPhase.applying,
+      reconnect: kind == SettingsApplyKind.vpn,
     );
     final operation = (_editScope ?? BetaDiagnostics.scope()).begin(
       DiagnosticOperation.settings,
@@ -210,7 +252,7 @@ class SettingsApplyQueue {
         _baseline = attempt;
         _forceRecovery = false;
         if (revision == _revision) {
-          onStatus(const SettingsApplyStatus(SettingsApplyPhase.applied));
+          _publish(SettingsApplyPhase.applied);
         }
       }
     } on SettingsApplyCancelled {
@@ -219,7 +261,7 @@ class SettingsApplyQueue {
           result = DiagnosticEvent.settingsDeferred;
           if (_revision == revision) _deferredRevision = revision;
         }
-        onStatus(const SettingsApplyStatus(SettingsApplyPhase.deferred));
+        if (_revision == revision) _publish(SettingsApplyPhase.deferred);
       }
     } catch (error) {
       if (valid()) {
