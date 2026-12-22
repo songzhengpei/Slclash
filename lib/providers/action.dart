@@ -36,6 +36,7 @@ import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
+import 'package:fl_clash/services/providers/provider_refresh_batch.dart';
 import 'package:fl_clash/services/providers/provider_side_load.dart';
 import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:fl_clash/state.dart';
@@ -84,6 +85,14 @@ Object? _sourceToken(Object source) {
   if (!BetaDiagnostics.available) return null;
   return _sourceTokens[source] ??= Object();
 }
+
+DiagnosticEvent configFailureStage(String? stage) => switch (stage) {
+  'input' => DiagnosticEvent.configInput,
+  'parse' => DiagnosticEvent.configParse,
+  'dependencies' => DiagnosticEvent.configDependencies,
+  'listeners' => DiagnosticEvent.configListeners,
+  _ => DiagnosticEvent.configCommit,
+};
 
 /// A provider's existing groups may still be ready after a failed refresh.
 /// Keep this command's receipt independent of readiness and UI refresh.
@@ -1041,10 +1050,11 @@ class SetupAction extends _$SetupAction {
     return SetupParams(selectedMap: selectedMap, testUrl: testUrl);
   }
 
-  Future<bool> fullSetup() async {
-    if (!ref.read(initProvider)) return false;
+  Future<SetupConfigOutcome?> fullSetup() async {
+    if (!ref.read(initProvider)) return null;
     ref.read(delayDataSourceProvider.notifier).value = {};
-    final applied = await applyProfile(force: true);
+    final applied = await _applyProfileOutcome(force: true);
+    if (applied == SetupConfigOutcome.superseded) return applied;
     ref.read(logsProvider.notifier).value = FixedList(500);
     ref.read(requestsProvider.notifier).value = FixedList(500);
     return applied;
@@ -2148,6 +2158,7 @@ class SetupAction extends _$SetupAction {
         ? BetaDiagnostics.begin(DiagnosticOperation.config)
         : null;
     final watch = Stopwatch()..start();
+    var failureStage = DiagnosticEvent.configMaterialization;
     late DiagnosticEvent appliedEvent;
     var appliedSource = frozenTargetProfile;
     void recordOutcome(SetupConfigOutcome outcome) {
@@ -2155,6 +2166,7 @@ class SetupAction extends _$SetupAction {
       // superseded requests did not apply a new configuration.
       if (operation == null) return;
       if (outcome == SetupConfigOutcome.failed) {
+        operation.record(failureStage);
         onSourceApplied?.call(appliedSource, DiagnosticEvent.configFailed);
         operation.finish(
           DiagnosticEvent.configFailed,
@@ -2286,6 +2298,7 @@ class SetupAction extends _$SetupAction {
               outcome = failure;
               return;
             }
+            failureStage = DiagnosticEvent.configOwnership;
             final channel = service;
             final remote = await channel?.freshSettingsFence();
             if (!force &&
@@ -2330,6 +2343,7 @@ class SetupAction extends _$SetupAction {
                 throw StateError('Runtime configuration ownership unavailable');
               }
               final setupData = jsonEncode(_setupParams);
+              failureStage = DiagnosticEvent.configCommit;
               var result = await writeRuntimeYaml(
                 channel: channel,
                 profileId: profileId,
@@ -2368,6 +2382,7 @@ class SetupAction extends _$SetupAction {
                 }
               }
               message = result.message;
+              failureStage = configFailureStage(result.stage);
               degraded = result.degraded;
               if (message.isEmpty) {
                 final applied = result.fence;
@@ -2388,6 +2403,7 @@ class SetupAction extends _$SetupAction {
                   }
                   await preferences.saveShareState(resolved);
                 }
+                if (preloadInvoke != null) failureStage = DiagnosticEvent.configStart;
                 await preloadInvoke?.call();
                 // Preloading may transition STOPPED to RUNNING. A revision
                 // issued by this exact setup must survive that transition.
@@ -2473,6 +2489,7 @@ class SetupAction extends _$SetupAction {
                   );
             ref.read(checkIpNumProvider.notifier).add();
             NetworkDiagnosticsRevision.bump(reason: 'profile_apply');
+            failureStage = DiagnosticEvent.configProjection;
             await onUpdated?.call(
               RuntimeConfigPostUpdateContext(
                 lease: activeLease,
@@ -4358,6 +4375,20 @@ class ProxiesAction extends _$ProxiesAction {
     );
   }
 
+  final _providerBatch = ProviderRefreshBatch();
+
+  Future<List<UpdatingMessage>?> refreshAllProviders(RuntimeProfileIdentity identity) {
+    final cards = ref.read(providersProvider);
+    final generation = cards.firstOrNull?.generation;
+    return _providerBatch.run(
+      providers: cards,
+      current: () => ref.mounted && isRuntimeIdentityActive(identity) &&
+          ref.read(providersProvider).firstOrNull?.generation == generation,
+      refresh: (provider) => updateProvider(provider, identity: identity),
+      unconfirmed: CoreCommandOutcome.unconfirmed,
+    );
+  }
+
   Future<String?> updateProvider(
     ExternalProvider provider, {
     RuntimeProfileIdentity? identity,
@@ -4406,6 +4437,10 @@ class ProxiesAction extends _$ProxiesAction {
       if (result == null) {
         operation.cancel();
       } else {
+        if (result == DiagnosticEvent.providerRefreshFailed) {
+          if (provider.type == 'Rule') operation.record(DiagnosticEvent.providerRuleFailed);
+          if (provider.type == 'Proxy') operation.record(DiagnosticEvent.providerProxyFailed);
+        }
         operation.finish(result, durationMs: watch.elapsedMilliseconds);
       }
       if (showLoading && isRuntimeIdentityActive(targetIdentity)) {

@@ -1,7 +1,6 @@
 import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/models/core.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
@@ -30,19 +29,8 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     final identity = proxiesAction.captureRuntimeProfileIdentity();
     if (identity == null) return;
-    final providers = ref.read(providersProvider);
-    final messages = <UpdatingMessage>[];
-    final updateProviders = providers.map<Future>((provider) async {
-      final message = await proxiesAction.updateProvider(
-        provider,
-        identity: identity,
-      );
-      if (message?.isNotEmpty == true) {
-        messages.add(UpdatingMessage(label: provider.name, message: message!));
-      }
-    });
-    await Future.wait(updateProviders);
-    if (!proxiesAction.isRuntimeIdentityActive(identity)) return;
+    final messages = await proxiesAction.refreshAllProviders(identity);
+    if (messages == null || !proxiesAction.isRuntimeIdentityActive(identity)) return;
     proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
     if (messages.isNotEmpty) {
       globalState.showAllUpdatingMessagesDialog(messages);

@@ -166,8 +166,8 @@ class DiagnosticReport {
       ],
     ].join('\n');
     note = zh
-        ? '斜线后为同类已确认结果总数，不计取消、重试与未知结果。按整小时汇总，计数不能证明全程联网。仅保留近 7 天，无法与上周直接比较。'
-        : 'Denominators count confirmed outcomes of the same kind, excluding cancellations, retries and unknowns. Counts do not prove uptime. Seven days cannot establish a weekly trend.';
+        ? '斜线后为同类已确认结果总数，不计取消、重试与未知结果。原因分项已包含在对应总数内。按整小时汇总，计数不能证明全程联网。仅保留近 7 天，无法与上周直接比较。'
+        : 'Denominators count confirmed outcomes of the same kind, excluding cancellations, retries and unknowns. Do not add cause breakdowns to totals. Counts do not prove uptime. Seven days cannot establish a weekly trend.';
     if (stats.keys.any(_isStreak) ||
         stats.containsKey(DiagnosticEvent.profileRecovered) ||
         stats.containsKey(DiagnosticEvent.providerRecovered)) {
@@ -330,6 +330,7 @@ String? _duration(int maxMs) {
 
 const _attention = {
   DiagnosticEvent.vpnUnexpectedRestart,
+  DiagnosticEvent.smartOverrideLost,
   DiagnosticEvent.ipFailed,
   DiagnosticEvent.ipTimeout,
   DiagnosticEvent.coreNotReady,
@@ -443,6 +444,146 @@ String _taskName(DiagnosticOperation task, bool zh) => switch (task) {
   final diagnosticsGroup = zh ? '体检记录状态' : 'Recorder status';
   final processGroup = zh ? '应用运行与退出' : 'App activity and exits';
   return switch (event) {
+    DiagnosticEvent.configMaterialization => (
+      profilesGroup,
+      zh ? '配置读取或合成阶段失败' : 'Read or compose failed',
+    ),
+    DiagnosticEvent.configOwnership => (
+      profilesGroup,
+      zh ? '配置提交条件未确认' : 'Commit eligibility unconfirmed',
+    ),
+    DiagnosticEvent.configInput => (
+      profilesGroup,
+      zh ? '配置输入被拒绝' : 'Input rejected',
+    ),
+    DiagnosticEvent.configParse => (
+      profilesGroup,
+      zh ? '内核解析配置失败' : 'Core parsing failed',
+    ),
+    DiagnosticEvent.configDependencies => (
+      profilesGroup,
+      zh ? '配置依赖准备失败' : 'Dependency preparation failed',
+    ),
+    DiagnosticEvent.configListeners => (
+      profilesGroup,
+      zh ? '配置监听建立失败' : 'Listener setup failed',
+    ),
+    DiagnosticEvent.configCommit => (
+      profilesGroup,
+      zh ? '配置写入或回执失败' : 'Write or acknowledgement failed',
+    ),
+    DiagnosticEvent.configStart => (
+      profilesGroup,
+      zh ? '配置后启动未确认' : 'Startup unconfirmed after apply',
+    ),
+    DiagnosticEvent.configProjection => (
+      profilesGroup,
+      zh ? '配置后分组或来源同步失败' : 'Post-apply synchronization failed',
+    ),
+    DiagnosticEvent.ipSourceHttp => (
+      ipGroup,
+      zh ? '来源返回异常状态' : 'Source HTTP error',
+    ),
+    DiagnosticEvent.ipSourceTls => (
+      ipGroup,
+      zh ? '来源安全连接失败' : 'Source TLS failure',
+    ),
+    DiagnosticEvent.ipSourceRateLimit => (
+      ipGroup,
+      zh ? '来源限流' : 'Source rate limited',
+    ),
+    DiagnosticEvent.providerRuleFailed => (
+      nodesGroup,
+      zh ? '规则来源手动刷新失败' : 'Rule refresh failed',
+    ),
+    DiagnosticEvent.providerProxyFailed => (
+      nodesGroup,
+      zh ? '代理来源手动刷新失败' : 'Proxy refresh failed',
+    ),
+    DiagnosticEvent.coreMissingProvider => (
+      vpnGroup,
+      zh ? '来源调用未确认' : 'Provider call unconfirmed',
+    ),
+    DiagnosticEvent.coreMissingStats => (
+      vpnGroup,
+      zh ? '统计调用未确认' : 'Statistics call unconfirmed',
+    ),
+    DiagnosticEvent.coreMissingOther => (
+      vpnGroup,
+      zh ? '其他调用未确认' : 'Other call unconfirmed',
+    ),
+    DiagnosticEvent.ipWinner1 => (
+      ipGroup,
+      zh ? '来源 1 首个有效响应' : 'First valid reply from source 1',
+    ),
+    DiagnosticEvent.ipWinner2 => (
+      ipGroup,
+      zh ? '来源 2 首个有效响应' : 'First valid reply from source 2',
+    ),
+    DiagnosticEvent.ipWinner3 => (
+      ipGroup,
+      zh ? '来源 3 首个有效响应' : 'First valid reply from source 3',
+    ),
+    DiagnosticEvent.ipWinner4 => (
+      ipGroup,
+      zh ? '来源 4 首个有效响应' : 'First valid reply from source 4',
+    ),
+    DiagnosticEvent.ipWinner5 => (
+      ipGroup,
+      zh ? '来源 5 首个有效响应' : 'First valid reply from source 5',
+    ),
+    DiagnosticEvent.ipWinner6 => (
+      ipGroup,
+      zh ? '来源 6 首个有效响应' : 'First valid reply from source 6',
+    ),
+    DiagnosticEvent.smartUserResume => (
+      networkGroup,
+      zh ? '手动恢复运行' : 'Manual resume',
+    ),
+    DiagnosticEvent.smartPolicyResume => (
+      networkGroup,
+      zh ? '条件解除后恢复' : 'Policy resume',
+    ),
+    DiagnosticEvent.smartManualPause => (
+      networkGroup,
+      zh ? '手动暂停' : 'Manual pause',
+    ),
+    DiagnosticEvent.smartWifiPause => (
+      networkGroup,
+      zh ? '可信网络触发暂停' : 'Trusted network pause',
+    ),
+    DiagnosticEvent.smartAppPause => (
+      networkGroup,
+      zh ? '前台应用触发暂停' : 'Foreground app pause',
+    ),
+    DiagnosticEvent.smartBothPause => (
+      networkGroup,
+      zh ? '网络与应用同时触发暂停' : 'Network and app pause',
+    ),
+    DiagnosticEvent.smartOverrideSet => (
+      networkGroup,
+      zh ? '手动恢复保护已启用' : 'Manual override enabled',
+    ),
+    DiagnosticEvent.smartOverrideMoved => (
+      networkGroup,
+      zh ? '切换配置后保留保护' : 'Override retained across configuration change',
+    ),
+    DiagnosticEvent.smartOverrideExpired => (
+      networkGroup,
+      zh ? '触发条件不再连续' : 'Trigger continuity ended',
+    ),
+    DiagnosticEvent.smartRulesChanged => (
+      networkGroup,
+      zh ? '暂停规则变更后解除保护' : 'Override cleared by policy change',
+    ),
+    DiagnosticEvent.smartOverrideLost => (
+      networkGroup,
+      zh ? '配置切换未能延续保护' : 'Could not transfer override',
+    ),
+    DiagnosticEvent.listenerPortBusy => (
+      vpnGroup,
+      zh ? '监听端口占用尝试' : 'Listener port busy attempts',
+    ),
     DiagnosticEvent.providerRefreshed => (
       nodesGroup,
       zh ? '手动刷新来源成功' : 'Provider refresh succeeded',
@@ -866,7 +1007,7 @@ String _taskName(DiagnosticOperation task, bool zh) => switch (task) {
       recoveryGroup,
       zh ? '恢复尝试未成功' : 'Unsuccessful recovery attempt',
     ),
-    DiagnosticEvent.smartPaused => (networkGroup, zh ? '自动暂停' : 'Paused'),
+    DiagnosticEvent.smartPaused => (networkGroup, zh ? '暂停合计' : 'Pauses'),
     DiagnosticEvent.smartResumed => (networkGroup, zh ? '恢复运行' : 'Resumed'),
     DiagnosticEvent.smartTransitionFailed => (
       networkGroup,

@@ -13,12 +13,12 @@ internal const val HOUR = 3_600_000L
 private const val MINUTE = 60_000L
 private const val WEEK = 168 * HOUR
 private const val MAX_OPEN = 128
-private const val MAGIC = 0x53434404 // Bump this for incompatible binary or enum changes.
+private const val MAGIC = 0x53434405 // Bump this for incompatible binary or enum changes.
 private const val MAX_BYTES = 490_000 // live + staging file together below 1 MB
-// Worst case on disk: 27,000 * 16 bytes + 169 hours of interrupted
+// Worst case on disk: 34,000 * 13 bytes + 169 hours of interrupted
 // tasks (up to 32 kinds) + losses, tickets, header and checksum < 490 kB.
 // Pending tasks are a report-only gauge and never serialized.
-internal const val MAX_ROWS = 27_000
+internal const val MAX_ROWS = 34_000
 private const val MAX_OPERATIONS = 32
 
 internal data class Observation(
@@ -158,7 +158,13 @@ private class Ledger(val generation: Long, val since: Long) {
                 out.writeByte(((value.first - key.hour) / MINUTE).toInt())
                 out.writeByte(((value.last - key.hour) / MINUTE).toInt())
                 out.writeInt(value.count)
-                out.writeInt(value.max)
+                // A row stores a band, never an arbitrary measurement.
+                val bands = if (key.event.memory) memoryBands else durationBands
+                out.writeByte(when (value.max) {
+                    -1 -> 0
+                    Int.MAX_VALUE -> 255
+                    else -> 1 + bands.indexOf(value.max).also { check(it >= 0) }
+                })
                 if (key.event == DiagnosticEvent.operationInterrupted) {
                     val tasks = value.tasks.orEmpty()
                     out.writeByte(tasks.size)
@@ -193,7 +199,12 @@ private class Ledger(val generation: Long, val since: Long) {
                 val hour = reader.readInt() * HOUR
                 val key = Bucket(hour, DiagnosticEvent.entries[reader.readUnsignedShort()])
                 val row = Stats(hour + reader.readUnsignedByte() * MINUTE,
-                    hour + reader.readUnsignedByte() * MINUTE, reader.readInt(), reader.readInt())
+                    hour + reader.readUnsignedByte() * MINUTE, reader.readInt(),
+                    when (val band = reader.readUnsignedByte()) {
+                        0 -> -1
+                        255 -> Int.MAX_VALUE
+                        else -> (if (key.event.memory) memoryBands else durationBands)[band - 1]
+                    })
                 if (key.event == DiagnosticEvent.operationInterrupted) {
                     val tasks = mutableMapOf<Operation, TaskStats>()
                     repeat(reader.readUnsignedByte().also { require(it <= MAX_OPERATIONS) }) {

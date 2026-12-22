@@ -125,6 +125,29 @@ enum DiagnosticEvent {
   appReady,
   appInitFailed,
   appPreferenceCorrupt,
+  configMaterialization,
+  configOwnership,
+  configInput,
+  configParse,
+  configDependencies,
+  configListeners,
+  configCommit,
+  configStart,
+  configProjection,
+  ipSourceHttp,
+  ipSourceTls,
+  ipSourceRateLimit,
+  providerRuleFailed,
+  providerProxyFailed,
+  coreMissingProvider,
+  coreMissingStats,
+  coreMissingOther,
+  ipWinner1,
+  ipWinner2,
+  ipWinner3,
+  ipWinner4,
+  ipWinner5,
+  ipWinner6,
   vpnStarted,
   vpnStartFailed,
   vpnStopped,
@@ -175,6 +198,18 @@ enum DiagnosticEvent {
   diagnosticWrite,
   diagnosticQueue,
   diagnosticWriteFailed,
+  smartUserResume,
+  smartPolicyResume,
+  smartManualPause,
+  smartWifiPause,
+  smartAppPause,
+  smartBothPause,
+  smartOverrideSet,
+  smartOverrideMoved,
+  smartOverrideExpired,
+  smartRulesChanged,
+  smartOverrideLost,
+  listenerPortBusy,
 }
 
 enum DiagnosticOperation {
@@ -214,7 +249,7 @@ class DiagnosticScope {
 
   // Count the first signal in each 10-second burst without a timer. Preserve
   // the caller's opt-in interval even when an old request returns after clear.
-  void recordIncident(DiagnosticEvent event) {
+  void recordIncident(DiagnosticEvent event, {DiagnosticEvent? detail}) {
     if (_generation != BetaDiagnostics._generation ||
         !BetaDiagnostics.available) {
       return;
@@ -225,6 +260,7 @@ class DiagnosticScope {
       ..reset()
       ..start();
     BetaDiagnostics.record(event);
+    if (detail != null) BetaDiagnostics.record(detail);
   }
 
   DiagnosticTicket begin(DiagnosticOperation operation) =>

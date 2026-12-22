@@ -308,6 +308,7 @@ class RemoteService : Service(), CoroutineScope {
         if (previousConfig != null && (previousConfig.enabled != config.enabled ||
                 previousConfig.trustedNetworks.toSet() != config.trustedNetworks.toSet() ||
                 previousConfig.triggerApplications.toSet() != config.triggerApplications.toSet())) {
+            if (smartPausePolicy.manualOverride) Phase4Mark.emit("smart_override_rules_changed")
             smartPausePolicy.onSessionStopped()
         }
         previousPolicyConfig = config
@@ -415,7 +416,14 @@ class RemoteService : Service(), CoroutineScope {
         val transitionSucceeded = when {
             recovery != null -> completePendingRecoveryLocked(action, recovery, witnessed)
             action == SmartPauseAction.PAUSE ->
-                transitionSmartPauseLocked(current, true, "native_policy")
+                transitionSmartPauseLocked(
+                    current, true, "native_policy",
+                    trigger = when {
+                        !latestApplicationMatched -> "wifi"
+                        networkState == SmartPausePhysicalNetwork.TRUSTED_WIFI -> "both"
+                        else -> "app"
+                    },
+                )
             action == SmartPauseAction.START ->
                 resumePausedSessionLocked(current, PausedResumeSource.POLICY)
             else -> null
@@ -561,6 +569,7 @@ class RemoteService : Service(), CoroutineScope {
 
     private suspend fun transitionSmartPauseLocked(
         current: SessionSnapshot, pause: Boolean, source: String,
+        trigger: String? = null,
         authorize: Boolean = false,
         witnessed: ManualResumeStamp? = null,
     ): Boolean {
@@ -650,6 +659,7 @@ class RemoteService : Service(), CoroutineScope {
             } else {
                 if (!lifecycle.allows(owner)) return false
                 applySession(next)
+                Phase4Mark.emit("smart_transition_cause", mapOf("source" to source, "trigger" to trigger))
             }
         }
         Phase4Mark.emit(
@@ -819,6 +829,9 @@ class RemoteService : Service(), CoroutineScope {
         )
         if (!saved || !lifecycle.allows(owner)) return false
 
+        if (changedSource && state == SessionState.RUNNING && smartPausePolicy.manualOverride) {
+            Phase4Mark.emit("smart_override_transfer", mapOf("result" to (checkpoint.manualResume != null)))
+        }
         savedManualResume = checkpoint.manualResume
         restoreManualResume = false
         if (state == SessionState.PAUSED || (changedSource && checkpoint.manualResume == null)) {

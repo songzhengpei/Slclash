@@ -25,7 +25,16 @@ internal enum class DiagnosticEvent {
     probeHealthValid, probeHealthPassed, probeGptAttempted, probeGptValid, probeGptPassed,
     probeYoutubeAttempted, probeYoutubeValid, probeYoutubePassed, coreTransportUnknown,
     coreRejected, coreParseFailed, coreConnectFailed, coreInitFailed, appFrameworkError, appReady,
-    appInitFailed, appPreferenceCorrupt, vpnStarted, vpnStartFailed, vpnStopped, vpnStopFailed,
+    appInitFailed, appPreferenceCorrupt,
+    configMaterialization, configOwnership, configInput,
+    configParse, configDependencies, configListeners,
+    configCommit, configStart, configProjection,
+    ipSourceHttp, ipSourceTls, ipSourceRateLimit,
+    providerRuleFailed, providerProxyFailed, coreMissingProvider,
+    coreMissingStats, coreMissingOther, ipWinner1,
+    ipWinner2, ipWinner3, ipWinner4,
+    ipWinner5, ipWinner6,
+    vpnStarted, vpnStartFailed, vpnStopped, vpnStopFailed,
     vpnRevoked, vpnPermissionDenied, vpnRecovered, vpnRecoveryFailed, vpnRecoveryRetry,
     smartPaused, smartResumed, smartTransitionFailed, handoverCleaned, handoverFailed,
     coreListenerFailed, exitCrash, exitAnr, exitLowMemory, exitRequested, exitUnknown,
@@ -35,7 +44,11 @@ internal enum class DiagnosticEvent {
     recoveryProtectionRestored, networkChanged, smartRetryExhausted, manualResumeSaveFailed,
     providerAutoSuccess, providerAutoFailed, remoteExitCrash, remoteExitAnr, remoteExitLowMemory,
     remoteExitRequested, remoteExitUnknown, remoteConfirmed, remoteCoverageGap, diagnosticWrite,
-    diagnosticQueue, diagnosticWriteFailed;
+    diagnosticQueue, diagnosticWriteFailed,
+    smartUserResume, smartPolicyResume, smartManualPause,
+    smartWifiPause, smartAppPause, smartBothPause,
+    smartOverrideSet, smartOverrideMoved, smartOverrideExpired,
+    smartRulesChanged, smartOverrideLost, listenerPortBusy;
 
     val memory: Boolean get() = this == mainMemory || this == remoteMemory
 
@@ -63,6 +76,29 @@ internal enum class DiagnosticEvent {
             "session_not_operational" -> vpnStateMismatch
             "start_configuration_rejected" -> vpnStartRejected
             "command_readback_unknown" -> vpnCommandUnknown
+            "smart_transition_cause" -> when (fields["source"]) {
+                "user" -> smartUserResume
+                "policy" -> smartPolicyResume
+                "manual" -> smartManualPause
+                "native_policy" -> when (fields["trigger"]) {
+                    "app" -> smartAppPause
+                    "wifi" -> smartWifiPause
+                    "both" -> smartBothPause
+                    else -> null
+                }
+                else -> null
+            }
+            "smart_pause_override_changed" -> when {
+                fields["source"] == "user" && fields["manual_override"] == true -> smartOverrideSet
+                fields["source"] == "policy" && fields["manual_override"] == false -> smartOverrideExpired
+                else -> null
+            }
+            "smart_override_transfer" -> when (fields["result"]) {
+                true -> smartOverrideMoved
+                false -> smartOverrideLost
+                else -> null
+            }
+            "smart_override_rules_changed" -> smartRulesChanged
             "smart_pause_override_save" -> manualResumeSaveFailed.takeIf { fields["result"] == false }
             "network_update_applied" -> networkChanged.takeIf {
                 fields["path_changed"] == true && fields["replaced_path"] == true
@@ -93,7 +129,9 @@ internal enum class DiagnosticEvent {
                 fields["result"] == true && fields["resolver_reset"] == true -> handoverCleaned
                 else -> null
             }
-            "core_listener_action" -> coreListenerFailed.takeIf {
+            "core_listener_action" -> if (fields["phase"] == "callback" &&
+                fields["method"] == "startListener" && fields["port_in_use"] == true &&
+                fields["result"] == false) listenerPortBusy else coreListenerFailed.takeIf {
                 fields["phase"] == "complete" && fields["result"] == false &&
                     (fields["method"] == "startListener" || fields["method"] == "stopListener")
             }

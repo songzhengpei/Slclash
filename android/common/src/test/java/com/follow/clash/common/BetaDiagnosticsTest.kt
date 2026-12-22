@@ -306,6 +306,41 @@ class BetaDiagnosticsTest {
     }
 
     @Test
+    fun manualResumeAndPortDetailsAreClosedAndSeparateFromTotals() {
+        fun cause(source: String, trigger: String? = null) = DiagnosticEvent.fromMark(
+            "smart_transition_cause", mapOf("source" to source, "trigger" to trigger),
+        )
+        assertEquals(DiagnosticEvent.smartUserResume, cause("user"))
+        assertEquals(DiagnosticEvent.smartPolicyResume, cause("policy"))
+        assertEquals(DiagnosticEvent.smartAppPause, cause("native_policy", "app"))
+        assertEquals(DiagnosticEvent.smartWifiPause, cause("native_policy", "wifi"))
+        assertEquals(DiagnosticEvent.smartBothPause, cause("native_policy", "both"))
+        assertNull(cause("native_policy", "unknown"))
+        assertNull(DiagnosticEvent.fromDart("smartOverrideMoved"))
+        assertEquals(DiagnosticEvent.smartOverrideMoved,
+            DiagnosticEvent.fromMark("smart_override_transfer", mapOf("result" to true)))
+        assertEquals(DiagnosticEvent.listenerPortBusy, DiagnosticEvent.fromMark(
+            "core_listener_action", mapOf("phase" to "callback", "method" to "startListener",
+                "port_in_use" to true, "result" to false),
+        ))
+    }
+
+    @Test
+    fun compactBandsRoundTripAllBucketsAndOverflow() {
+        val disk = store()
+        val generation = disk.query(enable = true).generation
+        val times = listOf(-1) + durationBands.toList() + Int.MAX_VALUE
+        val peaks = memoryBands.toList() + Int.MAX_VALUE
+        val items = times.mapIndexed { i, value -> Observation(ip, clock + i * HOUR, value) } +
+            peaks.mapIndexed { i, value -> Observation(DiagnosticEvent.mainMemory, clock + i * HOUR, value) }
+        clock += times.size * HOUR
+        disk.append(Batch(generation, items, 0))
+        val rows = store().query().rows.sortedBy { it["hourMs"] as Long }
+        assertEquals(times, rows.filter { it["event"] == "ipPartial" }.map { it["maxMs"] as Int })
+        assertEquals(peaks, rows.filter { it["event"] == "mainMemory" }.map { it["peakMb"] as Int })
+    }
+
+    @Test
     fun allEventTypesFitSevenDaysWithBothFilesAndThenExpire() {
         val disk = store()
         val gen = disk.query(enable = true).generation

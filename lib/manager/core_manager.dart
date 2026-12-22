@@ -6,9 +6,25 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/services/mihomo_config/runtime_config_commit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+// A rejected setup must not be resubmitted by the display readiness path.
+// A null outcome means initialization skipped setup, so readiness still owns it.
+Future<void> finishProfileSwitch(
+  SetupConfigOutcome? outcome, {
+  required void Function() failed,
+  required Future<void> Function(bool forceApply) prepare,
+}) async {
+  if (outcome == SetupConfigOutcome.superseded) return;
+  if (outcome == SetupConfigOutcome.failed) {
+    failed();
+    return;
+  }
+  await prepare(outcome == null);
+}
 
 @visibleForTesting
 bool shouldCollectCoreLogs({
@@ -100,9 +116,17 @@ class _CoreContainerState extends ConsumerState<CoreManager>
               .read(setupActionProvider.notifier)
               .fullSetup();
           if (ref.read(currentProfileIdProvider) != targetProfileId) return;
-          await ref
-              .read(proxiesActionProvider.notifier)
-              .ensureCurrentProfileReady(forceApply: !applied);
+          await finishProfileSwitch(
+            applied,
+            failed: () => ref
+                .read(proxyGroupsSnapshotProvider.notifier)
+                .failed(StateError('Profile activation failed')),
+            prepare: (forceApply) async {
+              await ref
+                  .read(proxiesActionProvider.notifier)
+                  .ensureCurrentProfileReady(forceApply: forceApply);
+            },
+          );
         });
       }
     });

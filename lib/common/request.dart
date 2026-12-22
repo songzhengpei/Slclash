@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/exit_lookup_plan.dart';
 import 'package:fl_clash/common/redirect_adapter.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -108,6 +109,8 @@ class Request {
     'https://ipinfo.io/json': IpInfo.fromIpInfoIoJson,
   };
 
+  final _lookupPlan = ExitLookupPlan();
+
   // Each source can fail independently. Settle the round before cancelling
   // the remaining requests so their replies cannot change its outcome.
   Future<Result<IpInfo?>> checkIp({CancelToken? cancelToken}) async {
@@ -118,12 +121,22 @@ class Request {
     var failures = 0;
     var timeouts = 0;
 
+    final remaining = _lookupPlan.order();
+    late void Function() dispatchNext;
     IpInfo? first;
+    int? winnerIndex;
     Timer? metadataWindow;
+    Timer? fallback;
 
     void finish(DiagnosticEvent event, Result<IpInfo?> result) {
       if (round.isCompleted) return;
       metadataWindow?.cancel();
+      fallback?.cancel();
+      if (result.data != null && winnerIndex != null) {
+        operation.record(
+          DiagnosticEvent.values[DiagnosticEvent.ipWinner1.index + winnerIndex!],
+        );
+      }
       round.complete(result);
       operation.finish(event, durationMs: watch.elapsedMilliseconds);
     }
@@ -149,6 +162,9 @@ class Request {
           throw const FormatException('Invalid lookup response');
         }
         final value = source.value(res.data!);
+        _lookupPlan.succeeded(index);
+        winnerIndex ??= index;
+        fallback?.cancel();
         // Keep the first address and country. A few endpoints only return
         // those fields. Give already-dispatched queries a bounded chance to
         // supply a network name for that very same address.
@@ -175,10 +191,15 @@ class Request {
         }
         if (first != null) return;
         final reason = _sourceFailure(error);
+        _lookupPlan.failed(
+          index,
+          rateLimited: reason == DiagnosticEvent.ipSourceRateLimit,
+        );
         if (reason == DiagnosticEvent.ipSourceTimeout) timeouts++;
         failures++;
         operation.recordSource(index);
         operation.record(reason);
+        if (remaining.isNotEmpty) dispatchNext();
         if (failures == _ipInfoSources.length) {
           finish(
             timeouts == failures
@@ -194,9 +215,18 @@ class Request {
       cancel();
     } else {
       unawaited(token.whenCancel.then((_) => cancel()));
-      for (final (index, source) in _ipInfoSources.entries.indexed) {
-        unawaited(query(index, source));
-      }
+      dispatchNext = () {
+        final index = remaining.removeAt(0);
+        unawaited(query(index, _ipInfoSources.entries.elementAt(index)));
+      };
+      dispatchNext();
+      dispatchNext();
+      fallback = Timer(const Duration(milliseconds: 300), () {
+        if (round.isCompleted || token.isCancelled || first != null) return;
+        while (remaining.isNotEmpty) {
+          dispatchNext();
+        }
+      });
     }
     final result = await round.future;
     token.cancel();
@@ -212,12 +242,18 @@ class Request {
         type == DioExceptionType.sendTimeout) {
       return DiagnosticEvent.ipSourceTimeout;
     }
-    if (cause is FormatException || type == DioExceptionType.badResponse) {
+    if (type == DioExceptionType.badResponse) {
+      return error is DioException && error.response?.statusCode == 429
+          ? DiagnosticEvent.ipSourceRateLimit
+          : DiagnosticEvent.ipSourceHttp;
+    }
+    if (cause is TlsException || type == DioExceptionType.badCertificate) {
+      return DiagnosticEvent.ipSourceTls;
+    }
+    if (cause is FormatException) {
       return DiagnosticEvent.ipSourceInvalid;
     }
-    if (cause is IOException ||
-        type == DioExceptionType.badCertificate ||
-        type == DioExceptionType.connectionError) {
+    if (cause is IOException || type == DioExceptionType.connectionError) {
       return DiagnosticEvent.ipSourceNetwork;
     }
     return DiagnosticEvent.ipSourceUnknown;

@@ -64,6 +64,19 @@ DiagnosticEvent? coreReplyIncident(
   return DiagnosticEvent.coreRejected;
 }
 
+DiagnosticEvent coreMissingCategory(ActionMethod method) => switch (method) {
+  ActionMethod.getExternalProviders ||
+  ActionMethod.getExternalProvider ||
+  ActionMethod.updateExternalProvider ||
+  ActionMethod.sideLoadExternalProvider => DiagnosticEvent.coreMissingProvider,
+  ActionMethod.getTraffic ||
+  ActionMethod.getTotalTraffic ||
+  ActionMethod.getTrafficSnapshot ||
+  ActionMethod.getDashboardRuntime ||
+  ActionMethod.getMemory => DiagnosticEvent.coreMissingStats,
+  _ => DiagnosticEvent.coreMissingOther,
+};
+
 class CoreLib extends CoreHandlerInterface {
   static CoreLib? _instance;
 
@@ -144,11 +157,21 @@ class CoreLib extends CoreHandlerInterface {
             onMalformedReply: () => malformed = true,
           );
         } catch (_) {
-          diagnostics.recordIncident(DiagnosticEvent.coreTransportUnknown);
+          diagnostics.recordIncident(
+            DiagnosticEvent.coreTransportUnknown,
+            detail: coreMissingCategory(method),
+          );
           rethrow;
         }
         final incident = coreReplyIncident(result, malformed: malformed);
-        if (incident != null) diagnostics.recordIncident(incident);
+        if (incident != null) {
+          diagnostics.recordIncident(
+            incident,
+            detail: incident == DiagnosticEvent.coreTransportUnknown
+                ? coreMissingCategory(method)
+                : null,
+          );
+        }
         if (result == null) {
           CoreIpcTrace.classify(id, 'transport_null_or_timeout');
           return null;

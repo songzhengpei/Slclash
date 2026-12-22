@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:dio/dio.dart';
+import 'package:fl_clash/common/exit_lookup_plan.dart';
 import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/common.dart';
@@ -15,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 
 class _LookupAdapter implements HttpClientAdapter {
+  final hosts = <String>[];
   final calls = <Completer<ResponseBody>>[];
   var _dispatched = Completer<void>();
 
@@ -32,6 +34,7 @@ class _LookupAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) {
     final call = Completer<ResponseBody>();
+    hosts.add(options.uri.host);
     calls.add(call);
     _dispatched.complete();
     _dispatched = Completer<void>();
@@ -147,8 +150,9 @@ void main() {
         adapter.reply(i);
       }
       expect((await fresh).data, isNotNull);
-      expect(events, [DiagnosticEvent.ipSuccess]);
-      expect(calls.map((c) => c.method), ['begin', 'finish']);
+      expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+      expect(calls.map((c) => c.method), ['begin', 'record', 'finish']);
+      expect((calls[1].arguments as Map)['event'], 'ipWinner2');
     });
   }
 
@@ -213,15 +217,17 @@ void main() {
         await flush();
       }
       expect(events, [
-        DiagnosticEvent.ipSource1,
-        DiagnosticEvent.ipSourceInvalid,
         DiagnosticEvent.ipSource2,
         DiagnosticEvent.ipSourceInvalid,
-        DiagnosticEvent.ipSource3,
+        DiagnosticEvent.ipSource6,
         DiagnosticEvent.ipSourceInvalid,
-        DiagnosticEvent.ipPartial,
         DiagnosticEvent.ipSource1,
         DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipWinner3,
+        DiagnosticEvent.ipPartial,
+        DiagnosticEvent.ipSource2,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipWinner6,
         DiagnosticEvent.ipPartial,
       ]);
     },
@@ -232,14 +238,14 @@ void main() {
     () async {
       final pending = api.checkIp();
       await adapter.waitForCalls(6);
-      adapter.reply(1);
+      adapter.reply(0);
       await flush();
       adapter.reply(
         2,
         body: '{"ip":"192.0.2.12","country_code":"JP","org":"Wrong"}',
       );
       adapter.reply(
-        0,
+        3,
         body:
             '{"ip":"192.0.2.11","country_code":"US","connection":{"org":"Oracle Corporation","asn":31898}}',
       );
@@ -248,7 +254,7 @@ void main() {
       expect(info.organization, 'Oracle Corporation');
       expect(info.asn, 'AS31898');
       expect(adapter.calls, hasLength(6));
-      expect(events, [DiagnosticEvent.ipSuccess]);
+      expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
     },
   );
 
@@ -256,7 +262,7 @@ void main() {
     final pending = api.checkIp();
     await adapter.waitForCalls(6);
     adapter.reply(
-      5,
+      1,
       body:
           '{"ip":"192.0.2.11","country":"GB","org":"AS64500 Example Network"}',
     );
@@ -273,7 +279,48 @@ void main() {
     }
     expect((await pending).data, isNotNull);
     await flush();
-    expect(events, [DiagnosticEvent.ipSuccess]);
+    expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+  });
+
+  test('cooldown demotes repeated failures without dropping any source', () {
+    final plan = ExitLookupPlan();
+    plan.failed(1, rateLimited: false);
+    expect(plan.order().take(2), [1, 5]);
+    plan.failed(1, rateLimited: false);
+    plan.failed(5, rateLimited: true);
+    expect(plan.order().take(2), [3, 0]);
+    expect(plan.order().toSet(), {0, 1, 2, 3, 4, 5});
+    plan.succeeded(1);
+    expect(plan.order().first, 1);
+  });
+
+  test('fast reply cancels the second wave and preserves organization', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(2);
+    expect(adapter.hosts, ['api.myip.com', 'ipinfo.io']);
+    adapter.reply(1, body: '{"ip":"192.0.2.11","country":"US","org":"Example"}');
+    expect((await pending).data!.organization, 'Example');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(adapter.calls, hasLength(2));
+    expect(events, [DiagnosticEvent.ipWinner6, DiagnosticEvent.ipSuccess]);
+  });
+
+  test('rate limit advances fallback and demotes only that endpoint', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(2);
+    adapter.calls[0].complete(ResponseBody.fromString('', 429));
+    await adapter.waitForCalls(3);
+    adapter.reply(1, body: '{"ip":"192.0.2.11","country":"US","org":"Example"}');
+    await pending;
+    expect(events, contains(DiagnosticEvent.ipSourceRateLimit));
+    final token = CancelToken();
+    final next = api.checkIp(cancelToken: token);
+    await adapter.waitForCalls(5);
+    expect(adapter.hosts.skip(3), ['ident.me', 'ipinfo.io']);
+    token.cancel();
+    await next;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(adapter.calls, hasLength(5));
   });
 
   test('cancellation before dispatch sends no requests', () async {

@@ -425,6 +425,9 @@ void main() {
       expect(report.toText(), contains('选择结果未确认'));
       expect(report.toText(), contains('撤销恢复权限待确认'));
       expect(report.toText(), contains('监听失败尝试（含重试）'));
+      expect(report.toText(), contains('切换配置后保留保护'));
+      expect(report.toText(), contains('内核解析配置失败'));
+      expect(report.toText(), contains('来源 6 首个有效响应'));
       expect(report.heading, contains('按小时汇总'));
     },
   );
