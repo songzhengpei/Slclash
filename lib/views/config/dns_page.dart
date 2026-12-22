@@ -12,6 +12,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'config_dialogs.dart';
 import 'config_field_tile.dart';
 import 'dns_editors.dart';
 
@@ -40,6 +41,7 @@ class _DnsSettings extends ConsumerStatefulWidget {
 }
 
 class _DnsSettingsState extends ConsumerState<_DnsSettings> {
+  static const _clearLabel = '清空覆写';
   bool global = false;
 
   Future<void> _edit(
@@ -110,28 +112,21 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
   }
 
   Future<void> _confirmReset(bool all, VoidCallback reset) async {
-    final label = all ? '清空覆写' : '恢复原值';
     final accepted = await globalState.showCommonDialog<bool>(
       context: context,
       child: Builder(
         builder: (dialog) => CommonDialog(
-          title: label,
+          title: _clearLabel,
           renewal: useR50,
-          actions: [
-            SizedBox(
-              width: 300,
-              child: SurgeDialogActionRow(
-                cancelLabel: '取消',
-                submitLabel: label,
-                onCancel: () => Navigator.pop(dialog),
-                onSubmit: () => Navigator.pop(dialog, true),
-              ),
-            ),
-          ],
+          actions: configDialogActions(
+            dialog,
+            confirm: _clearLabel,
+            onSave: () => Navigator.pop(dialog, true),
+          ),
           child: Text(
             all
                 ? '将清空所有订阅共用的 DNS 覆写，保留各订阅单独的修改？'
-                : '将清除当前订阅的 DNS 修改，恢复为订阅原有配置？',
+                : '将清空当前订阅的 DNS 覆写，保留所有订阅共用的设置？',
           ),
         ),
       ),
@@ -316,7 +311,7 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
           if (modified.isNotEmpty)
             TextButton(
               onPressed: () => _confirmReset(all, () => reset(modified)),
-              child: Text(all ? '清空覆写' : '恢复原值'),
+              child: const Text(_clearLabel),
             ),
           const SizedBox(width: 6),
         ],

@@ -119,13 +119,22 @@ void _dialog(WidgetTester tester, String title) {
   expect(find.byType(SnackBar), findsNothing);
 }
 
+void _externalLabel(WidgetTester tester, String title, Finder field) {
+  final label = find.text(title).last;
+  expect(tester.getBottomLeft(label).dy, lessThan(tester.getTopLeft(field).dy));
+  final decoration = tester.widget<TextField>(field).decoration!;
+  expect(decoration.label, isNull);
+  expect(decoration.labelText, isNull);
+  expect(decoration.hintText, isNull);
+}
+
 void main() {
   testWidgets('optional defaults stay quiet, DNS and mappings are directly accessible', (tester) async {
     await _mount(tester);
     expect(find.text('当前订阅 · 日常线路'), findsOneWidget);
     expect(find.text('1.1.1.1 · 9.9.9.9'), findsOneWidget);
     expect(find.text('更多服务器与映射'), findsNothing);
-    expect(find.text('恢复原值'), findsNothing);
+    expect(find.text('清空覆写'), findsNothing);
     expect(find.byType(ConfigSourceBadge), findsNothing);
     await tester.drag(find.byType(ListView), const Offset(0, -590));
     await tester.pumpAndSettle();
@@ -168,7 +177,7 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('confirm restores only current DNS and retains unrelated keys', (tester) async {
+  testWidgets('clear affects only the current DNS overrides and retains unrelated keys', (tester) async {
     final original = const ConfigOverrides.empty()
         .setField('ipv6', true, scope: _scope)
         .setField('dns.enable', true, scope: '2:owner')
@@ -176,15 +185,15 @@ void main() {
     final container = await _mount(tester, edits: original);
     await _tap(tester, _switch('启用 DNS'));
     await _tap(tester, _switch('IPv6 解析'));
-    await _press(tester, '恢复原值');
-    _dialog(tester, '恢复原值');
-    expect(find.textContaining('将清除当前订阅的 DNS 修改'), findsOneWidget);
+    await _press(tester, '清空覆写');
+    _dialog(tester, '清空覆写');
+    expect(find.textContaining('将清空当前订阅的 DNS 覆写'), findsOneWidget);
     await _press(tester, '取消');
     expect(container.read(configOverridesProvider), isNot(original));
-    await _press(tester, '恢复原值');
-    await _press(tester, '恢复原值');
+    await _press(tester, '清空覆写');
+    await _press(tester, '清空覆写');
     expect(container.read(configOverridesProvider), original);
-    expect(find.text('恢复原值'), findsNothing);
+    expect(find.text('清空覆写'), findsNothing);
   });
 
   testWidgets('IPv6 intent remains on, YAML includes top-level constraint and hosts', (tester) async {
@@ -246,9 +255,11 @@ void main() {
     _dialog(tester, '默认 DNS');
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).maxLines, 1);
+    _externalLabel(tester, '添加地址', input);
     await tester.enterText(input, '8.8.8.8');
     await _tap(tester, find.byTooltip('添加'));
     await _press(tester, '8.8.8.8');
+    _externalLabel(tester, '编辑地址', input);
     await tester.enterText(input, '1.0.0.1');
     await _tap(tester, find.byTooltip('完成编辑'));
     await _tap(tester, find.byTooltip('删除').first);
@@ -277,6 +288,7 @@ void main() {
     await _tap(tester, find.byTooltip('添加'));
     await _press(tester, '备用过滤策略');
     _dialog(tester, '备用过滤策略');
+    _externalLabel(tester, '地区代码', find.byType(TextField).last);
     await tester.enterText(find.byType(TextFormField), 'US');
     await _press(tester, '保存');
     expect(container.read(configOverridesProvider).global, isEmpty);
@@ -297,6 +309,8 @@ void main() {
     _dialog(tester, '添加规则');
     final fields = find.byType(TextFormField);
     expect(fields, findsNWidgets(2));
+    _externalLabel(tester, '域名或规则', find.byType(TextField).first);
+    _externalLabel(tester, '服务器地址', find.byType(TextField).last);
     await tester.enterText(fields.first, '+.example.org');
     await tester.enterText(fields.last, '1.1.1.1');
     await _press(tester, '确定');
@@ -339,9 +353,12 @@ void main() {
     await _press(tester, '所有订阅');
     await _press(tester, 'Fake-IP 设置');
     _dialog(tester, 'Fake-IP 设置');
+    _externalLabel(tester, 'Fake-IP 网段', find.byType(TextField).first);
+    _externalLabel(tester, 'Fake-IP 过滤', find.byType(TextField).last);
     await tester.enterText(find.byType(TextFormField), 'not-a-range');
     await _press(tester, '保存');
     expect(find.textContaining('请输入 IPv4 网段'), findsOneWidget);
+    _externalLabel(tester, 'Fake-IP 网段', find.byType(TextField).first);
     await tester.enterText(find.byType(TextFormField), '198.19.0.1/16');
     await tester.enterText(find.byType(TextField).last, '*.home');
     await _press(tester, '保存');

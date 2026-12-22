@@ -230,24 +230,17 @@ class DnsEditors {
           return CommonDialog(
             title: '备用过滤策略',
             wide: true,
-            actions: [
-              SizedBox(
-                width: 300,
-                child: SurgeDialogActionRow(
-                  cancelLabel: '取消',
-                  onCancel: () => Navigator.pop(dialog),
-                  submitLabel: '保存',
-                  onSubmit: () {
-                    if (!form.currentState!.validate()) return;
-                    update(_country, country, initialCountry);
-                    pending
-                      ..clear()
-                      ..addAll(changes);
-                    Navigator.pop(dialog);
-                  },
-                ),
-              ),
-            ],
+            actions: configDialogActions(
+              dialog,
+              onSave: () {
+                if (!form.currentState!.validate()) return;
+                update(_country, country, initialCountry);
+                pending
+                  ..clear()
+                  ..addAll(changes);
+                Navigator.pop(dialog);
+              },
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 12,
@@ -292,19 +285,20 @@ class DnsEditors {
     String initial,
     ValueChanged<String> change,
     String? Function(String) check,
-  ) => TextFormField(
-    initialValue: initial,
-    autocorrect: false,
-    enableSuggestions: false,
-    style: context.typography.body,
-    decoration: surgeInputDecoration(
-      context,
-      labelText: label,
-      useFloatingLabel: true,
-      dialogGlass: useR50,
-    ).copyWith(errorMaxLines: 2),
-    onChanged: (s) => change(s.trim()),
-    validator: (s) => check(s?.trim() ?? ''),
+  ) => SurgeField(
+    label: label,
+    child: TextFormField(
+      initialValue: initial,
+      autocorrect: false,
+      enableSuggestions: false,
+      style: context.typography.body,
+      decoration: surgeInputDecoration(
+        context,
+        dialogGlass: useR50,
+      ).copyWith(errorMaxLines: 2),
+      onChanged: (s) => change(s.trim()),
+      validator: (s) => check(s?.trim() ?? ''),
+    ),
   );
 
   void fakeIp() {
@@ -319,22 +313,16 @@ class DnsEditors {
         title: 'Fake-IP 设置',
         header: Form(
           key: form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              _input(
-                'Fake-IP 网段',
-                original,
-                (s) => cidr = s,
-                (value) =>
-                    isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
-              ),
-              Text('Fake-IP 过滤', style: context.typography.controlLabel),
-            ],
+          child: _input(
+            'Fake-IP 网段',
+            original,
+            (s) => cidr = s,
+            (value) =>
+                isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
           ),
         ),
         values: filters,
+        sectionLabel: 'Fake-IP 过滤',
         addLabel: '添加过滤规则',
         validate: _checkText,
         beforeSave: () => form.currentState!.validate(),

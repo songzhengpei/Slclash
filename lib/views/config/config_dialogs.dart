@@ -1,11 +1,11 @@
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
-import 'package:fl_clash/widgets/input.dart' show surgeInputDecoration, SurgeDialogActionRow, SurgeDialogActionButton;
+import 'package:fl_clash/widgets/input.dart' show surgeInputDecoration, SurgeDialogActionRow, SurgeDialogActionButton, SurgeField;
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
-List<Widget> _actions(
+List<Widget> configDialogActions(
   BuildContext context, {
   String resetLabel = '恢复原值',
   VoidCallback? onReset,
@@ -13,23 +13,25 @@ List<Widget> _actions(
   VoidCallback? onSave,
 }) {
   void close() => Navigator.pop(context);
+  final theme = Theme.of(context);
+  final surge = SurgeTheme.of(context);
+  // The original secondary fill almost disappears against frosted glass.
+  final colors = surge.copyWith(fill: Color.lerp(surge.card, surge.textPrimary, .23));
+  final extensions = theme.extensions.values.where((e) => e is! SurgeTheme);
+  final closeButton = SurgeDialogActionButton(label: confirm, onPressed: close, primary: confirm != '取消');
+  final bar = onSave == null
+      ? Row(children: [closeButton])
+      : SurgeDialogActionRow(cancelLabel: '取消', onCancel: close, submitLabel: confirm, onSubmit: onSave);
+  void reset() {
+    close();
+    onReset?.call();
+  }
+
   return [
-    if (onReset != null)
-      TextButton(
-        onPressed: () {
-          close();
-          onReset();
-        },
-        child: Text(resetLabel),
-      ),
-    SizedBox(
-      // The non-renewal AlertDialog measures intrinsic width before layout.
-      width: 300,
-      child: onSave == null
-          ? Row(
-              children: [SurgeDialogActionButton(label: confirm, onPressed: close, primary: confirm != '取消')],
-            )
-          : SurgeDialogActionRow(cancelLabel: '取消', onCancel: close, submitLabel: confirm, onSubmit: onSave),
+    if (onReset != null) TextButton(onPressed: reset, child: Text(resetLabel)),
+    Theme(
+      data: theme.copyWith(extensions: [...extensions, colors]),
+      child: SizedBox(width: 300, child: bar),
     ),
   ];
 }
@@ -56,7 +58,7 @@ class ConfigOptionDialog<T> extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       title: title,
-      actions: _actions(context, confirm: '取消', resetLabel: resetLabel, onReset: onReset),
+      actions: configDialogActions(context, confirm: '取消', resetLabel: resetLabel, onReset: onReset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 10,
@@ -105,12 +107,12 @@ Widget _entries(
         padding: EdgeInsets.zero,
         shrinkWrap: true,
         itemCount: count,
-        separatorBuilder: (_, _) => Divider(height: 1, indent: 14, color: surge.separator),
+        separatorBuilder: (_, _) => Divider(height: 1, indent: 12, color: surge.separator),
         itemBuilder: (_, i) => ListTile(
           dense: true,
           minTileHeight: 48,
-          contentPadding: const EdgeInsets.only(left: 14),
-          horizontalTitleGap: 4,
+          contentPadding: const EdgeInsets.only(left: 12),
+          horizontalTitleGap: 0,
           selected: selected == i,
           selectedTileColor: surge.selectedFill,
           onTap: () => edit(i),
@@ -151,6 +153,7 @@ class ConfigListDialog extends StatefulWidget {
     this.allowEmpty = true,
     this.hint,
     this.addLabel = '添加地址',
+    this.sectionLabel,
     this.header,
     this.footer,
     this.beforeSave,
@@ -161,7 +164,7 @@ class ConfigListDialog extends StatefulWidget {
   final String? Function(String) validate;
   final VoidCallback? onReset;
   final bool allowEmpty;
-  final String? hint;
+  final String? hint, sectionLabel;
   final Widget? header;
   final Widget Function(List<String>)? footer;
   final bool Function()? beforeSave;
@@ -241,43 +244,48 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => CommonDialog(
-    title: widget.title,
-    actions: _actions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
-      children: [
-        ?widget.header,
-        if (items.isNotEmpty)
-          _entries(context, items.length, title: items.elementAt, edit: edit, remove: remove, selected: editing),
-        TextField(
-          controller: input,
-          focusNode: focus,
-          autocorrect: false,
-          enableSuggestions: false,
-          onSubmitted: (_) => apply(),
-          onChanged: (_) {
-            if (error != null) setState(() => error = null);
-          },
-          style: _code(context),
-          decoration: surgeInputDecoration(
-            context,
-            dialogGlass: useR50,
-            hintText: widget.addLabel,
-            suffixIcon: IconButton(
-              tooltip: editing == null ? '添加' : '完成编辑',
-              icon: SlIcon(editing == null ? SurgeIcons.add : SurgeIcons.confirm, color: SurgeTheme.of(context).primary),
-              onPressed: apply,
-            ),
-          ).copyWith(errorText: error, errorMaxLines: 4),
+  Widget build(BuildContext context) {
+    final label = editing == null ? widget.addLabel : widget.addLabel.replaceFirst('添加', '编辑');
+    final list = items.isEmpty
+        ? null
+        : _entries(context, items.length, title: items.elementAt, edit: edit, remove: remove, selected: editing);
+    final field = TextField(
+      controller: input,
+      focusNode: focus,
+      autocorrect: false,
+      enableSuggestions: false,
+      onSubmitted: (_) => apply(),
+      onChanged: error == null ? null : (_) => setState(() => error = null),
+      style: _code(context),
+      decoration: surgeInputDecoration(
+        context,
+        dialogGlass: useR50,
+        suffixIcon: IconButton(
+          tooltip: editing == null ? '添加' : '完成编辑',
+          icon: SlIcon(editing == null ? SurgeIcons.add : SurgeIcons.confirm, color: SurgeTheme.of(context).primary),
+          onPressed: apply,
         ),
-        if (widget.hint != null)
-          Text(widget.hint!, style: context.typography.supporting.copyWith(color: SurgeTheme.of(context).textSecondary)),
-        ?widget.footer?.call(items),
-      ],
-    ),
-  );
+      ).copyWith(errorText: error, errorMaxLines: 4),
+    );
+    return CommonDialog(
+      title: widget.title,
+      actions: configDialogActions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          ?widget.header,
+          if (widget.sectionLabel == null && list != null) list,
+          SurgeField(
+            label: widget.sectionLabel ?? label,
+            helperText: widget.hint,
+            child: widget.sectionLabel == null || list == null ? field : Column(spacing: 10, children: [list, field]),
+          ),
+          ?widget.footer?.call(items),
+        ],
+      ),
+    );
+  }
 }
 
 class ConfigMapDialog extends StatefulWidget {
@@ -347,51 +355,46 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
                 ? items
                 : items.single;
             final entry = MapEntry(key, value);
-            setState(() {
-              if (index == null) {
-                entries.add(entry);
-              } else {
-                entries[index] = entry;
-              }
-            });
+            if (index == null) {
+              setState(() => entries.add(entry));
+            } else {
+              setState(() => entries[index] = entry);
+            }
             Navigator.pop(dialog);
           }
 
+          final decoration = surgeInputDecoration(dialog, dialogGlass: useR50).copyWith(errorMaxLines: 4);
           return CommonDialog(
             title: index == null ? '添加规则' : '编辑规则',
-            actions: _actions(dialog, confirm: '确定', onSave: submit),
+            actions: configDialogActions(dialog, confirm: '确定', onSave: submit),
             child: Form(
               key: form,
               autovalidateMode: validate ? AutovalidateMode.always : AutovalidateMode.disabled,
               child: Column(
                 spacing: 14,
                 children: [
-                  TextFormField(
-                    initialValue: key,
-                    autocorrect: false,
-                    decoration: surgeInputDecoration(
-                      dialog,
-                      dialogGlass: useR50,
-                      labelText: widget.keyLabel,
-                      useFloatingLabel: true,
-                    ).copyWith(errorMaxLines: 4),
-                    onChanged: (v) => key = v.trim(),
-                    validator: (v) => checkKey(v!.trim(), index),
+                  SurgeField(
+                    label: widget.keyLabel,
+                    child: TextFormField(
+                      initialValue: key,
+                      autocorrect: false,
+                      decoration: decoration,
+                      onChanged: (v) => key = v.trim(),
+                      validator: (v) => checkKey(v!.trim(), index),
+                    ),
                   ),
-                  TextFormField(
-                    initialValue: text,
-                    autocorrect: false,
-                    maxLines: 4,
-                    minLines: 1,
-                    decoration: surgeInputDecoration(
-                      dialog,
-                      dialogGlass: useR50,
-                      labelText: widget.valueLabel,
-                      helperText: '多个值请分行填写',
-                      useFloatingLabel: true,
-                    ).copyWith(errorMaxLines: 4),
-                    onChanged: (v) => text = v,
-                    validator: (v) => checkValues(v!),
+                  SurgeField(
+                    label: widget.valueLabel,
+                    helperText: '多个值请分行填写',
+                    child: TextFormField(
+                      initialValue: text,
+                      autocorrect: false,
+                      maxLines: 4,
+                      minLines: 1,
+                      decoration: decoration,
+                      onChanged: (v) => text = v,
+                      validator: (v) => checkValues(v!),
+                    ),
                   ),
                 ],
               ),
@@ -413,7 +416,7 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
   @override
   Widget build(BuildContext context) => CommonDialog(
     title: widget.title,
-    actions: _actions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
+    actions: configDialogActions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
     child: Column(
       spacing: 8,
       children: [
@@ -440,7 +443,7 @@ class ConfigYamlDialog extends StatelessWidget {
   Widget build(BuildContext context) => CommonDialog(
     title: '生效 YAML',
     wide: true,
-    actions: _actions(context, confirm: '关闭'),
+    actions: configDialogActions(context, confirm: '关闭'),
     child: SelectableText(yaml, style: _code(context).copyWith(height: 1.55)),
   );
 }
