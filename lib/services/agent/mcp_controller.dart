@@ -138,7 +138,27 @@ class McpController extends Notifier<McpState> {
   Future<void> _restore() async {
     if (!ref.mounted) return;
     try {
-      final settings = await ref.read(mcpSettingsStoreProvider).load();
+      final store = ref.read(mcpSettingsStoreProvider);
+      var settings = await store.load();
+      if (!ref.mounted) return;
+      if (settings.enabled &&
+          settings.allowLan &&
+          settings.bearerToken.isEmpty) {
+        settings = settings.copyWith(enabled: false);
+        try {
+          await store.save(settings);
+        } catch (_) {
+          if (ref.mounted) {
+            state = McpState(
+              ready: true,
+              settings: settings,
+              status: McpStatus.error,
+              error: '免密局域网服务未开启，关闭状态未能保存，请重试',
+            );
+          }
+          return;
+        }
+      }
       if (ref.mounted) await _apply(settings);
     } catch (_) {
       if (!ref.mounted) return;

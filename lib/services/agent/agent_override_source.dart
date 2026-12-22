@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -22,9 +24,10 @@ import 'mcp_protocol.dart';
 const staleProposal = McpToolFailure('stale_proposal');
 
 class OverrideSnapshot {
-  const OverrideSnapshot(this.config, this.scopeKey);
+  const OverrideSnapshot(this.config, this.scopeKey, this.sourceDigest);
   final Config config;
   final String? scopeKey;
+  final String sourceDigest;
   int get id => config.currentProfileId!;
   ConfigOverrides get overrides => config.configOverrides;
 
@@ -37,10 +40,15 @@ class OverrideSnapshot {
       deepConfigEquals(runtimeSettings(config), runtimeSettings(current));
 
   bool same(OverrideSnapshot other) =>
-      scopeKey == other.scopeKey && matches(other.config);
+      sourceDigest == other.sourceDigest &&
+      scopeKey == other.scopeKey &&
+      matches(other.config);
 
-  OverrideSnapshot after(ConfigOverrides next) =>
-      OverrideSnapshot(config.copyWith(configOverrides: next), scopeKey);
+  OverrideSnapshot after(ConfigOverrides next) => OverrideSnapshot(
+    config.copyWith(configOverrides: next),
+    scopeKey,
+    sourceDigest,
+  );
 
   OverrideSnapshot bind(String key) {
     if (scopeKey != null ||
@@ -59,16 +67,19 @@ class OverrideSnapshot {
         ),
       ),
       key,
+      sourceDigest,
     );
   }
 }
 
 typedef OverrideResult = ({String phase, bool rolledBack});
 
+enum CoreValidation { skipped, passed, rejected }
+
 abstract interface class AgentOverrideSource {
   Future<OverrideSnapshot> snapshot();
   Future<EffectiveConfig> compose(OverrideSnapshot input);
-  Future<bool> validate(String yaml);
+  Future<CoreValidation> validate(String yaml);
   Future<String> createScope(int id);
   Future<OverrideResult> submit(
     OverrideSnapshot expected,
@@ -95,14 +106,38 @@ class SlClashOverrideSource implements AgentOverrideSource {
     }
   }
 
+  // Caller holds the profile's source gate. A refresh can replace the bytes
+  // without changing either the URL or the owner marker.
+  Future<OverrideSnapshot> _readCommitted(Config config) async {
+    final id = config.currentProfileId!;
+    final home = await appPath.homeDirPath;
+    await requireSettledProfileSource(home, id);
+    final owner = await readProfileOwner(home, id);
+    final file = File(await appPath.getProfilePath(id.toString()));
+    final String digest;
+    try {
+      digest = (await sha256.bind(file.openRead()).single).toString();
+    } on FileSystemException {
+      throw staleProposal;
+    }
+    final value = OverrideSnapshot(
+      config,
+      owner == null ? null : profileScopeKey(id, owner),
+      digest,
+    );
+    _check(value);
+    return value;
+  }
+
   @override
   Future<OverrideSnapshot> snapshot() async {
     final config = _container.read(configProvider);
     final id = config.currentProfileId;
     if (id == null) throw const McpToolFailure('No active profile');
-    final value = OverrideSnapshot(config, await readOverrideScope(id));
-    _check(value);
-    return value;
+    return profileSourceMutationOwner.readCommitted(
+      id,
+      () => _readCommitted(config),
+    );
   }
 
   @override
@@ -130,9 +165,12 @@ class SlClashOverrideSource implements AgentOverrideSource {
   }
 
   @override
-  Future<bool> validate(String yaml) async =>
-      !coreController.isCompleted ||
-      (await coreController.validateConfigWithData(yaml)).isEmpty;
+  Future<CoreValidation> validate(String yaml) async {
+    if (!coreController.isCompleted) return CoreValidation.skipped;
+    return (await coreController.validateConfigWithData(yaml)).isEmpty
+        ? CoreValidation.passed
+        : CoreValidation.rejected;
+  }
 
   @override
   Future<String> createScope(int id) async {
@@ -150,19 +188,14 @@ class SlClashOverrideSource implements AgentOverrideSource {
     ConfigOverrides next,
     bool Function() live,
   ) async {
-    final home = await appPath.homeDirPath;
     late Future<OverrideResult> result;
     // Close the final check/write race under the source gate. Release it
     // before waiting for the queue, whose materializer reads the same gate.
     await profileSourceMutationOwner.readCommitted(expected.id, () async {
-      await requireSettledProfileSource(home, expected.id);
-      final owner = await readProfileOwner(home, expected.id);
-      if ((owner == null ? null : profileScopeKey(expected.id, owner)) !=
-          expected.scopeKey) {
+      final current = await _readCommitted(expected.config);
+      if (!expected.same(current) || !live()) {
         throw staleProposal;
       }
-      _check(expected);
-      if (!live()) throw staleProposal;
       result = submitAgentOverrides(_container, expected, next);
     });
     return result;

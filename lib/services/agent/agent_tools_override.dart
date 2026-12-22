@@ -94,18 +94,30 @@ class AgentOverrideTools {
   Future<JsonMap> _preview(JsonMap args) async {
     final generation = _generation;
     final clock = Stopwatch()..start();
-    JsonMap invalid(String message) => {'valid': false, 'error': message};
+    var coreValidated = false;
+    JsonMap invalid(String message) => {
+      'valid': false,
+      'coreValidated': coreValidated,
+      'error': message,
+    };
     try {
       final start = await source.snapshot();
       final before = await source.compose(start);
       final next = draftOverrides(start, before, args);
       if (start.overrides == next) {
-        return {'valid': true, 'noChanges': true, 'scope': args['scope']};
+        return {
+          'valid': true,
+          'noChanges': true,
+          'coreValidated': false,
+          'scope': args['scope'],
+        };
       }
       final end = start.after(next);
       final after = await source.compose(end);
       checkProtectedValues(before, after);
-      if (!await source.validate(after.yaml)) {
+      final validation = await source.validate(after.yaml);
+      coreValidated = validation != CoreValidation.skipped;
+      if (validation == CoreValidation.rejected) {
         return invalid('Core rejected the candidate configuration');
       }
       final kind = estimateOverride(start, before, end, after);
@@ -131,6 +143,7 @@ class AgentOverrideTools {
       _prune();
       return {
         'valid': true,
+        'coreValidated': coreValidated,
         'proposalId': id,
         'expiresInSeconds': ttl.inSeconds,
         'scope': args['scope'],
@@ -199,10 +212,14 @@ class AgentOverrideTools {
         'phase': outcome.phase,
         'applyKind': change.kind.name,
         'canRollback': success && !rollback && generation == _generation,
+        if (outcome.phase == 'timeout') ...{
+          'unconfirmed': true,
+          'mayStillApply': true,
+        },
         if (!success) ...{
           'rolledBack': outcome.rolledBack,
           'error': outcome.phase == 'timeout'
-              ? 'Settings confirmation timed out'
+              ? '结果尚未确认，改动仍可能稍后生效。请先通过 run_full_checkup 核对状态，不要盲目重试。'
               : outcome.rolledBack
               ? 'Settings failed and were rolled back'
               : 'Settings failed. Recovery not confirmed',

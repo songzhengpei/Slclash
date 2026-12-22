@@ -103,7 +103,14 @@ class AgentReadonlyTools {
 
   Future<JsonMap> _config(JsonMap args) async {
     final config = await source.effectiveConfig();
-    if (config == null) return {'available': false};
+    if (config == null) {
+      return {
+        'available': false,
+        'reason': source.profile == null
+            ? 'no_active_profile'
+            : 'config_unavailable',
+      };
+    }
     return projectEffectiveConfig(
       config,
       section: args['section'],
@@ -115,13 +122,21 @@ class AgentReadonlyTools {
 
   Future<JsonMap> _audit(bool secrets) async {
     final profile = source.profile;
+    if (profile == null) {
+      return {
+        'profile': null,
+        'available': false,
+        'reason': 'no_active_profile',
+      };
+    }
     final config = await source.effectiveConfig();
-    if (profile != source.profile) return {'available': false};
+    if (profile != source.profile) {
+      return {'available': false, 'reason': 'profile_changed'};
+    }
     return {
-      'profile': profile == null
-          ? null
-          : {'id': profile.id, 'name': profile.name, 'type': profile.type},
+      'profile': {'id': profile.id, 'name': profile.name, 'type': profile.type},
       'available': config != null,
+      if (config == null) 'reason': 'config_unavailable',
       if (config != null) ...{
         ...auditEffectiveConfig(config),
         'overview': projectEffectiveConfig(config, includeSecrets: secrets),
@@ -131,7 +146,9 @@ class AgentReadonlyTools {
 
   Future<JsonMap> _pause(int limit) async {
     final snapshot = await source.smartPause();
-    if (snapshot == null) return {'available': false};
+    if (snapshot == null) {
+      return {'available': false, 'reason': 'service_unavailable'};
+    }
     return {
       ...snapshot,
       'entries': (snapshot['entries'] as List).reversed.take(limit).toList(),
@@ -147,6 +164,7 @@ class AgentReadonlyTools {
         'hours',
         'coverage',
         'attentionSections',
+        if (health['status'] == 'ok') 'interpretationRules',
       ])
         if (health.containsKey(key)) key: health[key],
     };
@@ -155,9 +173,13 @@ class AgentReadonlyTools {
   // A missing core or profile must not discard the other evidence.
   Future<JsonMap> _part(Future<JsonMap> Function() read) async {
     try {
-      return await read();
+      final part = await read();
+      if (part['available'] == false && part['reason'] == null) {
+        return {...part, 'reason': 'service_unavailable'};
+      }
+      return part;
     } catch (_) {
-      return {'available': false};
+      return {'available': false, 'reason': 'read_failed'};
     }
   }
 

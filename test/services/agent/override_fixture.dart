@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
@@ -17,6 +19,7 @@ class TestSettings extends SettingsApply {
   bool reject = false;
   bool failRestore = false;
   int attempts = 0;
+  Completer<void>? holdApply;
   @override
   SettingsApplyStatus build() {
     final queue = SettingsApplyQueue(
@@ -25,6 +28,7 @@ class TestSettings extends SettingsApply {
       canApply: () => running,
       apply: (candidate, kind, latest) async {
         attempts++;
+        await holdApply?.future;
         if (reject) throw StateError('privateToken');
       },
       restorePreferences: (before) async {
@@ -45,6 +49,7 @@ class TestSettings extends SettingsApply {
 class OverrideFixture implements AgentOverrideSource {
   final settings = TestSettings();
   ProviderContainer? _container;
+  String? get queuePhase => _container?.read(settingsApplyProvider).phase.name;
   void dispose() => _container?.dispose();
   Config config = const Config(
     currentProfileId: 1,
@@ -53,6 +58,7 @@ class OverrideFixture implements AgentOverrideSource {
   String? scope = '1:owner';
   int ownerWrites = 0, writes = 0, validations = 0;
   bool valid = true;
+  bool coreReady = true;
   Completer<void>? validating;
   final base = <String, dynamic>{
     'ipv6': false,
@@ -69,7 +75,11 @@ class OverrideFixture implements AgentOverrideSource {
   EffectiveConfig? candidate;
 
   @override
-  Future<OverrideSnapshot> snapshot() async => OverrideSnapshot(config, scope);
+  Future<OverrideSnapshot> snapshot() async => OverrideSnapshot(
+    config,
+    scope,
+    sha256.convert(utf8.encode(jsonEncode(base))).toString(),
+  );
 
   @override
   Future<EffectiveConfig> compose(OverrideSnapshot input) async =>
@@ -80,10 +90,11 @@ class OverrideFixture implements AgentOverrideSource {
       );
 
   @override
-  Future<bool> validate(String yaml) async {
+  Future<CoreValidation> validate(String yaml) async {
+    if (!coreReady) return CoreValidation.skipped;
     validations++;
     await validating?.future;
-    return valid;
+    return valid ? CoreValidation.passed : CoreValidation.rejected;
   }
 
   @override

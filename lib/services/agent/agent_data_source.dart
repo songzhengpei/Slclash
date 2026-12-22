@@ -71,6 +71,9 @@ class SlClashAgentDataSource
 
   @override
   Future<JsonMap> session() async {
+    if (service == null) {
+      return {'available': false, 'reason': 'service_unavailable'};
+    }
     final container = globalState.container;
     final (snapshot, fence) = await (
       service!.getSessionSnapshot(),
@@ -110,7 +113,9 @@ class SlClashAgentDataSource
 
   @override
   Future<JsonMap> runtime() async {
-    if (!coreController.isCompleted) return {'available': false};
+    if (!coreController.isCompleted) {
+      return {'available': false, 'reason': 'core_not_ready'};
+    }
     final onlyProxy = globalState.container
         .read(appSettingProvider)
         .onlyStatisticsProxy;
@@ -128,6 +133,9 @@ class SlClashAgentDataSource
 
   @override
   Future<JsonMap> probeNetwork() async {
+    if (service == null) {
+      return {'available': false, 'reason': 'service_unavailable'};
+    }
     final chains = <String, List<String>>{};
     final probe = NetworkDiagnosticsSession(
       listConnections: connections,

@@ -8,6 +8,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/services/selection_commit.dart';
 import 'package:fl_clash/services/settings/settings_runtime.dart';
@@ -81,6 +82,8 @@ abstract interface class AgentRuntimeSource {
 }
 
 mixin SlClashRuntimeSource implements AgentRuntimeSource {
+  Future<EffectiveConfig?> effectiveConfig();
+
   @override
   Future<AgentProxySnapshot> proxySnapshot({
     required bool includeLeaves,
@@ -167,19 +170,49 @@ mixin SlClashRuntimeSource implements AgentRuntimeSource {
         };
       case 'set_mode':
       case 'set_log_level':
+        final key = action == 'set_mode' ? 'mode' : 'log-level';
+        final before = container.read(configProvider);
+        EffectiveField<dynamic>? previous;
+        try {
+          final config = await effectiveConfig().timeout(
+            const Duration(seconds: 2),
+          );
+          previous = config?.field<dynamic>([key]);
+        } catch (_) {
+          // An unavailable preview must not prevent a runtime control.
+        }
+        final current = container.read(configProvider);
+        if (before.currentProfileId != current.currentProfileId ||
+            before.configOverrides != current.configOverrides) {
+          throw const McpToolFailure(
+            'Settings changed, read the configuration again',
+          );
+        }
         // Activate the existing settings listener before changing preferences.
         container.read(settingsApplyProvider);
-        final key = mode != null ? 'mode' : 'log-level';
         if (mode != null) {
           await setup.changeMode(mode);
         } else {
-          final overrides = container.read(configOverridesProvider);
-          container.read(configOverridesProvider.notifier).value = overrides
-              .setField(key, logLevel!.name);
+          final overrides = current.configOverrides;
+          // The schema requires logLevel. Only "default" maps to null here.
+          container
+              .read(configOverridesProvider.notifier)
+              .value = logLevel == null
+              ? overrides.clearField(key)
+              : overrides.setField(key, logLevel.name);
+        }
+        final after = container.read(configOverridesProvider).global[key];
+        if (after != (mode?.name ?? logLevel?.name)) {
+          throw const McpToolFailure('Global setting change not confirmed');
         }
         final status = container.read(settingsApplyProvider);
         return {
-          'global': container.read(configOverridesProvider).global[key],
+          'persisted': true,
+          'scope': 'global',
+          'previousValue': previous?.value,
+          'previousSource': previous?.source.name,
+          'global': after,
+          if (after == null) 'clearedOverride': true else 'afterValue': after,
           'phase': status.phase.name,
           if (mode != null)
             'effectiveMode': container.read(effectiveModeProvider).name,

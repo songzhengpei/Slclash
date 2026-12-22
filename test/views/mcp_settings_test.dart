@@ -101,7 +101,7 @@ void main() {
       expect(settings().allowLan, true);
       expect(settings().enabled, false);
       expect(find.text('192.168.10.111'), findsOneWidget);
-      expect(find.textContaining('当前局域网免密访问'), findsOneWidget);
+      expect(find.textContaining('可远程操控代理与修改配置，且应用重启后不会自动开启'), findsOneWidget);
       await _tap(tester, '访问密钥');
       await _tap(tester, '生成随机密钥');
       expect(

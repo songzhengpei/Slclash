@@ -117,7 +117,9 @@ class AgentRuntimeTools {
     ),
     McpTool(
       'control_runtime',
-      'Control VPN, pause, mode, log level or connections. Supply mode for set_mode, logLevel for set_log_level, connectionId for close_connection.',
+      'Control VPN, pause or connections (connectionId for close_connection). '
+          'set_mode (mode) and set_log_level (logLevel) persist global settings. '
+          'Use logLevel "default" to clear the global log-level override.',
       const {
         'action': {'type': 'string', 'enum': _actions},
         'mode': {
@@ -126,7 +128,7 @@ class AgentRuntimeTools {
         },
         'logLevel': {
           'type': 'string',
-          'enum': ['silent', 'error', 'warning', 'info', 'debug'],
+          'enum': ['silent', 'error', 'warning', 'info', 'debug', 'default'],
         },
         'connectionId': _name,
       },
@@ -223,7 +225,7 @@ class AgentRuntimeTools {
       ...await source.controlRuntime(
         action,
         mode: args['mode'] == null ? null : Mode.values.byName(args['mode']),
-        logLevel: args['logLevel'] == null
+        logLevel: args['logLevel'] == null || args['logLevel'] == 'default'
             ? null
             : LogLevel.values.byName(args['logLevel']),
         connectionId: args['connectionId'],
@@ -294,6 +296,9 @@ class AgentRuntimeTools {
     final results = await _measure(candidates, url, current);
     final best = results.first.delay > 0 ? results.first.name : null;
     return {
+      'totalEligible': eligible.length,
+      'testedCount': results.length,
+      'truncated': results.length < eligible.length,
       'results': [
         for (final item in results) {'name': item.name, 'delay': item.delay},
       ],

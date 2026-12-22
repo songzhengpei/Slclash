@@ -183,12 +183,14 @@ class McpProtocol {
   McpProtocol({
     required Iterable<McpTool> tools,
     required Iterable<McpPrompt> prompts,
+    this.allowSecrets = false,
     this.toolTimeout = const Duration(seconds: 20),
   }) : _tools = {for (final t in tools) t.name: t},
        _prompts = {for (final p in prompts) p.name: p};
 
   final Map<String, McpTool> _tools;
   final Map<String, McpPrompt> _prompts;
+  final bool allowSecrets;
   int get toolCount => _tools.length;
   int get promptCount => _prompts.length;
   final Duration toolTimeout;
@@ -286,6 +288,9 @@ class McpProtocol {
 
   Future<JsonMap> _call(McpTool tool, JsonMap args) async {
     try {
+      if (!allowSecrets && args['includeSecrets'] == true) {
+        throw const McpToolFailure('局域网免密模式不支持读取明文密钥，请先设置访问密钥或改用仅本机/ADB 转发');
+      }
       return _content(await tool.call(args).timeout(toolTimeout));
     } on TimeoutException {
       return _content({'error': 'Tool timeout'}, error: true);

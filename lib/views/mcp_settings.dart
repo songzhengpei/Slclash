@@ -43,8 +43,9 @@ class McpSettingsPage extends ConsumerWidget {
     };
     final warning = lan && !protected
         ? t(
-            '当前局域网免密访问，仅建议在可信 Wi-Fi 下使用',
-            'No token is required. Use only on trusted Wi-Fi.',
+            '当前局域网免密访问，可远程操控代理与修改配置，且应用重启后不会自动开启；仅建议在可信 Wi-Fi 下使用',
+            'Anyone on the LAN can control the proxy and change settings without a token. '
+                'The service stays off after an app restart. Use only on trusted Wi-Fi.',
           )
         : null;
     final portTitle = t('监听端口', 'Listening port');

@@ -120,6 +120,16 @@ void main() {
         'host': 'example.org',
       });
       final config = result['config'];
+      for (final term in [
+        'MATCH',
+        'RULE-SET',
+        'GEOSITE',
+        'GEOIP',
+        'activeProbe: true',
+        '实时连接',
+      ]) {
+        expect(result['staticMatchNote'], contains(term));
+      }
       expect((config['rules'] as List).map((v) => v['index']), [2, 3, 4, 5]);
       expect(config['fallback'], {'index': 6, 'rule': 'MATCH,Auto'});
       expect(config['dns']['nameserver-policy'], {'+.example.org': '1.1.1.1'});
@@ -298,6 +308,7 @@ void main() {
     fixture.valid = false;
     final invalid = await call(preview, hot);
     expect(invalid['valid'], false);
+    expect(invalid['coreValidated'], true);
     expect(invalid, isNot(contains('proposalId')));
     expect(fixture.validations, 1);
     expect(fixture.writes, 0);

@@ -27,6 +27,7 @@ class AgentService {
         ..._overrides.tools,
       ],
       prompts: agentPrompts,
+      allowSecrets: config.allowSecrets,
       toolTimeout: toolTimeout,
     );
     _server = McpHttpServer(protocol, config: config);

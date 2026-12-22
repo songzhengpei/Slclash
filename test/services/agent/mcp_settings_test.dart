@@ -117,6 +117,58 @@ void main() {
     expect((await store.load()).port, 17900);
   });
 
+  test(
+    'passwordless LAN cold start persists off until explicitly enabled',
+    () async {
+      final port = await _availablePort();
+      final saved = McpSettings(enabled: true, allowLan: true, port: port);
+      await store.save(saved);
+      await mount();
+      expect(current().status, McpStatus.stopped);
+      expect(current().listeningAddress, isNull);
+      expect(
+        current().settings.toJson(),
+        saved.copyWith(enabled: false).toJson(),
+      );
+      expect((await store.load()).toJson(), current().settings.toJson());
+      expect(CoreEventTypeLease.hasOwner(CoreEventType.log), isFalse);
+      await controller.update(enabled: true);
+      expect(current().listeningAddress, '0.0.0.0:$port');
+      expect(await _ping(port), 200);
+      await controller.update(enabled: false);
+    },
+  );
+
+  test('a failed cold-start reset never opens the LAN listener', () async {
+    await store.save(
+      const McpSettings(enabled: true, allowLan: true, port: 18412),
+    );
+    writeSucceeds = false;
+    await mount();
+    expect(current().status, McpStatus.error);
+    expect(current().settings.enabled, isFalse);
+    expect(current().settings.allowLan, isTrue);
+    expect(current().settings.port, 18412);
+    expect(current().listeningAddress, isNull);
+  });
+
+  test('authenticated LAN still restores and requires the token', () async {
+    final port = await _availablePort();
+    await store.save(
+      McpSettings(
+        enabled: true,
+        allowLan: true,
+        port: port,
+        bearerToken: 'key',
+      ),
+    );
+    await mount();
+    expect(current().listeningAddress, '0.0.0.0:$port');
+    expect(await _ping(port), 401);
+    expect(await _ping(port, 'key'), 200);
+    await controller.update(enabled: false);
+  });
+
   test('client JSON omits empty headers and escapes credentials', () async {
     await mount();
     Map<String, dynamic> config([String? host]) => jsonDecode(

@@ -239,6 +239,9 @@ void main() {
     'benchmark sorts successful delays first, times out last, no implicit switch',
     () async {
       final data = await call(select, {'group': 'Asia', 'benchmark': true});
+      expect(data['totalEligible'], 3);
+      expect(data['testedCount'], 3);
+      expect(data['truncated'], false);
       expect(data['results'], [
         {'name': 'Provider HK', 'delay': 20},
         {'name': 'A', 'delay': 120},
@@ -259,6 +262,9 @@ void main() {
       expect(auto['before'], 'A');
       expect(auto['after'], 'Provider HK');
       expect(auto['best'], 'Provider HK');
+      expect(auto['totalEligible'], 3);
+      expect(auto['testedCount'], 2);
+      expect(auto['truncated'], true);
       expect(auto['confirmed'], true);
       expect(fake.selected, [('Asia', 'Provider HK')]);
       final none = await call(select, {
@@ -295,6 +301,9 @@ void main() {
       }, true);
       expect(fake.measurements, isEmpty);
       final data = await call(select, {'group': 'Big', 'benchmark': true});
+      expect(data['totalEligible'], fake.names.length);
+      expect(data['testedCount'], 30);
+      expect(data['truncated'], true);
       expect(data['results'], hasLength(30));
       expect(fake.measurements, hasLength(30));
       expect(fake.peak, inInclusiveRange(2, 6));

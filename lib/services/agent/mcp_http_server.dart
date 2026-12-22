@@ -15,6 +15,9 @@ class McpServerConfig {
   final String host;
   final int port;
   final String bearerToken;
+
+  bool get isWildcardLan => host == '0.0.0.0' || host == '::';
+  bool get allowSecrets => !isWildcardLan || bearerToken.isNotEmpty;
 }
 
 class McpHttpServer {

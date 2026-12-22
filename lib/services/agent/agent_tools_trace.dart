@@ -172,6 +172,9 @@ McpTool traceTargetTool(AgentDataSource source, McpLogBuffer logs) {
       final raw = target.raw.toLowerCase();
       return {
         'target': {'raw': target.raw, 'host': target.host, 'kind': target.kind},
+        'staticMatchNote':
+            '静态分析仅检查直接规则与 MATCH 兜底，不展开 RULE-SET、GEOSITE 或 GEOIP。'
+            '真实命中以 activeProbe: true 的探测结果或实时连接、日志为准。',
         'config': config == null
             ? {'available': false}
             : target.evidence(config.resolved),

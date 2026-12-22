@@ -47,7 +47,9 @@ void main() {
     fake.diagnosticsAvailable = false;
     final data = await call('run_full_checkup');
     expect(data['configAudit']['available'], false);
+    expect(data['configAudit']['reason'], 'config_unavailable');
     expect(data['healthCheckup']['status'], 'unavailable');
+    expect(data['healthCheckup'], isNot(contains('interpretationRules')));
     expect(data['session']['vpnState'], 'RUNNING');
     expect((await call('get_effective_config'))['available'], false);
     expect(fake.probes, 0);
@@ -160,6 +162,10 @@ void main() {
       expect(data['runtime']['dashboardInsights']['tcp'], 5);
       expect(data['healthCheckup']['sections'], isNull);
       expect(data['healthCheckup']['attentionSections'], isNotEmpty);
+      expect(
+        data['healthCheckup']['interpretationRules'],
+        contains(contains('无样本')),
+      );
       final audit = data['configAudit'];
       expect(audit['profile'], {'id': 1, 'type': 'url', 'name': 'demo'});
       for (final key in [

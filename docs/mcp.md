@@ -56,6 +56,8 @@ bearer_token_env_var = "SLCLASH_MCP_TOKEN"
 
 Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配返回 401。免密 JSON 省略整个 `headers`。HTTP 明文传输，避免在公共网络暴露端口，含密钥的配置不要提交到仓库。
 
+**局域网免密访问仅在本次应用运行期间有效。** 应用冷启动时会关闭该服务并保存关闭状态，保留局域网选项和端口，需要时手动重新开启。仅本机监听或已设置密钥时，仍按已保存的开关自动恢复。免密局域网仍可远程操控代理、修改配置和查看日志，但会拒绝 `includeSecrets: true`。需要明文密钥时请先设置访问密钥，或关闭局域网访问并使用本机或 ADB 转发。
+
 服务接受 `POST /mcp` 并返回 JSON，不提供 SSE 长连接。带 `Origin` 的请求会收到 403，浏览器直接打开地址无法验证握手。单次请求体上限为 256 KiB。连接失败时核对应用进程、服务状态、Wi-Fi IP、端口和路由器的客户端隔离设置。
 
 ## 手机工具速查
@@ -76,6 +78,14 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 | `preview_config_override` | 只读预检 | 生成最小覆写的折叠 Diff、影响等级和一次性提案。 |
 | `apply_config_override` | 覆写提交 | 用 `proposalId` 确认提交，或用 `rollbackLast: true` 撤销上一次成功提交。 |
 
+### 如何解读回执
+
+- `run_full_checkup` 的体检状态为 `ok` 时附带 `interpretationRules`。某一项不可用时先看 `reason`，区分内核未就绪、没有当前订阅、服务不可用或读取失败。
+- `trace_target` 的 `staticMatchNote` 提醒静态结果只检查直接规则和 MATCH 兜底，不展开 RULE-SET、GEOSITE、GEOIP。以主动探测、实时连接或日志确认实际命中。
+- 测速的 `totalEligible` 表示符合条件的节点总数，`testedCount` 表示实际测试数。若 `truncated: true`，最快节点仅代表本次测试范围。
+- `control_runtime` 的 `set_mode` 和 `set_log_level` 会持久化全局设置。查看 `previousValue`、`previousSource`、`afterValue` 和 `phase`。旧值或来源不可读时可能为空，`pending` 和 `applying` 表示仍在处理。切换模式沿用仪表盘行为，可能清除当前订阅的模式覆写。
+- 临时调整日志后，若原来没有全局覆写，传 `{"action":"set_log_level","logLevel":"default"}` 清除全局日志级别覆写，核对 `clearedOverride: true`。订阅级覆写保留。若要恢复原有全局覆写，请明确设置原值。
+
 ### 四个诊断模板
 
 - `slclash_diagnose_issue` 根据症状和目标检查会话、分流与连接。
@@ -87,9 +97,13 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 先调用 `preview_config_override`，例如传入 `{"scope":"profile","setFields":{"log-level":"debug"}}`。默认仅作用于当前订阅，`global` 只支持白名单字段，`yamlPatch` 仅限订阅作用域。脚本型订阅请在手机本地预览。
 
-核对 `valid`、`diff`、`warnings` 与 `applyKind`（无影响、热更新、重载或重连 VPN）。确认后调用 `apply_config_override`，传入 `{"proposalId":"预检返回的 ID"}`。提案 5 分钟过期，最多缓存 16 个。切换订阅或修改配置后如提示过期或冲突，请重新预检。
+核对 `valid`、`diff`、`warnings` 与 `applyKind`（无影响、热更新、重载或重连 VPN）。`coreValidated` 仅表示是否执行过内核校验，校验结果看 `valid`。内核未就绪时跳过校验并返回 `coreValidated: false`。
+
+确认后调用 `apply_config_override`，传入 `{"proposalId":"预检返回的 ID"}`。提案 5 分钟过期，最多缓存 16 个。提案与撤销快照绑定订阅原文的 SHA-256，即使 URL 相同，后台刷新改变原文也会导致旧快照失效。遇到 `stale_proposal` 请重新读取配置并预检。
 
 以实际回执为准。`applied` 表示已生效，`deferred` 表示等待生效，失败时核对回滚结果。需要撤销时单独传 `{"rollbackLast":true}`。后续编辑可能使撤销失效，停止服务会清除内存提案和撤销快照。
+
+提交后等待确认超过 12 秒时，返回 `phase: "timeout"`、`confirmed: false`、`unconfirmed: true` 和 `mayStillApply: true`。改动仍可能稍后生效，请先用 `run_full_checkup` 核对队列状态和实际配置，不要盲目重试。
 
 ## 隐私与运行体检 V4
 
