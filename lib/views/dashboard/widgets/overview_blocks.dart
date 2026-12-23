@@ -134,9 +134,8 @@ class OverviewTrafficBlock extends ConsumerWidget {
               );
     final labels = context.appLocalizations;
     final surge = SurgeTheme.of(context);
-    final palette = surge.semantic.palette;
-    final up = palette.latencySlow;
-    final down = palette.latencyGood;
+    final up = surge.dashboardSecondary;
+    final down = surge.dashboardPrimary;
     Widget amount(num n, bool upload, {bool rate = false}) {
       final v = n.traffic;
       final ink = rate && !active
@@ -376,7 +375,6 @@ class _TrafficDetailsState extends ConsumerState<_TrafficDetails> {
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
-    final palette = surge.semantic.palette;
     final samples = widget.samples;
     final index = selected ?? samples.length - 1;
     final style = context.typography.detailLabel.copyWith(
@@ -418,8 +416,8 @@ class _TrafficDetailsState extends ConsumerState<_TrafficDetails> {
                       OverviewTrafficChart(
                         samples: samples,
                         connected: true,
-                        uploadColor: palette.latencySlow,
-                        downloadColor: palette.latencyGood,
+                        uploadColor: surge.dashboardSecondary,
+                        downloadColor: surge.dashboardPrimary,
                       ),
                       if (selected != null)
                         Positioned(
@@ -445,11 +443,11 @@ class _TrafficDetailsState extends ConsumerState<_TrafficDetails> {
                 ),
               Text(
                 '↑ ${bytes(samples[index].up)}/s',
-                style: style.copyWith(color: palette.latencySlow),
+                style: style.copyWith(color: surge.dashboardSecondary),
               ),
               Text(
                 '↓ ${bytes(samples[index].down)}/s',
-                style: style.copyWith(color: palette.latencyGood),
+                style: style.copyWith(color: surge.dashboardPrimary),
               ),
             ],
           ),
@@ -1014,9 +1012,8 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: hasIp
-          ? context.typography.dashboardModuleSummary.copyWith(
-              color: surge.textPrimary,
-              fontFeatures: SlclashTypeScale.tabularFigures,
+          ? context.typography.dashboardAddress.copyWith(
+              color: surge.dashboardPrimary,
             )
           : context.typography.detailLabel.copyWith(color: surge.textSecondary),
     );
@@ -1076,16 +1073,6 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
               child: ipWidget,
             ),
           ),
-          SizedBox(
-            height: 18 * math.max(1.0, layout.textScale),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: DashboardTileLabel(
-                exitNetworkName(organization),
-                style: detail,
-              ),
-            ),
-          ),
           if (historical)
             Row(
               children: [
@@ -1094,26 +1081,30 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
                 ),
                 if (!loading) Text(zh ? '重试' : 'Retry', style: detail),
               ],
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: DashboardTileLabel(timeZone ?? '—', style: detail),
-                ),
-                if (family != null) ...[
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Text(family, style: detail),
-                    ),
-                  ),
-                ],
-              ],
             ),
+          Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: Text(
+                  exitNetworkName(organization),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: detail,
+                ),
+              ),
+              if (family != null) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text(family, style: detail),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -1128,13 +1119,15 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
     }
 
     if (info == null || historical || !browsing) {
-      return SurgePressable(
-        compact: true,
-        borderRadius: BorderRadius.circular(18),
+      return Semantics(
+        button: true,
         enabled: visible && !loading,
-        onTap: refresh,
-        semanticLabel: labels.networkDetection,
-        child: body,
+        label: labels.networkDetection,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: visible && !loading ? refresh : null,
+          child: body,
+        ),
       );
     }
     return dashboardDetailTarget(
@@ -1227,9 +1220,9 @@ class _StationGrid extends StatelessWidget {
                 ? palette.latencyFailed
                 : surge.textSecondary
           : ms < 250
-          ? palette.latencyGood
+          ? surge.dashboardPrimary
           : ms < 550
-          ? palette.latencySlow
+          ? surge.dashboardSecondary
           : palette.latencyFailed;
       return Semantics(
         label: '${t.name}, $path, ${ms == null ? fallback : '$ms ms'}',
@@ -1304,13 +1297,15 @@ class _StationGrid extends StatelessWidget {
       ),
     );
     if (onRetest == null) return grid;
-    return SurgePressable(
+    return Semantics(
+      button: true,
       enabled: enabled,
-      compact: true,
-      behavior: HitTestBehavior.opaque,
-      onTap: onRetest,
-      semanticLabel: labels.testLatency,
-      child: grid,
+      label: labels.testLatency,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onRetest : null,
+        child: grid,
+      ),
     );
   }
 }

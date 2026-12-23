@@ -215,6 +215,8 @@ class SurgeTypography extends ThemeExtension<SurgeTypography> {
       metric.merge(SlclashTypeScale.dashboardModuleMetric);
   TextStyle get dashboardModuleSummary =>
       metric.merge(SlclashTypeScale.dashboardModuleSummary);
+  TextStyle get dashboardAddress =>
+      metric.merge(SlclashTypeScale.dashboardAddress);
   TextStyle get dashboardModuleLarge =>
       metricLarge.merge(SlclashTypeScale.dashboardModuleFigures);
 

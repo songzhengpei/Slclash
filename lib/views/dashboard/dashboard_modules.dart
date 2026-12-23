@@ -31,8 +31,10 @@ const defaultDashboardModules = [
   DashboardModule.traffic,
   DashboardModule.runtime,
   DashboardModule.exit,
+  DashboardModule.health,
   DashboardModule.latency,
   DashboardModule.ruleHits,
+  DashboardModule.today,
 ];
 
 const _key = 'dashboard.modules.v4';

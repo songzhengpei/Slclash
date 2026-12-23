@@ -5,6 +5,8 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
+import 'package:fl_clash/views/dashboard/dashboard_modules_rows.dart';
+import 'package:fl_clash/views/dashboard/widgets/overview_traffic_chart.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -81,6 +83,7 @@ void main() {
                       ],
                     ),
                     sample(DashboardModule.usage),
+                    sample(DashboardModule.traffic),
                   ],
                 ),
               ),
@@ -89,7 +92,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final scope = tester.getRect(find.text('仅代理'));
+      final scope = tester.getRect(find.text('仅代理').first);
       final elapsed = tester.getRect(find.text('01:27:36'));
       final flags = find.byKey(const ValueKey('dashboard-station-flag'));
       expect(flags, findsNWidgets(3));
@@ -144,9 +147,28 @@ void main() {
         lessThan(tester.getCenter(find.text('拦截')).dx),
       );
       final p = surge.semantic.palette;
+      final chart = tester.widget<OverviewTrafficChart>(
+        find.byType(OverviewTrafficChart),
+      );
+      expect(chart.uploadColor, surge.dashboardSecondary);
+      expect(chart.downloadColor, surge.dashboardPrimary);
+      expect(chart.uploadColor, isNot(chart.downloadColor));
+      if (surge.family != SurgeColorFamily.grayBlack) {
+        expect(
+          chart.downloadColor,
+          surge.readableInk(surge.primary, surge.card),
+        );
+        expect(chart.uploadColor, isNot(p.latencySlow));
+        expect(chart.downloadColor, isNot(p.latencyGood));
+      }
+      expect(tester.widget<Text>(weekTotal).style!.color, chart.downloadColor);
+      expect(
+        tester.widget<Text>(find.text('52%')).style!.color,
+        chart.downloadColor,
+      );
       for (final (label, ink) in [
-        ('策略', p.relay),
-        ('直连', p.latencyGood),
+        ('策略', surge.dashboardPrimary),
+        ('直连', surge.dashboardSecondary),
         ('拦截', p.latencyFailed),
       ]) {
         expect(tester.widget<Text>(find.text(label)).style!.color, ink);
@@ -157,21 +179,21 @@ void main() {
       final station = find.byWidgetPredicate(
         (w) => w is Text && w.semanticsLabel == '68ms',
       );
-      expect(tester.widget<Text>(station).style!.color, p.latencyGood);
+      expect(tester.widget<Text>(station).style!.color, surge.dashboardPrimary);
       expect(
         tester
             .widget<LinearProgressIndicator>(
               find.byType(LinearProgressIndicator),
             )
             .color,
-        p.latencyGood,
+        surge.dashboardPrimary,
       );
       final current = tester.widget<Container>(
         find.byKey(const ValueKey('usage-column-0')),
       );
       expect(
         (current.decoration! as BoxDecoration).color,
-        surge.selectionInk(surge.card),
+        surge.dashboardPrimary,
       );
       expect(find.byKey(const ValueKey('usage-column-4')), findsNothing);
       expect(tester.takeException(), isNull);

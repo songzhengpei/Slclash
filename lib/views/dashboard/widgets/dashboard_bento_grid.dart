@@ -673,8 +673,10 @@ class _BentoEditableTile extends StatelessWidget {
         return Semantics(
           onLongPress: () => onLongPressModule!(module),
           onLongPressHint: longPressHint,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: SurgePressable(
+            key: ValueKey('dashboard-press-${module.name}'),
+            compact: true,
+            borderRadius: radius,
             onLongPress: () => onLongPressModule!(module),
             child: surface,
           ),

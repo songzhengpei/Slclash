@@ -28,6 +28,15 @@ const _defaults = [
   DashboardModule.traffic,
   DashboardModule.runtime,
   DashboardModule.exit,
+  DashboardModule.health,
+  DashboardModule.latency,
+  DashboardModule.ruleHits,
+  DashboardModule.today,
+];
+const _savedFive = [
+  DashboardModule.traffic,
+  DashboardModule.runtime,
+  DashboardModule.exit,
   DashboardModule.latency,
   DashboardModule.ruleHits,
 ];
@@ -86,7 +95,8 @@ void main() {
       expect(planBentoRows(_defaults), const [
         BentoRow(modules: [DashboardModule.traffic]),
         BentoRow(modules: [DashboardModule.runtime, DashboardModule.exit]),
-        BentoRow(modules: [DashboardModule.latency, DashboardModule.ruleHits]),
+        BentoRow(modules: [DashboardModule.health, DashboardModule.latency]),
+        BentoRow(modules: [DashboardModule.ruleHits, DashboardModule.today]),
       ]);
 
       expect(
@@ -372,6 +382,13 @@ void main() {
     bool narrow = false,
   }) async {
     taps = 0;
+    // Exercise editing a previously saved five-tile layout.
+    await tester.runAsync(
+      () => preferences.setString(
+        _v4Key,
+        '["traffic","runtime","exit","latency","ruleHits"]',
+      ),
+    );
     final previous = preferences.sharedPreferencesCompleter;
     final store = await tester.runAsync(() => previous.future);
     preferences.sharedPreferencesCompleter = Completer<SharedPreferences?>()
@@ -436,7 +453,7 @@ void main() {
   }
 
   testWidgets(
-    'default 384dp dashboard fits above the bottom bar with system insets',
+    'default 384dp dashboard scrolls the fourth row clear of the bottom bar',
     (tester) async {
       final store = await tester.runAsync(
         () => preferences.sharedPreferencesCompleter.future,
@@ -495,27 +512,26 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
       final last = tester.getRect(
+        find.byKey(const ValueKey(DashboardModule.today)),
+      );
+      final hits = tester.getRect(
         find.byKey(const ValueKey(DashboardModule.ruleHits)),
       );
-      final latency = tester.getRect(
-        find.byKey(const ValueKey(DashboardModule.latency)),
-      );
-      expect(last.top, latency.top);
+      expect(last.top, hits.top);
+      expect(last.left, greaterThan(hits.right));
       expect(
         last.bottom,
         lessThanOrEqualTo(
           2400 / 2.8125 -
-              SurgeBottomNavLayout.mainPageBottomPaddingFor(68 / 2.8125),
+              SurgeBottomNavLayout.mainPageBottomPaddingFor(68 / 2.8125) +
+              .01,
         ),
-      );
-      expect(
-        tester
-            .widget<CustomScrollView>(find.byType(CustomScrollView))
-            .controller!
-            .position
-            .maxScrollExtent,
-        0,
       );
       expect(tester.takeException(), isNull);
     },
@@ -748,7 +764,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('live-latency'), findsOneWidget);
-      expect(container.read(dashboardModulesProvider), _defaults);
+      expect(container.read(dashboardModulesProvider), _savedFive);
       expect(taps, 1);
     },
   );
@@ -784,7 +800,7 @@ void main() {
     expect(find.text('edit-usage'), findsOneWidget);
     expect(find.text('edit-today'), findsOneWidget);
     expect(usage, findsNothing);
-    expect(container.read(dashboardModulesProvider), _defaults);
+    expect(container.read(dashboardModulesProvider), _savedFive);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tap(tester, find.byKey(const ValueKey('remove-usage')));
@@ -793,7 +809,7 @@ void main() {
     await tap(tester, find.byTooltip('恢复默认布局'));
     expect(find.text('edit-usage'), findsNothing);
     await tap(tester, find.byTooltip('取消'));
-    expect(container.read(dashboardModulesProvider), _defaults);
+    expect(container.read(dashboardModulesProvider), _savedFive);
   });
   testWidgets('adding the final option closes the library without saving', (
     tester,
@@ -1072,6 +1088,27 @@ void main() {
     expect(scroll.offset, closeTo(scroll.position.maxScrollExtent, 1));
   });
 
+  testWidgets('press overlay covers the whole tile before editing', (
+    tester,
+  ) async {
+    await open(tester);
+    for (final id in ['runtime', 'traffic']) {
+      final tile = find.byKey(ValueKey('dashboard-press-$id'));
+      final finger = await tester.startGesture(tester.getCenter(tile));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 100));
+      final overlay = find.descendant(
+        of: tile,
+        matching: find.byWidgetPredicate(
+          (w) => w is AnimatedOpacity && w.opacity == 1,
+        ),
+      );
+      expect(tester.getSize(overlay), tester.getSize(tile));
+      await finger.up();
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets(
     'dragging a 1x1 Bento tile onto its sibling swaps live and preserves state with single undo',
     (tester) async {
@@ -1103,7 +1140,7 @@ void main() {
         lessThan(tester.getCenter(card(DashboardModule.exit)).dx),
       );
       await tap(tester, find.byTooltip('取消'));
-      expect(container.read(dashboardModulesProvider), _defaults);
+      expect(container.read(dashboardModulesProvider), _savedFive);
     },
   );
 
@@ -1190,7 +1227,7 @@ void main() {
       expect(find.text('Edit dashboard'), findsOneWidget);
       final hint = find.text('Tap to replace, hold and drag to reorder');
       expect(tester.widget<Text>(hint).textAlign, TextAlign.center);
-      for (final module in _defaults) {
+      for (final module in _savedFive) {
         await tap(tester, find.byKey(ValueKey('remove-${module.name}')));
         expect(
           find.text('edit-${module.name}'),

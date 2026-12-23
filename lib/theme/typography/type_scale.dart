@@ -400,6 +400,11 @@ abstract final class SlclashTypeScale {
   static final dashboardModuleSummary = dashboardModuleMetric.copyWith(
     fontSize: 19,
   );
+  static final dashboardAddress = dashboardModuleSummary.copyWith(
+    fontFamily: 'Roboto',
+    letterSpacing: -.45,
+    fontFeatures: const [FontFeature.proportionalFigures()],
+  );
   static const dashboardModuleFigures = TextStyle(fontFeatures: tabularFigures);
 
   // Material-only fallback slots. They are intentionally not exposed through

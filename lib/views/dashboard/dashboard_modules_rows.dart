@@ -30,6 +30,19 @@ String _bytes(num n) {
   return '${text.value} ${text.unit}';
 }
 
+// Chart series are independent of latency warning thresholds.
+extension DashboardSeries on SurgeTheme {
+  Color get dashboardPrimary => family == SurgeColorFamily.grayBlack
+      ? semantic.palette.latencyGood
+      : readableInk(primary, card);
+
+  Color get dashboardSecondary => switch (family) {
+    SurgeColorFamily.grayBlack => semantic.palette.latencySlow,
+    SurgeColorFamily.blueWhite => semantic.palette.selector,
+    SurgeColorFamily.dynamicColor => semantic.palette.loadBalance,
+  };
+}
+
 /// Read the visible sample on tap, without starting a second data source.
 Widget dashboardDetailTarget(
   BuildContext context,
@@ -40,8 +53,7 @@ Widget dashboardDetailTarget(
 }) {
   if (!DashboardBentoTileScope.browsingOf(context)) return child;
   final zh = Localizations.localeOf(context).languageCode == 'zh';
-  return SurgePressable(
-    compact: true,
+  return GestureDetector(
     behavior: HitTestBehavior.opaque,
     onTap: () {
       final values = rows();
@@ -452,10 +464,8 @@ class _ModuleView {
   late final zh = Localizations.localeOf(context).languageCode == 'zh';
   late final surge = SurgeTheme.of(context);
   late final palette = surge.semantic.palette;
-  late final green = palette.latencyGood;
-  late final blue = palette.relay;
-  late final indigo = palette.loadBalance;
-  late final amber = palette.latencySlow;
+  late final primary = surge.dashboardPrimary;
+  late final secondary = surge.dashboardSecondary;
   late final detail = context.typography.detailLabel.copyWith(
     color: surge.readableInk(surge.textSecondary, surge.card),
     fontFeatures: SlclashTypeScale.tabularFigures,
@@ -468,7 +478,7 @@ class _ModuleView {
     fontFeatures: SlclashTypeScale.tabularFigures,
   );
   late final large = context.typography.dashboardModuleLarge.copyWith(
-    color: surge.textPrimary,
+    color: primary,
     fontFeatures: SlclashTypeScale.tabularFigures,
   );
 
@@ -614,7 +624,8 @@ class _ModuleView {
                   : summary,
             ),
           ),
-        if (fraction != null) bar(fraction, fraction > .85 ? amber : green),
+        if (fraction != null)
+          bar(fraction, fraction > .85 ? palette.latencySlow : primary),
         _footer(left, right),
       ],
     );
@@ -646,8 +657,8 @@ class _ModuleView {
     final unknown = total - tcp - udp;
     final hasRatio = hasData && (tcp + udp > 0) && unknown >= 0;
     final parts = [
-      (tcp, green),
-      (udp, indigo),
+      (tcp, primary),
+      (udp, secondary),
       (unknown, surge.inactive),
     ].where((e) => e.$1 > 0).toList();
 
@@ -679,7 +690,7 @@ class _ModuleView {
     final titleIcon = SlIcon(
       SurgeIcons.connections,
       size: 16,
-      color: active ? green : surge.textSecondary,
+      color: active ? primary : surge.textSecondary,
       duotone: true,
     );
 
@@ -699,9 +710,7 @@ class _ModuleView {
         child: Text(
           countText,
           key: ValueKey(countText),
-          style: large.copyWith(
-            color: hasData ? surge.textPrimary : surge.textSecondary,
-          ),
+          style: large.copyWith(color: hasData ? primary : surge.textSecondary),
         ),
       ),
     );
@@ -780,7 +789,9 @@ class _ModuleView {
                           : AlignmentDirectional.centerStart,
                       child: Text(
                         '$label ${active && data == null ? '—' : value}',
-                        style: detail,
+                        style: hasRatio
+                            ? detail.copyWith(color: end ? secondary : primary)
+                            : detail,
                       ),
                     ),
                   ),
@@ -841,9 +852,9 @@ class _ModuleView {
     final tested = hasData && (h.passed + h.failed + h.expired > 0);
     final parts = hasData
         ? [
-            (h.passed, green),
-            (h.failed, amber),
-            if (h.expired > 0) (h.expired, blue),
+            (h.passed, primary),
+            (h.failed, palette.latencyFailed),
+            if (h.expired > 0) (h.expired, secondary),
             (h.untested, surge.fill),
           ]
         : const <(int, Color)>[];
@@ -968,8 +979,8 @@ class _ModuleView {
     final reject = data?.reject ?? 0;
     final total = policy + direct + reject;
     final parts = [
-      (zh ? '策略' : 'Policy', policy, palette.relay),
-      (zh ? '直连' : 'Direct', direct, palette.latencyGood),
+      (zh ? '策略' : 'Policy', policy, primary),
+      (zh ? '直连' : 'Direct', direct, secondary),
       (zh ? '拦截' : 'Reject', reject, palette.latencyFailed),
     ];
     String percent(int count) =>
@@ -989,10 +1000,7 @@ class _ModuleView {
         Text(label, style: detail.copyWith(color: color)),
         if (!primary) ...[
           const SizedBox(width: 4),
-          Text(
-            percent(count),
-            style: detail.copyWith(color: surge.textPrimary),
-          ),
+          Text(percent(count), style: detail.copyWith(color: color)),
         ],
       ],
     );
@@ -1051,7 +1059,7 @@ class _ModuleView {
     final days = zh
         ? const ['一', '二', '三', '四', '五', '六', '日']
         : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final accent = surge.selectionInk(surge.card);
+    final accent = primary;
     final weekStyle = rowLabel.copyWith(
       color: detail.color,
       fontFeatures: SlclashTypeScale.tabularFigures,

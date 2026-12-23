@@ -266,10 +266,16 @@ void main() {
     expect(tester.getCenter(find.text('203.0.113.72')).dy,
         lessThan(tester.getCenter(find.text('Example')).dy));
     expect(tester.getCenter(find.text('Example')).dy,
-        lessThan(tester.getCenter(find.text('IPv4')).dy));
-    expect(tester.getCenter(find.text('UTC-8')).dx,
+        closeTo(tester.getCenter(find.text('IPv4')).dy, .01));
+    expect(find.text('UTC-8'), findsNothing);
+    expect(tester.getCenter(find.text('Example')).dx,
         lessThan(tester.getCenter(find.text('IPv4')).dx));
-    expect(tester.widget<Text>(find.text('203.0.113.72')).style!.fontSize, 19);
+    final ipStyle = tester.widget<Text>(find.text('203.0.113.72')).style!;
+    expect(ipStyle.fontSize, 19);
+    expect(ipStyle.letterSpacing, lessThan(0));
+    expect(ipStyle.fontFamily, 'Roboto');
+    expect(tester.widget<Text>(find.text('Example')).style,
+        tester.widget<Text>(find.text('IPv4')).style);
     final top = tester.getTopLeft(find.text('203.0.113.72')).dy;
     detection.value = const NetworkDetectionState(
       isLoading: false, hasChecked: true,
@@ -277,7 +283,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('新加坡'), findsOneWidget);
-    expect(find.text('—'), findsNWidgets(2));
+    expect(find.text('—'), findsOneWidget);
     expect(find.text('IPv4'), findsOneWidget);
     expect(tester.getTopLeft(find.text('203.0.113.72')).dy, closeTo(top, .01));
     detection.value = const NetworkDetectionState(isLoading: true, ipInfo: null);
@@ -421,7 +427,6 @@ void main() {
           '近七天',
           '新加坡',
           'Oracle',
-          'UTC+8',
           'IPv4',
           'TCP 36',
           'UDP 12',
