@@ -819,56 +819,6 @@ Widget generateListView(List<Widget> items) {
   );
 }
 
-class CommonSelectedListItem extends StatelessWidget {
-  final bool isSelected;
-  final bool isEditing;
-  final Widget title;
-  final VoidCallback onSelected;
-  final VoidCallback onPressed;
-
-  const CommonSelectedListItem({
-    super.key,
-    required this.isSelected,
-    required this.onSelected,
-    this.isEditing = false,
-    required this.title,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-      child: _SurgeSelectableListTile(
-        title: title,
-        isSelected: isSelected,
-        borderRadius: BorderRadius.circular(18),
-        minTileHeight: 32 + globalState.measure.bodyMediumHeight,
-        minVerticalPadding: 12,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        onPressed: () {
-          if (isEditing) {
-            onSelected();
-            return;
-          }
-          onPressed();
-        },
-        trailing: SizedBox(
-          width: 24,
-          height: 24,
-          child: CommonCheckBox(
-            value: isSelected,
-            isCircle: true,
-            onChanged: (_) {
-              onSelected();
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class DecorationListItem extends StatelessWidget {
   final Widget title;
   final Widget? subtitle;

@@ -21,9 +21,6 @@ import 'package:re_highlight/styles/atom-one-light.dart';
 
 part 'profile_preview_editor.dart';
 
-typedef EditingValueChangeBuilder = Widget Function(CodeLineEditingValue value);
-typedef TextEditingValueChangeBuilder = Widget Function(TextEditingValue value);
-
 class EditorPage extends ConsumerStatefulWidget {
   final String title;
   final String? content;

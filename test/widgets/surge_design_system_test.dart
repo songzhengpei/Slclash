@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:ui' show Tristate;
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/widgets/app_bar/sl_app_bar_action.dart';
+import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
@@ -22,6 +24,7 @@ SurgeTypography _typography() =>
 
 Widget _host(Widget child, {SurgeTheme? surge}) {
   return MaterialApp(
+    localizationsDelegates: const [AppLocalizations.delegate],
     theme: _theme(surge ?? SurgeTheme.light()),
     home: Scaffold(body: Center(child: child)),
   );
@@ -387,88 +390,6 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('dual selector preserves its targets and disabled state', (
-      tester,
-    ) async {
-      var secondTaps = 0;
-
-      await tester.pumpWidget(
-        _host(
-          SizedBox(
-            width: 320,
-            child: SurgeDualSelectBar(
-              firstLabel: '规则模式',
-              secondLabel: '当前节点',
-              onFirstTap: null,
-              onSecondTap: () => secondTaps += 1,
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              radius: 22,
-              itemRadius: 18,
-              dividerHeight: 20,
-              dividerMargin: 4,
-              labelStyle: _typography().rowTitle,
-              iconSize: 16,
-              labelGap: 4,
-              itemVerticalInset: 3,
-            ),
-          ),
-        ),
-      );
-
-      expect(tester.getSize(find.byType(SurgeDualSelectBar)).height, 44);
-      final barRect = tester.getRect(find.byType(SurgeDualSelectBar));
-      final firstTarget = find.byType(SurgePressable).at(0);
-      final firstOverlay = find.descendant(
-        of: firstTarget,
-        matching: find.byType(ColoredBox),
-      );
-      final firstOverlayRect = tester.getRect(firstOverlay);
-      expect(firstOverlayRect.left, closeTo(barRect.left + 4, 0.01));
-      expect(firstOverlayRect.top, closeTo(barRect.top + 3, 0.01));
-      expect(firstOverlayRect.bottom, closeTo(barRect.bottom - 3, 0.01));
-
-      await tester.tap(find.text('规则模式'));
-      await tester.tap(find.text('当前节点'));
-      expect(secondTaps, 1);
-    });
-
-    testWidgets(
-      'status pill publishes its label and blocks taps while loading',
-      (tester) async {
-        var taps = 0;
-
-        await tester.pumpWidget(
-          _host(
-            SoftOsStatusPill(
-              accentColor: SurgeTheme.light().primary,
-              loading: true,
-              semanticLabel: '同步状态',
-              onPressed: () => taps += 1,
-              child: const Text('正在切换'),
-            ),
-          ),
-        );
-
-        expect(find.bySemanticsLabel(RegExp('同步状态')), findsOneWidget);
-        await tester.tap(find.text('正在切换'));
-        expect(taps, 0);
-
-        await tester.pumpWidget(
-          _host(
-            SoftOsStatusPill(
-              accentColor: SurgeTheme.light().primary,
-              semanticLabel: '同步状态',
-              onPressed: () => taps += 1,
-              child: const Text('已就绪'),
-            ),
-          ),
-        );
-        await tester.tap(find.text('已就绪'));
-        expect(taps, 1);
-      },
-    );
-
     testWidgets('delay pill retains test, loading, value, and timeout states', (
       tester,
     ) async {
@@ -476,13 +397,19 @@ void main() {
 
       Future<void> pumpDelay(int? delay) {
         return tester.pumpWidget(
-          _host(SurgeDelayPill(delay: delay, onTap: () => taps += 1)),
+          _host(
+            ProxyDelayPill(
+              selected: false,
+              delay: delay,
+              onTap: () => taps += 1,
+            ),
+          ),
         );
       }
 
       await pumpDelay(null);
       expect(find.text('Test'), findsOneWidget);
-      await tester.tap(find.byType(SurgeDelayPill));
+      await tester.tap(find.byType(ProxyDelayPill));
       expect(taps, 1);
 
       await pumpDelay(0);
@@ -498,9 +425,7 @@ void main() {
       expect(find.text('Timeout'), findsOneWidget);
     });
 
-    testWidgets('sliding segmented control reports the selected item', (
-      tester,
-    ) async {
+    testWidgets('segmented control reports the selected item', (tester) async {
       var selected = 'rule';
       await tester.pumpWidget(
         MaterialApp(
@@ -508,8 +433,7 @@ void main() {
           themeMode: ThemeMode.light,
           home: StatefulBuilder(
             builder: (context, setState) {
-              final surge = SurgeTheme.of(context);
-              return SurgeSlidingSegmentedControl<String>(
+              return SurgeSegmentedControl<String>(
                 value: selected,
                 items: const [
                   SurgeSegmentedItem(value: 'rule', label: '规则'),
@@ -518,13 +442,6 @@ void main() {
                 onChanged: (value) => setState(() => selected = value),
                 height: 34,
                 padding: const EdgeInsets.all(3),
-                backgroundColor: surge.fill,
-                selectedSurfaceColor: surge.elevatedCard,
-                selectedColor: surge.primary,
-                unselectedColor: surge.textSecondary,
-                outerRadius: 26,
-                selectedRadius: 24,
-                labelStyle: _typography().rowTitle,
               );
             },
           ),

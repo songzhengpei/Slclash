@@ -3,26 +3,6 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class CommonMinFilledButtonTheme extends StatelessWidget {
-  final Widget child;
-
-  const CommonMinFilledButtonTheme({super.key, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButtonTheme(
-      data: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-        ),
-      ),
-      child: child,
-    );
-  }
-}
-
 class CommonMinIconButtonTheme extends StatelessWidget {
   final Widget child;
 

@@ -32,39 +32,6 @@ class InfoMessageButton extends StatelessWidget {
   }
 }
 
-class OverwriteSectionHeader extends StatelessWidget {
-  const OverwriteSectionHeader({super.key, required this.label, this.actions});
-
-  final String label;
-  final List<Widget>? actions;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.supporting.copyWith(
-                color: surge.textSecondary,
-              ),
-            ),
-          ),
-          if (actions?.isNotEmpty == true) ...[
-            const SizedBox(width: 12),
-            Row(mainAxisSize: MainAxisSize.min, children: actions!),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class OverwriteCountPill extends StatelessWidget {
   const OverwriteCountPill({super.key, required this.value});
 
