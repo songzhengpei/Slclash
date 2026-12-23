@@ -26,7 +26,8 @@ DashboardResponsiveLayout _layout(double width) {
 }
 
 class _OfflineProbeClient implements HttpClient {
-  _OfflineProbeClient(this.requests);
+  _OfflineProbeClient(this.requests, [this.gate]);
+  final Future<void>? gate;
   final List<Uri> requests;
 
   @override
@@ -35,6 +36,7 @@ class _OfflineProbeClient implements HttpClient {
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     requests.add(url);
+    if (gate != null) await gate;
     throw const SocketException('offline probe');
   }
 
@@ -55,7 +57,6 @@ Widget _app(
   return ProviderScope(
     overrides: [
       uiAutoRefreshEnabledProvider.overrideWithValue(autoRefresh),
-      appForegroundProvider.overrideWithValue(true),
       currentPageLabelProvider.overrideWithValue(PageLabel.dashboard),
     ],
     child: MaterialApp(
@@ -84,6 +85,17 @@ Widget _app(
         ),
       ),
     ),
+  );
+}
+
+void _expectProbeRounds(List<Uri> requests, int count) {
+  final probes = NetworkDiagnosticTarget.all
+      .map((target) => Uri.parse(target.probeUrl))
+      .toSet();
+  // YouTube also issues a separate route lookup after measuring latency.
+  expect(
+    requests.where(probes.contains),
+    unorderedEquals([for (var i = 0; i < count; i++) ...probes]),
   );
 }
 
@@ -286,6 +298,133 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'foreground restarts one 60 s timer and background cancels a pending tick',
+    (tester) async {
+      await tester.pumpWidget(_app(_layout(384), autoRefresh: true));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(OverviewModuleBlock)),
+        listen: false,
+      );
+      final foreground = container.read(appForegroundProvider.notifier);
+      // Cancel the startup probe before its coalescing window elapses.
+      foreground.set(false);
+      final requests = <Uri>[];
+      final timers = <Timer>[];
+      late Timer pending;
+      void resume() {
+        HttpOverrides.runZoned(
+          () => runZoned(
+            () => foreground.set(true),
+            zoneSpecification: ZoneSpecification(
+              createTimer: (self, parent, zone, duration, callback) {
+                final timer = parent.createTimer(zone, duration, callback);
+                if (duration == const Duration(milliseconds: 200)) {
+                  pending = timer;
+                }
+                return timer;
+              },
+              createPeriodicTimer: (self, parent, zone, duration, callback) {
+                final timer = parent.createPeriodicTimer(
+                  zone,
+                  duration,
+                  callback,
+                );
+                if (duration == const Duration(seconds: 60)) {
+                  timers.add(timer);
+                }
+                return timer;
+              },
+            ),
+          ),
+          createHttpClient: (_) => _OfflineProbeClient(requests),
+        );
+      }
+
+      resume();
+      expect(timers, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 200));
+      _expectProbeRounds(requests, 1);
+      await tester.pump(const Duration(milliseconds: 59999));
+      expect(timers.single.tick, 1);
+      _expectProbeRounds(requests, 1);
+      await tester.pump(const Duration(milliseconds: 1));
+      _expectProbeRounds(requests, 2);
+
+      // The second periodic callback has fired, but its probe is still queued.
+      await tester.pump(const Duration(milliseconds: 59999));
+      expect(timers.single.tick, 2);
+      expect(pending.isActive, isTrue);
+      foreground.set(false);
+      expect(pending.isActive, isFalse);
+      expect(timers.single.isActive, isFalse);
+      await tester.pump(const Duration(seconds: 61));
+      _expectProbeRounds(requests, 2);
+
+      resume();
+      expect(timers, hasLength(2));
+      expect(timers.last.isActive, isTrue);
+      await tester.pump(const Duration(milliseconds: 200));
+      _expectProbeRounds(requests, 3);
+      await tester.pump(const Duration(seconds: 60));
+      _expectProbeRounds(requests, 4);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(timers.last.isActive, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'live station edges retest once, busy taps are ignored and a long press edits',
+    (tester) async {
+      final layout = _layout(320);
+      final edits = <DashboardModule>[];
+      final requests = <Uri>[];
+      final gate = Completer<void>();
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(
+          _app(
+            layout,
+            child: DashboardBentoGrid(
+              layout: layout,
+              modules: const [DashboardModule.latency],
+              onLongPressModule: edits.add,
+              tileBuilder: (layout, module) =>
+                  OverviewModuleBlock(layout: layout, module: module),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tile = tester.getRect(
+          find.byKey(const ValueKey(DashboardModule.latency)),
+        );
+        final left = tile.centerLeft + const Offset(2, 0);
+        final right = tile.centerRight - const Offset(2, 0);
+        expect(requests, isEmpty);
+        await tester.tapAt(left);
+        await tester.pump();
+        _expectProbeRounds(requests, 1);
+        expect(find.text(AppLocalizations.current.checking), findsNWidgets(3));
+        await tester.tapAt(right);
+        await tester.pump();
+        _expectProbeRounds(requests, 1);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text(AppLocalizations.current.timeout), findsNWidgets(3));
+        await tester.tapAt(right);
+        await tester.pumpAndSettle();
+        _expectProbeRounds(requests, 2);
+        expect(edits, isEmpty);
+        await tester.longPressAt(tile.center);
+        await tester.pumpAndSettle();
+        expect(edits, [DashboardModule.latency]);
+        _expectProbeRounds(requests, 2);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }, createHttpClient: (_) => _OfflineProbeClient(requests, gate.future));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('reflow breakpoint does not remount OverviewLatencyHost state', (
     tester,
