@@ -5,6 +5,19 @@ import 'font_families.dart';
 /// The single source of truth for every structural typography value.
 abstract final class SlclashTypeScale {
   static const _letterSpacing = 0.0;
+  static const tabularFigures = [FontFeature.tabularFigures()];
+
+  // Numeric variants merge into the surrounding typeface and line height.
+  static const numericValue = TextStyle(
+    fontSize: 15,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    fontFeatures: tabularFigures,
+  );
+  static const numericUnit = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+  );
 
   static const rootAppBarTitle = TextStyle(
     fontSize: 20,
@@ -327,7 +340,7 @@ abstract final class SlclashTypeScale {
   );
   static const overviewAddress = TextStyle(
     fontSize: 14,
-    fontFeatures: [FontFeature.tabularFigures()],
+    fontFeatures: tabularFigures,
   );
   static const overviewProportionalAddress = TextStyle(
     fontSize: 14,
@@ -341,19 +354,11 @@ abstract final class SlclashTypeScale {
   static const overviewLatency = TextStyle(
     fontSize: 13,
     fontWeight: FontWeight.w600,
-    fontFeatures: [FontFeature.tabularFigures()],
+    fontFeatures: tabularFigures,
   );
-  static const overviewTraffic = TextStyle(
-    fontSize: 15,
-    height: 1.2,
-    fontWeight: FontWeight.w600,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+  static const overviewTraffic = numericValue;
   static final overviewRingTraffic = overviewTraffic.copyWith(fontSize: 13);
-  static const overviewTrafficUnit = TextStyle(
-    fontSize: 12,
-    fontWeight: FontWeight.w500,
-  );
+  static const overviewTrafficUnit = numericUnit;
   static final overviewRingUnit = overviewTrafficUnit.copyWith(fontSize: 10.5);
   static final overviewLatencyUnit = overviewTrafficUnit.copyWith(fontSize: 11);
 
@@ -366,7 +371,7 @@ abstract final class SlclashTypeScale {
   static const dashboardSessionDetail = TextStyle(
     fontSize: 13,
     height: 17 / 13,
-    fontFeatures: [FontFeature.tabularFigures()],
+    fontFeatures: tabularFigures,
   );
   static const dashboardSessionAction = TextStyle(
     fontSize: 13,
@@ -389,9 +394,7 @@ abstract final class SlclashTypeScale {
   static final dashboardModuleSummary = dashboardModuleMetric.copyWith(
     fontSize: 19,
   );
-  static const dashboardModuleFigures = TextStyle(
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+  static const dashboardModuleFigures = TextStyle(fontFeatures: tabularFigures);
 
   // Material-only fallback slots. They are intentionally not exposed through
   // SurgeTypography, so product code cannot use them as semantic roles.

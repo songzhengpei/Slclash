@@ -9,6 +9,7 @@ LinearGradient _baseGradient(
   bool dark, {
   required bool glass,
   required bool lightGlass,
+  required double height,
 }) {
   final tint = Color.lerp(color, surge.fill, dark ? 0.28 : 0.35)!;
   final alpha = lightGlass
@@ -17,18 +18,24 @@ LinearGradient _baseGradient(
       ? (dark ? 0.76 : 0.72)
       : 1.0;
   final highlight = glass ? (dark ? 0.018 : 0.18) : 0.0;
+  final top = Color.alphaBlend(
+    Colors.white.withValues(alpha: highlight),
+    tint.withValues(alpha: lightGlass ? SurgeGlass.tint(dark) : alpha),
+  );
   return LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      Color.alphaBlend(
-        Colors.white.withValues(alpha: highlight),
-        tint.withValues(alpha: lightGlass ? SurgeGlass.tint(dark) : alpha),
-      ),
+      if (lightGlass)
+        Color.alphaBlend(
+          Colors.white.withValues(alpha: dark ? .145 : .19),
+          top,
+        ),
+      top,
       tint.withValues(alpha: alpha),
       Color.lerp(tint, color, 0.35)!,
     ],
-    stops: const [0, 0.55, 1],
+    stops: [0, if (lightGlass) 4 / height, 0.55, 1],
   );
 }
 
@@ -136,6 +143,7 @@ Widget _navSurface(
                 isDark,
                 glass: glass,
                 lightGlass: lightGlass,
+                height: surfaceHeight,
               )
             : LinearGradient(
                 begin: Alignment.topLeft,

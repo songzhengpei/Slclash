@@ -45,7 +45,7 @@ Future<void> _checkClearMark(WidgetTester tester, Finder mark) async {
   final height = (size.height * 2).round();
   int rgba(int x, int y) => pixels!.getUint32((y * width + x) * 4);
   final center = rgba(width ~/ 2, height ~/ 2);
-  expect(center & 255, inInclusiveRange(6, 21));
+  expect(center & 255, closeTo(decoration.color!.a * 255, 1));
   expect(rgba(width ~/ 2, 0) & 255, greaterThan(center & 255));
   // All four corners should match the center just inside the hairline.
   final shape = RRect.fromRectAndRadius(
@@ -209,20 +209,20 @@ void main() {
             tester.widget<BackdropFilter>(filter).child! as DecoratedBox;
         final gradient = (tint.decoration as BoxDecoration).gradient!;
         expect(
-          gradient.colors[1].a,
+          gradient.colors[gradient.colors.length - 2].a,
           closeTo(
             lightGlass ? (dark ? .36 : .32) : (dark ? 0.76 : 0.72),
             0.001,
           ),
         );
-        expect(gradient.stops, [0, .55, 1]);
+        expect(gradient.stops, [0, if (lightGlass) 4 / (600 - top), .55, 1]);
         expect(gradient.colors.first.a, greaterThan(gradient.colors[1].a));
         expect(gradient.colors.last.a, 1);
         if (lightGlass) {
           final surface = Color.alphaBlend(surge.navBar, surge.background);
           final baseColor = Color.lerp(surface, surge.fill, dark ? .28 : .35)!;
           expect(
-            gradient.colors.first,
+            gradient.colors[1],
             Color.alphaBlend(
               Colors.white.withValues(alpha: dark ? .018 : .18),
               baseColor.withValues(alpha: dark ? .52 : .44),
@@ -281,11 +281,13 @@ void main() {
         );
         final markDecoration =
             tester.widget<DecoratedBox>(mark).decoration as BoxDecoration;
-        expect(markDecoration.color!.a, lightGlass ? .035 : .06);
+        expect(markDecoration.color!.a, lightGlass ? .91 : .06);
         expect(markDecoration.border!.top.width, .6);
         expect(
           markDecoration.border!.top.color,
-          Color(dark ? 0x22C5DCF1 : 0x22738BA4),
+          lightGlass
+              ? Colors.black.withValues(alpha: dark ? .16 : .075)
+              : Color(dark ? 0x22C5DCF1 : 0x22738BA4),
         );
         if (safe == 0 || safe == 24) {
           await _checkClearMark(tester, mark);

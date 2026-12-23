@@ -171,7 +171,11 @@ class SurgeFeedback extends StatelessWidget {
             ? const BoxConstraints(maxWidth: 500, minHeight: 36, maxHeight: 40)
             : const BoxConstraints(maxWidth: 500, minHeight: 46),
         padding: compact
-            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 7)
+            // Keep long notices clear of toolbar actions on narrow phones.
+            ? EdgeInsets.symmetric(
+                horizontal: narrow && button == null ? 6 : 14,
+                vertical: 7,
+              )
             : button == null
             ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
             : const EdgeInsets.fromLTRB(16, 6, 6, 6),

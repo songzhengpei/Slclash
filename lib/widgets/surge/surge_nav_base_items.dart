@@ -1,22 +1,27 @@
 part of 'surge_bottom_nav.dart';
 
-Color _contrastingInk(Color surface) =>
-    surface.computeLuminance() > 0.179 ? Colors.black : Colors.white;
-
 class _BasePalette {
   _BasePalette(
     SurgeTheme surge,
     Color surface, {
     required bool dark,
     required bool lightGlass,
-  }) : secondary = _against(surge.textSecondary, surface, 4.5) {
-    final accent = Color.lerp(
-      surge.textPrimary,
-      surge.primary,
-      dark ? 0.5 : 0.65,
-    )!;
-    // Keep the film cool and independent of text ink. Only cool primaries
-    // contribute a little of their hue to the translucent surface.
+  }) : secondary = surge.readableInk(surge.textSecondary, surface) {
+    if (lightGlass) {
+      // The dark base can be almost black, so give it a small positive
+      // lightness step. A darkening film would disappear on OLED black.
+      fill = dark
+          ? const Color(0xffe1e6ec).withValues(alpha: .115)
+          : const Color(0xff10151a).withValues(alpha: .105);
+      // Use the least favourable reading plane the shader can produce.
+      // On unsupported renderers the fallback bounds the backdrop contribution
+      // to 9%, even if a contrasting row passes directly under the label.
+      limit = dark ? 74 : 200;
+      onFill = surge.selectionInk(Color.fromARGB(255, limit, limit, limit));
+      fallback = (dark ? const Color(0xff353637) : const Color(0xffe1e2e3))
+          .withValues(alpha: .91);
+      return;
+    }
     final primary = surge.primary;
     final cool = (primary.b - primary.r).clamp(0.0, 1.0);
     final film = Color.lerp(
@@ -24,30 +29,16 @@ class _BasePalette {
       primary,
       cool * .4,
     )!;
-    fill = film.withValues(alpha: lightGlass ? .035 : .06);
-    final background = Color.alphaBlend(fill, surface);
-    onFill = Color(_against(accent, background, 5.5).toARGB32());
+    fallback = fill = film.withValues(alpha: .06);
+    limit = 0;
+    onFill = surge.selectionInk(Color.alphaBlend(fill, surface));
   }
 
   late final Color fill;
+  late final Color fallback;
+  late final int limit;
   late final Color onFill;
   final Color secondary;
-
-  // Leave some headroom for the changing pixels under the translucent base.
-  // Preserve the original theme color whenever it already has enough contrast.
-  static Color _against(Color color, Color surface, double minimum) {
-    final base = surface.computeLuminance() + 0.05;
-    final ink = _contrastingInk(surface);
-    final opaque = color.withValues(alpha: 1);
-    for (var step = 0; step < 20; step++) {
-      final candidate = step == 0
-          ? opaque
-          : Color.lerp(opaque, ink, step / 20)!;
-      final ratio = (candidate.computeLuminance() + 0.05) / base;
-      if (ratio >= minimum || ratio <= 1 / minimum) return candidate;
-    }
-    return ink;
-  }
 }
 
 const _baseContentSize = Size(70, 46);

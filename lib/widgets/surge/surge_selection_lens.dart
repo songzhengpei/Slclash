@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Replaces only a moving selection's material. Labels and hit targets are
-/// painted by the parent afterwards. The child is the unmodified M04 surface.
+/// painted by the parent afterwards. The child is the non-shader fallback.
 class SurgeSelectionLens extends SingleChildRenderObjectWidget {
   const SurgeSelectionLens({
     super.key,
@@ -13,6 +13,7 @@ class SurgeSelectionLens extends SingleChildRenderObjectWidget {
     required this.film,
     required this.dark,
     this.lightModeThumb = false,
+    this.navigationLimit = 0,
     required super.child,
   });
 
@@ -21,11 +22,16 @@ class SurgeSelectionLens extends SingleChildRenderObjectWidget {
   final bool dark;
   final bool lightModeThumb;
 
+  /// Dark maximum / light minimum sRGB channel on the navigation reading
+  /// plane. Zero keeps the original segmented-control optics.
+  final int navigationLimit;
+
   _LensStyle _style(BuildContext context) => (
     radius: radius,
     film: film,
     dark: dark,
     lightModeThumb: lightModeThumb,
+    navigationLimit: navigationLimit,
     dpr: MediaQuery.devicePixelRatioOf(context),
     screen: MediaQuery.sizeOf(context),
   );
@@ -48,6 +54,7 @@ typedef _LensStyle = ({
   Color film,
   bool dark,
   bool lightModeThumb,
+  int navigationLimit,
   double dpr,
   Size screen,
 });
@@ -176,7 +183,15 @@ class _SelectionLens extends RenderProxyBox {
   ui.ImageFilter _filterFor(Rect bounds, Offset passOrigin) {
     final inputs = (bounds: bounds, passOrigin: passOrigin, style: _style);
     if (inputs == _lastInputs) return _lastFilter!;
-    final (:radius, :film, :dark, :dpr, :screen, :lightModeThumb) = _style;
+    final (
+      :radius,
+      :film,
+      :dark,
+      :dpr,
+      :screen,
+      :lightModeThumb,
+      :navigationLimit,
+    ) = _style;
     final width = screen.width;
     final position = width > 0 ? 2 * bounds.center.dx / (width * dpr) - 1 : 0.0;
     final shader = _shader!;
@@ -197,7 +212,8 @@ class _SelectionLens extends RenderProxyBox {
       ..setFloat(15, passOrigin.dy)
       ..setFloat(16, screen.width * dpr)
       ..setFloat(17, screen.height * dpr)
-      ..setFloat(18, lightModeThumb ? 1 : 0);
+      ..setFloat(18, lightModeThumb ? 1 : 0)
+      ..setFloat(19, navigationLimit / 255);
     _lastFilter = ui.ImageFilter.shader(shader);
     _lastInputs = inputs;
     return _lastFilter!;

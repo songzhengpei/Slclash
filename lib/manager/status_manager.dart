@@ -160,24 +160,14 @@ class StatusManagerState extends State<StatusManager> {
               builder: (_, notice, _) {
                 final top = MediaQuery.viewPaddingOf(context).top + 8;
                 if (notice != null && notice.compact) {
-                  // Place short settings messages over the entire title,
-                  // leaving the back button and trailing actions in place.
-                  final settings = notice.tag == 'settings-apply';
                   return IgnorePointer(
                     ignoring: notice.message.actionState == null,
                     child: Padding(
-                      padding: settings
-                          ? EdgeInsets.fromLTRB(44, top, 86, 0)
-                          : EdgeInsets.fromLTRB(12, top, 12, 0),
+                      padding: EdgeInsets.fromLTRB(12, top, 12, 0),
                       child: Align(
-                        alignment: settings ? Alignment.topLeft : Alignment.topCenter,
+                        alignment: Alignment.topCenter,
                         heightFactor: 1,
-                        child: settings
-                            ? ConstrainedBox(
-                                constraints: const BoxConstraints(minWidth: 142),
-                                child: _feedback(notice),
-                              )
-                            : _feedback(notice),
+                        child: _feedback(notice),
                       ),
                     ),
                   );
@@ -195,9 +185,7 @@ class StatusManagerState extends State<StatusManager> {
                   child: AnimatedSize(
                     duration: animateDuration,
                     child: FadeThroughBox(
-                      alignment: widget.renewal
-                          ? Alignment.center
-                          : Alignment.centerRight,
+                      alignment: Alignment.center,
                       child: notice == null
                           ? const SizedBox()
                           : LayoutBuilder(

@@ -5,10 +5,13 @@ import '../../theme/static_theme.dart';
 import 'surge_tokens.dart';
 
 export '../../theme/typography/typography_context.dart';
+export 'surge_tokens.dart' show SurgeDurations;
 
 @immutable
 class SurgeTheme extends ThemeExtension<SurgeTheme> {
   const SurgeTheme({
+    required this.family,
+    required this.brightness,
     required this.background,
     required this.card,
     required this.elevatedCard,
@@ -54,6 +57,8 @@ class SurgeTheme extends ThemeExtension<SurgeTheme> {
     SurgeStateColors? stateColors,
   }) {
     return SurgeTheme(
+      family: colors.family,
+      brightness: colors.brightness,
       background: colors.background,
       card: colors.card,
       elevatedCard: colors.elevatedCard,
@@ -81,6 +86,8 @@ class SurgeTheme extends ThemeExtension<SurgeTheme> {
     );
   }
 
+  final SurgeColorFamily family;
+  final Brightness brightness;
   final Color background;
   final Color card;
   final Color elevatedCard;
@@ -110,6 +117,15 @@ class SurgeTheme extends ThemeExtension<SurgeTheme> {
     return Theme.of(context).extension<SurgeTheme>() ?? SurgeTheme.light();
   }
 
+  Color readableInk(Color ink, Color surface, {double minimum = 4.5}) =>
+      readableSurgeInk(ink, surface, minimum: minimum);
+
+  Color selectionInk(Color surface, {double minimum = 5.5}) => readableInk(
+    surgeSelectionAccent(textPrimary, primary, brightness),
+    surface,
+    minimum: minimum,
+  );
+
   @override
   SurgeTheme copyWith({
     Color? background,
@@ -138,6 +154,8 @@ class SurgeTheme extends ThemeExtension<SurgeTheme> {
     SurgeOpacity? opacity,
   }) {
     return SurgeTheme(
+      family: family,
+      brightness: brightness,
       background: background ?? this.background,
       card: card ?? this.card,
       elevatedCard: elevatedCard ?? this.elevatedCard,
@@ -171,6 +189,8 @@ class SurgeTheme extends ThemeExtension<SurgeTheme> {
       return this;
     }
     return SurgeTheme(
+      family: t < 0.5 ? family : other.family,
+      brightness: t < 0.5 ? brightness : other.brightness,
       background: Color.lerp(background, other.background, t)!,
       card: Color.lerp(card, other.card, t)!,
       elevatedCard: Color.lerp(elevatedCard, other.elevatedCard, t)!,

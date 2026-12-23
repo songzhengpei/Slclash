@@ -73,7 +73,7 @@ void main() {
           onTap: () => taps++,
         );
         const message = '已保存为全局覆写（所有订阅），启动后生效';
-        context.showNotifier(message, compact: true);
+        context.showNotifier(message, compact: true, tag: 'settings-apply');
         await tester.pumpAndSettle();
         final feedback = find.byType(SurgeFeedback);
         final bounds = tester.getRect(feedback);
@@ -92,8 +92,9 @@ void main() {
         );
         await tester.tapAt(bounds.center);
         await tester.tapAt(const Offset(24, 52));
+        await tester.tapAt(const Offset(296, 52));
         await tester.tapAt(const Offset(160, 96));
-        expect(taps, 3);
+        expect(taps, 4);
         expect(tester.takeException(), isNull);
         await tester.pump(const Duration(seconds: 3));
       },
@@ -118,6 +119,7 @@ void main() {
       await tester.pump();
       expect(find.text('第一条'), findsNothing);
       expect(find.text('替换'), findsOneWidget);
+      expect(tester.getCenter(find.text('替换')).dx, closeTo(192, .01));
       await tester.pump(const Duration(milliseconds: 1799));
       expect(find.text('替换'), findsOneWidget);
       expect(find.text('最后一条'), findsNothing);
@@ -133,8 +135,9 @@ void main() {
   testWidgets(
     'only the latest queued tag survives and compact actions remain tappable',
     (tester) async {
-      final context = await _host(tester, width: 320);
       var taps = 0;
+      var behind = 0;
+      final context = await _host(tester, width: 320, onTap: () => behind++);
       context.showNotifier('前一条', duration: const Duration(seconds: 1));
       context.showNotifier('旧消息', compact: true, tag: 'draft');
       context.showNotifier(
@@ -149,13 +152,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('旧消息'), findsNothing);
       expect(find.text('新消息'), findsOneWidget);
-      expect(
-        tester.getSize(find.byType(SurgeFeedback)).height,
-        lessThanOrEqualTo(40),
-      );
+      final bounds = tester.getRect(find.byType(SurgeFeedback));
+      expect(bounds.height, lessThanOrEqualTo(40));
+      expect(bounds.center.dx, closeTo(160, .01));
+      await tester.tapAt(Offset(bounds.left - 1, bounds.center.dy));
+      await tester.tapAt(Offset(bounds.right + 1, bounds.center.dy));
+      expect(behind, 2);
       await tester.tap(find.text('查看'));
       await tester.pumpAndSettle();
       expect(taps, 1);
+      expect(behind, 2);
       expect(find.byType(SurgeFeedback), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -197,7 +203,7 @@ void main() {
       final context = await _host(
         tester,
         renewal: renewal,
-        width: renewal ? 280 : 384,
+        width: renewal ? 280 : 768,
         scale: renewal ? 1.6 : 1,
         spec: StaticThemeSpec.grayBlackDark,
       );
@@ -213,6 +219,10 @@ void main() {
       context.showNotifier('下一条');
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(find.text(message)).maxLines, 3);
+      expect(
+        tester.getCenter(find.byType(Dismissible)).dx,
+        closeTo(tester.getCenter(find.byType(Scaffold)).dx, .01),
+      );
       expect(find.byType(Card), renewal ? findsNothing : findsOneWidget);
       expect(
         find.byType(SurgeFeedback),

@@ -111,7 +111,7 @@ void main() {
       Color markColor() =>
           (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
               .color!;
-      void verifySelection(int index) {
+      void verifySelection(int index, {bool lens = false}) {
         final fill = markColor();
         final icon = tester.widget<Icon>(find.byIcon(Icons.home));
         final label = tester.widget<Text>(
@@ -119,15 +119,17 @@ void main() {
         );
         final dark = brightness == Brightness.dark;
         final glass = Color.alphaBlend(fill, surface);
-        expect(fill.a, inInclusiveRange(.025, .08));
+        expect(fill.a, lens ? .91 : .06);
         expect(ThemeData.estimateBrightnessForColor(glass), brightness);
         expect(
           _contrast(glass, surface),
-          inInclusiveRange(1.005, dark ? 1.23 : 1.13),
+          lens
+              ? greaterThan(1.10)
+              : inInclusiveRange(1.005, dark ? 1.23 : 1.13),
         );
         for (final ink in [icon.color!, label.style!.color!]) {
           final visible = Color.alphaBlend(ink, glass);
-          expect(_contrast(visible, glass), greaterThanOrEqualTo(5));
+          expect(_contrast(visible, glass), greaterThanOrEqualTo(5.5));
           expect(visible.computeLuminance(), inExclusiveRange(0, 1));
           expect(visible.computeLuminance() > glass.computeLuminance(), dark);
         }
@@ -153,14 +155,31 @@ void main() {
 
       await tester.pumpWidget(host(0, glass04: true));
       await tester.pumpAndSettle();
-      verifySelection(0);
-      final clearFill = markColor();
+      verifySelection(0, lens: true);
       final lens = find.byType(SurgeSelectionLens);
       expect(lens, findsOneWidget);
       final glass = tester.widget<SurgeSelectionLens>(lens);
       expect(glass.lightModeThumb, isFalse);
       expect(glass.radius, 22);
-      expect(glass.film, clearFill);
+      final dark = brightness == Brightness.dark;
+      expect(glass.film.a, dark ? .115 : .105);
+      final limit = glass.navigationLimit;
+      expect(limit, dark ? 74 : 200);
+      final ink = tester.widget<Icon>(find.byIcon(Icons.home)).color!;
+      expect(
+        _contrast(ink, Color.fromARGB(255, limit, limit, limit)),
+        greaterThanOrEqualTo(5.5),
+      );
+      final fallbackWorst = Color.alphaBlend(
+        markColor(),
+        dark ? Colors.white : Colors.black,
+      );
+      expect(_contrast(ink, fallbackWorst), greaterThanOrEqualTo(5.5));
+      for (final base in [surface, surge.background, surge.card]) {
+        final plane = Color.alphaBlend(glass.film, base);
+        expect((plane.r - base.r).abs(), greaterThan(.075));
+        expect(_contrast(ink, plane), greaterThanOrEqualTo(5.5));
+      }
       expect(
         find.descendant(of: lens, matching: find.bySubtype<Icon>()),
         findsNothing,
@@ -181,7 +200,6 @@ void main() {
       expect(lens, findsNothing);
       verifySelection(0);
       expect(markColor().a, .06);
-      expect(clearFill, markColor().withValues(alpha: .035));
       expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
       expect(tester.getSize(mark), const Size(80, 50));
       final center = tester.getCenter(tabs.first);
@@ -240,6 +258,127 @@ void main() {
       verifySelection(3);
     });
   }
+
+  testWidgets('glass, cutout and clip follow a single interruptible shape', (
+    tester,
+  ) async {
+    final progress = ValueNotifier<double?>(null);
+    addTearDown(progress.dispose);
+    final taps = <int>[];
+    final text = buildSlclashTextTheme();
+    Widget host(int index, {bool reduced = false}) => MaterialApp(
+      theme: ThemeData(
+        extensions: [SurgeTheme.dark(), SurgeTypography.fromTextTheme(text)],
+      ),
+      home: Center(
+        child: SizedBox(
+          width: 384,
+          child: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(384, 600),
+              disableAnimations: reduced,
+            ),
+            child: NavShapeScope(
+              shape: NavShape.base,
+              child: Builder(
+                builder: (context) => SurgeBottomNav(
+                  currentIndex: index,
+                  pageProgress: progress,
+                  onTap: taps.add,
+                  items: [
+                    for (final label in ['首页', '代理', '订阅', '工具'])
+                      SurgeBottomNavItem(
+                        icon: Icons.home,
+                        iconOutlined: Icons.home_outlined,
+                        label: label,
+                      ),
+                  ],
+                ).buildForFinish(context, NavFinish.glass, glass04: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final lens = find.byType(SurgeSelectionLens);
+    final clip = find.byWidgetPredicate(
+      (w) => w is ClipRRect && w.clipper != null,
+    );
+    final tabs = find.byType(InkWell);
+    void shape(double width, double height) {
+      final rect = tester.getRect(lens);
+      expect(rect.width, closeTo(width, .001));
+      expect(rect.height, closeTo(height, .001));
+      expect(tester.getRect(_mark(22)), rect);
+      expect(tester.getSize(tabs.first), const Size(88, 56));
+      if (clip.evaluate().isNotEmpty) {
+        final mask = tester
+            .widget<ClipRRect>(clip)
+            .clipper!
+            .getClip(tester.getSize(clip));
+        expect(
+          mask.outerRect.shift(tester.getTopLeft(clip)),
+          rectMoreOrLessEquals(rect),
+        );
+      }
+    }
+
+    Future<void> advance(int ms) => tester.pump(Duration(milliseconds: ms));
+    await tester.pumpWidget(host(0));
+    await tester.pumpAndSettle();
+    final start = tester.getCenter(lens);
+    final press = await tester.startGesture(start);
+    await tester.pump();
+    await advance(85);
+    shape(76.8, 48);
+    expect(tester.getCenter(lens), start);
+    await press.up();
+    await tester.pump();
+    await advance(140);
+    shape(80, 50);
+    expect(taps, [0]);
+    final other = await tester.startGesture(tester.getCenter(tabs.last));
+    await tester.pump();
+    await advance(85);
+    shape(80, 50);
+    await other.cancel();
+    progress.value = 0;
+    await tester.pumpWidget(host(1));
+    progress.value = .9;
+    await advance(180);
+    shape(83.2, 47.5);
+    expect(clip, findsOneWidget);
+    expect(tester.getCenter(lens).dx, closeTo(start.dx + .9 * 88, .001));
+    progress.value = null;
+    await advance(180);
+    shape(78.8, 51);
+    await advance(140);
+    shape(80, 50);
+    progress.value = 1;
+    await tester.pumpWidget(host(0));
+    progress.value = .45;
+    await advance(74);
+    final before = tester.getRect(lens);
+    await tester.pumpWidget(host(3));
+    expect(tester.getRect(lens), rectMoreOrLessEquals(before));
+    await tester.pumpWidget(host(0, reduced: true));
+    shape(80, 50);
+    expect(tester.getCenter(lens), start);
+    expect(clip, findsNothing);
+    final quiet = await tester.startGesture(start);
+    await advance(100);
+    shape(80, 50);
+    await quiet.cancel();
+    progress.value = 0;
+    await tester.pumpWidget(host(3));
+    progress.value = 2.8;
+    await advance(180);
+    shape(85.6, 46);
+    progress.value = null;
+    await tester.pumpAndSettle();
+    shape(80, 50);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
 
   testWidgets(
     'base tracks actual page position and selects only the destination',

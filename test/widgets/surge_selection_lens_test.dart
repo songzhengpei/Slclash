@@ -91,7 +91,7 @@ void main() {
         );
         final shader = program.fragmentShader();
         try {
-          for (int i = 2; i <= 18; i++) {
+          for (int i = 2; i <= 19; i++) {
             shader.setFloat(i, 1);
           }
           if (ui.ImageFilter.isShaderFilterSupported) {

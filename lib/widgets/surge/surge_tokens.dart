@@ -1,10 +1,58 @@
 import 'package:flutter/material.dart';
+import 'package:material_color_utilities/material_color_utilities.dart'
+    show Blend, Hct;
 
 export '../../theme/typography/surge_typography.dart';
+
+abstract final class SurgeDurations {
+  static const press = Duration(milliseconds: 85);
+  static const release = Duration(milliseconds: 140);
+  static const selection = Duration(milliseconds: 160);
+  static const slide = Duration(milliseconds: 220);
+  static const page = Duration(milliseconds: 300);
+  static const pageMax = Duration(milliseconds: 340);
+  static const glass = Duration(milliseconds: 500);
+}
+
+enum SurgeColorFamily { grayBlack, blueWhite, dynamicColor }
+
+Color surgeSelectionAccent(Color text, Color primary, Brightness brightness) =>
+    Color.lerp(text, primary, brightness == Brightness.dark ? .5 : .65)!;
+
+/// Correct against the final opaque surface, after any glass or tint has
+/// been composited. Compare the rounded ink that will actually be painted.
+Color readableSurgeInk(Color ink, Color surface, {double minimum = 4.5}) {
+  final base = surface.computeLuminance() + 0.05;
+  final end = base / .05 > 1.05 / base ? Colors.black : Colors.white;
+  final opaque = Color(ink.toARGB32() | 0xFF000000);
+  bool readable(Color value) {
+    final ratio = (value.computeLuminance() + 0.05) / base;
+    return ratio >= minimum || ratio <= 1 / minimum;
+  }
+
+  if (readable(opaque)) return opaque;
+  // Find the smallest 5% step towards the higher-contrast endpoint.
+  var low = 0;
+  var high = 20;
+  var best = end;
+  while (high - low > 1) {
+    final mid = (low + high) ~/ 2;
+    final candidate = Color(Color.lerp(opaque, end, mid / 20)!.toARGB32());
+    if (readable(candidate)) {
+      best = candidate;
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return best;
+}
 
 @immutable
 class SurgeColors {
   const SurgeColors({
+    required this.family,
+    required this.brightness,
     required this.background,
     required this.card,
     required this.elevatedCard,
@@ -29,6 +77,8 @@ class SurgeColors {
   factory SurgeColors.fromColorScheme(ColorScheme scheme) {
     final dark = scheme.brightness == Brightness.dark;
     return SurgeColors(
+      family: SurgeColorFamily.dynamicColor,
+      brightness: scheme.brightness,
       background: dark ? scheme.surface : scheme.surfaceContainer,
       card: dark ? scheme.surfaceContainerLow : scheme.surfaceContainerLowest,
       elevatedCard: dark
@@ -57,6 +107,8 @@ class SurgeColors {
     );
   }
 
+  final SurgeColorFamily family;
+  final Brightness brightness;
   final Color background;
   final Color card;
   final Color elevatedCard;
@@ -99,6 +151,8 @@ class SurgeColors {
     Color? inactiveVariant,
   }) {
     return SurgeColors(
+      family: family,
+      brightness: brightness,
       background: background ?? this.background,
       card: card ?? this.card,
       elevatedCard: elevatedCard ?? this.elevatedCard,
@@ -123,6 +177,8 @@ class SurgeColors {
 
   static SurgeColors lerp(SurgeColors a, SurgeColors b, double t) {
     return SurgeColors(
+      family: t < 0.5 ? a.family : b.family,
+      brightness: t < 0.5 ? a.brightness : b.brightness,
       background: Color.lerp(a.background, b.background, t)!,
       card: Color.lerp(a.card, b.card, t)!,
       elevatedCard: Color.lerp(a.elevatedCard, b.elevatedCard, t)!,
@@ -333,9 +389,157 @@ class SurgeStateColors {
   }
 }
 
+/// Card and row ink, independent of the older [SurgeStateColors] controls.
+/// Only the two glow colors are decorative. Use onAction on start and stop.
+@immutable
+class SurgePalette {
+  const SurgePalette._({
+    required this.start,
+    required this.stop,
+    required this.connected,
+    required this.idle,
+    required this.paused,
+    required this.url,
+    required this.file,
+    required this.check,
+    required this.idleGlow,
+    required this.connectedGlow,
+    required this.latencyGood,
+    required this.latencySlow,
+    required this.latencyFailed,
+    required this.selector,
+    required this.urlTest,
+    required this.fallback,
+    required this.loadBalance,
+    required this.relay,
+  });
+
+  final Color start, stop;
+  Color get onAction => Colors.white;
+  final Color connected, idle, paused;
+  final Color url, file, check;
+  final Color idleGlow, connectedGlow;
+  final Color latencyGood, latencySlow, latencyFailed;
+  final Color selector, urlTest, fallback, loadBalance, relay;
+
+  factory SurgePalette.fromColors(SurgeColors colors) {
+    final dark = colors.brightness == Brightness.dark;
+    final gray = colors.family == SurgeColorFamily.grayBlack;
+    final dynamicColor = colors.family == SurgeColorFamily.dynamicColor;
+    final primary = colors.primary;
+    final accent = surgeSelectionAccent(
+      colors.textPrimary,
+      primary,
+      colors.brightness,
+    );
+    // On dynamic themes, shift a functional hue by at most 15 degrees.
+    Color harmonize(Color color) => dynamicColor
+        ? Color(Blend.harmonize(color.toARGB32(), primary.toARGB32()))
+        : color;
+
+    // Calibrate text for the least favorable of the standard row surfaces.
+    // A custom translucent row can use SurgeTheme.readableInk after blending.
+    final surface =
+        [
+          colors.background,
+          colors.card,
+          colors.elevatedCard,
+          colors.selectedFill,
+        ].reduce((a, b) {
+          final lighter = a.computeLuminance() > b.computeLuminance();
+          return lighter == dark ? a : b;
+        });
+    Color ink(Color color) => readableSurgeInk(color, surface);
+    Color status(Color light, Color night) =>
+        ink(harmonize(dark ? night : light));
+    Color action(Color base) => readableSurgeInk(harmonize(base), Colors.white);
+    // Use equal HCT tone and chroma across the five strategies. Their existing
+    // teal, rose, caramel, violet and indigo identities remain recognizable.
+    Color strategy(double hue) {
+      final color = Color(Hct.from(hue, 30, dark ? 76 : 38).toInt());
+      return ink(harmonize(color));
+    }
+
+    final url = gray
+        ? ink(dark ? const Color(0xFF78CBB0) : const Color(0xFF12634D))
+        : ink(primary);
+    final idle = gray
+        ? ink(dark ? const Color(0xFFB6B6AF) : const Color(0xFF565653))
+        : status(const Color(0xFF506179), const Color(0xFFB1BFD1));
+    final amber = status(const Color(0xFFA05B0D), const Color(0xFFF6B856));
+    return SurgePalette._(
+      start: action(gray ? const Color(0xFF00735A) : const Color(0xFF006E71)),
+      stop: action(const Color(0xFFBD2943)),
+      connected: switch (colors.family) {
+        SurgeColorFamily.grayBlack => ink(
+          dark ? const Color(0xFF9BAAFF) : const Color(0xFF515AE7),
+        ),
+        SurgeColorFamily.blueWhite => ink(
+          dark ? const Color(0xFF8EC6FF) : const Color(0xFF004F91),
+        ),
+        SurgeColorFamily.dynamicColor => ink(accent),
+      },
+      idle: idle,
+      paused: amber,
+      url: url,
+      file: gray
+          ? ink(primary)
+          : status(const Color(0xFF006B76), const Color(0xFF70D4DA)),
+      check: url,
+      idleGlow: switch (colors.family) {
+        SurgeColorFamily.grayBlack =>
+          dark ? const Color(0xFF777879) : const Color(0xFFAFB0B0),
+        SurgeColorFamily.blueWhite =>
+          dark ? const Color(0xFF678399) : const Color(0xFFA2C3DC),
+        SurgeColorFamily.dynamicColor => Color.lerp(idle, primary, .18)!,
+      },
+      connectedGlow: switch (colors.family) {
+        SurgeColorFamily.grayBlack =>
+          dark ? const Color(0xFF7274ED) : const Color(0xFF787EF3),
+        SurgeColorFamily.blueWhite =>
+          dark ? const Color(0xFF478FCC) : const Color(0xFF7AC2FA),
+        SurgeColorFamily.dynamicColor => Color.lerp(primary, colors.card, .32)!,
+      },
+      latencyGood: status(const Color(0xFF197349), const Color(0xFF79D69A)),
+      latencySlow: amber,
+      latencyFailed: status(const Color(0xFFB52C39), const Color(0xFFFF958E)),
+      selector: strategy(gray ? 183 : 199),
+      urlTest: strategy(gray ? 355 : 346),
+      fallback: strategy(gray ? 72 : 78),
+      loadBalance: strategy(gray ? 310 : 304),
+      relay: strategy(gray ? 278 : 261),
+    );
+  }
+
+  static SurgePalette lerp(SurgePalette a, SurgePalette b, double t) {
+    Color mix(Color first, Color last) => Color.lerp(first, last, t)!;
+    return SurgePalette._(
+      start: mix(a.start, b.start),
+      stop: mix(a.stop, b.stop),
+      connected: mix(a.connected, b.connected),
+      idle: mix(a.idle, b.idle),
+      paused: mix(a.paused, b.paused),
+      url: mix(a.url, b.url),
+      file: mix(a.file, b.file),
+      check: mix(a.check, b.check),
+      idleGlow: mix(a.idleGlow, b.idleGlow),
+      connectedGlow: mix(a.connectedGlow, b.connectedGlow),
+      latencyGood: mix(a.latencyGood, b.latencyGood),
+      latencySlow: mix(a.latencySlow, b.latencySlow),
+      latencyFailed: mix(a.latencyFailed, b.latencyFailed),
+      selector: mix(a.selector, b.selector),
+      urlTest: mix(a.urlTest, b.urlTest),
+      fallback: mix(a.fallback, b.fallback),
+      loadBalance: mix(a.loadBalance, b.loadBalance),
+      relay: mix(a.relay, b.relay),
+    );
+  }
+}
+
 @immutable
 class SurgeSemanticColors {
   const SurgeSemanticColors({
+    required this.palette,
     required this.connected,
     required this.connecting,
     required this.disconnected,
@@ -360,6 +564,7 @@ class SurgeSemanticColors {
     SurgeStateColors? state,
   }) {
     return SurgeSemanticColors(
+      palette: SurgePalette.fromColors(colors),
       connected: const Color(0xFF2FAA67),
       connecting: const Color(0xFF2FAA67),
       disconnected: colors.textSecondary,
@@ -392,6 +597,7 @@ class SurgeSemanticColors {
     );
   }
 
+  final SurgePalette palette;
   final Color connected;
   final Color connecting;
   final Color disconnected;
@@ -416,6 +622,7 @@ class SurgeSemanticColors {
     double t,
   ) {
     return SurgeSemanticColors(
+      palette: SurgePalette.lerp(a.palette, b.palette, t),
       connected: Color.lerp(a.connected, b.connected, t)!,
       connecting: Color.lerp(a.connecting, b.connecting, t)!,
       disconnected: Color.lerp(a.disconnected, b.disconnected, t)!,

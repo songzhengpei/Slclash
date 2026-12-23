@@ -90,6 +90,8 @@ class StaticThemeSpec {
     preset: StaticThemePreset.blueWhite,
     brightness: Brightness.light,
     colors: SurgeColors(
+      family: SurgeColorFamily.blueWhite,
+      brightness: Brightness.light,
       background: Color(0xFFF2F3F7),
       card: Color(0xFFFFFFFF),
       elevatedCard: Color(0xFFF8F9FC),
@@ -125,6 +127,8 @@ class StaticThemeSpec {
     preset: StaticThemePreset.blueWhite,
     brightness: Brightness.dark,
     colors: SurgeColors(
+      family: SurgeColorFamily.blueWhite,
+      brightness: Brightness.dark,
       background: Color(0xFF08090B),
       card: Color(0xFF17191D),
       elevatedCard: Color(0xFF202328),
@@ -160,6 +164,8 @@ class StaticThemeSpec {
     preset: StaticThemePreset.grayBlack,
     brightness: Brightness.light,
     colors: SurgeColors(
+      family: SurgeColorFamily.grayBlack,
+      brightness: Brightness.light,
       background: Color(0xFFF9F9F7),
       card: Color(0xFFFFFFFF),
       elevatedCard: Color(0xFFFCFCFA),
@@ -195,6 +201,8 @@ class StaticThemeSpec {
     preset: StaticThemePreset.grayBlack,
     brightness: Brightness.dark,
     colors: SurgeColors(
+      family: SurgeColorFamily.grayBlack,
+      brightness: Brightness.dark,
       background: Color(0xFF151515),
       card: Color(0xFF20201F),
       elevatedCard: Color(0xFF2B2B2A),

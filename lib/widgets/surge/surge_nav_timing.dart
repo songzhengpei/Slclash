@@ -1,7 +1,9 @@
 import 'package:flutter/animation.dart';
 
+import 'surge_tokens.dart' show SurgeDurations;
+
 abstract final class SurgeNavTiming {
-  static const duration = Duration(milliseconds: 300);
+  static const duration = SurgeDurations.page;
   static const curve = Cubic(0.24, 0.08, 0.20, 1.0);
 
   /// Signed distance in pages and the last observed speed in pages/second.
@@ -10,9 +12,11 @@ abstract final class SurgeNavTiming {
     double? velocity,
   }) {
     final distance = delta.abs();
+    final base = duration.inMilliseconds;
+    final extra = SurgeDurations.pageMax.inMilliseconds - base;
     final ms = distance < 1
-        ? 120 + (180 * distance).round()
-        : duration.inMilliseconds + (20 * (distance - 1).clamp(0, 2)).round();
+        ? 120 + ((base - 120) * distance).round()
+        : base + (extra * ((distance - 1) / 2).clamp(0, 1)).round();
     final time = Duration(milliseconds: ms);
     if (velocity == null || distance == 0) {
       return (duration: time, curve: curve);

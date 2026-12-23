@@ -44,36 +44,29 @@ class ApplicationState extends ConsumerState<Application> {
     },
   );
 
-  ColorScheme _getAppColorScheme({
-    required Brightness brightness,
-    required ThemeProps themeProps,
-  }) {
+  (ColorScheme, SurgeTheme) _resolveTheme(
+    Brightness brightness,
+    ThemeProps themeProps,
+  ) {
     if (!themeProps.dynamicColor) {
-      return StaticThemeSpec.resolve(
+      // Decode the saved preset only here. Painters can use SurgeTheme.family
+      // even when the primary is interpolating or matches a wallpaper color.
+      final spec = StaticThemeSpec.resolve(
         themeProps.primaryColor == legacyGraySeedColor
             ? StaticThemePreset.grayBlack
             : StaticThemePreset.blueWhite,
         brightness,
-      ).colorScheme;
+      );
+      return (
+        spec.colorScheme,
+        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+      );
     }
-    return ref.read(genColorSchemeProvider(brightness, color: null));
-  }
-
-  SurgeTheme _getSurgeTheme({
-    required Brightness brightness,
-    required ThemeProps themeProps,
-    required ColorScheme colorScheme,
-  }) {
-    if (themeProps.dynamicColor) {
-      return SurgeTheme.fromColorScheme(colorScheme);
-    }
-    final spec = StaticThemeSpec.resolve(
-      themeProps.primaryColor == legacyGraySeedColor
-          ? StaticThemePreset.grayBlack
-          : StaticThemePreset.blueWhite,
-      brightness,
-    );
-    return SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors);
+    final base = ref.read(genColorSchemeProvider(brightness, color: null));
+    final scheme = brightness == Brightness.dark
+        ? base.toPureBlack(themeProps.pureBlack)
+        : base;
+    return (scheme, SurgeTheme.fromColorScheme(scheme));
   }
 
   SystemUiOverlayStyle _getSystemUiOverlayStyle(SurgeTheme surge) {
@@ -171,20 +164,9 @@ class ApplicationState extends ConsumerState<Application> {
     required Brightness brightness,
     required ThemeProps themeProps,
   }) {
-    final baseColorScheme = _getAppColorScheme(
-      brightness: brightness,
-      themeProps: themeProps,
-    );
-    final colorScheme = brightness == Brightness.dark && themeProps.dynamicColor
-        ? baseColorScheme.toPureBlack(themeProps.pureBlack)
-        : baseColorScheme;
+    final (colorScheme, surge) = _resolveTheme(brightness, themeProps);
     final textTheme = buildSlclashTextTheme();
     final typography = SurgeTypography.fromTextTheme(textTheme);
-    final surge = _getSurgeTheme(
-      brightness: brightness,
-      themeProps: themeProps,
-      colorScheme: colorScheme,
-    );
     return ThemeData(
       useMaterial3: true,
       pageTransitionsTheme: _pageTransitionsTheme,
@@ -221,19 +203,17 @@ class ApplicationState extends ConsumerState<Application> {
         );
         final themeProps = ref.watch(themeSettingProvider);
         final currentBrightness = ref.watch(currentBrightnessProvider);
-        final overlayBaseColorScheme = _getAppColorScheme(
-          brightness: currentBrightness,
+        final light = _buildTheme(
+          brightness: Brightness.light,
           themeProps: themeProps,
         );
-        final overlayColorScheme =
-            currentBrightness == Brightness.dark && themeProps.dynamicColor
-            ? overlayBaseColorScheme.toPureBlack(themeProps.pureBlack)
-            : overlayBaseColorScheme;
-        final overlaySurge = _getSurgeTheme(
-          brightness: currentBrightness,
+        final dark = _buildTheme(
+          brightness: Brightness.dark,
           themeProps: themeProps,
-          colorScheme: overlayColorScheme,
         );
+        final overlaySurge =
+            (currentBrightness == Brightness.dark ? dark : light)
+                .extension<SurgeTheme>()!;
         return MaterialApp(
           debugShowCheckedModeBanner: false,
           navigatorKey: globalState.navigatorKey,
@@ -260,14 +240,8 @@ class ApplicationState extends ConsumerState<Application> {
           locale: utils.getLocaleForString(locale),
           supportedLocales: AppLocalizations.delegate.supportedLocales,
           themeMode: themeProps.themeMode,
-          theme: _buildTheme(
-            brightness: Brightness.light,
-            themeProps: themeProps,
-          ),
-          darkTheme: _buildTheme(
-            brightness: Brightness.dark,
-            themeProps: themeProps,
-          ),
+          theme: light,
+          darkTheme: dark,
           home: child!,
         );
       },
