@@ -53,7 +53,7 @@ Android arm64 上以下两个构建可使用运行体检。
 - 本机私有目录 `noBackupFilesDir/beta-diagnostics` 不参与系统备份。最多保留 7 天，总计 1 MB 以内。无自动上传、额外联网探测或定时唤醒，不持续抓取原始日志。
 - 仅导出版本、时段、缺口、固定类别、结果、次数和分档。操作票据仅在本机临时核对，同一来源的关联只留在内存。体检不收集网址、IP、网络名、订阅、节点、账号、设备标识、原始日志、响应、异常文本或堆栈。
 - `DiagnosticStore.kt` 的 V5 格式使用 `MAGIC = 0x53434405`。正式文件和临时文件各限 490,000 字节。耗时和内存分档用单字节索引存储，基础行每条 13 字节，最多 34,000 行、128 个未结束票据，任务分类预算最多 32 种。超出行数预算时淘汰最旧小时并登记缺口。等待项仅在读取时计算。
-- Kotlin `DiagnosticEvent.kt` 和 Dart `beta_diagnostics.dart` 的事件、操作、耗时与内存分档须匹配。`vpnStarted` 起为原生事件，Dart 不可写入。Dart 的 `core` 不建持久票据。增加分类时核对 `report.dart` 的标签、优先级、分母及容量。磁盘按枚举序号编码，改变旧序号或布局需更新 `MAGIC`。
+- Kotlin `DiagnosticEvent.kt` 和 Dart [`diagnostic_types.dart`](../lib/services/diagnostics/diagnostic_types.dart) 的事件、操作、耗时与内存分档须匹配。`vpnStarted` 起为原生事件，Dart 不可写入。Dart 的 `core` 不建持久票据。增加分类时核对 `report.dart` 的标签、优先级、分母及容量。磁盘按枚举序号编码，改变旧序号或布局需更新 `MAGIC`。
 - `slclash/beta_diagnostics` 通道以 `begin` 开始，`finish` 同时提交结果和关闭票据，`end` 只关闭。独立事件走 `record`，仅允许指定统计事件批量计数，范围 1 至 1,000,000。连续失败按最大值合并。等待与中断的 `tasks` 明细只接受固定任务类型。清空和关闭须阻止旧任务回写。
 
 ## 针对性验证
