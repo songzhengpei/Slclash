@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:drift/native.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/agent/mcp_settings.dart';
 import 'package:fl_clash/services/backup/restore_service.dart';
 import 'package:fl_clash/services/backup/unified_backup_service.dart';
 import 'package:fl_clash/services/backup/worker_v1_parser.dart';
@@ -12,6 +13,7 @@ import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/services/unified_backup_export/source_snapshot.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yaml/yaml.dart';
 
 const _profile = Profile(
@@ -133,6 +135,26 @@ void main() {
       expect(profile.url, isEmpty);
     },
   );
+
+  test('device MCP preferences stay outside the unified archive', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = McpSettingsStore();
+    const token = 'fixture-only-local-mcp-marker';
+    await settings.save(const McpSettings(bearerToken: token));
+    expect((await settings.load()).bearerToken, token);
+
+    final archive = const WorkerV1Parser().parse(await backup());
+    expect(archive.files, contains('manifest.json'));
+    expect(archive.files, contains('config.yaml'));
+    for (final entry in archive.files.entries) {
+      final contents = utf8.decode(entry.value, allowMalformed: true);
+      for (final marker in [token, 'slclash_mcp_settings_v1']) {
+        expect(entry.key, isNot(contains(marker)));
+        expect(contents, isNot(contains(marker)), reason: entry.key);
+      }
+    }
+    expect((await settings.load()).bearerToken, token);
+  });
 
   test('reject unsafe paths before runtime lookup', () async {
     for (final path in [

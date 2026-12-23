@@ -2,9 +2,11 @@ package com.follow.clash.common
 
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.Executors
+import java.util.zip.CRC32
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -291,6 +293,36 @@ class BetaDiagnosticsTest {
         val unavailable = disk.query { throw SecurityException() }
         assertEquals(false, unavailable.report["exitHistoryAvailable"])
         assertEquals(true, unavailable.report["enabled"])
+    }
+
+    @Test
+    fun incompatibleLedgerCannotCarryConsentAcrossVersions() {
+        val generation = store().query(enable = true).generation
+        assertNotEquals(0L, generation)
+        val oldBatch = Batch(generation, listOf(Observation(ip, clock)), 0)
+        store().append(oldBatch)
+        assertEquals(generation, store().generation())
+        assertEquals(1, store().query().rows.single()["count"])
+
+        // Change only the format marker. Keep the checksum valid to isolate version handling.
+        val summary = File(folder, "summary")
+        val bytes = summary.readBytes()
+        val buffer = ByteBuffer.wrap(bytes)
+        assertEquals(0x53434405, buffer.getInt(0))
+        buffer.putInt(0, 0x53434404)
+        val checksumOffset = bytes.size - Long.SIZE_BYTES
+        val checksum = CRC32().apply { update(bytes, 0, checksumOffset) }
+        buffer.putLong(checksumOffset, checksum.value)
+        summary.writeBytes(bytes)
+
+        assertEquals(0L, store().generation())
+        assertFalse(summary.exists())
+        assertEquals(false, store().query().report["enabled"])
+        val fresh = store().query(enable = true)
+        assertNotEquals(0L, fresh.generation)
+        assertNotEquals(generation, fresh.generation)
+        store().append(oldBatch)
+        assertTrue(store().query().rows.isEmpty())
     }
 
     @Test

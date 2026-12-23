@@ -52,6 +52,13 @@ void main() {
         overrideDns: true,
         themeProps: defaultThemeProps,
       ).toJson()..['version'] = 3;
+      config.remove('appSettingProps');
+      config['appSetting'] = {
+        'autoLaunch': true,
+        'autoRun': true,
+        'dashboardWidgets': ['tunButton', 'systemProxyButton'],
+      };
+      config['vpnProps'] = {'systemProxy': false};
       final archive = Archive()
         ..addFile(
           ArchiveFile.bytes('database.sqlite', await oldDbFile.readAsBytes()),
@@ -82,6 +89,12 @@ void main() {
         'Legacy Group',
       );
       expect(result.config?.overrideDns, true);
+      expect(result.config?.appSettingProps.autoRun, isTrue);
+      expect(result.config?.appSettingProps.dashboardWidgets, [
+        DashboardWidget.tunButton,
+        DashboardWidget.systemProxyButton,
+      ]);
+      expect(result.config?.vpnProps.systemProxy, isFalse);
     },
   );
 
