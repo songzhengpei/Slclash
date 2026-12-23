@@ -14,7 +14,7 @@ import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules_rows.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/widgets.dart';
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;

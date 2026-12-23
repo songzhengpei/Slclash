@@ -80,7 +80,7 @@ Future<ProviderContainer> _renewed(
           ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
           child: child!,
         ),
-        home: const SmartPauseApplicationsPage(renewal: true),
+        home: const SmartPauseApplicationsPage(),
       ),
     ),
   );
@@ -265,26 +265,26 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Trigger apps'), findsOneWidget);
+      final card = find.byKey(const Key('usage-access-button'));
       expect(
-        tester.getTopLeft(find.text('Usage access')).dx,
-        tester
-            .getTopLeft(
-              find.text('For apps that check for a VPN when opening.'),
-            )
-            .dx,
-        reason: 'Permission title and explanation share the page alignment',
+        find.descendant(of: card, matching: find.text('Usage access')),
+        findsOneWidget,
       );
-      expect(find.text('Authorize'), findsOneWidget);
       expect(
-        tester
-            .widget<SurgeStatusButton>(
-              find.byKey(const Key('usage-access-button')),
-            )
-            .isActive,
-        isFalse,
+        find.descendant(of: card, matching: find.text('Not granted')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.textContaining(
+            'Resume 30 seconds after leaving, unless on a trusted network.',
+          ),
+        ),
+        findsOneWidget,
       );
       expect(find.byType(PackageSelectionList), findsOneWidget);
-      expect(find.byType(Divider), findsOneWidget);
+      expect(find.text('0 selected'), findsOneWidget);
       await tester.tap(find.text('App A'));
       await tester.pump();
       await tester.tap(find.text('App B'));
@@ -299,7 +299,8 @@ void main() {
       expect(container.read(vpnSettingProvider).smartAutoStopApplications, [
         'app.b',
       ]);
-      await tester.tap(find.text('Authorize'));
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.tap(card);
       await tester.pumpAndSettle();
       expect(calls, contains('openUsageAccessSettings'));
       permission = true;
@@ -307,20 +308,15 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('Granted'), findsOneWidget);
-      final buttonCenter = tester.getCenter(
-        find.byKey(const Key('usage-access-button')),
-      );
-      final labelCenter = tester.getCenter(find.text('Granted'));
-      expect(labelCenter.dx, closeTo(buttonCenter.dx, 0.1));
-      expect(labelCenter.dy, closeTo(buttonCenter.dy, 0.1));
+      expect(find.text('Not granted'), findsNothing);
       expect(
-        tester
-            .widget<SurgeStatusButton>(
-              find.byKey(const Key('usage-access-button')),
-            )
-            .isActive,
+        tester.getRect(card).contains(tester.getCenter(find.text('Granted'))),
         isTrue,
       );
+      expect(container.read(vpnSettingProvider).smartAutoStopApplications, [
+        'app.b',
+      ]);
+      expect(container.read(vpnSettingProvider).smartAutoStopNetworks, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
@@ -368,7 +364,9 @@ void main() {
               ).copyWith(textScaler: const TextScaler.linear(1.5)),
               child: child!,
             ),
-            home: const Scaffold(body: NetworkSmartPauseGroup(key: Key('smart-pause-section'))),
+            home: const Scaffold(
+              body: NetworkSmartPauseGroup(key: Key('smart-pause-section')),
+            ),
           ),
         ),
       );

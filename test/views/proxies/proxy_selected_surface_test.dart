@@ -4,7 +4,6 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
-import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/views/proxies/proxy_selected_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -20,8 +19,7 @@ void main() {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
 
-  test('compact selection changes weight alone and remains profile-only', () {
-    expect(proxyHierarchyEnabled, isFalse);
+  test('compact selection changes weight alone', () {
     final normal = typography.compactRowTitle;
     final selected = typography.selectedCompactRowTitle;
     expect(selected.fontWeight!.value, greaterThan(normal.fontWeight!.value));

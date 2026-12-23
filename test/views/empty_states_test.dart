@@ -37,6 +37,31 @@ Widget _host(StaticThemeSpec spec, Widget child) {
 }
 
 void main() {
+  testWidgets(
+    'compact empty pages fill available space unless the sheet wraps content',
+    (tester) async {
+      for (final wrap in [false, true]) {
+        await tester.pumpWidget(
+          _host(
+            StaticThemeSpec.grayBlackLight,
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: NullStatus(
+                  label: 'No entries',
+                  compact: true,
+                  shrinkWrap: wrap,
+                ),
+              ),
+            ),
+          ),
+        );
+        final height = tester.getSize(find.byType(NullStatus)).height;
+        expect(height, wrap ? lessThan(200) : equals(420));
+      }
+    },
+  );
+
   for (final spec in [
     StaticThemeSpec.grayBlackLight,
     StaticThemeSpec.grayBlackDark,
@@ -48,8 +73,6 @@ void main() {
         const size = Size(384, 854);
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        debugRenewProfiles = true;
-        addTearDown(() => debugRenewProfiles = null);
         final container = ProviderContainer(
           overrides: [
             viewSizeProvider.overrideWithBuild((_, _) => size),
@@ -67,12 +90,15 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: _host(spec, const ProfilesView(renewEmpty: true)),
+            child: _host(spec, const ProfilesView()),
           ),
         );
         await tester.pumpAndSettle();
         expect(find.byType(ProfilesToolbar), findsOneWidget);
-        expect(find.byType(ProfileEmptyIllustration), findsNothing);
+        expect(
+          tester.widget<NullStatus>(find.byType(NullStatus)).emptyIcon,
+          SurgeIcons.profiles,
+        );
         expect(find.text('暂无订阅'), findsOneWidget);
         expect(find.text('添加订阅'), findsOneWidget);
         await tester.tap(find.text('添加订阅'));
@@ -99,7 +125,7 @@ void main() {
       ) async {
         for (final filtered in [false, true]) {
           await tester.pumpWidget(
-            _host(spec, ApplicationsEmpty(filtered: filtered, renewed: true)),
+            _host(spec, ApplicationsEmpty(filtered: filtered)),
           );
           await tester.pumpAndSettle();
           expect(find.text(filtered ? '没有匹配的应用' : '暂无应用'), findsOneWidget);

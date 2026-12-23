@@ -804,22 +804,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('节点体检'), findsOneWidget);
-      expect(find.byKey(const Key('media-check-header-icon')), findsOneWidget);
-      expect(
-        tester.getSize(find.byKey(const Key('media-check-run-button'))),
-        const Size(48, 48),
-      );
+      expect(find.text('流媒体检测'), findsOneWidget);
+      final run = find.byKey(const Key('media-check-run-button'));
+      expect(tester.getSize(run).width, greaterThanOrEqualTo(88));
+      expect(tester.getSize(run).height, greaterThanOrEqualTo(38));
       expect(find.text('Daily'), findsOneWidget);
       expect(find.text('GPT'), findsWidgets);
       expect(find.text('YouTube'), findsWidgets);
       expect(find.text('健康'), findsWidgets);
-      expect(find.text('检测结果会展示在这里'), findsOneWidget);
+      expect(find.text('尚未检测 GPT'), findsOneWidget);
       // Historical JP + unavailable stays in the sorted candidate group,
       // but the live metric must count only the other, confirmed CN sample.
-      final metric = find
-          .ancestor(of: find.text('送中候选'), matching: find.byType(Row))
-          .first;
+      final metric = find.byKey(const ValueKey('media-mode-youtube'));
+      expect(
+        find.descendant(of: metric, matching: find.text('确认送中')),
+        findsOneWidget,
+      );
       expect(
         find.descendant(of: metric, matching: find.text('1')),
         findsOneWidget,

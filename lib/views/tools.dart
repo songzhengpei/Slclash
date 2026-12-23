@@ -141,7 +141,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     final selected = await globalState.showCommonDialog<String>(
       context: context,
       child: OptionsDialog<String>(
-        renewal: false,
+        grouped: false,
         title: context.appLocalizations.language,
         value: current ?? '',
         options: [
@@ -153,9 +153,9 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ),
     );
     if (!mounted || selected == null || selected == (current ?? '')) return;
-    ref.read(appSettingProvider.notifier).update(
-      (s) => s.copyWith(locale: selected.isEmpty ? null : selected),
-    );
+    ref
+        .read(appSettingProvider.notifier)
+        .update((s) => s.copyWith(locale: selected.isEmpty ? null : selected));
   }
 
   String _localeLabel(String? locale) {
@@ -415,7 +415,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         ),
         body: groups.isEmpty
             ? NullStatus(
-                renewed: true,
                 emptyIcon: SurgeIcons.search,
                 label: copy('没有匹配的工具', 'No matching tools'),
                 description: copy(

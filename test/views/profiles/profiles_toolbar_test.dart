@@ -39,7 +39,6 @@ Widget _host(Widget toolbar, bool zh) {
     home: ProviderScope(
       overrides: [overlayTopOffsetProvider.overrideWithValue(56)],
       child: StatusManager(
-        renewal: true,
         child: Scaffold(
           appBar: AppBar(title: const Text('配置'), actions: [toolbar]),
         ),

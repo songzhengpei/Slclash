@@ -207,7 +207,6 @@ class _EffectiveRulesPageState extends State<EffectiveRulesPage> {
           Expanded(
             child: count == 0
                 ? NullStatus(
-                    renewed: true,
                     label: matches == null
                         ? t('当前订阅没有分流规则', 'No rules')
                         : t('没有匹配的规则', 'No matching rules'),

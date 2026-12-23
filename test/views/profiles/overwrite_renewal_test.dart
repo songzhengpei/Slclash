@@ -188,9 +188,9 @@ Future<ProviderContainer> _mount(
   return container;
 }
 
-const _home = OverwriteView(profileId: 7, renewal: true);
-const _proxyGroups = CustomProxyGroupsView(7, renewal: true);
-const _customRules = CustomRulesView(7, renewal: true);
+const _home = OverwriteView(profileId: 7);
+const _proxyGroups = CustomProxyGroupsView(7);
+const _customRules = CustomRulesView(7);
 
 void _testPage(String name, Future<void> Function(WidgetTester) body) {
   testWidgets(name, (tester) async {

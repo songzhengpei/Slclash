@@ -38,7 +38,7 @@ void main() {
                       alignment: Alignment.bottomCenter,
                       child: SheetSurface(
                         finish: SheetFinish.layered,
-                        glass04: true,
+
                         color: dark ? Colors.black : Colors.white,
                         header: const SizedBox(width: 320, height: 54),
                         body: const SizedBox(width: 320, height: 126),

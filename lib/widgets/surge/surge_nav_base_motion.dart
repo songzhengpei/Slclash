@@ -206,7 +206,6 @@ Widget _movingBase(
   required List<SurgeBottomNavItem> items,
   required _BasePalette palette,
   required bool dark,
-  required bool lens,
   required Widget resting,
   required Widget moving,
 }) {
@@ -218,35 +217,25 @@ Widget _movingBase(
       borderRadius: _baseMarkRadius,
       border: Border.all(
         width: .6,
-        color: lens
-            ? Colors.black.withValues(alpha: dark ? .16 : .075)
-            : Color(dark ? 0x22C5DCF1 : 0x22738BA4),
+        color: Colors.black.withValues(alpha: dark ? .16 : .075),
       ),
     ),
   );
-  final mark = lens
-      ? SurgeSelectionLens(
-          radius: _baseMarkRadius.topLeft.x,
-          film: palette.fill,
-          navigationLimit: palette.limit,
-          dark: dark,
-          child: film,
-        )
-      : film;
+  final mark = SurgeSelectionLens(
+    radius: _baseMarkRadius.topLeft.x,
+    film: palette.fill,
+    navigationLimit: palette.limit,
+    dark: dark,
+    child: film,
+  );
   // The overlay is a sibling of the InkWells. Give it the same text
   // defaults as their Material, including when the bar sits above a route.
   Widget glyph(int i, bool selected) => KeyedSubtree(
     key: ValueKey(selected),
     child: _baseContent(context, items[i], selected, palette, inverted: true),
   );
-  final normal = [
-    for (var i = 0; i < items.length; i++)
-      if (lens || i != index) glyph(i, false) else const SizedBox(),
-  ];
-  final active = [
-    for (var i = 0; i < items.length; i++)
-      if (lens || i == index) glyph(i, true) else const SizedBox(),
-  ];
+  final normal = [for (var i = 0; i < items.length; i++) glyph(i, false)];
+  final active = [for (var i = 0; i < items.length; i++) glyph(i, true)];
   Widget foreground(Set<int> filled, double position) => Material(
     type: MaterialType.transparency,
     child: Row(
@@ -255,7 +244,7 @@ Widget _movingBase(
           Expanded(
             // Only a passing outline that becomes the new destination
             // while already visible needs a transition inside the mask.
-            child: lens && (position - i).abs() < 1
+            child: (position - i).abs() < 1
                 ? AnimatedSwitcher(
                     duration: SurgeMotion.press,
                     child: filled.contains(i) ? active[i] : normal[i],
@@ -271,7 +260,6 @@ Widget _movingBase(
     builder: (context, constraints) {
       final step = constraints.maxWidth / items.length;
 
-      final standard = lens ? null : foreground({index}, index.toDouble());
       Widget frame(BuildContext context, double? progress, Widget? _) {
         final settled = disabled || progress == null;
         final position = settled ? index.toDouble() : progress;
@@ -297,13 +285,12 @@ Widget _movingBase(
                 child: IgnorePointer(
                   child: ClipRRect(
                     clipper: _BaseClip(rect),
-                    child: standard ?? foreground(filled, position),
+                    child: foreground(filled, position),
                   ),
                 ),
               ),
           ],
         );
-        if (!lens) return stack(const {}, bounds);
         return _LensFrame(
           target: index,
           position: settled ? null : position,

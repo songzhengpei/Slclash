@@ -2,7 +2,6 @@ import 'launcher_icon.dart';
 import 'tool_detail.dart';
 import 'dart:async';
 
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -13,8 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class AboutView extends StatelessWidget {
-  const AboutView({super.key, this.renewal = useR44});
-  final bool renewal;
+  const AboutView({super.key});
 
   static const _unknown = 'unknown';
 
@@ -65,43 +63,6 @@ class AboutView extends StatelessWidget {
     );
   }
 
-  Widget _buildMoreSection(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return SurgeSection(
-      title: appLocalizations.more,
-      margin: EdgeInsets.zero,
-      showDividers: true,
-      children: [
-        _AboutLinkItem(
-          icon: SurgeIcons.systemUpdate,
-          title: appLocalizations.checkUpdate,
-          onTap: () => _checkUpdate(context),
-        ),
-        _AboutLinkItem(
-          icon: SurgeIcons.newRelease,
-          title: appLocalizations.changelog,
-          onTap: () => _showChangelog(context),
-        ),
-        _AboutLinkItem(
-          icon: SurgeIcons.code,
-          title: appLocalizations.upstreamProject,
-          onTap: () =>
-              globalState.openUrl('https://github.com/chen08209/FlClash'),
-        ),
-        _AboutLinkItem(
-          icon: SurgeIcons.proxyGroup,
-          title: appLocalizations.project,
-          onTap: () => globalState.openUrl('https://github.com/$repository'),
-        ),
-        _AboutLinkItem(
-          icon: SurgeIcons.memory,
-          title: appLocalizations.core,
-          onTap: () => globalState.openUrl(_coreSourceUrl),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
@@ -111,248 +72,90 @@ class AboutView extends StatelessWidget {
     final date = _known(_coreReleaseDate);
     return CommonScaffold(
       title: appLocalizations.about,
-      backgroundColor: renewal ? surge.background : null,
-      body: renewal
-          ? ToolDetailList(
-              children: [
-                Consumer(
-                  builder: (_, ref, _) => _DeveloperModeDetector(
-                    onEnterDeveloperMode: () {
-                      ref
-                          .read(appSettingProvider.notifier)
-                          .update(
-                            (state) => state.copyWith(developerMode: true),
-                          );
-                      context.showNotifier(
-                        appLocalizations.developerModeEnableTip,
-                      );
-                    },
+      backgroundColor: surge.background,
+      body: ToolDetailList(
+        children: [
+          Consumer(
+            builder: (_, ref, _) => _DeveloperModeDetector(
+              onEnterDeveloperMode: () {
+                ref
+                    .read(appSettingProvider.notifier)
+                    .update((state) => state.copyWith(developerMode: true));
+                context.showNotifier(appLocalizations.developerModeEnableTip);
+              },
 
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
-                      child: Column(
-                        children: [
-                          const CurrentLauncherIcon(size: 76),
-                          const SizedBox(height: 12),
-                          Text(
-                            appName,
-                            style: context.typography.screenTitle.copyWith(
-                              color: surge.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            globalState.packageInfo.version,
-                            style: context.typography.itemLabel.copyWith(
-                              color: surge.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            appLocalizations.aboutDescription,
-                            textAlign: TextAlign.center,
-                            style: context.typography.supporting.copyWith(
-                              color: surge.textSecondary,
-                            ),
-                          ),
-                        ],
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
+                child: Column(
+                  children: [
+                    const CurrentLauncherIcon(size: 76),
+                    const SizedBox(height: 12),
+                    Text(
+                      appName,
+                      style: context.typography.screenTitle.copyWith(
+                        color: surge.textPrimary,
                       ),
                     ),
-                  ),
-                ),
-                ToolDetailGroup(
-                  children: [
-                    ToolDetailRow(
-                      ToolSymbol.update,
-                      appLocalizations.checkUpdate,
-                      onTap: () => _checkUpdate(context),
+                    const SizedBox(height: 4),
+                    Text(
+                      globalState.packageInfo.version,
+                      style: context.typography.itemLabel.copyWith(
+                        color: surge.textSecondary,
+                      ),
                     ),
-                    ToolDetailRow(
-                      ToolSymbol.changes,
-                      appLocalizations.changelog,
-                      onTap: () => _showChangelog(context),
+                    const SizedBox(height: 12),
+                    Text(
+                      appLocalizations.aboutDescription,
+                      textAlign: TextAlign.center,
+                      style: context.typography.supporting.copyWith(
+                        color: surge.textSecondary,
+                      ),
                     ),
                   ],
                 ),
-                ToolDetailGroup(
-                  children: [
-                    ToolDetailRow(
-                      ToolSymbol.code,
-                      appLocalizations.upstreamProject,
-                      detail: 'FlClash',
-                      onTap: () => globalState.openUrl(
-                        'https://github.com/chen08209/FlClash',
-                      ),
-                    ),
-                    ToolDetailRow(
-                      ToolSymbol.project,
-                      appLocalizations.project,
-                      detail: appName,
-                      onTap: () =>
-                          globalState.openUrl('https://github.com/$repository'),
-                    ),
-                    ToolDetailRow(
-                      ToolSymbol.core,
-                      appLocalizations.core,
-                      detail: date == null ? core : null,
-                      subtitle: date == null ? null : '$core · $date',
-                      onTap: () => globalState.openUrl(_coreSourceUrl),
-                    ),
-                  ],
-                ),
-              ],
-            )
-          : ColoredBox(
-              color: surge.background,
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  16,
-                  16,
-                  32 + MediaQuery.paddingOf(context).bottom,
-                ),
-                children: [
-                  SurgeCard(
-                    borderRadius: 18,
-                    shadow: true,
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Consumer(
-                          builder: (_, ref, _) {
-                            return _DeveloperModeDetector(
-                              child: Row(
-                                children: [
-                                  const CurrentLauncherIcon(size: 58),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          appName,
-                                          style: context.typography.appBarTitle
-                                              .copyWith(
-                                                color: surge.textPrimary,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 5),
-                                        Text(
-                                          globalState.packageInfo.version,
-                                          style: context.typography.supporting
-                                              .copyWith(
-                                                color: surge.textSecondary,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          appLocalizations.coreReleaseInfo(
-                                            _coreVersion,
-                                            _coreReleaseDate,
-                                          ),
-                                          style: context.typography.supporting
-                                              .copyWith(
-                                                color: surge.textSecondary,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              onEnterDeveloperMode: () {
-                                ref
-                                    .read(appSettingProvider.notifier)
-                                    .update(
-                                      (state) =>
-                                          state.copyWith(developerMode: true),
-                                    );
-                                context.showNotifier(
-                                  appLocalizations.developerModeEnableTip,
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        Divider(height: 0, color: surge.separator),
-                        const SizedBox(height: 12),
-                        Text(
-                          appLocalizations.aboutDescription,
-                          style: context.typography.supporting.copyWith(
-                            color: surge.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildMoreSection(context),
-                ],
               ),
             ),
-    );
-  }
-}
-
-class _AboutLinkItem extends StatelessWidget {
-  const _AboutLinkItem({
-    required this.icon,
-    required this.title,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 56,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox.square(
-                  dimension: 28,
-                  child: Center(
-                    child: SlIcon(icon, size: 20, color: surge.primary),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    style: context.typography.rowTitle.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                SizedBox.square(
-                  dimension: 28,
-                  child: Center(
-                    child: SlIcon(
-                      SurgeIcons.openInNew,
-                      size: 18,
-                      color: surge.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
           ),
-        ),
+          ToolDetailGroup(
+            children: [
+              ToolDetailRow(
+                ToolSymbol.update,
+                appLocalizations.checkUpdate,
+                onTap: () => _checkUpdate(context),
+              ),
+              ToolDetailRow(
+                ToolSymbol.changes,
+                appLocalizations.changelog,
+                onTap: () => _showChangelog(context),
+              ),
+            ],
+          ),
+          ToolDetailGroup(
+            children: [
+              ToolDetailRow(
+                ToolSymbol.code,
+                appLocalizations.upstreamProject,
+                detail: 'FlClash',
+                onTap: () =>
+                    globalState.openUrl('https://github.com/chen08209/FlClash'),
+              ),
+              ToolDetailRow(
+                ToolSymbol.project,
+                appLocalizations.project,
+                detail: appName,
+                onTap: () =>
+                    globalState.openUrl('https://github.com/$repository'),
+              ),
+              ToolDetailRow(
+                ToolSymbol.core,
+                appLocalizations.core,
+                detail: date == null ? core : null,
+                subtitle: date == null ? null : '$core · $date',
+                onTap: () => globalState.openUrl(_coreSourceUrl),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

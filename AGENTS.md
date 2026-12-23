@@ -4,7 +4,7 @@
 
 ## 范围
 
-- SlClash 是供个人使用的 Android 代理客户端，只维护 `arm64-v8a`。桌面平台、系统托盘、桌面热键、系统代理、Rust IPC 和其他 ABI 均不在范围内。
+- SlClash 是供个人使用的 Android 代理客户端，只维护 `arm64-v8a`。桌面平台、系统托盘、桌面热键、桌面系统代理、Rust IPC 和其他 ABI 均不在范围内。保留 Android VPN 的 `systemProxy` 设置与行为。
 - 日常开发在 `beta`。正式发布以 `main` 上的提交为准。
 - Flutter 在 `lib/`，原生 VPN 在 `android/`，Go 包装层在 `core/`。构建依赖 `plugins/setup/`、`plugins/wifi_ssid/` 和 `core/Clash.Meta` 子模块。
 - 以当前代码、测试和工作流为准。文档只维护现行约束和操作方法。

@@ -65,7 +65,6 @@ void main() {
             child: const SheetProvider(
               type: SheetType.bottomSheet,
               child: DashboardNodeSelectionSheet(
-                renewed: true,
                 group: Group(
                   type: GroupType.Selector,
                   name: 'Demo',

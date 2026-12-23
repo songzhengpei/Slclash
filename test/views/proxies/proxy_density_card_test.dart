@@ -11,7 +11,6 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/card.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/views/proxies/proxy_header_detail.dart';
-import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/text.dart';
 import 'package:flutter/material.dart';
@@ -47,25 +46,22 @@ Widget _host(
 }
 
 void main() {
-  testWidgets('renewed single column preserves distinct numeric ends', (
-    tester,
-  ) async {
+  testWidgets('single column preserves distinct numeric ends', (tester) async {
     const path = '模拟 · 山岚 Horizon · 同名长路径对照 · Bluebird Panorama · 末尾';
     const mixed = '🇨🇳 测试 👩🏽‍💻 é Example long label';
-    for (final (prefix, digits, scale, renewal) in [
-      (path, '06', 1.0, true),
-      (path, '07', 1.0, true),
-      (path, '01234567', 1.2, true),
-      (mixed, '08', 1.2, true),
-      (mixed, '012345678901234567890123456789', 1.2, true),
-      ('短', '01', 1.2, true),
-      (path, '06', 1.0, false),
-      (path, 'East', 1.0, true),
+    for (final (prefix, digits, scale) in [
+      (path, '06', 1.0),
+      (path, '07', 1.0),
+      (path, '01234567', 1.2),
+      (mixed, '08', 1.2),
+      (mixed, '012345678901234567890123456789', 1.2),
+      ('短', '01', 1.2),
+      (path, 'East', 1.0),
     ]) {
       final name = '$prefix $digits';
       await tester.pumpWidget(
         ProviderScope(
-          key: ValueKey((name, renewal)),
+          key: ValueKey(name),
           overrides: [
             selectedProxyNameProvider.overrideWith((_, _) => name),
             realSelectedProxyStateProvider(
@@ -91,7 +87,6 @@ void main() {
                     proxy: Proxy(name: name, type: 'Socks5'),
                     groupType: GroupType.Selector,
                     type: ProxyCardType.min,
-                    renewal: renewal,
                   ),
                 );
               },
@@ -103,7 +98,7 @@ void main() {
       await tester.pumpAndSettle();
       final title = find.byType(EmojiText);
       final label = tester.widget<EmojiText>(title).text;
-      if (!renewal || digits == 'East' || prefix == '短') {
+      if (digits == 'East' || prefix == '短') {
         expect(label, name);
       } else {
         final parts = label.split('…');
@@ -135,7 +130,7 @@ void main() {
       expect(find.text('9999 ms'), findsOneWidget);
       expect(
         tester.getTopRight(title).dx,
-        lessThan(tester.getTopLeft(find.byType(SurgeDelayPill)).dx),
+        lessThan(tester.getTopLeft(find.byType(ProxyDelayPill)).dx),
       );
       expect(tester.takeException(), isNull);
     }
@@ -181,7 +176,7 @@ void main() {
           expect(find.text('Selector'), findsNothing);
           expect(
             tester.widgetList<EmojiText>(find.byType(EmojiText)).last.text,
-            '03',
+            endsWith('…03'),
           );
           expect(
             find.bySemanticsLabel(
@@ -203,53 +198,50 @@ void main() {
     },
   );
 
-  test(
-    'dense header stays profile only',
-    () => expect(proxyDensityEnabled, isFalse),
-  );
-  testWidgets('all group types use one baseline and unboxed English names', (
-    tester,
-  ) async {
-    for (final spec in StaticThemeSpec.values) {
-      for (final type in GroupType.values) {
-        await tester.pumpWidget(
-          _host(
-            SizedBox(
-              width: 240,
-              child: ProxyGroupTitle(name: 'A', type: type, dense: true),
+  testWidgets(
+    'all group types use an optical baseline and unboxed English names',
+    (tester) async {
+      for (final spec in StaticThemeSpec.values) {
+        for (final type in GroupType.values) {
+          await tester.pumpWidget(
+            _host(
+              SizedBox(
+                width: 240,
+                child: ProxyGroupTitle(name: 'A', type: type),
+              ),
+              spec: spec,
             ),
-            spec: spec,
-          ),
-        );
-        await tester.pump();
-        final title = find.byType(EmojiText);
-        final tag = find.text(type.name);
-        expect(
-          tester.getTopLeft(tag).dx - tester.getTopRight(title).dx,
-          closeTo(8, .01),
-        );
-        double baseline(Finder element) {
-          final box = tester.renderObject<RenderBox>(element);
-          return tester.getTopLeft(element).dy +
-              box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
-        }
+          );
+          await tester.pump();
+          final title = find.byType(EmojiText);
+          final tag = find.text(type.name);
+          expect(
+            tester.getTopLeft(tag).dx - tester.getTopRight(title).dx,
+            closeTo(8, .01),
+          );
+          double baseline(Finder element) {
+            final box = tester.renderObject<RenderBox>(element);
+            return tester.getTopLeft(element).dy +
+                box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+          }
 
-        expect(baseline(title), closeTo(baseline(tag), .01));
-        expect(
-          find.descendant(
-            of: find.byType(ProxyGroupTitle),
-            matching: find.byType(DecoratedBox),
-          ),
-          findsNothing,
-        );
-        final a =
-            tester.widget<Text>(tag).style!.color!.computeLuminance() + .05;
-        final b = spec.colors.card.computeLuminance() + .05;
-        expect(math.max(a / b, b / a), greaterThanOrEqualTo(4.5));
-        expect(find.bySemanticsLabel('A, ${type.name}'), findsOneWidget);
+          expect(baseline(title) - baseline(tag), closeTo(.66, .01));
+          expect(
+            find.descendant(
+              of: find.byType(ProxyGroupTitle),
+              matching: find.byType(DecoratedBox),
+            ),
+            findsNothing,
+          );
+          final a =
+              tester.widget<Text>(tag).style!.color!.computeLuminance() + .05;
+          final b = spec.colors.card.computeLuminance() + .05;
+          expect(math.max(a / b, b / a), greaterThanOrEqualTo(4.5));
+          expect(find.bySemanticsLabel('A, ${type.name}'), findsOneWidget);
+        }
       }
-    }
-  });
+    },
+  );
 
   testWidgets(
     'compact card preserves suffix, selection, fixed mark and full delay',
@@ -308,7 +300,7 @@ void main() {
         expect(find.byIcon(SurgeIcons.autoAwesome), findsOneWidget);
         expect(
           tester.widgetList<EmojiText>(find.byType(EmojiText)).last.text,
-          '0123',
+          endsWith('…0123'),
         );
         final pill = find.byType(ProxyDelayPill);
         expect(pill.hitTestable(), findsOneWidget);

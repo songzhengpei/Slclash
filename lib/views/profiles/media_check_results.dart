@@ -1,7 +1,7 @@
 part of 'media_check.dart';
 
-class _R39ResultHeading extends StatelessWidget {
-  const _R39ResultHeading({
+class _MediaResultHeading extends StatelessWidget {
+  const _MediaResultHeading({
     required this.title,
     required this.filter,
     this.lastCachedAt,
@@ -80,8 +80,8 @@ class _R39ResultHeading extends StatelessWidget {
   }
 }
 
-class _R39EmptyResultCard extends StatelessWidget {
-  const _R39EmptyResultCard({
+class _MediaEmptyResultCard extends StatelessWidget {
+  const _MediaEmptyResultCard({
     required this.title,
     required this.message,
     required this.filter,
@@ -112,9 +112,7 @@ class _R39EmptyResultCard extends StatelessWidget {
     return switch (filter) {
       _MediaCheckFilter.chatGPT => (
         zh ? '尚未检测 GPT' : 'GPT not checked yet',
-        zh
-            ? '点「$start」查看节点的出口地区'
-            : 'Tap $start to check node exit regions.',
+        zh ? '点「$start」查看节点的出口地区' : 'Tap $start to check node exit regions.',
       ),
       _MediaCheckFilter.youTubeCN => (
         zh ? '尚未检测 YouTube' : 'YouTube not checked yet',
@@ -138,7 +136,7 @@ class _R39EmptyResultCard extends StatelessWidget {
     return SliverMainAxisGroup(
       slivers: [
         if (lastCachedAt != null || onClear != null)
-          _R39ResultHeading(
+          _MediaResultHeading(
             title: title,
             filter: filter,
             lastCachedAt: lastCachedAt,
@@ -164,7 +162,7 @@ class _R39EmptyResultCard extends StatelessWidget {
                     child: SizedBox(
                       width: 150,
                       height: 94,
-                      child: _R39EmptySignal(filter: filter),
+                      child: _MediaEmptySignal(filter: filter),
                     ),
                   ),
                 const SizedBox(height: 16),
@@ -194,8 +192,8 @@ class _R39EmptyResultCard extends StatelessWidget {
   }
 }
 
-class _R39ResultList extends StatelessWidget {
-  const _R39ResultList({
+class _MediaResultList extends StatelessWidget {
+  const _MediaResultList({
     required this.rows,
     required this.filter,
     required this.cached,
@@ -214,7 +212,7 @@ class _R39ResultList extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return SliverMainAxisGroup(
       slivers: [
-        _R39ResultHeading(
+        _MediaResultHeading(
           title: filter.subtitle(context),
           filter: filter,
           lastCachedAt: lastCachedAt,
@@ -230,7 +228,7 @@ class _R39ResultList extends StatelessWidget {
             color: surge.separator.withValues(alpha: .45),
           ),
           itemBuilder: (_, index) =>
-              _R39ResultRow(row: rows[index], filter: filter),
+              _MediaResultRow(row: rows[index], filter: filter),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
@@ -238,8 +236,8 @@ class _R39ResultList extends StatelessWidget {
   }
 }
 
-class _R39ResultRow extends StatelessWidget {
-  const _R39ResultRow({required this.row, required this.filter});
+class _MediaResultRow extends StatelessWidget {
+  const _MediaResultRow({required this.row, required this.filter});
 
   final _MediaCheckRow row;
   final _MediaCheckFilter filter;
@@ -343,7 +341,6 @@ class _R39ResultRow extends StatelessWidget {
       child: CompactProxyName(
         name: proxy.name,
         style: typography.compactRowTitle.copyWith(color: surge.textPrimary),
-        refined: true,
       ),
     );
     final valueStyle = emphasis.copyWith(

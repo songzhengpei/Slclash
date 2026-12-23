@@ -3,10 +3,7 @@ import 'dart:math' as math;
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
-
-const bool useR35 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R35');
 
 BoxDecoration managementSurfaceDecoration(BuildContext context) {
   final surge = SurgeTheme.of(context);

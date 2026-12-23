@@ -6,18 +6,11 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/access.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class SmartPauseApplicationsPage extends ConsumerStatefulWidget {
-  const SmartPauseApplicationsPage({
-    super.key,
-    this.renewal =
-        uiRenewalEnabled && const bool.fromEnvironment('SLCLASH_R41'),
-  });
-
-  final bool renewal;
+  const SmartPauseApplicationsPage({super.key});
 
   @override
   ConsumerState<SmartPauseApplicationsPage> createState() =>
@@ -61,7 +54,7 @@ class _SmartPauseApplicationsPageState
     showPageFeedback(
       context,
       _messenger.currentState!,
-      renewal: widget.renewal,
+
       tone: SurgeFeedbackTone.error,
       message: zh
           ? '无法打开授权页。请在系统设置中搜索“使用情况访问权限”，选择 SlClash。'
@@ -108,111 +101,30 @@ class _SmartPauseApplicationsPageState
     final selected = ref.watch(
       vpnSettingProvider.select((vpn) => vpn.smartAutoStopApplications),
     );
-    final surge = SurgeTheme.of(context);
+
     final page = CommonScaffold(
       title: zh ? '触发应用' : 'Trigger apps',
       backgroundColor: SurgeTheme.of(context).background,
-      searchState: widget.renewal
-          ? _search
-          : AppBarSearchState(
-              onSearch: (query) => setState(() => _query = query.toLowerCase()),
-            ),
+      searchState: _search,
       body: LayoutBuilder(
         builder: (_, constraints) => Column(
           children: [
-            if (widget.renewal)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: constraints.maxHeight * 0.56,
-                ),
-                child: SingleChildScrollView(
-                  primary: false,
-                  child: _UsageHeader(
-                    permission: _permission,
-                    onAuthorize: _authorize,
-                    count: selected.length,
-                    searching:
-                        _query.isNotEmpty ||
-                        MediaQuery.viewInsetsOf(context).bottom > 0,
-                  ),
-                ),
-              )
-            else ...[
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  surge.spacing.pagePadding,
-                  12,
-                  surge.spacing.pagePadding,
-                  8,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        zh ? '使用情况访问权限' : 'Usage access',
-                        style: context.typography.cardTitle.copyWith(
-                          color: surge.textPrimary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Tooltip(
-                      message: _permission == true
-                          ? (zh ? '管理授权' : 'Manage access')
-                          : (zh
-                                ? '打开系统授权设置'
-                                : 'Open Android usage access settings'),
-                      child: SurgeStatusButton(
-                        key: const Key('usage-access-button'),
-                        isActive: _permission == true,
-                        activeLabel: zh ? '已授权' : 'Granted',
-                        inactiveLabel: zh ? '授权' : 'Authorize',
-                        loading: _permission == null,
-                        compact: true,
-                        height: 28,
-                        horizontalPadding: 10,
-                        minWidth: 76,
-                        scaleMetrics: false,
-                        textStyle: context.typography.mediaRunButtonLabel
-                            .copyWith(
-                              leadingDistribution: TextLeadingDistribution.even,
-                            ),
-                        onPressed: _authorize,
-                      ),
-                    ),
-                  ],
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.56,
+              ),
+              child: SingleChildScrollView(
+                primary: false,
+                child: _UsageHeader(
+                  permission: _permission,
+                  onAuthorize: _authorize,
+                  count: selected.length,
+                  searching:
+                      _query.isNotEmpty ||
+                      MediaQuery.viewInsetsOf(context).bottom > 0,
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  surge.spacing.pagePadding,
-                  0,
-                  surge.spacing.pagePadding,
-                  8,
-                ),
-                child: DefaultTextStyle(
-                  style: context.typography.supporting.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        zh
-                            ? '用于启动时检测 VPN 环境的应用。'
-                            : 'For apps that check for a VPN when opening.',
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        zh
-                            ? '选择自动保存；离开选中应用 30 秒后恢复代理，可信网络下继续暂停。'
-                            : 'Selections save automatically. Resume 30s after leaving selected apps; stay paused on trusted networks.',
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            ),
             Expanded(
               child: FutureBuilder<List<Package>>(
                 future: _packages,

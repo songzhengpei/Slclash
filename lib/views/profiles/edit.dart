@@ -230,7 +230,7 @@ class _EditProfileViewState extends State<EditProfileView> {
           child: fileInfo == null
               ? const SizedBox.shrink()
               : Padding(
-                  padding: const EdgeInsets.only(top: useR38 ? 18 : 0),
+                  padding: const EdgeInsets.only(top: 18),
                   child: _ProfileEditFileActions(
                     description: fileInfo.getDesc(context),
                     onEdit: _editProfileFile,
@@ -249,7 +249,7 @@ class _EditProfileViewState extends State<EditProfileView> {
         return false;
       },
       child: AdaptiveSheetScaffold(
-        materialPreview: useR38,
+        materialPreview: true,
         title: appLocalizations.edit,
         backAction: () {
           if (_fileData == null) {
@@ -267,113 +267,14 @@ class _EditProfileViewState extends State<EditProfileView> {
         ],
         body: Form(
           key: _formKey,
-          child: useR38
-              ? ProfileFormFields(
-                  label: _labelController,
-                  url: widget.profile.type == ProfileType.url
-                      ? _urlController
-                      : null,
-                  minutes: _autoUpdateDurationController,
-                  autoUpdate: _autoUpdate,
-                  onUpdateChanged: _setAutoUpdate,
-                  fileActions: fileActions,
-                )
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    12,
-                    20,
-                    20 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  children: [
-                    SurgeField(
-                      label: appLocalizations.name,
-                      child: TextFormField(
-                        textInputAction: TextInputAction.next,
-                        controller: _labelController,
-                        decoration: surgeInputDecoration(
-                          context,
-                          hintText: appLocalizations.name,
-                        ),
-                        validator: (String? value) {
-                          if (value == null || value.isEmpty) {
-                            return appLocalizations
-                                .profileNameNullValidationDesc;
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                    if (widget.profile.type == ProfileType.url) ...[
-                      const SizedBox(height: 14),
-                      SurgeField(
-                        label: appLocalizations.url,
-                        child: TextFormField(
-                          textInputAction: TextInputAction.next,
-                          keyboardType: TextInputType.url,
-                          controller: _urlController,
-                          maxLines: 4,
-                          minLines: 1,
-                          decoration: surgeInputDecoration(
-                            context,
-                            hintText: appLocalizations.url,
-                          ),
-                          validator: (String? value) {
-                            if (value == null || value.isEmpty) {
-                              return appLocalizations
-                                  .profileUrlNullValidationDesc;
-                            }
-                            if (!value.isUrl) {
-                              return appLocalizations
-                                  .profileUrlInvalidValidationDesc;
-                            }
-                            return null;
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      SurgeToggleFieldRow(
-                        label: appLocalizations.autoUpdate,
-                        value: _autoUpdate,
-                        onChanged: _setAutoUpdate,
-                      ),
-                      SurgeAnimatedReveal(
-                        visible: _autoUpdate,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: SurgeField(
-                            label: appLocalizations.autoUpdateInterval,
-                            child: TextFormField(
-                              textInputAction: TextInputAction.next,
-                              keyboardType: TextInputType.number,
-                              controller: _autoUpdateDurationController,
-                              decoration: surgeInputDecoration(
-                                context,
-                                hintText: appLocalizations.autoUpdateInterval,
-                              ),
-                              validator: (String? value) {
-                                if (!_autoUpdate) return null;
-                                if (value == null || value.isEmpty) {
-                                  return appLocalizations
-                                      .profileAutoUpdateIntervalNullValidationDesc;
-                                }
-                                try {
-                                  int.parse(value);
-                                } catch (_) {
-                                  return appLocalizations
-                                      .profileAutoUpdateIntervalInvalidValidationDesc;
-                                }
-                                return null;
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    fileActions,
-                  ],
-                ),
+          child: ProfileFormFields(
+            label: _labelController,
+            url: widget.profile.type == ProfileType.url ? _urlController : null,
+            minutes: _autoUpdateDurationController,
+            autoUpdate: _autoUpdate,
+            onUpdateChanged: _setAutoUpdate,
+            fileActions: fileActions,
+          ),
         ),
       ),
     );
@@ -402,13 +303,11 @@ class _ProfileEditFileActions extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
           child: Text(
             description,
-            maxLines: useR38 ? 2 : 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style:
-                (useR38
-                        ? context.typography.supporting
-                        : context.typography.badgeLabel)
-                    .copyWith(color: surge.textSecondary),
+            style: (context.typography.supporting).copyWith(
+              color: surge.textSecondary,
+            ),
           ),
         ),
         Row(
@@ -449,39 +348,20 @@ class _ProfileEditActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    if (useR38) {
-      final input = urlImportDecoration(context);
-      return OutlinedButton.icon(
-        onPressed: onPressed,
-        icon: SlIcon(icon, size: 16),
-        label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-          foregroundColor: surge.textPrimary,
-          backgroundColor: input.fillColor,
-          side: input.enabledBorder?.borderSide,
-          textStyle: context.typography.controlLabel,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(surge.radii.smallCard),
-          ),
-        ),
-      );
-    }
-    return SizedBox(
-      height: 40,
-      child: FilledButton.icon(
-        onPressed: onPressed,
-        icon: SlIcon(icon, size: 18),
-        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        style: FilledButton.styleFrom(
-          elevation: 0,
-          backgroundColor: surge.fill,
-          foregroundColor: surge.textPrimary,
-          textStyle: context.typography.controlLabel,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(surge.radii.smallCard),
-          ),
+    final input = urlImportDecoration(context);
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: SlIcon(icon, size: 16),
+      label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        foregroundColor: surge.textPrimary,
+        backgroundColor: input.fillColor,
+        side: input.enabledBorder?.borderSide,
+        textStyle: context.typography.controlLabel,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(surge.radii.smallCard),
         ),
       ),
     );

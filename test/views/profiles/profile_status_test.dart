@@ -19,8 +19,6 @@ void main() {
     testWidgets('current status and round menus ${spec.brightness}', (
       tester,
     ) async {
-      debugRenewProfiles = true;
-      addTearDown(() => debugRenewProfiles = null);
       await tester.binding.setSurfaceSize(const Size(384, 854));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final container = ProviderContainer(
@@ -155,10 +153,16 @@ void main() {
         expect(find.byIcon(SurgeIcons.editFilled), findsOneWidget);
         final labels = AppLocalizations.of(tester.element(menu));
         expect(find.text(labels.override), findsNothing);
-        for (final name in [labels.edit, labels.preview, labels.exportFile, labels.delete]) {
+        for (final name in [
+          labels.edit,
+          labels.preview,
+          labels.exportFile,
+          labels.delete,
+        ]) {
           expect(find.text(name), findsOneWidget);
         }
-        final remote = tester.getCenter(menu).dy == tester.getCenter(menus.last).dy;
+        final remote =
+            tester.getCenter(menu).dy == tester.getCenter(menus.last).dy;
         for (final name in [labels.copyLink, labels.sync]) {
           expect(find.text(name), remote ? findsOneWidget : findsNothing);
         }

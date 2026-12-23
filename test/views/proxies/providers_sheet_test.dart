@@ -38,7 +38,7 @@ Widget _host(
   List<ExternalProvider> items, {
   StaticThemeSpec spec = StaticThemeSpec.grayBlackLight,
   bool updating = false,
-  Widget child = const ProvidersView(glass: true),
+  Widget child = const ProvidersView(),
 }) {
   final text = buildSlclashTextTheme();
   return ProviderScope(
@@ -73,9 +73,7 @@ Widget _host(
 }
 
 void main() {
-  testWidgets('default debug route uses original provider list', (
-    tester,
-  ) async {
+  testWidgets('provider route shows the sheet and its actions', (tester) async {
     await tester.pumpWidget(
       _host([_provider('Sample')], child: const ProvidersView()),
     );
@@ -84,9 +82,9 @@ void main() {
       tester
           .widget<AdaptiveSheetScaffold>(find.byType(AdaptiveSheetScaffold))
           .materialPreview,
-      isFalse,
+      isTrue,
     );
-    expect(find.byType(SoftOsControlDock), findsOneWidget);
+    expect(find.byIcon(SurgeIcons.uploadFile), findsOneWidget);
   });
 
   testWidgets('empty sheet wraps its content', (tester) async {
@@ -136,14 +134,12 @@ void main() {
           find.byType(AdaptiveSheetScaffold),
         );
         expect(sheet.materialPreview, isTrue);
-        // The profile route applies this surface; debug uses the original one.
         await tester.pumpWidget(
           _host(
             items,
             spec: spec,
             child: SheetSurface(
               finish: SheetFinish.layered,
-              glass04: true,
               color: spec.colors.background,
               header: const SizedBox(height: 60),
               body: sheet.body,

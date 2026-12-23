@@ -1,13 +1,8 @@
-import 'dart:math';
-
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-const useR50 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R50');
 
 class CommonDialog extends ConsumerWidget {
   final bool wide;
@@ -24,7 +19,6 @@ class CommonDialog extends ConsumerWidget {
         )
       : null;
 
-  final bool renewal;
   final String title;
   final Widget? child;
   final List<Widget>? actions;
@@ -35,7 +29,7 @@ class CommonDialog extends ConsumerWidget {
   const CommonDialog({
     super.key,
     required this.title,
-    this.renewal = useR50,
+
     this.wide = false,
     this.actions,
     this.child,
@@ -46,127 +40,97 @@ class CommonDialog extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, ref) {
-    if (renewal) {
-      final surge = SurgeTheme.of(context);
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      final heading = Padding(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
-        child: Semantics(
-          namesRoute: true,
-          header: true,
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            style: context.typography.dialogTitle.copyWith(
-              color: surge.textPrimary,
-            ),
-          ),
-        ),
-      );
-      final content = Padding(
-        padding:
-            padding ??
-            EdgeInsets.fromLTRB(
-              20,
-              0,
-              20,
-              actions?.isNotEmpty == true ? 0 : 18,
-            ),
-        child: child,
-      );
-      final footer = actions?.isNotEmpty == true
-          ? Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-              child: OverflowBar(
-                alignment: MainAxisAlignment.end,
-                spacing: 10,
-                overflowSpacing: 6,
-                children: actions!,
-              ),
-            )
-          : null;
-      // Let the focused field see the final viewport during keyboard resize.
-      return Dialog(
-        insetAnimationDuration:
-            wide && MediaQuery.viewInsetsOf(context).bottom > 0
-            ? Duration.zero
-            : const Duration(milliseconds: 100),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        constraints: BoxConstraints(
-          minWidth: 0,
-          maxWidth: wide || overrideScroll ? 324 : 312,
-          maxHeight: 620,
-        ),
-        backgroundColor:
-            backgroundColor ??
-            SurgeGlass.neutral(surge.card).withValues(alpha: dark ? .78 : .76),
-        elevation: 10,
-        shadowColor: Colors.black.withValues(alpha: dark ? .34 : .17),
-        surfaceTintColor: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(
-            color: Colors.white.withValues(alpha: dark ? .22 : .82),
-            width: surge.spacing.hairline,
-          ),
-        ),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final compact =
-                !overrideScroll &&
-                (bounds.maxHeight < 280 ||
-                    MediaQuery.textScalerOf(context).scale(1) > 1.55 ||
-                    title.length > 36);
-            return SizedBox(
-              width: double.infinity,
-              child: compact
-                  ? SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [heading, content, ?footer],
-                      ),
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        heading,
-                        Flexible(
-                          child: overrideScroll
-                              ? content
-                              : SingleChildScrollView(child: content),
-                        ),
-                        ?footer,
-                      ],
-                    ),
-            );
-          },
-        ),
-      );
-    }
-    final size = ref.watch(viewSizeProvider);
     final surge = SurgeTheme.of(context);
-    return AlertDialog(
-      title: Text(
-        title,
-        textAlign: TextAlign.center,
-        style: context.typography.dialogTitle.copyWith(
-          color: surge.textPrimary,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final heading = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
+      child: Semantics(
+        namesRoute: true,
+        header: true,
+        child: Text(
+          title,
+          textAlign: TextAlign.center,
+          style: context.typography.dialogTitle.copyWith(
+            color: surge.textPrimary,
+          ),
         ),
       ),
-      actions: actions,
-      contentPadding: padding,
-      backgroundColor: backgroundColor ?? surge.card,
+    );
+    final content = Padding(
+      padding:
+          padding ??
+          EdgeInsets.fromLTRB(20, 0, 20, actions?.isNotEmpty == true ? 0 : 18),
+      child: child,
+    );
+    final footer = actions?.isNotEmpty == true
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 10,
+              overflowSpacing: 6,
+              children: actions!,
+            ),
+          )
+        : null;
+    // Let the focused field see the final viewport during keyboard resize.
+    return Dialog(
+      insetAnimationDuration:
+          wide && MediaQuery.viewInsetsOf(context).bottom > 0
+          ? Duration.zero
+          : const Duration(milliseconds: 100),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      constraints: BoxConstraints(
+        minWidth: 0,
+        maxWidth: wide || overrideScroll ? 324 : 312,
+        maxHeight: 620,
+      ),
+      backgroundColor:
+          backgroundColor ??
+          SurgeGlass.neutral(surge.card).withValues(alpha: dark ? .78 : .76),
+      elevation: 10,
+      shadowColor: Colors.black.withValues(alpha: dark ? .34 : .17),
       surfaceTintColor: Colors.transparent,
-      content: Container(
-        constraints: BoxConstraints(
-          maxHeight: min(size.height - 40, 500),
-          maxWidth: 300,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? .22 : .82),
+          width: surge.spacing.hairline,
         ),
-        width: size.width - 40,
-        child: !overrideScroll ? SingleChildScrollView(child: child) : child,
+      ),
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final compact =
+              !overrideScroll &&
+              (bounds.maxHeight < 280 ||
+                  MediaQuery.textScalerOf(context).scale(1) > 1.55 ||
+                  title.length > 36);
+          return SizedBox(
+            width: double.infinity,
+            child: compact
+                ? SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [heading, content, ?footer],
+                    ),
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      heading,
+                      Flexible(
+                        child: overrideScroll
+                            ? content
+                            : SingleChildScrollView(child: content),
+                      ),
+                      ?footer,
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }
@@ -297,7 +261,6 @@ class MessageDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return CommonDialog(
-      renewal: true,
       wide: wide,
       title: title,
       actions: [

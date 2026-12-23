@@ -27,11 +27,7 @@ class TUNButton extends StatelessWidget {
                 builder: (context) {
                   return AdaptiveSheetScaffold(
                     body: generateListView(
-                      generateSection(
-                        items: [
-                          const _TunStackChoice(),
-                        ],
-                      ),
+                      generateSection(items: [const _TunStackChoice()]),
                     ),
                     title: appLocalizations.tun,
                     appBarActions: const [],
@@ -185,12 +181,7 @@ class _QuickOptionCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              SlIcon(
-                icon,
-                color: useR49 ? surge.textPrimary : surge.primary,
-                size: 20,
-                duotone: true,
-              ),
+              SlIcon(icon, color: surge.textPrimary, size: 20, duotone: true),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

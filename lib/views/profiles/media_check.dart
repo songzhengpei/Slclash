@@ -12,7 +12,6 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,8 +21,6 @@ import 'media_check_region.dart';
 part 'media_check_art.dart';
 part 'media_check_results.dart';
 part 'media_check_controls.dart';
-
-const bool useR39 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R39');
 
 int _regionPriority(String region) {
   if (region.toUpperCase() == 'SG') return 2;
@@ -71,7 +68,6 @@ int compareMediaResultTiebreaker({
 // ── Page-local constants ──────────────────────────────────────────────────
 
 const _mediaCheckConcurrencyKey = 'media-check-concurrency-v1';
-const _resultPanelMaxHeight = 470.0;
 
 typedef MediaCheckConfigLoader =
     Future<Map<String, dynamic>> Function(int profileId);
@@ -193,12 +189,10 @@ class ProfileMediaCheckView extends ConsumerStatefulWidget {
     required this.profiles,
     required this.initialProfile,
     this.configLoader = _defaultMediaCheckConfigLoader,
-    this.renewal = useR39,
+
     this.request,
     this.testCacheStore,
   });
-
-  final bool renewal;
 
   final List<Profile> profiles;
   final Profile initialProfile;
@@ -311,7 +305,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     // Refresh targets when groups data updates (e.g. after profile switch)
     final sub = globalState.container.listen(groupsProvider, (_, _) {
       // Preparing the current profile publishes its own group snapshot.
-      if (_checking || (widget.renewal && _loading)) return;
+      if (_checking || (_loading)) return;
       _loadTargets();
     });
     _removeGroupsListener = sub.close;
@@ -339,10 +333,8 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
     setState(() {
       _loading = true;
       _loadFailed = false;
-      if (widget.renewal) {
-        _targets = const [];
-        _results.clear();
-      }
+      _targets = const [];
+      _results.clear();
       _running.clear();
       _queued.clear();
       _checking = false;
@@ -360,7 +352,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       cache = await _cacheStore.load(source: _source);
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      if (!widget.renewal) rethrow;
+
       setState(() {
         _loading = false;
         _loadFailed = true;
@@ -390,7 +382,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
   }
 
   Future<List<Proxy>> _loadRuntimeLeafProxies(int generation) async {
-    if (widget.renewal) {
+    {
       final id = _profile.id;
       if (widget.configLoader != _defaultMediaCheckConfigLoader) {
         return getLeafProxiesFromConfigMap(await widget.configLoader(id));
@@ -457,42 +449,6 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         await batch.close();
       }
     }
-    final profileId = _profile.id;
-    final currentProfileId = globalState.container.read(
-      currentProfileIdProvider,
-    );
-    if (widget.configLoader != _defaultMediaCheckConfigLoader) {
-      return loadProfileLeafProxies(
-        profileId: profileId,
-        currentProfileId: currentProfileId,
-        configLoader: widget.configLoader,
-      );
-    }
-    final batch = await openManualMediaTarget(
-      container: globalState.container,
-      profileId: profileId,
-      isListing: () => mounted && generation == _generation,
-    );
-    if (batch == null) return const [];
-    try {
-      final frozen = [
-        for (final name in batch.names) Proxy(name: name, type: ''),
-      ];
-      List<Proxy> ordered;
-      try {
-        final reference = await resolveProfileProxies(profileId);
-        ordered = sortProxiesByReferenceOrder(frozen, reference);
-      } catch (_) {
-        ordered = frozen;
-      }
-      if (!await batch.verify() || !mounted || generation != _generation) {
-        return const [];
-      }
-      _source = batch.source;
-      return ordered;
-    } finally {
-      await batch.close();
-    }
   }
 
   /// Update in-memory cache only — no disk I/O, instant.
@@ -550,13 +506,15 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         }
         return true;
       }());
-      final batch = fixture ?? await openManualMediaTarget(
-        container: globalState.container,
-        profileId: profile.id,
-        // The confirmed samples belong to the frozen profile, not this page.
-        // Disposal stops dispatch and callbacks via stop, but must not cancel
-        // the final queued owner check and write of completed samples.
-      );
+      final batch =
+          fixture ??
+          await openManualMediaTarget(
+            container: globalState.container,
+            profileId: profile.id,
+            // The confirmed samples belong to the frozen profile, not this page.
+            // Disposal stops dispatch and callbacks via stop, but must not cancel
+            // the final queued owner check and write of completed samples.
+          );
       if (batch == null) {
         if (current() && !stop.isCompleted) diagnostics.preparationFailed();
         return;
@@ -641,7 +599,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
         await batch.close();
       }
     } catch (_) {
-      if (preparing && current() && !stop.isCompleted) diagnostics.preparationFailed();
+      if (preparing && current() && !stop.isCompleted) {
+        diagnostics.preparationFailed();
+      }
       rethrow;
     } finally {
       diagnostics.cancel();
@@ -743,7 +703,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       rows.add(
         _MediaCheckRow(
           target: target,
-          result: widget.renewal && !hasCache ? null : result,
+          result: !hasCache ? null : result,
           health: cacheEntry?.health ?? const MediaHealthStats.empty(),
           running: running,
           expired: _isModeExpired(target, _filter),
@@ -788,7 +748,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
 
   List<_MediaCheckRow> _rows(List<_MediaCheckRow> allRows) {
     return allRows.where((row) {
-      if (widget.renewal && row.running) return true;
+      if (row.running) return true;
       final result = row.result;
       if (result == null) return true;
       return _filter.matches(result, row.health);
@@ -823,25 +783,20 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           : _filter == _MediaCheckFilter.green
           ? l10n.notEnoughHistory
           : l10n.noFilteredResults(_filter.label(context));
-      return widget.renewal
-          ? _R39EmptyResultCard(
-              title: title,
-              message: message,
-              filter: _filter,
-              hasTargets: _targets.isNotEmpty,
-              checked: allRows.isNotEmpty,
-              checking: _checking,
-              lastCachedAt: _lastCachedAt,
-              onClear: cachedCount > 0 && !_checking
-                  ? _clearCurrentModeCache
-                  : null,
-            )
-          : _MediaCheckEmptyResultCard(title: title, message: message);
+      return _MediaEmptyResultCard(
+        title: title,
+        message: message,
+        filter: _filter,
+        hasTargets: _targets.isNotEmpty,
+        checked: allRows.isNotEmpty,
+        checking: _checking,
+        lastCachedAt: _lastCachedAt,
+        onClear: cachedCount > 0 && !_checking ? _clearCurrentModeCache : null,
+      );
     }
 
     final schedulerState = ref.watch(healthObservationSchedulerProvider);
     final controls = _MediaCheckControlCard(
-      renewal: widget.renewal,
       loadFailed: _loadFailed,
       profiles: widget.profiles,
       profile: _profile,
@@ -891,9 +846,7 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       onSummaryFilterChanged: _checking ? null : _changeFilter,
     );
     final title = context.appLocalizations.mediaCheck;
-    final resultList = widget.renewal
-        ? _R39ResultList.new
-        : _MediaCheckResultList.new;
+    const resultList = _MediaResultList.new;
     Widget results() => rows.isEmpty
         ? emptyResults()
         : resultList(
@@ -910,67 +863,41 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       ),
     );
 
-    if (widget.renewal) {
-      return CommonScaffold(
-        title: title,
-        appBar: controls._appBar(context, title),
-        backgroundColor: surge.background,
-        body: Scrollbar(
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(child: controls),
-              if (_loading)
-                const SliverToBoxAdapter(child: loading)
-              else if (_loadFailed)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            Localizations.localeOf(context).languageCode == 'zh'
-                                ? '节点读取失败'
-                                : 'Could not read nodes',
-                            style: context.typography.itemLabel,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _loadTargets,
-                          child: Text(context.appLocalizations.reload),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                results(),
-            ],
-          ),
-        ),
-      );
-    }
     return CommonScaffold(
       title: title,
+      appBar: controls._appBar(context, title),
       backgroundColor: surge.background,
-      appBarActions: const [],
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: SingleChildScrollView(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            top: 16,
-            bottom: 112 + MediaQuery.paddingOf(context).bottom,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              controls,
-              const SizedBox(height: 12),
-              if (_loading) loading else results(),
-            ],
-          ),
+      body: Scrollbar(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: controls),
+            if (_loading)
+              const SliverToBoxAdapter(child: loading)
+            else if (_loadFailed)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          Localizations.localeOf(context).languageCode == 'zh'
+                              ? '节点读取失败'
+                              : 'Could not read nodes',
+                          style: context.typography.itemLabel,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadTargets,
+                        child: Text(context.appLocalizations.reload),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              results(),
+          ],
         ),
       ),
     );
@@ -978,11 +905,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
 }
 
 class _MediaCheckControlCard extends StatelessWidget {
-  final bool renewal;
   final bool loadFailed;
 
   const _MediaCheckControlCard({
-    required this.renewal,
     required this.loadFailed,
     required this.profiles,
     required this.profile,
@@ -1035,905 +960,7 @@ class _MediaCheckControlCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (renewal) return _buildR39(context);
-    final surge = SurgeTheme.of(context);
-    return SurgeCard(
-      shadow: true,
-      backgroundColor: surge.elevatedCard,
-      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: 48,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  key: const Key('media-check-header-icon'),
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: surge.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: SlIcon(
-                    SurgeIcons.mediaCheck,
-                    size: 16,
-                    color: surge.primary.withValues(alpha: 0.82),
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    context.appLocalizations.nodeCheckup,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.mediaCheckTitle.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                _MediaCheckRunButton(
-                  checking: checking,
-                  onTap: loading || targetCount == 0
-                      ? null
-                      : checking
-                      ? onCancel
-                      : onStart,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                flex: 11,
-                child: _ProfileSelector(
-                  profiles: profiles,
-                  profile: profile,
-                  enabled: onProfileChanged != null,
-                  onChanged: onProfileChanged,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 9,
-                child: _ModeDropdown(
-                  value: filter,
-                  enabled: onFilterChanged != null,
-                  onChanged: onFilterChanged,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 9),
-          Divider(height: 1, color: surge.separator),
-          const SizedBox(height: 8),
-          _ControlMetricsLine(
-            targetCount: targetCount,
-            cachedCount: cachedCount,
-            concurrency: concurrency,
-            runningCount: runningCount,
-          ),
-          const SizedBox(height: 8),
-          Divider(height: 1, color: surge.separator),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 22,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: checking
-                                ? progress
-                                : (cachedCount > 0 ? 1 : 0),
-                            minHeight: 5,
-                            backgroundColor: surge.textSecondary.withValues(
-                              alpha: 0.1,
-                            ),
-                            color: checking ? surge.primary : surge.green,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        checking
-                            ? '${(progress * 100).clamp(0, 100).round()}%'
-                            : cachedCount > 0
-                            ? context.appLocalizations.cached
-                            : context.appLocalizations.notChecked,
-                        style: context.typography.badgeLabel.copyWith(
-                          color: surge.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 96,
-                height: 32,
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(trackHeight: 5),
-                  child: Slider(
-                    padding: EdgeInsets.zero,
-                    value: concurrency.toDouble(),
-                    min: 1,
-                    max: 10,
-                    divisions: 9,
-                    onChanged: onConcurrencyChanged == null
-                        ? null
-                        : (value) => onConcurrencyChanged!(value.round()),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Divider(height: 1, color: surge.separator),
-          _ObservationControl(
-            observing: observing,
-            intervalLabel: observeIntervalLabel,
-            enabled: !checking,
-            onChanged: onObservingChanged,
-            onIntervalTap: onObserveIntervalTap,
-          ),
-          Divider(height: 1, color: surge.separator),
-          const SizedBox(height: 10),
-          _MediaCheckInlineStats(
-            filter: filter,
-            summary: summary,
-            onChanged: onSummaryFilterChanged,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ObservationControl extends StatelessWidget {
-  const _ObservationControl({
-    required this.observing,
-    required this.intervalLabel,
-    required this.enabled,
-    required this.onChanged,
-    required this.onIntervalTap,
-  });
-
-  final bool observing;
-  final String intervalLabel;
-  final bool enabled;
-  final ValueChanged<bool> onChanged;
-  final VoidCallback? onIntervalTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return SizedBox(
-      height: 46,
-      child: Row(
-        children: [
-          SlIcon(
-            SurgeIcons.monitorHealth,
-            size: SurgeIconSize.compact,
-            color: surge.green,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              context.appLocalizations.healthMonitoring,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.controlLabel.copyWith(
-                color: observing ? surge.green : surge.textPrimary,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: enabled ? onIntervalTap : null,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(48, 32),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              foregroundColor: surge.green,
-            ),
-            child: Text(
-              intervalLabel,
-              style: context.typography.mediaObservationInterval.copyWith(
-                color: observing ? surge.green : surge.textSecondary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          SurgeSwitch(value: observing, onChanged: enabled ? onChanged : null),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfileSelector extends StatelessWidget {
-  const _ProfileSelector({
-    required this.profiles,
-    required this.profile,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final List<Profile> profiles;
-  final Profile profile;
-  final bool enabled;
-  final ValueChanged<Profile>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SoftOsSelectPill<Profile>(
-      value: profile,
-      semanticLabel: context.appLocalizations.selectProfile,
-      items: [
-        for (final item in profiles)
-          SoftOsSelectItem(value: item, label: item.realLabel),
-      ],
-      onChanged: enabled ? onChanged : null,
-    );
-  }
-}
-
-class _ModeDropdown extends StatelessWidget {
-  const _ModeDropdown({
-    required this.value,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final _MediaCheckFilter value;
-  final bool enabled;
-  final ValueChanged<_MediaCheckFilter>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SoftOsSelectPill<_MediaCheckFilter>(
-      value: value,
-      semanticLabel: context.appLocalizations.selectTestItem,
-      popupWidth: 240,
-      items: [
-        for (final item in _MediaCheckFilter.values)
-          SoftOsSelectItem(
-            value: item,
-            label: item.label(context),
-            icon: item.icon,
-            subtitle: item.subtitle(context),
-          ),
-      ],
-      onChanged: enabled ? onChanged : null,
-    );
-  }
-}
-
-class _ControlMetricsLine extends StatelessWidget {
-  const _ControlMetricsLine({
-    required this.targetCount,
-    required this.cachedCount,
-    required this.concurrency,
-    required this.runningCount,
-  });
-
-  final int targetCount;
-  final int cachedCount;
-  final int concurrency;
-  final int runningCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final items = [
-      (context.appLocalizations.nodes, '$targetCount'),
-      (context.appLocalizations.cache, '$cachedCount'),
-      (context.appLocalizations.concurrency, '$concurrency'),
-      if (runningCount > 0) (context.appLocalizations.running, '$runningCount'),
-    ];
-    return Row(
-      children: [
-        for (var i = 0; i < items.length; i++) ...[
-          Expanded(
-            child: _ControlMetricText(label: items[i].$1, value: items[i].$2),
-          ),
-          if (i != items.length - 1)
-            SizedBox(
-              height: 28,
-              child: VerticalDivider(
-                width: 18,
-                thickness: 1,
-                color: surge.separator,
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-class _ControlMetricText extends StatelessWidget {
-  const _ControlMetricText({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.typography.mediaControlMetricLabel.copyWith(
-            color: surge.textSecondary,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.typography.cardTitle.copyWith(
-            color: surge.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MediaCheckInlineStats extends StatelessWidget {
-  const _MediaCheckInlineStats({
-    required this.filter,
-    required this.summary,
-    required this.onChanged,
-  });
-
-  final _MediaCheckFilter filter;
-  final _MediaCheckSummary summary;
-  final ValueChanged<_MediaCheckFilter>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Row(
-      children: [
-        for (var i = 0; i < _MediaCheckFilter.values.length; i++) ...[
-          Expanded(
-            child: _InlineFilterMetric(
-              filter: _MediaCheckFilter.values[i],
-              selected: filter == _MediaCheckFilter.values[i],
-              value: summary.valueFor(_MediaCheckFilter.values[i]),
-              subtitle: summary.subtitleFor(
-                context,
-                _MediaCheckFilter.values[i],
-              ),
-              onTap: onChanged == null
-                  ? null
-                  : () => onChanged!(_MediaCheckFilter.values[i]),
-            ),
-          ),
-          if (i != _MediaCheckFilter.values.length - 1)
-            SizedBox(
-              height: 46,
-              child: VerticalDivider(
-                width: 18,
-                thickness: 1,
-                color: surge.separator,
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-class _InlineFilterMetric extends StatelessWidget {
-  const _InlineFilterMetric({
-    required this.filter,
-    required this.selected,
-    required this.value,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final _MediaCheckFilter filter;
-  final bool selected;
-  final String value;
-  final String subtitle;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final color = filter.color(surge);
-    final textColor = selected ? color : surge.textPrimary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(surge.radii.input),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  SlIcon(filter.icon, size: 14, color: color),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      filter.label(context),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.typography.mediaFilterTitle.copyWith(
-                        color: textColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.typography.mediaFilterSubtitle.copyWith(
-                        color: selected
-                            ? color.withValues(alpha: 0.82)
-                            : surge.textSecondary,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    value,
-                    style: context.typography.metric.copyWith(color: color),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MediaCheckResultList extends StatelessWidget {
-  const _MediaCheckResultList({
-    required this.rows,
-    required this.filter,
-    required this.cached,
-    required this.lastCachedAt,
-    required this.onClear,
-  });
-
-  final List<_MediaCheckRow> rows;
-  final _MediaCheckFilter filter;
-  final bool cached;
-  final int? lastCachedAt;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final cacheText = lastCachedAt == null
-        ? context.appLocalizations.noCache
-        : context.appLocalizations.lastCheckedAt(
-            _formatCacheTime(lastCachedAt!),
-          );
-    return SurgeCard(
-      shadow: false,
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 1, 10, 1),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    filter.subtitle(context),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.cardTitle.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                ),
-                SoftOsIconButton(
-                  icon: SurgeIcons.delete,
-                  onPressed: cached ? onClear : null,
-                  visualSize: 30,
-                  tapSize: 40,
-                  iconSize: 15,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  cacheText,
-                  style: context.typography.supporting.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: surge.separator),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: _resultPanelMaxHeight),
-            child: Theme(
-              data: Theme.of(context).copyWith(
-                scrollbarTheme: const ScrollbarThemeData(
-                  mainAxisMargin: 8,
-                  crossAxisMargin: -8,
-                ),
-              ),
-              child: Scrollbar(
-                thumbVisibility: false,
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  itemCount: rows.length,
-                  separatorBuilder: (_, _) => Divider(
-                    height: 1,
-                    indent: 14,
-                    endIndent: 14,
-                    color: surge.separator.withValues(alpha: 0.7),
-                  ),
-                  itemBuilder: (_, index) =>
-                      _MediaCheckResultCard(row: rows[index], filter: filter),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatCacheTime(int milliseconds) {
-    final time = DateTime.fromMillisecondsSinceEpoch(milliseconds);
-    final hour = time.hour.toString().padLeft(2, '0');
-    final minute = time.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
-}
-
-class _MediaCheckResultCard extends StatelessWidget {
-  const _MediaCheckResultCard({required this.row, required this.filter});
-
-  final _MediaCheckRow row;
-  final _MediaCheckFilter filter;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final result = row.result;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: EmojiText(
-                  row.target.proxy.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.typography.rowTitle.copyWith(
-                    color: surge.textPrimary,
-                  ),
-                ),
-              ),
-              if (row.target.profile.realLabel.isNotEmpty) ...[
-                const SizedBox(width: 12),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 136),
-                  child: Text(
-                    row.target.profile.realLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: context.typography.chartLabel.copyWith(
-                      color: surge.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-              if (row.expired) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: surge.orange.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    context.appLocalizations.expired,
-                    style: context.typography.badgeLabel.copyWith(
-                      color: surge.orange,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (row.running && result == null)
-            _PendingResultLine(filter: filter)
-          else if (result != null)
-            switch (filter) {
-              _MediaCheckFilter.chatGPT => _SingleResultLine(
-                color: result.chatGPT.statusColor(surge),
-                label: result.chatGPT.localizedChatGPTCompactLabel(
-                  context.appLocalizations,
-                ),
-                meta: result.regionText,
-                icon: SurgeIcons.gpt,
-              ),
-              _MediaCheckFilter.youTubeCN => _SingleResultLine(
-                color: result.youTube.youtubeColor(surge),
-                label: result.youTube.localizedYoutubeCompactLabel(
-                  context.appLocalizations,
-                ),
-                meta: result.youTube.evidence,
-                icon: SurgeIcons.youtube,
-              ),
-              _MediaCheckFilter.green => _HealthResultLine(
-                result: result,
-                health: row.health,
-              ),
-            },
-        ],
-      ),
-    );
-  }
-}
-
-class _SingleResultLine extends StatelessWidget {
-  const _SingleResultLine({
-    required this.color,
-    required this.label,
-    required this.meta,
-    required this.icon,
-  });
-
-  final Color color;
-  final String label;
-  final String meta;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(surge.radii.metric),
-      ),
-      child: Row(
-        children: [
-          SlIcon(icon, color: color, size: 15),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.mediaResultTitle.copyWith(color: color),
-            ),
-          ),
-          if (meta.isNotEmpty)
-            Text(
-              meta,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.right,
-              style: context.typography.chartLabel.copyWith(
-                color: surge.textSecondary,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HealthResultLine extends StatelessWidget {
-  const _HealthResultLine({required this.result, required this.health});
-
-  final MediaCheckResult result;
-  final MediaHealthStats health;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final color = result.https.statusColor(surge);
-    return Container(
-      height: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(surge.radii.metric),
-      ),
-      child: Row(
-        children: [
-          SlIcon(SurgeIcons.health, color: color, size: SurgeIconSize.inline),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    result.https.compactLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.typography.mediaResultTitle.copyWith(
-                      color: color,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  health.localizedLabel(context.appLocalizations),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: context.typography.badgeLabel.copyWith(color: color),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PendingResultLine extends StatelessWidget {
-  const _PendingResultLine({required this.filter});
-
-  final _MediaCheckFilter filter;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final color = filter.color(surge);
-    return Container(
-      height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: surge.fill,
-        borderRadius: BorderRadius.circular(surge.radii.metric),
-      ),
-      child: Row(
-        children: [
-          SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(strokeWidth: 2, color: color),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              context.appLocalizations.checking,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.controlLabel.copyWith(
-                color: surge.textSecondary,
-              ),
-            ),
-          ),
-          Text(
-            filter.label(context),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.right,
-            style: context.typography.badgeLabel.copyWith(color: color),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MediaCheckEmptyResultCard extends StatelessWidget {
-  const _MediaCheckEmptyResultCard({
-    required this.title,
-    required this.message,
-  });
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return SurgeCard(
-      shadow: false,
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 13, 14, 11),
-            child: Text(
-              title,
-              style: context.typography.cardTitle.copyWith(
-                color: surge.textPrimary,
-              ),
-            ),
-          ),
-          Divider(height: 1, color: surge.separator),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 14),
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: context.typography.supporting.copyWith(
-                color: surge.textSecondary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MediaCheckRunButton extends StatelessWidget {
-  const _MediaCheckRunButton({required this.checking, required this.onTap});
-
-  final bool checking;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return SurgeStatusButton(
-      key: const Key('media-check-run-button'),
-      isActive: checking,
-      activeLabel: context.appLocalizations.stop,
-      inactiveLabel: context.appLocalizations.start,
-      activeColor: surge.red,
-      inactiveColor: surge.primary,
-      compact: true,
-      height: 28,
-      horizontalPadding: 3,
-      minWidth: 48,
-      scaleMetrics: false,
-      textStyle: context.typography.mediaRunButtonLabel,
-      onPressed: onTap,
-    );
+    return _buildR39(context);
   }
 }
 

@@ -1,7 +1,6 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:collection/collection.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart' hide FileInfo;
 import 'package:fl_clash/providers/providers.dart';
@@ -307,9 +306,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
 }
 
 class AddProxiesView extends ConsumerStatefulWidget {
-  const AddProxiesView({super.key, this.renewEmpty = useR54});
-
-  final bool renewEmpty;
+  const AddProxiesView({super.key});
 
   @override
   ConsumerState<AddProxiesView> createState() => _AddProxiesViewState();
@@ -446,10 +443,7 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
         sheetTransparentToolBar: !OverwriteGlass.active(context),
         title: appLocalizations.addProxies,
         appBarActions: const [],
-        body:
-            proxies.isEmpty &&
-                proxyGroups.isEmpty &&
-                (!widget.renewEmpty || targets.isEmpty)
+        body: proxies.isEmpty && proxyGroups.isEmpty && (targets.isEmpty)
             ? NullStatus(
                 compact: true,
                 emptyIcon: SurgeIcons.network,

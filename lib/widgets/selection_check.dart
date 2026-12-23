@@ -2,8 +2,6 @@ import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
-export 'package:fl_clash/common/ui_renewal.dart' show useR53;
-
 class SelectionCheck extends StatelessWidget {
   const SelectionCheck({super.key, this.color});
 

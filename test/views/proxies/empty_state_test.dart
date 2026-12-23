@@ -1,6 +1,7 @@
 import 'package:fl_clash/views/proxies/empty.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/null_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,11 +42,11 @@ void main() {
   testWidgets('renders each failure with its own semantic icon', (
     tester,
   ) async {
-    const cases = <(ProxiesEmptyStateKind, IconData)>[
+    const cases = <(ProxiesEmptyStateKind, IconData?)>[
       (ProxiesEmptyStateKind.timeout, SurgeIcons.schedule),
       (ProxiesEmptyStateKind.coreUnavailable, SurgeIcons.wifiDisabled),
-      (ProxiesEmptyStateKind.failed, SurgeIcons.warning),
-      (ProxiesEmptyStateKind.empty, SurgeIcons.route),
+      (ProxiesEmptyStateKind.failed, null),
+      (ProxiesEmptyStateKind.empty, null),
     ];
 
     for (final entry in cases) {
@@ -60,7 +61,14 @@ void main() {
           ),
         ),
       );
-      expect(find.byIcon(entry.$2), findsOneWidget);
+      if (entry.$2 != null) {
+        expect(find.byIcon(entry.$2!), findsOneWidget);
+      } else {
+        final symbol = tester.widget<ProxyStatusSymbol>(
+          find.byType(ProxyStatusSymbol),
+        );
+        expect(symbol.failed, entry.$1 == ProxiesEmptyStateKind.failed);
+      }
     }
   });
 }

@@ -27,8 +27,6 @@ void main() {
     testWidgets('profile colors follow ${surge.family} ${surge.brightness}', (
       tester,
     ) async {
-      debugRenewProfiles = true;
-      addTearDown(() => debugRenewProfiles = null);
       await tester.binding.setSurfaceSize(const Size(384, 920));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final profiles = [

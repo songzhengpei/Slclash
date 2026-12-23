@@ -65,14 +65,12 @@ class SurgeBottomNav extends StatelessWidget {
     required this.items,
     required this.onTap,
     this.pageProgress,
-    this.glass04 = SurgeGlass.enabled,
   });
 
   final int currentIndex;
   final List<SurgeBottomNavItem> items;
   final ValueChanged<int> onTap;
   final ValueListenable<double?>? pageProgress;
-  final bool glass04;
 
   @override
   Widget build(BuildContext context) {
@@ -80,12 +78,7 @@ class SurgeBottomNav extends StatelessWidget {
     final navSurface = Color.alphaBlend(surge.navBar, surge.background);
     final isDark =
         ThemeData.estimateBrightnessForColor(navSurface) == Brightness.dark;
-    final palette = _BasePalette(
-      surge,
-      navSurface,
-      dark: isDark,
-      lightGlass: glass04,
-    );
+    final palette = _BasePalette(surge, navSurface, dark: isDark);
     Widget destinations({bool moving = false}) => Row(
       children: [
         for (var index = 0; index < items.length; index++)
@@ -103,7 +96,6 @@ class SurgeBottomNav extends StatelessWidget {
 
     return _navSurface(
       context,
-      glass04: glass04,
       color: navSurface,
       isDark: isDark,
       surge: surge,
@@ -119,7 +111,6 @@ class SurgeBottomNav extends StatelessWidget {
                   items: items,
                   palette: palette,
                   dark: isDark,
-                  lens: glass04,
                   resting: destinations(),
                   moving: destinations(moving: true),
                 )

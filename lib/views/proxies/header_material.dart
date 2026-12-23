@@ -1,20 +1,6 @@
-import 'dart:ui' as ui;
-
 import 'package:fl_clash/common/iterable.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/material.dart';
-
-const bool headerMaterialEnabled =
-    uiRenewalEnabled && bool.fromEnvironment('SLCLASH_M02');
-
-enum HeaderMaterial {
-  clear;
-
-  bool get protectsActions => true;
-  double tint(bool dark) => SurgeGlass.tint(dark);
-  ui.ImageFilter get filter => SurgeGlass.filter;
-}
 
 typedef HeaderPosition = ({int index, double push, double reveal});
 
@@ -41,7 +27,7 @@ HeaderPosition? pinnedHeaderPosition(
 class HeaderSurface extends StatelessWidget {
   const HeaderSurface({
     super.key,
-    required this.material,
+
     required this.card,
     required this.background,
     required this.radius,
@@ -50,7 +36,6 @@ class HeaderSurface extends StatelessWidget {
     required this.child,
   });
 
-  final HeaderMaterial material;
   final Color card;
   final Color background;
   final BorderRadius radius;
@@ -63,7 +48,7 @@ class HeaderSurface extends StatelessWidget {
     final inset = EdgeInsets.symmetric(horizontal: horizontalInset);
     final header = Padding(padding: inset, child: child);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final alpha = 1 - reveal * (1 - material.tint(dark));
+    final alpha = 1 - reveal * (1 - SurgeGlass.tint(dark));
     final tint = ColoredBox(color: card.withValues(alpha: alpha));
     return Stack(
       fit: StackFit.expand,
@@ -75,7 +60,7 @@ class HeaderSurface extends StatelessWidget {
             borderRadius: radius,
             child: reveal == 0
                 ? tint
-                : BackdropFilter(filter: material.filter, child: tint),
+                : BackdropFilter(filter: SurgeGlass.filter, child: tint),
           ),
         ),
         header,
@@ -114,13 +99,13 @@ class HeaderActionShield extends StatelessWidget {
   const HeaderActionShield({
     super.key,
     required this.height,
-    required this.enabled,
+
     required this.card,
     required this.child,
   });
 
   final double height;
-  final bool enabled;
+
   final Color card;
   final Widget child;
 
@@ -134,9 +119,7 @@ class HeaderActionShield extends StatelessWidget {
         height: height,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: card.withValues(
-              alpha: enabled ? SurgeGlass.shieldOpacity : 0,
-            ),
+            color: card.withValues(alpha: SurgeGlass.shieldOpacity),
             borderRadius: BorderRadius.circular(height / 2),
           ),
         ),

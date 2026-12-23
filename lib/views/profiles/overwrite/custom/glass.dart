@@ -1,11 +1,8 @@
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:smooth_sheets/smooth_sheets.dart';
-
-const useR51 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R51');
 
 class OverwriteGlass extends InheritedWidget {
   const OverwriteGlass({super.key, required this.close, required super.child});
@@ -32,7 +29,7 @@ SheetDecoration overwriteDecoration(Color color) => SheetDecorationBuilder(
           child: IgnorePointer(
             child: SheetSurface(
               finish: SheetFinish.layered,
-              glass04: true,
+
               color: color,
               header: const SizedBox.shrink(),
               body: const SizedBox.expand(),

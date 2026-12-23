@@ -11,15 +11,12 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'launcher_icon.dart';
 import 'tool_detail.dart';
-
-const _renewDialogs = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R52');
 
 class ThemeModeItem {
   final ThemeMode themeMode;
@@ -53,8 +50,7 @@ class FontFamilyItem {
 }
 
 class ThemeView extends StatelessWidget {
-  const ThemeView({super.key, this.renewal = useR44});
-  final bool renewal;
+  const ThemeView({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -62,40 +58,19 @@ class ThemeView extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
       title: appLocalizations.theme,
-      backgroundColor: renewal ? surge.background : null,
-      body: renewal
-          ? const ToolDetailList(
-              children: [
-                ToolDetailGroup(
-                  children: [
-                    _ThemeModeItem(),
-                    _DynamicColorItem(renewal: true),
-                    LauncherIconItem(),
-                    _TextScaleFactorItem(renewal: true),
-                  ],
-                ),
-              ],
-            )
-          : ColoredBox(
-              color: surge.background,
-              child: ListView(
-                padding: EdgeInsets.only(
-                  top: 12,
-                  bottom: 32 + MediaQuery.paddingOf(context).bottom,
-                ),
-                children: const [
-                  SurgeSection(
-                    showDividers: true,
-                    children: [
-                      _ThemeModeItem(),
-                      _DynamicColorItem(),
-                      LauncherIconItem(),
-                      _TextScaleFactorItem(),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+      backgroundColor: surge.background,
+      body: const ToolDetailList(
+        children: [
+          ToolDetailGroup(
+            children: [
+              _ThemeModeItem(),
+              _DynamicColorItem(),
+              LauncherIconItem(),
+              _TextScaleFactorItem(),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -389,12 +364,10 @@ class _SurgeSegmentedControl<T> extends StatelessWidget {
 enum _StaticThemePreset { blueWhite, grayBlack }
 
 class _DynamicColorItem extends ConsumerWidget {
-  const _DynamicColorItem({this.renewal = false});
-  final bool renewal;
+  const _DynamicColorItem();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final surge = SurgeTheme.of(context);
     final theme = ref.watch(themeSettingProvider);
     final dynamicColor = theme.dynamicColor;
     final isLegacyGray =
@@ -432,31 +405,14 @@ class _DynamicColorItem extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (renewal)
-          ToolDetailRow(
-            ToolSymbol.color,
-            context.appLocalizations.dynamicColor,
-            subtitle: description,
-            toggle: toggle,
-          )
-        else
-          ListItem.switchItem(
-            title: Text(
-              context.appLocalizations.dynamicColor,
-              style: _themePageTitleStyle(context, surge),
-            ),
-            subtitle: Text(
-              description,
-              style: context.typography.supporting.copyWith(
-                color: surge.textSecondary,
-              ),
-            ),
-            delegate: toggle,
-          ),
+        ToolDetailRow(
+          ToolSymbol.color,
+          context.appLocalizations.dynamicColor,
+          subtitle: description,
+          toggle: toggle,
+        ),
         Padding(
-          padding: renewal
-              ? const EdgeInsets.fromLTRB(16, 2, 16, 14)
-              : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
           child: dynamicColor
               ? _SurgeSegmentedControl<DynamicSchemeVariant>(
                   value: schemeVariant,
@@ -553,15 +509,13 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
 
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
-      danger: _renewDialogs,
-      title: _renewDialogs ? context.appLocalizations.colorSchemes : null,
-      confirmText: _renewDialogs ? context.appLocalizations.reset : null,
+      danger: true,
+      title: context.appLocalizations.colorSchemes,
+      confirmText: context.appLocalizations.reset,
       message: TextSpan(
-        text: _renewDialogs
-            ? (Localizations.localeOf(context).languageCode == 'zh'
-                  ? '恢复默认配色方案并移除自定义颜色？'
-                  : 'Restore the default color scheme and remove custom colors?')
-            : context.appLocalizations.resetTip,
+        text: (Localizations.localeOf(context).languageCode == 'zh'
+            ? '恢复默认配色方案并移除自定义颜色？'
+            : 'Restore the default color scheme and remove custom colors?'),
       ),
     );
     if (res != true) {
@@ -582,15 +536,11 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
       return;
     }
     final res = await globalState.showMessage(
-      danger: _renewDialogs,
-      title: _renewDialogs ? appLocalizations.colorSchemes : null,
-      confirmText: _renewDialogs ? appLocalizations.delete : null,
+      danger: true,
+      title: appLocalizations.colorSchemes,
+      confirmText: appLocalizations.delete,
       message: TextSpan(
-        text: appLocalizations.deleteTip(
-          _renewDialogs
-              ? Color(_removablePrimaryColor!).hex
-              : appLocalizations.colorSchemes,
-        ),
+        text: appLocalizations.deleteTip(Color(_removablePrimaryColor!).hex),
       ),
     );
     if (res != true) {
@@ -818,8 +768,7 @@ class _PrimaryColorItemState extends ConsumerState<_PrimaryColorItem> {
 }
 
 class _TextScaleFactorItem extends ConsumerWidget {
-  const _TextScaleFactorItem({this.renewal = false});
-  final bool renewal;
+  const _TextScaleFactorItem();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -829,135 +778,53 @@ class _TextScaleFactorItem extends ConsumerWidget {
       themeSettingProvider.select((state) => state.textScale),
     );
     final String process = '${(textScale.scale * 100).round()}%';
-    if (renewal) {
-      return Column(
-        children: [
-          ToolDetailRow(
-            ToolSymbol.text,
-            appLocalizations.textScale,
-            detail: process,
-            toggle: SwitchDelegate(
-              value: textScale.enable,
-              onChanged: (value) => ref
-                  .read(themeSettingProvider.notifier)
-                  .update((state) => state.copyWith.textScale(enable: value)),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-            child: SizedBox(
-              height: 48,
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 9,
-                    elevation: 2,
-                  ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 20,
-                  ),
-                  activeTrackColor: surge.primary,
-                  inactiveTrackColor: surge.separator,
-                ),
-                child: Slider(
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  min: minTextScale,
-                  max: maxTextScale,
-                  value: textScale.scale,
-                  onChanged: textScale.enable
-                      ? (value) => ref
-                            .read(themeSettingProvider.notifier)
-                            .update(
-                              (state) => state.copyWith.textScale(scale: value),
-                            )
-                      : null,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    }
     return Column(
       children: [
-        ListItem.switchItem(
-          title: Text(
-            appLocalizations.textScale,
-            style: _themePageTitleStyle(context, surge),
-          ),
-          delegate: SwitchDelegate(
+        ToolDetailRow(
+          ToolSymbol.text,
+          appLocalizations.textScale,
+          detail: process,
+          toggle: SwitchDelegate(
             value: textScale.enable,
-            onChanged: (value) {
-              ref
-                  .read(themeSettingProvider.notifier)
-                  .update((state) => state.copyWith.textScale(enable: value));
-            },
+            onChanged: (value) => ref
+                .read(themeSettingProvider.notifier)
+                .update((state) => state.copyWith.textScale(enable: value)),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            mainAxisSize: MainAxisSize.max,
-            spacing: 32,
-            children: [
-              Expanded(
-                child: DisabledMask(
-                  status: !textScale.enable,
-                  child: ActivateBox(
-                    active: textScale.enable,
-                    child: SliderTheme(
-                      data: _SliderDefaultsM3(context),
-                      child: Slider(
-                        padding: EdgeInsets.zero,
-                        min: minTextScale,
-                        max: maxTextScale,
-                        value: textScale.scale,
-                        onChanged: (value) {
-                          ref
-                              .read(themeSettingProvider.notifier)
-                              .update(
-                                (state) =>
-                                    state.copyWith.textScale(scale: value),
-                              );
-                        },
-                      ),
-                    ),
-                  ),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+          child: SizedBox(
+            height: 48,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 9,
+                  elevation: 2,
                 ),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
+                activeTrackColor: surge.primary,
+                inactiveTrackColor: surge.separator,
               ),
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Container(
-                  constraints: const BoxConstraints(minWidth: 56),
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: surge.textSecondary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(surge.radii.button),
-                  ),
-                  child: Text(
-                    process,
-                    style: context.typography.controlLabel.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                ),
+              child: Slider(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                min: minTextScale,
+                max: maxTextScale,
+                value: textScale.scale,
+                onChanged: textScale.enable
+                    ? (value) => ref
+                          .read(themeSettingProvider.notifier)
+                          .update(
+                            (state) => state.copyWith.textScale(scale: value),
+                          )
+                    : null,
               ),
-            ],
+            ),
           ),
         ),
       ],
     );
   }
-}
-
-TextStyle? _themePageTitleStyle(BuildContext context, SurgeTheme surge) {
-  return context.typography.body.copyWith(color: surge.textPrimary);
 }
 
 class _PaletteDialog extends StatefulWidget {
@@ -975,30 +842,14 @@ class _PaletteDialogState extends State<_PaletteDialog> {
     final appLocalizations = context.appLocalizations;
     return CommonDialog(
       title: appLocalizations.palette,
-      actions: _renewDialogs
-          ? [
-              DialogActions(
-                cancel: appLocalizations.cancel,
-                onCancel: () => Navigator.pop(context),
-                confirm: appLocalizations.save,
-                onConfirm: () =>
-                    Navigator.pop(context, _controller.value.toARGB32()),
-              ),
-            ]
-          : [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-                child: Text(appLocalizations.cancel),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop(_controller.value.toARGB32());
-                },
-                child: Text(appLocalizations.confirm),
-              ),
-            ],
+      actions: [
+        DialogActions(
+          cancel: appLocalizations.cancel,
+          onCancel: () => Navigator.pop(context),
+          confirm: appLocalizations.save,
+          onConfirm: () => Navigator.pop(context, _controller.value.toARGB32()),
+        ),
+      ],
       child: Column(
         children: [
           const SizedBox(height: 8),
@@ -1024,112 +875,4 @@ class _PaletteDialogState extends State<_PaletteDialog> {
       ),
     );
   }
-}
-
-class _SliderDefaultsM3 extends SliderThemeData {
-  _SliderDefaultsM3(this.context) : super(trackHeight: 16.0);
-
-  final BuildContext context;
-  late final ColorScheme _colors = Theme.of(context).colorScheme;
-
-  @override
-  Color? get activeTrackColor => _colors.primary;
-
-  @override
-  Color? get inactiveTrackColor => _colors.secondaryContainer;
-
-  @override
-  Color? get secondaryActiveTrackColor => _colors.primary.withOpacity(0.54);
-
-  @override
-  Color? get disabledActiveTrackColor => _colors.onSurface.withOpacity(0.38);
-
-  @override
-  Color? get disabledInactiveTrackColor => _colors.onSurface.withOpacity(0.12);
-
-  @override
-  Color? get disabledSecondaryActiveTrackColor =>
-      _colors.onSurface.withOpacity(0.38);
-
-  @override
-  Color? get activeTickMarkColor => _colors.onPrimary.withOpacity(1.0);
-
-  @override
-  Color? get inactiveTickMarkColor =>
-      _colors.onSecondaryContainer.withOpacity(1.0);
-
-  @override
-  Color? get disabledActiveTickMarkColor => _colors.onInverseSurface;
-
-  @override
-  Color? get disabledInactiveTickMarkColor => _colors.onSurface;
-
-  @override
-  Color? get thumbColor => _colors.primary;
-
-  @override
-  Color? get disabledThumbColor => _colors.onSurface.withOpacity(0.38);
-
-  @override
-  Color? get overlayColor =>
-      WidgetStateColor.resolveWith((Set<WidgetState> states) {
-        if (states.contains(WidgetState.dragged)) {
-          return _colors.primary.withOpacity(0.1);
-        }
-        if (states.contains(WidgetState.hovered)) {
-          return _colors.primary.withOpacity(0.08);
-        }
-        if (states.contains(WidgetState.focused)) {
-          return _colors.primary.withOpacity(0.1);
-        }
-
-        return Colors.transparent;
-      });
-
-  @override
-  TextStyle? get valueIndicatorTextStyle => Theme.of(
-    context,
-  ).textTheme.labelLarge!.copyWith(color: _colors.onInverseSurface);
-
-  @override
-  Color? get valueIndicatorColor => _colors.inverseSurface;
-
-  @override
-  SliderComponentShape? get valueIndicatorShape =>
-      const RoundedRectSliderValueIndicatorShape();
-
-  @override
-  SliderComponentShape? get thumbShape => const HandleThumbShape();
-
-  @override
-  SliderTrackShape? get trackShape => const GappedSliderTrackShape();
-
-  @override
-  SliderComponentShape? get overlayShape => const RoundSliderOverlayShape();
-
-  @override
-  SliderTickMarkShape? get tickMarkShape =>
-      const RoundSliderTickMarkShape(tickMarkRadius: 4.0 / 2);
-
-  @override
-  WidgetStateProperty<Size?>? get thumbSize {
-    return WidgetStateProperty.resolveWith((Set<WidgetState> states) {
-      if (states.contains(WidgetState.disabled)) {
-        return const Size(4.0, 44.0);
-      }
-      if (states.contains(WidgetState.hovered)) {
-        return const Size(4.0, 44.0);
-      }
-      if (states.contains(WidgetState.focused)) {
-        return const Size(2.0, 44.0);
-      }
-      if (states.contains(WidgetState.pressed)) {
-        return const Size(2.0, 44.0);
-      }
-      return const Size(4.0, 44.0);
-    });
-  }
-
-  @override
-  double? get trackGap => 6.0;
 }

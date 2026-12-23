@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/proxies/list.dart';
 import 'package:fl_clash/views/proxies/providers.dart';
@@ -11,7 +10,6 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'proxy_polish.dart';
 import 'proxy_toolbar.dart';
 import 'setting.dart';
 
@@ -39,8 +37,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         scale * 20 + SoftOsMetrics.of(context).value(30) <= 59;
   }
 
-  int get _columns =>
-      proxyDensityEnabled && _twoColumns && _canPair(context) ? 2 : 1;
+  int get _columns => _twoColumns && _canPair(context) ? 2 : 1;
 
   bool _hasProviders() {
     final runtimeHasProviders = ref.watch(
@@ -61,10 +58,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     if (!context.mounted) return;
     showSheet(
       context: context,
-      props: const SheetProps(
-        isScrollControlled: true,
-        materialPreview: proxySheetsEnabled,
-      ),
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (_) {
         return const ProvidersView();
       },
@@ -74,58 +68,25 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   void _showSettings() {
     showSheet(
       context: context,
-      props: const SheetProps(
-        isScrollControlled: true,
-        materialPreview: proxySheetsEnabled,
-      ),
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (_) => AdaptiveSheetScaffold(
         title: context.appLocalizations.settings,
-        materialPreview: proxySheetsEnabled,
-        body: !proxySheetsEnabled
-            ? const ProxiesSetting()
-            : StatefulBuilder(
-                builder: (sheetContext, refresh) {
-                  final available =
-                      proxyDensityEnabled && _canPair(sheetContext);
-                  return ProxiesSetting(
-                    columns: available && _twoColumns ? 2 : 1,
-                    onColumnsChanged: !available
-                        ? null
-                        : (value) {
-                            if (!mounted || !sheetContext.mounted) return;
-                            setState(() => _twoColumns = value == 2);
-                            refresh(() {});
-                          },
-                  );
-                },
-              ),
-      ),
-    );
-  }
-
-  SlAppBarOverflowAction _buildOverflow(
-    BuildContext context,
-    bool hasProviders,
-  ) {
-    final appLocalizations = context.appLocalizations;
-    return SlAppBarOverflowAction(
-      tooltip: appLocalizations.more,
-      popup: CommonPopupMenu(
-        items: [
-          if (hasProviders)
-            PopupMenuItemData(
-              icon: SurgeIcons.providerDownload,
-              label: appLocalizations.providers,
-              onPressed: () {
-                unawaited(_handleProvidersPressed(context));
-              },
-            ),
-          PopupMenuItemData(
-            icon: SurgeIcons.tune,
-            label: appLocalizations.settings,
-            onPressed: _showSettings,
-          ),
-        ],
+        materialPreview: true,
+        body: StatefulBuilder(
+          builder: (sheetContext, refresh) {
+            final available = _canPair(sheetContext);
+            return ProxiesSetting(
+              columns: available && _twoColumns ? 2 : 1,
+              onColumnsChanged: !available
+                  ? null
+                  : (value) {
+                      if (!mounted || !sheetContext.mounted) return;
+                      setState(() => _twoColumns = value == 2);
+                      refresh(() {});
+                    },
+            );
+          },
+        ),
       ),
     );
   }
@@ -192,52 +153,29 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     final surge = SurgeTheme.of(context);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final hasProviders = _hasProviders();
-    final overflow = _buildOverflow(context, hasProviders);
-    final canSwitch = proxyDensityEnabled && _canPair(context);
-    void switchColumns() => setState(() => _twoColumns = !_twoColumns);
-    final actions = <SlAppBarAction>[
-      if (!proxyToolbarEnabled && canSwitch)
-        SlAppBarIconAction(
-          icon: _twoColumns ? SurgeIcons.list : SurgeIcons.twoColumns,
-          tooltip:
-              '${context.appLocalizations.columns} · ${_twoColumns ? 1 : 2}',
-          onPressed: switchColumns,
-        ),
-      overflow,
-    ];
     final title = context.appLocalizations.proxies;
     return CommonScaffold(
       isLoading: isLoading,
       resizeToAvoidBottomInset: false,
-      appBarActions: actions,
-      appBar: !proxyToolbarEnabled && !proxySheetsEnabled
-          ? null
-          : AppBar(
-              automaticallyImplyLeading: false,
-              centerTitle: false,
-              title: Text(
-                title,
-                style: context.typography.rootAppBarTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                softWrap: false,
-              ),
-              actions: [
-                if (proxySheetsEnabled)
-                  ProxyToolbar.sheets(
-                    onSettings: _showSettings,
-                    onProviders: hasProviders
-                        ? () => unawaited(_handleProvidersPressed(context))
-                        : null,
-                  )
-                else
-                  ProxyToolbar(
-                    columns: _columns,
-                    overflow: overflow,
-                    onSwitch: canSwitch ? switchColumns : null,
-                  ),
-              ],
-            ),
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        centerTitle: false,
+        title: Text(
+          title,
+          style: context.typography.rootAppBarTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          softWrap: false,
+        ),
+        actions: [
+          ProxyToolbar(
+            onSettings: _showSettings,
+            onProviders: hasProviders
+                ? () => unawaited(_handleProvidersPressed(context))
+                : null,
+          ),
+        ],
+      ),
       title: title,
       titleVariant: SlAppBarTitleVariant.root,
       backgroundColor: surge.background,

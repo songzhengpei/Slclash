@@ -38,7 +38,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? appLocalizations.delete : null,
+      confirmText: appLocalizations.delete,
       message: TextSpan(
         text: appLocalizations.deleteTip(appLocalizations.script),
       ),

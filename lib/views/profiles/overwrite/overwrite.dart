@@ -32,12 +32,7 @@ final _savedRuleIds = StreamProvider.autoDispose.family<List<int>, int>(
 class OverwriteView extends ConsumerStatefulWidget {
   final int? profileId;
 
-  const OverwriteView({
-    super.key,
-    required this.profileId,
-    this.renewal = useR47,
-  });
-  final bool renewal;
+  const OverwriteView({super.key, required this.profileId});
 
   @override
   ConsumerState<OverwriteView> createState() => _OverwriteViewState();
@@ -153,7 +148,7 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
           switch (mode) {
             OverwriteType.standard => StandardContent(profileId: id),
             OverwriteType.script => ScriptContent(profileId: id),
-            OverwriteType.custom => CustomContent(renewal: widget.renewal),
+            OverwriteType.custom => const CustomContent(),
           },
           SliverToBoxAdapter(
             child: SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),

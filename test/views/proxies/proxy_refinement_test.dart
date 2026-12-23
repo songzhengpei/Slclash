@@ -6,7 +6,6 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/views/proxies/proxy_header_detail.dart';
-import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/views/proxies/proxy_selected_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -43,10 +42,7 @@ void _checkInk(Color ink, Color bg) {
 }
 
 void main() {
-  testWidgets('single column and debug keep the original badge', (
-    tester,
-  ) async {
-    expect(proxyRefinementEnabled, isFalse);
+  testWidgets('only single column keeps a metric badge', (tester) async {
     await tester.pumpWidget(
       _host(
         StaticThemeSpec.grayBlackLight,
@@ -58,18 +54,13 @@ void main() {
               onTap: () {},
               compact: true,
             ),
-            ProxyDelayPill(
-              delay: 45,
-              selected: false,
-              onTap: () {},
-              refined: true,
-            ),
+            ProxyDelayPill(delay: 45, selected: false, onTap: () {}),
           ],
         ),
       ),
     );
     await tester.pump();
-    expect(find.byType(SurgeMetricBadge), findsNWidgets(2));
+    expect(find.byType(SurgeMetricBadge), findsOneWidget);
   });
 
   final dynamicSchemes = [
@@ -110,12 +101,7 @@ void main() {
               Column(
                 children: [
                   for (final type in GroupType.values)
-                    ProxyGroupTitle(
-                      name: 'Sample',
-                      type: type,
-                      dense: true,
-                      refined: true,
-                    ),
+                    ProxyGroupTitle(name: 'Sample', type: type),
                   for (final delay in latency.keys)
                     ProxyDelayPill(
                       delay: delay,
@@ -177,7 +163,6 @@ void main() {
                           selected: selected,
                           selectedSurface: surface,
                           compact: true,
-                          refined: true,
                           onTap: () => taps++,
                         ),
                       ],

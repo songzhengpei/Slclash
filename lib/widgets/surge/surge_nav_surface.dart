@@ -6,32 +6,25 @@ LinearGradient _baseGradient(
   Color color,
   SurgeTheme surge,
   bool dark, {
-  required bool lightGlass,
   required double height,
 }) {
   final tint = Color.lerp(color, surge.fill, dark ? 0.28 : 0.35)!;
-  final alpha = lightGlass
-      ? SurgeGlass.navigationTint(dark)
-      : (dark ? 0.76 : 0.72);
+  final alpha = SurgeGlass.navigationTint(dark);
   final highlight = dark ? 0.018 : 0.18;
   final top = Color.alphaBlend(
     Colors.white.withValues(alpha: highlight),
-    tint.withValues(alpha: lightGlass ? SurgeGlass.tint(dark) : alpha),
+    tint.withValues(alpha: SurgeGlass.tint(dark)),
   );
   return LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: [
-      if (lightGlass)
-        Color.alphaBlend(
-          Colors.white.withValues(alpha: dark ? .145 : .19),
-          top,
-        ),
+      Color.alphaBlend(Colors.white.withValues(alpha: dark ? .145 : .19), top),
       top,
       tint.withValues(alpha: alpha),
       Color.lerp(tint, color, 0.35)!,
     ],
-    stops: [0, if (lightGlass) 4 / height, 0.55, 1],
+    stops: [0, 4 / height, 0.55, 1],
   );
 }
 
@@ -84,7 +77,6 @@ class _NavShoulder extends CustomPainter {
 
 Widget _navSurface(
   BuildContext context, {
-  required bool glass04,
   required SurgeTheme surge,
   required Color color,
   required bool isDark,
@@ -97,18 +89,10 @@ Widget _navSurface(
   final width = math.max(screen, 0.0);
   final surfaceHeight = SurgeBottomNavLayout.height + bottom;
   final content = BackdropFilter(
-    filter: glass04
-        ? SurgeGlass.filter
-        : ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+    filter: SurgeGlass.filter,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        gradient: _baseGradient(
-          color,
-          surge,
-          isDark,
-          lightGlass: glass04,
-          height: surfaceHeight,
-        ),
+        gradient: _baseGradient(color, surge, isDark, height: surfaceHeight),
       ),
       child: const SizedBox.expand(),
     ),

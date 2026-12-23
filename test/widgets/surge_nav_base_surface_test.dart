@@ -67,18 +67,15 @@ Future<void> _checkClearMark(WidgetTester tester, Finder mark) async {
 }
 
 void main() {
-  for (final (safe, glass04) in [
-    for (final inset in [0.0, 4.0, 9.0, 24.0]) (inset, SurgeGlass.enabled),
-    (0.0, true),
-    (24.0, true),
+  for (final (safe, dark) in [
+    for (final inset in [0.0, 4.0, 9.0, 24.0])
+      for (final dark in [false, true]) (inset, dark),
   ]) {
     testWidgets(
-      'base covers the inset and masks both shoulders (safe $safe, 04=$glass04)',
+      'base covers the inset and masks both shoulders (safe $safe, dark=$dark)',
       (tester) async {
-        final dark = safe > 0;
         final taps = <int>[];
         final nav = SurgeBottomNav(
-          glass04: glass04,
           currentIndex: 0,
           onTap: taps.add,
           items: [
@@ -136,13 +133,9 @@ void main() {
         final top = 600.0 - 56 - (safe < 9 ? 9 : safe);
         final filter = find.byType(BackdropFilter);
         expect(filter, findsOneWidget);
-        final lightGlass = glass04;
-        const sigma = 12.0;
         expect(
           tester.widget<BackdropFilter>(filter).filter,
-          lightGlass
-              ? same(SurgeGlass.filter)
-              : ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          same(SurgeGlass.filter),
         );
         final shoulder = find
             .ancestor(
@@ -200,26 +193,21 @@ void main() {
         final gradient = (tint.decoration as BoxDecoration).gradient!;
         expect(
           gradient.colors[gradient.colors.length - 2].a,
-          closeTo(
-            lightGlass ? (dark ? .36 : .32) : (dark ? 0.76 : 0.72),
-            0.001,
-          ),
+          closeTo(dark ? .36 : .32, 0.001),
         );
-        expect(gradient.stops, [0, if (lightGlass) 4 / (600 - top), .55, 1]);
+        expect(gradient.stops, [0, 4 / (600 - top), .55, 1]);
         expect(gradient.colors.first.a, greaterThan(gradient.colors[1].a));
         expect(gradient.colors.last.a, 1);
-        if (lightGlass) {
-          final surface = Color.alphaBlend(surge.navBar, surge.background);
-          final baseColor = Color.lerp(surface, surge.fill, dark ? .28 : .35)!;
-          expect(
-            gradient.colors[1],
-            Color.alphaBlend(
-              Colors.white.withValues(alpha: dark ? .018 : .18),
-              baseColor.withValues(alpha: dark ? .52 : .44),
-            ),
-          );
-          expect(gradient.colors.last, Color.lerp(baseColor, surface, .35));
-        }
+        final surface = Color.alphaBlend(surge.navBar, surge.background);
+        final baseColor = Color.lerp(surface, surge.fill, dark ? .28 : .35)!;
+        expect(
+          gradient.colors[1],
+          Color.alphaBlend(
+            Colors.white.withValues(alpha: dark ? .018 : .18),
+            baseColor.withValues(alpha: dark ? .52 : .44),
+          ),
+        );
+        expect(gradient.colors.last, Color.lerp(baseColor, surface, .35));
 
         final mask = find.byWidgetPredicate(
           (widget) => widget is IgnorePointer && widget.child is CustomPaint,
@@ -271,13 +259,11 @@ void main() {
         );
         final markDecoration =
             tester.widget<DecoratedBox>(mark).decoration as BoxDecoration;
-        expect(markDecoration.color!.a, lightGlass ? .91 : .06);
+        expect(markDecoration.color!.a, .91);
         expect(markDecoration.border!.top.width, .6);
         expect(
           markDecoration.border!.top.color,
-          lightGlass
-              ? Colors.black.withValues(alpha: dark ? .16 : .075)
-              : Color(dark ? 0x22C5DCF1 : 0x22738BA4),
+          Colors.black.withValues(alpha: dark ? .16 : .075),
         );
         if (safe == 0 || safe == 24) {
           await _checkClearMark(tester, mark);

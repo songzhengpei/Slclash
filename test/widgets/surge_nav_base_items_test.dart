@@ -59,9 +59,8 @@ void main() {
       final progress = ValueNotifier<double?>(null);
       addTearDown(progress.dispose);
       final surface = Color.alphaBlend(surge.navBar, surge.background);
-      Widget host(int index, {bool glass04 = false}) {
+      Widget host(int index) {
         final nav = SurgeBottomNav(
-          glass04: glass04,
           currentIndex: index,
           pageProgress: progress,
           items: [
@@ -98,7 +97,7 @@ void main() {
       Color markColor() =>
           (tester.widget<DecoratedBox>(mark).decoration as BoxDecoration)
               .color!;
-      void verifySelection(int index, {bool lens = false}) {
+      void verifySelection(int index) {
         final fill = markColor();
         final icon = tester.widget<Icon>(find.byIcon(Icons.home));
         final label = tester.widget<Text>(
@@ -106,14 +105,9 @@ void main() {
         );
         final dark = brightness == Brightness.dark;
         final glass = Color.alphaBlend(fill, surface);
-        expect(fill.a, lens ? .91 : .06);
+        expect(fill.a, .91);
         expect(ThemeData.estimateBrightnessForColor(glass), brightness);
-        expect(
-          _contrast(glass, surface),
-          lens
-              ? greaterThan(1.10)
-              : inInclusiveRange(1.005, dark ? 1.23 : 1.13),
-        );
+        expect(_contrast(glass, surface), greaterThan(1.10));
         for (final ink in [icon.color!, label.style!.color!]) {
           final visible = Color.alphaBlend(ink, glass);
           expect(_contrast(visible, glass), greaterThanOrEqualTo(5.5));
@@ -140,9 +134,9 @@ void main() {
         );
       }
 
-      await tester.pumpWidget(host(0, glass04: true));
+      await tester.pumpWidget(host(0));
       await tester.pumpAndSettle();
-      verifySelection(0, lens: true);
+      verifySelection(0);
       final lens = find.byType(SurgeSelectionLens);
       expect(lens, findsOneWidget);
       final glass = tester.widget<SurgeSelectionLens>(lens);
@@ -182,11 +176,8 @@ void main() {
       expect(tester.getRect(mark), tester.getRect(lens));
       progress.value = null;
       await tester.pump();
-      await tester.pumpWidget(host(0));
       await tester.pumpAndSettle();
-      expect(lens, findsNothing);
       verifySelection(0);
-      expect(markColor().a, .06);
       expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
       expect(tester.getSize(mark), const Size(80, 50));
       final center = tester.getCenter(tabs.first);
@@ -278,7 +269,6 @@ void main() {
                       label: label,
                     ),
                 ],
-                glass04: true,
               ),
             ),
           ),
@@ -376,7 +366,6 @@ void main() {
       const capture = ValueKey('base-capture');
       Widget host(
         int index, {
-        bool lens = false,
         bool disabled = false,
         bool rtl = false,
         double width = 384,
@@ -399,7 +388,6 @@ void main() {
                     child: Builder(
                       builder: (context) {
                         final nav = SurgeBottomNav(
-                          glass04: lens,
                           currentIndex: index,
                           pageProgress: progress,
                           items: [
@@ -440,7 +428,12 @@ void main() {
           findsOneWidget,
         );
         final tab = tester.getRect(find.byType(InkWell).first);
-        expect(mark().size, Size(tab.width.clamp(0, 80), 50));
+        if (!moving) {
+          expect(mark().size, Size(tab.width.clamp(0, 80), 50));
+        } else {
+          expect(mark().width, lessThanOrEqualTo(tab.width));
+          expect(mark().height, inInclusiveRange(46.0, 51.0));
+        }
         expect(mark().center.dy, tab.center.dy);
         final clip = find.byWidgetPredicate(
           (w) => w is ClipRRect && w.clipper != null,
@@ -494,12 +487,12 @@ void main() {
 
       final tabs = find.byType(InkWell);
       double center(int index) => tester.getCenter(tabs.at(index)).dx;
-      await tester.pumpWidget(host(0, lens: true));
+      await tester.pumpWidget(host(0));
       await tester.pumpAndSettle();
       final beforeTap = await selectedPixels();
       final weight = tester.widget<Text>(find.text('首页')).style!.fontWeight;
       progress.value = 0;
-      await tester.pumpWidget(host(3, lens: true));
+      await tester.pumpWidget(host(3));
       expect(await selectedPixels(), orderedEquals(beforeTap));
       expect(tester.getCenter(find.byIcon(Icons.home).first).dx, center(0));
       expect(
@@ -520,7 +513,7 @@ void main() {
         progress.value = position;
         await tester.pump(const Duration(milliseconds: 32));
         final before = await selectedPixels();
-        await tester.pumpWidget(host(index, lens: true));
+        await tester.pumpWidget(host(index));
         expect(await selectedPixels(), orderedEquals(before));
       }
 
@@ -539,6 +532,7 @@ void main() {
       await tester.pump();
       expect(await selectedPixels(), orderedEquals(arrival));
       await tester.pumpWidget(host(0));
+      await tester.pumpAndSettle();
       verifyMark(moving: false);
       final initial = mark();
       Finder labels(String text) => find.byWidgetPredicate(
@@ -552,7 +546,8 @@ void main() {
       progress.value = 0.35;
       await tester.pump(const Duration(milliseconds: 60));
       final partial = mark();
-      expect(partial.size, initial.size);
+      expect(partial.width, greaterThan(initial.width));
+      expect(partial.height, lessThan(initial.height));
       expect(partial.center.dx, closeTo(center(0) + 88 * 0.35, 0.001));
       // Check resolved text spans, since a Text widget with no explicit
       // decoration could inherit the fallback yellow double underline.
@@ -579,25 +574,33 @@ void main() {
       expect(taps, [0]);
       expect(holds, 1);
       expect(find.bySemanticsLabel('首页'), findsOneWidget);
+      final beforeReverse = mark();
+      expect(beforeReverse.center, partial.center);
       await tester.pumpWidget(host(0));
-      expect(mark(), partial);
+      expect(mark(), beforeReverse);
       progress.value = 0.2;
       await tester.pump(const Duration(milliseconds: 60));
       expect(mark().center.dx, lessThan(partial.center.dx));
       progress.value = null;
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(mark(), initial);
       progress.value = 0;
       await tester.pumpWidget(host(3));
+      await tester.pumpAndSettle();
       final targets = tester.widgetList<InkWell>(tabs).toList();
       for (final position in [0.5, 1.0, 1.5, 2.0, 2.75, 0.25, 3.0]) {
         progress.value = position;
-        await tester.pump();
+        await tester.pumpAndSettle();
         verifyMark(moving: true);
         expect(mark(), initial.shift(Offset(position * 88, 0)));
         expect(tester.widgetList<InkWell>(tabs), targets);
-        expect(find.byIcon(Icons.home), findsOneWidget);
-        expect(tester.getCenter(find.byIcon(Icons.home)).dx, center(3));
+        // The departing glyph stays filled until the lens clears it.
+        final filled = tester.widgetList<Icon>(find.byIcon(Icons.home));
+        expect(filled.length, position == 0.5 ? 2 : 1);
+        if (position == 0.5) {
+          expect(tester.getCenter(find.byIcon(Icons.home).first).dx, center(0));
+        }
+        expect(tester.getCenter(find.byIcon(Icons.home).last).dx, center(3));
         final styles = tester
             .widgetList<RichText>(labels('代理'))
             .map((w) => w.text.style!)
@@ -645,7 +648,7 @@ void main() {
         expect(mark().center.dx, (center(2) + center(1)) / 2);
         verifyMark(moving: true);
         progress.value = null;
-        await tester.pump();
+        await tester.pumpAndSettle();
         expect(mark().center.dx, center(2));
         verifyMark(moving: false);
       }

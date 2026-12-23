@@ -92,7 +92,7 @@ void main() {
                     for (final icon in _details)
                       SlIcon(
                         icon,
-                        renewal: true,
+
                         size: 24,
                         duotone: duotone,
                         color: dark ? Colors.white : Colors.black,

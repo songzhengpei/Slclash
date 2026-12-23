@@ -1,5 +1,3 @@
-import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -145,20 +143,9 @@ class _LogsViewState extends ConsumerState<LogsView> {
             );
           }
 
-          if (useR45) {
-            return FollowActivityButton(
-              following: autoScrollToEnd,
-              onTap: toggleFollow,
-            );
-          }
-          return FadeRotationScaleBox(
-            child: FloatingActionButton(
-              key: ValueKey(autoScrollToEnd),
-              onPressed: toggleFollow,
-              child: autoScrollToEnd
-                  ? const SlIcon(SurgeIcons.block)
-                  : const SlIcon(SurgeIcons.verticalAlignTop),
-            ),
+          return FollowActivityButton(
+            following: autoScrollToEnd,
+            onTap: toggleFollow,
           );
         },
       ),
@@ -167,17 +154,9 @@ class _LogsViewState extends ConsumerState<LogsView> {
         builder: (context, state, _) {
           final logs = filterLogsByLevel(state, _level);
           if (logs.isEmpty) {
-            if (useR45) {
-              return ActivityEmpty(
-                page: PageLabel.logs,
-                filtered: useR54
-                    ? state.logs.isNotEmpty
-                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.logs),
-              );
-            }
-            return NullStatus(
-              illustration: const LogEmptyIllustration(),
+            return ActivityEmpty(
+              page: PageLabel.logs,
+              filtered: state.logs.isNotEmpty,
               label: appLocalizations.nullTip(appLocalizations.logs),
             );
           }
@@ -256,88 +235,7 @@ class LogItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final levelColor = log.logLevel.color(context) ?? surge.textSecondary;
-    if (useR45) {
-      return ActivityLogRow(
-        log: log,
-        onClick: onClick,
-        showDivider: showDivider,
-      );
-    }
-    return SurgePressable(
-      scaleFeedback: false,
-      overlayInsets: EdgeInsets.symmetric(vertical: surge.spacing.hairline),
-      overlayBaseColor: surge.card,
-      onTap: () {},
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SelectableText(
-                  log.payload,
-                  style: context.typography.techLabel.copyWith(
-                    color: surge.textPrimary.withValues(alpha: 0.9),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    SurgePressable(
-                      compact: true,
-                      borderRadius: BorderRadius.circular(surge.radii.chart),
-                      onTap: () {
-                        if (onClick == null) return;
-                        onClick!(log.logLevel.name);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: levelColor.withValues(alpha: 0.075),
-                          borderRadius: BorderRadius.circular(
-                            surge.radii.chart,
-                          ),
-                          border: Border.all(
-                            color: levelColor.withValues(alpha: 0.14),
-                            width: surge.spacing.hairline,
-                          ),
-                        ),
-                        child: Text(
-                          log.logLevel.name,
-                          style: context.typography.badgeLabel.copyWith(
-                            color: levelColor,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      log.dateTime,
-                      style: context.typography.techLabel.copyWith(
-                        color: surge.textSecondary.withValues(alpha: 0.62),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (showDivider)
-            const Positioned(
-              left: 14,
-              right: 14,
-              bottom: 0,
-              child: _LogsListDivider(),
-            ),
-        ],
-      ),
-    );
+    return ActivityLogRow(log: log, onClick: onClick, showDivider: showDivider);
   }
 }
 
@@ -349,20 +247,6 @@ class _LogsListSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SurgeListSurface(child: child);
-  }
-}
-
-class _LogsListDivider extends StatelessWidget {
-  const _LogsListDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Divider(
-      height: 0,
-      thickness: surge.spacing.hairline,
-      color: surge.separator.withValues(alpha: 0.56),
-    );
   }
 }
 

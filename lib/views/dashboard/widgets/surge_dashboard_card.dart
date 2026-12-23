@@ -43,7 +43,7 @@ class SurgeDashboardCard extends StatelessWidget {
                   SlIcon(
                     icon,
                     size: 17,
-                    color: iconColor ?? (useR49 ? surge.textPrimary : surge.primary),
+                    color: iconColor ?? surge.textPrimary,
                     duotone: iconColor == null,
                   ),
                   const SizedBox(width: 7),

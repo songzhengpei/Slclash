@@ -10,8 +10,6 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/dialog.dart' as dialogs;
 import 'package:flutter/material.dart';
-import 'package:fl_clash/views/profiles/overwrite/custom/glass.dart'
-    show useR51;
 
 final ruleItemHeight =
     globalState.measure.bodyLargeHeight +
@@ -193,8 +191,7 @@ class RuleStatusItem extends StatelessWidget {
 class AddOrEditRuleDialog extends StatefulWidget {
   final Rule? rule;
 
-  const AddOrEditRuleDialog({super.key, this.rule, this.renewal = useR51});
-  final bool renewal;
+  const AddOrEditRuleDialog({super.key, this.rule});
 
   @override
   State<AddOrEditRuleDialog> createState() => _AddOrEditRuleDialogState();
@@ -272,7 +269,6 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
     return showDialog<T>(
       context: context,
       builder: (_) => OptionsDialog<T>(
-        renewal: true,
         title: title,
         options: options,
         value: value,

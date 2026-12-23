@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
@@ -21,7 +20,7 @@ import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/views/proxies/common.dart' as proxy_common;
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
+
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_clash/state.dart';
@@ -717,7 +716,7 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
               name: profileLabel,
               style: title,
               inline: true,
-              refined: true,
+
               trailingControl: true,
             ),
           ),
@@ -767,7 +766,7 @@ class _SubscriptionSelectorBar extends ConsumerWidget {
           materialPreview: true,
           title: context.appLocalizations.selectProfile,
           appBarActions: const [],
-          body: useR54 && profiles.isEmpty
+          body: profiles.isEmpty
               ? NullStatus(
                   label: sheetContext.appLocalizations.noProfiles,
                   emptyIcon: SurgeIcons.profiles,
@@ -873,7 +872,7 @@ void _showHeroGroupSelectorSheet(
           materialPreview: true,
           title: sheetContext.appLocalizations.proxyGroup,
           appBarActions: const [],
-          body: useR54 && groups.isEmpty
+          body: groups.isEmpty
               ? NullStatus(
                   label: sheetContext.appLocalizations.noProxyGroups,
                   emptyIcon: SurgeIcons.proxyGroup,
@@ -922,7 +921,7 @@ void _showHeroNodeSelectorSheet(
     backgroundColor: Colors.transparent,
     barrierColor: previewSheetBarrier(context),
     sheetAnimationStyle: bottomSheetAnimationStyle(context),
-    elevation: currentSheetFinish == SheetFinish.original ? null : 0,
+    elevation: 0,
     builder: (_) => SizedBox(
       height: MediaQuery.of(context).size.height * 0.65,
       child: SheetProvider(
@@ -939,12 +938,11 @@ void _showHeroNodeSelectorSheet(
 class DashboardNodeSelectionSheet extends ConsumerStatefulWidget {
   const DashboardNodeSelectionSheet({
     super.key,
-    this.renewed = useR54,
+
     required this.group,
     required this.currentProxyName,
   });
 
-  final bool renewed;
   final Group group;
   final String currentProxyName;
 
@@ -1001,15 +999,14 @@ class _DashboardNodeSelectionSheetState
         )
         .toList();
 
-    final canLocate =
-        !widget.renewed ||
-        filteredProxies.any((p) => p.name == widget.currentProxyName);
+    final canLocate = filteredProxies.any(
+      (p) => p.name == widget.currentProxyName,
+    );
     return AdaptiveSheetScaffold(
       materialPreview: true,
       title: context.appLocalizations.nodes,
-      body: widget.renewed && widget.group.all.isEmpty
+      body: widget.group.all.isEmpty
           ? NullStatus(
-              renewed: true,
               label: context.appLocalizations.proxyGroupEmpty,
               emptyIcon: SurgeIcons.proxyGroup,
               compact: true,
@@ -1116,22 +1113,13 @@ class _DashboardNodeSelectionSheetState
                 // Node list
                 Expanded(
                   child: filteredProxies.isEmpty
-                      ? widget.renewed
-                            ? NullStatus(
-                                renewed: true,
-                                label: context.appLocalizations
-                                    .noFilteredResults(
-                                      context.appLocalizations.search,
-                                    ),
-                                emptyIcon: SurgeIcons.search,
-                                compact: true,
-                              )
-                            : Center(
-                                child: Text(
-                                  context.appLocalizations.noData,
-                                  style: context.typography.supporting,
-                                ),
-                              )
+                      ? NullStatus(
+                          label: context.appLocalizations.noFilteredResults(
+                            context.appLocalizations.search,
+                          ),
+                          emptyIcon: SurgeIcons.search,
+                          compact: true,
+                        )
                       : ListView.builder(
                           controller: _scrollController,
                           padding: const EdgeInsets.symmetric(
@@ -1198,7 +1186,6 @@ class DashboardSelectionRow extends StatelessWidget {
     required this.onTap,
     this.type,
     this.delay,
-    this.renewal = useR53,
   });
 
   final String name;
@@ -1206,7 +1193,6 @@ class DashboardSelectionRow extends StatelessWidget {
   final VoidCallback onTap;
   final String? type;
   final int? delay;
-  final bool renewal;
 
   @override
   Widget build(BuildContext context) {
@@ -1248,18 +1234,8 @@ class DashboardSelectionRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              if (!renewal && selected)
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: surge.semantic.connected,
-                    shape: BoxShape.circle,
-                  ),
-                  margin: const EdgeInsets.only(right: 8),
-                ),
               Expanded(
-                child: renewal && selected
+                child: selected
                     ? Row(
                         children: [
                           Flexible(child: title),
@@ -1269,7 +1245,7 @@ class DashboardSelectionRow extends StatelessWidget {
                     : title,
               ),
               if (type != null) ...[
-                if (renewal) const SizedBox(width: 8),
+                const SizedBox(width: 8),
                 Text(
                   type,
                   style: context.typography.sheetLabel.copyWith(
@@ -1299,10 +1275,6 @@ class DashboardSelectionRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              ],
-              if (!renewal && selected) ...[
-                const SizedBox(width: 8),
-                SlIcon(SurgeIcons.success, size: 18, color: surge.primary),
               ],
             ],
           ),

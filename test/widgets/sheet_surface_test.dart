@@ -41,18 +41,14 @@ void main() {
       '04 keeps one continuous sheet filter only on layered $brightness',
       (tester) async {
         final dark = brightness == Brightness.dark;
-        for (final (finish, enabled) in [
-          (SheetFinish.layered, false),
-          (SheetFinish.layered, true),
-        ]) {
-          final preview = enabled && finish == SheetFinish.layered;
+        for (final finish in SheetFinish.values) {
           await tester.pumpWidget(
             MaterialApp(
               theme: ThemeData(brightness: brightness),
               home: Center(
                 child: SheetSurface(
                   finish: finish,
-                  glass04: enabled,
+
                   color: dark ? Colors.black : Colors.white,
                   header: const SizedBox(height: 54),
                   body: const SizedBox(height: 300),
@@ -60,24 +56,20 @@ void main() {
               ),
             ),
           );
+          if (finish == SheetFinish.original) {
+            expect(find.byType(BackdropFilter), findsNothing);
+            continue;
+          }
           final filter = tester.widget<BackdropFilter>(
             find.byType(BackdropFilter),
           );
-          expect(
-            filter.filter,
-            preview
-                ? same(SurgeGlass.sheetFilter(dark))
-                : ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          );
+          expect(filter.filter, same(SurgeGlass.sheetFilter(dark)));
           final decoration =
               (filter.child! as DecoratedBox).decoration as BoxDecoration;
           final colors = decoration.gradient!.colors;
           expect(colors.first.a, greaterThan(colors.last.a));
           expect(colors[1], colors.last);
-          expect(
-            colors.last.a,
-            preview ? (dark ? .52 : .54) : (dark ? .69 : .76),
-          );
+          expect(colors.last.a, dark ? .52 : .54);
           expect(tester.getSize(find.byType(BackdropFilter)).height, 354);
         }
       },
@@ -101,45 +93,49 @@ void main() {
     }
   });
 
-  testWidgets('debug keeps the original toolbar and dismiss action', (
-    tester,
-  ) async {
-    final theme = buildSlclashTextTheme();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(
-          textTheme: theme,
-          extensions: [
-            SurgeTheme.light(),
-            SurgeTypography.fromTextTheme(theme),
-          ],
+  testWidgets(
+    'material sheet uses the layered barrier and keeps the dismiss action',
+    (tester) async {
+      final theme = buildSlclashTextTheme();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            textTheme: theme,
+            extensions: [
+              SurgeTheme.light(),
+              SurgeTypography.fromTextTheme(theme),
+            ],
+          ),
+          home: const Scaffold(body: Text('Home')),
         ),
-        home: const Scaffold(body: Text('Home')),
-      ),
-    );
-    final context = tester.element(find.text('Home'));
-    expect(previewSheetBarrier(context), isNull);
-    final closed = showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => const SheetProvider(
-        type: SheetType.bottomSheet,
-        child: AdaptiveSheetScaffold(
-          materialPreview: true,
-          title: 'Import',
-          body: SizedBox(height: 80),
+      );
+      final context = tester.element(find.text('Home'));
+      expect(previewSheetBarrier(context)?.a, 0.30);
+      final closed = showModalBottomSheet<void>(
+        context: context,
+        builder: (_) => const SheetProvider(
+          type: SheetType.bottomSheet,
+          child: AdaptiveSheetScaffold(
+            materialPreview: true,
+            title: 'Import',
+            body: SizedBox(height: 80),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(SheetSurface), findsNothing);
-    expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 48);
-    await tester.tap(
-      find.byTooltip(MaterialLocalizations.of(context).closeButtonTooltip),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Import'), findsNothing);
-    await closed;
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SheetSurface>(find.byType(SheetSurface)).finish,
+        SheetFinish.layered,
+      );
+      expect(tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight, 48);
+      await tester.tap(
+        find.byTooltip(MaterialLocalizations.of(context).closeButtonTooltip),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Import'), findsNothing);
+      await closed;
+    },
+  );
 
   for (final finish in SheetFinish.values) {
     testWidgets('$finish preserves keyboard geometry and limits blur', (

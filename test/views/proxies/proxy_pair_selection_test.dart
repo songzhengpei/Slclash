@@ -24,11 +24,10 @@ Widget _pair(
   ProxyLabelPlaybackCoordinator playback, {
   required String name,
   required double width,
-  bool renewal = true,
 }) {
   final text = buildSlclashTextTheme();
   const spec = StaticThemeSpec.grayBlackLight;
-  final inset = proxySectionInset(refinedPair: true, renewal: renewal);
+  const inset = proxySectionInset;
   return ProviderScope(
     overrides: [
       selectedProxyNameProvider.overrideWith((_, _) => name),
@@ -52,7 +51,7 @@ Widget _pair(
           width: width,
           height: 61,
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: inset),
+            padding: const EdgeInsets.symmetric(horizontal: inset),
             child: ProxyPairRow(
               last: true,
               first: ProxyCard(
@@ -62,8 +61,7 @@ Widget _pair(
                 groupType: GroupType.Selector,
                 type: ProxyCardType.expand,
                 compactColumn: true,
-                refined: true,
-                renewal: renewal,
+
                 coordinator: playback,
               ),
             ),
@@ -91,8 +89,6 @@ void main() {
       type: ProxyCardType.expand,
       compactColumn: true,
       trailingColumn: name == second,
-      refined: true,
-      renewal: true,
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -125,7 +121,6 @@ void main() {
                       height: 74,
                       child: ListHeader(
                         paired: true,
-                        enterAnimated: false,
                         group: const Group(
                           name: 'Edge 01',
                           type: GroupType.Selector,
@@ -165,45 +160,25 @@ void main() {
     expect(tester.getTopRight(readouts.first).dx, 187);
     expect(tester.takeException(), isNull);
   });
-  test('single and renewed pairs share the same inset', () {
-    expect(proxySectionInset(refinedPair: false, renewal: true), 16);
-    expect(proxySectionInset(refinedPair: true, renewal: true), 16);
-    expect(proxySectionInset(refinedPair: true, renewal: false), 10);
-  });
+  test('section inset remains 16 dp', () => expect(proxySectionInset, 16));
   for (final width in [344.0, 384.0]) {
-    testWidgets('check hugs short name at $width and legacy uses indicator', (
-      tester,
-    ) async {
+    testWidgets('check hugs short name at $width', (tester) async {
       final playback = ProxyLabelPlaybackCoordinator()..setPageActive(true);
       addTearDown(playback.dispose);
-      for (final renewal in [false, true]) {
-        await tester.pumpWidget(
-          _pair(playback, name: 'HK', width: width, renewal: renewal),
-        );
-        await tester.pump();
-        final row = tester.widget<SurgeSelectableRow>(
-          find.byType(SurgeSelectableRow),
-        );
-        expect(
-          row.presentation,
-          renewal
-              ? SurgeSelectionPresentation.subtle
-              : SurgeSelectionPresentation.list,
-        );
-        final check = find.byType(SelectionCheck);
-        expect(check, renewal ? findsOneWidget : findsNothing);
-        if (renewal) {
-          expect(
-            tester.getTopLeft(check).dx,
-            closeTo(tester.getTopRight(find.byType(EmojiText)).dx, .1),
-          );
-          expect(
-            tester.getSize(find.byType(ProxyCard)).width,
-            (width - 32) / 2,
-          );
-        }
-        expect(tester.takeException(), isNull);
-      }
+      await tester.pumpWidget(_pair(playback, name: 'HK', width: width));
+      await tester.pump();
+      final row = tester.widget<SurgeSelectableRow>(
+        find.byType(SurgeSelectableRow),
+      );
+      expect(row.presentation, SurgeSelectionPresentation.subtle);
+      final check = find.byType(SelectionCheck);
+      expect(check, findsOneWidget);
+      expect(
+        tester.getTopLeft(check).dx,
+        closeTo(tester.getTopRight(find.byType(EmojiText)).dx, .1),
+      );
+      expect(tester.getSize(find.byType(ProxyCard)).width, (width - 32) / 2);
+      expect(tester.takeException(), isNull);
     });
     testWidgets('check stays fixed during playback at $width', (tester) async {
       final playback = ProxyLabelPlaybackCoordinator()..setPageActive(true);

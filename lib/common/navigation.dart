@@ -18,9 +18,7 @@ class Navigation {
             const DashboardView(key: GlobalObjectKey(PageLabel.dashboard)),
       ),
       NavigationItem(
-        icon: const SlIcon(
-          useR49 ? SurgeIcons.proxiesOutlined : SurgeIcons.proxies,
-        ),
+        icon: const SlIcon(SurgeIcons.proxiesOutlined),
         label: PageLabel.proxies,
         builder: (_) =>
             const ProxiesView(key: GlobalObjectKey(PageLabel.proxies)),

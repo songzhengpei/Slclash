@@ -3,8 +3,6 @@ import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
-import 'proxy_polish.dart';
-
 class ProxyDelayPill extends StatelessWidget {
   const ProxyDelayPill({
     super.key,
@@ -12,7 +10,6 @@ class ProxyDelayPill extends StatelessWidget {
     required this.selected,
     this.selectedSurface,
     this.compact = false,
-    this.refined = proxyRefinementEnabled,
     this.lineAreaHeight,
     required this.onTap,
   });
@@ -21,7 +18,6 @@ class ProxyDelayPill extends StatelessWidget {
   final bool selected;
   final Color? selectedSurface;
   final bool compact;
-  final bool refined;
 
   /// Center the readout in the first line while retaining the full tap target.
   final double? lineAreaHeight;
@@ -62,7 +58,7 @@ class ProxyDelayPill extends StatelessWidget {
     Color readable(Color ink, Color surface) =>
         surge.readableInk(ink, surface, minimum: 5);
 
-    if (compact && refined) {
+    if (compact) {
       final metrics = SoftOsMetrics.of(context);
       final muted = readable(surge.textSecondary, row);
       final ink = neutral ? muted : readable(accent, row);

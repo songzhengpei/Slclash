@@ -1,6 +1,5 @@
 import 'dart:math';
 
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -21,7 +20,6 @@ import 'list_layout.dart';
 import 'proxy_fold.dart';
 import 'proxy_header_detail.dart';
 import 'proxy_pair_row.dart';
-import 'proxy_polish.dart';
 import 'proxy_section.dart';
 import 'scrolling_label.dart';
 
@@ -43,23 +41,13 @@ class ProxyListScrollbar extends StatelessWidget {
     super.key,
     required this.controller,
     required this.child,
-    this.polished = proxyPolishEnabled,
   });
 
   final ScrollController controller;
   final Widget child;
-  final bool polished;
 
   @override
   Widget build(BuildContext context) {
-    if (!polished) {
-      return CommonScrollBar(
-        controller: controller,
-        thumbVisibility: true,
-        trackVisibility: true,
-        child: child,
-      );
-    }
     return RawScrollbar(
       controller: controller,
       interactive: true,
@@ -134,8 +122,7 @@ class _ColumnPosition extends ScrollPositionWithSingleContext {
   }
 }
 
-double proxySectionInset({required bool refinedPair, bool renewal = useR53}) =>
-    refinedPair && !renewal ? 10 : 16;
+const double proxySectionInset = 16;
 
 void scrollToProxyOffset(
   BuildContext context,
@@ -144,7 +131,10 @@ void scrollToProxyOffset(
 ) {
   if (!controller.hasClients) return;
   final position = controller.position;
-  final target = offset.clamp(position.minScrollExtent, position.maxScrollExtent);
+  final target = offset.clamp(
+    position.minScrollExtent,
+    position.maxScrollExtent,
+  );
   if (MediaQuery.disableAnimationsOf(context)) {
     controller.jumpTo(target);
   } else {
@@ -167,31 +157,21 @@ class ProxiesListView extends StatefulWidget {
 
 class _ProxiesListViewState extends State<ProxiesListView>
     with SingleTickerProviderStateMixin {
-  late final ProxyFoldMotion? _fold;
-  final _controller = proxyToolbarEnabled
-      ? ProxyColumnScrollController()
-      : ScrollController();
+  late final ProxyFoldMotion _fold;
+  final _controller = ProxyColumnScrollController();
   double? _returnOffset;
-  final _pinnedPosition = headerMaterialEnabled
-      ? ValueNotifier<HeaderPosition?>(null)
-      : null;
+  final _pinnedPosition = ValueNotifier<HeaderPosition?>(null);
   final _labelPlaybackCoordinator = ProxyLabelPlaybackCoordinator();
-  final _headerStateNotifier = ValueNotifier<ProxiesListHeaderSelectorState?>(
-    null,
-  );
   List<double> _headerOffset = [];
   ProxiesListState? _sectionState;
-  bool get _refinedPair => proxyRefinementEnabled && widget.columns == 2;
-  double get _sectionInset => proxySectionInset(refinedPair: _refinedPair);
+  bool get _paired => widget.columns == 2;
   double containerHeight = 0;
 
   @override
   void initState() {
     super.initState();
-    _fold = proxyDetailEnabled || proxyDensityEnabled
-        ? ProxyFoldMotion(this)
-        : null;
-    if (proxyDensityEnabled) _fold?.clock.addListener(_syncSectionOffsets);
+    _fold = ProxyFoldMotion(this);
+    _fold.clock.addListener(_syncSectionOffsets);
     _controller.addListener(_onScrollPosition);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -202,32 +182,37 @@ class _ProxiesListViewState extends State<ProxiesListView>
   @override
   void didUpdateWidget(ProxiesListView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (proxyRefinementEnabled && oldWidget.columns != widget.columns) {
+    if (oldWidget.columns != widget.columns) {
       _labelPlaybackCoordinator.setListScrolling(false);
     }
     if (oldWidget.columns == widget.columns || !_controller.hasClients) return;
     final pixels = _controller.offset;
     final before = _headerOffset;
-    _fold?.finish();
+    _fold.finish();
     final state = _sectionState;
     final controller = _controller;
-    if (controller is ProxyColumnScrollController && state != null && state.groups.isNotEmpty) {
+    if (state != null && state.groups.isNotEmpty) {
       _syncSectionOffsets();
       final counts = [
         for (final group in state.groups)
           state.currentUnfoldSet.contains(group.name) ? group.all.length : 0,
       ];
       final nodeHeight = getProxyTileHeight();
-      final offset = _returnOffset ?? proxyPinnedColumnOffset(
-        pixels: pixels,
-        before: before,
-        after: _headerOffset,
-        nodeCounts: counts,
-        oldColumns: oldWidget.columns,
-        columns: widget.columns,
-        nodeHeight: nodeHeight,
-      );
-      final end = 16 + _headerOffset.last + listHeaderHeight +
+      final offset =
+          _returnOffset ??
+          proxyPinnedColumnOffset(
+            pixels: pixels,
+            before: before,
+            after: _headerOffset,
+            nodeCounts: counts,
+            oldColumns: oldWidget.columns,
+            columns: widget.columns,
+            nodeHeight: nodeHeight,
+          );
+      final end =
+          16 +
+          _headerOffset.last +
+          listHeaderHeight +
           proxyRowCount(counts.last, widget.columns) * nodeHeight +
           SurgeBottomNavLayout.mainPageBottomPadding(context);
       final target = offset
@@ -252,7 +237,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
         headerHeight: listHeaderHeight,
         nodeHeight: getProxyTileHeight(),
       );
-      _controller.jumpTo(offset.clamp(0.0, _controller.position.maxScrollExtent));
+      _controller.jumpTo(
+        offset.clamp(0.0, _controller.position.maxScrollExtent),
+      );
       _adjustHeader();
     });
   }
@@ -267,30 +254,12 @@ class _ProxiesListViewState extends State<ProxiesListView>
     for (final group in state.groups) {
       offsets.add(offset);
       final full = proxyRowCount(group.all.length, widget.columns) * nodeHeight;
-      final height = _fold?.height(group.name)?.clamp(0.0, full) ??
+      final height =
+          _fold.height(group.name)?.clamp(0.0, full) ??
           (state.currentUnfoldSet.contains(group.name) ? full : 0.0);
       offset += headerHeight + height;
     }
     _headerOffset = offsets;
-  }
-
-  ProxiesListHeaderSelectorState _getProxiesListHeaderSelectorState(
-    double initOffset,
-  ) {
-    final index = _headerOffset.findInterval(initOffset);
-    final currentIndex = index;
-    double headerOffset = 0.0;
-    if (index + 1 <= _headerOffset.length - 1) {
-      final endOffset = _headerOffset[index + 1];
-      final startOffset = endOffset - listHeaderHeight;
-      if (initOffset > startOffset && initOffset < endOffset) {
-        headerOffset = initOffset - startOffset;
-      }
-    }
-    return ProxiesListHeaderSelectorState(
-      offset: max(headerOffset, 0),
-      currentIndex: currentIndex,
-    );
   }
 
   void _onScrollPosition() {
@@ -299,27 +268,20 @@ class _ProxiesListViewState extends State<ProxiesListView>
   }
 
   void _adjustHeader([double? anchor]) {
-    if (headerMaterialEnabled) {
-      _pinnedPosition!.value = _controller.hasClients
-          ? pinnedHeaderPosition(
-              _headerOffset,
-              anchor ?? _controller.offset,
-              listHeaderHeight,
-            )
-          : null;
-      return;
-    }
-    _headerStateNotifier.value = _getProxiesListHeaderSelectorState(
-      anchor ?? (!_controller.hasClients ? 0 : _controller.offset),
-    );
+    _pinnedPosition.value = _controller.hasClients
+        ? pinnedHeaderPosition(
+            _headerOffset,
+            anchor ?? _controller.offset,
+            listHeaderHeight,
+          )
+        : null;
   }
 
   @override
   void dispose() {
-    _fold?.dispose();
+    _fold.dispose();
     _labelPlaybackCoordinator.dispose();
-    _pinnedPosition?.dispose();
-    _headerStateNotifier.dispose();
+    _pinnedPosition.dispose();
     _controller.removeListener(_onScrollPosition);
     _controller.dispose();
     super.dispose();
@@ -327,10 +289,10 @@ class _ProxiesListViewState extends State<ProxiesListView>
 
   bool _onUserScroll(UserScrollNotification notification) {
     if (notification.direction != ScrollDirection.idle) {
-      if (!_refinedPair) _labelPlaybackCoordinator.cancelActive();
-      if (_fold?.clock.isAnimating == true && notification.depth == 0) {
+      if (!_paired) _labelPlaybackCoordinator.cancelActive();
+      if (_fold.clock.isAnimating && notification.depth == 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _fold?.finish();
+          if (mounted) _fold.finish();
         });
       }
     }
@@ -338,7 +300,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
   }
 
   bool _onListMotion(ScrollNotification notification) {
-    if (!_refinedPair || notification.depth != 0) return false;
+    if (!_paired || notification.depth != 0) return false;
     if (notification is ScrollStartNotification) {
       _labelPlaybackCoordinator.setListScrolling(true);
     } else if (notification is ScrollEndNotification) {
@@ -358,8 +320,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
     } else {
       tempUnfoldSet.add(groupName);
     }
-    if (_fold != null && group.all.isNotEmpty) {
-      final visible = _controller.position.extentInside +
+    if (group.all.isNotEmpty) {
+      final visible =
+          _controller.position.extentInside +
           _controller.offset -
           _getGroupOffset(groupName, forReveal: true) -
           listHeaderHeight -
@@ -369,7 +332,8 @@ class _ProxiesListViewState extends State<ProxiesListView>
         opening: tempUnfoldSet.contains(groupName),
         extent: visible.clamp(
           0.0,
-          proxyRowCount(group.all.length, widget.columns) * getProxyTileHeight(),
+          proxyRowCount(group.all.length, widget.columns) *
+              getProxyTileHeight(),
         ),
         reduced: MediaQuery.disableAnimationsOf(context),
       );
@@ -378,23 +342,6 @@ class _ProxiesListViewState extends State<ProxiesListView>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _adjustHeader();
     });
-  }
-
-  bool _shouldShowStickyHeader({
-    required int index,
-    required Group group,
-    required Set<String> currentUnfoldSet,
-  }) {
-    if (!_controller.hasClients ||
-        index < 0 ||
-        index >= _headerOffset.length ||
-        _controller.offset <= _headerOffset[index] + 0.5) {
-      return false;
-    }
-    if (!currentUnfoldSet.contains(group.name)) {
-      return false;
-    }
-    return true;
   }
 
   void _toggleSection(String name) {
@@ -417,17 +364,15 @@ class _ProxiesListViewState extends State<ProxiesListView>
     final isLastGroup = groupIndex == groups.length - 1;
     final expanded = currentUnfoldSet.contains(group.name);
     if (proxyIndex < 0) {
-      final hasProxies = group.all.isNotEmpty &&
-          (expanded || (!proxyDensityEnabled && (_fold?.height(group.name) ?? 0) > 0));
+      final hasProxies = group.all.isNotEmpty && expanded;
       return SizedBox(
         key: ValueKey(group.name),
         height: listHeaderHeight,
         child: ListHeader(
           key: ValueKey('proxy-header-${group.name}'),
-          paired: widget.columns == 2 && useR53,
+          paired: widget.columns == 2,
           // Folding a group remounts later rows at new list indices.
           // Their headers must already be visible on the first frame.
-          enterAnimated: !proxyHierarchyEnabled && !proxyDetailEnabled && !proxyDensityEnabled,
           labelPlaybackCoordinator: _labelPlaybackCoordinator,
           playbackOrder: groupIndex,
           onScrollToSelected: _scrollToGroupSelected,
@@ -441,9 +386,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
                     : ProxyListRowPosition.middle),
           showDivider: !(isLastGroup && !hasProxies),
           group: group,
-          onChange: proxyDensityEnabled
-              ? _toggleSection
-              : (_) => _handleChange(currentUnfoldSet, group),
+          onChange: _toggleSection,
         ),
       );
     }
@@ -454,7 +397,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
       child: ProxyCard(
         compactColumn: widget.columns == 2,
         trailingColumn: proxyIndex.isOdd,
-        coordinator: _refinedPair ? _labelPlaybackCoordinator : null,
+        coordinator: _paired ? _labelPlaybackCoordinator : null,
         playbackOrder: groupIndex,
         testUrl: group.testUrl,
         type: cardType,
@@ -471,43 +414,10 @@ class _ProxiesListViewState extends State<ProxiesListView>
     );
   }
 
-  Widget _buildHeader(
-    WidgetRef ref, {
-    required Group group,
-    required Set<String> currentUnfoldSet,
-    required int playbackOrder,
-    ProxyListRowPosition? rowPosition,
-    HeaderMaterial? material,
-  }) {
-    final groupName = group.name;
-    final isExpand = currentUnfoldSet.contains(groupName);
-    return SizedBox(
-      height: listHeaderHeight,
-      child: ListHeader(
-        paired: widget.columns == 2 && useR53,
-        labelPlaybackCoordinator: _labelPlaybackCoordinator,
-        playbackOrder: playbackOrder,
-        enterAnimated: false,
-        material: material,
-        onScrollToSelected: _scrollToGroupSelected,
-        key: Key(groupName),
-        isExpand: isExpand,
-        rowPosition:
-            rowPosition ??
-            (isExpand
-                ? ProxyListRowPosition.first
-                : ProxyListRowPosition.single),
-        showDivider: isExpand,
-        group: group,
-        onChange: (_) => _handleChange(currentUnfoldSet, group),
-      ),
-    );
-  }
-
-  Widget _pinnedHeader(WidgetRef ref, List<Group> groups, Set<String> unfolded) {
+  Widget _pinnedHeader(List<Group> groups, Set<String> unfolded) {
     final surge = SurgeTheme.of(context);
     return ValueListenableBuilder(
-      valueListenable: _pinnedPosition!,
+      valueListenable: _pinnedPosition,
       builder: (_, position, _) {
         if (position == null || position.index >= groups.length) {
           return const SizedBox.shrink();
@@ -522,20 +432,25 @@ class _ProxiesListViewState extends State<ProxiesListView>
               top: -position.push,
               height: listHeaderHeight,
               child: HeaderSurface(
-                horizontalInset: _sectionInset,
-                material: HeaderMaterial.clear,
+                horizontalInset: proxySectionInset,
                 card: surge.card,
                 background: surge.background,
                 radius: BorderRadius.vertical(
                   top: Radius.circular(surge.radii.card),
                 ),
                 reveal: position.reveal,
-                child: _buildHeader(
-                  ref,
-                  group: group,
-                  currentUnfoldSet: unfolded,
+                child: ListHeader(
+                  key: ValueKey(group.name),
+                  paired: _paired,
+                  labelPlaybackCoordinator: _labelPlaybackCoordinator,
                   playbackOrder: position.index,
-                  material: HeaderMaterial.clear,
+                  pinned: true,
+                  onScrollToSelected: _scrollToGroupSelected,
+                  isExpand: true,
+                  rowPosition: ProxyListRowPosition.first,
+                  showDivider: true,
+                  group: group,
+                  onChange: (_) => _handleChange(unfolded, group),
                 ),
               ),
             ),
@@ -609,10 +524,12 @@ class _ProxiesListViewState extends State<ProxiesListView>
 
   void _scrollToGroupSelected(String groupName) {
     if (!mounted || !_controller.hasClients) return;
-    if (_fold?.clock.isAnimating == true) {
-      _fold?.finish();
+    if (_fold.clock.isAnimating) {
+      _fold.finish();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controller.hasClients) _scrollToGroupSelected(groupName);
+        if (mounted && _controller.hasClients) {
+          _scrollToGroupSelected(groupName);
+        }
       });
       return;
     }
@@ -642,7 +559,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
       // Invalidate the viewport even when every mounted child keeps its size.
       // Only the spacer changes identity, never the headers or node sections.
       SliverToBoxAdapter(
-        key: proxyToolbarEnabled ? ValueKey(columns) : null,
+        key: ValueKey(columns),
         child: const SizedBox(height: 16),
       ),
     ];
@@ -650,7 +567,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
     for (var i = 0; i < state.groups.length; i++) {
       final group = state.groups[i];
       final expanded = state.currentUnfoldSet.contains(group.name);
-      final animating = _fold?.height(group.name) != null;
+      final animating = _fold.height(group.name) != null;
       final count = proxyRowCount(group.all.length, columns);
       final isLast = i == state.groups.length - 1;
       // Identity changes on a fresh runtime snapshot, including sorting and
@@ -666,17 +583,24 @@ class _ProxiesListViewState extends State<ProxiesListView>
           cardType: current.proxyCardType,
         );
       }
+
       sections.add(
         ProxySection(
           key: ValueKey((group.name, true)),
           // Both layouts share the card inset, but the title moves on a
           // column change. Invalidate even when all groups are collapsed.
-          revision: (identity, expanded, headerHeight, _sectionInset, columns),
+          revision: (
+            identity,
+            expanded,
+            headerHeight,
+            proxySectionInset,
+            columns,
+          ),
           count: 1,
           semanticOffset: semanticOffset++,
           itemExtent: headerHeight,
           builder: (_, _) => Padding(
-            padding: EdgeInsets.symmetric(horizontal: _sectionInset),
+            padding: const EdgeInsets.symmetric(horizontal: proxySectionInset),
             child: row(-1),
           ),
         ),
@@ -695,12 +619,16 @@ class _ProxiesListViewState extends State<ProxiesListView>
           builder: (_, index) {
             final first = index * columns;
             return Padding(
-              padding: EdgeInsets.symmetric(horizontal: _sectionInset),
+              padding: const EdgeInsets.symmetric(
+                horizontal: proxySectionInset,
+              ),
               child: columns == 1
                   ? row(first)
                   : ProxyPairRow(
                       first: row(first),
-                      second: first + 1 < group.all.length ? row(first + 1) : null,
+                      second: first + 1 < group.all.length
+                          ? row(first + 1)
+                          : null,
                       last: isLast && index == count - 1,
                     ),
             );
@@ -711,7 +639,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
     }
     sections.add(
       SliverToBoxAdapter(
-        child: SizedBox(height: SurgeBottomNavLayout.mainPageBottomPadding(context)),
+        child: SizedBox(
+          height: SurgeBottomNavLayout.mainPageBottomPadding(context),
+        ),
       ),
     );
     return CustomScrollView(
@@ -719,71 +649,6 @@ class _ProxiesListViewState extends State<ProxiesListView>
       controller: _controller,
       slivers: sections,
     );
-  }
-
-  Widget _buildList(ProxiesListState state, int? profileId) {
-    if (proxyDensityEnabled) return _buildSections(state, profileId);
-    final nodeHeight = getProxyTileHeight();
-    final fold = _fold;
-    // Reuse rows during this animation only. The provider rebuilds this
-    // closure on data changes, so a subsequent toggle gets fresh callbacks.
-    final rows = <(int, int), Widget>{};
-    Widget buildList(BuildContext context, Widget? _) {
-      final reveals = <int, double>{
-        if (fold != null && !fold.clock.isCompleted)
-          for (var i = 0; i < state.groups.length; i++)
-            i: ?fold.height(state.groups[i].name),
-      };
-      if (reveals.isEmpty) rows.clear();
-      final layout = ProxyListLayout(
-        nodeCounts: [
-          for (var i = 0; i < state.groups.length; i++)
-            reveals.containsKey(i) ||
-                    state.currentUnfoldSet.contains(state.groups[i].name)
-                ? state.groups[i].all.length
-                : 0,
-        ],
-        revealedHeights: reveals,
-        headerHeight: listHeaderHeight,
-        nodeHeight: nodeHeight,
-      );
-      _headerOffset = layout.headerOffsets;
-      return ListView.builder(
-        key: proxiesListStoreKey,
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          SurgeBottomNavLayout.mainPageBottomPadding(context),
-        ),
-        controller: _controller,
-        itemCount: layout.rowCount,
-        itemExtentBuilder: (index, _) =>
-            index < layout.rowCount ? layout.extentAt(index) : null,
-        itemBuilder: (_, index) {
-          final row = layout.rowAt(index);
-          Widget buildRow() => _buildRow(
-            row.groupIndex,
-            row.proxyIndex,
-            groups: state.groups,
-            currentUnfoldSet: state.currentUnfoldSet,
-            cardType: state.proxyCardType,
-          );
-          if (reveals.isEmpty) return buildRow();
-          final child = rows.putIfAbsent(
-            (row.groupIndex, row.proxyIndex),
-            buildRow,
-          );
-          if (row.proxyIndex < 0 || !reveals.containsKey(row.groupIndex)) {
-            return child;
-          }
-          return ProxyFoldRow(height: nodeHeight, child: child);
-        },
-      );
-    }
-
-    if (fold == null) return buildList(context, null);
-    return AnimatedBuilder(animation: fold.clock, builder: buildList);
   }
 
   @override
@@ -807,13 +672,11 @@ class _ProxiesListViewState extends State<ProxiesListView>
         final freshness = snapshotState.freshness;
         if (!hasGroups) {
           _sectionState = null;
-          final zh =
-              useR54 && Localizations.localeOf(context).languageCode == 'zh';
-          if (useR54 &&
-              proxyProfilesConfirmedEmpty(
-                ref.watch(profilesStreamProvider),
-                ref.watch(profilesProvider),
-              )) {
+          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          if (proxyProfilesConfirmedEmpty(
+            ref.watch(profilesStreamProvider),
+            ref.watch(profilesProvider),
+          )) {
             return NullStatus(
               label: context.appLocalizations.noProfiles,
               symbol: const ProxyStatusSymbol(size: 52),
@@ -853,7 +716,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
           };
           final emptyDescription = switch (emptyKind) {
             ProxiesEmptyStateKind.loading =>
-              zh ? '正在从提供者获取节点，请稍候。' : context.appLocalizations.fetchingProviderNodes,
+              zh
+                  ? '正在从提供者获取节点，请稍候。'
+                  : context.appLocalizations.fetchingProviderNodes,
             ProxiesEmptyStateKind.timeout =>
               context.appLocalizations.checkNetworkAndRetry,
             ProxiesEmptyStateKind.coreUnavailable =>
@@ -901,9 +766,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
                     onNotification: _onUserScroll,
                     child: NotificationListener<ScrollNotification>(
                       onNotification: _onListMotion,
-                      child: _buildList(
+                      child: _buildSections(
                         state,
-                        proxyDensityEnabled ? ref.watch(currentProfileIdProvider) : null,
+                        ref.watch(currentProfileIdProvider),
                       ),
                     ),
                   ),
@@ -913,61 +778,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
                 child: LayoutBuilder(
                   builder: (_, container) {
                     containerHeight = container.maxHeight;
-                    if (headerMaterialEnabled) {
-                      return _pinnedHeader(
-                        ref,
-                        state.groups,
-                        state.currentUnfoldSet,
-                      );
-                    }
-                    return ValueListenableBuilder(
-                      valueListenable: _headerStateNotifier,
-                      builder: (_, headerState, _) {
-                        if (headerState == null) {
-                          return const SizedBox.shrink();
-                        }
-                        final index = headerState.currentIndex;
-                        if (index < 0 ||
-                            index >= state.groups.length ||
-                            index >= _headerOffset.length) {
-                          return const SizedBox.shrink();
-                        }
-                        final group = state.groups[index];
-                        if (!_shouldShowStickyHeader(
-                          index: index,
-                          group: group,
-                          currentUnfoldSet: state.currentUnfoldSet,
-                        )) {
-                          return const SizedBox.shrink();
-                        }
-                        return Stack(
-                          children: [
-                            Positioned(
-                              top: 0,
-                              child: SizedBox(
-                                width: container.maxWidth,
-                                height: listHeaderHeight,
-                                child: ColoredBox(
-                                  color: SurgeTheme.of(context).background,
-                                  child: Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: _sectionInset,
-                                    ),
-                                    child: _buildHeader(
-                                      ref,
-                                      group: group,
-                                      currentUnfoldSet: state.currentUnfoldSet,
-                                      playbackOrder: index,
-                                      rowPosition: ProxyListRowPosition.first,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    );
+                    return _pinnedHeader(state.groups, state.currentUnfoldSet);
                   },
                 ),
               ),
@@ -988,20 +799,16 @@ class ListHeader extends StatefulWidget {
   final ProxyListRowPosition rowPosition;
   final bool showDivider;
 
-  final bool enterAnimated;
-  final HeaderMaterial? material;
+  final bool pinned;
   final int playbackOrder;
   final ProxyLabelPlaybackCoordinator labelPlaybackCoordinator;
 
-  final bool renewed;
   final bool paired;
 
   const ListHeader({
-    this.renewed = useR54,
     this.paired = false,
     super.key,
-    this.enterAnimated = true,
-    this.material,
+    this.pinned = false,
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
     this.playbackOrder = 0,
@@ -1022,8 +829,6 @@ class _ListHeaderState extends State<ListHeader> {
   String get icon => widget.group.icon;
 
   String get groupName => widget.group.name;
-
-  String get groupType => widget.group.type.name;
 
   bool get isExpand => widget.isExpand;
 
@@ -1130,9 +935,9 @@ class _ListHeaderState extends State<ListHeader> {
             )
           : BorderSide.none,
     );
-    final translucent = widget.material != null;
+    final translucent = widget.pinned;
     final inset = widget.paired ? ProxyPairRow.outerInset : 16.0;
-    final empty = widget.renewed && widget.group.all.isEmpty;
+    final empty = widget.group.all.isEmpty;
     final card = Material(
       key: widget.key,
       color: Colors.transparent,
@@ -1164,19 +969,18 @@ class _ListHeaderState extends State<ListHeader> {
           child: Stack(
             children: [
               Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: inset,
-                  vertical: 12,
-                ),
+                padding: EdgeInsets.symmetric(horizontal: inset, vertical: 12),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Flexible(
                       child: Consumer(
                         builder: (_, ref, _) {
-                          final proxyName = empty ? '' : ref
-                              .watch(selectedProxyNameProvider(groupName))
-                              .takeFirstValid([]);
+                          final proxyName = empty
+                              ? ''
+                              : ref
+                                    .watch(selectedProxyNameProvider(groupName))
+                                    .takeFirstValid([]);
                           final displayLabel = empty
                               ? context.appLocalizations.proxyGroupEmpty
                               : proxyName.isEmpty
@@ -1187,7 +991,8 @@ class _ListHeaderState extends State<ListHeader> {
                                     realSelectedProxyStateProvider(proxyName),
                                   ),
                                 );
-                          final tooltipMessage = !empty && displayLabel.isNotEmpty
+                          final tooltipMessage =
+                              !empty && displayLabel.isNotEmpty
                               ? displayLabel
                               : groupName;
                           return LongPressFullText(
@@ -1206,35 +1011,19 @@ class _ListHeaderState extends State<ListHeader> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      if (proxyDetailEnabled || empty)
-                                        ProxyGroupTitle(
-                                          name: groupName,
-                                          type: widget.group.type,
-                                        )
-                                      else
-                                        EmojiText(
-                                          groupName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: context
-                                              .typography
-                                              .proxyGroupTitle
-                                              .copyWith(
-                                                color: surge.textPrimary,
-                                              ),
-                                        ),
+                                      ProxyGroupTitle(
+                                        name: groupName,
+                                        type: widget.group.type,
+                                      ),
                                       const SizedBox(height: 4),
                                       Flexible(
                                         child: ProxyHeaderSubtitle(
-                                          groupType: groupType,
                                           displayLabel: displayLabel,
                                           ownerKey: groupName,
                                           order: widget.playbackOrder,
                                           coordinator:
                                               widget.labelPlaybackCoordinator,
                                           expanded: isExpand,
-                                          hierarchy: proxyHierarchyEnabled,
-                                          detail: proxyDetailEnabled || empty,
                                         ),
                                       ),
                                     ],
@@ -1266,41 +1055,35 @@ class _ListHeaderState extends State<ListHeader> {
         ),
       ),
     );
-    return widget.enterAnimated ? FadeScaleEnterBox(child: card) : card;
+    return card;
   }
 
   Widget _buildActions(BuildContext context) {
     final dock = ProxyHeaderActions(
-      detail: proxyDetailEnabled,
-      hierarchy: proxyHierarchyEnabled,
       expanded: isExpand,
       toggleLabel: isExpand
           ? context.appLocalizations.collapse
           : context.appLocalizations.expand,
       onToggle: () => _handleChange(groupName),
       expandedActions: [
-        if (isExpand || proxyDetailEnabled) ...[
-          SoftOsDockButton(
-            tooltip: context.appLocalizations.locateCurrentNode,
-            icon: SurgeIcons.selector,
-            iconSize: 15.5,
-            onTap: () => widget.onScrollToSelected(groupName),
-          ),
-          const SoftOsDockDivider(height: 18),
-          SoftOsDockButton(
-            tooltip: context.appLocalizations.testLatency,
-            icon: SurgeIcons.networkPing,
-            iconSize: 15.5,
-            onTap: _delayTest,
-          ),
-          const SoftOsDockDivider(height: 18),
-        ],
+        SoftOsDockButton(
+          tooltip: context.appLocalizations.locateCurrentNode,
+          icon: SurgeIcons.selector,
+          iconSize: 15.5,
+          onTap: () => widget.onScrollToSelected(groupName),
+        ),
+        const SoftOsDockDivider(height: 18),
+        SoftOsDockButton(
+          tooltip: context.appLocalizations.testLatency,
+          icon: SurgeIcons.networkPing,
+          iconSize: 15.5,
+          onTap: _delayTest,
+        ),
+        const SoftOsDockDivider(height: 18),
       ],
     );
-    final material = widget.material;
-    if (material == null) return dock;
+    if (!widget.pinned) return dock;
     return HeaderActionShield(
-      enabled: material.protectsActions,
       height: SoftOsMetrics.of(context).value(34),
       card: SurgeTheme.of(context).card,
       child: dock,
@@ -1311,35 +1094,23 @@ class _ListHeaderState extends State<ListHeader> {
 class ProxyHeaderSubtitle extends StatelessWidget {
   const ProxyHeaderSubtitle({
     super.key,
-    this.detail = false,
-    required this.groupType,
     required this.displayLabel,
     required this.ownerKey,
     required this.order,
     required this.coordinator,
     required this.expanded,
-    required this.hierarchy,
   });
 
-  final String groupType;
-  final bool detail;
   final String displayLabel;
   final String ownerKey;
   final int order;
   final ProxyLabelPlaybackCoordinator coordinator;
   final bool expanded;
-  final bool hierarchy;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final style = context.typography.proxySelectorLabel;
-    final type = Text(
-      groupType,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style.copyWith(color: surge.textSecondary),
-    );
     final path = ScrollingProxyLabel(
       text: displayLabel,
       ownerKey: ownerKey,
@@ -1347,52 +1118,13 @@ class ProxyHeaderSubtitle extends StatelessWidget {
       enableInternalLongPress: false,
       coordinator: coordinator,
       replayToken: expanded,
-      style: style.copyWith(
-        color: surge.textPrimary.withValues(
-          alpha: hierarchy || detail ? 0.86 : 0.78,
-        ),
-      ),
+      style: style.copyWith(color: surge.textPrimary.withValues(alpha: .86)),
     );
-    if (detail) {
-      return Padding(
-        padding: const EdgeInsetsDirectional.only(end: 8),
-        child: displayLabel.isEmpty
-            ? ExcludeSemantics(child: Text(' ', style: style))
-            : path,
-      );
-    }
-    if (!hierarchy) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          type,
-          const SizedBox(width: 12),
-          if (displayLabel.isNotEmpty) Flexible(child: path),
-        ],
-      );
-    }
-    if (displayLabel.isEmpty) return type;
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 8),
-      child: LayoutBuilder(
-        builder: (_, constraints) {
-          final width = constraints.maxWidth;
-          if (width < 96) {
-            return Semantics(label: groupType, child: path);
-          }
-          return Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(child: path),
-              const SizedBox(width: 10),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: width * 0.38),
-                child: type,
-              ),
-            ],
-          );
-        },
-      ),
+      child: displayLabel.isEmpty
+          ? ExcludeSemantics(child: Text(' ', style: style))
+          : path,
     );
   }
 }
@@ -1400,16 +1132,12 @@ class ProxyHeaderSubtitle extends StatelessWidget {
 class ProxyHeaderActions extends StatelessWidget {
   const ProxyHeaderActions({
     super.key,
-    this.detail = false,
-    required this.hierarchy,
     required this.expanded,
     required this.toggleLabel,
     required this.onToggle,
     required this.expandedActions,
   });
 
-  final bool hierarchy;
-  final bool detail;
   final bool expanded;
   final String toggleLabel;
   final VoidCallback onToggle;
@@ -1419,49 +1147,14 @@ class ProxyHeaderActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final toggle = SoftOsDockButton(
       tooltip: toggleLabel,
-      icon: !hierarchy && !detail && expanded
-          ? SurgeIcons.collapse
-          : SurgeIcons.expand,
-      iconSize: hierarchy || detail ? 19 : 15.5,
+      icon: SurgeIcons.expand,
+      iconSize: 19,
       onTap: onToggle,
     );
-    if (detail) {
-      return ProxyActionGlass(
-        expanded: expanded,
-        actions: expandedActions,
-        toggle: toggle,
-      );
-    }
-    if (!hierarchy) {
-      return SoftOsControlDock(
-        height: 34,
-        children: [...expandedActions, toggle],
-      );
-    }
-    final width = SoftOsMetrics.of(
-      context,
-    ).value(SurgeTheme.of(context).controls.dockButtonWidth);
-    // Keep the trailing control mounted when its two neighbours appear.
-    return Stack(
-      alignment: Alignment.centerRight,
-      children: [
-        if (expanded)
-          SoftOsControlDock(
-            height: 34,
-            children: [
-              ...expandedActions,
-              SizedBox(width: width),
-            ],
-          ),
-        AnimatedRotation(
-          turns: expanded ? 0.5 : 0,
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          child: toggle,
-        ),
-      ],
+    return ProxyActionGlass(
+      expanded: expanded,
+      actions: expandedActions,
+      toggle: toggle,
     );
   }
 }

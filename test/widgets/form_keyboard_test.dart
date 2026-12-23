@@ -75,7 +75,6 @@ void main() {
         await t.binding.setSurfaceSize(size);
         addTearDown(() => t.binding.setSurfaceSize(null));
         final dialog = AddDialog(
-          renewal: true,
           title: 'Add host mapping',
           keyField: const Field(label: 'Host', value: 'demo.example.org'),
           valueField: Field(
@@ -137,7 +136,7 @@ void main() {
           var active = true;
           final sheet = SheetSurface(
             finish: SheetFinish.layered,
-            glass04: true,
+
             color: Colors.grey,
             header: SizedBox(
               height: 72,

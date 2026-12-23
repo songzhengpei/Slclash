@@ -1,47 +1,18 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
-import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 
 /// Full-size independent targets over one static, neutral surface.
 class ProxyToolbar extends StatelessWidget {
-  const ProxyToolbar({
-    super.key,
-    required this.columns,
-    required this.overflow,
-    this.onSwitch,
-  }) : showSliders = false,
-       onProviders = null,
-       onSettings = null;
-
-  const ProxyToolbar.sheets({
-    super.key,
-    required VoidCallback this.onSettings,
-    this.onProviders,
-    this.showSliders = useR35,
-  }) : columns = 1,
-       overflow = null,
-       onSwitch = null;
-
-  final bool showSliders;
-  final int columns;
-  final SlAppBarOverflowAction? overflow;
-  final VoidCallback? onSwitch;
+  const ProxyToolbar({super.key, required this.onSettings, this.onProviders});
+  final VoidCallback onSettings;
   final VoidCallback? onProviders;
-  final VoidCallback? onSettings;
-
   @override
   Widget build(BuildContext context) {
-    final target = columns == 2 ? 1 : 2;
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final label = zh
-        ? (target == 1 ? '切换到单列' : '切换到双列')
-        : '${context.appLocalizations.columns} · $target';
     return SurgeManagementToolbar(
-      label: overflow?.tooltip ?? context.appLocalizations.settings,
+      label: context.appLocalizations.settings,
       onManage: onSettings,
-      menu: overflow?.popup,
-      showSliders: showSliders,
+      showSliders: true,
       leading: onProviders != null
           ? (ink) => ManagementButton(
               tooltip: context.appLocalizations.providers,
@@ -50,15 +21,6 @@ class ProxyToolbar extends StatelessWidget {
                 painter: _ProviderLayers(ink),
               ),
               onTap: onProviders,
-            )
-          : onSwitch != null
-          ? (ink) => ManagementButton(
-              tooltip: label,
-              icon: CustomPaint(
-                size: const Size(18, 16),
-                painter: ProxyColumnGlyph(target, ink),
-              ),
-              onTap: onSwitch,
             )
           : null,
     );

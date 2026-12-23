@@ -123,7 +123,7 @@ void main() {
           height: 500,
           child: SheetSurface(
             finish: SheetFinish.layered,
-            glass04: true,
+
             color: Colors.white,
             header: const SizedBox.shrink(),
             body: ResourceSchedulePicker(

@@ -4,7 +4,7 @@ import 'package:fl_clash/models/common.dart';
 import 'package:flutter/material.dart';
 
 import 'animated_cross_slide.dart';
-import 'dialog.dart';
+
 import 'surge/surge_glass.dart';
 import 'surge/surge_motion.dart';
 import 'surge/surge_theme_extension.dart';
@@ -165,9 +165,7 @@ class _CommonPopupBoxState extends State<CommonPopupBox> {
         bottomLeft.dx + _offset.dx,
         bottomLeft.dy + _offset.dy,
       );
-    } else if (_offset == Offset.zero &&
-        widget.popup is CommonPopupMenu &&
-        (widget.popup as CommonPopupMenu).renewal) {
+    } else if (_offset == Offset.zero && widget.popup is CommonPopupMenu) {
       // The popup route positions inside SafeArea and shifts by (48, -8).
       // Keep the default toolbar menu 4 dp below the actual button.
       final safe = MediaQuery.paddingOf(Navigator.of(context).overlay!.context);
@@ -233,7 +231,6 @@ class OverflowAwareLayoutDelegate extends SingleChildLayoutDelegate {
 }
 
 class CommonPopupMenu extends StatelessWidget {
-  final bool renewal;
   final List<PopupMenuItemData> items;
   final double minWidth;
   final double minItemVerticalPadding;
@@ -243,84 +240,48 @@ class CommonPopupMenu extends StatelessWidget {
     required this.items,
     this.minWidth = 0,
     this.minItemVerticalPadding = 16,
-    this.renewal = useR50,
   });
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    if (renewal) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      final radius = BorderRadius.circular(16);
-      final menu = Material(
-        color: surge.card.withValues(alpha: dark ? .72 : .67),
-        child: _ActionMenu(items: items, minWidth: minWidth),
-      );
-      return LayoutBuilder(
-        builder: (context, bounds) {
-          // Leave the margins that OverflowAwareLayoutDelegate reserves.
-          return Container(
-            constraints: BoxConstraints(
-              maxWidth: (bounds.maxWidth - 16).clamp(0.0, 340.0).toDouble(),
-              maxHeight: (bounds.maxHeight - 16)
-                  .clamp(0.0, double.infinity)
-                  .toDouble(),
-            ),
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? .2 : .09),
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(
-                color: surge.textPrimary.withValues(alpha: dark ? .16 : .12),
-                width: surge.spacing.hairline,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(16);
+    final menu = Material(
+      color: surge.card.withValues(alpha: dark ? .72 : .67),
+      child: _ActionMenu(items: items, minWidth: minWidth),
+    );
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // Leave the margins that OverflowAwareLayoutDelegate reserves.
+        return Container(
+          constraints: BoxConstraints(
+            maxWidth: (bounds.maxWidth - 16).clamp(0.0, 340.0).toDouble(),
+            maxHeight: (bounds.maxHeight - 16)
+                .clamp(0.0, double.infinity)
+                .toDouble(),
+          ),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? .2 : .09),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
               ),
+            ],
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+              color: surge.textPrimary.withValues(alpha: dark ? .16 : .12),
+              width: surge.spacing.hairline,
             ),
-            clipBehavior: Clip.antiAlias,
-            child: BackdropFilter(filter: SurgeGlass.filter, child: menu),
-          );
-        },
-      );
-    }
-    final radius = surge.radii.menuRow;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: surge.shadow.withValues(alpha: 0.08),
-            blurRadius: 12,
-            spreadRadius: -3,
-            offset: const Offset(0, 4),
           ),
-        ],
-      ),
-      child: Material(
-        elevation: 0,
-        color: surge.elevatedCard,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(radius),
-          side: BorderSide(
-            color: surge.separator.withValues(alpha: 0.72),
-            width: 0.5,
-          ),
-        ),
-        child: IntrinsicWidth(
-          child: _CommonPopupMenuItems(
-            items: items,
-            minWidth: minWidth,
-            minItemVerticalPadding: minItemVerticalPadding,
-          ),
-        ),
-      ),
+          clipBehavior: Clip.antiAlias,
+          child: BackdropFilter(filter: SurgeGlass.filter, child: menu),
+        );
+      },
     );
   }
 }

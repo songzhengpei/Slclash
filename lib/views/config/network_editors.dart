@@ -119,7 +119,7 @@ class NetworkEditors {
                           : TextInputAction.next,
                       decoration: surgeInputDecoration(
                         dialog,
-                        dialogGlass: useR50,
+                        dialogGlass: true,
                       ).copyWith(errorMaxLines: 3),
                       onChanged: (s) => inputs[name] = s,
                       validator: (value) {

@@ -36,8 +36,7 @@ void main() {
   testWidgets('an empty proxy list can unmount before the first fold', (
     tester,
   ) async {
-    // R30 is compiled out of debug builds. Guard the real initialization site
-    // and exercise that lifecycle with the profile controller enabled.
+    // Verify the actual state initializes the controller before its first use.
     final source = File('lib/views/proxies/list.dart').readAsStringSync();
     final state = source.indexOf('class _ProxiesListViewState');
     final init = source.indexOf('void initState()', state);

@@ -304,7 +304,7 @@ class DnsEditors {
       style: context.typography.body,
       decoration: surgeInputDecoration(
         context,
-        dialogGlass: useR50,
+        dialogGlass: true,
       ).copyWith(errorMaxLines: 2),
       onChanged: (s) => change(s.trim()),
       validator: (s) => check(s?.trim() ?? ''),

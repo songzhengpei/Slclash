@@ -34,7 +34,6 @@ hosts:
   local.example: 127.0.0.1''';
 
 Widget _list() => const ListInputPage(
-  renewal: true,
   title: '域名列表',
   items: [
     'localhost',
@@ -47,7 +46,6 @@ Widget _list() => const ListInputPage(
   titleBuilder: Text.new,
 );
 Widget _map() => MapInputPage(
-  renewal: true,
   title: 'Hosts',
   map: const {
     'local.example': '127.0.0.1',
@@ -79,7 +77,6 @@ Widget _scan(VoidCallback onPick, VoidCallback onTorch) => ScanViewfinder(
   onPick: onPick,
 );
 Widget _error() => InitErrorScreen(
-  renewal: true,
   error: 'FormatException: Invalid configuration',
   stack: StackTrace.fromString(
     '#0      Settings.load (settings.dart:31)\n#1      App.initialize (app.dart:23)\n#2      main (main.dart:12)',
@@ -137,7 +134,6 @@ void main() {
     await _mount(
       tester,
       MapInputPage(
-        renewal: true,
         title: 'Hosts',
         map: const {},
         titleBuilder: (v) => Text(v.key),
@@ -204,7 +200,6 @@ void main() {
       await _mount(
         tester,
         EditorPage(
-          renewal: true,
           title: '示例配置',
           content: _yaml,
           onSave: (_, title, body) => saved = body,

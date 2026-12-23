@@ -4,7 +4,6 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
-import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -39,10 +38,6 @@ Widget _host(
 );
 
 void main() {
-  test('debug builds keep the original proxy controls', () {
-    expect(proxyPolishEnabled, isFalse);
-  });
-
   testWidgets('delay ink clears 4.5 on both actual row surfaces', (
     tester,
   ) async {

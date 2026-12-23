@@ -11,7 +11,6 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: ProxyListScrollbar(
-          polished: true,
           controller: controller,
           child: ListView.builder(
             controller: controller,

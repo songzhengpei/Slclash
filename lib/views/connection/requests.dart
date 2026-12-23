@@ -1,7 +1,5 @@
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'dart:async';
 
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -151,20 +149,9 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
                 );
           }
 
-          if (useR45) {
-            return FollowActivityButton(
-              following: autoScrollToEnd,
-              onTap: toggleFollow,
-            );
-          }
-          return FadeRotationScaleBox(
-            child: FloatingActionButton(
-              key: ValueKey(autoScrollToEnd),
-              onPressed: toggleFollow,
-              child: autoScrollToEnd
-                  ? const SlIcon(SurgeIcons.block)
-                  : const SlIcon(SurgeIcons.verticalAlignTop),
-            ),
+          return FollowActivityButton(
+            following: autoScrollToEnd,
+            onTap: toggleFollow,
           );
         },
       ),
@@ -173,17 +160,9 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
         builder: (context, state, _) {
           final requests = state.list;
           if (requests.isEmpty) {
-            if (useR45) {
-              return ActivityEmpty(
-                page: PageLabel.requests,
-                filtered: useR54
-                    ? state.trackerInfos.isNotEmpty
-                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.requests),
-              );
-            }
-            return NullStatus(
-              emptyIcon: SurgeIcons.requests,
+            return ActivityEmpty(
+              page: PageLabel.requests,
+              filtered: state.trackerInfos.isNotEmpty,
               label: appLocalizations.nullTip(appLocalizations.requests),
             );
           }

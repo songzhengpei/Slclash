@@ -222,7 +222,7 @@ class _ConfigOptionDialogState<T> extends State<ConfigOptionDialog<T>> {
     const radius = BorderRadius.all(Radius.circular(14));
     return CommonDialog(
       title: widget.title,
-      renewal: true,
+
       actions: configDialogActions(
         context,
         resetLabel: widget.resetLabel,
@@ -537,7 +537,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
       style: _code(context),
       decoration: surgeInputDecoration(
         context,
-        dialogGlass: useR50,
+        dialogGlass: true,
         suffixIcon: IconButton(
           tooltip: editing == null ? '添加' : '完成编辑',
           icon: SlIcon(
@@ -655,7 +655,7 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
 
           final decoration = surgeInputDecoration(
             dialog,
-            dialogGlass: useR50,
+            dialogGlass: true,
           ).copyWith(errorMaxLines: 4);
           return CommonDialog(
             title: index == null ? '添加规则' : '编辑规则',

@@ -66,7 +66,6 @@ Widget _card(
                   groupType: GroupType.Selector,
                   type: ProxyCardType.expand,
                   compactColumn: true,
-                  refined: true,
                   coordinator: playback,
                 ),
               ),

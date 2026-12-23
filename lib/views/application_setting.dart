@@ -134,39 +134,24 @@ class AutoCheckUpdateItem extends ConsumerWidget {
 }
 
 class ApplicationSettingView extends StatelessWidget {
-  const ApplicationSettingView({super.key, this.renewal = useR43});
-
-  final bool renewal;
+  const ApplicationSettingView({super.key});
 
   @override
   Widget build(BuildContext context) {
-    if (renewal) {
-      return CommonScaffold(
-        title: context.appLocalizations.application,
-        body: SettingsGroups(
-          titles: const [''],
-          groups: const [
-            [
-              AutoRunItem(),
-              HiddenItem(),
-              CloseConnectionsItem(),
-              UsageItem(),
-              AutoCheckUpdateItem(),
-            ],
-          ],
-        ),
-      );
-    }
-    final List<Widget> items = [
-      const AutoRunItem(),
-      if (system.isAndroid) ...[const HiddenItem()],
-      const CloseConnectionsItem(),
-      const UsageItem(),
-      const AutoCheckUpdateItem(),
-    ];
     return CommonScaffold(
       title: context.appLocalizations.application,
-      body: generateListView(items),
+      body: SettingsGroups(
+        titles: const [''],
+        groups: const [
+          [
+            AutoRunItem(),
+            HiddenItem(),
+            CloseConnectionsItem(),
+            UsageItem(),
+            AutoCheckUpdateItem(),
+          ],
+        ],
+      ),
     );
   }
 }

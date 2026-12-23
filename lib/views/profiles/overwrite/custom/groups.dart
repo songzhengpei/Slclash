@@ -23,12 +23,7 @@ import 'widgets.dart';
 class CustomProxyGroupsView extends ConsumerStatefulWidget {
   final int profileId;
 
-  const CustomProxyGroupsView(
-    this.profileId, {
-    super.key,
-    this.renewal = useR47,
-  });
-  final bool renewal;
+  const CustomProxyGroupsView(this.profileId, {super.key});
 
   @override
   ConsumerState createState() => _CustomProxyGroupsViewState();
@@ -59,7 +54,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
       context: context,
       props: const SheetProps(
         isScrollControlled: true,
-        materialPreview: useR51,
+        materialPreview: true,
         backgroundColor: Colors.transparent,
         maxWidth: double.maxFinite,
       ),
@@ -82,7 +77,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
       context: context,
       props: const SheetProps(
         isScrollControlled: true,
-        materialPreview: useR51,
+        materialPreview: true,
         backgroundColor: Colors.transparent,
         maxWidth: double.maxFinite,
       ),
@@ -123,9 +118,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
         )
         .a;
     return CommonScaffold(
-      backgroundColor: widget.renewal
-          ? SurgeTheme.of(context).background
-          : null,
+      backgroundColor: SurgeTheme.of(context).background,
       title: appLocalizations.proxyGroup,
       appBarActions: [
         SlAppBarIconAction(
@@ -134,7 +127,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
           onPressed: _handleAdd,
         ),
       ],
-      body: widget.renewal && proxyGroups.isEmpty
+      body: proxyGroups.isEmpty
           ? overwriteEmpty(
               appLocalizations.proxyGroupEmpty,
               icon: SurgeIcons.proxyGroup,
@@ -159,7 +152,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                     profileId: widget.profileId,
                     proxyGroup: proxyGroup,
                     total: proxyGroups.length,
-                    renewal: widget.renewal,
+
                     index: index,
                     onPressed: () {
                       _handleEditProxyGroup(context, proxyGroup, index);
@@ -174,7 +167,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                       profileId: widget.profileId,
                       proxyGroup: proxyGroup,
                       total: proxyGroups.length,
-                      renewal: widget.renewal,
+
                       index: index,
                       onPressed: () {
                         _handleEditProxyGroup(context, proxyGroup, index);
@@ -185,11 +178,7 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
                   );
                 },
                 itemCount: proxyGroups.length,
-                itemExtent: widget.renewal
-                    ? null
-                    : globalState.measure.bodyLargeHeight +
-                          globalState.measure.bodyMediumHeight +
-                          16,
+                itemExtent: null,
                 onReorderItem: (oldIndex, newIndex) {
                   _handleReorder(oldIndex, newIndex);
                 },
@@ -202,7 +191,6 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
 class _ProxyGroupItem extends ConsumerWidget {
   final int profileId;
   final ProxyGroup proxyGroup;
-  final bool renewal;
   final int index;
   final int total;
   final VoidCallback onPressed;
@@ -211,7 +199,7 @@ class _ProxyGroupItem extends ConsumerWidget {
     super.key,
     required this.profileId,
     required this.proxyGroup,
-    required this.renewal,
+
     required this.index,
     required this.total,
     required this.onPressed,
@@ -223,87 +211,40 @@ class _ProxyGroupItem extends ConsumerWidget {
     final isValid = ref.watch(
       customOverwriteGroupIsValidProvider(profileId, proxyGroup),
     );
-    if (renewal) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: OverwriteRow(
-          index: index,
-          count: total,
-          name: proxyGroup.name,
-          kind: [
-            proxyGroup.type.name,
-            if (proxyGroup.hidden == true)
-              overwriteCopy(context, '已隐藏', 'Hidden'),
-          ].join(' · '),
-          icon: SizedBox.square(
-            dimension: 26,
-            child: IconTheme.merge(
-              data: const IconThemeData(size: 26),
-              child: CommonTargetIcon(src: proxyGroup.icon ?? ''),
-            ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: OverwriteRow(
+        index: index,
+        count: total,
+        name: proxyGroup.name,
+        kind: [
+          proxyGroup.type.name,
+          if (proxyGroup.hidden == true)
+            overwriteCopy(context, '已隐藏', 'Hidden'),
+        ].join(' · '),
+        icon: SizedBox.square(
+          dimension: 26,
+          child: IconTheme.merge(
+            data: const IconThemeData(size: 26),
+            child: CommonTargetIcon(src: proxyGroup.icon ?? ''),
           ),
-          warning: isValid ? null : appLocalizations.proxyGroupDetectedAbnormal,
-          onTap: onPressed,
-          trailing: ReorderableDelayedDragStartListener(
-            index: index,
-            child: Container(
-              width: 46,
-              height: 48,
-              color: Colors.transparent,
-              alignment: Alignment.center,
-              child: SlIcon(
-                SurgeIcons.reorderGrip,
-                size: 20,
-                color: SurgeTheme.of(context).textSecondary,
-              ),
+        ),
+        warning: isValid ? null : appLocalizations.proxyGroupDetectedAbnormal,
+        onTap: onPressed,
+        trailing: ReorderableDelayedDragStartListener(
+          index: index,
+          child: Container(
+            width: 46,
+            height: 48,
+            color: Colors.transparent,
+            alignment: Alignment.center,
+            child: SlIcon(
+              SurgeIcons.reorderGrip,
+              size: 20,
+              color: SurgeTheme.of(context).textSecondary,
             ),
           ),
         ),
-      );
-    }
-    final position = ItemPosition.get(index, total);
-    return ItemPositionProvider(
-      position: position,
-      child: Consumer(
-        builder: (_, ref, _) {
-          return OverwriteListItem(
-            invalid: !isValid,
-            onPressed: onPressed,
-            leading: SizedBox.square(
-              dimension: 28,
-              child: IconTheme.merge(
-                data: const IconThemeData(size: 28),
-                child: CommonTargetIcon(src: proxyGroup.icon ?? ''),
-              ),
-            ),
-            title: TooltipText(
-              text: Text(
-                proxyGroup.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            subtitle: Text(proxyGroup.type.name),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (!isValid)
-                  InfoMessageButton(
-                    message: appLocalizations.proxyGroupDetectedAbnormal,
-                  ),
-                ReorderableDelayedDragStartListener(
-                  index: index,
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    color: Colors.transparent,
-                    child: const SlIcon(SurgeIcons.dragHandle),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
@@ -341,8 +282,7 @@ bool _handleSaveProxyGroup(BuildContext context, WidgetRef ref) {
 }
 
 class AddOrEditProxyGroupNestedSheet extends ConsumerStatefulWidget {
-  const AddOrEditProxyGroupNestedSheet({super.key, this.renewal = useR51});
-  final bool renewal;
+  const AddOrEditProxyGroupNestedSheet({super.key});
 
   @override
   ConsumerState<AddOrEditProxyGroupNestedSheet> createState() =>
@@ -423,8 +363,7 @@ class _AddOrEditProxyGroupNestedSheetState
       },
     );
     final sheetProvider = SheetProvider.of(context);
-    final glass =
-        widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
+    final glass = sheetProvider?.type == SheetType.bottomSheet;
     final fillColor = sheetProvider?.type == SheetType.bottomSheet
         ? SurgeTheme.of(context).elevatedCard
         : SurgeTheme.of(context).card;
@@ -870,7 +809,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     if (original == null) return;
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR51 ? context.appLocalizations.delete : null,
+      confirmText: context.appLocalizations.delete,
       message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
     );
     if (res == true &&

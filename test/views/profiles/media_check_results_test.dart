@@ -139,7 +139,7 @@ Future<void> _mount(
               testCacheStore: store,
               profiles: const [_profile],
               initialProfile: _profile,
-              renewal: true,
+
               configLoader: (_) async => {
                 'proxies': [
                   for (final name in names) {'name': name, 'type': 'Vless'},

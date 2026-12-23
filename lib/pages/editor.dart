@@ -1,13 +1,11 @@
 import 'dart:convert';
 
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/widgets/editor_renewal.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -27,7 +25,6 @@ typedef EditingValueChangeBuilder = Widget Function(CodeLineEditingValue value);
 typedef TextEditingValueChangeBuilder = Widget Function(TextEditingValue value);
 
 class EditorPage extends ConsumerStatefulWidget {
-  final bool renewal;
   final String title;
   final String? content;
   final List<Language> languages;
@@ -35,7 +32,6 @@ class EditorPage extends ConsumerStatefulWidget {
   final bool titleEditable;
   final bool textActions;
   final bool profilePreview;
-  final bool previewStatusRenewal;
   final VoidCallback? onPreviewRetry;
   final Function(BuildContext context, String title, String content)? onSave;
   final Future<bool> Function(
@@ -47,13 +43,13 @@ class EditorPage extends ConsumerStatefulWidget {
 
   const EditorPage({
     super.key,
-    this.renewal = useR48,
+
     required this.title,
     required this.content,
     this.titleEditable = false,
     this.textActions = false,
     this.profilePreview = false,
-    this.previewStatusRenewal = useR54,
+
     this.onPreviewRetry,
     this.onSave,
     this.onPop,
@@ -173,7 +169,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     final appLocalizations = context.appLocalizations;
     final isMobileView = ref.watch(isMobileViewProvider);
     final preview = widget.profilePreview && readOnly;
-    final writing = widget.renewal && !readOnly;
+    final writing = !readOnly;
     final styled = preview || writing;
     final surge = SurgeTheme.of(context);
     final mono = context.typography.technical;
@@ -249,7 +245,6 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         title: widget.title,
         content: widget.content,
         retry: widget.onPreviewRetry,
-        statusRenewal: widget.previewStatusRenewal,
         controller: _findController,
         editor: codeEditor,
       );
@@ -317,7 +312,11 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                         if (_saving) return;
                         setState(() => _saving = true);
                         try {
-                          await widget.onSave!(context, widget.title, _controller.text);
+                          await widget.onSave!(
+                            context,
+                            widget.title,
+                            _controller.text,
+                          );
                         } finally {
                           if (mounted) setState(() => _saving = false);
                         }
@@ -361,9 +360,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                               ),
                               save,
                             ],
-                          )
-                        else if (!readOnly)
-                          save,
+                          ),
                         SlAppBarOverflowAction(
                           tooltip: appLocalizations.more,
                           popup: CommonPopupMenu(
@@ -546,7 +543,9 @@ class _WriteFind extends StatelessWidget implements PreferredSizeWidget {
               child: Row(
                 children: [
                   button(
-                    value.replaceMode ? SurgeIcons.expandLess : SurgeIcons.expandMore,
+                    value.replaceMode
+                        ? SurgeIcons.expandLess
+                        : SurgeIcons.expandMore,
                     zh ? '切换替换' : 'Toggle replace',
                     controller.toggleMode,
                   ),

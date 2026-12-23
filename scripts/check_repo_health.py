@@ -38,7 +38,7 @@ FORBIDDEN = (
 )
 JARGON = re.compile("规范化|回读|基线|重放|试算|固定原值|核对依据|兜底规则")
 LITERAL = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*" """, re.X)
-UI_RETIRED = False
+UI_RETIRED = True
 UI_FILES = ("tool/ui_profile.json", "lib/common/ui_renewal.dart")
 UI_REFS = re.compile(
     r"\b(?:SLCLASH_R\d+|SLCLASH_M02|SLCLASH_GLASS_04|SL_DASHBOARD_SURFACE|"

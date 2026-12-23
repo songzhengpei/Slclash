@@ -1,4 +1,3 @@
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'dart:async';
@@ -72,58 +71,39 @@ class _AccessViewState extends ConsumerState<AccessView> {
     }
 
     final appLocalizations = context.appLocalizations;
-    if (useR46) {
-      if (allValueList.isEmpty) return const SizedBox.shrink();
-      return Material(
-        color: SurgeTheme.of(context).card,
-        shape: const StadiumBorder(),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: onPressed,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: managementSurfaceDecoration(
-              context,
-            ).copyWith(borderRadius: BorderRadius.circular(28)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SlIcon(
-                  isSelectedAll ? SurgeIcons.deselect : SurgeIcons.selectAll,
-                  size: 18,
+    if (allValueList.isEmpty) return const SizedBox.shrink();
+    return Material(
+      color: SurgeTheme.of(context).card,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onPressed,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: managementSurfaceDecoration(
+            context,
+          ).copyWith(borderRadius: BorderRadius.circular(28)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SlIcon(
+                isSelectedAll ? SurgeIcons.deselect : SurgeIcons.selectAll,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  isSelectedAll
+                      ? appLocalizations.cancelSelectAll
+                      : appLocalizations.selectAll,
+                  style: context.typography.itemLabel,
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    isSelectedAll
-                        ? appLocalizations.cancelSelectAll
-                        : appLocalizations.selectAll,
-                    style: context.typography.itemLabel,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      );
-    }
-    return FadeRotationScaleBox(
-      alignment: Alignment.centerRight,
-      child: isSelectedAll
-          ? FloatingActionButton.extended(
-              key: const ValueKey(true),
-              onPressed: onPressed,
-              label: Text(appLocalizations.cancelSelectAll),
-              icon: const SlIcon(SurgeIcons.deselect),
-            )
-          : FloatingActionButton.extended(
-              key: const ValueKey(false),
-              tooltip: appLocalizations.selectAll,
-              onPressed: onPressed,
-              label: Text(appLocalizations.selectAll),
-              icon: const SlIcon(SurgeIcons.selectAll),
-            ),
+      ),
     );
   }
 
@@ -156,14 +136,11 @@ class _AccessViewState extends ConsumerState<AccessView> {
   Future<void> _handleToSetting() async {
     await showSheet<int>(
       context: context,
-      props: const SheetProps(
-        isScrollControlled: true,
-        materialPreview: useR46,
-      ),
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (context) {
         final appLocalizations = context.appLocalizations;
         return AdaptiveSheetScaffold(
-          materialPreview: useR46,
+          materialPreview: true,
           body: const AccessControlPanel(),
           title: appLocalizations.accessControlSettings,
           appBarActions: const [],
@@ -184,10 +161,6 @@ class _AccessViewState extends ConsumerState<AccessView> {
     ref.read(accessControlStateProvider.notifier).update((state) {
       return state.copyWith(enable: !state.enable);
     });
-  }
-
-  void _handleSearch() {
-    _scaffoldKey.currentState?.handleToSearch();
   }
 
   Future<void> _handleBack() async {
@@ -273,34 +246,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
     ];
     return SlAppBarOverflowAction(
       tooltip: appLocalizations.more,
-      popup: CommonPopupMenu(
-        items: useR46
-            ? actions
-            : [
-                PopupMenuItemData(
-                  icon: SurgeIcons.swap,
-                  label: enable
-                      ? appLocalizations.turnOff
-                      : appLocalizations.turnOn,
-                  onPressed: _handleToggle,
-                ),
-                PopupMenuItemData(
-                  icon: SurgeIcons.search,
-                  label: appLocalizations.search,
-                  onPressed: _handleSearch,
-                ),
-                PopupMenuItemData(
-                  icon: SurgeIcons.tune,
-                  label: appLocalizations.settings,
-                  onPressed: _handleToSetting,
-                ),
-                PopupMenuItemData(
-                  icon: SurgeIcons.emergency,
-                  label: appLocalizations.action,
-                  subItems: actions,
-                ),
-              ],
-      ),
+      popup: CommonPopupMenu(items: actions),
     );
   }
 
@@ -315,7 +261,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (useR46 && packages.isNotEmpty) {
+        if (packages.isNotEmpty) {
           return AccessPackageList(
             controller: _controller,
             packages: packages,
@@ -332,42 +278,6 @@ class _AccessViewState extends ConsumerState<AccessView> {
                 onChanged: (packageName, _) => _handleSelected(packageName),
               );
       },
-    );
-  }
-
-  Widget _buildBannerBar(
-    AccessControlMode mode,
-    int count, {
-    required bool hasChanges,
-  }) {
-    final appLocalizations = context.appLocalizations;
-    final surge = SurgeTheme.of(context);
-    final describe = mode == AccessControlMode.acceptSelected
-        ? appLocalizations.accessControlAllowDesc
-        : appLocalizations.accessControlNotAllowDesc;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: SurgeActionCard(
-        variant: SurgeActionCardVariant.filled,
-        borderRadius: surge.radii.list,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                describe,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: context.typography.controlLabel.copyWith(
-                  color: surge.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            _SelectedPill(label: '${appLocalizations.selected} $count'),
-          ],
-        ),
-      ),
     );
   }
 
@@ -425,9 +335,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         key: _scaffoldKey,
         isLoading: isLoading,
         backgroundColor: SurgeTheme.of(context).background,
-        searchState: useR46
-            ? _search
-            : AppBarSearchState(onSearch: _onSearch, autoAddSearch: false),
+        searchState: _search,
         title: context.appLocalizations.accessControl,
         appBarActions: [
           _buildAction(enable: accessControl.enable, hasChanges: hasChanges),
@@ -435,48 +343,27 @@ class _AccessViewState extends ConsumerState<AccessView> {
         body: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (useR46)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight:
-                      (MediaQuery.sizeOf(context).height -
-                          MediaQuery.viewInsetsOf(context).bottom) *
-                      .32,
-                ),
-                child: SingleChildScrollView(
-                  child: AccessScopeHeader(
-                    enabled: accessControl.enable,
-                    mode: mode,
-                    count: valueList.length,
-                    hidden: hiddenAccessSelectionCount(
-                      accessControl,
-                      viewPackageNameList,
-                    ),
-                    onToggle: _handleToggle,
-                    onFilter: _handleToSetting,
-                  ),
-                ),
-              )
-            else ...[
-              _buildBannerBar(mode, valueList.length, hasChanges: hasChanges),
-              if (hiddenAccessSelectionCount(
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight:
+                    (MediaQuery.sizeOf(context).height -
+                        MediaQuery.viewInsetsOf(context).bottom) *
+                    .32,
+              ),
+              child: SingleChildScrollView(
+                child: AccessScopeHeader(
+                  enabled: accessControl.enable,
+                  mode: mode,
+                  count: valueList.length,
+                  hidden: hiddenAccessSelectionCount(
                     accessControl,
                     viewPackageNameList,
-                  ) >
-                  0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 6,
                   ),
-                  child: Text(
-                    Localizations.localeOf(context).languageCode == 'zh'
-                        ? '已保留 ${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} 个未显示的已选应用'
-                        : '${hiddenAccessSelectionCount(accessControl, viewPackageNameList)} hidden selections retained',
-                  ),
+                  onToggle: _handleToggle,
+                  onFilter: _handleToSetting,
                 ),
-              const SizedBox(height: 6),
-            ],
+              ),
+            ),
             Expanded(
               child: DisabledMask(
                 status: !accessControl.enable,
@@ -498,56 +385,18 @@ class _AccessViewState extends ConsumerState<AccessView> {
   }
 }
 
-class _SelectedPill extends StatelessWidget {
-  final String label;
-
-  const _SelectedPill({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = Color.alphaBlend(
-      surge.primary.withValues(alpha: isDark ? 0.22 : 0.12),
-      surge.card,
-    );
-    final borderColor = surge.primary.withValues(alpha: isDark ? 0.34 : 0.22);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(
-        color: surfaceColor,
-        borderRadius: BorderRadius.circular(surge.radii.button),
-        border: Border.all(color: borderColor, width: surge.spacing.hairline),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        style: context.typography.badgeLabel.copyWith(color: surge.primary),
-      ),
-    );
-  }
-}
-
 class ApplicationsEmpty extends StatelessWidget {
-  const ApplicationsEmpty({
-    super.key,
-    required this.filtered,
-    this.renewed = useR54,
-  });
+  const ApplicationsEmpty({super.key, required this.filtered});
 
   final bool filtered;
-  final bool renewed;
 
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     return NullStatus(
-      renewed: renewed,
       compact: true,
-      emptyIcon: renewed && filtered ? SurgeIcons.search : SurgeIcons.apps,
-      label: !renewed
-          ? context.appLocalizations.noData
-          : filtered
+      emptyIcon: filtered ? SurgeIcons.search : SurgeIcons.apps,
+      label: filtered
           ? (zh ? '没有匹配的应用' : 'No matching apps')
           : (zh ? '暂无应用' : 'No apps available'),
     );

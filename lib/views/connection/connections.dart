@@ -1,4 +1,3 @@
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
@@ -208,18 +207,10 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
         builder: (context, state, _) {
           final connections = state.list;
           if (connections.isEmpty) {
-            if (useR45) {
-              return ActivityEmpty(
-                page: PageLabel.connections,
-                filtered: useR54
-                    ? state.trackerInfos.isNotEmpty
-                    : state.query.isNotEmpty || state.keywords.isNotEmpty,
-                label: appLocalizations.nullTip(appLocalizations.connections),
-              );
-            }
-            return NullStatus(
+            return ActivityEmpty(
+              page: PageLabel.connections,
+              filtered: state.trackerInfos.isNotEmpty,
               label: appLocalizations.nullTip(appLocalizations.connections),
-              illustration: const ConnectionEmptyIllustration(),
             );
           }
           return Padding(

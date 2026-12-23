@@ -1,16 +1,13 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/views/config/advanced_renewal.dart';
-import 'package:fl_clash/views/tool_detail.dart';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 import 'custom/widgets.dart';
-
-const bool useR47 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R47');
 
 String overwriteCopy(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
@@ -264,9 +261,8 @@ class OverwriteLink extends StatelessWidget {
   }
 }
 
-Widget overwriteEmpty(String label, {IconData icon = SurgeIcons.rule}) => useR54
-    ? NullStatus(emptyIcon: icon, label: label)
-    : AdvancedEmpty(symbol: ToolSymbol.strategy, label: label);
+Widget overwriteEmpty(String label, {IconData icon = SurgeIcons.rule}) =>
+    NullStatus(emptyIcon: icon, label: label);
 
 class OverwriteSelector extends StatelessWidget {
   const OverwriteSelector({

@@ -201,7 +201,11 @@ void main() {
         expect(tabs, findsNWidgets(2));
         for (final index in [0, 1]) {
           expect(
-            tester.getSemantics(tabs.at(index)).getSemanticsData().flagsCollection.isSelected,
+            tester
+                .getSemantics(tabs.at(index))
+                .getSemanticsData()
+                .flagsCollection
+                .isSelected,
             index == 0 ? Tristate.isTrue : Tristate.isFalse,
           );
         }
@@ -604,11 +608,17 @@ void main() {
         compact(dashboardCard),
         contains(
           'SlIcon(icon,size:17,'
-          'color:iconColor??(useR49?surge.textPrimary:surge.primary),',
+          'color:iconColor??surge.textPrimary,',
         ),
       );
-      expect(compact(overviewCard), contains('finalup=surge.dashboardSecondary;'));
-      expect(compact(overviewCard), contains('finaldown=surge.dashboardPrimary;'));
+      expect(
+        compact(overviewCard),
+        contains('finalup=surge.dashboardSecondary;'),
+      );
+      expect(
+        compact(overviewCard),
+        contains('finaldown=surge.dashboardPrimary;'),
+      );
       final networkDetection = File(
         'lib/views/dashboard/widgets/network_detection.dart',
       ).readAsStringSync();
@@ -618,10 +628,7 @@ void main() {
       );
       expect(
         compact(networkDetection),
-        contains(
-          'iconColor:useR49?(isStart?null:surge.textSecondary)'
-          ':(isStart?surge.primary:surge.inactive),',
-        ),
+        contains('iconColor:isStart?null:surge.textSecondary,'),
       );
     },
   );

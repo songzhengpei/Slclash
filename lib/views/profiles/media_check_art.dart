@@ -1,7 +1,7 @@
 part of 'media_check.dart';
 
-class _R39EmptySignal extends StatelessWidget {
-  const _R39EmptySignal({required this.filter});
+class _MediaEmptySignal extends StatelessWidget {
+  const _MediaEmptySignal({required this.filter});
 
   final _MediaCheckFilter filter;
 

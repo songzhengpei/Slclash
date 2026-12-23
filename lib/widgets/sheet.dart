@@ -65,7 +65,11 @@ AnimationStyle bottomSheetAnimationStyle(BuildContext context) =>
       );
 
 Color? previewSheetBarrier(BuildContext context, {bool nested = false}) =>
-    sheetBarrierColor(currentSheetFinish, Theme.of(context).brightness, nested);
+    sheetBarrierColor(
+      SheetFinish.layered,
+      Theme.of(context).brightness,
+      nested,
+    );
 
 Future<T?> showSheet<T>({
   required BuildContext context,
@@ -74,10 +78,7 @@ Future<T?> showSheet<T>({
 }) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final isMobile = globalState.container.read(isMobileViewProvider);
-  final preview =
-      isMobile &&
-      props.materialPreview &&
-      currentSheetFinish != SheetFinish.original;
+  final preview = isMobile && props.materialPreview;
   final barrier = preview
       ? previewSheetBarrier(context, nested: props.nestedPreview)
       : null;
@@ -237,7 +238,7 @@ class _AdaptiveSheetScaffoldState extends State<AdaptiveSheetScaffold> {
 
     if (type == SheetType.bottomSheet) {
       final finish = widget.materialPreview && !widget.sheetTransparentToolBar
-          ? currentSheetFinish
+          ? SheetFinish.layered
           : SheetFinish.original;
       final handle = context.colorScheme.onSurfaceVariant;
       const handleSize = Size(28, 4);

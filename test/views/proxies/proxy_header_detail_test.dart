@@ -1,11 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/list.dart';
 import 'package:fl_clash/views/proxies/proxy_header_detail.dart';
-import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/views/proxies/scrolling_label.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/text.dart';
@@ -44,22 +41,11 @@ Widget _host(
 }
 
 void main() {
-  test(
-    'header detail is profile only',
-    () => expect(proxyDetailEnabled, isFalse),
-  );
-
   testWidgets('group types sit next to the title and retain full semantics', (
     tester,
   ) async {
     for (final spec in StaticThemeSpec.values) {
-      for (final (type, zh, en) in [
-        (GroupType.Selector, '手动', 'Manual'),
-        (GroupType.URLTest, '自动', 'Auto'),
-        (GroupType.Fallback, '故障转移', 'Fallback'),
-        (GroupType.LoadBalance, '负载均衡', 'Balance'),
-        (GroupType.Relay, '链式', 'Relay'),
-      ]) {
+      for (final type in GroupType.values) {
         for (final chinese in [true, false]) {
           await tester.pumpWidget(
             _host(
@@ -72,27 +58,20 @@ void main() {
             ),
           );
           await tester.pump();
-          final label = find.text(chinese ? zh : en);
+          final label = find.text(type.name);
           final title = find.byType(EmojiText);
           expect(find.bySemanticsLabel(RegExp(type.name)), findsOneWidget);
-          final badge = find
-              .ancestor(of: label, matching: find.byType(DecoratedBox))
-              .first;
           expect(
-            tester.getTopLeft(badge).dx - tester.getTopRight(title).dx,
-            closeTo(5, .01),
+            tester.getTopLeft(label).dx - tester.getTopRight(title).dx,
+            closeTo(8, .01),
           );
           expect(
-            tester.getCenter(badge).dy,
-            greaterThan(tester.getCenter(title).dy),
+            find.descendant(
+              of: find.byType(ProxyGroupTitle),
+              matching: find.byType(DecoratedBox),
+            ),
+            findsNothing,
           );
-          final ink = tester.widget<Text>(label).style!.color!;
-          final fill =
-              (tester.widget<DecoratedBox>(badge).decoration as BoxDecoration)
-                  .color!;
-          final a = ink.computeLuminance() + .05;
-          final b = fill.computeLuminance() + .05;
-          expect(math.max(a / b, b / a), greaterThanOrEqualTo(4.5));
         }
       }
     }
@@ -112,12 +91,7 @@ void main() {
         _host(
           SizedBox(
             width: 320,
-            child: ProxyGroupTitle(
-              name: 'Final',
-              type: type,
-              dense: true,
-              refined: true,
-            ),
+            child: ProxyGroupTitle(name: 'Final', type: type),
           ),
         ),
       );
@@ -136,7 +110,7 @@ void main() {
   ) async {
     final coordinator = ProxyLabelPlaybackCoordinator();
     addTearDown(coordinator.dispose);
-    for (final width in [64.0, 160.0]) {
+    for (final width in [64.0, 200.0]) {
       for (final path in ['', 'A / B / C / D / long node name']) {
         await tester.pumpWidget(
           _host(
@@ -153,14 +127,11 @@ void main() {
                   const SizedBox(height: 4),
                   Flexible(
                     child: ProxyHeaderSubtitle(
-                      groupType: 'LoadBalance',
                       displayLabel: path,
                       ownerKey: 'A',
                       order: 2,
                       coordinator: coordinator,
                       expanded: true,
-                      hierarchy: true,
-                      detail: true,
                     ),
                   ),
                 ],
@@ -170,8 +141,10 @@ void main() {
         );
         await tester.pump();
         expect(find.bySemanticsLabel(RegExp('LoadBalance')), findsOneWidget);
-        expect(find.text('负载均衡'), width == 64 ? findsNothing : findsOneWidget);
-        expect(find.text('LoadBalance'), findsNothing);
+        expect(
+          find.text('LoadBalance'),
+          width == 64 ? findsNothing : findsOneWidget,
+        );
         final caption = find.byType(ScrollingProxyLabel);
         if (path.isEmpty) {
           expect(caption, findsNothing);
@@ -198,8 +171,6 @@ void main() {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 ProxyHeaderActions(
-                  detail: true,
-                  hierarchy: true,
                   expanded: expanded,
                   toggleLabel: expanded ? 'Collapse' : 'Expand',
                   onToggle: () => taps.add('toggle'),

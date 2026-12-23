@@ -1,7 +1,7 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/features/overwrite/rule.dart';
+
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/models/state.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -18,8 +18,7 @@ import 'package:smooth_sheets/smooth_sheets.dart';
 class CustomRulesView extends ConsumerStatefulWidget {
   final int profileId;
 
-  const CustomRulesView(this.profileId, {super.key, this.renewal = useR47});
-  final bool renewal;
+  const CustomRulesView(this.profileId, {super.key});
 
   @override
   ConsumerState createState() => _CustomRulesViewState();
@@ -82,7 +81,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
     final res = await globalState.showMessage(
       title: appLocalizations.tip,
       danger: true,
-      confirmText: useR51 ? context.appLocalizations.delete : null,
+      confirmText: context.appLocalizations.delete,
       message: TextSpan(
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
       ),
@@ -99,7 +98,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
       context: context,
       props: const SheetProps(
         isScrollControlled: true,
-        materialPreview: useR51,
+        materialPreview: true,
         backgroundColor: Colors.transparent,
         maxWidth: double.maxFinite,
       ),
@@ -139,42 +138,20 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
     required Function(Rule rule) onEdit,
     required bool Function(Rule rule) checkInvalidHandler,
   }) {
-    if (widget.renewal) {
-      return ReorderableDelayedDragStartListener(
-        key: ValueKey(rule.id),
-        index: index,
-        child: OverwriteRuleRow(
-          index: index,
-          count: total,
-          rule: rule,
-          selected: isSelected,
-          checkInvalid: checkInvalidHandler,
-          onTap: isEditing ? () => onSelected() : () => onEdit(rule),
-          trailing: OverwriteSelector(
-            selected: isSelected,
-            label: rule.realContent ?? rule.ruleAction.value,
-            onSelect: () => onSelected(),
-          ),
-        ),
-      );
-    }
-    final position = ItemPosition.get(index, total);
     return ReorderableDelayedDragStartListener(
-      key: ValueKey(rule),
+      key: ValueKey(rule.id),
       index: index,
-      child: ItemPositionProvider(
-        position: position,
-        child: RuleItem(
-          checkInvalidHandler: checkInvalidHandler,
-          isEditing: isEditing,
-          isSelected: isSelected,
-          rule: rule,
-          onSelected: () {
-            _handleSelected(rule.id);
-          },
-          onEdit: (rule) {
-            _handleAddOrUpdate(rule: rule);
-          },
+      child: OverwriteRuleRow(
+        index: index,
+        count: total,
+        rule: rule,
+        selected: isSelected,
+        checkInvalid: checkInvalidHandler,
+        onTap: isEditing ? () => onSelected() : () => onEdit(rule),
+        trailing: OverwriteSelector(
+          selected: isSelected,
+          label: rule.realContent ?? rule.ruleAction.value,
+          onSelect: () => onSelected(),
         ),
       ),
     );
@@ -199,9 +176,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
     final ruleTargets = vm2.a;
     final subRules = vm2.b;
     return CommonScaffold(
-      backgroundColor: widget.renewal
-          ? SurgeTheme.of(context).background
-          : null,
+      backgroundColor: SurgeTheme.of(context).background,
       title: appLocalizations.rule,
       appBarActions: [
         if (selectedRules.isNotEmpty)
@@ -227,7 +202,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
           },
         ),
       ],
-      body: widget.renewal && rules.isEmpty
+      body: rules.isEmpty
           ? overwriteEmpty(appLocalizations.ruleEmpty)
           : rules.isEmpty
           ? NullStatus(
@@ -262,7 +237,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
                     },
                   );
                 },
-                itemExtent: widget.renewal ? null : ruleItemHeight,
+                itemExtent: null,
                 itemCount: rules.length,
                 proxyDecorator: (child, index, animation) {
                   final rule = rules[index];
@@ -299,8 +274,7 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
 }
 
 class AddOrEditRuleNestedSheet extends ConsumerStatefulWidget {
-  const AddOrEditRuleNestedSheet({super.key, this.renewal = useR51});
-  final bool renewal;
+  const AddOrEditRuleNestedSheet({super.key});
 
   @override
   ConsumerState<AddOrEditRuleNestedSheet> createState() =>
@@ -381,8 +355,7 @@ class _AddOrEditRuleNestedSheetState
       },
     );
     final sheetProvider = SheetProvider.of(context);
-    final glass =
-        widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
+    final glass = sheetProvider?.type == SheetType.bottomSheet;
     final fillColor = sheetProvider?.type == SheetType.bottomSheet
         ? SurgeTheme.of(context).elevatedCard
         : SurgeTheme.of(context).card;

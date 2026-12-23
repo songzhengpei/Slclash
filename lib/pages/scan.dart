@@ -6,8 +6,7 @@ import 'package:fl_clash/common/color.dart';
 import 'package:fl_clash/common/icons.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/widgets/activate_box.dart';
-import 'package:fl_clash/widgets/editor_renewal.dart';
+
 import 'package:fl_clash/theme/typography/typography_context.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -74,103 +73,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       width: sideLength,
       height: sideLength,
     );
-    if (useR48) {
-      return ScanViewfinder(
-        scanWindow: scanWindow,
-        camera: MobileScanner(controller: controller, scanWindow: scanWindow),
-        torch: ValueListenableBuilder<MobileScannerState>(
-          valueListenable: controller,
-          builder: (context, state, _) => ScanTorchButton(
-            state: state.torchState,
-            onTap: controller.toggleTorch,
-          ),
+    return ScanViewfinder(
+      scanWindow: scanWindow,
+      camera: MobileScanner(controller: controller, scanWindow: scanWindow),
+      torch: ValueListenableBuilder<MobileScannerState>(
+        valueListenable: controller,
+        builder: (context, state, _) => ScanTorchButton(
+          state: state.torchState,
+          onTap: controller.toggleTorch,
         ),
-        onPick: globalState.container
-            .read(profilesActionProvider.notifier)
-            .addProfileFormQrCode,
-      );
-    }
-    return Scaffold(
-      body: Stack(
-        children: [
-          Center(
-            child: MobileScanner(
-              controller: controller,
-              scanWindow: scanWindow,
-            ),
-          ),
-          CustomPaint(painter: ScannerOverlay(scanWindow: scanWindow)),
-          AppBar(
-            backgroundColor: Colors.transparent,
-            automaticallyImplyLeading: false,
-            leading: IconButton(
-              style: IconButton.styleFrom(
-                iconSize: 32,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                Navigator.of(context).pop();
-              },
-              icon: const SlIcon(SurgeIcons.close),
-            ),
-            actions: [
-              ValueListenableBuilder<MobileScannerState>(
-                valueListenable: controller,
-                builder: (context, state, _) {
-                  var icon = const SlIcon(SurgeIcons.flashOff);
-                  var backgroundColor = Colors.black12;
-                  switch (state.torchState) {
-                    case TorchState.off:
-                      icon = const SlIcon(SurgeIcons.flashOff);
-                      backgroundColor = Colors.black12;
-                    case TorchState.on:
-                      icon = const SlIcon(SurgeIcons.flashOn);
-                      backgroundColor = Colors.orange;
-                    case TorchState.unavailable:
-                      icon = const SlIcon(SurgeIcons.flashOff);
-                      backgroundColor = Colors.transparent;
-                    case TorchState.auto:
-                      icon = const SlIcon(SurgeIcons.flashAuto);
-                      backgroundColor = Colors.orange;
-                  }
-                  return Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 8),
-                    child: ActivateBox(
-                      active: state.torchState != TorchState.unavailable,
-                      child: IconButton(
-                        color: Colors.white,
-                        icon: icon,
-                        style: IconButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          backgroundColor: backgroundColor,
-                        ),
-                        onPressed: () => controller.toggleTorch(),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          Container(
-            margin: const EdgeInsets.only(bottom: 32),
-            alignment: Alignment.bottomCenter,
-            child: IconButton(
-              color: Colors.white,
-              style: IconButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: Colors.grey,
-              ),
-              padding: const EdgeInsets.all(16),
-              iconSize: 32.0,
-              onPressed: globalState.container
-                  .read(profilesActionProvider.notifier)
-                  .addProfileFormQrCode,
-              icon: const SlIcon(SurgeIcons.camera),
-            ),
-          ),
-        ],
       ),
+      onPick: globalState.container
+          .read(profilesActionProvider.notifier)
+          .addProfileFormQrCode,
     );
   }
 

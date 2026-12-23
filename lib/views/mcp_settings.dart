@@ -239,7 +239,7 @@ class McpSettingsPage extends ConsumerWidget {
                   autovalidateMode: AutovalidateMode.onUserInteraction,
                   decoration: surgeInputDecoration(
                     dialog,
-                    dialogGlass: useR50,
+                    dialogGlass: true,
                     hintText: secret ? 'Bearer Token' : '17899',
                     helperText: secret
                         ? t(

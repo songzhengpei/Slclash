@@ -1,13 +1,12 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
+
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/app_bar/sl_app_bar_action.dart';
 import 'package:fl_clash/widgets/dialog.dart';
-import 'package:fl_clash/widgets/editor_renewal.dart';
-import 'package:fl_clash/widgets/inherited.dart';
+
 import 'package:fl_clash/widgets/null_status.dart';
 import 'package:fl_clash/widgets/pop_scope.dart';
 import 'package:fl_clash/widgets/scaffold.dart';
@@ -129,8 +128,9 @@ class SurgeDialogActionButton extends StatelessWidget {
           );
     final foreground = primary
         ? surge.onPrimary.withValues(alpha: onPressed == null ? 0.62 : 1)
-        : surge.readableInk(surge.textPrimary, background, minimum: 5.5)
-            .withValues(alpha: onPressed == null ? 0.42 : 1);
+        : surge
+              .readableInk(surge.textPrimary, background, minimum: 5.5)
+              .withValues(alpha: onPressed == null ? 0.42 : 1);
     return Expanded(
       child: SizedBox(
         height: 45,
@@ -141,10 +141,12 @@ class SurgeDialogActionButton extends StatelessWidget {
             minimumSize: const Size.fromHeight(45),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             backgroundColor: background,
-            side: primary ? null : BorderSide(
-              color: surge.textPrimary.withValues(alpha: .18),
-              width: surge.spacing.hairline,
-            ),
+            side: primary
+                ? null
+                : BorderSide(
+                    color: surge.textPrimary.withValues(alpha: .18),
+                    width: surge.spacing.hairline,
+                  ),
             foregroundColor: foreground,
             disabledBackgroundColor: background,
             disabledForegroundColor: foreground,
@@ -416,14 +418,14 @@ class OptionsDialog<T> extends StatelessWidget {
   final T value;
   final String Function(T value) textBuilder;
 
-  final bool renewal;
+  final bool grouped;
 
   final Color? backgroundColor;
 
   const OptionsDialog({
     this.backgroundColor,
     super.key,
-    this.renewal = useR50,
+    this.grouped = true,
     required this.title,
     required this.options,
     required this.textBuilder,
@@ -432,10 +434,9 @@ class OptionsDialog<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (renewal) {
+    if (grouped) {
       final surge = SurgeTheme.of(context);
       return CommonDialog(
-        renewal: true,
         backgroundColor: backgroundColor,
         title: title,
         padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
@@ -563,11 +564,9 @@ class InputDialog extends StatefulWidget {
   final bool? obscureText;
   final int? maxLength;
 
-  final bool renewal;
-
   const InputDialog({
     super.key,
-    this.renewal = useR50,
+
     required this.title,
     required this.value,
     this.suffixText,
@@ -633,7 +632,7 @@ class _InputDialogState extends State<InputDialog> {
         },
         decoration: _dialogDecoration(
           context,
-          renewal: widget.renewal,
+
           suffixText: suffixText,
           hintText: fieldHintText,
         ),
@@ -642,18 +641,15 @@ class _InputDialogState extends State<InputDialog> {
     }
 
     return CommonDialog(
-      renewal: widget.renewal,
       wide: true,
-      actions: widget.renewal
-          ? [
-              DialogActions(
-                cancel: appLocalizations.cancel,
-                confirm: appLocalizations.submit,
-                onCancel: () => Navigator.of(context).pop(),
-                onConfirm: _handleUpdate,
-              ),
-            ]
-          : null,
+      actions: [
+        DialogActions(
+          cancel: appLocalizations.cancel,
+          confirm: appLocalizations.submit,
+          onCancel: () => Navigator.of(context).pop(),
+          onConfirm: _handleUpdate,
+        ),
+      ],
       title: title,
       child: Form(
         autovalidateMode: widget.autovalidateMode,
@@ -667,15 +663,6 @@ class _InputDialogState extends State<InputDialog> {
               SurgeField(label: labelText, child: buildTextField())
             else
               buildTextField(),
-            if (!widget.renewal)
-              SurgeDialogActionRow(
-                cancelLabel: appLocalizations.cancel,
-                submitLabel: appLocalizations.submit,
-                onCancel: () {
-                  Navigator.of(context).pop();
-                },
-                onSubmit: _handleUpdate,
-              ),
           ],
         ),
       ),
@@ -696,10 +683,9 @@ class ListInputPage extends ConsumerStatefulWidget {
   final String? addTitle;
   final bool showFieldLabels;
 
-  final bool renewal;
   const ListInputPage({
     super.key,
-    this.renewal = useR48,
+
     this.validator,
     this.normalizeSubmittedValue,
     required this.title,
@@ -818,7 +804,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? context.appLocalizations.reset : null,
+      confirmText: context.appLocalizations.reset,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
     if (res != true) {
@@ -835,45 +821,17 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
     required bool isSelected,
     required bool isEditing,
   }) {
-    if (widget.renewal) {
-      return _EditableEntry(
-        key: ValueKey(value),
-        selectionLabel: value,
-        index: index,
-        length: length,
-        title: widget.titleBuilder(value),
-        subtitle: widget.subtitleBuilder?.call(value),
-        leading: widget.leadingBuilder?.call(value),
-        selected: isSelected,
-        onSelect: () => _handleSelected(value),
-        onTap: () =>
-            isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
-      );
-    }
-    final position = ItemPosition.get(index, length);
-    return ReorderableDelayedDragStartListener(
+    return _EditableEntry(
       key: ValueKey(value),
+      selectionLabel: value,
       index: index,
-      child: ItemPositionProvider(
-        position: position,
-        child: SelectedDecorationListItem(
-          title: widget.titleBuilder(value),
-          isSelected: isSelected,
-          isEditing: isEditing,
-          onSelected: () {
-            _handleSelected(value);
-          },
-          onPressed: () {
-            _handleAddOrEdit(value);
-          },
-          leading: widget.leadingBuilder != null
-              ? widget.leadingBuilder!(value)
-              : null,
-          subtitle: widget.subtitleBuilder != null
-              ? widget.subtitleBuilder!(value)
-              : null,
-        ),
-      ),
+      length: length,
+      title: widget.titleBuilder(value),
+      subtitle: widget.subtitleBuilder?.call(value),
+      leading: widget.leadingBuilder?.call(value),
+      selected: isSelected,
+      onSelect: () => _handleSelected(value),
+      onTap: () => isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
     );
   }
 
@@ -891,9 +849,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
         return false;
       },
       child: CommonScaffold(
-        backgroundColor: widget.renewal
-            ? SurgeTheme.of(context).background
-            : null,
+        backgroundColor: SurgeTheme.of(context).background,
         title: widget.title,
         appBarActions: [
           if (selectedItems.isNotEmpty)
@@ -983,10 +939,9 @@ class MapInputPage extends ConsumerStatefulWidget {
   final String? addTitle;
   final bool showFieldLabels;
 
-  final bool renewal;
   const MapInputPage({
     super.key,
-    this.renewal = useR48,
+
     required this.title,
     required this.map,
     required this.titleBuilder,
@@ -1102,7 +1057,7 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
   Future<void> _handleReset() async {
     final res = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? context.appLocalizations.reset : null,
+      confirmText: context.appLocalizations.reset,
       message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
     );
     if (res != true) {
@@ -1119,45 +1074,17 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
     required bool isSelected,
     required bool isEditing,
   }) {
-    if (widget.renewal) {
-      return _EditableEntry(
-        key: ValueKey(value),
-        selectionLabel: value.key,
-        index: index,
-        length: length,
-        title: widget.titleBuilder(value),
-        subtitle: widget.subtitleBuilder?.call(value) ?? Text(value.value),
-        leading: widget.leadingBuilder?.call(value),
-        selected: isSelected,
-        onSelect: () => _handleSelected(value),
-        onTap: () =>
-            isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
-      );
-    }
-    final position = ItemPosition.get(index, length);
-    return ReorderableDelayedDragStartListener(
+    return _EditableEntry(
       key: ValueKey(value),
+      selectionLabel: value.key,
       index: index,
-      child: ItemPositionProvider(
-        position: position,
-        child: SelectedDecorationListItem(
-          title: widget.titleBuilder(value),
-          leading: widget.leadingBuilder != null
-              ? widget.leadingBuilder!(value)
-              : null,
-          subtitle: widget.subtitleBuilder != null
-              ? widget.subtitleBuilder!(value)
-              : null,
-          isSelected: isSelected,
-          isEditing: isEditing,
-          onSelected: () {
-            _handleSelected(value);
-          },
-          onPressed: () {
-            _handleAddOrEdit(value);
-          },
-        ),
-      ),
+      length: length,
+      title: widget.titleBuilder(value),
+      subtitle: widget.subtitleBuilder?.call(value) ?? Text(value.value),
+      leading: widget.leadingBuilder?.call(value),
+      selected: isSelected,
+      onSelect: () => _handleSelected(value),
+      onTap: () => isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
     );
   }
 
@@ -1175,9 +1102,7 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
         return false;
       },
       child: CommonScaffold(
-        backgroundColor: widget.renewal
-            ? SurgeTheme.of(context).background
-            : null,
+        backgroundColor: SurgeTheme.of(context).background,
         title: widget.title,
         appBarActions: [
           if (selectedItems.isNotEmpty)
@@ -1386,11 +1311,9 @@ class AddDialog extends StatefulWidget {
   final String? valueHint;
   final bool showFieldLabels;
 
-  final bool renewal;
-
   const AddDialog({
     super.key,
-    this.renewal = useR50,
+
     this.autovalidateMode = AutovalidateMode.onUserInteraction,
     required this.title,
     this.keyField,
@@ -1461,11 +1384,7 @@ class _AddDialogState extends State<AddDialog> {
         minLines: 1,
         keyboardType: TextInputType.text,
         controller: _valueController,
-        decoration: _dialogDecoration(
-          context,
-          renewal: widget.renewal,
-          hintText: valueHintText,
-        ),
+        decoration: _dialogDecoration(context, hintText: valueHintText),
         onFieldSubmitted: (_) {
           _submit();
         },
@@ -1486,18 +1405,15 @@ class _AddDialogState extends State<AddDialog> {
     }
 
     return CommonDialog(
-      renewal: widget.renewal,
       wide: true,
-      actions: widget.renewal
-          ? [
-              DialogActions(
-                cancel: appLocalizations.cancel,
-                confirm: appLocalizations.confirm,
-                onCancel: () => Navigator.of(context).pop(),
-                onConfirm: _submit,
-              ),
-            ]
-          : null,
+      actions: [
+        DialogActions(
+          cancel: appLocalizations.cancel,
+          confirm: appLocalizations.confirm,
+          onCancel: () => Navigator.of(context).pop(),
+          onConfirm: _submit,
+        ),
+      ],
       title: widget.title,
       child: Form(
         autovalidateMode: widget.autovalidateMode,
@@ -1513,7 +1429,7 @@ class _AddDialogState extends State<AddDialog> {
                   label: keyField!.label,
                   child: _AddDialogTextField(
                     controller: _keyController!,
-                    renewal: widget.renewal,
+
                     hintText: keyHintText,
                     onSubmit: _submit,
                     validator: (String? value) {
@@ -1534,7 +1450,7 @@ class _AddDialogState extends State<AddDialog> {
               else
                 _AddDialogTextField(
                   controller: _keyController!,
-                  renewal: widget.renewal,
+
                   hintText: keyHintText,
                   onSubmit: _submit,
                   validator: (String? value) {
@@ -1555,15 +1471,6 @@ class _AddDialogState extends State<AddDialog> {
               SurgeField(label: valueField.label, child: buildValueField())
             else
               buildValueField(),
-            if (!widget.renewal)
-              SurgeDialogActionRow(
-                cancelLabel: appLocalizations.cancel,
-                submitLabel: appLocalizations.confirm,
-                onCancel: () {
-                  Navigator.of(context).pop();
-                },
-                onSubmit: _submit,
-              ),
           ],
         ),
       ),
@@ -1574,13 +1481,12 @@ class _AddDialogState extends State<AddDialog> {
 class _AddDialogTextField extends StatelessWidget {
   const _AddDialogTextField({
     required this.controller,
-    required this.renewal,
+
     required this.onSubmit,
     required this.validator,
     this.hintText,
   });
 
-  final bool renewal;
   final TextEditingController controller;
   final VoidCallback onSubmit;
   final FormFieldValidator<String> validator;
@@ -1592,11 +1498,7 @@ class _AddDialogTextField extends StatelessWidget {
       maxLines: 3,
       minLines: 1,
       controller: controller,
-      decoration: _dialogDecoration(
-        context,
-        renewal: renewal,
-        hintText: hintText,
-      ),
+      decoration: _dialogDecoration(context, hintText: hintText),
       onFieldSubmitted: (_) {
         onSubmit();
       },
@@ -1656,7 +1558,7 @@ class NoInputBorder extends InputBorder {
 
 InputDecoration _dialogDecoration(
   BuildContext context, {
-  required bool renewal,
+
   String? hintText,
   String? suffixText,
 }) {
@@ -1665,7 +1567,7 @@ InputDecoration _dialogDecoration(
     hintText: hintText,
     suffixText: suffixText,
   );
-  if (!renewal) return base;
+
   final surge = SurgeTheme.of(context);
   final radius = BorderRadius.circular(15);
   OutlineInputBorder edge(Color color, double width) => OutlineInputBorder(

@@ -7,47 +7,44 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('profile opt-in respects icon size, scaling and semantic label', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const Directionality(
-        textDirection: TextDirection.ltr,
-        child: MediaQuery(
-          data: MediaQueryData(textScaler: TextScaler.linear(1.5)),
-          child: IconTheme(
-            data: IconThemeData(
-              color: Colors.black,
-              size: 20,
-              applyTextScaling: true,
-            ),
-            child: Center(
-              child: SlIcon(
-                SurgeIcons.search,
-                renewal: true,
-                semanticLabel: 'Find',
+  testWidgets(
+    'default vector icon respects icon size, scaling and semantic label',
+    (tester) async {
+      await tester.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: IconTheme(
+              data: IconThemeData(
+                color: Colors.black,
+                size: 20,
+                applyTextScaling: true,
+              ),
+              child: Center(
+                child: SlIcon(SurgeIcons.search, semanticLabel: 'Find'),
               ),
             ),
           ),
         ),
-      ),
-    );
-    expect(
-      tester.getSize(find.byIcon(SurgeIcons.search)),
-      const Size.square(30),
-    );
-    expect(find.bySemanticsLabel('Find'), findsOneWidget);
-    expect(find.byType(CustomPaint), findsOneWidget);
-  });
+      );
+      expect(
+        tester.getSize(find.byIcon(SurgeIcons.search)),
+        const Size.square(30),
+      );
+      expect(find.bySemanticsLabel('Find'), findsOneWidget);
+      expect(find.byType(CustomPaint), findsOneWidget);
+    },
+  );
   testWidgets(
-    'legacy and unknown icons retain the original font implementation',
+    'font-only icons and explicit shadows retain the original font implementation',
     (tester) async {
       for (final icon in const [
-        SlIcon(SurgeIcons.search),
-        SlIcon(Icons.ac_unit, renewal: true),
-        SlIcon(SurgeIcons.link, renewal: true),
-        SlIcon(SurgeIcons.profileFile, renewal: true),
-        SlIcon(SurgeIcons.scanProfile, renewal: true),
+        SlIcon(SurgeIcons.search, shadows: [Shadow(blurRadius: 2)]),
+        SlIcon(Icons.ac_unit),
+        SlIcon(SurgeIcons.link),
+        SlIcon(SurgeIcons.profileFile),
+        SlIcon(SurgeIcons.scanProfile),
       ]) {
         await tester.pumpWidget(
           Directionality(
@@ -78,7 +75,7 @@ void main() {
               data: IconThemeData(opacity: opacity, color: color),
               child: RepaintBoundary(
                 key: const Key('glyph'),
-                child: SlIcon(icon, size: 24, renewal: true, duotone: duotone),
+                child: SlIcon(icon, size: 24, duotone: duotone),
               ),
             ),
           ),
