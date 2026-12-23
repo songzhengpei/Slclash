@@ -56,54 +56,6 @@ class UsageItem extends ConsumerWidget {
   }
 }
 
-class AutoLaunchItem extends ConsumerWidget {
-  const AutoLaunchItem({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final autoLaunch = ref.watch(
-      appSettingProvider.select((state) => state.autoLaunch),
-    );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.autoLaunch),
-      subtitle: Text(appLocalizations.autoLaunchDesc),
-      delegate: SwitchDelegate(
-        value: autoLaunch,
-        onChanged: (bool value) {
-          ref
-              .read(appSettingProvider.notifier)
-              .update((state) => state.copyWith(autoLaunch: value));
-        },
-      ),
-    );
-  }
-}
-
-class SilentLaunchItem extends ConsumerWidget {
-  const SilentLaunchItem({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final silentLaunch = ref.watch(
-      appSettingProvider.select((state) => state.silentLaunch),
-    );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.silentLaunch),
-      subtitle: Text(appLocalizations.silentLaunchDesc),
-      delegate: SwitchDelegate(
-        value: silentLaunch,
-        onChanged: (bool value) {
-          ref
-              .read(appSettingProvider.notifier)
-              .update((state) => state.copyWith(silentLaunch: value));
-        },
-      ),
-    );
-  }
-}
-
 class AutoRunItem extends ConsumerWidget {
   const AutoRunItem({super.key});
 
@@ -206,10 +158,6 @@ class ApplicationSettingView extends StatelessWidget {
       );
     }
     final List<Widget> items = [
-      if (system.isDesktop) ...[
-        const AutoLaunchItem(),
-        const SilentLaunchItem(),
-      ],
       const AutoRunItem(),
       if (system.isAndroid) ...[const HiddenItem()],
       const CloseConnectionsItem(),

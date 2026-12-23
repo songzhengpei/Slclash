@@ -117,7 +117,6 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
               .reevaluateNow();
         }
       }
-      render?.resume();
       container
           .read(healthObservationSchedulerProvider.notifier)
           .onLifecycleChanged(DateTime.now());
@@ -198,9 +197,6 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerHover: (_) {
-        render?.resume();
-      },
       onPointerDown: (_) {
         globalState.container
             .read(lastUserInteractionAtProvider.notifier)
@@ -278,16 +274,6 @@ class AppSidebarContainer extends ConsumerWidget {
     required Widget child,
   }) {
     return Material(color: context.colorScheme.surfaceContainer, child: child);
-    // if (!system.isMacOS) {
-    //   return Material(
-    //     color: context.colorScheme.surfaceContainer,
-    //     child: child,
-    //   );
-    // }
-    // return child;
-    // return TransparentMacOSSidebar(
-    //   child: Material(color: Colors.transparent, child: child),
-    // );
   }
 
   void _updateSideBarWidth(WidgetRef ref, double contentWidth) {
@@ -322,7 +308,6 @@ class AppSidebarContainer extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                if (system.isMacOS) const SizedBox(height: 22),
                 const SizedBox(height: 10),
                 Expanded(
                   child: ScrollConfiguration(

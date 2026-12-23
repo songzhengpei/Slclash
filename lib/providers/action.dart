@@ -3082,12 +3082,6 @@ class SystemAction extends _$SystemAction {
         .update((state) => state.copyWith(systemProxy: !state.systemProxy));
   }
 
-  void updateAutoLaunch() {
-    ref
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(autoLaunch: !state.autoLaunch));
-  }
-
   Future<void> updateLocalIp() async {
     ref.read(localIpProvider.notifier).value = null;
     await Future.delayed(commonDuration);

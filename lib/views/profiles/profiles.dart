@@ -639,12 +639,6 @@ class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
   }
 
   Future<void> _toScan() async {
-    if (system.isDesktop) {
-      await globalState.container
-          .read(profilesActionProvider.notifier)
-          .addProfileFormQrCode();
-      return;
-    }
     final url = await BaseNavigator.push(context, const ScanPage());
     if (url != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

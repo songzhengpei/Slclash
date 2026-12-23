@@ -300,8 +300,6 @@ enum FunctionTag {
   handleWill,
   updateDelay,
   vpnTip,
-  autoLaunch,
-  renderPause,
   updatePageIndex,
   pageChange,
   proxiesTabChange,

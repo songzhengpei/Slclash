@@ -10,12 +10,10 @@ import 'package:fl_clash/models/models.dart';
 import 'package:flutter/material.dart';
 
 const appName = 'SlClash';
-const appHelperService = 'FlClashHelperService';
 const browserUa =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const packageName = 'com.slclash.app';
 const methodChannelPrefix = 'com.follow.clash';
-const helperPort = 47890;
 const maxTextScale = 1.2;
 const minTextScale = 0.9;
 const baseInfoEdgeInsets = EdgeInsets.symmetric(vertical: 16, horizontal: 16);

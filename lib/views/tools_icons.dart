@@ -15,7 +15,6 @@ enum ToolGlyph {
   theme,
   language,
   backup,
-  keyboard,
   developer,
   about,
 }
@@ -160,12 +159,6 @@ class ToolIconPainter extends CustomPainter {
             ..lineTo(13, 12),
           pen,
         );
-      case ToolGlyph.keyboard:
-        box(1, 4, 18, 12, 2);
-        for (final x in [5.0, 10.0, 15.0]) {
-          line(x - 0.5, 8, x + 0.5, 8);
-        }
-        line(6, 12, 14, 12);
       case ToolGlyph.developer:
         canvas.drawPath(
           Path()

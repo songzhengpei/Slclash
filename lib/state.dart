@@ -477,7 +477,6 @@ class GlobalState {
     };
     container.read(profilesActionProvider.notifier).autoUpdateProfiles();
     container.read(commonActionProvider.notifier).autoCheckUpdate();
-    autoLaunch?.updateStatus(container.read(appSettingProvider).autoLaunch);
     await _handleFailedPreference();
     if (!await handleDisclaimer()) return;
     // Hydrate proxy groups snapshot before core init for instant first paint
