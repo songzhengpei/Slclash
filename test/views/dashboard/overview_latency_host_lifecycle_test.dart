@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fl_clash/common/network_diagnostics_models.dart';
+import 'package:fl_clash/common/network_diagnostics_revision.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -20,12 +25,36 @@ DashboardResponsiveLayout _layout(double width) {
   );
 }
 
-Widget _app(DashboardResponsiveLayout layout, {Widget? child}) {
+class _OfflineProbeClient implements HttpClient {
+  _OfflineProbeClient(this.requests);
+  final List<Uri> requests;
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requests.add(url);
+    throw const SocketException('offline probe');
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Widget _app(
+  DashboardResponsiveLayout layout, {
+  Widget? child,
+  bool autoRefresh = false,
+}) {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
   return ProviderScope(
     overrides: [
-      uiAutoRefreshEnabledProvider.overrideWithValue(false),
+      uiAutoRefreshEnabledProvider.overrideWithValue(autoRefresh),
       appForegroundProvider.overrideWithValue(true),
       currentPageLabelProvider.overrideWithValue(PageLabel.dashboard),
     ],
@@ -177,7 +206,7 @@ void main() {
   );
 
   testWidgets(
-    'session changes reuse the host and cancel queued retests on dispose',
+    'session changes reuse the host while automatic refresh is disabled',
     (tester) async {
       await tester.pumpWidget(_app(_layout(384)));
       await tester.pump();
@@ -203,6 +232,60 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final disposeEarly in [false, true]) {
+    testWidgets(
+      disposeEarly
+          ? 'disposing at 199 ms cancels the queued route refresh'
+          : 'an active host probes each station once at 200 ms after a route change',
+      (tester) async {
+        await tester.pumpWidget(_app(_layout(384), autoRefresh: true));
+        final requests = <Uri>[];
+        final queue = <Timer>[];
+        // Capture the real timers created synchronously by the two revisions.
+        // An unmounted guard alone must not satisfy the cancellation test.
+        HttpOverrides.runZoned(
+          () => runZoned(
+            () {
+              NetworkDiagnosticsRevision.bump(reason: 'selection_success');
+              NetworkDiagnosticsRevision.bump(reason: 'selection_success');
+            },
+            zoneSpecification: ZoneSpecification(
+              createTimer: (self, parent, zone, duration, callback) {
+                final timer = parent.createTimer(zone, duration, callback);
+                if (duration == const Duration(milliseconds: 200)) {
+                  queue.add(timer);
+                }
+                return timer;
+              },
+            ),
+          ),
+          createHttpClient: (_) => _OfflineProbeClient(requests),
+        );
+        expect(queue, hasLength(2));
+        expect(queue.first.isActive, isFalse);
+        await tester.pump(const Duration(milliseconds: 199));
+        expect(queue.last.isActive, isTrue);
+        expect(requests, isEmpty);
+        if (disposeEarly) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(queue.last.isActive, isFalse);
+        }
+        await tester.pump(const Duration(milliseconds: 1));
+        final probes = NetworkDiagnosticTarget.all.map(
+          (target) => Uri.parse(target.probeUrl),
+        );
+        if (disposeEarly) {
+          expect(requests, isEmpty);
+        } else {
+          expect(requests.where(probes.contains), unorderedEquals(probes));
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        expect(OverviewLatencyHostLifecycle.disposes, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('reflow breakpoint does not remount OverviewLatencyHost state', (
     tester,
