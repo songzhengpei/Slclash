@@ -20,9 +20,13 @@ class OverwriteTabs extends StatelessWidget {
     super.key,
     required this.value,
     required this.labels,
+    required this.active,
+    required this.onApply,
     required this.onChanged,
   });
   final OverwriteType value;
+  final OverwriteType? active;
+  final VoidCallback? onApply;
   final List<String> labels;
   final ValueChanged<OverwriteType> onChanged;
 
@@ -30,23 +34,9 @@ class OverwriteTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final type = context.typography;
-    final (zh, en) = switch (value) {
-      OverwriteType.standard => (
-        '保留订阅配置，可为本订阅追加规则。',
-        'Keep the profile and add rules for this subscription.',
-      ),
-      OverwriteType.script => (
-        '用所选脚本修改本订阅的配置。',
-        'Apply the selected script to this profile.',
-      ),
-      OverwriteType.custom => (
-        '自定义本订阅的代理组与分流规则。',
-        'Customize proxy groups and routing rules for this profile.',
-      ),
-    };
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -65,7 +55,9 @@ class OverwriteTabs extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final mode in OverwriteType.values)
+                        for (final mode in OverwriteType.values.take(
+                          labels.length,
+                        ))
                           Expanded(
                             child: Semantics(
                               button: true,
@@ -111,14 +103,35 @@ class OverwriteTabs extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                overwriteCopy(context, zh, en),
-                style: type.supporting.copyWith(color: surge.textSecondary),
+            if (active != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 0, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        overwriteCopy(
+                          context,
+                          '生效中 · ${labels[active!.index]}',
+                          'Active · ${labels[active!.index]}',
+                        ),
+                        style: type.controlLabel.copyWith(
+                          color: surge.selectionInk(surge.card),
+                        ),
+                      ),
+                    ),
+                    if (value != active && onApply != null)
+                      OverwriteTextButton(
+                        label: overwriteCopy(
+                          context,
+                          '启用${labels[value.index]}',
+                          'Use ${labels[value.index]}',
+                        ),
+                        onPressed: onApply!,
+                      ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -167,10 +180,9 @@ class OverwriteLink extends StatelessWidget {
   }
 }
 
-Widget overwriteEmpty(String label, {IconData icon = SurgeIcons.rule}) =>
-    useR54
-        ? NullStatus(emptyIcon: icon, label: label)
-        : AdvancedEmpty(symbol: ToolSymbol.strategy, label: label);
+Widget overwriteEmpty(String label, {IconData icon = SurgeIcons.rule}) => useR54
+    ? NullStatus(emptyIcon: icon, label: label)
+    : AdvancedEmpty(symbol: ToolSymbol.strategy, label: label);
 
 class OverwriteSelector extends StatelessWidget {
   const OverwriteSelector({
@@ -186,9 +198,19 @@ class OverwriteSelector extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     checked: selected,
     label: label,
-    child: IconButton(
-      onPressed: onSelect,
-      icon: SurgeSelectIndicator(selected: selected, size: 21, iconSize: 14),
+    child: SurgePressable(
+      compact: true,
+      onTap: onSelect,
+      child: SizedBox.square(
+        dimension: 44,
+        child: Center(
+          child: SurgeSelectIndicator(
+            selected: selected,
+            size: 21,
+            iconSize: 14,
+          ),
+        ),
+      ),
     ),
   );
 }
@@ -247,66 +269,60 @@ class OverwriteRow extends StatelessWidget {
       count: count,
       selected: selected,
       indent: icon == null ? 16 : 52,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: trailing is ExcludeSemantics ? 14 : 2,
-            ),
-            constraints: const BoxConstraints(minHeight: 60),
-            child: Row(
-              children: [
-                if (icon != null) ...[icon!, const SizedBox(width: 10)],
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        if (target == null) return label;
-                        final measure = TextPainter(
-                          text: TextSpan(
-                            text: target,
-                            style: destination.style,
-                          ),
-                          maxLines: 1,
-                          textDirection: Directionality.of(context),
-                          textScaler: MediaQuery.textScalerOf(context),
-                        )..layout();
-                        final needsLine =
-                            measure.width > (constraints.maxWidth - 10) * .38;
-                        measure.dispose();
-                        if (needsLine ||
-                            constraints.maxWidth <
-                                MediaQuery.textScalerOf(context).scale(14) *
-                                    16) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              label,
-                              const SizedBox(height: 4),
-                              Text(target!, style: destination.style),
-                            ],
-                          );
-                        }
-                        return Row(
+      child: SurgePressable(
+        scaleFeedback: false,
+        onTap: onTap,
+        child: Container(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: trailing is ExcludeSemantics ? 14 : 2,
+          ),
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Row(
+            children: [
+              if (icon != null) ...[icon!, const SizedBox(width: 10)],
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (target == null) return label;
+                      final measure = TextPainter(
+                        text: TextSpan(text: target, style: destination.style),
+                        maxLines: 1,
+                        textDirection: Directionality.of(context),
+                        textScaler: MediaQuery.textScalerOf(context),
+                      )..layout();
+                      final needsLine =
+                          measure.width > (constraints.maxWidth - 10) * .38;
+                      measure.dispose();
+                      if (needsLine ||
+                          constraints.maxWidth <
+                              MediaQuery.textScalerOf(context).scale(14) * 16) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(flex: 62, child: label),
-                            const SizedBox(width: 10),
-                            Expanded(flex: 38, child: destination),
+                            label,
+                            const SizedBox(height: 4),
+                            Text(target!, style: destination.style),
                           ],
                         );
-                      },
-                    ),
+                      }
+                      return Row(
+                        children: [
+                          Expanded(flex: 62, child: label),
+                          const SizedBox(width: 10),
+                          Expanded(flex: 38, child: destination),
+                        ],
+                      );
+                    },
                   ),
                 ),
-                if (warning != null) InfoMessageButton(message: warning!),
-                const SizedBox(width: 6),
-                trailing,
-              ],
-            ),
+              ),
+              if (warning != null) InfoMessageButton(message: warning!),
+              const SizedBox(width: 6),
+              trailing,
+            ],
           ),
         ),
       ),

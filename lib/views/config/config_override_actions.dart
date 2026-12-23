@@ -1,10 +1,9 @@
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
-import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,10 +22,114 @@ Set<String> modifiedConfigKeys(
     if (all
         ? edits.global.containsKey(key)
         : scope != null &&
-            (edits.profiles[scope]?.fields.containsKey(key) == true ||
-                edits.hasYamlPatchPath(scope, key.split('.'))))
+              (edits.profiles[scope]?.fields.containsKey(key) == true ||
+                  edits.hasYamlPatchPath(scope, key.split('.'))))
       key,
 };
+
+// Build the entire candidate before publishing it. A malformed patch or a
+// scalar parent must never be treated as an absent field.
+class PageOverrideReset {
+  PageOverrideReset(this.before, this.scope, Set<String> keys)
+    : keys = Set.unmodifiable(keys);
+  final ConfigOverrides before;
+  final String scope;
+  final Set<String> keys;
+
+  late final modified = modifiedConfigKeys(before, false, scope, keys);
+  late final yamlKeys = {
+    for (final key in modified)
+      if (before.hasYamlPatchPath(scope, key.split('.'))) key,
+  };
+
+  ConfigOverrides build() {
+    ensureEditablePaths(before, scope, keys);
+    var next = before;
+    for (final key in modified) {
+      if (yamlKeys.contains(key)) {
+        next = next.withoutYamlPatchPath(scope, key.split('.'));
+      }
+      if (next.profiles[scope]?.fields.containsKey(key) == true) {
+        next = next.clearField(key, scope: scope);
+      }
+    }
+    ensureEditablePaths(next, scope, keys);
+    if (modifiedConfigKeys(next, false, scope, keys).isNotEmpty) {
+      throw const FormatException('Incomplete reset');
+    }
+    return next;
+  }
+}
+
+void ensureEditablePaths(
+  ConfigOverrides edits,
+  String scope,
+  Iterable<String> keys,
+) {
+  final entry = edits.profiles[scope];
+  for (final key in keys) {
+    if (!globalAllowedKeys.contains(key) &&
+        key != 'authentication' &&
+        key != 'rules') {
+      throw const FormatException('Unknown field path');
+    }
+    if (entry == null) continue;
+    final parts = key.split('.');
+    for (var i = 1; i < parts.length; i++) {
+      if (entry.fields.containsKey(parts.take(i).join('.'))) {
+        throw const FormatException('Conflicting parent');
+      }
+    }
+    if (entry.yamlPatch == null) continue;
+    dynamic node = entry.patchMap;
+    if (node == null) throw const FormatException('Invalid YAML');
+    for (final name in parts.take(parts.length - 1)) {
+      if (!(node as Map).containsKey(name)) break;
+      node = node[name];
+      if (node is! Map) throw const FormatException('Conflicting YAML parent');
+    }
+  }
+}
+
+// The global layer inherits from the source and mobile defaults, not from
+// the currently applied global value or a profile-specific override.
+Object? _sharedBaseline(EffectiveConfig shared, String key, Object? proposed) {
+  final field = shared.field<dynamic>(key.split('.'));
+  if (!field.overridden && field.configuredValue != null) {
+    return field.configuredValue;
+  }
+  final source = field.sourceValue;
+  final original = source ?? field.appDefaultValue;
+  return switch (key) {
+    'mode' => (original as String?)?.toLowerCase(),
+    // The editable intent is auto-allocation, not the runtime port.
+    'mixed-port' => source ?? 0,
+    'dns.enable' => true,
+    'dns.nameserver' when source is List && source.isEmpty =>
+      field.appDefaultValue,
+    'sniffer.force-dns-mapping' ||
+    'sniffer.parse-pure-ip' ||
+    'sniffer.override-destination' => source ?? true,
+    'sniffer.sniff' when original is Map => {
+      for (final entry in original.entries)
+        entry.key: entry.value is Map && entry.value['ports'] is List
+            ? {
+                ...entry.value as Map,
+                'ports': [
+                  for (final port in entry.value['ports']) port.toString(),
+                ],
+              }
+            : entry.value,
+    },
+    _ =>
+      original ??
+          switch (proposed) {
+            List() => const [],
+            Map() => const {},
+            _ => null,
+          },
+  };
+}
 
 /// The shared preview supplies the value to follow when a local edit is undone.
 Future<void> editConfigOverrides(
@@ -34,18 +137,26 @@ Future<void> editConfigOverrides(
   int? id,
   bool all,
   String? scope,
-  Map<String, dynamic> changes,
-) async {
+  Map<String, dynamic> changes, {
+  required EffectiveConfig? shared,
+}) async {
   final context = ref.context;
-  if (!context.mounted || (!all && id == null)) return;
+  if (!context.mounted || (!all && id == null) || shared == null) return;
+  final before = ref.read(configOverridesProvider);
+  final preview = all ? null : ref.read(effectiveConfigProvider).value;
   EffectiveConfig? inherited;
   if (!all && id != null) {
     try {
+      if (scope != null) ensureEditablePaths(before, scope, changes.keys);
       if (changes.values.any((v) => v != null)) {
         // Without local edits the actual preview already is the inherited one.
-        final hasLocal = ref.read(configOverridesProvider).profiles.containsKey(scope);
+        final hasLocal = ref
+            .read(configOverridesProvider)
+            .profiles
+            .containsKey(scope);
         inherited = await ref.read(
-          (hasLocal ? sharedEffectiveConfigProvider : effectiveConfigProvider).future,
+          (hasLocal ? sharedEffectiveConfigProvider : effectiveConfigProvider)
+              .future,
         );
         if (!context.mounted) return;
         if (inherited == null || inherited.scopeKey != scope) {
@@ -53,7 +164,7 @@ Future<void> editConfigOverrides(
           return;
         }
       }
-      scope ??= profileScopeKey(id, await captureProfileOwner(await appPath.homeDirPath, id));
+      scope ??= await ref.read(yamlDocumentsProvider).createScope(id);
     } catch (_) {
       if (context.mounted) globalState.showNotifier('无法保存，请稍后重试');
       return;
@@ -61,12 +172,18 @@ Future<void> editConfigOverrides(
   }
   if (!context.mounted || ref.read(currentProfileProvider)?.id != id) return;
   if (scope != null && !scope.startsWith('$id:')) return;
-  final current = all ? null : ref.read(effectiveConfigProvider).value?.scopeKey;
+  final current = all
+      ? null
+      : ref.read(effectiveConfigProvider).value?.scopeKey;
   if (!all && current != null && current != scope) {
     globalState.showNotifier('订阅已更新，请重新编辑');
     return;
   }
-  final before = ref.read(configOverridesProvider);
+  if (!identical(before, ref.read(configOverridesProvider)) ||
+      (!all && !identical(preview, ref.read(effectiveConfigProvider).value))) {
+    showSettingsMessage('订阅或设置已更新，请重新编辑');
+    return;
+  }
   var next = before;
   if (!all && scope != null) {
     final paths = [
@@ -82,7 +199,8 @@ Future<void> editConfigOverrides(
       if (!confirmed || !context.mounted) return;
       if (ref.read(currentProfileProvider)?.id != id ||
           ref.read(effectiveConfigProvider).value?.scopeKey != scope ||
-          ref.read(configOverridesProvider) != before) {
+          !identical(ref.read(configOverridesProvider), before) ||
+          !identical(ref.read(effectiveConfigProvider).value, preview)) {
         showSettingsMessage('订阅或设置已更新，请重新编辑');
         return;
       }
@@ -100,20 +218,54 @@ Future<void> editConfigOverrides(
     final key = entry.key;
     final value = entry.value;
     final path = key.split('.');
-    final original = switch (value) {
-      List() => inherited?.field<List<String>>(path).configuredValue,
-      Map() => inherited?.field<Map<String, dynamic>>(path).configuredValue,
-      _ => inherited?.field<dynamic>(path).configuredValue,
-    };
-    final clear = value == null || (!all && const DeepCollectionEquality().equals(original, value));
-    final updated = clear ? next.clearField(key, scope: scope) : next.setField(key, value, scope: scope);
+    final original = all
+        ? _sharedBaseline(shared, key, value)
+        : inherited?.field<dynamic>(path).configuredValue;
+    final clear =
+        value == null ||
+        const DeepCollectionEquality().equals(original, value) ||
+        (!all &&
+            original == null &&
+            ((value is List && value.isEmpty) ||
+                (value is Map && value.isEmpty)));
+    // A YAML-only reset may already have pruned the entire local entry.
+    if (clear &&
+        scope != null &&
+        next.profiles[scope]?.fields.containsKey(key) != true) {
+      continue;
+    }
+    final updated = clear
+        ? next.clearField(key, scope: scope)
+        : next.setField(key, value, scope: scope);
     if (identical(updated, next)) {
       globalState.showNotifier(
-        all && sharedDnsServerKeys.contains(key) ? privateDnsMessage : '请检查共用设置的格式，地址不能包含账号或密钥',
+        all && sharedDnsServerKeys.contains(key)
+            ? privateDnsMessage
+            : '请检查共用设置的格式，地址不能包含账号或密钥',
       );
       return;
     }
     next = updated;
+  }
+  if (next == before) return;
+  if (!all) {
+    try {
+      final owner = await ref.refresh(overrideScopeProvider.future);
+      if (!context.mounted) return;
+      final latest = ref.read(effectiveConfigProvider);
+      if (owner != scope ||
+          ref.read(currentProfileProvider)?.id != id ||
+          latest.isLoading ||
+          latest.hasError ||
+          !identical(latest.value, preview) ||
+          !identical(before, ref.read(configOverridesProvider))) {
+        showSettingsMessage('订阅或设置已更新，请重新编辑');
+        return;
+      }
+    } catch (_) {
+      if (context.mounted) showSettingsMessage('无法核对订阅，请重新编辑');
+      return;
+    }
   }
   ref.read(configOverridesProvider.notifier).value = next;
 }

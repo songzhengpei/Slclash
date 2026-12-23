@@ -6,173 +6,219 @@ import 'package:fl_clash/models/clash_config.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/config/advanced_renewal.dart';
-import 'package:fl_clash/views/tool_detail.dart';
+import 'package:fl_clash/views/profiles/overwrite/custom/widgets.dart';
+import 'package:fl_clash/views/profiles/overwrite/renewal.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// The two sections share interactions but write to separate rule stores.
+/// Only shared rules have a profile-specific enabled state.
 class AddedRulesView extends ConsumerStatefulWidget {
-  const AddedRulesView({super.key});
+  const AddedRulesView({
+    super.key,
+    required this.profileId,
+    required this.shared,
+  }) : assert(shared || profileId != null);
+  final int? profileId;
+  final bool shared;
 
   @override
   ConsumerState<AddedRulesView> createState() => _AddedRulesViewState();
 }
 
 class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
-  final _key = utils.id;
+  final _selected = <int>{};
+  bool _editing = false;
 
-  Future<void> _handleAddOrUpdate([Rule? rule]) async {
+  List<Rule> get _current =>
+      (widget.shared
+              ? ref.read(globalRulesProvider)
+              : ref.read(profileAddedRulesProvider(widget.profileId!)))
+          .value ??
+      const [];
+
+  Future<void> _edit([Rule? rule]) async {
     final res = await globalState.showCommonDialog<Rule>(
       child: AddOrEditRuleDialog(rule: rule),
     );
-    if (res == null) {
+    if (!mounted ||
+        res == null ||
+        res == rule ||
+        (rule != null && !_current.contains(rule))) {
       return;
     }
-    ref.read(globalRulesProvider.notifier).put(res);
+    if (widget.shared) {
+      ref.read(globalRulesProvider.notifier).put(res);
+    } else {
+      ref.read(profileAddedRulesProvider(widget.profileId!).notifier).put(res);
+    }
   }
 
-  void _handleSelected(int ruleId) {
-    ref.read(itemsProvider(_key).notifier).update((selectedRules) {
-      final newSelectedRules = Set<int>.from(selectedRules)
-        ..addOrRemove(ruleId);
-      return newSelectedRules;
-    });
-  }
-
-  void _handleSelectAll() {
-    final ids =
-        ref.read(globalRulesProvider).value?.map((item) => item.id).toSet() ??
-        {};
-    ref.read(itemsProvider(_key).notifier).update((selected) {
-      return selected.containsAll(ids) ? {} : ids;
-    });
-  }
-
-  Future<void> _handleDelete() async {
-    final appLocalizations = context.appLocalizations;
-    final res = await globalState.showMessage(
+  Future<void> _delete() async {
+    final selected = _selected.toSet();
+    final snapshot = _current.where((r) => selected.contains(r.id)).toList();
+    if (snapshot.isEmpty || snapshot.length != selected.length) return;
+    final labels = context.appLocalizations;
+    final confirmed = await globalState.showMessage(
       danger: true,
-      confirmText: useR50 ? appLocalizations.delete : null,
-      title: appLocalizations.tip,
+      confirmText: labels.delete,
+      title: widget.shared
+          ? overwriteCopy(context, '删除全局规则？', 'Delete shared rules?')
+          : labels.tip,
       message: TextSpan(
-        text: appLocalizations.deleteMultipTip(appLocalizations.rule),
+        text: widget.shared
+            ? overwriteCopy(
+                context,
+                '从所有订阅删除所选 ${snapshot.length} 条规则。',
+                'Remove ${snapshot.length} rules from all profiles.',
+              )
+            : labels.deleteMultipTip(labels.rule),
       ),
     );
-    if (res != true) {
+    if (!mounted || confirmed != true || !snapshot.every(_current.contains)) {
       return;
     }
-    final selectedRules = ref.read(itemsProvider(_key));
-    ref.read(globalRulesProvider.notifier).delAll(selectedRules.cast<int>());
-    ref.read(itemsProvider(_key).notifier).value = {};
+    if (widget.shared) {
+      ref.read(globalRulesProvider.notifier).delAll(selected);
+    } else {
+      ref
+          .read(profileAddedRulesProvider(widget.profileId!).notifier)
+          .delAll(selected);
+    }
+    _finish();
   }
+
+  void _finish() => setState(() {
+    _editing = false;
+    _selected.clear();
+  });
 
   @override
   Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    final rules = ref.watch(globalRulesProvider).value ?? [];
-    final selectedRules = ref.watch(itemsProvider(_key));
-    return CommonPopScope(
-      onPop: (_) {
-        if (selectedRules.isNotEmpty) {
-          ref.read(itemsProvider(_key).notifier).value = {};
-          return false;
-        }
-        Navigator.of(context).pop();
-        return false;
+    final id = widget.profileId;
+    final labels = context.appLocalizations;
+    final rules =
+        (widget.shared
+                ? ref.watch(globalRulesProvider)
+                : ref.watch(profileAddedRulesProvider(id!)))
+            .value ??
+        const <Rule>[];
+    final disabled = widget.shared && id != null
+        ? ref.watch(profileDisabledRuleIdsProvider(id)).asData?.value
+        : null;
+    final label = widget.shared
+        ? overwriteCopy(context, '全局附加规则', 'Global rules')
+        : overwriteCopy(context, '本订阅附加规则', 'Profile rules');
+    return PopScope(
+      canPop: !_editing,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && _editing) _finish();
       },
-
-      child: CommonScaffold(
-        title: appLocalizations.addedRules,
-        appBarActions: [
-          if (selectedRules.isNotEmpty)
-            SlAppBarIconAction(
-              icon: SurgeIcons.delete,
-              tooltip: appLocalizations.delete,
-              onPressed: _handleDelete,
-              tone: SlAppBarActionTone.destructive,
+      child: SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: OverwriteSectionHeader(
+              label: label,
+              actions: [
+                if (_editing) ...[
+                  OverwriteTextButton(
+                    label: labels.selectAll,
+                    onPressed: () => setState(() {
+                      if (_selected.length == rules.length) {
+                        _selected.clear();
+                      } else {
+                        _selected.addAll(rules.map((rule) => rule.id));
+                      }
+                    }),
+                  ),
+                  OverwriteIconButton(
+                    icon: SurgeIcons.delete,
+                    destructive: true,
+                    onPressed: _selected.isEmpty ? null : _delete,
+                  ),
+                  OverwriteTextButton(
+                    label: overwriteCopy(context, '完成', 'Done'),
+                    onPressed: _finish,
+                  ),
+                ] else ...[
+                  if (rules.isNotEmpty)
+                    OverwriteTextButton(
+                      label: overwriteCopy(context, '多选', 'Select'),
+                      onPressed: () => setState(() => _editing = true),
+                    ),
+                  OverwriteTextButton(label: labels.add, onPressed: _edit),
+                ],
+              ],
             ),
-          SlAppBarIconAction(
-            icon: selectedRules.isNotEmpty
-                ? SurgeIcons.selectAll
-                : SurgeIcons.add,
-            tooltip: selectedRules.isNotEmpty
-                ? appLocalizations.selectAll
-                : appLocalizations.add,
-            onPressed: () {
-              if (selectedRules.isNotEmpty) {
-                _handleSelectAll();
-              } else {
-                _handleAddOrUpdate();
-              }
-            },
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverReorderableList(
+              itemCount: rules.length,
+              onReorderItem: (from, to) {
+                final next = to > from ? to + 1 : to;
+                if (from == to ||
+                    _current.length != rules.length ||
+                    _current[from] != rules[from]) {
+                  return;
+                }
+                if (widget.shared) {
+                  ref.read(globalRulesProvider.notifier).order(from, next);
+                } else {
+                  ref
+                      .read(profileAddedRulesProvider(id!).notifier)
+                      .order(from, next);
+                }
+              },
+              itemBuilder: (_, index) {
+                final rule = rules[index];
+                return AddedRuleRow(
+                  key: ValueKey(rule.id),
+                  index: index,
+                  count: rules.length,
+                  rule: rule,
+                  selected: _selected.contains(rule.id),
+                  editing: _editing,
+                  onSelect: () =>
+                      setState(() => _selected.addOrRemove(rule.id)),
+                  onEdit: () => _edit(rule),
+                  showEdit: true,
+                  action: _editing
+                      ? null
+                      : !widget.shared || id == null
+                      ? null
+                      : Semantics(
+                          label: overwriteCopy(
+                            context,
+                            '本订阅启用',
+                            'Enable for this profile',
+                          ),
+                          child: SurgeSwitch(
+                            value:
+                                disabled != null && !disabled.contains(rule.id),
+                            onChanged: disabled == null
+                                ? null
+                                : (enabled) {
+                                    final edits = ref.read(
+                                      profileDisabledRuleIdsProvider(
+                                        id,
+                                      ).notifier,
+                                    );
+                                    if (enabled) {
+                                      edits.del(rule.id);
+                                    } else {
+                                      edits.put(rule.id);
+                                    }
+                                  },
+                          ),
+                        ),
+                );
+              },
+            ),
           ),
         ],
-        body: ColoredBox(
-          color: SurgeTheme.of(context).background,
-          child: useR46 && rules.isEmpty
-              ? AdvancedEmpty(
-                  symbol: ToolSymbol.strategy,
-                  label: appLocalizations.nullTip(appLocalizations.rule),
-                )
-              : rules.isEmpty
-              ? NullStatus(
-                  label: appLocalizations.nullTip(appLocalizations.rule),
-                  illustration: const RuleEmptyIllustration(),
-                )
-              : ReorderableList(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 16,
-                    horizontal: 16,
-                  ),
-                  itemBuilder: (context, index) {
-                    final rule = rules[index];
-                    if (useR46) {
-                      return AddedRuleRow(
-                        key: ValueKey(rule.id),
-                        index: index,
-                        count: rules.length,
-                        rule: rule,
-                        selected: selectedRules.contains(rule.id),
-                        editing: selectedRules.isNotEmpty,
-                        onSelect: () => _handleSelected(rule.id),
-                        onEdit: () => _handleAddOrUpdate(rule),
-                      );
-                    }
-                    final position = ItemPosition.get(index, rules.length);
-                    return ReorderableDelayedDragStartListener(
-                      key: ObjectKey(rule),
-                      index: index,
-                      child: ItemPositionProvider(
-                        position: position,
-                        child: RuleItem(
-                          hasMatch: true,
-                          isEditing: selectedRules.isNotEmpty,
-                          rule: rule,
-                          isSelected: selectedRules.contains(rule.id),
-                          onSelected: () {
-                            _handleSelected(rule.id);
-                          },
-                          onEdit: (Rule rule) {
-                            _handleAddOrUpdate(rule);
-                          },
-                        ),
-                      ),
-                    );
-                  },
-                  proxyDecorator: useR46
-                      ? (child, _, _) => Material(
-                          type: MaterialType.transparency,
-                          child: child,
-                        )
-                      : null,
-                  itemExtent: useR46 ? null : ruleItemHeight,
-                  itemCount: rules.length,
-                  onReorderItem: (from, to) => ref
-                      .read(globalRulesProvider.notifier)
-                      .order(from, to > from ? to + 1 : to),
-                ),
-        ),
       ),
     );
   }
@@ -188,6 +234,8 @@ class AddedRuleRow extends StatelessWidget {
     required this.editing,
     required this.onSelect,
     required this.onEdit,
+    this.action,
+    this.showEdit = false,
   });
   final Rule rule;
   final int index;
@@ -196,6 +244,8 @@ class AddedRuleRow extends StatelessWidget {
   final bool editing;
   final VoidCallback onSelect;
   final VoidCallback onEdit;
+  final Widget? action;
+  final bool showEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -270,18 +320,38 @@ class AddedRuleRow extends StatelessWidget {
               ),
               icon: SlIcon(SurgeIcons.info, size: 18, color: surge.red),
             ),
-          Semantics(
-            checked: selected,
-            label: content,
-            child: IconButton(
-              onPressed: onSelect,
-              icon: SurgeSelectIndicator(
-                selected: selected,
-                size: 21,
-                iconSize: 14,
+          ?action,
+          if (editing || action == null && !showEdit)
+            Semantics(
+              checked: selected,
+              label: content,
+              child: IconButton(
+                onPressed: onSelect,
+                icon: SurgeSelectIndicator(
+                  selected: selected,
+                  size: 21,
+                  iconSize: 14,
+                ),
               ),
             ),
-          ),
+          if (!editing && showEdit)
+            Tooltip(
+              message: strings.edit,
+              child: SurgePressable(
+                semanticLabel: strings.edit,
+                onTap: onEdit,
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Center(
+                    child: SlIcon(
+                      SurgeIcons.edit,
+                      size: 18,
+                      color: surge.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ReorderableDragStartListener(
             index: index,
             child: Semantics(

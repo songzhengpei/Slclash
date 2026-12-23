@@ -8,7 +8,7 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
 import 'package:fl_clash/views/profiles/overwrite/renewal.dart';
-import 'package:fl_clash/views/profiles/overwrite/standard.dart';
+import 'package:fl_clash/views/config/rules.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/groups.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/rules.dart';
 
@@ -189,7 +189,6 @@ Future<ProviderContainer> _mount(
 }
 
 const _home = OverwriteView(profileId: 7, renewal: true);
-const _global = EditGlobalAddedRules(7, renewal: true);
 const _proxyGroups = CustomProxyGroupsView(7, renewal: true);
 const _customRules = CustomRulesView(7, renewal: true);
 
@@ -210,10 +209,17 @@ void main() {
     final c = await _mount(tester, _home);
     expect(find.text('全局附加规则'), findsOneWidget);
     expect(find.text('本订阅附加规则'), findsOneWidget);
-    expect(find.text('example.org'), findsOneWidget);
+    expect(find.text('example.org'), findsWidgets);
     await tester.tap(find.text('脚本'));
     await tester.pumpAndSettle();
+    expect(c.read(profileProvider(7))?.overwriteType, OverwriteType.standard);
+    expect(find.text('生效中 · 标准'), findsOneWidget);
+    expect(find.text('覆写脚本库'), findsOneWidget);
     expect(find.text('当前脚本 · 本地分流'), findsNothing);
+    await tester.tap(find.text('启用脚本'));
+    await tester.pumpAndSettle();
+    expect(c.read(profileProvider(7))?.overwriteType, OverwriteType.script);
+    expect(find.text('生效中 · 脚本'), findsOneWidget);
     expect(find.text('本地分流'), findsOneWidget);
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     await tester.tap(find.text('出行配置'));
@@ -231,9 +237,9 @@ void main() {
   _testPage(
     'global enable state follows disabled IDs without editing the rule',
     (tester) async {
-      final c = await _mount(tester, _global);
-      expect(find.textContaining('已停用'), findsOneWidget);
-      await tester.tap(find.text('ads.example.net'));
+      final c = await _mount(tester, _home);
+      expect(find.byType(AddedRulesView), findsNWidgets(2));
+      await tester.tap(find.byType(SurgeSwitch).at(1));
       await tester.pumpAndSettle();
       expect(c.read(profileDisabledRuleIdsProvider(7)).value, isEmpty);
       await tester.tapAt(tester.getCenter(find.byType(SurgeSwitch).first));
@@ -260,17 +266,15 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
-  for (final (i, page) in [
-    _home,
-    _global,
-    _proxyGroups,
-    _customRules,
-  ].indexed) {
+  for (final (i, page) in [_home, _proxyGroups, _customRules].indexed) {
     _testPage('page $i allows large dark text on narrow screens', (
       tester,
     ) async {
       await _mount(tester, page, width: 320, scale: 1.6, dark: true);
-      expect(find.byType(OverwriteRow), findsWidgets);
+      expect(
+        page == _home ? find.byType(AddedRuleRow) : find.byType(OverwriteRow),
+        findsWidgets,
+      );
       expect(tester.takeException(), isNull);
     });
   }

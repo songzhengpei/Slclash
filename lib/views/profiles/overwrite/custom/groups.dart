@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart' hide FileInfo;
@@ -141,7 +140,10 @@ class _CustomProxyGroupsViewState extends ConsumerState<CustomProxyGroupsView> {
               icon: SurgeIcons.proxyGroup,
             )
           : proxyGroups.isEmpty
-          ? NullStatus(emptyIcon: SurgeIcons.proxyGroup, label: appLocalizations.proxyGroupEmpty)
+          ? NullStatus(
+              emptyIcon: SurgeIcons.proxyGroup,
+              label: appLocalizations.proxyGroupEmpty,
+            )
           : CommonScrollBar(
               controller: _scrollController,
               child: ReorderableListView.builder(
@@ -421,10 +423,11 @@ class _AddOrEditProxyGroupNestedSheetState
       },
     );
     final sheetProvider = SheetProvider.of(context);
-    final glass = widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
+    final glass =
+        widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
     final fillColor = sheetProvider?.type == SheetType.bottomSheet
-        ? context.colorScheme.surfaceContainerLow
-        : context.colorScheme.surface;
+        ? SurgeTheme.of(context).elevatedCard
+        : SurgeTheme.of(context).card;
     return CommonPopScope(
       onPop: (_) async {
         _handlePop();
@@ -452,18 +455,24 @@ class _AddOrEditProxyGroupNestedSheetState
                     transitionDuration: SurgeMotion.container,
                   ),
                   child: PagedSheet(
-                    decoration: glass ? overwriteDecoration(fillColor) : MaterialSheetDecoration(
-                      size: SheetSize.stretch,
-                      color: fillColor,
-                      borderRadius: sheetProvider.type == SheetType.bottomSheet
-                          ? const BorderRadius.vertical(
-                              top: Radius.circular(28),
-                            )
-                          : BorderRadius.zero,
-                      clipBehavior: Clip.antiAlias,
-                    ),
+                    decoration: glass
+                        ? overwriteDecoration(fillColor)
+                        : MaterialSheetDecoration(
+                            size: SheetSize.stretch,
+                            color: fillColor,
+                            borderRadius:
+                                sheetProvider.type == SheetType.bottomSheet
+                                ? const BorderRadius.vertical(
+                                    top: Radius.circular(28),
+                                  )
+                                : BorderRadius.zero,
+                            clipBehavior: Clip.antiAlias,
+                          ),
                     navigator: glass
-                        ? OverwriteGlass(close: _handleClose, child: nestedNavigator)
+                        ? OverwriteGlass(
+                            close: _handleClose,
+                            child: nestedNavigator,
+                          )
                         : nestedNavigator,
                   ),
                 ),
@@ -560,7 +569,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                     )
                   : (!includeAllProviders
                         ? _NumberCard(number: use.length)
-                        : const _CheckIcon()),
+                        : const OverwriteCheck()),
               const SlIcon(SurgeIcons.forward),
             ],
           ),
@@ -710,7 +719,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                     )
                   : (!includeAllProxies
                         ? _NumberCard(number: proxies.length)
-                        : const _CheckIcon()),
+                        : const OverwriteCheck()),
               const SlIcon(SurgeIcons.forward),
             ],
           ),
@@ -756,7 +765,7 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
             icon?.value ?? appLocalizations.optional,
             maxLines: 1,
             style: context.textTheme.bodyLarge?.copyWith(
-              color: icon == null ? context.colorScheme.onSurfaceVariant : null,
+              color: icon == null ? SurgeTheme.of(context).textSecondary : null,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -797,7 +806,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     return _buildItem(
       title: Text(appLocalizations.hideFromList),
       onPressed: handleChangeHidden,
-      trailing: Switch(
+      trailing: SurgeSwitch(
+        glass: OverwriteGlass.active(context),
         value: hidden ?? false,
         onChanged: (_) {
           handleChangeHidden();
@@ -817,7 +827,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     return _buildItem(
       title: Text(appLocalizations.testWhenUsed),
       onPressed: handleChangeLazy,
-      trailing: Switch(
+      trailing: SurgeSwitch(
+        glass: OverwriteGlass.active(context),
         value: lazy ?? false,
         onChanged: (_) {
           handleChangeLazy();
@@ -839,7 +850,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     return _buildItem(
       title: Text(appLocalizations.disableUDP),
       onPressed: handleChangeDisableUDP,
-      trailing: Switch(
+      trailing: SurgeSwitch(
+        glass: OverwriteGlass.active(context),
         value: disableUDP ?? false,
         onChanged: (_) {
           handleChangeDisableUDP();
@@ -848,14 +860,25 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
     );
   }
 
-  Future<void> _handleDelete(int profileId, String name) async {
+  Future<void> _handleDelete(int profileId, int id) async {
+    final groups = proxyGroupsProvider(profileId);
+    final original = ref
+        .read(groups)
+        .value
+        ?.where((g) => g.id == id)
+        .firstOrNull;
+    if (original == null) return;
     final res = await globalState.showMessage(
       danger: true,
       confirmText: useR51 ? context.appLocalizations.delete : null,
       message: TextSpan(text: context.appLocalizations.confirmDeleteProxyGroup),
     );
-    if (res == true && mounted) {
-      ref.read(proxyGroupsProvider(profileId).notifier).del(name);
+    if (res == true &&
+        mounted &&
+        ProfileIdProvider.of(context)?.profileId == profileId &&
+        ref.read(groups).value?.where((g) => g.id == id).firstOrNull ==
+            original) {
+      ref.read(groups.notifier).del(original.name);
       context.safeNestedPop();
     }
   }
@@ -890,11 +913,13 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
       body: SizedBox(
         height: height,
         child: ListView(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-          ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
+          padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+            bottom: 20,
+            top: OverwriteGlass.top(context, context.sheetTopPadding),
+          ),
           children: [
-            overwriteSection(context,
+            overwriteSection(
+              context,
               title: appLocalizations.general,
               items: [
                 _buildNameItem(proxyGroup.name),
@@ -904,7 +929,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildDisableUDPItem(proxyGroup.disableUDP),
               ],
             ),
-            overwriteSection(context,
+            overwriteSection(
+              context,
               title: appLocalizations.proxies,
               items: [
                 _buildProxiesItem(
@@ -921,7 +947,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildExpectedStatusItem(proxyGroup.expectedStatus),
               ],
             ),
-            overwriteSection(context,
+            overwriteSection(
+              context,
               title: appLocalizations.other,
               items: [
                 _buildUrlItem(proxyGroup.url),
@@ -930,7 +957,8 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                 _buildIntervalItem(proxyGroup.interval),
               ],
             ),
-            overwriteSection(context,
+            overwriteSection(
+              context,
               title: appLocalizations.action,
               items: [
                 if (proxyGroup.id != -1)
@@ -938,11 +966,11 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
                     title: Text(
                       appLocalizations.delete,
                       style: context.textTheme.bodyLarge?.copyWith(
-                        color: context.colorScheme.error,
+                        color: SurgeTheme.of(context).red,
                       ),
                     ),
                     onPressed: () {
-                      _handleDelete(profileId, proxyGroup.name);
+                      _handleDelete(profileId, proxyGroup.id);
                     },
                   ),
               ],
@@ -953,22 +981,6 @@ class _EditProxyGroupViewState extends ConsumerState<_EditProxyGroupView> {
       title: proxyGroup.id == -1
           ? appLocalizations.addProxyGroup
           : appLocalizations.editProxyGroup,
-    );
-  }
-}
-
-class _CheckIcon extends StatelessWidget {
-  const _CheckIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(6),
-      child: SlIcon(
-        SurgeIcons.successOutline,
-        size: 20,
-        color: Colors.greenAccent.harmonizeWith(context.colorScheme.primary),
-      ),
     );
   }
 }

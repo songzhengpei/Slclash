@@ -1142,26 +1142,30 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
         (zh ? '网络机构' : 'Organization', info.organization ?? '—'),
         (zh ? '网络标识' : 'Network', ids),
       ],
-      detail: () => Builder(
-        builder: (sheet) => Wrap(
-          spacing: 12,
-          children: [
-            TextButton(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: info.ip));
-                if (sheet.mounted) Navigator.of(sheet).pop();
-              },
-              child: Text(zh ? '复制 IP' : 'Copy IP'),
+      actions: (sheet) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: zh ? '复制 IP' : 'Copy IP',
+            icon: SlIcon(SurgeIcons.copy, size: 18, color: surge.textSecondary),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: info.ip));
+              if (sheet.mounted) Navigator.of(sheet).pop();
+            },
+          ),
+          IconButton(
+            tooltip: zh ? '重新检测' : 'Check again',
+            icon: SlIcon(
+              SurgeIcons.refresh,
+              size: 20,
+              color: surge.textSecondary,
             ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(sheet).pop();
-                refresh();
-              },
-              child: Text(zh ? '重新检测' : 'Check again'),
-            ),
-          ],
-        ),
+            onPressed: () {
+              Navigator.of(sheet).pop();
+              refresh();
+            },
+          ),
+        ],
       ),
     );
   }

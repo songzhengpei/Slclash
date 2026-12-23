@@ -1,9 +1,15 @@
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/widgets/dialog.dart';
-import 'package:fl_clash/widgets/input.dart' show surgeInputDecoration, SurgeDialogActionRow, SurgeDialogActionButton, SurgeField;
+import 'package:fl_clash/widgets/input.dart'
+    show
+        surgeInputDecoration,
+        SurgeDialogActionRow,
+        SurgeDialogActionButton,
+        SurgeField;
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter/material.dart';
 
 List<Widget> configDialogActions(
@@ -17,28 +23,159 @@ List<Widget> configDialogActions(
   final theme = Theme.of(context);
   final surge = SurgeTheme.of(context);
   // The original secondary fill almost disappears against frosted glass.
-  final colors = surge.copyWith(fill: Color.lerp(surge.card, surge.textPrimary, .23));
+  final colors = surge.copyWith(
+    fill: Color.lerp(surge.card, surge.textPrimary, .23),
+  );
   final extensions = theme.extensions.values.where((e) => e is! SurgeTheme);
   final cancel = MaterialLocalizations.of(context).cancelButtonLabel;
-  final closeButton = SurgeDialogActionButton(label: confirm ?? cancel, onPressed: close, primary: confirm != null);
+  final closeButton = SurgeDialogActionButton(
+    label: confirm ?? cancel,
+    onPressed: close,
+    primary: confirm != null,
+  );
+  final submit = confirm ?? '保存';
   final bar = onSave == null
       ? Row(children: [closeButton])
-      : SurgeDialogActionRow(cancelLabel: cancel, onCancel: close, submitLabel: confirm ?? '保存', onSubmit: onSave);
+      : Builder(
+          builder: (context) {
+            final width = (MediaQuery.sizeOf(context).width - 96).clamp(0, 276);
+            final longest = [cancel, submit]
+                .map(
+                  (label) => TextPainter.computeWidth(
+                    text: TextSpan(
+                      text: label,
+                      style: context.typography.controlLabel,
+                    ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  ),
+                )
+                .reduce((a, b) => a > b ? a : b);
+            if (longest * 2 + 64 <= width) {
+              return SurgeDialogActionRow(
+                cancelLabel: cancel,
+                onCancel: close,
+                submitLabel: submit,
+                onSubmit: onSave,
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                Row(
+                  children: [
+                    SurgeDialogActionButton(label: cancel, onPressed: close),
+                  ],
+                ),
+                Row(
+                  children: [
+                    SurgeDialogActionButton(
+                      label: submit,
+                      onPressed: onSave,
+                      primary: true,
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        );
   void reset() {
     close();
     onReset?.call();
   }
 
   return [
-    if (onReset != null) TextButton(onPressed: reset, child: Text(resetLabel)),
     Theme(
       data: theme.copyWith(extensions: [...extensions, colors]),
-      child: SizedBox(width: 300, child: bar),
+      child: SizedBox(
+        width: 300,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            if (onReset != null)
+              TextButton(onPressed: reset, child: Text(resetLabel)),
+            bar,
+          ],
+        ),
+      ),
     ),
   ];
 }
 
-class ConfigOptionDialog<T> extends StatelessWidget {
+class ConfigAddDialog extends StatelessWidget {
+  const ConfigAddDialog({
+    super.key,
+    required this.title,
+    required this.onAdd,
+    required this.addLabel,
+    required this.actions,
+    required this.child,
+  });
+  final String title, addLabel;
+  final VoidCallback onAdd;
+  final List<Widget> actions;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      constraints: const BoxConstraints(
+        minWidth: 0,
+        maxWidth: 324,
+        maxHeight: 620,
+      ),
+      backgroundColor: SurgeGlass.neutral(surge.card).withValues(alpha: .8),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: surge.separator, width: surge.spacing.hairline),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 12,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    namesRoute: true,
+                    header: true,
+                    child: Text(
+                      title,
+                      style: context.typography.dialogTitle.copyWith(
+                        color: surge.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: onAdd,
+                  tooltip: addLabel,
+                  icon: SlIcon(
+                    SurgeIcons.add,
+                    color: surge.selectionInk(surge.card),
+                  ),
+                ),
+              ],
+            ),
+            child,
+            ...actions,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ConfigOptionDialog<T> extends StatefulWidget {
   const ConfigOptionDialog({
     super.key,
     required this.title,
@@ -56,40 +193,121 @@ class ConfigOptionDialog<T> extends StatelessWidget {
   final VoidCallback? onReset;
 
   @override
+  State<ConfigOptionDialog<T>> createState() => _ConfigOptionDialogState<T>();
+}
+
+class _ConfigOptionDialogState<T> extends State<ConfigOptionDialog<T>> {
+  final _selected = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _selected.currentContext;
+      if (target != null) Scrollable.ensureVisible(target, alignment: .5);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final index = widget.options.indexWhere((o) => o.$3 == widget.selected);
+    final highlight = Color.alphaBlend(
+      surge.primary.withValues(
+        alpha: surge.brightness == Brightness.dark ? .26 : .14,
+      ),
+      surge.card,
+    );
     return CommonDialog(
-      title: title,
-      actions: configDialogActions(context, resetLabel: resetLabel, onReset: onReset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 10,
-        children: [
-          for (final (label, detail, value) in options)
-            SurgeCard(
-              shadow: false,
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                selected: selected == value,
-                selectedTileColor: surge.selectedFill,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                title: Text(label, style: context.typography.rowTitle.copyWith(color: surge.textPrimary)),
-                subtitle: Text(detail, style: context.typography.supporting.copyWith(color: surge.textSecondary)),
-                trailing: selected == value ? SlIcon(SurgeIcons.confirm, color: surge.primary, size: 20) : null,
-                onTap: () {
-                  Navigator.pop(context);
-                  onSelect(value);
-                },
+      title: widget.title,
+      renewal: true,
+      actions: configDialogActions(
+        context,
+        resetLabel: widget.resetLabel,
+        onReset: widget.onReset,
+      ),
+      child: SurgeListSurface(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, (label, detail, value))
+                in widget.options.indexed) ...[
+              if (i > 0) Divider(height: 1, indent: 12, color: surge.separator),
+              Semantics(
+                key: i == index ? _selected : null,
+                selected: i == index,
+                inMutuallyExclusiveGroup: true,
+                child: SurgePressable(
+                  compact: true,
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onSelect(value);
+                  },
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    color: i == index ? highlight : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 2,
+                            children: [
+                              Text(
+                                label,
+                                style:
+                                    (i == index
+                                            ? context.typography.cardTitle
+                                            : context.typography.rowTitle)
+                                        .copyWith(
+                                          color: i == index
+                                              ? surge.readableInk(
+                                                  surge.textPrimary,
+                                                  highlight,
+                                                )
+                                              : surge.textPrimary,
+                                        ),
+                              ),
+                              if (detail.trim().isNotEmpty && detail != label)
+                                Text(
+                                  detail,
+                                  style: context.typography.supporting.copyWith(
+                                    color: surge.readableInk(
+                                      surge.textSecondary,
+                                      i == index ? highlight : surge.card,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (i == index)
+                          SlIcon(
+                            SurgeIcons.confirm,
+                            color: surge.selectionInk(highlight),
+                            size: 20,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
-        ],
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
-TextStyle _code(BuildContext context) =>
-    context.typography.configCode.copyWith(color: SurgeTheme.of(context).textPrimary);
+TextStyle _code(BuildContext context) => context.typography.configCode.copyWith(
+  color: SurgeTheme.of(context).textPrimary,
+);
 
 Widget _entries(
   BuildContext context,
@@ -109,7 +327,8 @@ Widget _entries(
         padding: EdgeInsets.zero,
         shrinkWrap: true,
         itemCount: count,
-        separatorBuilder: (_, _) => Divider(height: 1, indent: 12, color: surge.separator),
+        separatorBuilder: (_, _) =>
+            Divider(height: 1, indent: 12, color: surge.separator),
         itemBuilder: (_, i) => ListTile(
           dense: true,
           minTileHeight: 48,
@@ -122,20 +341,28 @@ Widget _entries(
             title(i),
             style: _code(context),
             maxLines: detail == null ? null : 1,
-            overflow: detail == null ? TextOverflow.visible : TextOverflow.ellipsis,
+            overflow: detail == null
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
           ),
           subtitle: detail == null
               ? null
               : Text(
                   detail(i),
-                  style: context.typography.supporting.copyWith(color: surge.textSecondary),
+                  style: context.typography.supporting.copyWith(
+                    color: surge.textSecondary,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
           trailing: IconButton(
             tooltip: '删除',
             onPressed: () => remove(i),
-            icon: SlIcon(SurgeIcons.close, size: 18, color: surge.textSecondary),
+            icon: SlIcon(
+              SurgeIcons.close,
+              size: 18,
+              color: surge.textSecondary,
+            ),
           ),
         ),
       ),
@@ -154,7 +381,6 @@ class ConfigListDialog extends StatefulWidget {
     this.onReset,
     this.normalize,
     this.allowEmpty = true,
-    this.hint,
     this.addLabel = '添加地址',
     this.sectionLabel,
     this.header,
@@ -168,7 +394,7 @@ class ConfigListDialog extends StatefulWidget {
   final VoidCallback? onReset;
   final String Function(String)? normalize;
   final bool allowEmpty;
-  final String? hint, sectionLabel;
+  final String? sectionLabel;
   final Widget? header;
   final Widget Function(List<String>)? footer;
   final bool Function()? beforeSave;
@@ -201,7 +427,8 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
     final value = widget.normalize?.call(input.text) ?? input.text.trim();
     setState(() => error = value.isEmpty ? '请填写内容' : widget.validate(value));
     if (error != null) return false;
-    if (widget.normalize != null && items.indexed.any((e) => e.$1 != editing && e.$2 == value)) {
+    if (widget.normalize != null &&
+        items.indexed.any((e) => e.$1 != editing && e.$2 == value)) {
       setState(() => error = '当前已存在');
       return false;
     }
@@ -221,7 +448,10 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
       editing = i;
       error = null;
       input.text = items[i];
-      input.selection = TextSelection(baseOffset: 0, extentOffset: items[i].length);
+      input.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: items[i].length,
+      );
     });
     focus.requestFocus();
   }
@@ -256,10 +486,19 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final label = editing == null ? widget.addLabel : widget.addLabel.replaceFirst('添加', '编辑');
+    final label = editing == null
+        ? widget.addLabel
+        : widget.addLabel.replaceFirst('添加', '编辑');
     final list = items.isEmpty
         ? null
-        : _entries(context, items.length, title: items.elementAt, edit: edit, remove: remove, selected: editing);
+        : _entries(
+            context,
+            items.length,
+            title: items.elementAt,
+            edit: edit,
+            remove: remove,
+            selected: editing,
+          );
     final field = TextField(
       controller: input,
       focusNode: focus,
@@ -273,25 +512,31 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
         dialogGlass: useR50,
         suffixIcon: IconButton(
           tooltip: editing == null ? '添加' : '完成编辑',
-          icon: SlIcon(editing == null ? SurgeIcons.add : SurgeIcons.confirm, color: SurgeTheme.of(context).primary),
+          icon: SlIcon(
+            editing == null ? SurgeIcons.add : SurgeIcons.confirm,
+            color: SurgeTheme.of(context).primary,
+          ),
           onPressed: apply,
         ),
-      ).copyWith(errorText: error, errorMaxLines: 4),
+      ).copyWith(hintText: label, errorText: error, errorMaxLines: 4),
     );
     return CommonDialog(
       title: widget.title,
-      actions: configDialogActions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
+      actions: configDialogActions(
+        context,
+        onSave: save,
+        onReset: widget.onReset,
+        resetLabel: widget.resetLabel,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
           ?widget.header,
-          if (widget.sectionLabel == null && list != null) list,
-          SurgeField(
-            label: widget.sectionLabel ?? label,
-            helperText: widget.hint,
-            child: widget.sectionLabel == null || list == null ? field : Column(spacing: 10, children: [list, field]),
-          ),
+          if (widget.sectionLabel != null)
+            Text(widget.sectionLabel!, style: context.typography.controlLabel),
+          ?list,
+          field,
           ?widget.footer?.call(items),
         ],
       ),
@@ -328,13 +573,18 @@ class ConfigMapDialog extends StatefulWidget {
 class _ConfigMapDialogState extends State<ConfigMapDialog> {
   late final entries = <MapEntry<String, dynamic>>[...widget.values.entries];
 
-  String display(dynamic value, String separator) => value is List ? value.join(separator) : value?.toString() ?? '';
+  String display(dynamic value, String separator) =>
+      value is List ? value.join(separator) : value?.toString() ?? '';
 
-  List<String> lines(String text) => text.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  List<String> lines(String text) =>
+      text.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
 
   String? checkKey(String key, int? index) {
     if (key.isEmpty) return '请填写${widget.keyLabel}';
-    if ((index == null || entries[index].key != key) && entries.any((e) => e.key == key)) return '请勿重复填写';
+    if ((index == null || entries[index].key != key) &&
+        entries.any((e) => e.key == key)) {
+      return '请勿重复填写';
+    }
     return widget.validateKey?.call(key);
   }
 
@@ -360,7 +610,8 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
           void submit() {
             if (!form.currentState!.validate()) return;
             final items = lines(text);
-            final value = original != null && text == display(original.value, '\n')
+            final value =
+                original != null && text == display(original.value, '\n')
                 ? original.value
                 : original?.value is List || items.length > 1
                 ? items
@@ -374,13 +625,18 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
             Navigator.pop(dialog);
           }
 
-          final decoration = surgeInputDecoration(dialog, dialogGlass: useR50).copyWith(errorMaxLines: 4);
+          final decoration = surgeInputDecoration(
+            dialog,
+            dialogGlass: useR50,
+          ).copyWith(errorMaxLines: 4);
           return CommonDialog(
             title: index == null ? '添加规则' : '编辑规则',
             actions: configDialogActions(dialog, confirm: '确定', onSave: submit),
             child: Form(
               key: form,
-              autovalidateMode: validate ? AutovalidateMode.always : AutovalidateMode.disabled,
+              autovalidateMode: validate
+                  ? AutovalidateMode.always
+                  : AutovalidateMode.disabled,
               child: Column(
                 spacing: 14,
                 children: [
@@ -396,7 +652,6 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
                   ),
                   SurgeField(
                     label: widget.valueLabel,
-                    helperText: '多个值请分行填写',
                     child: TextFormField(
                       initialValue: text,
                       autocorrect: false,
@@ -418,16 +673,26 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
 
   void save() {
     for (final (i, entry) in entries.indexed) {
-      if (checkKey(entry.key, i) != null || checkValues(display(entry.value, '\n')) != null) return edit(i, true);
+      if (checkKey(entry.key, i) != null ||
+          checkValues(display(entry.value, '\n')) != null) {
+        return edit(i, true);
+      }
     }
     Navigator.pop(context);
     widget.onSave(Map.fromEntries(entries));
   }
 
   @override
-  Widget build(BuildContext context) => CommonDialog(
+  Widget build(BuildContext context) => ConfigAddDialog(
+    onAdd: edit,
+    addLabel: '添加规则',
     title: widget.title,
-    actions: configDialogActions(context, onSave: save, onReset: widget.onReset, resetLabel: widget.resetLabel),
+    actions: configDialogActions(
+      context,
+      onSave: save,
+      onReset: widget.onReset,
+      resetLabel: widget.resetLabel,
+    ),
     child: Column(
       spacing: 8,
       children: [
@@ -440,7 +705,6 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
             edit: edit,
             remove: (i) => setState(() => entries.removeAt(i)),
           ),
-        TextButton.icon(onPressed: edit, icon: const SlIcon(SurgeIcons.add), label: const Text('添加规则')),
       ],
     ),
   );
@@ -457,7 +721,9 @@ class ConfigYamlDialog extends StatelessWidget {
     actions: configDialogActions(context, confirm: '关闭'),
     child: SelectableText(
       yaml,
-      style: context.typography.yamlBlock.copyWith(color: SurgeTheme.of(context).textPrimary),
+      style: context.typography.yamlBlock.copyWith(
+        color: SurgeTheme.of(context).textPrimary,
+      ),
     ),
   );
 }

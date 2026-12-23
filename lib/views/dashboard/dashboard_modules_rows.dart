@@ -50,6 +50,7 @@ Widget dashboardDetailTarget(
   Widget child,
   List<(String, String)> Function() rows, {
   Widget Function()? detail,
+  WidgetBuilder? actions,
 }) {
   if (!DashboardBentoTileScope.browsingOf(context)) return child;
   final zh = Localizations.localeOf(context).languageCode == 'zh';
@@ -71,11 +72,18 @@ Widget dashboardDetailTarget(
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(22, 6, 22, 24),
             children: [
-              Text(
-                zh ? '打开时的读数 · $time' : 'Snapshot · $time',
-                style: context.typography.detailLabel.copyWith(
-                  color: SurgeTheme.of(context).textSecondary,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      zh ? '打开时的读数 · $time' : 'Snapshot · $time',
+                      style: context.typography.detailLabel.copyWith(
+                        color: SurgeTheme.of(context).textSecondary,
+                      ),
+                    ),
+                  ),
+                  if (actions != null) actions(context),
+                ],
               ),
               ?graph,
               for (final (label, value) in values)

@@ -118,7 +118,6 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
               AdvancedInput.agent => t('自定义 UA', 'Custom UA'),
               AdvancedInput.url => t('链接地址', 'URL'),
             },
-            helperText: interval ? t('填 0 关闭保活', 'Enter 0 to disable keep-alive') : null,
             child: TextField(
               controller: input,
               enableSuggestions: false,

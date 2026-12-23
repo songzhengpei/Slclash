@@ -1,3 +1,4 @@
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/state.dart';
@@ -7,6 +8,14 @@ import 'package:flutter/material.dart';
 import 'glass.dart';
 import 'package:fl_clash/enum/enum.dart';
 
+class OverwriteCheck extends StatelessWidget {
+  const OverwriteCheck({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      SelectionCheck(color: SurgeTheme.of(context).semantic.palette.check);
+}
+
 class InfoMessageButton extends StatelessWidget {
   final String message;
 
@@ -14,24 +23,11 @@ class InfoMessageButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return SizedBox.square(
-      dimension: 40,
-      child: IconButton(
-        onPressed: () {
-          globalState.showMessage(message: TextSpan(text: message));
-        },
-        style: IconButton.styleFrom(
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-        ),
-        icon: SlIcon(
-          SurgeIcons.info,
-          size: SurgeIconSize.regular,
-          color: surge.red,
-        ),
-      ),
+    return OverwriteIconButton(
+      icon: SurgeIcons.info,
+      destructive: true,
+      onPressed: () =>
+          globalState.showMessage(message: TextSpan(text: message)),
     );
   }
 }
@@ -112,21 +108,91 @@ class OverwriteIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.appLocalizations;
+    final label = switch (icon) {
+      SurgeIcons.add => l.add,
+      SurgeIcons.info => l.tip,
+      _ => l.delete,
+    };
+    return _OverwriteAction(
+      label: label,
+      destructive: destructive,
+      onPressed: onPressed,
+      icon: icon,
+    );
+  }
+}
+
+class OverwriteTextButton extends StatelessWidget {
+  const OverwriteTextButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      _OverwriteAction(label: label, onPressed: onPressed);
+}
+
+class _OverwriteAction extends StatelessWidget {
+  const _OverwriteAction({
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.destructive = false,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final color = destructive ? surge.red : surge.primary;
-    return SizedBox.square(
-      dimension: 40,
-      child: IconButton.filledTonal(
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size.square(40),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.compact,
-          backgroundColor: color.withValues(alpha: 0.11),
-          foregroundColor: color,
+    final ink = onPressed == null
+        ? surge.inactive
+        : destructive
+        ? surge.red
+        : surge.selectionInk(surge.card);
+    final radius = BorderRadius.circular(24);
+    return SurgePressable(
+      compact: true,
+      enabled: onPressed != null,
+      semanticLabel: icon == null ? null : label,
+      borderRadius: radius,
+      onTap: onPressed,
+      child: Align(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          alignment: Alignment.center,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: ink.withValues(alpha: .085),
+              borderRadius: radius,
+              border: Border.all(width: .7, color: ink.withValues(alpha: .12)),
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: icon == null ? 12 : 6,
+              vertical: 5,
+            ),
+            child: icon != null
+                ? SlIcon(icon!, size: 18, color: ink)
+                : Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.typography.controlLabel.copyWith(color: ink),
+                  ),
+          ),
         ),
-        icon: SlIcon(icon, size: 18),
       ),
     );
   }
@@ -235,21 +301,15 @@ class OverwriteListItem extends StatelessWidget {
     final label = title is TooltipText
         ? Text((title as TooltipText).text.data ?? '')
         : title;
-    final value = switch (control) {
-      final Switch sw => SurgeSwitch(
-        value: sw.value,
-        onChanged: sw.onChanged,
-        glass: true,
-      ),
-      SlIcon(icon: SurgeIcons.confirm) when selected => null,
-      _ => control,
-    };
     return Semantics(
       selected: _selection,
-      child: Material(
-        color: selected ? surge.selectedFill : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? surge.selectedFill : null,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: SurgePressable(
+          scaleFeedback: false,
           borderRadius: BorderRadius.circular(14),
           onTap: onPressed,
           child: Container(
@@ -275,10 +335,11 @@ class OverwriteListItem extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DefaultTextStyle(
-                      style: (selected
-                              ? context.typography.controlLabel
-                              : context.typography.compactRowTitle)
-                          .copyWith(color: color),
+                      style:
+                          (selected
+                                  ? context.typography.controlLabel
+                                  : context.typography.compactRowTitle)
+                              .copyWith(color: color),
                       child: label,
                     ),
                     if (subtitle != null) ...[
@@ -310,7 +371,7 @@ class OverwriteListItem extends StatelessWidget {
                       const SizedBox(width: 6),
                     ],
                     Expanded(child: text),
-                    if (value != null) ...[
+                    if (control != null) ...[
                       const SizedBox(width: 8),
                       ConstrainedBox(
                         constraints: BoxConstraints(
@@ -325,7 +386,7 @@ class OverwriteListItem extends StatelessWidget {
                               size: 17,
                               color: surge.textSecondary,
                             ),
-                            child: value,
+                            child: control,
                           ),
                         ),
                       ),

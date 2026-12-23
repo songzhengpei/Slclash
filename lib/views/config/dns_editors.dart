@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/yaml.dart' as codec;
+
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
@@ -25,8 +25,12 @@ const _equality = DeepCollectionEquality();
 bool _validServer(String server) {
   final address = server.split('#').first;
   if (InternetAddress.tryParse(address) != null) return true;
-  if (address == 'system' || address == 'system://' || address == 'dhcp://') return true;
-  if (address.startsWith('sdns://')) return RegExp(r'^sdns://[a-zA-Z0-9_-]+=*$').hasMatch(address);
+  if (address == 'system' || address == 'system://' || address == 'dhcp://') {
+    return true;
+  }
+  if (address.startsWith('sdns://')) {
+    return RegExp(r'^sdns://[a-zA-Z0-9_-]+=*$').hasMatch(address);
+  }
   if (address.contains(RegExp(r'\s'))) return false;
   final uri = Uri.tryParse(
     address.contains('://') ? address : 'udp://$address',
@@ -151,10 +155,11 @@ class DnsEditors {
       ConfigListDialog(
         title: title,
         values: values,
-        hint: key == _bootstrap ? '仅用于解析上方加密 DNS 域名的纯 IP 服务器' : null,
         validate: (address) {
           if (key != _bootstrap) return _checkServer(address);
-          if (global && !isSafeSharedDnsServer(address)) return privateDnsMessage;
+          if (global && !isSafeSharedDnsServer(address)) {
+            return privateDnsMessage;
+          }
           // Keep previously supplied encrypted bootstrap endpoints untouched.
           if (values.contains(address) ||
               InternetAddress.tryParse(address) != null) {
@@ -211,7 +216,7 @@ class DnsEditors {
             final values = current(key);
             return SurgeListTile(
               title: title,
-              subtitle: values.isEmpty ? '未设置' : values.join(' · '),
+              subtitle: values.isEmpty ? '未设置' : '${values.length} 项',
               showChevron: true,
               showDivider: key != '$_filter.domain',
               onTap: () => _show(
@@ -384,13 +389,5 @@ class DnsEditors {
         },
       ),
     );
-  }
-
-  void yaml() {
-    final document = codec.yaml.encode({
-      for (final key in ['ipv6', 'dns', 'hosts'])
-        key: config.field<dynamic>([key]).value,
-    });
-    _show(ConfigYamlDialog(yaml: document));
   }
 }

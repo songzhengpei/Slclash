@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:fl_clash/services/settings/settings_apply_queue.dart';
+import 'package:fl_clash/views/config/scripts.dart';
+import 'package:fl_clash/views/config/rules.dart';
 import 'package:fl_clash/common/common.dart' show Measure;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -19,9 +24,24 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class ApplyRecorder extends SettingsApply {
+  final notifications = <int>[];
+
+  @override
+  SettingsApplyStatus build() =>
+      const SettingsApplyStatus(SettingsApplyPhase.idle);
+
+  @override
+  void savedEdit(int profileId, Future<void> Function() rollback) {
+    notifications.add(profileId);
+  }
+}
+
 Future<ProviderContainer> mountToolsHome(
   WidgetTester tester, {
   bool shortcuts = true,
+  ApplyRecorder? recorder,
+  Stream<List<Rule>>? activeRules,
   bool dark = false,
   Locale locale = const Locale('zh', 'CN'),
   double width = 384,
@@ -35,13 +55,29 @@ Future<ProviderContainer> mountToolsHome(
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final container = ProviderContainer(
     overrides: [
+      if (recorder != null) settingsApplyProvider.overrideWith(() => recorder),
+      if (activeRules != null) ...[
+        currentProfileIdProvider.overrideWithBuild((_, _) => 9),
+        profilesStreamProvider.overrideWith(
+          (_) => Stream.value([
+            const Profile(id: 9, autoUpdateDuration: Duration.zero),
+          ]),
+        ),
+        addedRulesStreamProvider(9).overrideWith((_) => activeRules),
+      ],
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
       scriptsProvider.overrideWithBuild((_, _) => Stream.value([])),
       clashConfigProvider(9).overrideWith((_) async => const ClashConfig()),
-      profileAddedRulesProvider(9).overrideWithBuild((_, _) => Stream.value([])),
-      profileDisabledRuleIdsProvider(9).overrideWithBuild((_, _) => Stream.value([])),
-      profileProvider(9).overrideWith((ref) => ref.watch(currentProfileProvider)),
+      profileAddedRulesProvider(
+        9,
+      ).overrideWithBuild((_, _) => Stream.value([])),
+      profileDisabledRuleIdsProvider(
+        9,
+      ).overrideWithBuild((_, _) => Stream.value([])),
+      profileProvider(
+        9,
+      ).overrideWith((ref) => ref.watch(currentProfileProvider)),
       currentProfileProvider.overrideWith(
         (_) => scope == null
             ? null
@@ -122,22 +158,71 @@ Future<ProviderContainer> mountToolsHome(
     ),
   );
   await tester.pumpAndSettle();
-  globalState.measure = Measure.of(tester.element(find.byType(ToolsView)), scale);
+  globalState.measure = Measure.of(
+    tester.element(find.byType(ToolsView)),
+    scale,
+  );
   return container;
 }
 
 void main() {
+  test('inactive script bindings also prevent shared script deletion', () {
+    const other = Profile(
+      id: 10,
+      autoUpdateDuration: Duration.zero,
+      scriptId: 8,
+    );
+    expect(scriptIsReferenced([other], 8), isTrue);
+    expect(scriptIsReferenced([other], 9), isFalse);
+  });
+
+  for (final edit in [false, true]) {
+    testWidgets('only changed merged rules trigger apply, edit=$edit', (
+      tester,
+    ) async {
+      final recorder = ApplyRecorder();
+      final rules = StreamController<List<Rule>>();
+      addTearDown(rules.close);
+      final container = await mountToolsHome(
+        tester,
+        recorder: recorder,
+        activeRules: rules.stream,
+      );
+      await tester.tap(find.text('订阅覆写'));
+      await tester.pumpAndSettle();
+      rules.add([]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('脚本'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ScriptsView), findsOneWidget);
+      await tester.tap(find.text('标准'));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(currentProfileProvider)?.overwriteType,
+        OverwriteType.standard,
+      );
+      rules.add([
+        if (edit)
+          const Rule(id: 1, ruleAction: RuleAction.MATCH, ruleTarget: 'DIRECT'),
+      ]);
+      await tester.pumpAndSettle();
+      Navigator.pop(tester.element(find.byType(OverwriteView)));
+      await tester.pumpAndSettle();
+      expect(recorder.notifications, edit ? [9] : isEmpty);
+    });
+  }
+
   testWidgets('group order and alignment persist above bottom navigation', (
     tester,
   ) async {
     await mountToolsHome(tester);
     expect(find.byType(ToolsShortcuts), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('运行工具')).dx,
-      tester.getTopLeft(find.text('网络连接')).dx,
+      tester.getTopLeft(find.text('活动与日志')).dx,
+      tester.getTopLeft(find.text('网络与连接')).dx,
     );
     expect(
-      tester.getTopLeft(find.text('运行工具')).dy -
+      tester.getTopLeft(find.text('活动与日志')).dy -
           tester.getTopLeft(find.byType(ListView)).dy,
       12,
     );
@@ -149,10 +234,10 @@ void main() {
     expect(find.text('访问控制'), findsNothing);
     expect(find.text('订阅覆写与脚本'), findsNothing);
     expect(find.text('开发者选项'), findsNothing);
-    expect(find.text('WebDAV · 本地导入导出'), findsOneWidget);
+    expect(find.text('WebDAV · 本地'), findsOneWidget);
     final entries = [
-      '运行工具',
-      '网络连接',
+      '活动与日志',
+      '网络与连接',
       '网络与 VPN',
       'DNS',
       '端口与局域网',
@@ -160,8 +245,6 @@ void main() {
       '代理与分流',
       '流量与规则',
       '订阅覆写',
-      '附加规则',
-      '覆写脚本',
       '高级设置',
       '应用与维护',
       '应用程序',
@@ -192,9 +275,9 @@ void main() {
     (tester) async {
       final container = await mountToolsHome(tester, shortcuts: false);
       expect(find.byType(ToolsShortcuts), findsNothing);
-      expect(find.text('运行工具'), findsNothing);
+      expect(find.text('活动与日志'), findsNothing);
       expect(
-        tester.getTopLeft(find.text('网络连接')).dy -
+        tester.getTopLeft(find.text('网络与连接')).dy -
             tester.getTopLeft(find.byType(ListView)).dy,
         8,
       );
@@ -210,7 +293,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('简体中文'), findsOneWidget);
       expect(find.text('开发者选项'), findsOneWidget);
-      expect(find.text('深色'), findsOneWidget);
+      expect(find.text('深色模式 · 色彩 · 图标'), findsOneWidget);
       expect(
         tester.getCenter(find.text('开发者选项')).dy,
         lessThan(tester.getCenter(find.text('关于')).dy),
@@ -226,7 +309,10 @@ void main() {
       final container = await mountToolsHome(tester);
       await tester.tap(find.text('订阅覆写'));
       await tester.pumpAndSettle();
-      expect(tester.widget<OverwriteView>(find.byType(OverwriteView)).profileId, 9);
+      expect(
+        tester.widget<OverwriteView>(find.byType(OverwriteView)).profileId,
+        9,
+      );
       globalState.navigatorKey.currentState!.pop();
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('语言'));
@@ -251,24 +337,39 @@ void main() {
         dark: true,
         locale: const Locale('en'),
       );
-      expect(find.text('Runtime tools'), findsOneWidget);
-      expect(find.text('Network connections'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('About'), 500, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Activity & logs'), findsOneWidget);
+      expect(find.text('Network & connections'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('About'),
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.drag(find.byType(ListView), const Offset(0, -500));
       await tester.pumpAndSettle();
       expect(find.text('App & maintenance'), findsOneWidget);
-      expect(find.text('WebDAV · Local files'), findsOneWidget);
+      expect(find.text('WebDAV · Local'), findsOneWidget);
       expect(find.text('About').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('missing profile opens the selection hint', (tester) async {
+  testWidgets('shared libraries remain available without a profile', (
+    tester,
+  ) async {
     await mountToolsHome(tester, scope: null);
     await tester.tap(find.text('订阅覆写'));
     await tester.pumpAndSettle();
-    expect(find.text('请先在配置页选择订阅'), findsOneWidget);
-    expect(find.byType(OverwriteView), findsNothing);
+    expect(find.text('全局附加规则'), findsOneWidget);
+    expect(find.byType(AddedRulesView), findsOneWidget);
+    expect(find.text('本订阅附加规则'), findsNothing);
+    expect(find.text('自定义'), findsNothing);
+    expect(find.text('添加'), findsOneWidget);
+    await tester.tap(find.text('脚本'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScriptsView), findsOneWidget);
+    expect(find.text('覆写脚本库'), findsOneWidget);
+    expect(find.text('添加'), findsOneWidget);
+    expect(find.text('启用脚本'), findsNothing);
   });
 
   testWidgets('language picker dismissal preserves the current locale', (

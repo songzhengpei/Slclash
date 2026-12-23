@@ -1,10 +1,11 @@
-import 'dart:async';
-
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/database/database.dart' show database;
+import 'package:fl_clash/models/models.dart' show ProxyGroup;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
-import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:fl_clash/views/profiles/preview.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -16,8 +17,20 @@ import 'custom/custom.dart';
 import 'script.dart';
 import 'standard.dart';
 
+// The editing notifiers expose optimistic values. React only to committed
+// rows, otherwise a failed write and its rollback can both reload the VPN.
+final _savedGroups = StreamProvider.autoDispose.family<List<ProxyGroup>, int>(
+  (_, id) => database.proxyGroupsDao.query(id).watch(),
+);
+final _savedRuleIds = StreamProvider.autoDispose.family<List<int>, int>(
+  (_, id) => database.rulesDao
+      .queryProfileCustomRules(id)
+      .watch()
+      .map((rules) => rules.map((rule) => rule.id).toList()),
+);
+
 class OverwriteView extends ConsumerStatefulWidget {
-  final int profileId;
+  final int? profileId;
 
   const OverwriteView({
     super.key,
@@ -31,175 +44,123 @@ class OverwriteView extends ConsumerStatefulWidget {
 }
 
 class _OverwriteViewState extends ConsumerState<OverwriteView> {
-  @override
-  void initState() {
-    super.initState();
+  // Subscribe only while editing the active profile. The first stream
+  // emission initializes the view and is never itself an edit.
+  void _observeWrites() {
+    final id = widget.profileId;
+    if (id == null || ref.watch(currentProfileIdProvider) != id) return;
+    void changed() {
+      if (ref.read(currentProfileIdProvider) == id) {
+        ref.read(settingsApplyProvider.notifier).savedEdit(id, () async {});
+      }
+    }
+
+    ref.listen(profilesStreamProvider, (before, after) {
+      final previous = before?.asData?.value
+          .where((p) => p.id == id)
+          .firstOrNull;
+      final next = after.asData?.value.where((p) => p.id == id).firstOrNull;
+      if (previous == null || next == null || previous.url != next.url) return;
+      if (previous.overwriteType != next.overwriteType ||
+          (next.overwriteType == OverwriteType.script &&
+              previous.scriptId != next.scriptId)) {
+        changed();
+      }
+    });
+    final mode = ref.watch(overwriteTypeProvider(id));
+    if (mode == OverwriteType.standard) {
+      // The committed, merged stream excludes disabled shared rules.
+      ref.listen(addedRulesStreamProvider(id), (previous, next) {
+        if (previous?.asData != null &&
+            next.asData != null &&
+            !listEquals(previous!.requireValue, next.requireValue)) {
+          changed();
+        }
+      });
+    } else if (mode == OverwriteType.custom) {
+      ref.listen(_savedGroups(id), (previous, next) {
+        if (previous?.asData != null &&
+            next.asData != null &&
+            !listEquals(previous!.requireValue, next.requireValue)) {
+          changed();
+        }
+      });
+      ref.listen(_savedRuleIds(id), (previous, next) {
+        final old = previous?.asData?.value;
+        final rules = next.asData?.value;
+        // Insert/update already report savedEdit with a rollback in the DAO
+        // notifier. Only removal and reordering need a notification here.
+        if (old != null &&
+            rules != null &&
+            rules.length <= old.length &&
+            !listEquals(old, rules)) {
+          changed();
+        }
+      });
+    }
   }
 
-  Future<void> _handlePreview() async {
-    final profile = ref.read(profileProvider(widget.profileId));
-    if (profile == null) {
-      return;
-    }
-    BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
-  }
+  OverwriteType? _browsing;
 
   @override
   Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    return ProfileIdProvider(
-      profileId: widget.profileId,
-      child: CommonScaffold(
-        backgroundColor: widget.renewal
-            ? SurgeTheme.of(context).background
-            : null,
-        title: appLocalizations.override,
-        appBarActions: [
+    _observeWrites();
+    final id = widget.profileId;
+    final labels = context.appLocalizations;
+    final profile = id == null ? null : ref.watch(profileProvider(id));
+    final active = profile?.overwriteType;
+    final mode = _browsing ?? active ?? OverwriteType.standard;
+    if (id != null) ref.listen(clashConfigProvider(id), (_, _) {});
+    final modes = [
+      labels.standard,
+      labels.script,
+      if (id != null) labels.overwriteTypeCustom,
+    ];
+    final page = CommonScaffold(
+      backgroundColor: SurgeTheme.of(context).background,
+      title: settingsText(context, '订阅覆写', 'Profile overrides'),
+      appBarActions: [
+        if (profile != null)
           SlAppBarIconAction(
             icon: SurgeIcons.visibility,
-            tooltip: appLocalizations.preview,
-            onPressed: _handlePreview,
+            tooltip: labels.preview,
+            onPressed: () => BaseNavigator.push<String>(
+              context,
+              PreviewProfileView(profile: profile),
+            ),
+          ),
+      ],
+      body: CustomScrollView(
+        slivers: [
+          OverwriteTabs(
+            value: mode,
+            labels: modes,
+            active: active,
+            onChanged: (type) => setState(() => _browsing = type),
+            onApply: profile == null
+                ? null
+                : () {
+                    ref
+                        .read(profilesProvider.notifier)
+                        .updateProfile(
+                          profile.id,
+                          (state) => state.url == profile.url
+                              ? state.copyWith(overwriteType: mode)
+                              : state,
+                        );
+                  },
+          ),
+          switch (mode) {
+            OverwriteType.standard => StandardContent(profileId: id),
+            OverwriteType.script => ScriptContent(profileId: id),
+            OverwriteType.custom => CustomContent(renewal: widget.renewal),
+          },
+          SliverToBoxAdapter(
+            child: SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
           ),
         ],
-        body: CustomScrollView(
-          slivers: [_Title(widget.renewal), _Content(widget.renewal)],
-        ),
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-    globalState.container
-        .read(settingsApplyProvider.notifier)
-        .savedEdit(widget.profileId, () async {});
-  }
-}
-
-class _Title extends ConsumerWidget {
-  const _Title(this.renewal);
-  final bool renewal;
-
-  String _getTitle(BuildContext context, OverwriteType type) {
-    return switch (type) {
-      OverwriteType.standard => context.appLocalizations.standard,
-      OverwriteType.script => context.appLocalizations.script,
-      OverwriteType.custom => context.appLocalizations.overwriteTypeCustom,
-    };
-  }
-
-  IconData _getIcon(OverwriteType type) {
-    return switch (type) {
-      OverwriteType.standard => SurgeIcons.stars,
-      OverwriteType.script => SurgeIcons.rocket,
-      OverwriteType.custom => SurgeIcons.dashboardCustomize,
-    };
-  }
-
-  String _getDesc(BuildContext context, OverwriteType type) {
-    return switch (type) {
-      OverwriteType.standard => context.appLocalizations.standardModeDesc,
-      OverwriteType.script => context.appLocalizations.scriptModeDesc,
-      OverwriteType.custom => context.appLocalizations.overwriteTypeCustomDesc,
-    };
-  }
-
-  void _handleChangeType(WidgetRef ref, int profileId, OverwriteType type) {
-    ref.read(profilesProvider.notifier).updateProfile(profileId, (state) {
-      return state.copyWith(overwriteType: type);
-    });
-  }
-
-  @override
-  Widget build(context, ref) {
-    final appLocalizations = context.appLocalizations;
-    final profileId = ProfileIdProvider.of(context)!.profileId;
-    final overwriteType = ref.watch(overwriteTypeProvider(profileId));
-    if (renewal) {
-      return OverwriteTabs(
-        value: overwriteType,
-        labels: [
-          for (final type in OverwriteType.values) _getTitle(context, type),
-        ],
-        onChanged: (type) => _handleChangeType(ref, profileId, type),
-      );
-    }
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-        child: SurgeCard(
-          shadow: false,
-          padding: const EdgeInsets.fromLTRB(14, 13, 14, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                appLocalizations.overrideMode,
-                style: context.typography.sectionTitle.copyWith(
-                  color: SurgeTheme.of(context).textSecondary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              SurgeSegmentedControl<OverwriteType>(
-                value: overwriteType,
-                height: 42,
-                items: [
-                  for (final type in OverwriteType.values)
-                    SurgeSegmentedItem(
-                      value: type,
-                      label: _getTitle(context, type),
-                      icon: _getIcon(type),
-                    ),
-                ],
-                onChanged: (type) {
-                  _handleChangeType(ref, profileId, type);
-                },
-              ),
-              const SizedBox(height: 12),
-              AnimatedSwitcher(
-                duration: SurgeMotion.reveal,
-                switchInCurve: SurgeMotion.enterCurve,
-                switchOutCurve: SurgeMotion.exitCurve,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, -0.08),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                ),
-                child: Text(
-                  _getDesc(context, overwriteType),
-                  key: ValueKey(overwriteType),
-                  style: context.typography.supporting.copyWith(
-                    color: SurgeTheme.of(context).textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Content extends ConsumerWidget {
-  const _Content(this.renewal);
-  final bool renewal;
-
-  @override
-  Widget build(BuildContext context, ref) {
-    final profileId = ProfileIdProvider.of(context)!.profileId;
-    final overwriteType = ref.watch(overwriteTypeProvider(profileId));
-    ref.listen(clashConfigProvider(profileId), (_, _) {});
-    return switch (overwriteType) {
-      OverwriteType.standard => StandardContent(renewal: renewal),
-      OverwriteType.script => ScriptContent(renewal: renewal),
-      OverwriteType.custom => CustomContent(renewal: renewal),
-    };
+    return id == null ? page : ProfileIdProvider(profileId: id, child: page);
   }
 }

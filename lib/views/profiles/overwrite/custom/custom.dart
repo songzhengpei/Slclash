@@ -167,7 +167,7 @@ class CustomContent extends ConsumerWidget {
                         child: Text(appLocalizations.configDataDetected),
                       ),
                       const SizedBox(width: 12),
-                      SoftOsActionTextButton(
+                      OverwriteTextButton(
                         onPressed: () {
                           _handleUseDefault(ref, profileId);
                         },
@@ -217,15 +217,7 @@ class _CustomNavigationRow extends StatelessWidget {
                 ),
               ),
             ),
-            SoftOsStatusPill(
-              width: 44,
-              child: Text(
-                '$count',
-                style: context.typography.badgeLabel.copyWith(
-                  color: surge.primary,
-                ),
-              ),
-            ),
+            OverwriteCountPill(value: count),
             const SizedBox(width: 8),
             SlIcon(SurgeIcons.forward, size: 18, color: surge.textSecondary),
           ],

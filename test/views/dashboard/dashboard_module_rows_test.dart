@@ -236,9 +236,11 @@ void main() {
   testWidgets('exit marks previous results and rejects them after a route change', (tester) async {
     final detection = _TestDetection();
     final container = ProviderContainer(overrides: [
+      isMobileViewProvider.overrideWithValue(true),
       networkDetectionProvider.overrideWith(() => detection),
       initProvider.overrideWithValue(true),
     ]);
+    globalState.container = container;
     addTearDown(container.dispose);
     container.read(runTimeProvider.notifier).value = 100;
     final layout = DashboardResponsiveLayout.fromViewport(
@@ -276,6 +278,18 @@ void main() {
     expect(ipStyle.fontFamily, 'Roboto');
     expect(tester.widget<Text>(find.text('Example')).style,
         tester.widget<Text>(find.text('IPv4')).style);
+    await tester.tap(find.text('203.0.113.72'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制 IP'), findsNothing);
+    expect(find.text('重新检测'), findsNothing);
+    final timestamp = find.textContaining('打开时的读数');
+    for (final label in ['复制 IP', '重新检测']) {
+      final icon = find.byTooltip(label);
+      expect(tester.getCenter(icon).dy, closeTo(tester.getCenter(timestamp).dy, 1));
+      expect(tester.getCenter(icon).dx, greaterThan(tester.getCenter(timestamp).dx));
+    }
+    Navigator.pop(tester.element(timestamp));
+    await tester.pumpAndSettle();
     final top = tester.getTopLeft(find.text('203.0.113.72')).dy;
     detection.value = const NetworkDetectionState(
       isLoading: false, hasChecked: true,

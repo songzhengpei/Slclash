@@ -57,7 +57,8 @@ Future<ProviderContainer> _mount(
           id: 1,
           name: '周末影音',
           type: GroupType.Selector,
-          proxies: selectedProxies ??
+          proxies:
+              selectedProxies ??
               const ['DIRECT', '香港专线 01', '开发与代码托管 · 跨区域高可用备用线路 07'],
           use: ['主订阅'],
         ),
@@ -167,6 +168,86 @@ void _case(String title, Future<void> Function(WidgetTester) body) {
 }
 
 void main() {
+  _case(
+    'shared rule picker preserves custom targets, floating label and MATCH',
+    (tester) async {
+      Rule? submitted;
+      await _mount(
+        tester,
+        const AddOrEditRuleDialog(
+          renewal: true,
+          rule: Rule(
+            id: 99,
+            ruleAction: RuleAction.DOMAIN,
+            content: 'example.net',
+            ruleTarget: '香港专线 01',
+          ),
+        ),
+        width: 320,
+        dark: true,
+        onSubmitted: (rule) => submitted = rule,
+      );
+      final l = tester
+          .element(find.byType(AddOrEditRuleDialog))
+          .appLocalizations;
+      final action = find.text(RuleAction.DOMAIN.value);
+      expect(
+        find.ancestor(of: action, matching: find.byType(FilledButton)),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(of: action, matching: find.byType(SurgePressable)),
+        findsOneWidget,
+      );
+      expect(find.byType(Switch), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is DropdownMenu), findsNothing);
+      final input = tester.widget<TextField>(find.byType(TextField).last);
+      expect(input.controller!.text, '香港专线 01');
+      expect(input.decoration!.labelText, l.ruleTarget);
+      expect(
+        input.decoration!.floatingLabelBehavior,
+        FloatingLabelBehavior.always,
+      );
+      await tester.tap(find.byKey(const ValueKey('rule-target-options')));
+      await tester.pumpAndSettle();
+      for (final option in ['DIRECT', 'REJECT', 'MATCH', '香港专线 01']) {
+        expect(
+          find.descendant(
+            of: find.byType(OptionsDialog<String>),
+            matching: find.text(option),
+          ),
+          findsOneWidget,
+        );
+      }
+      await _tap(tester, 'MATCH');
+      await _tap(tester, l.confirm);
+      expect(submitted?.id, 99);
+      expect(submitted?.ruleTarget, 'MATCH');
+      expect(submitted?.content, 'example.net');
+    },
+  );
+
+  _case('shared rule target validates blanks and supports keyboard edits', (
+    tester,
+  ) async {
+    Rule? submitted;
+    await _mount(
+      tester,
+      const AddOrEditRuleDialog(renewal: true),
+      onSubmitted: (rule) => submitted = rule,
+    );
+    final l = tester.element(find.byType(AddOrEditRuleDialog)).appLocalizations;
+    await tester.enterText(find.byType(TextFormField).first, 'example.net');
+    await tester.enterText(find.byType(TextFormField).last, '  ');
+    await _tap(tester, l.confirm);
+    expect(submitted, isNull);
+    expect(find.text(l.emptyTip(l.ruleTarget)), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).last, '代理组');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(submitted?.ruleTarget, '代理组');
+  });
+
   for (final (renew, selected, expected) in [
     (true, <String>[], ['DIRECT', 'REJECT']),
     (true, ['DIRECT'], ['REJECT']),
@@ -174,16 +255,22 @@ void main() {
     (true, ['DIRECT', 'REJECT'], <String>[]),
     (false, <String>[], <String>[]),
   ]) {
-    _case('base targets only, renewal=$renew selected=$selected', (tester) async {
+    _case('base targets only, renewal=$renew selected=$selected', (
+      tester,
+    ) async {
       final container = await _mount(
         tester,
         AddProxiesView(renewEmpty: renew),
         groups: const [],
         selectedProxies: selected,
       );
-      expect(find.byType(NullStatus), expected.isEmpty ? findsOneWidget : findsNothing);
+      expect(
+        find.byType(NullStatus),
+        expected.isEmpty ? findsOneWidget : findsNothing,
+      );
       final rows = find.byWidgetPredicate(
-        (widget) => widget is Text && RuleTarget.baseTargets.contains(widget.data),
+        (widget) =>
+            widget is Text && RuleTarget.baseTargets.contains(widget.data),
       );
       expect(tester.widgetList<Text>(rows).map((row) => row.data), expected);
       expect(container.read(proxyGroupProvider).proxies, selected);

@@ -1,7 +1,6 @@
 library;
 
 import 'package:fl_clash/widgets/sl_icon.dart';
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
@@ -43,17 +42,14 @@ class RuleItem extends StatelessWidget {
     if (rule.ruleAction != RuleAction.SUB_RULE) {
       final ruleTarget = rule.ruleTarget ?? '';
       if (ruleTarget.toUpperCase() == 'DIRECT') {
-        return VM2(
-          false,
-          Colors.green.harmonizeWith(context.colorScheme.primary),
-        );
+        return VM2(false, SurgeTheme.of(context).semantic.palette.latencyGood);
       } else if (ruleTarget.toUpperCase() == 'REJECT') {
         return VM2(
           false,
-          Colors.orange.harmonizeWith(context.colorScheme.primary),
+          SurgeTheme.of(context).semantic.palette.latencyFailed,
         );
       } else if (hasMatch && ruleTarget.toUpperCase() == 'MATCH') {
-        return VM2(false, context.colorScheme.tertiary);
+        return VM2(false, SurgeTheme.of(context).semantic.palette.check);
       }
     }
     bool invalid = true;
@@ -62,14 +58,18 @@ class RuleItem extends StatelessWidget {
     }
     return VM2(
       invalid,
-      invalid ? context.colorScheme.error : context.colorScheme.tertiary,
+      invalid
+          ? SurgeTheme.of(context).red
+          : SurgeTheme.of(context).semantic.palette.check,
     );
   }
 
   Widget _buildInfoWidget(BuildContext context) {
-    return CommonMinIconButtonTheme(
-      child: IconButton(
-        onPressed: () {
+    return SizedBox.square(
+      dimension: 40,
+      child: SurgePressable(
+        semanticLabel: context.appLocalizations.tip,
+        onTap: () {
           globalState.showMessage(
             message: TextSpan(
               text: rule.targetErrorTip(
@@ -79,10 +79,10 @@ class RuleItem extends StatelessWidget {
             ),
           );
         },
-        icon: SlIcon(
+        child: SlIcon(
           SurgeIcons.info,
           size: 16,
-          color: context.colorScheme.error,
+          color: SurgeTheme.of(context).red,
         ),
       ),
     );
@@ -126,7 +126,7 @@ class RuleItem extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: style.copyWith(
-                                  color: context.colorScheme.onSurfaceVariant,
+                                  color: SurgeTheme.of(context).textSecondary,
                                 ),
                               ),
                             );
@@ -182,7 +182,7 @@ class RuleStatusItem extends StatelessWidget {
           style: context.typography.technical,
         ),
       ),
-      trailing: Switch(value: status, onChanged: onChange),
+      trailing: SurgeSwitch(value: status, onChanged: onChange, glass: true),
       onPressed: () {
         onChange(!status);
       },
@@ -206,7 +206,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
   final _contentController = TextEditingController();
   bool _noResolve = false;
   bool _src = false;
-  List<DropdownMenuEntry> _targetItems = [];
+
   final _formKey = GlobalKey<FormState>();
 
   @override
@@ -216,12 +216,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
   }
 
   void _initState() {
-    _targetItems = [
-      ...RuleTarget.values.map(
-        (item) => DropdownMenuEntry(value: item.name, label: item.name),
-      ),
-      const DropdownMenuEntry(value: 'MATCH', label: 'MATCH'),
-    ];
+    _src = _noResolve = false;
     final rule = widget.rule;
     if (rule != null) {
       _ruleAction = rule.ruleAction;
@@ -232,9 +227,8 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
       return;
     }
     _ruleAction = RuleAction.addedRuleActions.first;
-    if (_targetItems.isNotEmpty) {
-      _ruleTargetController.text = _targetItems.first.value;
-    }
+    _contentController.clear();
+    _ruleTargetController.text = RuleTarget.values.first.name;
   }
 
   @override
@@ -260,223 +254,186 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
     final rule = Rule(
       id: widget.rule?.id ?? -1,
       ruleAction: _ruleAction,
-      content: _contentController.text,
-      ruleTarget: _ruleTargetController.text,
-      noResolve: _noResolve,
-      src: _src,
+      content: _ruleAction == RuleAction.MATCH ? null : _contentController.text,
+      ruleTarget: _ruleTargetController.text.trim(),
+      noResolve: _ruleAction.hasParams && _noResolve,
+      src: _ruleAction.hasParams && _src,
     );
     Navigator.of(context).pop(rule);
   }
 
+  Future<T?> _pick<T>(
+    String title,
+    List<T> options,
+    T value,
+    String Function(T) label,
+  ) {
+    FocusScope.of(context).unfocus();
+    return showDialog<T>(
+      context: context,
+      builder: (_) => OptionsDialog<T>(
+        renewal: true,
+        title: title,
+        options: options,
+        value: value,
+        textBuilder: label,
+      ),
+    );
+  }
+
+  Future<void> _pickTarget() async {
+    final value = _ruleTargetController.text.trim();
+    final target = await _pick<String>(
+      context.appLocalizations.ruleTarget,
+      {
+        ...RuleTarget.baseTargets,
+        'MATCH',
+        if (value.isNotEmpty) value,
+      }.toList(),
+      value,
+      (v) => v,
+    );
+    if (!mounted || target == null) return;
+    _ruleTargetController.value = TextEditingValue(
+      text: target,
+      selection: TextSelection.collapsed(offset: target.length),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
+    final l = context.appLocalizations;
     final surge = SurgeTheme.of(context);
-    final inputBorder = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(surge.radii.card),
-      borderSide: BorderSide.none,
-    );
     return CommonDialog(
       wide: true,
-      title: widget.rule != null
-          ? appLocalizations.editRule
-          : appLocalizations.addRule,
-      child: DropdownMenuTheme(
-        data: DropdownMenuThemeData(
-          inputDecorationTheme: InputDecorationTheme(
-            filled: true,
-            fillColor: widget.renewal
-                ? CommonDialog.fieldFill(context)
-                : surge.fill,
-            border: inputBorder,
-            enabledBorder: inputBorder,
-            focusedBorder: inputBorder.copyWith(
-              borderSide: BorderSide(
-                color: surge.primary.withValues(alpha: 0.42),
-                width: 1.2,
+      title: widget.rule != null ? l.editRule : l.addRule,
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SurgePressable(
+              borderRadius: BorderRadius.circular(surge.radii.card),
+              onTap: () async {
+                final next = await _pick<RuleAction>(
+                  l.ruleName,
+                  RuleAction.addedRuleActions,
+                  _ruleAction,
+                  (v) => v.value,
+                );
+                if (mounted && next != null) setState(() => _ruleAction = next);
+              },
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: CommonDialog.fieldFill(context),
+                  borderRadius: BorderRadius.circular(surge.radii.card),
+                ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        l.ruleName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.supporting.copyWith(
+                          color: surge.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        _ruleAction.value,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.controlLabel,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    SlIcon(
+                      SurgeIcons.expand,
+                      size: 18,
+                      color: surge.textSecondary,
+                    ),
+                  ],
+                ),
               ),
             ),
-            labelStyle: context.typography.controlLabel.copyWith(
-              color: surge.textSecondary,
-              overflow: TextOverflow.ellipsis,
+            if (_ruleAction != RuleAction.MATCH) ...[
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _contentController,
+                onFieldSubmitted: (_) => _handleSubmit(),
+                decoration: surgeInputDecoration(
+                  context,
+                  dialogGlass: true,
+                  labelText: l.content,
+                ),
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? l.emptyTip(l.content) : null,
+              ),
+            ],
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _ruleTargetController,
+              onFieldSubmitted: (_) => _handleSubmit(),
+              autocorrect: false,
+              validator: (v) =>
+                  (v ?? '').trim().isEmpty ? l.emptyTip(l.ruleTarget) : null,
+              decoration: surgeInputDecoration(
+                context,
+                dialogGlass: true,
+                useFloatingLabel: true,
+                labelText: l.ruleTarget,
+                suffixIcon: SurgePressable(
+                  key: const ValueKey('rule-target-options'),
+                  semanticLabel: l.ruleTarget,
+                  onTap: _pickTarget,
+                  child: const SizedBox.square(
+                    dimension: 44,
+                    child: Center(child: SlIcon(SurgeIcons.expand, size: 18)),
+                  ),
+                ),
+              ).copyWith(floatingLabelBehavior: FloatingLabelBehavior.always),
             ),
-          ),
-        ),
-        child: Form(
-          key: _formKey,
-          child: LayoutBuilder(
-            builder: (_, constraints) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FilledButton.tonal(
-                    style: widget.renewal
-                        ? FilledButton.styleFrom(
-                            side: CommonDialog.secondaryEdge(context),
-                          )
-                        : null,
-                    onPressed: () async {
-                      _ruleAction =
-                          await globalState.showCommonDialog<RuleAction>(
-                            filter: false,
-                            child: OptionsDialog<RuleAction>(
-                              backgroundColor: surge.card.withValues(alpha: 1),
-                              title: appLocalizations.ruleName,
-                              options: RuleAction.addedRuleActions,
-                              textBuilder: (item) => item.value,
-                              value: _ruleAction,
-                            ),
-                          ) ??
-                          _ruleAction;
-                      if (mounted) setState(() {});
-                    },
-                    child: widget.renewal
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(child: Text(_ruleAction.value)),
-                              const SizedBox(width: 8),
-                              const SlIcon(SurgeIcons.expand, size: 18),
-                            ],
-                          )
-                        : Text(_ruleAction.value),
-                  ),
-                  SizedBox(height: widget.renewal ? 14 : 24),
-                  TextFormField(
-                    keyboardType: TextInputType.text,
-                    onFieldSubmitted: (_) {
-                      _handleSubmit();
-                    },
-                    controller: _contentController,
-                    decoration: surgeInputDecoration(
-                      context,
-                      dialogGlass: widget.renewal,
-                      labelText: appLocalizations.content,
-                    ),
-                    validator: (_) {
-                      if (_contentController.text.isEmpty) {
-                        return appLocalizations.emptyTip(
-                          appLocalizations.content,
-                        );
-                      }
-                      return null;
-                    },
-                  ),
-                  SizedBox(height: widget.renewal ? 14 : 24),
-                  FormField<String>(
-                    validator: (_) {
-                      if (_ruleTargetController.text.isEmpty) {
-                        return appLocalizations.emptyTip(
-                          appLocalizations.ruleTarget,
-                        );
-                      }
-                      return null;
-                    },
-                    builder: (filed) {
-                      return DropdownMenu(
-                        controller: _ruleTargetController,
-                        label: Text(appLocalizations.ruleTarget),
-                        width: widget.renewal ? constraints.maxWidth : 200,
-                        menuHeight: 250,
-                        enableFilter: false,
-                        enableSearch: false,
-                        dropdownMenuEntries: _targetItems,
-                        errorText: filed.errorText,
-                      );
-                    },
-                  ),
-                  if (_ruleAction.hasParams) ...[
-                    const SizedBox(height: 20),
-                    if (widget.renewal) ...[
-                      for (final (label, value, change) in [
-                        (appLocalizations.sourceIp, _src, (bool v) => _src = v),
-                        (
-                          appLocalizations.noResolve,
-                          _noResolve,
-                          (bool v) => _noResolve = v,
-                        ),
-                      ])
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Row(
-                            children: [
-                              Expanded(child: Text(label)),
-                              SurgeSwitch(
-                                value: value,
-                                glass: true,
-                                onChanged: (v) => setState(() {
-                                  change(v);
-                                }),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ] else
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          CommonCard(
-                            radius: 8,
-                            isSelected: _src,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 8,
-                              ),
-                              child: Text(
-                                appLocalizations.sourceIp,
-                                style: context.textTheme.bodyMedium,
-                              ),
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                _src = !_src;
-                              });
-                            },
-                          ),
-                          CommonCard(
-                            radius: 8,
-                            isSelected: _noResolve,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 8,
-                              ),
-                              child: Text(
-                                appLocalizations.noResolve,
-                                style: context.textTheme.bodyMedium,
-                              ),
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                _noResolve = !_noResolve;
-                              });
-                            },
-                          ),
-                        ],
+            if (_ruleAction.hasParams) ...[
+              const SizedBox(height: 12),
+              for (final (label, value, change) in [
+                (l.sourceIp, _src, (bool v) => _src = v),
+                (l.noResolve, _noResolve, (bool v) => _noResolve = v),
+              ])
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(label)),
+                      SurgeSwitch(
+                        value: value,
+                        glass: true,
+                        onChanged: (v) => setState(() {
+                          change(v);
+                        }),
                       ),
-                  ],
-                  const SizedBox(height: 20),
-                  if (widget.renewal)
-                    dialogs.DialogActions(
-                      confirm: appLocalizations.confirm,
-                      cancel: appLocalizations.cancel,
-                      onConfirm: _handleSubmit,
-                      onCancel: () => Navigator.of(context).pop(),
-                    )
-                  else
-                    SurgeDialogActionRow(
-                      cancelLabel: appLocalizations.cancel,
-                      submitLabel: appLocalizations.confirm,
-                      onCancel: () {
-                        Navigator.of(context).pop();
-                      },
-                      onSubmit: _handleSubmit,
-                    ),
-                ],
-              );
-            },
-          ),
+                    ],
+                  ),
+                ),
+            ],
+            const SizedBox(height: 20),
+            dialogs.DialogActions(
+              confirm: l.confirm,
+              cancel: l.cancel,
+              onConfirm: _handleSubmit,
+              onCancel: () => Navigator.of(context).pop(),
+            ),
+          ],
         ),
       ),
     );

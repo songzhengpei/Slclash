@@ -1,11 +1,12 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,8 +23,6 @@ import 'config/network_page.dart';
 import 'config/override_labels.dart';
 import 'config/ports_page.dart';
 import 'config/profile_overwrite_page.dart';
-import 'config/rules.dart';
-import 'config/scripts.dart';
 import 'config/traffic_rules_page.dart';
 import 'developer.dart';
 import 'hotkey.dart';
@@ -34,14 +33,20 @@ import 'tools_settings.dart';
 import 'tools_shortcuts.dart';
 
 ToolGlyph _destination(String key) {
-  if (key.startsWith('dns.') || key == 'hosts' || key == 'networkProps.appendSystemDns') return ToolGlyph.dns;
+  if (key.startsWith('dns.') ||
+      key == 'hosts' ||
+      key == 'networkProps.appendSystemDns') {
+    return ToolGlyph.dns;
+  }
   if (key.startsWith('vpnProps.') ||
       key.startsWith('networkProps.') ||
       key.startsWith('sniffer.') ||
       const {'ipv6', 'tun.stack'}.contains(key)) {
     return ToolGlyph.network;
   }
-  if (advancedKeys.contains(key) || key == 'appSettingProps.testUrl') return ToolGlyph.advancedSettings;
+  if (advancedKeys.contains(key) || key == 'appSettingProps.testUrl') {
+    return ToolGlyph.advancedSettings;
+  }
   return switch (key) {
     'mode' || 'rules' || 'rule-providers' => ToolGlyph.traffic,
     _ => ToolGlyph.config,
@@ -54,14 +59,46 @@ const _keywords = <ToolGlyph, List<String>>{
   ToolGlyph.dns: ['域名解析', 'fakeip', 'redir-host', 'append-system-dns'],
   ToolGlyph.config: ['端口与局域网', '基本配置', 'ports', 'lan'],
   ToolGlyph.access: ['分应用代理', '应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
-  ToolGlyph.traffic: ['流量与规则', '分流规则', '规则集', '默认出口', 'traffic', 'rule-providers'],
-  ToolGlyph.overwrite: ['订阅覆写', '标准规则', '自定义组', 'profile overrides'],
-  ToolGlyph.addedRules: ['附加规则', 'added rules'],
-  ToolGlyph.scripts: ['覆写脚本', 'script', 'js'],
-  ToolGlyph.advancedSettings: ['高级设置', 'yaml', '源码', '覆写 yaml', 'advanced', '内核参数'],
+  ToolGlyph.traffic: [
+    '流量与规则',
+    '分流规则',
+    '规则集',
+    '默认出口',
+    'traffic',
+    'rule-providers',
+  ],
+  ToolGlyph.overwrite: [
+    '订阅覆写',
+    '标准规则',
+    '自定义组',
+    'profile overrides',
+    '全局附加规则',
+    'added rules',
+    '覆写脚本库',
+    'override scripts',
+    'javascript',
+    'js',
+  ],
+  ToolGlyph.advancedSettings: [
+    '高级设置',
+    'yaml',
+    '源码',
+    '覆写 yaml',
+    'advanced',
+    '内核参数',
+  ],
   ToolGlyph.app: ['应用程序', '启动', '统计', 'app'],
-  ToolGlyph.mcp: ['mcp', 'ai', 'agent', 'codex', 'claude', 'cursor', 'antigravity'],
-  ToolGlyph.theme: ['主题', '外观', '深色', 'theme'],
+  ToolGlyph.mcp: [
+    'mcp',
+    'ai',
+    '排障控制',
+    'agent',
+    'codex',
+    'claude',
+    'cursor',
+    'antigravity',
+  ],
+  ToolGlyph.theme: ['主题', '外观', '深色模式', '色彩', '图标', 'theme'],
   ToolGlyph.language: ['语言', 'language'],
   ToolGlyph.backup: ['备份与恢复', '还原', 'webdav', 'backup', 'restore'],
   ToolGlyph.keyboard: ['热键', 'hotkey'],
@@ -85,9 +122,22 @@ class ToolsView extends ConsumerStatefulWidget {
 
 class _ToolViewState extends ConsumerState<ToolsView> {
   String query = '';
-  late final search = AppBarSearchState(
-    onSearch: (value) => setState(() => query = value.trim().toLowerCase()),
-  );
+  bool searching = false;
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  void _clear({bool exit = false}) {
+    search.clear();
+    setState(() {
+      searching = !exit;
+      query = '';
+    });
+  }
 
   void _chooseLanguage(String? current) {
     final labels = context.appLocalizations;
@@ -96,14 +146,24 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       child: ConfigOptionDialog<String>(
         title: labels.language,
         options: [
-          (labels.defaultText, settingsText(context, '跟随系统语言', 'Use device language'), ''),
+          (
+            labels.defaultText,
+            settingsText(context, '跟随系统语言', 'Use device language'),
+            '',
+          ),
           for (final locale in AppLocalizations.delegate.supportedLocales)
-            (_localeLabel(locale.toString()), locale.toLanguageTag(), locale.toString()),
+            (
+              _localeLabel(locale.toString()),
+              locale.toLanguageTag(),
+              locale.toString(),
+            ),
         ],
         selected: current ?? '',
         onSelect: (selected) => ref
             .read(appSettingProvider.notifier)
-            .update((s) => s.copyWith(locale: selected.isEmpty ? null : selected)),
+            .update(
+              (s) => s.copyWith(locale: selected.isEmpty ? null : selected),
+            ),
       ),
     );
   }
@@ -123,6 +183,13 @@ class _ToolViewState extends ConsumerState<ToolsView> {
   @override
   Widget build(BuildContext context) {
     final labels = context.appLocalizations;
+    if (searching) {
+      ref.listen(currentPageLabelProvider, (previous, next) {
+        if (previous == PageLabel.tools && next != PageLabel.tools) {
+          _clear(exit: true);
+        }
+      });
+    }
     String copy(String zh, String en) => settingsText(context, zh, en);
     VoidCallback open(Widget page) =>
         () => showExtend(context, builder: (_) => page);
@@ -133,17 +200,27 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       if (exact) _destination(query),
       if (!exact && query.isNotEmpty && query != 'dns')
         for (final field in overrideLabels.entries)
-          if (_matches(field.key) || _matches(field.value)) _destination(field.key),
+          if (_matches(field.key) || _matches(field.value))
+            _destination(field.key),
     };
     void group(String title, List<ToolEntry> entries) {
       final matches = entries
           .where(
-            (item) => fieldMatches.contains(item.glyph) ||
-                (!exact && (_matches(item.title) || _keywords[item.glyph]!.any(_matches))),
+            (item) =>
+                fieldMatches.contains(item.glyph) ||
+                (!exact &&
+                    (_matches(item.title) ||
+                        _keywords[item.glyph]!.any(_matches))),
           )
           .toList();
       if (matches.isEmpty) return;
-      groups.add(ToolsGroup(title: title, entries: matches, top: groups.isEmpty ? 0 : 16));
+      groups.add(
+        ToolsGroup(
+          title: title,
+          entries: matches,
+          top: groups.isEmpty ? 0 : 16,
+        ),
+      );
     }
 
     final items = ref
@@ -161,17 +238,21 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 7),
           child: Text(
-            copy('运行工具', 'Runtime tools'),
-            style: context.typography.sectionTitle.copyWith(color: SurgeTheme.of(context).textSecondary),
+            copy('活动与日志', 'Activity & logs'),
+            style: context.typography.sectionTitle.copyWith(
+              color: SurgeTheme.of(context).textSecondary,
+            ),
           ),
         ),
       );
       groups.add(ToolsShortcuts(items: items));
     }
 
-    final access = ref.watch(vpnSettingProvider.select((s) => s.accessControlProps));
+    final access = ref.watch(
+      vpnSettingProvider.select((s) => s.accessControlProps),
+    );
     final network = copy('网络与 VPN', 'Network & VPN');
-    group(copy('网络连接', 'Network connections'), [
+    group(copy('网络与连接', 'Network & connections'), [
       ToolEntry(
         ToolGlyph.network,
         network,
@@ -181,13 +262,13 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ToolEntry(
         ToolGlyph.dns,
         'DNS',
-        copy('解析 · 策略 · Hosts', 'Resolver · Policy · Hosts'),
+        copy('解析 · 覆写', 'Resolver · Overrides'),
         open(const DnsPage()),
       ),
       ToolEntry(
         ToolGlyph.config,
         copy('端口与局域网', 'Ports & LAN'),
-        copy('代理端口 · 局域网 · 认证', 'Ports · LAN · Auth'),
+        copy('端口 · 局域网', 'Ports · LAN'),
         open(const PortsPage()),
       ),
       ToolEntry(
@@ -205,49 +286,41 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ToolEntry(
         ToolGlyph.traffic,
         copy('流量与规则', 'Traffic & rules'),
-        copy('模式 · 分流规则 · 规则集', 'Mode · Rules · Rule sets'),
+        copy('规则 · 分流', 'Rules · Routing'),
         open(const TrafficRulesPage()),
       ),
       ToolEntry(
         ToolGlyph.overwrite,
         copy('订阅覆写', 'Profile overrides'),
-        copy('标准规则 · 自定义组 · 绑定脚本', 'Rules · Groups · Script'),
+        copy('附加规则 · 脚本', 'Added rules · Scripts'),
         open(const ProfileOverwritePage()),
-      ),
-      ToolEntry(
-        ToolGlyph.addedRules,
-        copy('附加规则', 'Added rules'),
-        copy('全局共用附加规则', 'Shared rules for all profiles'),
-        open(const AddedRulesView()),
-      ),
-      ToolEntry(
-        ToolGlyph.scripts,
-        copy('覆写脚本', 'Override scripts'),
-        copy('管理 JS 覆写脚本', 'Manage JS override scripts'),
-        open(const ScriptsView()),
       ),
       ToolEntry(
         ToolGlyph.advancedSettings,
         copy('高级设置', 'Advanced'),
-        copy('内核参数 · 配置 YAML', 'Core options · Config YAML'),
+        copy('内核 · YAML 覆写', 'Core · YAML overrides'),
         open(const AdvancedPage()),
       ),
     ]);
-    final (locale, developer) = ref.watch(appSettingProvider.select((s) => (s.locale, s.developerMode)));
-    final mode = ref.watch(themeSettingProvider.select((s) => s.themeMode));
+    final (locale, developer) = ref.watch(
+      appSettingProvider.select((s) => (s.locale, s.developerMode)),
+    );
     group(copy('应用与维护', 'App & maintenance'), [
       ToolEntry(
         ToolGlyph.app,
         labels.application,
-        copy('启动 · 流量统计 · 清理', 'Startup · Traffic · Cache'),
+        copy('应用设置', 'App settings'),
         open(const ApplicationSettingView()),
       ),
-      ToolEntry(ToolGlyph.theme, labels.theme, switch (mode) {
-        ThemeMode.system => copy('跟随系统', 'System'),
-        ThemeMode.light => labels.light,
-        ThemeMode.dark => labels.dark,
-      }, open(const ThemeView())),
-      ToolEntry(ToolGlyph.language, labels.language, switch (utils.getLocaleForString(locale)?.languageCode) {
+      ToolEntry(
+        ToolGlyph.theme,
+        labels.theme,
+        copy('深色模式 · 色彩 · 图标', 'Dark mode · Colors · Icon'),
+        open(const ThemeView()),
+      ),
+      ToolEntry(ToolGlyph.language, labels.language, switch (utils
+          .getLocaleForString(locale)
+          ?.languageCode) {
         'zh' => '简体中文',
         'en' => 'English',
         _ => copy('跟随系统', 'System'),
@@ -255,17 +328,22 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ToolEntry(
         ToolGlyph.backup,
         labels.backupAndRestore,
-        copy('WebDAV · 本地导入导出', 'WebDAV · Local files'),
+        copy('WebDAV · 本地', 'WebDAV · Local'),
         open(const BackupAndRestore()),
       ),
       ToolEntry(
         ToolGlyph.mcp,
-        copy('AI / MCP 服务', 'AI / MCP service'),
-        copy('桌面接入 · 排障与控制', 'Desktop access · Diagnostics'),
+        copy('MCP 服务', 'MCP service'),
+        copy('排障控制', 'Diagnostics'),
         open(const McpSettingsPage()),
       ),
       if (system.isDesktop)
-        ToolEntry(ToolGlyph.keyboard, labels.hotkeyManagement, null, open(const HotKeyView())),
+        ToolEntry(
+          ToolGlyph.keyboard,
+          labels.hotkeyManagement,
+          null,
+          open(const HotKeyView()),
+        ),
       if (developer)
         ToolEntry(
           ToolGlyph.developer,
@@ -273,25 +351,122 @@ class _ToolViewState extends ConsumerState<ToolsView> {
           copy('调试与日志工具', 'Diagnostics & tools'),
           open(const DeveloperView()),
         ),
-      ToolEntry(ToolGlyph.about, labels.about, copy('版本 · 源码 · 许可', 'Version · Source · License'), open(const AboutView())),
+      ToolEntry(
+        ToolGlyph.about,
+        labels.about,
+        copy('版本 · 源码 · 许可', 'Version · Source · License'),
+        open(const AboutView()),
+      ),
     ]);
-    return CommonScaffold(
-      backgroundColor: SurgeTheme.of(context).background,
-      title: labels.tools,
-      titleVariant: SlAppBarTitleVariant.root,
-      searchState: search,
-      body: groups.isEmpty
-          ? NullStatus(
-              renewed: true,
-              emptyIcon: SurgeIcons.search,
-              label: copy('没有匹配的工具', 'No matching tools'),
-              description: copy('试试其他名称或配置键名', 'Try another name or configuration key'),
-            )
-          : ListView(
-              key: query.isEmpty ? toolsStoreKey : ValueKey(query),
-              padding: EdgeInsets.only(top: 8, bottom: SurgeBottomNavLayout.mainPageBottomPadding(context)),
-              children: groups,
-            ),
+    return PopScope(
+      canPop: !searching,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && searching) _clear(exit: true);
+      },
+      child: CommonScaffold(
+        backgroundColor: SurgeTheme.of(context).background,
+        title: labels.tools,
+        titleVariant: SlAppBarTitleVariant.root,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          centerTitle: false,
+          // The home route also handles back to minimize the app. Keep that
+          // action blocked while back belongs to the search field.
+          leading: searching
+              ? SystemBackBlock(
+                  child: IconButton(
+                    tooltip: labels.exit,
+                    onPressed: () => _clear(exit: true),
+                    icon: const SlIcon(SurgeIcons.back),
+                  ),
+                )
+              : null,
+          title: searching
+              ? TextField(
+                  controller: search,
+                  autofocus: true,
+                  style: context.typography.appBarTitle,
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
+                  decoration: InputDecoration(
+                    hintText: labels.search,
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (value) =>
+                      setState(() => query = value.trim().toLowerCase()),
+                )
+              : Text(labels.tools, style: context.typography.rootAppBarTitle),
+          actions: [
+            if (searching)
+              IconButton(
+                tooltip: labels.cancel,
+                onPressed: () => _clear(exit: search.text.isEmpty),
+                icon: const SlIcon(SurgeIcons.close),
+              )
+            else
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 10),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox.square(
+                      dimension: 38,
+                      child: DecoratedBox(
+                        decoration: managementSurfaceDecoration(context),
+                      ),
+                    ),
+                    ManagementButton(
+                      tooltip: labels.search,
+                      onTap: () => setState(() => searching = true),
+                      icon: CustomPaint(
+                        size: const Size.square(20),
+                        painter: _SearchLens(
+                          SurgeTheme.of(context).textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        body: groups.isEmpty
+            ? NullStatus(
+                renewed: true,
+                emptyIcon: SurgeIcons.search,
+                label: copy('没有匹配的工具', 'No matching tools'),
+                description: copy(
+                  '试试其他名称或配置键名',
+                  'Try another name or configuration key',
+                ),
+              )
+            : ListView(
+                key: query.isEmpty ? toolsStoreKey : ValueKey(query),
+                padding: EdgeInsets.only(
+                  top: 8,
+                  bottom: SurgeBottomNavLayout.mainPageBottomPadding(context),
+                ),
+                children: groups,
+              ),
+      ),
     );
   }
+}
+
+class _SearchLens extends CustomPainter {
+  const _SearchLens(this.ink);
+  final Color ink;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pen = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.65
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(const Offset(8.6, 8.6), 6.25, pen);
+    canvas.drawLine(const Offset(13, 13), const Offset(17.75, 17.75), pen);
+  }
+
+  @override
+  bool shouldRepaint(_SearchLens oldDelegate) => ink != oldDelegate.ink;
 }

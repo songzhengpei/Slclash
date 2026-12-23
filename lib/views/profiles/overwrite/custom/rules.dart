@@ -65,6 +65,19 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
   }
 
   Future<void> _handleDelete() async {
+    final profileId = _profileId;
+    final rules = profileCustomRulesProvider(profileId);
+    final selected = ref.read(itemsProvider(key)).cast<int>().toSet();
+    final snapshot = ref
+        .read(rules)
+        .value
+        ?.where((r) => selected.contains(r.id))
+        .toList();
+    if (selected.isEmpty ||
+        snapshot == null ||
+        snapshot.length != selected.length) {
+      return;
+    }
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
       title: appLocalizations.tip,
@@ -74,13 +87,10 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
         text: appLocalizations.deleteMultipTip(appLocalizations.rule),
       ),
     );
-    if (res != true) {
-      return;
-    }
-    final selectedRules = ref.read(itemsProvider(key));
-    ref
-        .read(profileCustomRulesProvider(_profileId).notifier)
-        .delAll(selectedRules.cast<int>());
+    if (!mounted || res != true || profileId != _profileId) return;
+    final current = ref.read(rules).value;
+    if (current == null || !snapshot.every(current.contains)) return;
+    ref.read(rules.notifier).delAll(selected);
     ref.read(itemsProvider(key).notifier).value = {};
   }
 
@@ -220,7 +230,10 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
       body: widget.renewal && rules.isEmpty
           ? overwriteEmpty(appLocalizations.ruleEmpty)
           : rules.isEmpty
-          ? NullStatus(emptyIcon: SurgeIcons.rule, label: appLocalizations.ruleEmpty)
+          ? NullStatus(
+              emptyIcon: SurgeIcons.rule,
+              label: appLocalizations.ruleEmpty,
+            )
           : CommonScrollBar(
               controller: _scrollController,
               child: ReorderableListView.builder(
@@ -368,10 +381,11 @@ class _AddOrEditRuleNestedSheetState
       },
     );
     final sheetProvider = SheetProvider.of(context);
-    final glass = widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
+    final glass =
+        widget.renewal && sheetProvider?.type == SheetType.bottomSheet;
     final fillColor = sheetProvider?.type == SheetType.bottomSheet
-        ? context.colorScheme.surfaceContainerLow
-        : context.colorScheme.surface;
+        ? SurgeTheme.of(context).elevatedCard
+        : SurgeTheme.of(context).card;
     return CommonPopScope(
       onPop: (_) async {
         _handlePop();
@@ -399,19 +413,25 @@ class _AddOrEditRuleNestedSheetState
                     transitionDuration: SurgeMotion.container,
                   ),
                   child: PagedSheet(
-                    decoration: glass ? overwriteDecoration(fillColor) : MaterialSheetDecoration(
-                      animationDuration: Duration.zero,
-                      size: SheetSize.stretch,
-                      color: fillColor,
-                      borderRadius: sheetProvider.type == SheetType.bottomSheet
-                          ? const BorderRadius.vertical(
-                              top: Radius.circular(28),
-                            )
-                          : BorderRadius.zero,
-                      clipBehavior: Clip.antiAlias,
-                    ),
+                    decoration: glass
+                        ? overwriteDecoration(fillColor)
+                        : MaterialSheetDecoration(
+                            animationDuration: Duration.zero,
+                            size: SheetSize.stretch,
+                            color: fillColor,
+                            borderRadius:
+                                sheetProvider.type == SheetType.bottomSheet
+                                ? const BorderRadius.vertical(
+                                    top: Radius.circular(28),
+                                  )
+                                : BorderRadius.zero,
+                            clipBehavior: Clip.antiAlias,
+                          ),
                     navigator: glass
-                        ? OverwriteGlass(close: _handleClose, child: nestedNavigator)
+                        ? OverwriteGlass(
+                            close: _handleClose,
+                            child: nestedNavigator,
+                          )
                         : nestedNavigator,
                   ),
                 ),
@@ -425,7 +445,9 @@ class _AddOrEditRuleNestedSheetState
 }
 
 String _ruleTypeLabel(BuildContext context) {
-  if (!OverwriteGlass.active(context)) return context.appLocalizations.proxyType;
+  if (!OverwriteGlass.active(context)) {
+    return context.appLocalizations.proxyType;
+  }
   return Localizations.localeOf(context).languageCode == 'zh'
       ? '规则类型'
       : 'Rule type';
@@ -475,12 +497,14 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
         spacing: 4,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Flexible(child: Text(
-            action.name,
-            style: context.textTheme.bodyLarge?.copyWith(
-              color: context.colorScheme.onSurfaceVariant,
+          Flexible(
+            child: Text(
+              action.name,
+              style: context.textTheme.bodyLarge?.copyWith(
+                color: SurgeTheme.of(context).textSecondary,
+              ),
             ),
-          )),
+          ),
           const SlIcon(SurgeIcons.forward),
         ],
       ),
@@ -525,16 +549,18 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
         spacing: 4,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Flexible(child: TooltipText(
-            text: Text(
-              ruleProvider ?? appLocalizations.selectRuleSet,
-              maxLines: 1,
-              style: context.textTheme.bodyLarge?.copyWith(
-                color: context.colorScheme.onSurfaceVariant,
-                overflow: TextOverflow.ellipsis,
+          Flexible(
+            child: TooltipText(
+              text: Text(
+                ruleProvider ?? appLocalizations.selectRuleSet,
+                maxLines: 1,
+                style: context.textTheme.bodyLarge?.copyWith(
+                  color: SurgeTheme.of(context).textSecondary,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
-          )),
+          ),
           const SlIcon(SurgeIcons.forward),
         ],
       ),
@@ -561,8 +587,8 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
           customOverwriteTargetIsValidProvider(profileId, target),
         );
         final foregroundColor = invalid
-            ? context.colorScheme.error
-            : context.colorScheme.onSurfaceVariant;
+            ? SurgeTheme.of(context).red
+            : SurgeTheme.of(context).textSecondary;
         return _buildItem(
           invalid: invalid,
           title: Text(appLocalizations.splitStrategy),
@@ -627,7 +653,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.textTheme.bodyLarge?.copyWith(
-                      color: context.colorScheme.onSurfaceVariant,
+                      color: SurgeTheme.of(context).textSecondary,
                     ),
                   ),
                 ),
@@ -644,7 +670,8 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     final appLocalizations = context.appLocalizations;
     return _buildItem(
       title: Text(appLocalizations.noResolveHostname),
-      trailing: Switch(
+      trailing: SurgeSwitch(
+        glass: OverwriteGlass.active(context),
         value: noResolve ?? false,
         onChanged: (value) {
           ref
@@ -659,7 +686,8 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     final appLocalizations = context.appLocalizations;
     return _buildItem(
       title: Text(appLocalizations.matchSourceIp),
-      trailing: Switch(
+      trailing: SurgeSwitch(
+        glass: OverwriteGlass.active(context),
         value: src ?? false,
         onChanged: (value) {
           ref
@@ -675,8 +703,6 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
       context.safeNestedPop();
     }
   }
-
-  void _handleDelete() {}
 
   @override
   Widget build(BuildContext context) {
@@ -703,11 +729,13 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
         constraints: BoxConstraints(maxHeight: height),
         child: ListView(
           shrinkWrap: true,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-          ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
+          padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+            bottom: 20,
+            top: OverwriteGlass.top(context, context.sheetTopPadding),
+          ),
           children: [
-            overwriteSection(context,
+            overwriteSection(
+              context,
               title: appLocalizations.basicInfo,
               items: [
                 _buildTypeItem(rule.ruleAction),
@@ -721,30 +749,14 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
               ],
             ),
             if (rule.ruleAction.hasParams)
-              overwriteSection(context,
+              overwriteSection(
+                context,
                 title: appLocalizations.additionalParameters,
                 items: [
                   _buildNoResolveItem(rule.noResolve),
                   _buildSrcItem(rule.src),
                 ],
               ),
-            overwriteSection(context,
-              title: appLocalizations.action,
-              items: [
-                if (!OverwriteGlass.active(context) && rule.id != -1)
-                  _buildItem(
-                    title: Text(
-                      appLocalizations.delete,
-                      style: context.textTheme.bodyLarge?.copyWith(
-                        color: context.colorScheme.error,
-                      ),
-                    ),
-                    onPressed: () {
-                      _handleDelete();
-                    },
-                  ),
-              ],
-            ),
           ],
         ),
       ),
@@ -776,9 +788,10 @@ class _RuleTypeSelectedView extends ConsumerWidget {
       body: SizedBox(
         height: height,
         child: ListView.builder(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16,
-          ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
+          padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+            bottom: 20,
+            top: OverwriteGlass.top(context, context.sheetTopPadding),
+          ),
           itemCount: RuleAction.values.length,
           itemBuilder: (_, index) {
             final ruleAction = RuleAction.values[index];
@@ -801,7 +814,7 @@ class _RuleTypeSelectedView extends ConsumerWidget {
                 ),
                 title: Text(ruleAction.name),
                 trailing: ruleAction == currentRuleAction
-                    ? const SlIcon(SurgeIcons.confirm)
+                    ? const OverwriteCheck()
                     : null,
               ),
             );
@@ -833,7 +846,7 @@ class _RuleTargetSelectedView extends ConsumerWidget {
           text: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
         selected: isSelected,
-        trailing: isSelected ? const SlIcon(SurgeIcons.confirm) : null,
+        trailing: isSelected ? const OverwriteCheck() : null,
       ),
     );
   }
@@ -874,7 +887,9 @@ class _RuleTargetSelectedView extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
+              child: SizedBox(
+                height: OverwriteGlass.top(context, context.sheetTopPadding),
+              ),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -983,7 +998,7 @@ class _RuleProviderSelectedView extends ConsumerWidget {
       margin: EdgeInsets.zero,
       onPressed: onPressed,
       selected: isSelected,
-      trailing: isSelected ? const SlIcon(SurgeIcons.confirm) : null,
+      trailing: isSelected ? const OverwriteCheck() : null,
       title: title,
     );
   }
@@ -1021,9 +1036,10 @@ class _RuleProviderSelectedView extends ConsumerWidget {
                 label: appLocalizations.nullTip(appLocalizations.ruleProviders),
               )
             : ListView.builder(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
+                padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+                  bottom: 20,
+                  top: OverwriteGlass.top(context, context.sheetTopPadding),
+                ),
                 itemCount: ruleProviders.length,
                 itemBuilder: (_, index) {
                   final ruleProvider = ruleProviders[index];
@@ -1062,7 +1078,7 @@ class _SubRuleSelectedView extends ConsumerWidget {
       selected: isSelected,
       onPressed: onPressed,
       title: title,
-      trailing: isSelected ? const SlIcon(SurgeIcons.confirm) : null,
+      trailing: isSelected ? const OverwriteCheck() : null,
     );
   }
 
@@ -1100,9 +1116,10 @@ class _SubRuleSelectedView extends ConsumerWidget {
                 label: appLocalizations.subRuleEmpty,
               )
             : ListView.builder(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                ).copyWith(bottom: 20, top: OverwriteGlass.top(context, context.sheetTopPadding)),
+                padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
+                  bottom: 20,
+                  top: OverwriteGlass.top(context, context.sheetTopPadding),
+                ),
                 itemCount: subRules.length,
                 itemBuilder: (_, index) {
                   final subRule = subRules[index];

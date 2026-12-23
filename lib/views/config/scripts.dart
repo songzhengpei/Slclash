@@ -1,31 +1,39 @@
 import 'dart:io';
+import 'package:fl_clash/database/database.dart'
+    show database, ScriptsCompanionExt;
+import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/editor.dart';
-import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/views/config/advanced_renewal.dart';
-import 'package:fl_clash/views/tool_detail.dart';
+import 'package:fl_clash/views/profiles/overwrite/custom/widgets.dart';
+import 'package:fl_clash/views/profiles/overwrite/renewal.dart';
+import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+// A binding remains valid when a profile temporarily uses a different mode.
+bool scriptIsReferenced(Iterable<Profile> profiles, int id) =>
+    profiles.any((profile) => profile.scriptId == id);
+
 class ScriptsView extends ConsumerStatefulWidget {
-  const ScriptsView({super.key});
+  const ScriptsView({super.key, required this.profileId});
+  final int? profileId;
 
   @override
   ConsumerState<ScriptsView> createState() => _ScriptsViewState();
 }
 
 class _ScriptsViewState extends ConsumerState<ScriptsView> {
-  final _key = utils.id;
-
   Future<void> _handleDelScript(int id) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.showMessage(
@@ -35,12 +43,40 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         text: appLocalizations.deleteTip(appLocalizations.script),
       ),
     );
-    if (res != true) {
-      return;
+    if (res != true || !mounted) return;
+    final blocked = settingsText(
+      context,
+      '仍有订阅绑定此脚本，请先解除绑定',
+      'Unbind this script from all profiles first',
+    );
+    final failure = settingsText(
+      context,
+      '无法删除脚本，请重试',
+      'Could not delete script. Try again.',
+    );
+    try {
+      // Check both pending bindings and persisted rows after confirmation.
+      final deleted = await database.transaction(() async {
+        final profiles = await database.profilesDao.query().get();
+        if (!mounted ||
+            scriptIsReferenced(profiles, id) ||
+            scriptIsReferenced(ref.read(profilesProvider), id)) {
+          return false;
+        }
+        await (database.delete(
+          database.scripts,
+        )..where((row) => row.id.equals(id))).go();
+        return true;
+      });
+      if (!deleted) {
+        if (mounted) showSettingsMessage(blocked);
+        return;
+      }
+
+      await _clearEffect(id);
+    } catch (_) {
+      if (mounted) showSettingsMessage(failure);
     }
-    ref.read(scriptsProvider.notifier).del(id);
-    ref.read(itemProvider(_key).notifier).value = null;
-    _clearEffect(id);
   }
 
   Future<void> _clearEffect(int id) async {
@@ -48,98 +84,35 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     await File(path).safeDelete();
   }
 
-  void _handleSelected(int id) {
-    ref.read(itemProvider(_key).notifier).update((value) {
-      if (value == id) {
-        return null;
-      }
-      return id;
-    });
-  }
-
-  Widget _buildContent(List<Script> scripts, int? selectedScriptId) {
-    final appLocalizations = context.appLocalizations;
-    if (useR46) {
-      if (scripts.isEmpty) {
-        return AdvancedEmpty(
-          symbol: ToolSymbol.code,
-          label: appLocalizations.nullTip(appLocalizations.script),
-        );
-      }
-      final currentId = ref.watch(
-        currentProfileProvider.select(
-          (profile) => profile?.overwriteType == OverwriteType.script
-              ? profile?.scriptId
-              : null,
-        ),
-      );
-      return ListView.builder(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          32 + MediaQuery.paddingOf(context).bottom,
-        ),
-        itemCount: scripts.length,
-        itemBuilder: (_, index) {
-          final script = scripts[index];
-          return ScriptSummaryRow(
-            key: ValueKey(script.id),
-            index: index,
-            count: scripts.length,
-            script: script,
-            selected: script.id == selectedScriptId,
-            current: script.id == currentId,
-            onSelect: () => _handleSelected(script.id),
-            onEdit: () => _handleToEditor(script.id),
-          );
-        },
-      );
-    }
-    if (scripts.isEmpty) {
-      return NullStatus(
-        illustration: const ScriptEmptyIllustration(),
-        label: appLocalizations.nullTip(appLocalizations.script),
-      );
-    }
-    return ColoredBox(
-      color: SurgeTheme.of(context).background,
-      child: ListView(
-        padding: EdgeInsets.only(
-          top: 12,
-          bottom: 32 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          SurgeSection(
-            showDividers: true,
-            children: [
-              for (final script in scripts)
-                ListItem(
-                  onTap: () {
-                    _handleSelected(script.id);
-                  },
-                  title: Text(
-                    script.label,
-                    style: context.textTheme.bodyLarge,
-                    maxLines: 3,
-                  ),
-                  trailing: CommonCheckBox(
-                    value: selectedScriptId == script.id,
-                    isCircle: true,
-                    onChanged: (_) {
-                      _handleSelected(script.id);
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  bool _saving = false;
 
   Future<void> _handleEditorSave(
-    BuildContext _,
+    BuildContext editor,
+    String title,
+    String content, {
+    Script? script,
+  }) async {
+    if (_saving || !mounted || !editor.mounted) return;
+    _saving = true;
+    try {
+      await _save(editor, title.trim(), content, script: script);
+    } catch (_) {
+      if (mounted) {
+        showSettingsMessage(
+          settingsText(
+            context,
+            '脚本保存失败，草稿已保留',
+            'Save failed. Your draft is still open.',
+          ),
+        );
+      }
+    } finally {
+      _saving = false;
+    }
+  }
+
+  Future<void> _save(
+    BuildContext editor,
     String title,
     String content, {
     Script? script,
@@ -147,7 +120,6 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final appLocalizations = context.appLocalizations;
     Script newScript =
         (script?.copyWith(label: title) ?? Script.create(label: title));
-    newScript = await newScript.save(content);
     if (newScript.label.isEmpty) {
       final res = await globalState.showCommonDialog<String>(
         child: InputDialog(
@@ -168,10 +140,10 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
           },
         ),
       );
-      if (res == null || res.isEmpty) {
+      if (!mounted || !editor.mounted || res == null || res.trim().isEmpty) {
         return;
       }
-      newScript = newScript.copyWith(label: res);
+      newScript = newScript.copyWith(label: res.trim());
     }
     if (newScript.label != script?.label) {
       final isExits = ref
@@ -186,28 +158,74 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         return;
       }
     }
-    ref.read(scriptsProvider.notifier).put(newScript);
-    if (mounted) {
-      Navigator.of(context).pop();
+    if (!mounted) return;
+    final original = await script?.content;
+    final changed = script != null && original != content;
+    if (!mounted || !editor.mounted) return;
+    if (script != null && !changed && script.label == newScript.label) {
+      Navigator.of(editor).pop();
+      return;
+    }
+    final container = ProviderScope.containerOf(context, listen: false);
+    // The script stream publishes after commit. Keep the editor open and
+    // restore the old file if committing the metadata fails.
+    var wroteFile = false;
+    try {
+      await database.transaction(() async {
+        final saved = await database.scriptsDao
+            .get(newScript.id)
+            .getSingleOrNull();
+        if (saved != script) throw StateError('Script changed during editing');
+        if (script == null || changed) {
+          wroteFile = true;
+          newScript = await newScript.save(content);
+        }
+        await database
+            .into(database.scripts)
+            .insertOnConflictUpdate(newScript.toCompanion());
+      });
+    } catch (_) {
+      if (wroteFile) {
+        if (original == null) {
+          await _clearEffect(newScript.id);
+        } else {
+          await newScript.save(original);
+        }
+      }
+      rethrow;
+    }
+    if (!mounted) return;
+    final active = container.read(currentProfileProvider);
+    if (changed &&
+        active != null &&
+        active.overwriteType == OverwriteType.script &&
+        active.scriptId == newScript.id) {
+      container
+          .read(settingsApplyProvider.notifier)
+          .savedEdit(active.id, () async {});
+    }
+    if (editor.mounted && ModalRoute.of(editor)?.isCurrent == true) {
+      Navigator.of(editor).pop();
     }
   }
 
   Future<bool> _handleEditorPop(
-    BuildContext _,
+    BuildContext editor,
     String title,
     String content,
     String raw, {
     Script? script,
   }) async {
     final appLocalizations = context.appLocalizations;
-    if (content == raw) {
+    if (_saving) return false;
+    if (content == raw && title == (script?.label ?? '')) {
       return true;
     }
     final res = await globalState.showMessage(
       message: TextSpan(text: appLocalizations.saveChanges),
     );
-    if (res == true && mounted) {
-      _handleEditorSave(context, title, content, script: script);
+    if (res == true && mounted && editor.mounted) {
+      await _handleEditorSave(editor, title, content, script: script);
     } else {
       return true;
     }
@@ -228,7 +246,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         title: title,
         supportRemoteDownload: true,
         onSave: (context, title, content) {
-          _handleEditorSave(context, title, content, script: script);
+          return _handleEditorSave(context, title, content, script: script);
         },
         onPop: (context, title, content) {
           return _handleEditorPop(context, title, content, raw, script: script);
@@ -241,47 +259,59 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
 
   @override
   Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
+    final id = widget.profileId;
+    final profile = id == null ? null : ref.watch(profileProvider(id));
     final scripts = ref.watch(scriptsProvider).value ?? [];
-    final selectedScriptId = ref.watch(itemProvider(_key));
-    return CommonPopScope(
-      onPop: (_) {
-        if (selectedScriptId != null) {
-          ref.read(itemProvider(_key).notifier).value = null;
-          return false;
-        }
-        Navigator.of(context).pop();
-        return false;
-      },
-      child: CommonScaffold(
-        backgroundColor: useR46 ? SurgeTheme.of(context).background : null,
-        appBarActions: [
-          if (selectedScriptId != null)
-            SlAppBarIconAction(
-              icon: SurgeIcons.delete,
-              tooltip: appLocalizations.delete,
-              onPressed: () {
-                _handleDelScript(selectedScriptId);
-              },
-              tone: SlAppBarActionTone.destructive,
-            ),
-          SlAppBarIconAction(
-            icon: selectedScriptId != null ? SurgeIcons.edit : SurgeIcons.add,
-            tooltip: selectedScriptId != null
-                ? appLocalizations.edit
-                : appLocalizations.add,
-            onPressed: () {
-              if (selectedScriptId != null) {
-                _handleToEditor(selectedScriptId);
-              } else {
-                _handleToEditor();
-              }
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: OverwriteSectionHeader(
+            label: overwriteCopy(context, '覆写脚本库', 'Override scripts'),
+            actions: [
+              OverwriteTextButton(
+                label: context.appLocalizations.add,
+                onPressed: _handleToEditor,
+              ),
+            ],
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.builder(
+            itemCount: scripts.length,
+            itemBuilder: (_, index) {
+              final script = scripts[index];
+              final bound = profile?.scriptId == script.id;
+              return ScriptSummaryRow(
+                key: ValueKey(script.id),
+                script: script,
+                index: index,
+                count: scripts.length,
+                current: bound,
+                selected: bound,
+                onSelect: profile == null
+                    ? null
+                    : () {
+                        ref.read(profilesProvider.notifier).updateProfile(
+                          profile.id,
+                          (state) {
+                            if (state.url != profile.url ||
+                                state.scriptId != profile.scriptId) {
+                              return state;
+                            }
+                            return state.copyWith(
+                              scriptId: bound ? null : script.id,
+                            );
+                          },
+                        );
+                      },
+                onEdit: () => _handleToEditor(script.id),
+                onDelete: () => _handleDelScript(script.id),
+              );
             },
           ),
-        ],
-        body: _buildContent(scripts, selectedScriptId),
-        title: appLocalizations.script,
-      ),
+        ),
+      ],
     );
   }
 }
@@ -296,87 +326,99 @@ class ScriptSummaryRow extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onEdit,
+    this.onDelete,
   });
   final Script script;
   final int index;
   final int count;
   final bool current;
   final bool selected;
-  final VoidCallback onSelect;
+  final VoidCallback? onSelect;
+  final VoidCallback? onDelete;
   final VoidCallback onEdit;
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final labels = context.appLocalizations;
     return AdvancedListRow(
       index: index,
       count: count,
       selected: selected,
-      indent: 48,
       child: Row(
         children: [
           Expanded(
             child: Semantics(
-              checked: selected,
+              checked: onSelect == null ? null : selected,
               child: SurgePressable(
                 scaleFeedback: false,
-                onTap: onSelect,
+                onTap: onSelect ?? onEdit,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
                   child: Row(
                     children: [
-                      const ToolSymbolIcon(ToolSymbol.code),
-                      const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              script.label,
-                              style: context.typography.toolTileTitle.copyWith(
-                                color: surge.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Wrap(
-                              spacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (current)
-                                  Text(
-                                    context.appLocalizations.currentlyUsed,
-                                    style: context.typography.itemLabel
-                                        .copyWith(color: surge.textPrimary),
-                                  ),
-                                Text(
-                                  script.lastUpdateTime.getLastUpdateTimeDesc(
-                                    context,
-                                  ),
-                                  style: context.typography.supporting.copyWith(
-                                    color: surge.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                        child: Text(
+                          script.label,
+                          style: context.typography.toolTileTitle.copyWith(
+                            color: surge.textPrimary,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      SurgeSelectIndicator(
-                        selected: selected,
-                        size: 21,
-                        iconSize: 14,
-                      ),
+                      if (onSelect != null) ...[
+                        const SizedBox(width: 6),
+                        if (onDelete == null && current)
+                          Text(labels.currentlyUsed),
+                        if (selected)
+                          SelectionCheck(color: surge.semantic.palette.check)
+                        else
+                          Text(
+                            overwriteCopy(context, '绑定', 'Bind'),
+                            style: context.typography.controlLabel.copyWith(
+                              color: surge.selectionInk(surge.card),
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          IconButton(
-            tooltip: context.appLocalizations.edit,
-            onPressed: onEdit,
-            icon: SlIcon(SurgeIcons.edit, size: 18, color: surge.textSecondary),
+          Tooltip(
+            message: labels.edit,
+            child: SurgePressable(
+              semanticLabel: labels.edit,
+              onTap: onEdit,
+              child: SizedBox.square(
+                dimension: 44,
+                child: Center(
+                  child: SlIcon(
+                    SurgeIcons.edit,
+                    size: 18,
+                    color: surge.textSecondary,
+                  ),
+                ),
+              ),
+            ),
           ),
+          if (onDelete != null)
+            Tooltip(
+              message: labels.delete,
+              child: SurgePressable(
+                semanticLabel: labels.delete,
+                onTap: onDelete,
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Center(
+                    child: SlIcon(
+                      SurgeIcons.delete,
+                      size: 18,
+                      color: surge.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -119,7 +119,11 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                       child: Container(
                         color: Colors.transparent,
                         padding: const EdgeInsets.all(8),
-                        child: SlIcon(OverwriteGlass.active(context) ? SurgeIcons.reorderGrip : SurgeIcons.dragHandle),
+                        child: SlIcon(
+                          OverwriteGlass.active(context)
+                              ? SurgeIcons.reorderGrip
+                              : SurgeIcons.dragHandle,
+                        ),
                       ),
                     ),
                   ],
@@ -187,7 +191,10 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
+              child: SizedBox(
+                height:
+                    OverwriteGlass.top(context, context.sheetTopPadding) + 8,
+              ),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -200,29 +207,17 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(appLocalizations.includeAllProxies),
-                        SizedBox.square(
-                          dimension: 28,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.compact,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        Flexible(
+                          child: Text(appLocalizations.includeAllProxies),
+                        ),
+                        OverwriteIconButton(
+                          icon: SurgeIcons.info,
+                          onPressed: () => globalState.showMessage(
+                            title: appLocalizations.tip,
+                            message: TextSpan(
+                              text: appLocalizations.includeAllProxiesTip,
                             ),
-                            onPressed: () {
-                              globalState.showMessage(
-                                title: appLocalizations.tip,
-                                message: TextSpan(
-                                  text: appLocalizations.includeAllProxiesTip,
-                                ),
-                                cancelable: false,
-                              );
-                            },
-                            icon: SlIcon(
-                              size: 15,
-                              SurgeIcons.info,
-                              color: context.colorScheme.onSurfaceVariant,
-                            ),
+                            cancelable: false,
                           ),
                         ),
                       ],
@@ -451,7 +446,8 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
         sheetTransparentToolBar: !OverwriteGlass.active(context),
         title: appLocalizations.addProxies,
         appBarActions: const [],
-        body: proxies.isEmpty &&
+        body:
+            proxies.isEmpty &&
                 proxyGroups.isEmpty &&
                 (!widget.renewEmpty || targets.isEmpty)
             ? NullStatus(
@@ -462,7 +458,12 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(
-                    child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
+                    child: SizedBox(
+                      height: OverwriteGlass.top(
+                        context,
+                        context.sheetTopPadding,
+                      ),
+                    ),
                   ),
                   if (targets.isNotEmpty) ...[
                     SliverPadding(

@@ -17,6 +17,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/override_scope.dart';
+import 'package:fl_clash/providers/settings_apply.dart' show effectiveConfigProvider;
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/lifecycle_intent.dart';
 import 'package:fl_clash/services/dashboard_archive.dart';
@@ -1744,6 +1745,29 @@ class SetupAction extends _$SetupAction {
   Future<void> changeMode(Mode mode) async {
     final request = ++_modeRequest;
     final id = ref.read(currentProfileProvider)?.id;
+    String? inherited = defaultClashConfig.mode.name;
+    if (id != null) {
+      // With an explicit mode the dashboard may not be watching the preview.
+      // Keep it alive only for this read, never use a different profile's mode.
+      final hold = ref.listen(effectiveConfigProvider, (_, _) {});
+      try {
+        final state = hold.read();
+        final config = state.isLoading
+            ? await ref.read(effectiveConfigProvider.future)
+            : state.asData?.value;
+        final owner = config?.scopeKey;
+        final field = config?.field<String>(const ['mode']);
+        inherited = config == null || (owner != null && !owner.startsWith('$id:'))
+            ? null
+            : (field?.sourceValue ?? field?.appDefaultValue)?.toLowerCase();
+      } catch (_) {
+        // Keep an explicit choice when the baseline cannot be established.
+        inherited = null;
+      } finally {
+        hold.close();
+      }
+      if (!ref.mounted || request != _modeRequest || ref.read(currentProfileProvider)?.id != id) return;
+    }
     var edits = ref.read(configOverridesProvider);
     if (id != null && edits.profiles.keys.any((key) => key.startsWith('$id:'))) {
       try {
@@ -1758,7 +1782,9 @@ class SetupAction extends _$SetupAction {
         return;
       }
     }
-    ref.read(configOverridesProvider.notifier).value = edits.setField('mode', mode.name);
+    ref.read(configOverridesProvider.notifier).value = inherited == mode.name
+        ? edits.clearField('mode')
+        : edits.setField('mode', mode.name);
     if (mode == Mode.global) {
       ref
           .read(proxiesActionProvider.notifier)

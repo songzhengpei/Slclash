@@ -1,5 +1,6 @@
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
+import 'package:fl_clash/widgets/list.dart' show SurgeSwitch;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -41,6 +42,7 @@ class ConfigSwitchTile extends _ConfigTile {
     required super.title,
     required this.value,
     required this.onChanged,
+    super.readOnly,
     super.source,
     super.subtitle,
     super.onReset,
@@ -54,11 +56,8 @@ class ConfigSwitchTile extends _ConfigTile {
       () => onChanged(!value);
 
   @override
-  Widget trailing(BuildContext context) => Switch(
-    value: value,
-    onChanged: onChanged,
-    inactiveThumbColor: SurgeTheme.of(context).textSecondary,
-  );
+  Widget trailing(BuildContext context) =>
+      SurgeSwitch(value: value, onChanged: readOnly ? null : onChanged);
 }
 
 class ConfigSelectTile extends _ConfigTile {
@@ -68,8 +67,10 @@ class ConfigSelectTile extends _ConfigTile {
     required this.onTap,
     this.value,
     this.valueWidget,
+    this.onView,
     super.subtitleLines,
     super.preview,
+    super.readOnly,
     super.source,
     super.subtitle,
     super.onReset,
@@ -79,6 +80,8 @@ class ConfigSelectTile extends _ConfigTile {
   final VoidCallback onTap;
   final String? value;
   final Widget? valueWidget;
+  @override
+  final VoidCallback? onView;
   static const _maxValueWidth = 110.0;
   static const _gap = 5.0;
   static const _arrow = 18.0;
@@ -92,15 +95,20 @@ class ConfigSelectTile extends _ConfigTile {
         if (valueWidget != null || value != null) ...[
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxValueWidth),
-            child: valueWidget ?? Text(
-              value!,
-              style: context.typography.supporting.copyWith(color: color),
-              textAlign: TextAlign.end,
-            ),
+            child:
+                valueWidget ??
+                Text(
+                  value!,
+                  style: context.typography.supporting.copyWith(color: color),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                ),
           ),
           const SizedBox(width: _gap),
         ],
-        SlIcon(SurgeIcons.chevronRight, size: _arrow, color: color),
+        if (!readOnly || onView != null)
+          SlIcon(SurgeIcons.chevronRight, size: _arrow, color: color),
       ],
     );
   }
@@ -110,6 +118,7 @@ abstract class _ConfigTile extends StatelessWidget {
   const _ConfigTile({
     super.key,
     required this.title,
+    this.readOnly = false,
     this.source,
     this.subtitle,
     this.subtitleLines,
@@ -119,6 +128,8 @@ abstract class _ConfigTile extends StatelessWidget {
 
   final String title;
   final FieldSource? source;
+  final bool readOnly;
+  VoidCallback? get onView => null;
   final String? subtitle;
   final int? subtitleLines;
   final String? preview;
@@ -131,143 +142,70 @@ abstract class _ConfigTile extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final select = this is ConfigSelectTile;
     const silent = {FieldSource.profile, FieldSource.coreDefault};
-    final resetHint = source == FieldSource.globalOverride ? '长按清除覆写' : '长按恢复原值';
+    final resetHint = source == FieldSource.globalOverride
+        ? '长按清除覆写'
+        : '长按恢复原值';
     final showBadge = source != null && !silent.contains(source);
-    final titleStyle = context.typography.rowTitle.copyWith(color: surge.textPrimary);
-    final heading = Text(title, style: titleStyle);
-    final detail = Wrap(
-      spacing: 6,
-      runSpacing: 3,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (showBadge) ConfigSourceBadge(source!),
-        if (subtitle?.isNotEmpty == true)
-          Text(
-            subtitle!,
-            maxLines: subtitleLines,
-            overflow: subtitleLines == null ? null : TextOverflow.ellipsis,
-            style: context.typography.supporting.copyWith(color: surge.textSecondary),
-          ),
-        if (preview?.isNotEmpty == true)
-          Text(
-            preview!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.typography.supporting.copyWith(color: surge.textPrimary),
-          ),
-      ],
+    final titleStyle = context.typography.rowTitle.copyWith(
+      color: surge.textPrimary,
     );
-    const gap = 8.0;
-    Widget row(Widget left) => Row(
-      children: [Expanded(child: left), const SizedBox(width: gap), trailing(context)],
-    );
-    Widget labels(Widget top, Widget bottom) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Column(
+    final heading = FittedBox(
+      alignment: AlignmentDirectional.centerStart,
+      fit: BoxFit.scaleDown,
+      child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 3,
-        children: [top, if (detail.children.isNotEmpty) bottom],
+        spacing: 6,
+        children: [
+          Text(title, maxLines: 1, style: titleStyle),
+          if (showBadge) ConfigSourceBadge(source!),
+        ],
       ),
     );
-    Widget content() {
-      final regular = row(labels(heading, detail));
-      if (this case ConfigSelectTile(value: final String summary) when detail.children.isNotEmpty) {
-        return LayoutBuilder(
-          builder: (context, box) {
-            double width(String text, TextStyle style) => TextPainter.computeWidth(
-              text: TextSpan(text: text, style: style),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-            );
-            const reserved = gap + ConfigSelectTile._arrow + ConfigSelectTile._gap;
-            final available = box.maxWidth - reserved - width(title, titleStyle);
-            if (available >= ConfigSelectTile._maxValueWidth ||
-                available >= width(summary, context.typography.supporting)) {
-              return regular;
-            }
-            // Give the title the entire row when the value would force it to wrap.
-            return labels(FittedBox(fit: BoxFit.scaleDown, child: heading), row(detail));
-          },
-        );
-      }
-      return regular;
-    }
+    final tap = readOnly ? onView : onTap;
+    final reset = readOnly ? null : onReset;
     return MergeSemantics(
       child: Semantics(
+        enabled: tap != null,
+        readOnly: readOnly,
         button: select ? true : null,
-        hint: onReset == null ? null : resetHint,
+        hint: reset == null ? null : resetHint,
         child: InkWell(
-          onTap: onTap,
-          onLongPress: onReset,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 51),
-            padding: const EdgeInsets.only(left: 16, right: 12),
-            child: content(),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class ConfigScopeBar extends StatelessWidget {
-  const ConfigScopeBar({
-    super.key,
-    required this.profileName,
-    required this.global,
-    required this.onChanged,
-  });
-
-  final String profileName;
-  final bool global;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final radius = surge.radii.button;
-    Widget segment(bool all, String label) {
-      final selected = global == all;
-      return Expanded(
-        flex: all ? 4 : 7,
-        child: Semantics(
-          button: true,
-          selected: selected,
-          child: Material(
-            color: selected ? surge.elevatedCard : Colors.transparent,
-            borderRadius: BorderRadius.circular(radius - 3),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => onChanged(all),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                alignment: Alignment.center,
-                child: Text(
-                  label,
-                  maxLines: all ? null : 1,
-                  overflow: all ? null : TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: context.typography.controlLabel.copyWith(
-                    color: selected ? surge.textPrimary : surge.textSecondary,
+          onTap: tap,
+          onLongPress: reset,
+          child: Opacity(
+            opacity: readOnly ? .62 : 1,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 51),
+              padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 3,
+                      children: [
+                        heading,
+                        if (subtitle?.isNotEmpty == true)
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.typography.supporting.copyWith(
+                              color: surge.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
+                  IgnorePointer(ignoring: readOnly, child: trailing(context)),
+                ],
               ),
             ),
           ),
         ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: surge.fill,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: surge.separator, width: .5),
       ),
-      child: Row(children: [segment(false, '当前订阅 · $profileName'), segment(true, '所有订阅')]),
     );
   }
 }

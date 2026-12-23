@@ -10,11 +10,17 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   setUpAll(() async {
     // Real Latin glyph metrics for the mixed Chinese/English titles.
-    final font = FontLoader('TileTest')..addFont(rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf'));
+    final font = FontLoader('TileTest')
+      ..addFont(rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf'));
     await font.load();
   });
 
-  Future<void> mount(WidgetTester tester, Widget tile, {double scale = 1, double width = 320}) async {
+  Future<void> mount(
+    WidgetTester tester,
+    Widget tile, {
+    double scale = 1,
+    double width = 320,
+  }) async {
     final text = buildSlclashTextTheme().apply(fontFamily: 'TileTest');
     await tester.pumpWidget(
       MaterialApp(
@@ -27,7 +33,10 @@ void main() {
           child: Scaffold(
             body: SizedBox(
               width: width,
-              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: tile),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: tile,
+              ),
             ),
           ),
         ),
@@ -39,7 +48,9 @@ void main() {
     ('全局用户代理（UA）', 'global-ua', 'clash-verge/v2.4.2'),
     ('独立 HTTP / SOCKS 端口', 'port · socks-port', 'HTTP 18080\nSOCKS 11080'),
   ]) {
-    testWidgets('320dp keeps $title complete above the source badge', (tester) async {
+    testWidgets('320dp keeps $title aligned beside the source badge', (
+      tester,
+    ) async {
       final row = ConfigSelectTile(
         title: title,
         subtitle: subtitle,
@@ -50,17 +61,19 @@ void main() {
       await mount(tester, row);
       final label = find.text(title);
       final paragraph = tester.renderObject<RenderParagraph>(label);
-      double caretY(int i) => paragraph.getOffsetForCaret(TextPosition(offset: i), Rect.zero).dy;
+      double caretY(int i) =>
+          paragraph.getOffsetForCaret(TextPosition(offset: i), Rect.zero).dy;
       expect(caretY(0), closeTo(caretY(title.length), 1));
       expect(paragraph.didExceedMaxLines, isFalse);
       final badge = find.byType(ConfigSourceBadge);
       expect(find.text('已修改'), findsOneWidget);
       final rect = tester.getRect(badge);
-      expect(rect.left, tester.getTopLeft(label).dx);
-      expect(rect.top, closeTo(tester.getBottomLeft(label).dy + 3, 1));
-      final detail = tester.widget<Wrap>(find.ancestor(of: badge, matching: find.byType(Wrap)));
-      expect(detail.children.first, isA<ConfigSourceBadge>());
-      expect((detail.children[1] as Text).data, subtitle);
+      expect(rect.left, greaterThan(tester.getTopRight(label).dx));
+      expect(rect.center.dy, closeTo(tester.getCenter(label).dy, 1));
+      expect(
+        tester.getTopLeft(find.text(subtitle)).dy,
+        greaterThan(rect.bottom),
+      );
       expect(tester.takeException(), isNull);
       await mount(tester, row, scale: 1.5);
       expect(tester.takeException(), isNull);
@@ -72,16 +85,75 @@ void main() {
     });
   }
 
-  testWidgets('a visible badge gets a second line even without secondary text', (tester) async {
-    for (final source in FieldSource.values) {
-      await mount(tester, ConfigSwitchTile(title: '代理', source: source, value: true, onChanged: (_) {}));
-      if (source == FieldSource.profile || source == FieldSource.coreDefault) {
-        expect(find.byType(ConfigSourceBadge), findsNothing);
-      } else {
-        final badge = tester.getRect(find.byType(ConfigSourceBadge));
-        expect(badge.left, tester.getTopLeft(find.text('代理')).dx);
-        expect(badge.top, greaterThan(tester.getBottomLeft(find.text('代理')).dy));
+  testWidgets(
+    'a visible badge stays on the first line without secondary text',
+    (tester) async {
+      for (final source in FieldSource.values) {
+        await mount(
+          tester,
+          ConfigSwitchTile(
+            title: '代理',
+            source: source,
+            value: true,
+            onChanged: (_) {},
+          ),
+        );
+        if (source == FieldSource.profile ||
+            source == FieldSource.coreDefault) {
+          expect(find.byType(ConfigSourceBadge), findsNothing);
+        } else {
+          final badge = tester.getRect(find.byType(ConfigSourceBadge));
+          expect(
+            badge.left,
+            greaterThan(tester.getTopRight(find.text('代理')).dx),
+          );
+          expect(
+            badge.center.dy,
+            closeTo(tester.getCenter(find.text('代理')).dy, 1),
+          );
+        }
       }
-    }
-  });
+    },
+  );
+
+  testWidgets(
+    'read-only tiles retain inspection but disable writes and long press',
+    (tester) async {
+      var writes = 0;
+      var views = 0;
+      await mount(
+        tester,
+        Column(
+          children: [
+            ConfigSwitchTile(
+              title: '开关',
+              value: false,
+              readOnly: true,
+              onChanged: (_) => writes++,
+              onReset: () => writes++,
+            ),
+            ConfigSelectTile(
+              title: '查看',
+              readOnly: true,
+              onView: () => views++,
+              onTap: () => writes++,
+              onReset: () => writes++,
+              subtitle: 'dns.nameserver',
+              preview: 'private.example',
+            ),
+          ],
+        ),
+      );
+      expect(find.text('private.example'), findsNothing);
+      await tester.tap(find.text('开关'));
+      await tester.tapAt(
+        tester.getCenter(find.byType(ConfigSwitchTile)) + const Offset(112, 0),
+      );
+      await tester.longPress(find.text('开关'));
+      await tester.tap(find.text('查看'));
+      await tester.longPress(find.text('查看'));
+      expect(writes, 0);
+      expect(views, 2); // A held view-only tap may inspect, but never resets.
+    },
+  );
 }

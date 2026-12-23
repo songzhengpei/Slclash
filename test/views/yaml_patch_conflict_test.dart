@@ -64,6 +64,12 @@ void main() {
         edits: edits,
         source: const {'ipv6': true},
       );
+      await t.scrollUntilVisible(
+        find.text(title),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.ensureVisible(find.text(title));
       await t.longPress(find.text(title));
       await t.pumpAndSettle();
       expect(find.byType(CommonDialog), findsOneWidget);
@@ -87,6 +93,7 @@ void main() {
       },
       height: 1400,
     );
+    await _tap(t, '开启订阅覆写');
     await _tap(t, '节点域名 DNS');
     await t.enterText(find.byType(TextField), url);
     await _tap(t, '保存');

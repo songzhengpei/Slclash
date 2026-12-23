@@ -122,7 +122,11 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                       child: Container(
                         color: Colors.transparent,
                         padding: const EdgeInsets.all(8),
-                        child: SlIcon(OverwriteGlass.active(context) ? SurgeIcons.reorderGrip : SurgeIcons.dragHandle),
+                        child: SlIcon(
+                          OverwriteGlass.active(context)
+                              ? SurgeIcons.reorderGrip
+                              : SurgeIcons.dragHandle,
+                        ),
                       ),
                     ),
                   ],
@@ -186,7 +190,10 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding) + 8),
+              child: SizedBox(
+                height:
+                    OverwriteGlass.top(context, context.sheetTopPadding) + 8,
+              ),
             ),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -199,30 +206,20 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
                     title: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(appLocalizations.includeAllProxyProviders),
-                        SizedBox.square(
-                          dimension: 28,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.compact,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        Flexible(
+                          child: Text(
+                            appLocalizations.includeAllProxyProviders,
+                          ),
+                        ),
+                        OverwriteIconButton(
+                          icon: SurgeIcons.info,
+                          onPressed: () => globalState.showMessage(
+                            title: appLocalizations.tip,
+                            message: TextSpan(
+                              text:
+                                  appLocalizations.includeAllProxyProvidersTip,
                             ),
-                            onPressed: () {
-                              globalState.showMessage(
-                                title: appLocalizations.tip,
-                                message: TextSpan(
-                                  text: appLocalizations
-                                      .includeAllProxyProvidersTip,
-                                ),
-                                cancelable: false,
-                              );
-                            },
-                            icon: SlIcon(
-                              size: 15,
-                              SurgeIcons.info,
-                              color: context.colorScheme.onSurfaceVariant,
-                            ),
+                            cancelable: false,
                           ),
                         ),
                       ],
@@ -421,7 +418,12 @@ class _AddProxyProvidersViewState extends ConsumerState<_AddProxyProvidersView>
             : CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(
-                    child: SizedBox(height: OverwriteGlass.top(context, context.sheetTopPadding)),
+                    child: SizedBox(
+                      height: OverwriteGlass.top(
+                        context,
+                        context.sheetTopPadding,
+                      ),
+                    ),
                   ),
                   if (providerNames.isNotEmpty) ...[
                     SliverPadding(

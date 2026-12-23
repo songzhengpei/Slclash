@@ -1,3 +1,6 @@
+import 'package:fl_clash/views/config/config_dialogs.dart';
+import 'package:fl_clash/widgets/list.dart' show SurgeSwitch;
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -43,9 +46,16 @@ Future<ProviderContainer> _mount(
   addTearDown(tester.view.reset);
   final container = ProviderContainer(
     overrides: [
+      overrideScopeProvider.overrideWith((_) async => selected ? _scope : null),
       viewSizeProvider.overrideWithBuild((_, _) => size),
       currentProfileProvider.overrideWith(
-        (ref) => selected ? const Profile(id: 9, label: '日常线路', autoUpdateDuration: Duration.zero) : null,
+        (ref) => selected
+            ? const Profile(
+                id: 9,
+                label: '日常线路',
+                autoUpdateDuration: Duration.zero,
+              )
+            : null,
       ),
       configOverridesProvider.overrideWithBuild((_, _) => edits),
       effectiveConfigProvider.overrideWith(
@@ -60,7 +70,9 @@ Future<ProviderContainer> _mount(
         (ref) async => synthesizeEffectiveConfig(
           source: source,
           scopeKey: _scope,
-          overrides: ConfigOverrides(global: ref.watch(configOverridesProvider).global),
+          overrides: ConfigOverrides(
+            global: ref.watch(configOverridesProvider).global,
+          ),
         ),
       ),
     ],
@@ -68,7 +80,9 @@ Future<ProviderContainer> _mount(
   globalState.container = container;
   addTearDown(container.dispose);
   final text = buildSlclashTextTheme();
-  final spec = dark ? StaticThemeSpec.grayBlackDark : StaticThemeSpec.grayBlackLight;
+  final spec = dark
+      ? StaticThemeSpec.grayBlackDark
+      : StaticThemeSpec.grayBlackLight;
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -93,13 +107,17 @@ Future<ProviderContainer> _mount(
     ),
   );
   await tester.pumpAndSettle();
-  globalState.navigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const DnsPage()));
+  globalState.navigatorKey.currentState!.push(
+    MaterialPageRoute<void>(builder: (_) => const DnsPage()),
+  );
   await tester.pumpAndSettle();
   return container;
 }
 
-Finder _switch(String title) =>
-    find.descendant(of: find.widgetWithText(ConfigSwitchTile, title), matching: find.byType(Switch));
+Finder _switch(String title) => find.descendant(
+  of: find.widgetWithText(ConfigSwitchTile, title),
+  matching: find.byType(SurgeSwitch),
+);
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
@@ -108,13 +126,18 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Future<void> _press(WidgetTester tester, String text) async {
   final target = find.text(text).last;
-  if (target.hitTestable().evaluate().isEmpty) await tester.ensureVisible(target);
+  if (target.hitTestable().evaluate().isEmpty) {
+    await tester.ensureVisible(target);
+  }
   await tester.pumpAndSettle();
   await _tap(tester, target);
 }
 
 void _dialog(WidgetTester tester, String title) {
-  expect(tester.widgetList<CommonDialog>(find.byType(CommonDialog)).last.title, title);
+  expect(
+    tester.widgetList<CommonDialog>(find.byType(CommonDialog)).last.title,
+    title,
+  );
   expect(find.byType(BottomSheet), findsNothing);
   expect(find.byType(SnackBar), findsNothing);
 }
@@ -129,30 +152,41 @@ void _externalLabel(WidgetTester tester, String title, Finder field) {
 }
 
 void main() {
-  testWidgets('optional defaults stay quiet, DNS and mappings are directly accessible', (tester) async {
-    await _mount(tester);
-    expect(find.text('当前订阅 · 日常线路'), findsOneWidget);
-    expect(find.text('1.1.1.1 · 9.9.9.9'), findsOneWidget);
-    expect(find.text('更多服务器与映射'), findsNothing);
-    expect(find.text('清空覆写'), findsNothing);
-    expect(find.byType(ConfigSourceBadge), findsNothing);
-    await tester.drag(find.byType(ListView), const Offset(0, -590));
-    await tester.pumpAndSettle();
-    for (final key in ['域名解析策略', '自定义 Hosts', '节点域名 DNS', 'prefer-h3', '启用系统 Hosts']) {
-      expect(find.text(key), findsOneWidget);
-    }
-    expect(find.text('追加系统 DNS'), findsNothing);
-    expect(find.text('自动补全'), findsNothing);
-  });
+  testWidgets(
+    'optional defaults stay quiet, DNS and mappings are directly accessible',
+    (tester) async {
+      await _mount(tester);
+      expect(find.text('订阅配置'), findsOneWidget);
+      expect(find.text('1.1.1.1 · 9.9.9.9'), findsNothing);
+      expect(find.text('更多服务器与映射'), findsNothing);
+      expect(find.text('清空覆写'), findsNothing);
+      expect(find.byType(ConfigSourceBadge), findsNothing);
+      await tester.drag(find.byType(ListView), const Offset(0, -590));
+      await tester.pumpAndSettle();
+      for (final key in [
+        '域名解析策略',
+        '自定义 Hosts',
+        '节点域名 DNS',
+        'dns.prefer-h3',
+        '启用系统 Hosts',
+      ]) {
+        expect(find.text(key), findsOneWidget);
+      }
+      expect(find.text('自动补全'), findsNothing);
+    },
+  );
 
   testWidgets('only four necessary DNS additions are marked', (tester) async {
     await _mount(tester, source: const {}, dark: true);
-    expect(find.textContaining('当前订阅未提供 DNS'), findsOneWidget);
+    expect(find.textContaining('当前订阅未提供 DNS'), findsNothing);
     expect(find.text('自动补全'), findsNWidgets(4));
     for (final title in ['启用 DNS', '解析模式', '默认 DNS', '基础 DNS']) {
       expect(
         find.descendant(
-          of: find.widgetWithText(title == '启用 DNS' ? ConfigSwitchTile : ConfigSelectTile, title),
+          of: find.widgetWithText(
+            title == '启用 DNS' ? ConfigSwitchTile : ConfigSelectTile,
+            title,
+          ),
           matching: find.text('自动补全'),
         ),
         findsOneWidget,
@@ -160,114 +194,150 @@ void main() {
     }
   });
 
-  testWidgets('changing back to inherited false clears the stored key without a snackbar', (
+  testWidgets(
+    'changing back to inherited false clears the stored key without a snackbar',
+    (tester) async {
+      final original = const ConfigOverrides.empty().setField(
+        'dns.enable',
+        false,
+      );
+      final container = await _mount(tester, edits: original);
+      expect(tester.widget<SurgeSwitch>(_switch('启用 DNS')).value, isFalse);
+      await _tap(tester, _switch('启用 DNS'));
+      expect(container.read(configOverridesProvider).global, isEmpty);
+      expect(find.text('共用设置'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      await _tap(tester, _switch('启用 DNS'));
+      expect(container.read(configOverridesProvider), original);
+      expect(find.text('已修改'), findsNothing);
+      expect(find.text('共用设置'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'clear affects only the current DNS overrides and retains unrelated keys',
+    (tester) async {
+      final original = const ConfigOverrides.empty()
+          .setField('ipv6', true, scope: _scope)
+          .setField('dns.enable', true, scope: '2:owner')
+          .setYamlPatch(_scope, 'log-level: info');
+      final container = await _mount(tester, edits: original);
+      await _press(tester, '开启订阅覆写');
+      await _tap(tester, _switch('IPv6 解析'));
+      await _press(tester, '开启订阅覆写');
+      _dialog(tester, '关闭DNS覆写？');
+      expect(find.textContaining('1 项修改'), findsOneWidget);
+      await _press(tester, '取消');
+      expect(container.read(configOverridesProvider), isNot(original));
+      await _press(tester, '开启订阅覆写');
+      await _press(tester, '关闭覆写');
+      expect(container.read(configOverridesProvider), original);
+      expect(find.text('清空覆写'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'IPv6 intent remains on, YAML includes top-level constraint and hosts',
+    (tester) async {
+      await _mount(tester, source: {..._complete, 'ipv6': false});
+      expect(tester.widget<SurgeSwitch>(_switch('IPv6 解析')).value, isTrue);
+      expect(find.text('dns.ipv6'), findsOneWidget);
+      await _press(tester, 'YAML');
+      _dialog(tester, '生效 YAML');
+      final doc = loadYaml(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data!,
+      );
+      expect(doc['ipv6'], isFalse);
+      expect(doc['dns']['ipv6'], isFalse);
+      expect(doc['hosts'], isA<Map>());
+      expect(find.byType(TextFormField), findsNothing);
+      await _press(tester, '关闭');
+    },
+  );
+
+  testWidgets(
+    'shared scope shows DNS defaults, not the local edit, and clears independently',
+    (tester) async {
+      final original = const ConfigOverrides.empty().setField(
+        'dns.enable',
+        false,
+        scope: _scope,
+      );
+      final container = await _mount(tester, edits: original);
+      await _press(tester, '共用覆写');
+      expect(tester.widget<SurgeSwitch>(_switch('启用 DNS')).value, isTrue);
+      for (final title in ['Fake-IP 设置', '节点域名 DNS', '域名解析策略', '自定义 Hosts']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      await _tap(tester, _switch('启用 DNS'));
+      expect(container.read(configOverridesProvider).global, {
+        'dns.enable': false,
+      });
+      await tester.longPress(find.text('启用 DNS'));
+      await tester.pumpAndSettle();
+      globalState.navigatorKey.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(container.read(configOverridesProvider), original);
+      await _press(tester, 'YAML');
+      final yaml = tester
+          .widget<SelectableText>(find.byType(SelectableText))
+          .data!;
+      expect(loadYaml(yaml)['dns']['enable'], false);
+    },
+  );
+
+  testWidgets(
+    'centered mode, scoped reset and preset touch only their own keys',
+    (tester) async {
+      final container = await _mount(tester);
+      await _press(tester, '开启订阅覆写');
+      await _press(tester, '解析模式');
+      _dialog(tester, '解析模式');
+      await _press(tester, 'Redir-Host');
+      expect(find.text('Fake-IP 设置'), findsNothing);
+      await _press(tester, '套用常用预设');
+      _dialog(tester, '套用常用预设');
+      await _press(tester, '国内推荐');
+      expect(
+        container.read(configOverridesProvider).profiles[_scope]!.fields.keys,
+        unorderedEquals([
+          'dns.enhanced-mode',
+          'dns.nameserver',
+          'dns.default-nameserver',
+        ]),
+      );
+      await _press(tester, '解析模式');
+      await _press(tester, '恢复原值');
+      expect(find.text('Fake-IP 设置'), findsOneWidget);
+    },
+  );
+
+  testWidgets('list adds edits deletes and clears on deep equality', (
     tester,
   ) async {
-    final original = const ConfigOverrides.empty().setField('dns.enable', false);
-    final container = await _mount(tester, edits: original);
-    expect(tester.widget<Switch>(_switch('启用 DNS')).value, isFalse);
-    await _tap(tester, _switch('启用 DNS'));
-    expect(container.read(configOverridesProvider).profiles[_scope]!.fields, {'dns.enable': true});
-    expect(find.text('已修改'), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
-    await _tap(tester, _switch('启用 DNS'));
-    expect(container.read(configOverridesProvider), original);
-    expect(find.text('已修改'), findsNothing);
-    expect(find.text('共用设置'), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
-  });
-
-  testWidgets('clear affects only the current DNS overrides and retains unrelated keys', (tester) async {
-    final original = const ConfigOverrides.empty()
-        .setField('ipv6', true, scope: _scope)
-        .setField('dns.enable', true, scope: '2:owner')
-        .setYamlPatch(_scope, 'log-level: info');
-    final container = await _mount(tester, edits: original);
-    await _tap(tester, _switch('启用 DNS'));
-    await _tap(tester, _switch('IPv6 解析'));
-    await _press(tester, '清空覆写');
-    _dialog(tester, '清空覆写');
-    expect(find.textContaining('将清空当前订阅的 DNS 覆写'), findsOneWidget);
-    await _press(tester, '取消');
-    expect(container.read(configOverridesProvider), isNot(original));
-    await _press(tester, '清空覆写');
-    await _press(tester, '清空覆写');
-    expect(container.read(configOverridesProvider), original);
-    expect(find.text('清空覆写'), findsNothing);
-  });
-
-  testWidgets('IPv6 intent remains on, YAML includes top-level constraint and hosts', (tester) async {
-    await _mount(tester, source: {..._complete, 'ipv6': false});
-    expect(tester.widget<Switch>(_switch('IPv6 解析')).value, isTrue);
-    expect(find.textContaining('暂不解析 IPv6'), findsOneWidget);
-    await _press(tester, 'YAML');
-    _dialog(tester, '生效 YAML');
-    final doc = loadYaml(tester.widget<SelectableText>(find.byType(SelectableText)).data!);
-    expect(doc['ipv6'], isFalse);
-    expect(doc['dns']['ipv6'], isFalse);
-    expect(doc['hosts'], isA<Map>());
-    expect(find.byType(TextFormField), findsNothing);
-    await _press(tester, '关闭');
-  });
-
-  testWidgets('shared scope shows DNS defaults, not the local edit, and clears independently', (
-    tester,
-  ) async {
-    final original = const ConfigOverrides.empty().setField('dns.enable', false, scope: _scope);
-    final container = await _mount(tester, edits: original);
-    await _press(tester, '所有订阅');
-    expect(tester.widget<Switch>(_switch('启用 DNS')).value, isTrue);
-    for (final title in ['Fake-IP 设置', '节点域名 DNS', '域名解析策略', '自定义 Hosts']) {
-      expect(find.text(title), findsOneWidget);
-    }
-    await _tap(tester, _switch('启用 DNS'));
-    expect(container.read(configOverridesProvider).global, {'dns.enable': false});
-    await _press(tester, '清空覆写');
-    _dialog(tester, '清空覆写');
-    await _press(tester, '清空覆写');
-    expect(container.read(configOverridesProvider), original);
-    await _press(tester, 'YAML');
-    final yaml = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
-    expect(loadYaml(yaml)['dns']['enable'], false);
-  });
-
-  testWidgets('centered mode, scoped reset and preset touch only their own keys', (tester) async {
-    final container = await _mount(tester);
-    await _press(tester, '解析模式');
-    _dialog(tester, '解析模式');
-    await _press(tester, 'Redir-Host');
-    expect(find.text('Fake-IP 设置'), findsNothing);
-    await _press(tester, '套用常用预设');
-    _dialog(tester, '套用常用预设');
-    await _press(tester, '国内推荐');
-    expect(
-      container.read(configOverridesProvider).profiles[_scope]!.fields.keys,
-      unorderedEquals(['dns.enhanced-mode', 'dns.nameserver', 'dns.default-nameserver']),
-    );
-    await _press(tester, '解析模式');
-    await _press(tester, '恢复原值');
-    expect(find.text('Fake-IP 设置'), findsOneWidget);
-  });
-
-  testWidgets('list adds edits deletes and clears on deep equality', (tester) async {
     final container = await _mount(tester, width: 320);
+    await _press(tester, '开启订阅覆写');
     await _press(tester, '默认 DNS');
     _dialog(tester, '默认 DNS');
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).maxLines, 1);
-    _externalLabel(tester, '添加地址', input);
+    expect(tester.widget<TextField>(input).decoration!.hintText, '添加地址');
     await tester.enterText(input, '8.8.8.8');
     await _tap(tester, find.byTooltip('添加'));
     await _press(tester, '8.8.8.8');
-    _externalLabel(tester, '编辑地址', input);
+    expect(tester.widget<TextField>(input).decoration!.hintText, '编辑地址');
     await tester.enterText(input, '1.0.0.1');
     await _tap(tester, find.byTooltip('完成编辑'));
     await _tap(tester, find.byTooltip('删除').first);
     await _press(tester, '保存');
-    expect(container.read(configOverridesProvider).profiles[_scope]!.fields['dns.nameserver'], [
-      '9.9.9.9',
-      '1.0.0.1',
-    ]);
+    expect(
+      container
+          .read(configOverridesProvider)
+          .profiles[_scope]!
+          .fields['dns.nameserver'],
+      ['9.9.9.9', '1.0.0.1'],
+    );
     await _press(tester, '默认 DNS');
     await _tap(tester, find.byTooltip('删除').last);
     await _press(tester, '9.9.9.9');
@@ -279,9 +349,11 @@ void main() {
     expect(container.read(configOverridesProvider).profiles, isEmpty);
   });
 
-  testWidgets('shared fallback filters only appear for populated lists', (tester) async {
+  testWidgets('shared fallback filters only appear for populated lists', (
+    tester,
+  ) async {
     final container = await _mount(tester);
-    await _press(tester, '所有订阅');
+    await _press(tester, '共用覆写');
     await _press(tester, '备用 DNS');
     expect(find.text('备用过滤策略'), findsNothing);
     await tester.enterText(find.byType(TextField), 'tls://1.1.1.1');
@@ -299,40 +371,45 @@ void main() {
     });
   });
 
-  testWidgets('shared policy list opens a two-field editor and supports removal', (tester) async {
-    final container = await _mount(tester, width: 320, dark: true);
-    await _press(tester, '所有订阅');
-    await _press(tester, '域名解析策略');
-    _dialog(tester, '域名解析策略');
-    expect(find.byType(TextFormField), findsNothing);
-    await _press(tester, '添加规则');
-    _dialog(tester, '添加规则');
-    final fields = find.byType(TextFormField);
-    expect(fields, findsNWidgets(2));
-    _externalLabel(tester, '域名或规则', find.byType(TextField).first);
-    _externalLabel(tester, '服务器地址', find.byType(TextField).last);
-    await tester.enterText(fields.first, '+.example.org');
-    await tester.enterText(fields.last, '1.1.1.1');
-    await _press(tester, '确定');
-    await _press(tester, '+.example.org');
-    _dialog(tester, '编辑规则');
-    await tester.enterText(fields.last, '9.9.9.9');
-    await _press(tester, '确定');
-    await _press(tester, '保存');
-    expect(container.read(configOverridesProvider).global['dns.nameserver-policy'], {
-      '+.example.org': '9.9.9.9',
-    });
-    await _press(tester, '域名解析策略');
-    await _tap(tester, find.byTooltip('删除'));
-    expect(find.text('+.example.org'), findsNothing);
-    await _press(tester, '清除覆写');
-    expect(container.read(configOverridesProvider).global, isEmpty);
-  });
+  testWidgets(
+    'shared policy list opens a two-field editor and supports removal',
+    (tester) async {
+      final container = await _mount(tester, width: 320, dark: true);
+      await _press(tester, '共用覆写');
+      await _press(tester, '域名解析策略');
+      expect(find.byType(ConfigAddDialog), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+      await _tap(tester, find.byTooltip('添加规则'));
+      _dialog(tester, '添加规则');
+      final fields = find.byType(TextFormField);
+      expect(fields, findsNWidgets(2));
+      _externalLabel(tester, '域名或规则', find.byType(TextField).first);
+      _externalLabel(tester, '服务器地址', find.byType(TextField).last);
+      await tester.enterText(fields.first, '+.example.org');
+      await tester.enterText(fields.last, '1.1.1.1');
+      await _press(tester, '确定');
+      await _press(tester, '+.example.org');
+      _dialog(tester, '编辑规则');
+      await tester.enterText(fields.last, '9.9.9.9');
+      await _press(tester, '确定');
+      await _press(tester, '保存');
+      expect(
+        container.read(configOverridesProvider).global['dns.nameserver-policy'],
+        {'+.example.org': '9.9.9.9'},
+      );
+      await _press(tester, '域名解析策略');
+      await _tap(tester, find.byTooltip('删除'));
+      expect(find.text('+.example.org'), findsNothing);
+      await _press(tester, '清除覆写');
+      expect(container.read(configOverridesProvider).global, isEmpty);
+    },
+  );
 
   testWidgets('Hosts stays local and is not saved on cancel', (tester) async {
     final container = await _mount(tester);
+    await _press(tester, '开启订阅覆写');
     await _press(tester, '自定义 Hosts');
-    await _press(tester, '添加规则');
+    await _tap(tester, find.byTooltip('添加规则'));
     await tester.enterText(find.byType(TextFormField).first, 'host.example');
     await tester.enterText(find.byType(TextFormField).last, '192.0.2.2');
     await _press(tester, '确定');
@@ -348,13 +425,21 @@ void main() {
     expect(container.read(configOverridesProvider), edits);
   });
 
-  testWidgets('shared Fake-IP validates CIDR and saves its list', (tester) async {
+  testWidgets('shared Fake-IP validates CIDR and saves its list', (
+    tester,
+  ) async {
     final container = await _mount(tester);
-    await _press(tester, '所有订阅');
+    await _press(tester, '共用覆写');
     await _press(tester, 'Fake-IP 设置');
     _dialog(tester, 'Fake-IP 设置');
     _externalLabel(tester, 'Fake-IP 网段', find.byType(TextField).first);
-    _externalLabel(tester, 'Fake-IP 过滤', find.byType(TextField).last);
+    expect(
+      tester
+          .widget<TextField>(find.byType(TextField).last)
+          .decoration!
+          .hintText,
+      '添加过滤规则',
+    );
     await tester.enterText(find.byType(TextFormField), 'not-a-range');
     await _press(tester, '保存');
     expect(find.textContaining('请输入 IPv4 网段'), findsOneWidget);
@@ -368,14 +453,19 @@ void main() {
     });
   });
 
-  testWidgets('shared addresses reject credentials and explain basic DNS', (tester) async {
+  testWidgets('shared addresses reject credentials and explain basic DNS', (
+    tester,
+  ) async {
     final container = await _mount(tester);
-    await _press(tester, '所有订阅');
+    await _press(tester, '共用覆写');
     await _press(tester, '基础 DNS');
-    expect(find.text('仅用于解析上方加密 DNS 域名的纯 IP 服务器'), findsOneWidget);
+    expect(find.text('仅用于解析上方加密 DNS 域名的纯 IP 服务器'), findsNothing);
     await _press(tester, '取消');
     await _press(tester, '节点域名 DNS');
-    await tester.enterText(find.byType(TextField), 'https://resolver.example/dns-query?token=private');
+    await tester.enterText(
+      find.byType(TextField),
+      'https://resolver.example/dns-query?token=private',
+    );
     await _press(tester, '保存');
     expect(find.text('含个人路径、参数或认证信息的 DNS 仅支持在当前订阅中设置'), findsOneWidget);
     expect(container.read(configOverridesProvider).global, isEmpty);
@@ -383,27 +473,35 @@ void main() {
 
   testWidgets('no subscription never shows synthetic defaults', (tester) async {
     await _mount(tester, selected: false);
-    expect(find.textContaining('请先选择订阅'), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
+    expect(find.text('开启订阅覆写'), findsNothing);
+    expect(find.text('追加系统 DNS'), findsOneWidget);
+    expect(find.text('通用设置'), findsOneWidget);
+    expect(find.text('本机设置'), findsNothing);
+    expect(find.text('订阅配置'), findsNothing);
   });
 
   for (final dark in [false, true]) {
-    testWidgets('320 dp, dark $dark, phone preference only in shared scope', (tester) async {
-      final container = await _mount(tester, width: 320, dark: dark, source: dark ? const {} : _complete);
-      await tester.drag(find.byType(ListView), const Offset(0, -720));
-      await tester.pumpAndSettle();
-      expect(find.text('追加系统 DNS'), findsNothing);
-      await tester.drag(find.byType(ListView), const Offset(0, 720));
-      await tester.pumpAndSettle();
-      await _press(tester, '所有订阅');
-      await tester.drag(find.byType(ListView), const Offset(0, -720));
-      await tester.pumpAndSettle();
+    testWidgets('320 dp, dark $dark, device preference remains independent', (
+      tester,
+    ) async {
+      final container = await _mount(
+        tester,
+        width: 320,
+        dark: dark,
+        source: dark ? const {} : _complete,
+      );
+      expect(find.text('追加系统 DNS'), findsOneWidget);
+      expect(find.text('通用设置'), findsOneWidget);
+      expect(find.text('本机设置'), findsNothing);
       final before = container.read(networkSettingProvider).appendSystemDns;
       await tester.ensureVisible(_switch('追加系统 DNS'));
       await tester.pumpAndSettle();
       await _tap(tester, _switch('追加系统 DNS'));
       expect(container.read(networkSettingProvider).appendSystemDns, !before);
-      expect(container.read(configOverridesProvider), const ConfigOverrides.empty());
+      expect(
+        container.read(configOverridesProvider),
+        const ConfigOverrides.empty(),
+      );
       expect(find.byType(SnackBar), findsNothing);
       expect(tester.takeException(), isNull);
     });

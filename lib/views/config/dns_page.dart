@@ -1,17 +1,14 @@
-import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/common/yaml.dart' as codec;
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_dialogs.dart';
 import 'config_field_tile.dart';
-import 'config_override_actions.dart';
+import 'config_scope_page.dart';
 import 'dns_editors.dart';
 
 class DnsPage extends ConsumerWidget {
@@ -19,108 +16,54 @@ class DnsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final profile = ref.watch(currentProfileProvider);
-    if (profile == null) {
-      return const CommonScaffold(
-        title: 'DNS',
-        body: Center(child: Text('请先选择订阅，再查看 DNS 设置。')),
-      );
-    }
-    return _DnsSettings(profile, key: ValueKey(profile.id));
-  }
-}
-
-class _DnsSettings extends ConsumerStatefulWidget {
-  const _DnsSettings(this.profile, {super.key});
-  final Profile profile;
-
-  @override
-  ConsumerState<_DnsSettings> createState() => _DnsSettingsState();
-}
-
-class _DnsSettingsState extends ConsumerState<_DnsSettings> {
-  static const _clearLabel = '清空覆写';
-  bool global = false;
-
-  Future<void> _confirmReset(bool all, VoidCallback reset) async {
-    final accepted = await globalState.showCommonDialog<bool>(
-      context: context,
-      child: Builder(
-        builder: (dialog) => CommonDialog(
-          title: _clearLabel,
-          renewal: useR50,
-          actions: configDialogActions(
-            dialog,
-            confirm: _clearLabel,
-            onSave: () => Navigator.pop(dialog, true),
-          ),
-          child: Text(
-            all
-                ? '将清空所有订阅共用的 DNS 覆写，保留各订阅单独的修改？'
-                : '将清空当前订阅的 DNS 覆写，保留所有订阅共用的设置？',
-          ),
+    final append = ref.watch(
+      networkSettingProvider.select((state) => state.appendSystemDns),
+    );
+    return ConfigScopePage(
+      title: 'DNS',
+      keys: globalAllowedKeys
+          .where((key) => key == 'hosts' || key.startsWith('dns.'))
+          .toSet(),
+      yaml: (config, _) => codec.yaml.encode({
+        for (final key in ['ipv6', 'dns', 'hosts'])
+          key: config.field<dynamic>([key]).value,
+      }),
+      builder: (context, data) => _sections(
+        context,
+        data,
+        ConfigSwitchTile(
+          title: '追加系统 DNS',
+          subtitle: 'append-system-dns',
+          value: append,
+          onChanged: (enabled) => ref
+              .read(networkSettingProvider.notifier)
+              .update((old) => old.copyWith(appendSystemDns: enabled)),
         ),
       ),
     );
-    if (mounted && accepted == true) reset();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final data = ref.watch(configOverridesProvider);
-    final actual = ref.watch(effectiveConfigProvider);
-    final owner = actual.value?.scopeKey;
-    if (owner != null && !owner.startsWith('${widget.profile.id}:')) {
-      return const CommonScaffold(
-        title: 'DNS',
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
-    final local = data.profiles[owner];
-    final shared = local == null
-        ? actual
-        : ref.watch(sharedEffectiveConfigProvider);
-    final preview = global ? shared : actual;
-    final config = preview.value;
-    if (actual.hasError ||
-        preview.hasError ||
-        config == null ||
-        actual.value == null) {
-      return CommonScaffold(
-        title: 'DNS',
-        body: Center(
-          child: preview.isLoading || actual.isLoading
-              ? const CircularProgressIndicator()
-              : TextButton(
-                  onPressed: () {
-                    ref.invalidate(effectiveConfigProvider);
-                    ref.invalidate(sharedEffectiveConfigProvider);
-                  },
-                  child: const Text('无法读取订阅，点此重试'),
-                ),
-        ),
-      );
-    }
-
-    final all = global;
-    final scope = all ? null : config.scopeKey;
-    final modified = modifiedConfigKeys(
-      data, all, owner,
-      globalAllowedKeys.where((key) => key == 'hosts' || key.startsWith('dns.')),
-    );
-    void save(Map<String, dynamic> values) => editConfigOverrides(ref, widget.profile.id, all, scope, values);
-    void reset(Set<String> keys) => save({for (final k in keys) k: null});
-    VoidCallback? follow(String key) =>
-        modified.contains(key) ? () => reset({key}) : null;
-    DnsEditors editors(EffectiveConfig view) => DnsEditors(
+  List<Widget> _sections(
+    BuildContext context,
+    ConfigScope data,
+    Widget appendDns,
+  ) {
+    final config = data.config;
+    final modified = data.modified;
+    void reset(Set<String> keys) => data.save({for (final k in keys) k: null});
+    final edit = DnsEditors(
       context: context,
-      config: view,
-      global: all,
+      config: config,
+      global: data.all,
       modified: modified,
-      save: save,
+      save: data.save,
       reset: reset,
     );
-    final edit = editors(config);
+    void view(Map<String, dynamic> entries) =>
+        globalState.showCommonDialog<void>(
+          context: context,
+          child: ConfigYamlDialog(yaml: codec.yaml.encode(entries)),
+        );
     final fakeKeys = {'dns.fake-ip-range', 'dns.fake-ip-filter'};
     final fakeEdits = modified.intersection(fakeKeys);
     final fakeSource = fakeKeys
@@ -132,209 +75,106 @@ class _DnsSettingsState extends ConsumerState<_DnsSettings> {
         )
         .toSet();
     final mode = config.field<String>(['dns', 'enhanced-mode']);
-    final automatic = config.field<bool>(['dns', 'enable']).sourceValue != true;
-    final surge = SurgeTheme.of(context);
 
+    final displayedMode = data.display(mode);
+    final enable = data.common('dns.enable');
     Widget toggle(String name, String title) {
-      final field = config.field<bool>(['dns', name]);
+      final scope = name == 'enable' ? enable : data;
+      final field = scope.config.field<bool>(['dns', name]);
       final key = 'dns.$name';
       return ConfigSwitchTile(
         title: title,
-        value: field.configuredValue,
+        subtitle: key,
         source: field.source,
-        subtitle: switch (name) {
-          'enable' => 'dns.enable',
-          'ipv6' => ['dns.ipv6', ?field.constraint].join('\n'),
-          _ => name,
-        },
-        onChanged: (value) => save({key: value}),
-        onReset: follow(key),
+        readOnly: scope.readOnly,
+        value: scope.display(field),
+        onChanged: (value) => scope.save({key: value}),
+        onReset: scope.reset(key),
       );
     }
 
     Widget servers(String name, String title) {
       final field = config.field<List<String>>(['dns', name]);
       final key = 'dns.$name';
-      final values = field.configuredValue;
+      final values = data.display(field);
       return ConfigSelectTile(
         title: title,
-        value: values.isEmpty ? '未启用' : null,
-        subtitle: name,
-        preview: values
-            .map((s) => s.contains('@') ? '•••' : s.split('?').first)
-            .join(' · '),
+        subtitle: key,
+        value: values.isEmpty ? '未启用' : '${values.length} 项',
         source: values.isEmpty && !field.overridden ? null : field.source,
+        readOnly: data.readOnly,
+        onView: () => view({key: values}),
         onTap: () => edit.servers(key, title),
-        onReset: follow(key),
+        onReset: data.reset(key),
       );
     }
 
     Widget mapping(String key, String title) {
       final field = config.field<Map<String, dynamic>>(key.split('.'));
+      final values = data.display(field);
       return ConfigSelectTile(
         title: title,
-        subtitle: key.split('.').last,
-        value: field.value.isEmpty ? '未设置' : '${field.value.length} 条',
+        subtitle: key,
+        value: values.isEmpty ? '未设置' : '${values.length} 条',
         source: field.source,
+        readOnly: data.readOnly,
+        onView: () => view({key: values}),
         onTap: () => edit.mapping(key, title),
-        onReset: follow(key),
+        onReset: data.reset(key),
       );
     }
 
-    Widget group(String title, List<Widget> rows, {Widget? action}) => Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            4,
-            action == null ? 16 : 4,
-            0,
-            action == null ? 7 : 0,
+    return [
+      if (!data.all)
+        ConfigSection.general('通用设置', [
+          if (enable.all) toggle('enable', '启用 DNS'),
+          appendDns,
+        ]),
+      if (data.all || data.hasProfile)
+        ConfigSection(data.all ? '共用解析配置' : '订阅配置', [
+          if (data.all || !enable.all) toggle('enable', '启用 DNS'),
+          ConfigSelectTile(
+            title: '解析模式',
+            subtitle: 'dns.enhanced-mode',
+            value: switch (displayedMode) {
+              'fake-ip' => 'Fake-IP',
+              'redir-host' => 'Redir-Host',
+              _ => displayedMode,
+            },
+            source: mode.source,
+            readOnly: data.readOnly,
+            onTap: edit.mode,
+            onReset: data.reset('dns.enhanced-mode'),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: context.typography.sectionTitle.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                ),
-              ),
-              ?action,
-            ],
-          ),
-        ),
-        SurgeListSurface(
-          child: Column(
-            children: [
-              for (final (i, row) in rows.indexed) ...[
-                if (i > 0)
-                  Divider(
-                    height: 0,
-                    indent: 16,
-                    thickness: surge.spacing.hairline,
-                    color: surge.separator,
-                  ),
-                row,
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-
-    return CommonScaffold(
-      title: 'DNS',
-      backgroundColor: surge.background,
-      appBar: AppBar(
-        title: Text('DNS', style: context.typography.appBarTitle),
-        centerTitle: false,
-        leading: SlAppBarIconButton(
-          icon: SurgeIcons.back,
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          onPressed: () => Navigator.maybePop(context),
-        ),
-        actions: [
-          TextButton(
-            onPressed: editors(actual.value!).yaml,
-            child: const Text('YAML'),
-          ),
-          if (modified.isNotEmpty)
-            TextButton(
-              onPressed: () => _confirmReset(all, () => reset(modified)),
-              child: const Text(_clearLabel),
-            ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          32 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          ConfigScopeBar(
-            profileName: widget.profile.realLabel,
-            global: all,
-            onChanged: (value) => setState(() => global = value),
-          ),
-          if (all || automatic)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: surge.primary.withValues(alpha: .07),
-                borderRadius: BorderRadius.circular(surge.radii.card),
-              ),
-              child: Text(
-                all
-                    ? '更改将作为所有订阅的默认设置，单独改过的订阅保留自己的配置。'
-                    : '当前订阅未提供 DNS，应用已自动补全可用配置。',
-                style: context.typography.supporting.copyWith(
-                  color: surge.textSecondary,
-                ),
-              ),
-            ),
-          group('常用设置', [
-            toggle('enable', '启用 DNS'),
+          if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
             ConfigSelectTile(
-              title: '解析模式',
-              subtitle: 'enhanced-mode',
-              value: switch (mode.value) {
-                'fake-ip' => 'Fake-IP',
-                'redir-host' => 'Redir-Host',
-                _ => mode.value,
-              },
-              source: mode.source,
-              onTap: edit.mode,
-              onReset: follow('dns.enhanced-mode'),
+              title: 'Fake-IP 设置',
+              subtitle: 'fake-ip-range / fake-ip-filter',
+              source: fakeSource.contains(FieldSource.profileOverride)
+                  ? FieldSource.profileOverride
+                  : fakeSource.firstOrNull,
+              readOnly: data.readOnly,
+              onView: () => view({
+                for (final key in fakeKeys)
+                  key: data.display(config.field<dynamic>(key.split('.'))),
+              }),
+              onTap: edit.fakeIp,
+              onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
             ),
-            if (mode.value == 'fake-ip')
-              ConfigSelectTile(
-                title: 'Fake-IP 设置',
-                subtitle: 'fake-ip-range / fake-ip-filter',
-                source: fakeSource.contains(FieldSource.profileOverride)
-                    ? FieldSource.profileOverride
-                    : fakeSource.firstOrNull,
-                onTap: edit.fakeIp,
-                onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
-              ),
-            toggle('ipv6', 'IPv6 解析'),
-          ]),
-          group(
-            'DNS 服务器与映射',
-            [
-              servers('nameserver', '默认 DNS'),
-              servers('fallback', '备用 DNS'),
-              servers('default-nameserver', '基础 DNS'),
-              servers('proxy-server-nameserver', '节点域名 DNS'),
-              mapping('dns.nameserver-policy', '域名解析策略'),
-              mapping('hosts', '自定义 Hosts'),
-            ],
-            action: TextButton(
-              onPressed: edit.presets,
-              child: const Text('套用常用预设'),
-            ),
-          ),
-          group('解析行为', [
-            toggle('respect-rules', '遵循分流规则'),
-            toggle('prefer-h3', '优先 HTTP/3'),
-            toggle('use-hosts', '启用自定义 Hosts'),
-            toggle('use-system-hosts', '启用系统 Hosts'),
-            if (all)
-              ConfigSwitchTile(
-                title: '追加系统 DNS',
-                subtitle: 'append-system-dns',
-                value: ref.watch(networkSettingProvider).appendSystemDns,
-                onChanged: (enabled) => ref
-                    .read(networkSettingProvider.notifier)
-                    .update((old) => old.copyWith(appendSystemDns: enabled)),
-              ),
-          ]),
-        ],
-      ),
-    );
+          toggle('ipv6', 'IPv6 解析'),
+          if (!data.readOnly)
+            ConfigSelectTile(title: '套用常用预设', onTap: edit.presets),
+          servers('nameserver', '默认 DNS'),
+          servers('fallback', '备用 DNS'),
+          servers('default-nameserver', '基础 DNS'),
+          servers('proxy-server-nameserver', '节点域名 DNS'),
+          mapping('dns.nameserver-policy', '域名解析策略'),
+          mapping('hosts', '自定义 Hosts'),
+          toggle('respect-rules', '遵循分流规则'),
+          toggle('prefer-h3', '优先 HTTP/3'),
+          toggle('use-hosts', '启用自定义 Hosts'),
+          toggle('use-system-hosts', '启用系统 Hosts'),
+        ]),
+    ];
   }
 }
