@@ -2,64 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'hero_identity.dart';
-
 /// The three density modes used by every dashboard surface.
 enum DashboardDensity { compact, regular, wide }
-
-@immutable
-class DashboardPageHeightAllocation {
-  const DashboardPageHeightAllocation({
-    required this.heroHeight,
-    required this.networkHeight,
-    required this.networkContentExpansionFraction,
-  });
-
-  final double heroHeight;
-  final double networkHeight;
-  final double networkContentExpansionFraction;
-
-  bool get hasHeroExpansion => networkContentExpansionFraction > 0;
-}
-
-@immutable
-class DashboardHeroContentLayout {
-  const DashboardHeroContentLayout({
-    required this.topRowToModeGap,
-    required this.modeCardHeight,
-    required this.controlsTopGap,
-    required this.controlsGap,
-  });
-
-  final double topRowToModeGap;
-  final double modeCardHeight;
-  final double controlsTopGap;
-  final double controlsGap;
-}
-
-class DashboardHeroLayoutCalculator {
-  const DashboardHeroLayoutCalculator._();
-
-  static DashboardHeroContentLayout layoutFor({
-    required DashboardResponsiveLayout responsiveLayout,
-    required double availableOuterHeight,
-    bool sessionRow = heroIdentityEnabled,
-  }) {
-    final naturalOuterHeight = responsiveLayout.heroNaturalHeight;
-    final extraHeight = math.max(0, availableOuterHeight - naturalOuterHeight);
-
-    return DashboardHeroContentLayout(
-      topRowToModeGap:
-          responsiveLayout.legacy(sessionRow ? 4 : 16) + extraHeight * 0.32,
-      modeCardHeight:
-          responsiveLayout.statusHeight(sessionRow) + extraHeight * 0.38,
-      controlsTopGap:
-          responsiveLayout.legacy(sessionRow ? 0 : 12) + extraHeight * 0.16,
-      controlsGap:
-          responsiveLayout.legacy(sessionRow ? 4 : 12) + extraHeight * 0.14,
-    );
-  }
-}
 
 /// Immutable, page-level responsive contract for the dashboard.
 ///
@@ -87,11 +31,6 @@ class DashboardResponsiveLayout {
   static const double wideBreakpoint = 600;
   static const double wideContentMaxWidth = 520;
   static const double reflowCardInnerWidth = 230;
-  static const double scrollEndBottomGap = 30;
-  static const double viewportExpansionRampHeight = 48;
-  static const double maxHeroExpansion = 24;
-  static const double maxNetworkExpansion = 60;
-  static const double heroExtraHeightFraction = 0.34;
 
   final DashboardDensity density;
   final double viewportWidth;
@@ -112,14 +51,6 @@ class DashboardResponsiveLayout {
       requiresReflow ||
       textScale > 1.2 ||
       (textScale > 1.15 && cardInnerWidth < 300);
-
-  double get controlHeight =>
-      math.max(legacy(34), 20 * textScale + geometry(8));
-
-  // Keep the glass strip slim without shrinking the three tap targets.
-  double get modeTrackHeight => math.max(34, controlHeight);
-  double get modeHitHeight => math.max(44, modeTrackHeight);
-  double get proxyFieldsHeight => math.max(44, 22 * textScale + 8);
 
   /// Visual height shared by the mode track and the group/node plate so the
   /// two dock rows stay optically level at every text scale. Deriving both
@@ -150,61 +81,6 @@ class DashboardResponsiveLayout {
   /// All three plates share a visual height, including at large text scales.
   double get heroStatusHeight => controlRowHeight;
 
-  double get maxDashboardExpansion =>
-      geometry(maxHeroExpansion + maxNetworkExpansion);
-
-  /// FHD and WQHD use different physical pixel densities on the same phone,
-  /// but their default logical viewport is identical.  Expansion therefore
-  /// follows available logical height rather than physical density.
-  double get viewportExpansionFraction {
-    if (isWide || requiresReflow) return 0;
-    return ((viewportHeight - referenceViewportHeight) /
-            viewportExpansionRampHeight)
-        .clamp(0.0, 1.0)
-        .toDouble();
-  }
-
-  DashboardPageHeightAllocation resolvePageHeightAllocation({
-    required double availableContentHeight,
-    required double networkNaturalHeight,
-  }) {
-    final naturalContentHeight =
-        heroNaturalHeight + cardGap + networkNaturalHeight;
-    final resolvedContentHeight = math.max(
-      availableContentHeight,
-      naturalContentHeight,
-    );
-    final surplusHeight = resolvedContentHeight - naturalContentHeight;
-    final expansionFraction = viewportExpansionFraction;
-
-    if (expansionFraction <= 0) {
-      return DashboardPageHeightAllocation(
-        heroHeight: heroNaturalHeight,
-        networkHeight: math.max(
-          networkNaturalHeight,
-          resolvedContentHeight - heroNaturalHeight - cardGap,
-        ),
-        networkContentExpansionFraction: 0,
-      );
-    }
-
-    if (surplusHeight <= maxDashboardExpansion) {
-      final heroExtraHeight =
-          surplusHeight * heroExtraHeightFraction * expansionFraction;
-      return DashboardPageHeightAllocation(
-        heroHeight: heroNaturalHeight + heroExtraHeight,
-        networkHeight: networkNaturalHeight + surplusHeight - heroExtraHeight,
-        networkContentExpansionFraction: expansionFraction,
-      );
-    }
-
-    return DashboardPageHeightAllocation(
-      heroHeight: heroNaturalHeight,
-      networkHeight: networkNaturalHeight,
-      networkContentExpansionFraction: 0,
-    );
-  }
-
   /// Scales a visual token whose reference value is measured on the 384dp
   /// reference viewport.
   double geometry(double referenceValue) => referenceValue * geometryScale;
@@ -219,42 +95,6 @@ class DashboardResponsiveLayout {
 
   double get cardRadius => geometry(26);
   double get cardHorizontalPadding => geometry(18);
-
-  /// Status strip height. The session row no longer reserves room for network
-  /// transport or elapsed time — neither appears in the strip any more.
-  double statusHeight(bool sessionRow) =>
-      sessionRow ? heroStatusHeight : legacy(80);
-
-  /// Natural hero height derived from the rows it actually lays out. The old
-  /// formula reserved 90 dp for a 48 dp strip and a fixed 252 dp total, which
-  /// left a slab of dead space at the card's foot on taller viewports.
-  double get heroNaturalHeight {
-    final topRow = legacy(heroIdentityEnabled ? 44 : 28);
-    final reflowExtra = requiresReflow ? legacy(36) : 0.0;
-    final textExtra = requiresReflow
-        ? legacy(48) * math.max(0, textScale - 1)
-        : 0.0;
-    if (heroIdentityEnabled) {
-      return heroCardPadding +
-          topRow +
-          reflowExtra +
-          textExtra +
-          heroRowGap +
-          heroStatusHeight +
-          (heroRowGap - controlInset) +
-          controlHitHeight +
-          dockRowGap +
-          controlHitHeight +
-          heroCardPaddingBottom;
-    }
-    return legacy(18) +
-        topRow +
-        reflowExtra +
-        textExtra +
-        legacy(16) +
-        statusHeight(false) +
-        legacy(12 + 34 + 10 + 34 + 16);
-  }
 
   factory DashboardResponsiveLayout.fromViewport({
     required double viewportWidth,

@@ -6,8 +6,6 @@ import 'package:fl_clash/plugins/phase4_perf.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_timing.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -86,7 +84,7 @@ class _HomePageState extends State<HomePage> {
                 },
               );
               if (isMobile) {
-                final mobile = AnnotatedRegion<SystemUiOverlayStyle>(
+                return AnnotatedRegion<SystemUiOverlayStyle>(
                   value: SystemUiOverlayStyle(
                     statusBarColor: surge.background,
                     statusBarIconBrightness: Brightness.dark,
@@ -123,9 +121,6 @@ class _HomePageState extends State<HomePage> {
                     ],
                   ),
                 );
-                return navShapeEnabled
-                    ? NavShapeScope(shape: navShape, child: mobile)
-                    : mobile;
               } else {
                 return child!;
               }
@@ -138,6 +133,7 @@ class _HomePageState extends State<HomePage> {
                 final isMobile = ref.watch(isMobileViewProvider);
                 return _HomePageView(
                   key: _homePageViewKey,
+                  isMobile: isMobile,
                   pageProgress: _pageProgress,
                   navigationItems: navigationItems,
                   pageBuilder: (_, index) {
@@ -172,12 +168,14 @@ class _HomePageState extends State<HomePage> {
 }
 
 class _HomePageView extends ConsumerStatefulWidget {
+  final bool isMobile;
   final ValueNotifier<double?> pageProgress;
   final IndexedWidgetBuilder pageBuilder;
   final List<NavigationItem> navigationItems;
 
   const _HomePageView({
     super.key,
+    required this.isMobile,
     required this.pageProgress,
     required this.pageBuilder,
     required this.navigationItems,
@@ -191,7 +189,6 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   late PageController _pageController;
   int _pageRequest = 0;
   final _pendingResets = <PageLabel>{};
-  bool _base = false;
   bool _reduceMotion = false;
   double? _lastPage;
   Duration _lastFrame = Duration.zero;
@@ -226,9 +223,8 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _base = NavShapeScope.of(context) == NavShape.base;
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (!_base || _reduceMotion) _stopTracking();
+    if (_reduceMotion) _stopTracking();
   }
 
   void _stopTracking() {
@@ -261,7 +257,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
     _lastFrame = frame;
     _lastPage = page;
     if (widget.pageProgress.value == page) return;
-    // A change of shape or item count can interrupt a scroll during layout.
+    // A change of window size or item count can interrupt a scroll during layout.
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -275,6 +271,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   @override
   void didUpdateWidget(covariant _HomePageView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isMobile && !widget.isMobile) _stopTracking();
     if (oldWidget.navigationItems.length != widget.navigationItems.length) {
       _updatePageController();
     }
@@ -301,10 +298,8 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
     }
     final request = ++_pageRequest;
     final isMobile = ref.read(isMobileViewProvider);
-    final base = _base && isMobile;
-    final shouldAnimate =
-        isMobile && !ignoreAnimateTo && !_reduceMotion;
-    final page = base && shouldAnimate && _pageController.hasClients
+    final shouldAnimate = isMobile && !ignoreAnimateTo && !_reduceMotion;
+    final page = shouldAnimate && _pageController.hasClients
         ? _pageController.page
         : null;
     final timing = page == null
@@ -315,7 +310,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
           );
     _publishPage(page);
     if (previous != null) {
-      if (base && shouldAnimate) {
+      if (shouldAnimate) {
         // Keep the outgoing list still until the last tap settles.
         _pendingResets.add(previous);
       } else {

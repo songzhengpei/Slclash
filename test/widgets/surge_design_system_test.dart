@@ -194,25 +194,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(AnimatedPositioned), findsOneWidget);
-        expect(
-          tester.widget<Icon>(find.byIcon(SurgeIcons.dashboardFilled)).color,
-          surge.primary,
-        );
-        expect(
-          tester.widget<Icon>(find.byIcon(SurgeIcons.proxiesOutlined)).color,
-          surge.textSecondary,
-        );
-        final navDecoration = tester
-            .widgetList<DecoratedBox>(find.byType(DecoratedBox))
-            .map((widget) => widget.decoration)
-            .whereType<BoxDecoration>()
-            .singleWhere(
-              (decoration) =>
-                  decoration.color ==
-                  Color.alphaBlend(surge.navBar, surge.background),
-            );
-        expect(navDecoration.border!.top.color, surge.separator);
+        expect(find.byType(BackdropFilter), findsOneWidget);
+        expect(find.byIcon(SurgeIcons.dashboardFilled), findsOneWidget);
+        expect(find.byIcon(SurgeIcons.proxiesOutlined), findsOneWidget);
+        final tabs = find.byType(InkWell);
+        expect(tabs, findsNWidgets(2));
+        for (final index in [0, 1]) {
+          expect(
+            tester.getSemantics(tabs.at(index)).getSemanticsData().flagsCollection.isSelected,
+            index == 0 ? Tristate.isTrue : Tristate.isFalse,
+          );
+        }
       }
     });
 
@@ -579,8 +571,8 @@ void main() {
       final bottomNav = File(
         'lib/widgets/surge/surge_bottom_nav.dart',
       ).readAsStringSync();
-      expect(bottomNav, contains('AnimatedPositioned'));
-      expect(bottomNav, contains('selected ? surge.primary'));
+      expect(bottomNav, contains('_movingBase('));
+      expect(bottomNav, contains('_BasePalette('));
 
       final profiles = File(
         'lib/views/profiles/profiles.dart',
@@ -596,16 +588,16 @@ void main() {
       expect(application, contains('semantic.state.toggleActive'));
       expect(application, contains('semantic.state.onToggleActive'));
 
-      expect(dashboard, contains('semantic.state.heroStart'));
-      expect(dashboard, contains('semantic.state.heroPause'));
-      expect(dashboard, contains('semantic.state.heroStop'));
-      expect(dashboard, contains('semantic.state.onHeroAction'));
+      expect(dashboard, contains('palette.start'));
+      expect(dashboard, contains('palette.resume'));
+      expect(dashboard, contains('palette.stop'));
+      expect(dashboard, contains('palette.onAction'));
 
       final dashboardCard = File(
         'lib/views/dashboard/widgets/surge_dashboard_card.dart',
       ).readAsStringSync();
       final overviewCard = File(
-        'lib/views/dashboard/widgets/network_overview_card.dart',
+        'lib/views/dashboard/widgets/overview_blocks.dart',
       ).readAsStringSync();
       String compact(String source) => source.replaceAll(RegExp(r'\s+'), '');
       expect(
@@ -615,13 +607,8 @@ void main() {
           'color:iconColor??(useR49?surge.textPrimary:surge.primary),',
         ),
       );
-      expect(
-        compact(overviewCard),
-        contains(
-          'color:useR49?(isStart?surge.textPrimary:surge.textSecondary)'
-          ':(isStart?surge.primary:surge.inactive),',
-        ),
-      );
+      expect(compact(overviewCard), contains('finalup=surge.dashboardSecondary;'));
+      expect(compact(overviewCard), contains('finaldown=surge.dashboardPrimary;'));
       final networkDetection = File(
         'lib/views/dashboard/widgets/network_detection.dart',
       ).readAsStringSync();

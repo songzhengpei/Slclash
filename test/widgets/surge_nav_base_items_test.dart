@@ -5,8 +5,6 @@ import 'package:fl_clash/models/config.dart' show dynamicColorSchemeVariants;
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:fl_clash/widgets/surge/surge_selection_lens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
@@ -63,6 +61,7 @@ void main() {
       final surface = Color.alphaBlend(surge.navBar, surge.background);
       Widget host(int index, {bool glass04 = false}) {
         final nav = SurgeBottomNav(
+          glass04: glass04,
           currentIndex: index,
           pageProgress: progress,
           items: [
@@ -87,19 +86,7 @@ void main() {
               width: 384,
               child: MediaQuery(
                 data: const MediaQueryData(size: Size(384, 600)),
-                child: NavShapeScope(
-                  shape: NavShape.base,
-                  child: GestureDetector(
-                    onLongPress: () => holds++,
-                    child: Builder(
-                      builder: (context) => nav.buildForFinish(
-                        context,
-                        NavFinish.glass,
-                        glass04: glass04,
-                      ),
-                    ),
-                  ),
-                ),
+                child: GestureDetector(onLongPress: () => holds++, child: nav),
               ),
             ),
           ),
@@ -278,22 +265,20 @@ void main() {
               size: const Size(384, 600),
               disableAnimations: reduced,
             ),
-            child: NavShapeScope(
-              shape: NavShape.base,
-              child: Builder(
-                builder: (context) => SurgeBottomNav(
-                  currentIndex: index,
-                  pageProgress: progress,
-                  onTap: taps.add,
-                  items: [
-                    for (final label in ['首页', '代理', '订阅', '工具'])
-                      SurgeBottomNavItem(
-                        icon: Icons.home,
-                        iconOutlined: Icons.home_outlined,
-                        label: label,
-                      ),
-                  ],
-                ).buildForFinish(context, NavFinish.glass, glass04: true),
+            child: Builder(
+              builder: (context) => SurgeBottomNav(
+                currentIndex: index,
+                pageProgress: progress,
+                onTap: taps.add,
+                items: [
+                  for (final label in ['首页', '代理', '订阅', '工具'])
+                    SurgeBottomNavItem(
+                      icon: Icons.home,
+                      iconOutlined: Icons.home_outlined,
+                      label: label,
+                    ),
+                ],
+                glass04: true,
               ),
             ),
           ),
@@ -411,37 +396,29 @@ void main() {
                   textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
                   child: MediaQuery(
                     data: MediaQueryData(disableAnimations: disabled),
-                    child: NavShapeScope(
-                      shape: NavShape.base,
-                      child: Builder(
-                        builder: (context) {
-                          final nav = SurgeBottomNav(
-                            currentIndex: index,
-                            pageProgress: progress,
-                            items: [
-                              for (final label in [
-                                '首页',
-                                '代理',
-                                '订阅',
-                                'Preferences',
-                              ])
-                                SurgeBottomNavItem(
-                                  icon: Icons.home,
-                                  iconOutlined: Icons.home_outlined,
-                                  label: label,
-                                ),
-                            ],
-                            onTap: taps.add,
-                          );
-                          return lens
-                              ? nav.buildForFinish(
-                                  context,
-                                  NavFinish.glass,
-                                  glass04: true,
-                                )
-                              : nav;
-                        },
-                      ),
+                    child: Builder(
+                      builder: (context) {
+                        final nav = SurgeBottomNav(
+                          glass04: lens,
+                          currentIndex: index,
+                          pageProgress: progress,
+                          items: [
+                            for (final label in [
+                              '首页',
+                              '代理',
+                              '订阅',
+                              'Preferences',
+                            ])
+                              SurgeBottomNavItem(
+                                icon: Icons.home,
+                                iconOutlined: Icons.home_outlined,
+                                label: label,
+                              ),
+                          ],
+                          onTap: taps.add,
+                        );
+                        return nav;
+                      },
                     ),
                   ),
                 ),

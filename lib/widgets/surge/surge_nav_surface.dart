@@ -1,23 +1,19 @@
 part of 'surge_bottom_nav.dart';
 
-const _sigma = 9.0;
 const _fadeHeight = 12.0;
 
 LinearGradient _baseGradient(
   Color color,
   SurgeTheme surge,
   bool dark, {
-  required bool glass,
   required bool lightGlass,
   required double height,
 }) {
   final tint = Color.lerp(color, surge.fill, dark ? 0.28 : 0.35)!;
   final alpha = lightGlass
       ? SurgeGlass.navigationTint(dark)
-      : glass
-      ? (dark ? 0.76 : 0.72)
-      : 1.0;
-  final highlight = glass ? (dark ? 0.018 : 0.18) : 0.0;
+      : (dark ? 0.76 : 0.72);
+  final highlight = dark ? 0.018 : 0.18;
   final top = Color.alphaBlend(
     Colors.white.withValues(alpha: highlight),
     tint.withValues(alpha: lightGlass ? SurgeGlass.tint(dark) : alpha),
@@ -89,158 +85,63 @@ class _NavShoulder extends CustomPainter {
 Widget _navSurface(
   BuildContext context, {
   required bool glass04,
-  required NavFinish finish,
-  required NavShape shape,
   required SurgeTheme surge,
   required Color color,
   required bool isDark,
   required Widget child,
 }) {
   final screen = MediaQuery.sizeOf(context).width;
-  final base = shape == NavShape.base;
-  final glass = finish == NavFinish.glass;
-  final inset = base ? 0.0 : SurgeBottomNavLayout.horizontalInset;
-  final radius = base
-      ? const BorderRadius.vertical(top: Radius.circular(22))
-      : BorderRadius.circular(26);
+  const radius = BorderRadius.vertical(top: Radius.circular(22));
   final safe = MediaQuery.viewPaddingOf(context).bottom;
-  final bottom = base
-      ? math.max(9.0, safe)
-      : SurgeBottomNavLayout.navBottomInsetFor(safe);
-  final width = math.max(screen - inset * 2, 0.0);
-  final baseGlass = base && glass;
-  final lightGlass = glass04 && baseGlass;
-  final surfaceHeight = SurgeBottomNavLayout.height + (base ? bottom : 0);
-  final border = Border.all(
-    color: surge.separator,
-    width: surge.spacing.hairline,
-  );
-  final shadows = [
-    BoxShadow(
-      color: surge.shadow.withValues(alpha: glass ? 0.08 : 0.14),
-      blurRadius: 4,
-      offset: const Offset(0, 1),
-    ),
-    BoxShadow(
-      color: surge.shadow.withValues(alpha: glass ? 0.045 : 0.06),
-      blurRadius: glass ? 7 : 8,
-      offset: const Offset(0, 3),
-    ),
-  ];
-
-  // Full-width materials also cover the system inset. Keep that paint layer
-  // independent of hit testing, especially below the navigation targets.
-  final body = base ? const SizedBox.expand() : child;
-  Widget content = body;
-  if (glass || base) {
-    final tint = color.withValues(alpha: isDark ? 0.68 : 0.65);
-    content = DecoratedBox(
+  final bottom = math.max(9.0, safe);
+  final width = math.max(screen, 0.0);
+  final surfaceHeight = SurgeBottomNavLayout.height + bottom;
+  final content = BackdropFilter(
+    filter: glass04
+        ? SurgeGlass.filter
+        : ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+    child: DecoratedBox(
       decoration: BoxDecoration(
-        gradient: base
-            ? _baseGradient(
-                color,
-                surge,
-                isDark,
-                glass: glass,
-                lightGlass: lightGlass,
-                height: surfaceHeight,
-              )
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.alphaBlend(
-                    Colors.white.withValues(alpha: isDark ? 0.065 : 0.26),
-                    tint,
-                  ),
-                  tint,
-                  Color.alphaBlend(
-                    Colors.black.withValues(alpha: isDark ? 0.06 : 0.035),
-                    tint,
-                  ),
-                ],
-              ),
-      ),
-      child: body,
-    );
-    if (glass) {
-      final sigma = baseGlass ? 12.0 : _sigma;
-      content = BackdropFilter(
-        filter: lightGlass
-            ? SurgeGlass.filter
-            : ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: content,
-      );
-    }
-    if (!base) {
-      content = DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          border: border,
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: isDark ? 0.19 : 0.82),
-              Colors.white.withValues(alpha: 0),
-            ],
-            stops: const [0, 0.045],
-          ),
-        ),
-        child: content,
-      );
-    }
-  }
-  final bar = base
-      ? SizedBox(
+        gradient: _baseGradient(
+          color,
+          surge,
+          isDark,
+          lightGlass: glass04,
           height: surfaceHeight,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                top: -_fadeHeight,
-                child: CustomPaint(
-                  foregroundPainter: _NavShoulder(
-                    radius.topLeft,
-                    surge.separator,
-                    surge.shadow.withValues(alpha: isDark ? 0.18 : 0.075),
-                    surge.spacing.hairline,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: _fadeHeight),
-                    child: IgnorePointer(
-                      child: ClipRRect(borderRadius: radius, child: content),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.only(top: (bottom - safe) / 2),
-                child: child,
-              ),
-            ],
-          ),
-        )
-      : Padding(
-          padding: EdgeInsets.fromLTRB(inset, 0, inset, bottom),
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              width: width,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: glass ? null : color,
-                  borderRadius: radius,
-                  border: glass ? null : border,
-                  boxShadow: shadows,
-                ),
+        ),
+      ),
+      child: const SizedBox.expand(),
+    ),
+  );
+  final bar = SizedBox(
+    height: surfaceHeight,
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          top: -_fadeHeight,
+          child: CustomPaint(
+            foregroundPainter: _NavShoulder(
+              radius.topLeft,
+              surge.separator,
+              surge.shadow.withValues(alpha: isDark ? 0.18 : 0.075),
+              surge.spacing.hairline,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: _fadeHeight),
+              child: IgnorePointer(
                 child: ClipRRect(borderRadius: radius, child: content),
               ),
             ),
           ),
-        );
-  if (finish == NavFinish.original && shape == NavShape.original) return bar;
+        ),
+        Padding(
+          padding: EdgeInsets.only(top: (bottom - safe) / 2),
+          child: child,
+        ),
+      ],
+    ),
+  );
   return Stack(
     clipBehavior: Clip.none,
     children: [
@@ -253,10 +154,10 @@ Widget _navSurface(
           child: CustomPaint(
             painter: _NavFade(
               surge.background,
-              glass ? width : 0,
+              width,
               surfaceHeight,
               radius,
-              fadeEnd: _fadeHeight - (base ? 4.5 : 2),
+              fadeEnd: _fadeHeight - 4.5,
             ),
           ),
         ),

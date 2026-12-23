@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,7 +54,6 @@ void main() {
     expect(useR49, isFalse);
     expect(useR53, isFalse);
     expect(useR54, isFalse);
-    expect(overviewChartEnabled, isFalse);
     expect(SurgeGlass.enabled, isFalse);
   });
 

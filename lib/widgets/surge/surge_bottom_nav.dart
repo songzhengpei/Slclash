@@ -9,8 +9,6 @@ import 'package:flutter/rendering.dart';
 
 import 'surge_glass.dart';
 import 'surge_motion.dart';
-import 'surge_nav_shape.dart';
-import 'surge_nav_shape_scope.dart';
 import 'surge_selection_lens.dart';
 import 'surge_theme_extension.dart';
 
@@ -22,7 +20,6 @@ class SurgeBottomNavLayout {
   const SurgeBottomNavLayout._();
 
   static const double height = 56;
-  static const double horizontalInset = 21;
   static const double noGestureBottomInset = 12;
   static const double contentGap = 9;
 
@@ -68,58 +65,27 @@ class SurgeBottomNav extends StatelessWidget {
     required this.items,
     required this.onTap,
     this.pageProgress,
+    this.glass04 = SurgeGlass.enabled,
   });
 
   final int currentIndex;
   final List<SurgeBottomNavItem> items;
   final ValueChanged<int> onTap;
   final ValueListenable<double?>? pageProgress;
+  final bool glass04;
 
   @override
   Widget build(BuildContext context) {
-    return _buildBar(
-      context,
-      navFinishEnabled ? NavFinish.glass : NavFinish.original,
-    );
-  }
-
-  @visibleForTesting
-  Widget buildForFinish(
-    BuildContext context,
-    NavFinish finish, {
-    bool glass04 = SurgeGlass.enabled,
-  }) => _buildBar(context, finish, glass04: glass04);
-
-  Widget _buildBar(
-    BuildContext context,
-    NavFinish finish, {
-    bool glass04 = SurgeGlass.enabled,
-  }) {
     final surge = SurgeTheme.of(context);
-    final shape = NavShapeScope.of(context);
     final navSurface = Color.alphaBlend(surge.navBar, surge.background);
     final isDark =
         ThemeData.estimateBrightnessForColor(navSurface) == Brightness.dark;
-    final polished = finish == NavFinish.glass;
-    final selectedSurface = Color.alphaBlend(
-      surge.textPrimary.withValues(
-        alpha: polished ? (isDark ? 0.13 : 0.115) : 0.065,
-      ),
+    final palette = _BasePalette(
+      surge,
       navSurface,
+      dark: isDark,
+      lightGlass: glass04,
     );
-    final selectedBorder = surge.textPrimary.withValues(
-      alpha: polished ? 0.14 : 0.10,
-    );
-
-    final palette = switch (shape) {
-      NavShape.base => _BasePalette(
-        surge,
-        navSurface,
-        dark: isDark,
-        lightGlass: glass04 && finish == NavFinish.glass,
-      ),
-      NavShape.original => null,
-    };
     Widget destinations({bool moving = false}) => Row(
       children: [
         for (var index = 0; index < items.length; index++)
@@ -138,84 +104,26 @@ class SurgeBottomNav extends StatelessWidget {
     return _navSurface(
       context,
       glass04: glass04,
-      finish: finish,
-      shape: shape,
       color: navSurface,
       isDark: isDark,
       surge: surge,
       child: SizedBox(
         height: SurgeBottomNavLayout.height,
         child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: shape == NavShape.base ? 16 : 10,
-          ),
-          child: shape == NavShape.base && items.isNotEmpty
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: items.isNotEmpty
               ? _movingBase(
                   context,
                   index: currentIndex,
                   pageProgress: pageProgress,
                   items: items,
-                  palette: palette!,
+                  palette: palette,
                   dark: isDark,
-                  lens: glass04 && finish == NavFinish.glass,
+                  lens: glass04,
                   resting: destinations(),
                   moving: destinations(moving: true),
                 )
-              : shape == NavShape.base
-              ? destinations()
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    final itemWidth = constraints.maxWidth / items.length;
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        AnimatedPositioned(
-                          left: itemWidth * currentIndex,
-                          top: 5,
-                          bottom: 5,
-                          width: itemWidth,
-                          duration: SurgeMotion.container,
-                          curve: SurgeMotion.stateCurve,
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Positioned.fill(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: selectedSurface,
-                                    borderRadius: BorderRadius.circular(21),
-                                    border: Border.all(
-                                      color: selectedBorder,
-                                      width: 0.5,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (!isDark)
-                                Positioned(
-                                  left: 14,
-                                  right: 14,
-                                  top: 1,
-                                  height: 1,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Colors.white.withValues(alpha: 0.14),
-                                          Colors.white.withValues(alpha: 0.0),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        destinations(),
-                      ],
-                    );
-                  },
-                ),
+              : destinations(),
         ),
       ),
     );
@@ -231,7 +139,7 @@ class _SurgeBottomNavTile extends StatelessWidget {
     required this.onTap,
   });
 
-  final _BasePalette? palette;
+  final _BasePalette palette;
   final SurgeBottomNavItem item;
   final bool selected;
   final bool moving;
@@ -239,7 +147,6 @@ class _SurgeBottomNavTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = palette;
     final tile = Material(
       color: Colors.transparent,
       child: InkWell(
@@ -250,42 +157,9 @@ class _SurgeBottomNavTile extends StatelessWidget {
         hoverColor: Colors.transparent,
         focusColor: Colors.transparent,
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-        child: colors == null
-            ? _standardContent(context)
-            : _baseContent(context, item, selected && !moving, colors),
+        child: _baseContent(context, item, selected && !moving, palette),
       ),
     );
-    return colors == null ? tile : Semantics(selected: selected, child: tile);
-  }
-
-  Widget _standardContent(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final color = selected ? surge.primary : surge.textSecondary;
-    final iconData = selected ? item.icon : item.iconOutlined;
-    final label = Text(
-      item.label,
-      maxLines: 2,
-      textAlign: TextAlign.center,
-      style:
-          (selected
-                  ? context.typography.selectedNavigationLabel
-                  : context.typography.navigationLabel)
-              .copyWith(color: color),
-    );
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SlIcon(
-            iconData,
-            color: color,
-            size: SurgeIconSize.navigation,
-            duotone: false,
-          ),
-          const SizedBox(height: 5),
-          label,
-        ],
-      ),
-    );
+    return Semantics(selected: selected, child: tile);
   }
 }

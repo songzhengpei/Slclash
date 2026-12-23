@@ -37,12 +37,7 @@ class OverviewModuleBlock extends StatelessWidget {
               onRetest: null,
               direct: false,
             )
-          : _OverviewLatencyHost(
-              layout: layout,
-              stationRow: true,
-              modern: true,
-              preview: preview,
-            );
+          : _OverviewLatencyHost(layout: layout, preview: preview);
     }
     final padding = module.span == BentoSpan.half
         ? DashboardTileGrid.padding(layout)

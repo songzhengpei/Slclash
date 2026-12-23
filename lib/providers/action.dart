@@ -1011,14 +1011,14 @@ class SetupAction extends _$SetupAction {
     );
     ref.listen(currentPageLabelProvider, (prev, next) {
       if (prev != next) {
-        if (overviewChartEnabled && prev == PageLabel.dashboard) {
+        if (prev == PageLabel.dashboard) {
           unawaited(dashboardRecorder.flush());
         }
         _restartUiStatsTimerIfNeeded();
       }
     });
     ref.listen(appForegroundProvider, (prev, next) {
-      if (overviewChartEnabled && !next) unawaited(dashboardRecorder.flush());
+      if (!next) unawaited(dashboardRecorder.flush());
       if (prev != next) reconcileUiStatsTimerIfNeeded();
     });
     ref.listen(isStartProvider, (prev, next) {
@@ -1030,10 +1030,8 @@ class SetupAction extends _$SetupAction {
     ref.onDispose(() {
       _updateTimer?.cancel();
       _updateTimer = null;
-      if (overviewChartEnabled) {
-        _uiStatsRequest = null;
-        overviewTrafficHistory.syncSession(null, null);
-      }
+      _uiStatsRequest = null;
+      overviewTrafficHistory.syncSession(null, null);
     });
   }
 
@@ -1100,9 +1098,7 @@ class SetupAction extends _$SetupAction {
     final request = _uiStatsRequest = Object();
     final statsIntent = _lifecycle.generation;
     final statsStartTime = startTime;
-    final chartGeneration = overviewChartEnabled
-        ? overviewTrafficHistory.generation
-        : 0;
+    final chartGeneration = overviewTrafficHistory.generation;
     try {
       final now = DateTime.now();
 
@@ -1118,9 +1114,8 @@ class SetupAction extends _$SetupAction {
           !_lifecycle.isCurrent(statsIntent) ||
           startTime != statsStartTime ||
           !_shouldUiStatsTimerRun ||
-          (overviewChartEnabled &&
-              (!_isDashboardActive ||
-                  chartGeneration != overviewTrafficHistory.generation))) {
+          !_isDashboardActive ||
+          chartGeneration != overviewTrafficHistory.generation) {
         return;
       }
       // Runtime is independent of traffic availability.
@@ -1136,7 +1131,7 @@ class SetupAction extends _$SetupAction {
 
       // 1. Speed text: every tick (1s) — lightweight ValueNotifier, no Provider rebuild
       currentSpeedNotifier.value = snapshot.traffic;
-      if (overviewChartEnabled && _isDashboardActive) {
+      if (_isDashboardActive) {
         overviewTrafficHistory.append(chartGeneration, snapshot.traffic);
         if (statsStartTime != null && _sessionState == 'RUNNING') {
           unawaited(dashboardRecorder.observe(
@@ -1161,23 +1156,19 @@ class SetupAction extends _$SetupAction {
         _lastTotalTrafficUpdateAt,
         _totalTrafficUpdateInterval,
       );
-      if (overviewChartEnabled || scheduled) {
-        final currentTotal = ref.read(totalTrafficProvider);
-        final publish =
-            !overviewChartEnabled ||
-            _overviewTiming.shouldPublish(
-              scheduled: scheduled,
-              current: currentTotal,
-              next: snapshot.totalTraffic,
-            );
-        if (publish) {
-          ref.read(overviewTotalScopeProvider.notifier).publish(
-            snapshot.totalTraffic,
-            onlyProxy: onlyStatisticsProxy,
-          );
-        }
-        if (publish && scheduled) _lastTotalTrafficUpdateAt = now;
+      final currentTotal = ref.read(totalTrafficProvider);
+      final publish = _overviewTiming.shouldPublish(
+        scheduled: scheduled,
+        current: currentTotal,
+        next: snapshot.totalTraffic,
+      );
+      if (publish) {
+        ref.read(overviewTotalScopeProvider.notifier).publish(
+          snapshot.totalTraffic,
+          onlyProxy: onlyStatisticsProxy,
+        );
       }
+      if (publish && scheduled) _lastTotalTrafficUpdateAt = now;
 
     } catch (e) {
       commonPrint.log('update ui stats failed: $e', logLevel: LogLevel.warning);
@@ -1215,15 +1206,13 @@ class SetupAction extends _$SetupAction {
   /// Converges the UI-only stats timer from foreground and session truth.
   /// Repeated calls are no-ops once the timer already matches the desired state.
   void reconcileUiStatsTimerIfNeeded() {
-    if (overviewChartEnabled) {
-      final generation = overviewTrafficHistory.generation;
-      overviewTrafficHistory.syncSession(
-        ref.read(isSmartStoppedProvider) ? null : startTime,
-        _nativeSession['sessionId'],
-      );
-      if (generation != overviewTrafficHistory.generation) {
-        _resetOverviewTiming();
-      }
+    final generation = overviewTrafficHistory.generation;
+    overviewTrafficHistory.syncSession(
+      ref.read(isSmartStoppedProvider) ? null : startTime,
+      _nativeSession['sessionId'],
+    );
+    if (generation != overviewTrafficHistory.generation) {
+      _resetOverviewTiming();
     }
     switch (uiStatsTimerEffect(
       shouldRun: _shouldUiStatsTimerRun,
@@ -1257,7 +1246,7 @@ class SetupAction extends _$SetupAction {
     }
     _updateTimer?.cancel();
     _updateTimer = null;
-    if (overviewChartEnabled) _resetOverviewTiming();
+    _resetOverviewTiming();
     _lastChartUpdateAt = null;
     _lastTotalTrafficUpdateAt = null;
     _lastRuntimeUpdateAt = null;
@@ -1286,8 +1275,7 @@ class SetupAction extends _$SetupAction {
       if (observedState is String) {
         _nativeSession = observedSession;
         resourceNativeSession.value = observedSession;
-        if (overviewChartEnabled &&
-            (observedState == 'STOPPED' || observedState == 'PAUSED')) {
+        if (observedState == 'STOPPED' || observedState == 'PAUSED') {
           unawaited(dashboardRecorder.flush(stopped: observedState == 'STOPPED'));
         }
         if (observedState == 'RUNNING') {

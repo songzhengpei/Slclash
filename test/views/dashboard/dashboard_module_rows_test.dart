@@ -17,7 +17,6 @@ import 'package:fl_clash/views/dashboard/dashboard_modules_rows.dart';
 import 'package:fl_clash/views/dashboard/widgets/dashboard_bento_grid.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/views/dashboard/widgets/overview_traffic_chart.dart';
-import 'package:fl_clash/widgets/surge/dashboard_frosted_surface.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -504,7 +503,7 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.byType(OverviewModuleBlock), findsNWidgets(DashboardModule.values.length));
           expect(find.byType(OverviewTrafficBlock), findsOneWidget);
-          expect(find.byType(DashboardFrostedSurface), findsNothing);
+          expect(find.byType(BackdropFilter), findsNothing);
           final chart = tester.widget<OverviewTrafficChart>(
             find.byType(OverviewTrafficChart),
           );
@@ -842,7 +841,7 @@ void main() {
         );
         await tester.pump();
         expect(tester.takeException(), isNull);
-        expect(find.byType(DashboardFrostedSurface), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
         expect(find.text('点按检测'), findsOneWidget);
       }
     },

@@ -3,8 +3,6 @@ import 'dart:ui' as ui;
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -80,6 +78,7 @@ void main() {
         final dark = safe > 0;
         final taps = <int>[];
         final nav = SurgeBottomNav(
+          glass04: glass04,
           currentIndex: 0,
           onTap: taps.add,
           items: [
@@ -124,16 +123,7 @@ void main() {
                           size: const Size(384, 600),
                           viewPadding: EdgeInsets.only(bottom: safe),
                         ),
-                        child: NavShapeScope(
-                          shape: NavShape.base,
-                          child: Builder(
-                            builder: (context) => nav.buildForFinish(
-                              context,
-                              NavFinish.glass,
-                              glass04: glass04,
-                            ),
-                          ),
-                        ),
+                        child: nav,
                       ),
                     ),
                   ],

@@ -474,8 +474,7 @@ void main() {
           session: HeroSession.idle,
           profileLabel: '订阅',
           mode: Mode.rule,
-          dynamicColor: false,
-          fill: const AlwaysStoppedAnimation(1),
+
           onChangeMode: (_) {},
           onAction: () => starts++,
         ),
@@ -524,8 +523,7 @@ void main() {
               session: phase,
               profileLabel: '跨区域订阅 · 长期套餐 02',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -613,8 +611,7 @@ void main() {
               session: session,
               profileLabel: '订阅',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -760,8 +757,7 @@ void main() {
               profileLabel:
                   'Example multi-region subscription with a long name',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -777,7 +773,7 @@ void main() {
         expect(find.text('Rule Mode'), findsNothing);
         expect(status.left, closeTo(strip.left + 34, .1));
         expect(status.right, lessThanOrEqualTo(strip.right - 35.5));
-        expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
+        expect(large.controlRowHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
   });
@@ -807,8 +803,7 @@ void main() {
                 session: session,
                 profileLabel: '跨区域长名称订阅 · 新加坡与香港中转及自动切换 07',
                 mode: mode,
-                dynamicColor: false,
-                fill: const AlwaysStoppedAnimation(1),
+
                 onChangeMode: (_) {},
                 onAction: () {},
               ),
@@ -845,8 +840,7 @@ void main() {
             session: HeroSession.idle,
             profileLabel: 'Example',
             mode: Mode.global,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(0),
+
             onChangeMode: (_) {},
             onAction: () {},
           ),
@@ -888,8 +882,7 @@ void main() {
               session: session,
               profileLabel: 'Example',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -913,7 +906,7 @@ void main() {
             reason: '$session must not surface "$absent"',
           );
         }
-        expect(find.byType(HeroActiveFill), findsNothing);
+
         final height = tester.getSize(find.byType(HeroSessionPanel)).height;
         panelHeight ??= height;
         expect(height, closeTo(panelHeight, .1));
@@ -945,8 +938,7 @@ void main() {
               session: phase,
               profileLabel: name,
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () => taps++,
             ),
@@ -1030,8 +1022,7 @@ void main() {
               session: session,
               profileLabel: '示例订阅',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: modeTaps.add,
               onAction: () {},
             ),
@@ -1123,8 +1114,7 @@ void main() {
             session: HeroSession.active,
             profileLabel: profileName,
             mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
+
             onChangeMode: (_) {},
             onAction: () {},
           ),
@@ -1151,51 +1141,4 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
-
-  testWidgets('legacy panel preserves the settled pill during core attach', (
-    tester,
-  ) async {
-    final sheen = AnimationController(vsync: tester);
-    addTearDown(sheen.dispose);
-    for (final (active, paused, status) in [
-      (false, false, '已断开'),
-      (true, false, '已连接'),
-      (false, true, '已智能暂停'),
-    ]) {
-      await tester.pumpWidget(
-        host(
-          HeroSessionPanel(
-            layout: layout,
-            session: null,
-            profileLabel: 'Example',
-            mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
-            onChangeMode: (_) {},
-            onAction: () {},
-            legacy: (
-              core: CoreStatus.connecting,
-              active: active,
-              paused: paused,
-              resuming: false,
-              connecting: !paused,
-              failed: false,
-              loading: true,
-              button: '启动中',
-              sheen: sheen,
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text(status), findsOneWidget);
-      final arrow = find.byIcon(SurgeIcons.expand).first;
-      final surge = SurgeTheme.of(tester.element(arrow));
-      expect(
-        tester.widget<Icon>(arrow).color,
-        paused ? surge.orange : surge.semantic.connected,
-      );
-      expect(find.byType(HeroIdentityMark), findsNothing);
-    }
-  });
 }

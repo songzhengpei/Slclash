@@ -1,9 +1,5 @@
 import 'package:fl_clash/models/common.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/foundation.dart';
-
-const bool overviewChartEnabled =
-    uiRenewalEnabled && bool.fromEnvironment('SL_OVERVIEW_CHART');
 
 final overviewTrafficHistory = OverviewTrafficHistory();
 

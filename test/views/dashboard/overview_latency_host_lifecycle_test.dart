@@ -4,6 +4,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
+import 'package:fl_clash/views/dashboard/widgets/dashboard_bento_grid.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -19,11 +20,7 @@ DashboardResponsiveLayout _layout(double width) {
   );
 }
 
-Widget _app(
-  DashboardResponsiveLayout layout, {
-  Widget? child,
-  VoidCallback? onEdit,
-}) {
+Widget _app(DashboardResponsiveLayout layout, {Widget? child}) {
   final textTheme = buildSlclashTextTheme();
   final typography = SurgeTypography.fromTextTheme(textTheme);
   return ProviderScope(
@@ -50,7 +47,11 @@ Widget _app(
           width: layout.viewportWidth,
           height: 720,
           child:
-              child ?? SurgeNetworkOverviewCard(layout: layout, onEdit: onEdit),
+              child ??
+              OverviewModuleBlock(
+                layout: layout,
+                module: DashboardModule.latency,
+              ),
         ),
       ),
     ),
@@ -60,17 +61,33 @@ Widget _app(
 void main() {
   setUp(OverviewLatencyHostLifecycle.reset);
 
-  testWidgets('only a long press opens the editor', (tester) async {
-    var edits = 0;
-    await tester.pumpWidget(_app(_layout(384), onEdit: () => edits++));
+  testWidgets('only a long press on the module opens the editor', (
+    tester,
+  ) async {
+    final layout = _layout(384);
+    final edits = <DashboardModule>[];
+    await tester.pumpWidget(
+      _app(
+        layout,
+        child: DashboardBentoGrid(
+          layout: layout,
+          modules: const [DashboardModule.traffic],
+          onLongPressModule: edits.add,
+          tileBuilder: (layout, module) => OverviewModuleBlock(
+            layout: layout,
+            module: module,
+            preview: true,
+            sample: true,
+          ),
+        ),
+      ),
+    );
     await tester.pump();
-    final point =
-        tester.getTopLeft(find.byType(SurgeNetworkOverviewCard)) +
-        const Offset(140, 86);
-    await tester.tapAt(point);
-    expect(edits, 0);
-    await tester.longPressAt(point);
-    expect(edits, 1);
+    final tile = find.byKey(const ValueKey(DashboardModule.traffic));
+    await tester.tap(tile);
+    expect(edits, isEmpty);
+    await tester.longPress(tile);
+    expect(edits, [DashboardModule.traffic]);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
@@ -79,11 +96,6 @@ void main() {
     'delayed preferences and hidden rows never mount a probe, swapping keeps its session',
     (tester) async {
       final layout = _layout(384);
-      final cardLayout = NetworkOverviewCardLayoutCalculator.layoutFor(
-        responsiveLayout: layout,
-        availableOuterHeight: 0,
-        contentExpansionFraction: 0,
-      );
       Future<void> display(
         List<DashboardModule> modules, {
         bool ready = true,
@@ -91,15 +103,16 @@ void main() {
         await tester.pumpWidget(
           _app(
             layout,
-            child: OverviewModuleSlots(
+            child: DashboardBentoGrid(
               layout: layout,
-              cardLayout: cardLayout,
-              modules: modules,
-              ready: ready,
+              modules: ready ? modules : const [],
+              tileBuilder: (layout, module) => module == DashboardModule.latency
+                  ? OverviewModuleBlock(layout: layout, module: module)
+                  : const SizedBox.shrink(),
             ),
           ),
         );
-        await tester.pump();
+        await tester.pumpAndSettle();
       }
 
       const active = [DashboardModule.usage, DashboardModule.latency];
@@ -108,7 +121,7 @@ void main() {
       await display(hidden);
       expect(OverviewLatencyHostLifecycle.mounts, 0);
       await display(active);
-      final station = find.byType(OverviewStationRow);
+      final station = find.byType(OverviewModuleBlock);
       final initial = tester.getTopLeft(station);
       await display(active.reversed.toList());
       expect(tester.getTopLeft(station).dy, lessThan(initial.dy));
@@ -132,7 +145,7 @@ void main() {
       await tester.pumpWidget(_app(_layout(384)));
       await tester.pump();
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(SurgeNetworkOverviewCard)),
+        tester.element(find.byType(OverviewModuleBlock)),
         listen: false,
       );
       for (final (runtime, paused) in <(int?, bool)>[
