@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:fl_clash/plugins/service.dart' show service;
 import 'package:fl_clash/common/media_check_data.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -15,6 +19,141 @@ export 'package:fl_clash/services/dashboard_archive.dart'
 typedef DashboardFields = ({bool runtime, bool ranking, bool rules});
 typedef DashboardRank = ({String name, int bytes});
 typedef DashboardRules = ({int domain, int ip, int other});
+typedef DashboardRuleHits = ({int policy, int direct, int reject, int other});
+typedef DashboardTrafficComposition = ({int proxy, int total});
+
+String _digest(String yaml) => sha256.convert(utf8.encode(yaml)).toString();
+
+// Hash once per acknowledged document, off the UI thread. A replacement,
+// including an identical YAML reinstall, invalidates in-flight samples.
+final _installedSessionProvider = Provider.autoDispose<Future<String>?>((ref) {
+  final generation = overviewTrafficHistory.sessionGeneration;
+  void changed() => ref.invalidateSelf();
+  void sessionChanged() {
+    if (generation != overviewTrafficHistory.sessionGeneration) changed();
+  }
+
+  overviewTrafficHistory.addListener(sessionChanged);
+  settingsRuntimeRecord.addListener(changed);
+  ref.onDispose(() {
+    overviewTrafficHistory.removeListener(sessionChanged);
+    settingsRuntimeRecord.removeListener(changed);
+  });
+  final record = settingsRuntimeRecord.value;
+  if (record == null ||
+      !overviewTrafficHistory.hasSession ||
+      record.config.currentProfileId != ref.watch(currentProfileIdProvider)) {
+    return null;
+  }
+  return compute(_digest, record.yaml);
+});
+
+final dashboardNativeSessionProvider = Provider(
+  (ref) =>
+      () async =>
+          await service?.getSessionSnapshot() ?? const <String, dynamic>{},
+);
+
+bool _enabled(Ref ref) =>
+    ref.watch(appForegroundProvider) &&
+    ref.watch(currentPageLabelProvider) == PageLabel.dashboard &&
+    ref.watch(isStartProvider) &&
+    !ref.watch(isSmartStoppedProvider);
+
+Future<DashboardInsights?> _sampleInstalled(
+  Ref ref,
+  String field,
+  Future<String>? digest,
+  Future<Map<String, dynamic>> Function() snapshot,
+  Future<DashboardInsights?> Function(String) read,
+) async {
+  if (digest == null) return null;
+  final session = overviewTrafficHistory.session;
+  final generation = overviewTrafficHistory.sessionGeneration;
+  final record = settingsRuntimeRecord.value;
+  bool current() =>
+      ref.mounted &&
+      generation == overviewTrafficHistory.sessionGeneration &&
+      identical(record, settingsRuntimeRecord.value);
+  try {
+    final sha = await digest;
+    if (!current()) return null;
+    final native = await snapshot();
+    if (!current() ||
+        native['state'] != 'RUNNING' ||
+        session == null ||
+        session.$2 == null ||
+        native['sessionId'] != session.$2 ||
+        native['startedAt'] != session.$1.millisecondsSinceEpoch) {
+      return null;
+    }
+    final result = await read('$field sha256=$sha');
+    return current() ? result : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+final dashboardRuleHitsProvider =
+    StreamProvider.autoDispose<DashboardRuleHits?>((ref) {
+      if (!_enabled(ref) || ref.watch(effectiveModeProvider) != Mode.rule) {
+        return Stream.value(null);
+      }
+      final digest = ref.watch(_installedSessionProvider);
+      final snapshot = ref.watch(dashboardNativeSessionProvider);
+      final read = ref.watch(dashboardInsightsReaderProvider);
+      final output = StreamController<DashboardRuleHits?>();
+      Timer? timer;
+      var epoch = 0;
+      void stop() {
+        epoch++;
+        timer?.cancel();
+      }
+
+      Future<void> sample() async {
+        final ticket = epoch;
+        final value = await _sampleInstalled(
+          ref,
+          'ruleHits',
+          digest,
+          snapshot,
+          read,
+        );
+        if (!ref.mounted || ticket != epoch) return;
+        output.add(value?.ruleHits);
+        if (digest != null) timer = Timer(const Duration(seconds: 5), sample);
+      }
+
+      ref.onCancel(stop);
+      ref.onResume(sample);
+      ref.onDispose(() {
+        stop();
+        unawaited(output.close());
+      });
+      unawaited(sample());
+      return output.stream;
+    });
+
+final dashboardTrafficCompositionProvider =
+    FutureProvider.autoDispose<DashboardTrafficComposition?>((ref) async {
+      if (!_enabled(ref)) return null;
+      return (await _sampleInstalled(
+        ref,
+        'composition',
+        ref.watch(_installedSessionProvider),
+        ref.watch(dashboardNativeSessionProvider),
+        ref.watch(dashboardInsightsReaderProvider),
+      ))?.composition;
+    });
+
+final dashboardSessionDurationProvider = Provider.autoDispose<Duration?>((ref) {
+  if (!_enabled(ref)) return null;
+  ref.watch(runTimeProvider);
+  final session = overviewTrafficHistory.session;
+  if (session == null || session.$2 == null) return null;
+  final elapsed = DateTime.now().difference(session.$1);
+  return elapsed.isNegative ? Duration.zero : elapsed;
+});
 
 class DashboardInsights {
   const DashboardInsights({
@@ -24,11 +163,15 @@ class DashboardInsights {
     this.udp = 0,
     this.ranking = const [],
     this.rules,
+    this.ruleHits,
+    this.composition,
   });
   final int connections, tcp, udp;
   final int? memoryBytes;
   final List<DashboardRank> ranking;
   final DashboardRules? rules;
+  final DashboardRuleHits? ruleHits;
+  final DashboardTrafficComposition? composition;
 
   static DashboardInsights? decode(Object? raw, String fields) {
     if (raw is! Map) return null;
@@ -66,6 +209,24 @@ class DashboardInsights {
       udp: valid ? udp : 0,
       ranking: ranking,
       rules: rules,
+      ruleHits: switch (raw['ruleHits']) {
+        {
+          'policy': final int p,
+          'direct': final int d,
+          'reject': final int r,
+          'other': final int o,
+        }
+            when p >= 0 && d >= 0 && r >= 0 && o >= 0 =>
+          (policy: p, direct: d, reject: r, other: o),
+        _ => null,
+      },
+      composition: switch (raw['composition']) {
+        {'proxy': final int p, 'total': final int t} when p >= 0 && t >= p => (
+          proxy: p,
+          total: t,
+        ),
+        _ => null,
+      },
     );
   }
 }

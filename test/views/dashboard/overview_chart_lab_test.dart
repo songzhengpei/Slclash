@@ -25,9 +25,12 @@ void main() {
       history.append(history.generation, i == 1 ? peak : steady);
     }
     final firstWindow = history.value;
+    final times = history.times;
+    expect(times, hasLength(firstWindow.length));
     expect(firstWindow, [steady, peak, ...List.filled(58, steady)]);
     history.append(history.generation, steady);
     expect(history.value.length, 60);
+    expect(history.times.take(59), times.skip(1));
     expect(history.value.first, peak);
     expect(firstWindow.first, steady);
     history.append(history.generation, steady);
@@ -43,6 +46,7 @@ void main() {
     const speed = Traffic(up: 5000, down: 13000);
     history.append(history.generation, speed);
     expect(history.value, isEmpty);
+    expect(history.times, isEmpty);
     history.syncSession(started, 1);
     final initial = history.generation;
     history.append(initial, speed);

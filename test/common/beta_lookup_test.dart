@@ -271,6 +271,70 @@ void main() {
     expect(info.asn, 'AS64500');
   });
 
+  test('exit time zone preserves fractional offsets and IANA names', () {
+    IpInfo parse(Object zone) => IpInfo.fromIpWhoIsJson({
+      'ip': '192.0.2.11',
+      'country_code': 'US',
+      'timezone': zone,
+    });
+    expect(parse({'utc': '-03:30'}).timeZoneLabel, 'UTC-3:30');
+    expect(parse({'offset': 20700}).timeZoneLabel, 'UTC+5:45');
+    expect(parse({'offset': 0}).timeZoneLabel, 'UTC');
+    expect(parse('America/Los_Angeles').timeZoneLabel, 'America/Los_Angeles');
+    expect(parse({'id': 'Asia/Tokyo'}).timeZoneLabel, 'Asia/Tokyo');
+    expect(parse('+14:15').timeZoneLabel, isNull);
+    expect(parse('unknown').timeZoneLabel, isNull);
+    expect(IpInfo.fromIpApiCoJson({
+      'ip': '192.0.2.11',
+      'country_code': 'JP',
+      'timezone': 'Asia/Tokyo',
+      'utc_offset': '+0900',
+    }).timeZoneLabel, 'UTC+9');
+  });
+
+  test('ident accepts city and AS owner, not an inferred name', () {
+    final info = IpInfo.fromIdentMeJson({
+      'cc': 'JP',
+      'ip': '192.0.2.11',
+      'city': ' Tokyo ',
+      'aso': 'Example, Inc.',
+      'asn': 'AS135600',
+    });
+    expect(info.city, 'Tokyo');
+    expect(info.organization, 'Example, Inc.');
+    expect(info.asn, 'AS135600');
+  });
+
+  test('same address requires matching country to supply missing city', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(2);
+    adapter.reply(0);
+    await flush();
+    adapter.reply(1, body:
+        '{"ip":"192.0.2.11","country":"JP","city":"Tokyo","org":"Wrong","timezone":"Asia/Tokyo"}');
+    final winner = (await pending).data!;
+    expect(winner.countryCode, 'US');
+    expect(winner.city, isNull);
+    expect(winner.timeZoneLabel, isNull);
+    expect(winner.organization, isNull);
+    expect(adapter.calls, hasLength(2));
+  });
+
+  test('same address and country supply city in the initial lookup', () async {
+    final pending = api.checkIp();
+    await adapter.waitForCalls(2);
+    adapter.reply(0);
+    await flush();
+    adapter.reply(1, body:
+        '{"ip":"192.0.2.11","country":"us","city":"Seattle","org":"Example","timezone":"America/Los_Angeles"}');
+    final winner = (await pending).data!;
+    expect(winner.countryCode, 'US');
+    expect(winner.city, 'Seattle');
+    expect(winner.timeZoneLabel, 'America/Los_Angeles');
+    expect(winner.organization, 'Example');
+    expect(adapter.calls, hasLength(2));
+  });
+
   test('first reply wins, no error from cancelling the losers', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(6);

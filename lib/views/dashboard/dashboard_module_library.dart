@@ -1,9 +1,10 @@
 part of 'dashboard_modules_editor.dart';
 
 /// Preview the same 1×1, 2×1 and 2×2 templates as the live grid.
-class _ModuleLibrary extends StatelessWidget {
+class _ModuleLibrary extends StatefulWidget {
   const _ModuleLibrary({
     required this.current,
+    required this.onAdd,
     required this.replaced,
     required this.halfOnly,
     required this.builder,
@@ -11,13 +12,29 @@ class _ModuleLibrary extends StatelessWidget {
   });
 
   final List<DashboardModule> current;
+  final ValueChanged<DashboardModule>? onAdd;
   final DashboardModule? replaced;
   final bool halfOnly;
   final DashboardBlockBuilder builder;
   final DashboardResponsiveLayout layout;
 
   @override
+  State<_ModuleLibrary> createState() => _ModuleLibraryState();
+}
+
+class _ModuleLibraryState extends State<_ModuleLibrary> {
+  final selected = <DashboardModule>{};
+  @override
   Widget build(BuildContext context) {
+    final _ModuleLibrary(
+      :layout,
+      :builder,
+      :current,
+      :replaced,
+      :halfOnly,
+      :onAdd,
+    ) = widget;
+
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
     final brightness = Theme.of(context).brightness;
@@ -31,12 +48,13 @@ class _ModuleLibrary extends StatelessWidget {
 
     final options = [
       for (final span in [
-        if (replaced != null) replaced!.span,
+        if (replaced != null) replaced.span,
         ...BentoSpan.values.where((size) => size != replaced?.span),
       ])
         if (!halfOnly || span == BentoSpan.half)
           for (final m in DashboardModule.values)
-            if (m.span == span &&
+            if (!selected.contains(m) &&
+                m.span == span &&
                 (replaced == null ? !current.contains(m) : m != replaced))
               m,
     ];
@@ -44,10 +62,11 @@ class _ModuleLibrary extends StatelessWidget {
         ? (zh ? '添加 1×1 组件' : 'Add 1×1 widget')
         : replaced == null
         ? (zh ? '添加组件' : 'Add widget')
-        : (zh ? '替换${replaced!.label(zh)}' : 'Replace ${replaced!.label(zh)}');
+        : (zh ? '替换${replaced.label(zh)}' : 'Replace ${replaced.label(zh)}');
 
     Widget buildTile(DashboardModule module) {
       final swap = current.contains(module);
+
       final label = module.label(zh);
       final action = swap
           ? (zh ? '互换' : 'Swap')
@@ -58,56 +77,81 @@ class _ModuleLibrary extends StatelessWidget {
         key: ValueKey('pick-${module.name}'),
         borderRadius: radius,
         semanticLabel: zh ? '$action$label' : '$action $label',
-        onTap: () => Navigator.of(context).pop(module),
+        onTap: () {
+          if (onAdd == null) {
+            Navigator.of(context).pop(module);
+            return;
+          }
+          if (!selected.add(module)) return;
+          onAdd(module);
+          if (options.length == 1) {
+            Navigator.of(context).pop();
+          } else {
+            setState(() {});
+          }
+        },
         child: DashboardBentoTileScope(
           suppressTrailing: swap,
-          child: DecoratedBox(
-            decoration: cardDecoration,
-            child: ClipRRect(
-              borderRadius: radius,
-              child: Stack(
-                fit: StackFit.passthrough,
-                children: [
-                  ExcludeSemantics(
-                    child: IgnorePointer(
-                      child: builder(
-                        layout,
-                        module,
-                        preview: true,
-                        sample: true,
+          child: Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: [
+              DecoratedBox(
+                decoration: cardDecoration,
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      ExcludeSemantics(
+                        child: IgnorePointer(
+                          child: builder(
+                            layout,
+                            module,
+                            preview: true,
+                            sample: true,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  if (swap)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: IgnorePointer(
-                        child: ExcludeSemantics(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: surge.elevatedCard,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 3,
-                              ),
-                              child: Text(
-                                action,
-                                style: context.typography.badgeLabel.copyWith(
-                                  color: surge.green,
+                      if (swap)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: IgnorePointer(
+                            child: ExcludeSemantics(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: surge.elevatedCard,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 3,
+                                  ),
+                                  child: Text(
+                                    action,
+                                    style: context.typography.badgeLabel
+                                        .copyWith(
+                                          color: surge.semantic.palette.check,
+                                        ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               ),
-            ),
+              if (replaced == null)
+                const Positioned(
+                  right: 0,
+                  top: 0,
+                  child: DashboardEditBadge(SurgeIcons.add),
+                ),
+            ],
           ),
         ),
       );
@@ -136,7 +180,7 @@ class _ModuleLibrary extends StatelessWidget {
           final startsGroup = index == 0 || rows[index - 1].span != row.span;
           return Padding(
             padding: EdgeInsets.only(
-              bottom: index == rows.length - 1 ? 0 : metrics.gap,
+              bottom: index == rows.length - 1 ? 0 : metrics.rowGap,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -169,18 +169,27 @@ class Request {
         // those fields. Give already-dispatched queries a bounded chance to
         // supply a network name for that very same address.
         final winner = first ??= value;
-        if (winner.ip != value.ip) return;
+        if (winner.ip != value.ip ||
+            winner.countryCode.trim().toUpperCase() !=
+                value.countryCode.trim().toUpperCase()) {
+          return;
+        }
+        first = winner.copyWith(
+          city: winner.city ?? value.city,
+          organization: winner.organization ?? value.organization,
+          asn: winner.asn ?? value.asn,
+          timeZoneLabel: winner.timeZoneLabel ?? value.timeZoneLabel,
+        );
         final event = failures == 0
             ? DiagnosticEvent.ipSuccess
             : DiagnosticEvent.ipPartial;
-        if (value.organization != null || failures == _ipInfoSources.length - 1) {
-          finish(event, Result.success(winner.copyWith(
-            organization: value.organization,
-            asn: value.asn ?? winner.asn,
-          )));
+        if ((first!.organization != null && first!.city != null &&
+                first!.timeZoneLabel != null) ||
+            failures == _ipInfoSources.length - 1) {
+          finish(event, Result.success(first));
         } else {
           metadataWindow ??= Timer(const Duration(milliseconds: 160), () {
-            finish(event, Result.success(winner));
+            finish(event, Result.success(first));
           });
         }
       } catch (error) {

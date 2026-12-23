@@ -935,7 +935,7 @@ class _SessionAction extends StatelessWidget {
       math.max(76.0, labelWidth.ceilToDouble() + dotsWidth + dotsGap + 12) +
           (session.busy ? 8 : 0),
     );
-    final height = math.max(25.0, textScaler.scale(style.fontSize!) + 10);
+    final height = math.max(26.0, textScaler.scale(style.fontSize!) + 11);
     final radius = BorderRadius.circular(height / 2);
     final caption = Text(label, textAlign: TextAlign.center, style: style);
     final duration =

@@ -7,6 +7,7 @@ import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/dashboard_insights.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
@@ -18,6 +19,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'overview_latency_bar.dart';
@@ -399,11 +401,11 @@ class _OverviewHeader extends ConsumerWidget {
     );
     final semantic = surge.semantic;
     final uploadColor = isStart
-        ? semantic.dashboardDynamicActive
-        : semantic.dashboardInactive;
+        ? semantic.palette.latencySlow
+        : surge.textSecondary;
     final downloadColor = isStart
-        ? semantic.dashboardActiveGreen
-        : semantic.dashboardInactiveVariant;
+        ? semantic.palette.latencyGood
+        : surge.inactive;
     Widget badge(Traffic speed) => _LiveSpeedBadge(
       up: speed.up,
       down: speed.down,
@@ -469,11 +471,11 @@ class _OverviewSpeedCharts extends ConsumerWidget {
     final traffics = ref.watch(trafficsProvider).list;
     final isStart = ref.watch(isStartProvider);
     final uploadColor = isStart
-        ? semantic.dashboardDynamicActive
-        : semantic.dashboardInactive;
+        ? semantic.palette.latencySlow
+        : surge.textSecondary;
     final downloadColor = isStart
-        ? semantic.dashboardActiveGreen
-        : semantic.dashboardInactiveVariant;
+        ? semantic.palette.latencyGood
+        : surge.inactive;
     Widget original() =>
         _originalChart(traffics, isStart, uploadColor, downloadColor);
 
@@ -563,11 +565,11 @@ class _OverviewTrafficTotals extends ConsumerWidget {
     final totalTraffic = ref.watch(totalTrafficProvider);
     final isStart = ref.watch(isStartProvider);
     final uploadColor = isStart
-        ? semantic.dashboardDynamicActive
-        : semantic.dashboardInactive;
+        ? semantic.palette.latencySlow
+        : surge.textSecondary;
     final downloadColor = isStart
-        ? semantic.dashboardActiveGreen
-        : semantic.dashboardInactiveVariant;
+        ? semantic.palette.latencyGood
+        : surge.inactive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -797,15 +799,12 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
           _requestRefresh(reason: 'connectivity', routeChange: true);
         }
       });
-      ref.listenManual(
-        modeAndPortProvider,
-        (_, _) {
-          if (_shouldUseClashRoute(ref)) {
-            _invalidatePath();
-            _requestRefresh(reason: 'route_revision', routeChange: true);
-          }
-        },
-      );
+      ref.listenManual(modeAndPortProvider, (_, _) {
+        if (_shouldUseClashRoute(ref)) {
+          _invalidatePath();
+          _requestRefresh(reason: 'route_revision', routeChange: true);
+        }
+      });
     }
     NetworkDiagnosticsRevision.addListener(_onRevision);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -932,9 +931,7 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
       return;
     }
     final hasProxy = _shouldUseClashRoute(ref);
-    final mixedPort = hasProxy
-        ? ref.read(effectiveMixedPortProvider)
-        : null;
+    final mixedPort = hasProxy ? ref.read(effectiveMixedPortProvider) : null;
     final path = _display?.path;
     await _session.refresh(
       mixedPort: mixedPort != 0 ? mixedPort : null,
@@ -1014,14 +1011,14 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
             targets: NetworkDiagnosticTarget.all,
             results: _latencyResults,
             fallbackCountryCode: null,
-            activeColor: semantic.dashboardDynamicActive,
+            activeColor: semantic.palette.latencySlow,
             fillColor: surge.fill,
             textColor: surge.textPrimary,
             secondaryTextColor: surge.textSecondary,
             dangerColor: surge.red,
-            latencyGood: semantic.latencyGood,
-            latencyMedium: semantic.latencyMedium,
-            latencyBad: semantic.latencyBad,
+            latencyGood: semantic.palette.latencyGood,
+            latencyMedium: semantic.palette.latencySlow,
+            latencyBad: semantic.palette.latencyFailed,
             onRetest: retest,
             shouldAnimatePending: shouldAnimatePending,
             rowGap: cardLayout.latencyRowGap,
@@ -1054,12 +1051,8 @@ class _OverviewTotalTrafficBadge extends ConsumerWidget {
       original: _TotalTrafficBadge(
         up: totalTraffic.up,
         down: totalTraffic.down,
-        upColor: isStart
-            ? semantic.dashboardDynamicActive
-            : semantic.dashboardInactive,
-        downColor: isStart
-            ? semantic.dashboardActiveGreen
-            : semantic.dashboardInactiveVariant,
+        upColor: isStart ? semantic.palette.latencySlow : surge.textSecondary,
+        downColor: isStart ? semantic.palette.latencyGood : surge.inactive,
         layout: layout,
       ),
     );
@@ -1996,7 +1989,7 @@ class OverviewLatencyPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final palette = surge.semantic.palette;
     final style = context.typography.overviewLatency.copyWith(
       color: surge.textPrimary,
     );
@@ -2014,11 +2007,11 @@ class OverviewLatencyPreview extends StatelessWidget {
       };
       final color = switch (ms) {
         null => surge.textSecondary,
-        < 180 => dark ? const Color(0xFF83C591) : const Color(0xFF62A878),
-        < 420 => dark ? const Color(0xFFDEAE76) : const Color(0xFFC68C48),
-        _ => dark ? const Color(0xFFDE8B86) : const Color(0xFFD37470),
+        < 180 => palette.latencyGood,
+        < 420 => palette.latencySlow,
+        _ => palette.latencyFailed,
       };
-      final warning = dark ? const Color(0xFFFFA39D) : const Color(0xFFA43D39);
+      final warning = palette.latencyFailed;
       final trailing = Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: ms != null

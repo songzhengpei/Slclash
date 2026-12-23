@@ -8,6 +8,20 @@ import 'package:flutter/material.dart';
 // At one sample per second, 36 intervals bring a peak to center in 18s.
 const _slots = 37;
 
+double _sampleStep(double width) => (width - 2) / (_slots - 1);
+
+double overviewSampleX(int index, double width, int count) =>
+    width - 1 - (count - 1 - index) * _sampleStep(width);
+
+int overviewSampleIndex(double x, double width, int count) {
+  assert(count > 0);
+  if (width <= 2) return count - 1;
+  return (count - 1 - ((width - 1 - x) / _sampleStep(width)).round()).clamp(
+    0,
+    count - 1,
+  );
+}
+
 List<Traffic> visibleOverviewSamples(List<Traffic> samples) =>
     samples.length <= _slots
     ? samples
@@ -150,7 +164,7 @@ class _TrafficPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.width <= 2 || size.height <= 8) return;
     final t = const Cubic(.24, .12, .76, .88).transform(slide.value);
-    final step = (size.width - 2) / (_slots - 1);
+    final step = _sampleStep(size.width);
     final extent = size.height / 2 - 4;
     // Slide the existing samples horizontally, interpolating only the shared
     // scale. A narrow peak should move, not dissolve into two smaller peaks.

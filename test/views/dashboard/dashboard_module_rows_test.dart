@@ -102,6 +102,137 @@ void main() {
   });
   tearDown(() => overviewTrafficHistory.syncSession(null, null));
 
+  test('exit name keeps words and removes only trailing legal suffixes', () {
+    expect(exitNetworkName('Example Co., Ltd.'), 'Example');
+    expect(exitNetworkName('Cloud, Inc.'), 'Cloud');
+    expect(exitNetworkName('Unlimited'), 'Unlimited');
+    expect(exitNetworkName('Inc. Holdings'), 'Inc. Holdings');
+    expect(exitNetworkName(null), '—');
+    expect(exitCountryName(' CN '), '中国');
+    expect(exitCountryName('jp'), '日本');
+    expect(exitCountryName('HK'), '香港');
+    expect(exitCountryName('CH'), '瑞士');
+    expect(exitCountryName('ZZ'), 'ZZ');
+    expect(exitRegionLabel('HK', 'Hong Kong', true), '香港');
+    expect(exitRegionLabel('JP', 'Tokyo', true), '东京');
+    expect(exitRegionLabel('CN', ' Nanjing ', true), '南京');
+    expect(exitRegionLabel('CN', 'Nanjing', false), 'Nanjing');
+    expect(exitRegionLabel('CN', 'Nanjing East', true), 'Nanjing East');
+    expect(exitRegionLabel('US', 'Nanjing', true), 'Nanjing');
+    expect(exitRegionLabel('CN', null, true), '中国');
+  });
+
+  test('the scrubber uses the same right-aligned slots as the chart', () {
+    for (final count in [1, 12, 37]) {
+      for (var i = 0; i < count; i++) {
+        final x = overviewSampleX(i, 276, count);
+        expect(overviewSampleIndex(x, 276, count), i);
+      }
+      expect(overviewSampleIndex(-10, 276, count), 0);
+      expect(overviewSampleIndex(300, 276, count), count - 1);
+    }
+  });
+
+  testWidgets('only traffic details load composition and inspect samples', (tester) async {
+    var reads = 0;
+    final container = ProviderContainer(overrides: [
+      isMobileViewProvider.overrideWithValue(true),
+      isStartProvider.overrideWithValue(true),
+      isSmartStoppedProvider.overrideWithValue(false),
+      dashboardTrafficCompositionProvider.overrideWith((ref) async {
+        reads++;
+        return (proxy: 256, total: 1024);
+      }),
+    ]);
+    globalState.container = container;
+    addTearDown(container.dispose);
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 384, viewportHeight: 854, textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(_app(container, DashboardBentoGrid(
+      layout: layout, modules: const [DashboardModule.traffic],
+      tileBuilder: (l,m) => OverviewModuleBlock(layout: l, module: m),
+    )));
+    overviewTrafficHistory.syncSession(DateTime(2026), 2);
+    for (final up in [247, 321]) {
+      overviewTrafficHistory.append(overviewTrafficHistory.generation, Traffic(up: up));
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('峰值'), findsNothing);
+    expect(reads, 0);
+    await tester.tap(find.byType(OverviewTrafficChart));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(find.text('代理占比 25.0%'), findsOneWidget);
+    await tester.longPress(find.byType(OverviewTrafficChart).last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('↑ 247'), findsOneWidget);
+    await tester.drag(find.text('代理占比 25.0%'), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(find.text('峰值上传'), findsOneWidget);
+    expect(find.text('峰值下载'), findsOneWidget);
+  });
+
+  testWidgets('rule hits exclude other and report unavailable states', (tester) async {
+    for (final (active, paused, mode, hits, label) in <(bool, bool, Mode, DashboardRuleHits?, String)>[
+      (false, false, Mode.rule, null, '未连接'),
+      (false, true, Mode.rule, null, '已暂停'),
+      (true, false, Mode.global, null, '全局模式'),
+      (true, false, Mode.direct, null, '直连模式'),
+      (true, false, Mode.rule, null, '读取失败'),
+      (true, false, Mode.rule, (policy: 0, direct: 0, reject: 0, other: 0), '暂无命中'),
+      (true, false, Mode.rule, (policy: 0, direct: 0, reject: 0, other: 1), '仅其他命中'),
+      (true, false, Mode.rule, (policy: 6, direct: 3, reject: 1, other: 5), '60%'),
+    ]) {
+      var reads = 0;
+      final container = ProviderContainer(overrides: [
+        isStartProvider.overrideWithValue(active),
+        isSmartStoppedProvider.overrideWithValue(paused),
+        effectiveModeProvider.overrideWithValue(mode),
+        dashboardRuleHitsProvider.overrideWith((ref) {
+          reads++;
+          return Stream.value(hits);
+        }),
+      ]);
+      addTearDown(container.dispose);
+      await tester.pumpWidget(_app(container, _row(DashboardModule.ruleHits)));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      expect(reads, active && !paused && mode == Mode.rule ? 1 : 0);
+      if (label == '60%') {
+        expect(find.text('30%'), findsOneWidget);
+        expect(find.text('10%'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('today uses latest day, keeps real zero and native session', (tester) async {
+    for (final (usage, active, paused, session) in <(int?, bool, bool, String)>[
+      (null, false, false, '未连接'),
+      (0, true, false, '25:02:03'),
+      (0, false, true, '已暂停'),
+    ]) {
+      final container = ProviderContainer(overrides: [
+        isStartProvider.overrideWithValue(active),
+        isSmartStoppedProvider.overrideWithValue(paused),
+        dashboardSessionDurationProvider.overrideWithValue(const Duration(hours:25,minutes:2,seconds:3)),
+        dashboardArchiveProvider.overrideWith((ref) async =>
+          DashboardArchive(onlyProxy: true, usage: [9000, usage])),
+      ]);
+      addTearDown(container.dispose);
+      await tester.pumpWidget(_app(container, _row(DashboardModule.today)));
+      await tester.pumpAndSettle();
+      expect(find.text(session), findsOneWidget);
+      if (usage == null) {
+        expect(find.text('—'), findsOneWidget);
+      } else {
+        expect(find.bySemanticsLabel('0B'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('exit marks previous results and rejects them after a route change', (tester) async {
     final detection = _TestDetection();
     final container = ProviderContainer(overrides: [
@@ -120,10 +251,35 @@ void main() {
     )));
     detection.value = const NetworkDetectionState(
       isLoading: false, hasChecked: true,
-      ipInfo: IpInfo(ip: '203.0.113.72', countryCode: 'SG', organization: 'Example', asn: 'AS123'),
+      ipInfo: IpInfo(ip: '203.0.113.72', countryCode: 'US', city: 'Seattle', organization: 'Example, LLC', asn: 'AS123', timeZoneLabel: 'UTC-8'),
     );
     await tester.pump();
-    expect(find.text('AS123'), findsOneWidget);
+    expect(find.text('美国'), findsOneWidget);
+    expect(tester.getSize(find.byKey(const ValueKey('dashboard-exit-flag'))).width,
+        layout.geometry(26));
+    expect(find.text('西雅图'), findsNothing);
+    expect(find.text('Example'), findsOneWidget);
+    expect(find.textContaining('AS123'), findsNothing);
+    expect(find.text('IPv4'), findsOneWidget);
+    expect(tester.getCenter(find.text('美国')).dy,
+        lessThan(tester.getCenter(find.text('203.0.113.72')).dy));
+    expect(tester.getCenter(find.text('203.0.113.72')).dy,
+        lessThan(tester.getCenter(find.text('Example')).dy));
+    expect(tester.getCenter(find.text('Example')).dy,
+        lessThan(tester.getCenter(find.text('IPv4')).dy));
+    expect(tester.getCenter(find.text('UTC-8')).dx,
+        lessThan(tester.getCenter(find.text('IPv4')).dx));
+    expect(tester.widget<Text>(find.text('203.0.113.72')).style!.fontSize, 19);
+    final top = tester.getTopLeft(find.text('203.0.113.72')).dy;
+    detection.value = const NetworkDetectionState(
+      isLoading: false, hasChecked: true,
+      ipInfo: IpInfo(ip: '203.0.113.72', countryCode: 'SG', city: 'Singapore'),
+    );
+    await tester.pump();
+    expect(find.text('新加坡'), findsOneWidget);
+    expect(find.text('—'), findsNWidgets(2));
+    expect(find.text('IPv4'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('203.0.113.72')).dy, closeTo(top, .01));
     detection.value = const NetworkDetectionState(isLoading: true, ipInfo: null);
     await tester.pump();
     expect(find.text('上次检测'), findsOneWidget);
@@ -248,7 +404,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       for (final m in DashboardModule.values) {
-        final named = editing;
+        final named = editing || m == DashboardModule.ruleHits || m == DashboardModule.today;
         expect(
           find.text(m.label(true)),
           named ? findsOneWidget : findsNothing,
@@ -261,29 +417,27 @@ void main() {
           expect(chart.height, greaterThanOrEqualTo(34));
         }
         for (final text in [
-          '星云订阅',
-          '近 7 天',
-          'Oracle Corporation',
-          'AS31898',
+          '订阅用量',
+          '近七天',
+          '新加坡',
+          'Oracle',
+          'UTC+8',
           'IPv4',
           'TCP 36',
           'UDP 12',
-          'GitHub',
-          'YouTube',
-          'ChatGPT',
         ]) {
           expect(find.text(text), findsOneWidget);
         }
-        expect(
-          tester.getTopLeft(find.text('GitHub')).dx,
-          tester.getTopLeft(find.text('ChatGPT')).dx,
-        );
+        for (final target in const ['GitHub', 'YouTube', 'ChatGPT']) {
+          expect(find.text(target), findsNothing);
+          expect(find.bySemanticsLabel(RegExp(target)), findsOneWidget);
+        }
       }
     }
   });
 
   testWidgets(
-    'sample library renders all seven modules at narrow and enlarged widths without reading live data',
+    'sample library renders all modules at narrow and enlarged widths without reading live data',
     (tester) async {
       int reads = 0;
       final container = ProviderContainer(
@@ -329,7 +483,7 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          expect(find.byType(OverviewModuleBlock), findsNWidgets(7));
+          expect(find.byType(OverviewModuleBlock), findsNWidgets(DashboardModule.values.length));
           expect(find.byType(OverviewTrafficBlock), findsOneWidget);
           expect(find.byType(DashboardFrostedSurface), findsNothing);
           final chart = tester.widget<OverviewTrafficChart>(
@@ -345,7 +499,7 @@ void main() {
               reason: module.name,
             );
           }
-          expect(find.text('63.8 GB'), findsOneWidget);
+          expect(find.text(zh ? '剩余 63.8 GB' : '63.8 GB left'), findsOneWidget);
           expect(find.text('162 / 194'), findsOneWidget);
           expect(find.text('–'), findsNothing);
         }
@@ -688,15 +842,15 @@ void main() {
                   upload: 1024,
                   download: 2048,
                 ),
-                '7 KB',
-                '剩余 · 共 10 KB',
+                '3KB',
+                '剩余 7 KB',
               ),
               (
                 const SubscriptionInfo(total: 1, download: 40),
-                '0 B',
-                '剩余 · 共 1 B',
+                '40B',
+                '剩余 0 B',
               ),
-              (const SubscriptionInfo(download: 2048), '2 KB', '已用流量'),
+              (const SubscriptionInfo(download: 2048), '2KB', '已用流量'),
               (null, '—', '最近更新'),
             ]) {
           final container = ProviderContainer(
@@ -715,7 +869,7 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          expect(find.text(label), findsOneWidget);
+          expect(label == '—' ? find.text(label) : find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == label), findsOneWidget);
           expect(find.text(footer), findsOneWidget);
           expect(
             find.text('订阅'),
@@ -754,7 +908,7 @@ void main() {
           _app(container, _row(DashboardModule.subscription)),
         );
         expect(tester.takeException(), isNull);
-        expect(find.text(badge), findsOneWidget);
+        expect(find.text(badge), enabled ? findsOneWidget : findsNothing);
         expect(find.text('2026-12-16'), findsOneWidget);
         expect(find.text('最近更新'), findsOneWidget);
         expect(find.text('未提供到期日'), findsNothing);
@@ -918,8 +1072,8 @@ void main() {
             for (final note in ['未测 21', '过期 3']) {
               expect(tester.getCenter(find.text(note)).dy, closeTo(y, 0.5));
             }
-            expect(find.text('今天'), findsOneWidget);
-            expect(find.text('128 MB'), findsOneWidget);
+            expect(find.text('今'), findsOneWidget);
+            expect(find.byKey(const ValueKey('usage-column-0')), findsOneWidget);
             expect(find.text('已记录 6/7 天'), findsOneWidget);
           }
           await tester.pumpWidget(const SizedBox());
@@ -1043,7 +1197,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('37 / 38'), findsOneWidget);
       expect(find.text('已记录 2/7 天'), findsOneWidget);
-      expect(find.text('0 B'), findsOneWidget);
+      expect(tester.getSize(find.byKey(const ValueKey('usage-column-1'))).height, 3);
       expect(find.text('—'), findsNWidgets(5));
     }
     expect(reads, 2);

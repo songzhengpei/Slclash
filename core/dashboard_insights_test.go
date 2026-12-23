@@ -14,6 +14,50 @@ type insightTracker struct {
 
 func (tr insightTracker) Info() *statistic.TrackerInfo { return tr.info }
 
+type declaredRule struct {
+	insightRule
+	name string
+}
+
+func (r declaredRule) Adapter() string { return r.name }
+
+type declaredTarget struct {
+	C.Proxy
+	kind C.AdapterType
+}
+
+func (p declaredTarget) Type() C.AdapterType { return p.kind }
+
+func TestDashboardDeclaredTargets(t *testing.T) {
+	proxies := map[string]C.Proxy{}
+	var rules []C.Rule
+	for name, kind := range map[string]C.AdapterType{
+		"group": C.Selector, "node": C.Vmess, "local": C.Direct,
+		"deny": C.Reject, "drop": C.RejectDrop, "pass": C.Pass,
+		"rematch": C.Rematch, "other": C.Compatible, "unknown": C.AdapterType(999),
+	} {
+		proxies[name] = declaredTarget{kind: kind}
+		rules = append(rules, declaredRule{insightRule{kind: C.RuleSet, hits: 2}, name})
+	}
+	rules = append(rules, declaredRule{insightRule{kind: C.SubRules, hits: 3}, "group"},
+		declaredRule{insightRule{kind: C.Domain, hits: 7}, "missing"})
+	want := map[string]uint64{"policy": 4, "direct": 2, "reject": 4, "other": 18}
+	if got := dashboardTargets(rules, proxies); !reflect.DeepEqual(got, want) {
+		t.Fatalf("declared hits %v, expected %v", got, want)
+	}
+	if dashboardTargets(append(rules, nil), proxies) != nil {
+		t.Fatal("partial counters")
+	}
+	if len(dashboardTargets(nil, nil)) != 4 {
+		t.Fatal("empty rules are a valid zero sample")
+	}
+	for _, query := range []string{"ruleHits composition", "ruleHits composition sha256=stale"} {
+		if len(handleDashboardInsights(query)) != 0 {
+			t.Fatal("unconfirmed generation")
+		}
+	}
+}
+
 func TestDashboardConnectionGrouping(t *testing.T) {
 	manager := new(statistic.Manager)
 	for i, name := range []string{"a", "b", "b", "c", "d"} {

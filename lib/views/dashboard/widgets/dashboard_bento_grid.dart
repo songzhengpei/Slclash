@@ -52,7 +52,7 @@ List<BentoRow> planBentoRows(List<DashboardModule> modules) {
 /// Standardized modular Bento grid dimensions for the dashboard.
 ///
 /// Half-width cards share a height derived from the viewport and font scale.
-/// Full rows may grow with larger text. Neither changes its column span.
+/// Full rows use the same height, including with larger text.
 @immutable
 class DashboardBentoMetrics {
   const DashboardBentoMetrics(this.layout);
@@ -69,7 +69,8 @@ class DashboardBentoMetrics {
   double get unit1x1Height =>
       layout.geometry(130).clamp(122.0, double.infinity) +
       (layout.textScale - 1).clamp(0.0, double.infinity) * 94;
-  double get unit2x1Height => layout.geometry(148);
+  double get unit2x1Height => unit1x1Height;
+  double get rowGap => layout.geometry(10);
   double get unit2x2Height => layout.geometry(260) + gap;
   double heightFor(BentoRow row) => switch (row.span) {
     BentoSpan.half => unit1x1Height,
@@ -101,13 +102,7 @@ class DashboardBentoMetrics {
         ),
       );
     }
-    final child = tile(row.modules.single);
-    return lockFixedHeight
-        ? SizedBox(height: height, child: child)
-        : ConstrainedBox(
-            constraints: BoxConstraints(minHeight: height),
-            child: child,
-          );
+    return SizedBox(height: height, child: tile(row.modules.single));
   }
 }
 
@@ -178,12 +173,15 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
     _slide = AnimationController(
       vsync: this,
       value: 1,
-      duration: const Duration(milliseconds: 170),
+      duration: const Duration(milliseconds: 240),
     );
   }
 
   Map<DashboardModule, Offset> _shifts = {};
-  double get _remaining => 1 - Curves.easeOutCubic.transform(_slide.value);
+  static const _slideCurve = Cubic(.2, .85, .25, 1.055);
+  double get _remaining => 1 - _slideCurve.transform(_slide.value);
+  Set<DashboardModule> _added = {};
+  Map<DashboardModule, Offset> _leaving = {};
 
   // Move only the paint. Drop targets immediately occupy the new slots.
   // Enlarged text can change a row's intrinsic height, so skip interpolation there.
@@ -193,7 +191,9 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
     if (listEquals(oldWidget.modules, widget.modules)) return;
     final metrics = DashboardBentoMetrics(widget.layout);
     final grid = context.findRenderObject() as RenderBox?;
-    if (widget.draggedModule == null ||
+    _added = {};
+    _leaving = {};
+    if (!widget.editing ||
         !metrics.lockFixedHeight ||
         grid == null ||
         !grid.hasSize ||
@@ -212,20 +212,27 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
             top,
           );
         }
-        top += metrics.heightFor(row) + metrics.gap;
+        top += metrics.heightFor(row) + metrics.rowGap;
       }
       return positions;
     }
 
     final before = slots(oldWidget.modules);
     final after = slots(widget.modules);
+    _added = after.keys.toSet().difference(before.keys.toSet());
+    _leaving = {
+      for (final m in before.keys)
+        if (!after.containsKey(m)) m: before[m]!,
+    };
     final remaining = _remaining;
     _shifts = {
       for (final m in widget.modules)
         if (m != widget.draggedModule && before.containsKey(m))
           m: before[m]! - after[m]! + (_shifts[m] ?? Offset.zero) * remaining,
     }..removeWhere((_, offset) => offset.distanceSquared < .01);
-    if (_shifts.isNotEmpty) _slide.forward(from: 0);
+    if (_shifts.isNotEmpty || _added.isNotEmpty || _leaving.isNotEmpty) {
+      _slide.forward(from: 0);
+    }
   }
 
   // Stable per-module GlobalKeys keep each LongPressDraggable mounted when a
@@ -273,7 +280,6 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.modules.isEmpty) return const SizedBox.shrink();
     final surge = SurgeTheme.of(context);
     final brightness = Theme.of(context).brightness;
     final dark = brightness == Brightness.dark;
@@ -291,11 +297,17 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
         color: surge.separator.withValues(alpha: 0.95),
         width: 0.8,
       ),
-      boxShadow: const [],
+      boxShadow: [
+        BoxShadow(
+          color: surge.textPrimary.withValues(alpha: .055),
+          blurRadius: 9,
+          offset: const Offset(0, 3),
+        ),
+      ],
     );
     final hoverDecoration = editDecoration.copyWith(
       border: Border.all(
-        color: surge.green.withValues(alpha: 0.65),
+        color: surge.semantic.palette.check.withValues(alpha: 0.65),
         width: 1.2,
       ),
     );
@@ -350,19 +362,38 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
         onMoveModule: widget.onMoveModule,
       );
       final shift = reduceMotion ? null : _shifts[module];
+      final entering = _added.contains(module);
       return KeyedSubtree(
         key: ValueKey(module),
-        child: shift == null || _slide.isCompleted
-            ? tileSlot
-            : AnimatedBuilder(
-                animation: _slide,
-                child: tileSlot,
-                builder: (context, child) => Transform.translate(
-                  offset: shift * _remaining,
-                  transformHitTests: false,
-                  child: child,
+        child: AnimatedScale(
+          scale: widget.editing && !reduceMotion ? .975 : 1,
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: (shift == null && !entering) || _slide.isCompleted
+              ? tileSlot
+              : AnimatedBuilder(
+                  animation: _slide,
+                  child: tileSlot,
+                  builder: (context, child) {
+                    if (entering) {
+                      return Opacity(
+                        opacity: _slide.value,
+                        child: Transform.scale(
+                          scale: 1 - .065 * _remaining,
+                          child: child,
+                        ),
+                      );
+                    }
+                    return Transform.translate(
+                      offset: shift! * _remaining,
+                      transformHitTests: false,
+                      child: child,
+                    );
+                  },
                 ),
-              ),
+        ),
       );
     }
 
@@ -393,14 +424,18 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
           builder: (context, candidates, _) => CustomPaint(
             painter: _DashedRRectPainter(
               radius: metrics.radius,
-              color: candidates.isEmpty ? surge.separator : surge.green,
+              color: candidates.isEmpty
+                  ? surge.separator
+                  : surge.semantic.palette.check,
               strokeWidth: 1.2,
             ),
             child: Center(
               child: SlIcon(
                 SurgeIcons.add,
                 size: 20,
-                color: candidates.isEmpty ? surge.textSecondary : surge.green,
+                color: candidates.isEmpty
+                    ? surge.textSecondary
+                    : surge.semantic.palette.check,
               ),
             ),
           ),
@@ -423,9 +458,9 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
     }
 
     final rows = planBentoRows(widget.modules);
-    return Column(
+    final grid = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: metrics.gap,
+      spacing: metrics.rowGap,
       children: [
         for (final row in rows)
           metrics.buildRow(
@@ -435,6 +470,60 @@ class _DashboardBentoGridState extends State<DashboardBentoGrid>
             emptySlot: vacantSlot(row),
           ),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          grid,
+          if (widget.feedbackBuilder != null &&
+              _leaving.isNotEmpty &&
+              !_slide.isCompleted)
+            for (final entry in _leaving.entries)
+              Positioned(
+                left: entry.value.dx,
+                top: entry.value.dy,
+                width: entry.key.span == BentoSpan.half
+                    ? (constraints.maxWidth - metrics.gap) / 2
+                    : constraints.maxWidth,
+                height: metrics.heightFor(BentoRow(modules: [entry.key])),
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: AnimatedBuilder(
+                      animation: _slide,
+                      builder: (context, child) {
+                        final fade =
+                            1 -
+                            const Interval(
+                              0,
+                              .66,
+                              curve: Curves.easeOut,
+                            ).transform(_slide.value);
+                        if (fade <= 0) return const SizedBox.shrink();
+                        return Opacity(
+                          opacity: fade,
+                          child: Transform.scale(
+                            scale: .9 + .075 * fade,
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: DecoratedBox(
+                        decoration: editDecoration,
+                        child: ClipRRect(
+                          borderRadius: radius,
+                          child: widget.feedbackBuilder!(
+                            widget.layout,
+                            entry.key,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        ],
+      ),
     );
   }
 }
@@ -571,8 +660,6 @@ class _BentoEditableTile extends StatelessWidget {
               child: _CornerRemoveBadge(
                 module: module,
                 zh: zh,
-                dark: dark,
-                surge: surge,
                 onRemove: () => onRemoveModule!(module),
               ),
             ),
@@ -611,7 +698,7 @@ class _BentoEditableTile extends StatelessWidget {
             child: CustomPaint(
               foregroundPainter: _DashedRRectPainter(
                 radius: radiusValue,
-                color: surge.green.withValues(alpha: 0.72),
+                color: surge.semantic.palette.check.withValues(alpha: 0.72),
                 strokeWidth: 1.2,
               ),
               child: DecoratedBox(
@@ -671,6 +758,12 @@ class _BentoEditableTile extends StatelessWidget {
 
             return LongPressDraggable<DashboardModule>(
               data: module,
+              // A full-width tile lifted at its centre tracks directly over
+              // the gutter between half-width tiles. Hit-test just inside the
+              // first half; either side addresses the same destination row.
+              feedbackOffset: module.span == BentoSpan.full
+                  ? Offset(-layout.geometry(12), 0)
+                  : Offset.zero,
               maxSimultaneousDrags: onDragStarted == null ? 0 : 1,
               delay: DashboardBentoGrid.editDragDelay,
               hapticFeedbackOnStart: false,
@@ -691,15 +784,11 @@ class _CornerRemoveBadge extends StatelessWidget {
   const _CornerRemoveBadge({
     required this.module,
     required this.zh,
-    required this.dark,
-    required this.surge,
     required this.onRemove,
   });
 
   final DashboardModule module;
   final bool zh;
-  final bool dark;
-  final SurgeTheme surge;
   final VoidCallback onRemove;
 
   @override
@@ -720,37 +809,57 @@ class _CornerRemoveBadge extends StatelessWidget {
           key: ValueKey('remove-${module.name}'),
           behavior: HitTestBehavior.opaque,
           onTap: onRemove,
-          child: Align(
+          child: const Align(
             alignment: Alignment.topRight,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: dark ? const Color(0xFF3A3D41) : const Color(0xFFFCFDFB),
-                border: Border.all(
-                  color: dark
-                      ? Colors.white.withValues(alpha: 0.22)
-                      : surge.separator.withValues(alpha: 0.95),
-                  width: 0.75,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? 0.48 : 0.14),
-                    offset: const Offset(0, 1.5),
-                    blurRadius: dark ? 6 : 5,
-                  ),
-                ],
-              ),
-              child: SizedBox.square(
-                dimension: 22,
-                child: Center(
-                  child: SlIcon(
-                    SurgeIcons.remove,
-                    size: 13,
-                    color: dark
-                        ? const Color(0xFFF08A84)
-                        : const Color(0xFFC84B45),
-                  ),
-                ),
+            child: DashboardEditBadge(SurgeIcons.remove),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DashboardEditBadge extends StatelessWidget {
+  const DashboardEditBadge(this.icon, {super.key});
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final ink = icon == SurgeIcons.remove
+        ? surge.semantic.palette.latencyFailed
+        : surge.semantic.palette.check;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final duration = reduce ? Duration.zero : const Duration(milliseconds: 170);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: reduce ? 1 : 0, end: 1),
+      duration: duration,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.scale(scale: .86 + .14 * t, child: child),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: surge.elevatedCard,
+          border: Border.all(color: surge.separator, width: .75),
+          boxShadow: [
+            BoxShadow(
+              color: surge.textPrimary.withValues(alpha: .14),
+              offset: const Offset(0, 1.5),
+              blurRadius: 5,
+            ),
+          ],
+        ),
+        child: SizedBox.square(
+          dimension: 22,
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: duration,
+              child: SlIcon(
+                icon,
+                key: ValueKey(icon),
+                size: 13,
+                color: surge.readableInk(ink, surge.elevatedCard),
               ),
             ),
           ),

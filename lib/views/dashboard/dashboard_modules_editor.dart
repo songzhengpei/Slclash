@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'dart:math' as math;
 
 import 'package:fl_clash/enum/enum.dart';
@@ -6,6 +8,7 @@ import 'package:fl_clash/widgets/scaffold.dart';
 import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -64,7 +67,18 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
     for (final m in DashboardModule.values) m: DashboardReadout(),
   };
   final _keys = {for (final m in DashboardModule.values) m: GlobalKey()};
-  final _undo = <List<DashboardModule>>[];
+  final _controls = OverlayPortalController();
+  List<DashboardModule>? _undo;
+  Timer? _expiry;
+  DashboardModule? _removed;
+  void _offerUndo(List<DashboardModule> before, {DashboardModule? removed}) {
+    _expiry?.cancel();
+    _undo = before;
+    _removed = removed;
+    _expiry = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _undo = null);
+    });
+  }
 
   List<DashboardModule>? _draft;
   List<DashboardModule>? _dragUndoSnapshot;
@@ -86,6 +100,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
 
   @override
   void dispose() {
+    _expiry?.cancel();
     _autoScroll.dispose();
     final entry = _entry;
     _entry = null;
@@ -102,6 +117,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
   void _begin() {
     if (!_editing) {
       if (!ref.read(dashboardModulesReadyProvider)) return;
+      _controls.show();
       _previousOffset = _scroll.hasClients ? _scroll.offset : 0;
       // Home's back handler pops the current route's local history first.
       final route = _owner = ModalRoute.of(context);
@@ -135,7 +151,9 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
     final offset = restore
         ? _previousOffset
         : (_scroll.hasClients ? _scroll.offset : 0.0);
-    _undo.clear();
+    _controls.hide();
+    _expiry?.cancel();
+    _undo = null;
     setState(() {
       _draft = null;
       _dragged = null;
@@ -166,11 +184,20 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
     }
   }
 
-  void _change(List<DashboardModule> next) {
+  void _change(
+    List<DashboardModule> next, {
+    DashboardModule? removed,
+    bool undoable = true,
+  }) {
     if (_dragging || _saving || _draft == null || listEquals(_draft, next)) {
       return;
     }
-    _undo.add(_draft!);
+    if (undoable) {
+      _offerUndo(_draft!, removed: removed);
+    } else {
+      _expiry?.cancel();
+      _undo = null;
+    }
     setState(() => _draft = List<DashboardModule>.unmodifiable(next));
   }
 
@@ -184,7 +211,15 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
   void _onReorderLive(DashboardModule dragged, DashboardModule target) {
     if (!_editing || !_dragging || _saving || _draft == null) return;
     final from = _draft!.indexOf(dragged);
-    final to = _draft!.indexOf(target);
+    var to = _draft!.indexOf(target);
+    if (to < 0) return;
+    if (dragged.span == BentoSpan.full && target.span == BentoSpan.half) {
+      // Cross a pair as one row without splitting the neighbours in two.
+      final row = planBentoRows(
+        _draft!,
+      ).firstWhere((r) => r.modules.contains(target));
+      to = _draft!.indexOf(from < to ? row.modules.last : row.modules.first);
+    }
     if (from < 0 || to < 0 || from == to) return;
     HapticFeedback.selectionClick();
     final next = _draft!.toList();
@@ -220,7 +255,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
       if (cancelled) {
         _draft = snapshot;
       } else {
-        _undo.add(snapshot);
+        _offerUndo(snapshot);
       }
     }
     if (_dragging && mounted) {
@@ -233,9 +268,22 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
   RenderBox? get _bounds =>
       _viewport.currentContext?.findRenderObject() as RenderBox?;
 
+  // HomePage removes the bottom padding from its pages. The floating
+  // navigation bar and our replacement dock still use the window inset.
+  double get _dockInset {
+    final view = View.of(context);
+    return view.viewPadding.bottom > 0
+        ? view.viewPadding.bottom / view.devicePixelRatio
+        : SurgeBottomNavLayout.noGestureBottomInset;
+  }
+
+  double get _bottomSpace =>
+      _dockInset +
+      SurgeBottomNavLayout.height +
+      SurgeBottomNavLayout.contentGap;
+
   // Keep both edge scrolling and selection reveals clear of the floating bar.
-  double _visibleHeight(RenderBox box) =>
-      box.size.height - SurgeBottomNavLayout.mainPageBottomPadding(context);
+  double _visibleHeight(RenderBox box) => box.size.height - _bottomSpace;
 
   void _onPointerMove(PointerMoveEvent event) {
     if (!_dragging) return;
@@ -306,9 +354,11 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
   }
 
   void _undoChange() {
-    if (_undo.isEmpty || _saving || _dragging || _draft == null) return;
+    if (_undo == null || _saving || _dragging || _draft == null) return;
     final current = _draft!;
-    final previous = _undo.removeLast();
+    final previous = _undo!;
+    _expiry?.cancel();
+    _undo = null;
     HapticFeedback.selectionClick();
     setState(() => _draft = previous);
     for (final module in previous) {
@@ -322,7 +372,7 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
   void _removeModule(DashboardModule module) {
     if (_dragging || _saving || _draft == null) return;
     HapticFeedback.selectionClick();
-    _change(_draft!.where((m) => m != module).toList());
+    _change(_draft!.where((m) => m != module).toList(), removed: module);
   }
 
   void _moveModuleByDelta(DashboardModule module, int delta) {
@@ -346,35 +396,43 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
     if (!_editing) _begin();
     final draft = _draft;
     if (draft == null) return;
+    final additions = <DashboardModule>[];
     final chosen = await showSheet<DashboardModule>(
       context: context,
       props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (_) => _ModuleLibrary(
         current: draft,
+        onAdd: replaced != null
+            ? null
+            : (module) {
+                if (!mounted || _draft == null) return;
+                additions.add(module);
+                final updated = draft.toList();
+                final insertion = after == null
+                    ? draft.length
+                    : draft.indexOf(after) + 1;
+                updated.insertAll(insertion, additions);
+                HapticFeedback.selectionClick();
+                _change(updated, undoable: false);
+              },
         halfOnly: after != null,
         replaced: replaced,
         builder: widget.moduleBuilder,
         layout: layout,
       ),
     );
-    if (!mounted || chosen == null || _draft != draft) return;
-    final next = draft.toList();
-    if (replaced != null) {
-      final index = next.indexOf(replaced);
-      if (index < 0) return;
-      final other = next.indexOf(chosen);
-      if (other >= 0) next[other] = replaced;
-      next[index] = chosen;
-    } else {
-      if (next.contains(chosen)) return;
-      if (after == null) {
-        next.add(chosen);
-      } else {
-        final index = next.indexOf(after);
-        if (index < 0 || chosen.span != BentoSpan.half) return;
-        next.insert(index + 1, chosen);
-      }
+    if (!mounted) return;
+    if (replaced == null) {
+      if (additions.isNotEmpty) _reveal(additions.last);
+      return;
     }
+    if (chosen == null || _draft != draft) return;
+    final next = draft.toList();
+    final index = next.indexOf(replaced);
+    if (index < 0) return;
+    final other = next.indexOf(chosen);
+    if (other >= 0) next[other] = replaced;
+    next[index] = chosen;
     HapticFeedback.selectionClick();
     _change(next);
     _reveal(chosen);
@@ -390,12 +448,6 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
     final modules = _draft ?? (ready ? saved : const <DashboardModule>[]);
     final title = _editing ? (zh ? '编辑仪表盘' : 'Edit dashboard') : widget.title;
     final busy = _saving || _dragging;
-    final compactActionStyle = TextButton.styleFrom(
-      minimumSize: const Size(44, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-
     if (_editing) {
       ref.listen(currentPageLabelProvider, (_, page) {
         if (page != PageLabel.dashboard && !_saving) _finish(restore: true);
@@ -417,36 +469,52 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
         ),
         actions: [
           if (_editing) ...[
-            IconButton(
-              tooltip: zh ? '撤销' : 'Undo',
-              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              onPressed: busy || _undo.isEmpty ? null : _undoChange,
-              icon: const SlIcon(SurgeIcons.undo, size: 20),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 10),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned(
+                    left: 5,
+                    right: 5,
+                    height: 38,
+                    child: DecoratedBox(
+                      decoration: managementSurfaceDecoration(context),
+                    ),
+                  ),
+                  SizedBox(
+                    width: surge.spacing.hairline,
+                    height: 16,
+                    child: ColoredBox(color: surge.separator),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ManagementButton(
+                        tooltip: zh ? '取消' : 'Cancel',
+                        enabled: !busy,
+                        icon: SlIcon(
+                          SurgeIcons.close,
+                          size: 20,
+                          color: surge.textPrimary,
+                        ),
+                        onTap: () => _finish(restore: true),
+                      ),
+                      ManagementButton(
+                        tooltip: zh ? '完成' : 'Done',
+                        enabled: !busy,
+                        icon: SlIcon(
+                          SurgeIcons.confirm,
+                          size: 21,
+                          color: surge.semantic.palette.check,
+                        ),
+                        onTap: _save,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(width: 2),
-            TextButton(
-              onPressed: busy ? null : () => _finish(restore: true),
-              style: compactActionStyle.copyWith(
-                foregroundColor: WidgetStatePropertyAll(surge.textPrimary),
-              ),
-              child: Text(
-                zh ? '取消' : 'Cancel',
-                style: context.typography.controlLabel,
-              ),
-            ),
-            TextButton(
-              onPressed: busy ? null : _save,
-              style: compactActionStyle.copyWith(
-                foregroundColor: WidgetStatePropertyAll(surge.green),
-              ),
-              child: Text(
-                zh ? '完成' : 'Done',
-                style: context.typography.controlLabel,
-              ),
-            ),
-            const SizedBox(width: 4),
           ],
         ],
       ),
@@ -468,143 +536,210 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
             final hintGap = layout.geometry(12);
             final allAdded = modules.length >= DashboardModule.values.length;
 
-            return AbsorbPointer(
-              absorbing: _saving,
-              child: Listener(
-                key: _viewport,
-                onPointerMove: _onPointerMove,
-                onPointerCancel: (_) => _endDrag(cancelled: true),
-                child: CustomScrollView(
-                  controller: _scroll,
-                  // The deck is bounded by the catalogue. Keep off-screen
-                  // tiles and their passive snapshots alive while dragging.
-                  scrollCacheExtent: ScrollCacheExtent.pixels(
-                    math.max(
-                      3200,
-                      modules.length * layout.geometry(320) * layout.textScale,
+            return OverlayPortal(
+              controller: _controls,
+              overlayChildBuilder: (context) => Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: Material(
+                  color: surge.background,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(x, 9, x, _dockInset),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 6,
+                          child: _AddModuleButton(
+                            key: const ValueKey('add-module'),
+                            count: modules.length,
+                            zh: zh,
+                            enabled: !busy && !allAdded,
+                            onTap: () => _pick(layout),
+                          ),
+                        ),
+                        SizedBox(width: DashboardBentoMetrics(layout).gap),
+                        Expanded(
+                          flex: 4,
+                          child: _LayoutActionCard(
+                            key: ValueKey(
+                              _undo == null ? 'restore-layout' : 'undo-layout',
+                            ),
+                            undo: _undo != null,
+                            removed: _removed,
+                            zh: zh,
+                            enabled:
+                                !busy &&
+                                (_undo != null ||
+                                    !listEquals(
+                                      modules,
+                                      defaultDashboardModules,
+                                    )),
+                            onTap: _undo != null
+                                ? _undoChange
+                                : () => _change(defaultDashboardModules),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  slivers: [
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        x,
-                        layout.pageTopPadding,
-                        x,
-                        SurgeBottomNavLayout.mainPageBottomPadding(context) +
-                            (_editing
-                                ? layout.geometry(8)
-                                : DashboardResponsiveLayout.scrollEndBottomGap),
+                ),
+              ),
+              child: AbsorbPointer(
+                absorbing: _saving,
+                child: Listener(
+                  key: _viewport,
+                  onPointerMove: _onPointerMove,
+                  onPointerCancel: (_) => _endDrag(cancelled: true),
+                  child: CustomScrollView(
+                    controller: _scroll,
+                    // The deck is bounded by the catalogue. Keep off-screen
+                    // tiles and their passive snapshots alive while dragging.
+                    scrollCacheExtent: ScrollCacheExtent.pixels(
+                      math.max(
+                        3200,
+                        modules.length *
+                            layout.geometry(320) *
+                            layout.textScale,
                       ),
-                      sliver: SliverMainAxisGroup(
-                        slivers: [
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                bottom: showHint ? hintGap : layout.cardGap,
-                              ),
-                              child: ExcludeSemantics(
-                                excluding: _editing,
-                                child: IgnorePointer(
-                                  ignoring: _editing,
-                                  child: AnimatedOpacity(
-                                    opacity: _editing ? 0.45 : 1.0,
-                                    duration: reduceMotion
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 200),
-                                    curve: Curves.easeOutCubic,
-                                    child: widget.heroBuilder(layout),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (showHint)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: EdgeInsets.only(bottom: hintGap),
-                                child: Text(
-                                  zh
-                                      ? '轻点替换，按住拖动排序'
-                                      : 'Tap to replace, hold and drag to reorder',
-                                  textAlign: TextAlign.center,
-                                  style: context.typography.detailLabel
-                                      .copyWith(color: surge.textSecondary),
-                                ),
-                              ),
-                            ),
-                          if (modules.isNotEmpty)
-                            SliverToBoxAdapter(
-                              child: DashboardBentoGrid(
-                                layout: layout,
-                                modules: modules,
-                                editing: _editing,
-                                longPressHint: zh ? '编辑仪表盘' : 'Edit dashboard',
-                                onLongPressModule: (_) {
-                                  HapticFeedback.mediumImpact();
-                                  _begin();
-                                },
-                                onTapEditModule: (module) =>
-                                    _pick(layout, replaced: module),
-                                onFillSlot:
-                                    !busy &&
-                                        DashboardModule.values.any(
-                                          (m) =>
-                                              m.span == BentoSpan.half &&
-                                              !modules.contains(m),
-                                        )
-                                    ? (m) => _pick(layout, after: m)
-                                    : null,
-                                draggedModule: _dragged,
-                                onDropBeside: _placeBeside,
-                                onRemoveModule: _removeModule,
-                                onDragStarted: busy ? null : _onDragStarted,
-                                onDragEnded: _endDrag,
-                                onReorderLive: _onReorderLive,
-                                onMoveModule: _moveModuleByDelta,
-                                tileBuilder: (layout, module) =>
-                                    DashboardReadoutScope(
-                                      key: _keys[module],
-                                      readout: _readouts[module]!,
-                                      child: widget.moduleBuilder(
-                                        layout,
-                                        module,
-                                        preview: _editing,
-                                        sample: false,
-                                      ),
-                                    ),
-                                feedbackBuilder: (layout, module) =>
-                                    DashboardReadoutScope(
-                                      readout: _readouts[module]!,
-                                      child: widget.moduleBuilder(
-                                        layout,
-                                        module,
-                                        preview: true,
-                                        sample: false,
-                                      ),
-                                    ),
-                              ),
-                            ),
-                          if (_editing || empty)
+                    ),
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          x,
+                          layout.pageTopPadding,
+                          x,
+                          _bottomSpace + (_editing ? layout.geometry(8) : 0),
+                        ),
+                        sliver: SliverMainAxisGroup(
+                          slivers: [
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: EdgeInsets.only(
-                                  top: layout.geometry(
-                                    modules.isEmpty ? 8 : 14,
-                                  ),
+                                  bottom: showHint ? hintGap : layout.cardGap,
                                 ),
-                                child: _AddModuleButton(
-                                  key: const ValueKey('add-module'),
-                                  count: modules.length,
-                                  zh: zh,
-                                  enabled: !busy && !allAdded,
-                                  onTap: () => _pick(layout),
+                                child: ExcludeSemantics(
+                                  excluding: _editing,
+                                  child: IgnorePointer(
+                                    ignoring: _editing,
+                                    child: AnimatedOpacity(
+                                      opacity: _editing ? 0.70 : 1.0,
+                                      duration: reduceMotion
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 200),
+                                      curve: Curves.easeOutCubic,
+                                      child: TweenAnimationBuilder<double>(
+                                        tween: Tween(end: _editing ? 1.6 : 0.0),
+                                        duration: reduceMotion
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 190),
+                                        curve: Curves.easeOutCubic,
+                                        builder: (context, blur, child) =>
+                                            ImageFiltered(
+                                              enabled: blur > 0,
+                                              imageFilter: ImageFilter.blur(
+                                                sigmaX: blur,
+                                                sigmaY: blur,
+                                              ),
+                                              child: child,
+                                            ),
+                                        child: widget.heroBuilder(layout),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                        ],
+                            if (showHint)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.only(bottom: hintGap),
+                                  child: Text(
+                                    zh
+                                        ? '轻点替换，按住拖动排序'
+                                        : 'Tap to replace, hold and drag to reorder',
+                                    textAlign: TextAlign.center,
+                                    style: context.typography.detailLabel
+                                        .copyWith(color: surge.textSecondary),
+                                  ),
+                                ),
+                              ),
+                            if (modules.isNotEmpty || _editing)
+                              SliverToBoxAdapter(
+                                child: DashboardBentoGrid(
+                                  layout: layout,
+                                  modules: modules,
+                                  editing: _editing,
+                                  longPressHint: zh
+                                      ? '编辑仪表盘'
+                                      : 'Edit dashboard',
+                                  onLongPressModule: (_) {
+                                    HapticFeedback.mediumImpact();
+                                    _begin();
+                                  },
+                                  onTapEditModule: (module) =>
+                                      _pick(layout, replaced: module),
+                                  onFillSlot:
+                                      !busy &&
+                                          DashboardModule.values.any(
+                                            (m) =>
+                                                m.span == BentoSpan.half &&
+                                                !modules.contains(m),
+                                          )
+                                      ? (m) => _pick(layout, after: m)
+                                      : null,
+                                  draggedModule: _dragged,
+                                  onDropBeside: _placeBeside,
+                                  onRemoveModule: _removeModule,
+                                  onDragStarted: busy ? null : _onDragStarted,
+                                  onDragEnded: _endDrag,
+                                  onReorderLive: _onReorderLive,
+                                  onMoveModule: _moveModuleByDelta,
+                                  tileBuilder: (layout, module) =>
+                                      DashboardReadoutScope(
+                                        key: _keys[module],
+                                        readout: _readouts[module]!,
+                                        child: widget.moduleBuilder(
+                                          layout,
+                                          module,
+                                          preview: _editing,
+                                          sample: false,
+                                        ),
+                                      ),
+                                  feedbackBuilder: (layout, module) =>
+                                      DashboardReadoutScope(
+                                        readout: _readouts[module]!,
+                                        child: widget.moduleBuilder(
+                                          layout,
+                                          module,
+                                          preview: true,
+                                          sample: false,
+                                        ),
+                                      ),
+                                ),
+                              ),
+                            if (!_editing && empty)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: layout.geometry(
+                                      modules.isEmpty ? 8 : 14,
+                                    ),
+                                  ),
+                                  child: _AddModuleButton(
+                                    key: const ValueKey('add-module'),
+                                    count: modules.length,
+                                    zh: zh,
+                                    enabled: !busy && !allAdded,
+                                    onTap: () => _pick(layout),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -635,30 +770,35 @@ class _AddModuleButton extends StatelessWidget {
     final label = full
         ? (zh ? '已添加全部组件' : 'All widgets added')
         : (zh ? '添加组件' : 'Add widget');
-    final radius = BorderRadius.circular(15);
+    final radius = BorderRadius.circular(18);
     return SurgePressable(
       enabled: enabled,
       onTap: enabled ? onTap : null,
       borderRadius: radius,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: full ? Colors.transparent : surge.fill,
+        decoration: DashboardSurface.cardDecoration(
+          surge: surge,
+          brightness: Theme.of(context).brightness,
           borderRadius: radius,
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 50),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
-              spacing: 8,
+              spacing: 5,
               children: [
                 if (!full)
                   SlIcon(SurgeIcons.add, size: 18, color: surge.textPrimary),
                 Expanded(
-                  child: Text(
-                    label,
-                    style: context.typography.controlLabel.copyWith(
-                      color: full ? surge.textSecondary : surge.textPrimary,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      label,
+                      style: context.typography.controlLabel.copyWith(
+                        color: full ? surge.textSecondary : surge.textPrimary,
+                      ),
                     ),
                   ),
                 ),
@@ -669,6 +809,93 @@ class _AddModuleButton extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LayoutActionCard extends StatelessWidget {
+  const _LayoutActionCard({
+    super.key,
+    required this.undo,
+    required this.removed,
+    required this.zh,
+    required this.enabled,
+    required this.onTap,
+  });
+  final bool undo, zh, enabled;
+  final DashboardModule? removed;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final radius = BorderRadius.circular(18);
+    final label = undo
+        ? (zh ? '撤销' : 'Undo')
+        : (zh ? '恢复默认布局' : 'Restore default layout');
+    final ink = undo
+        ? surge.semantic.palette.check
+        : enabled
+        ? surge.textPrimary
+        : surge.textSecondary;
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: SurgePressable(
+        enabled: enabled,
+        semanticLabel: undo && removed != null
+            ? (zh
+                  ? '已移除${removed!.label(zh)}，撤销'
+                  : 'Removed ${removed!.label(zh)}, undo')
+            : label,
+        onTap: enabled ? onTap : null,
+        borderRadius: radius,
+        child: TweenAnimationBuilder<double>(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          tween: Tween(begin: undo ? 0 : 1, end: 1),
+          builder: (context, t, child) => Opacity(opacity: t, child: child),
+          child: DecoratedBox(
+            decoration: DashboardSurface.cardDecoration(
+              surge: surge,
+              brightness: Theme.of(context).brightness,
+              borderRadius: radius,
+            ),
+            child: SizedBox(
+              height: 50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        SlIcon(
+                          undo ? SurgeIcons.undo : SurgeIcons.dashboardOutlined,
+                          size: 18,
+                          color: ink,
+                        ),
+                        Text(
+                          undo
+                              ? label
+                              : zh
+                              ? '恢复默认'
+                              : 'Reset',
+                          style: context.typography.controlLabel.copyWith(
+                            color: ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),

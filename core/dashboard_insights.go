@@ -24,6 +24,14 @@ func handleDashboardInsights(fields string) map[string]any {
 		wanted[field] = true
 	}
 	out := make(map[string]any)
+	if wanted["ruleHits"] || wanted["composition"] {
+		for field := range wanted {
+			if digest, ok := strings.CutPrefix(field, "sha256="); ok {
+				dashboardInstalled(out, digest, wanted["ruleHits"], wanted["composition"])
+				break
+			}
+		}
+	}
 	if wanted["runtime"] || wanted["ranking"] {
 		dashboardConnections(out, statistic.DefaultManager, wanted["runtime"], wanted["ranking"])
 	}
@@ -36,6 +44,54 @@ func handleDashboardInsights(fields string) map[string]any {
 		out["rules"] = dashboardRules(tunnel.Rules())
 	}
 	return out
+}
+
+// An acknowledged document may have been replaced while the request was
+// crossing Binder. Never join counters from two installed configurations.
+func dashboardInstalled(out map[string]any, digest string, hits, composition bool) {
+	runLock.Lock()
+	defer runLock.Unlock()
+	if currentConfig == nil || digest == "" || digest != activeConfigSHA {
+		return
+	}
+	if hits && tunnel.Mode() == tunnel.Rule {
+		out["ruleHits"] = dashboardTargets(tunnel.Rules(), tunnel.Proxies())
+	}
+	if composition {
+		up, down := statistic.DefaultManager.ProxyTotal()
+		allUp, allDown := statistic.DefaultManager.Total()
+		if up >= 0 && down >= 0 && allUp >= up && allDown >= down {
+			out["composition"] = map[string]int64{"proxy": up + down, "total": allUp + allDown}
+		}
+	}
+}
+
+func dashboardTargets(rules []C.Rule, proxies map[string]C.Proxy) map[string]uint64 {
+	counts := map[string]uint64{"policy": 0, "direct": 0, "reject": 0, "other": 0}
+	for _, rule := range rules {
+		wrapped, ok := rule.(C.RuleWrapper)
+		if !ok {
+			return nil
+		}
+		key := "other"
+		if rule.RuleType() != C.SubRules {
+			// Count the declared adapter, not the currently selected leaf.
+			if p := proxies[rule.Adapter()]; p != nil {
+				switch kind := p.Type(); kind {
+				case C.Direct:
+					key = "direct"
+				case C.Reject, C.RejectDrop:
+					key = "reject"
+				default:
+					if kind >= C.Relay && kind <= C.GostRelay {
+						key = "policy"
+					}
+				}
+			}
+		}
+		counts[key] += wrapped.HitCount()
+	}
+	return counts
 }
 
 func dashboardConnections(out map[string]any, manager *statistic.Manager, runtime, ranking bool) {

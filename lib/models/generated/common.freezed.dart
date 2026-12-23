@@ -3910,7 +3910,7 @@ as ColorScheme?,
 /// @nodoc
 mixin _$IpInfo {
 
- String get ip; String get countryCode; String? get organization; String? get asn;
+ String get ip; String get countryCode; String? get city; String? get organization; String? get asn; String? get timeZoneLabel;
 /// Create a copy of IpInfo
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -3921,16 +3921,16 @@ $IpInfoCopyWith<IpInfo> get copyWith => _$IpInfoCopyWithImpl<IpInfo>(this as IpI
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is IpInfo&&(identical(other.ip, ip) || other.ip == ip)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.organization, organization) || other.organization == organization)&&(identical(other.asn, asn) || other.asn == asn));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is IpInfo&&(identical(other.ip, ip) || other.ip == ip)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.city, city) || other.city == city)&&(identical(other.organization, organization) || other.organization == organization)&&(identical(other.asn, asn) || other.asn == asn)&&(identical(other.timeZoneLabel, timeZoneLabel) || other.timeZoneLabel == timeZoneLabel));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,ip,countryCode,organization,asn);
+int get hashCode => Object.hash(runtimeType,ip,countryCode,city,organization,asn,timeZoneLabel);
 
 @override
 String toString() {
-  return 'IpInfo(ip: $ip, countryCode: $countryCode, organization: $organization, asn: $asn)';
+  return 'IpInfo(ip: $ip, countryCode: $countryCode, city: $city, organization: $organization, asn: $asn, timeZoneLabel: $timeZoneLabel)';
 }
 
 
@@ -3941,7 +3941,7 @@ abstract mixin class $IpInfoCopyWith<$Res>  {
   factory $IpInfoCopyWith(IpInfo value, $Res Function(IpInfo) _then) = _$IpInfoCopyWithImpl;
 @useResult
 $Res call({
- String ip, String countryCode, String? organization, String? asn
+ String ip, String countryCode, String? city, String? organization, String? asn, String? timeZoneLabel
 });
 
 
@@ -3958,12 +3958,14 @@ class _$IpInfoCopyWithImpl<$Res>
 
 /// Create a copy of IpInfo
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? ip = null,Object? countryCode = null,Object? organization = freezed,Object? asn = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? ip = null,Object? countryCode = null,Object? city = freezed,Object? organization = freezed,Object? asn = freezed,Object? timeZoneLabel = freezed,}) {
   return _then(_self.copyWith(
 ip: null == ip ? _self.ip : ip // ignore: cast_nullable_to_non_nullable
 as String,countryCode: null == countryCode ? _self.countryCode : countryCode // ignore: cast_nullable_to_non_nullable
-as String,organization: freezed == organization ? _self.organization : organization // ignore: cast_nullable_to_non_nullable
+as String,city: freezed == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
+as String?,organization: freezed == organization ? _self.organization : organization // ignore: cast_nullable_to_non_nullable
 as String?,asn: freezed == asn ? _self.asn : asn // ignore: cast_nullable_to_non_nullable
+as String?,timeZoneLabel: freezed == timeZoneLabel ? _self.timeZoneLabel : timeZoneLabel // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
@@ -4049,10 +4051,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String ip,  String countryCode,  String? organization,  String? asn)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String ip,  String countryCode,  String? city,  String? organization,  String? asn,  String? timeZoneLabel)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _IpInfo() when $default != null:
-return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
+return $default(_that.ip,_that.countryCode,_that.city,_that.organization,_that.asn,_that.timeZoneLabel);case _:
   return orElse();
 
 }
@@ -4070,10 +4072,10 @@ return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String ip,  String countryCode,  String? organization,  String? asn)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String ip,  String countryCode,  String? city,  String? organization,  String? asn,  String? timeZoneLabel)  $default,) {final _that = this;
 switch (_that) {
 case _IpInfo():
-return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
+return $default(_that.ip,_that.countryCode,_that.city,_that.organization,_that.asn,_that.timeZoneLabel);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4090,10 +4092,10 @@ return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String ip,  String countryCode,  String? organization,  String? asn)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String ip,  String countryCode,  String? city,  String? organization,  String? asn,  String? timeZoneLabel)?  $default,) {final _that = this;
 switch (_that) {
 case _IpInfo() when $default != null:
-return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
+return $default(_that.ip,_that.countryCode,_that.city,_that.organization,_that.asn,_that.timeZoneLabel);case _:
   return null;
 
 }
@@ -4105,13 +4107,15 @@ return $default(_that.ip,_that.countryCode,_that.organization,_that.asn);case _:
 
 
 class _IpInfo implements IpInfo {
-  const _IpInfo({required this.ip, required this.countryCode, this.organization, this.asn});
+  const _IpInfo({required this.ip, required this.countryCode, this.city, this.organization, this.asn, this.timeZoneLabel});
   
 
 @override final  String ip;
 @override final  String countryCode;
+@override final  String? city;
 @override final  String? organization;
 @override final  String? asn;
+@override final  String? timeZoneLabel;
 
 /// Create a copy of IpInfo
 /// with the given fields replaced by the non-null parameter values.
@@ -4123,16 +4127,16 @@ _$IpInfoCopyWith<_IpInfo> get copyWith => __$IpInfoCopyWithImpl<_IpInfo>(this, _
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _IpInfo&&(identical(other.ip, ip) || other.ip == ip)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.organization, organization) || other.organization == organization)&&(identical(other.asn, asn) || other.asn == asn));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _IpInfo&&(identical(other.ip, ip) || other.ip == ip)&&(identical(other.countryCode, countryCode) || other.countryCode == countryCode)&&(identical(other.city, city) || other.city == city)&&(identical(other.organization, organization) || other.organization == organization)&&(identical(other.asn, asn) || other.asn == asn)&&(identical(other.timeZoneLabel, timeZoneLabel) || other.timeZoneLabel == timeZoneLabel));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,ip,countryCode,organization,asn);
+int get hashCode => Object.hash(runtimeType,ip,countryCode,city,organization,asn,timeZoneLabel);
 
 @override
 String toString() {
-  return 'IpInfo(ip: $ip, countryCode: $countryCode, organization: $organization, asn: $asn)';
+  return 'IpInfo(ip: $ip, countryCode: $countryCode, city: $city, organization: $organization, asn: $asn, timeZoneLabel: $timeZoneLabel)';
 }
 
 
@@ -4143,7 +4147,7 @@ abstract mixin class _$IpInfoCopyWith<$Res> implements $IpInfoCopyWith<$Res> {
   factory _$IpInfoCopyWith(_IpInfo value, $Res Function(_IpInfo) _then) = __$IpInfoCopyWithImpl;
 @override @useResult
 $Res call({
- String ip, String countryCode, String? organization, String? asn
+ String ip, String countryCode, String? city, String? organization, String? asn, String? timeZoneLabel
 });
 
 
@@ -4160,12 +4164,14 @@ class __$IpInfoCopyWithImpl<$Res>
 
 /// Create a copy of IpInfo
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? ip = null,Object? countryCode = null,Object? organization = freezed,Object? asn = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? ip = null,Object? countryCode = null,Object? city = freezed,Object? organization = freezed,Object? asn = freezed,Object? timeZoneLabel = freezed,}) {
   return _then(_IpInfo(
 ip: null == ip ? _self.ip : ip // ignore: cast_nullable_to_non_nullable
 as String,countryCode: null == countryCode ? _self.countryCode : countryCode // ignore: cast_nullable_to_non_nullable
-as String,organization: freezed == organization ? _self.organization : organization // ignore: cast_nullable_to_non_nullable
+as String,city: freezed == city ? _self.city : city // ignore: cast_nullable_to_non_nullable
+as String?,organization: freezed == organization ? _self.organization : organization // ignore: cast_nullable_to_non_nullable
 as String?,asn: freezed == asn ? _self.asn : asn // ignore: cast_nullable_to_non_nullable
+as String?,timeZoneLabel: freezed == timeZoneLabel ? _self.timeZoneLabel : timeZoneLabel // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }

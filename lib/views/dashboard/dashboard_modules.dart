@@ -10,9 +10,11 @@ enum BentoSpan { half, full, tall }
 enum DashboardModule {
   traffic('流量趋势', 'Traffic trend', BentoSpan.full),
   runtime('连接与内核', 'Connections & core', BentoSpan.half),
-  exit('网络出口', 'Network exit', BentoSpan.half),
-  latency('三站延迟', 'Latency', BentoSpan.full),
-  usage('一周用量', 'Weekly usage', BentoSpan.tall),
+  exit('出口网络', 'Network exit', BentoSpan.half),
+  latency('三站延迟', 'Latency', BentoSpan.half),
+  ruleHits('规则命中', 'Rule hits', BentoSpan.half),
+  today('今日用量', 'Today’s usage', BentoSpan.half),
+  usage('一周用量', 'Weekly usage', BentoSpan.full),
   health('节点健康', 'Node health', BentoSpan.half),
   subscription('订阅', 'Plan', BentoSpan.half);
 
@@ -30,6 +32,7 @@ const defaultDashboardModules = [
   DashboardModule.runtime,
   DashboardModule.exit,
   DashboardModule.latency,
+  DashboardModule.ruleHits,
 ];
 
 const _key = 'dashboard.modules.v4';

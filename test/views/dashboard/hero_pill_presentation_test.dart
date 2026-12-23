@@ -549,7 +549,7 @@ void main() {
           of: action,
           matching: find.byType(AnimatedContainer),
         );
-        expect(tester.getSize(visual).height, 25);
+        expect(tester.getSize(visual).height, 26);
         expect(
           (tester.getCenter(visual) - rect.center).distance,
           lessThan(.01),

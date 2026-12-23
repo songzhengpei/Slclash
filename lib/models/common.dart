@@ -405,9 +405,50 @@ abstract class IpInfo with _$IpInfo {
   const factory IpInfo({
     required String ip,
     required String countryCode,
+    String? city,
     String? organization,
     String? asn,
+    String? timeZoneLabel,
   }) = _IpInfo;
+
+  // Prefer the offset at lookup time. An IANA identifier alone doesn't
+  // establish the current DST offset, so preserve it as supplied.
+  static String? _zone(Map<String, dynamic> json) {
+    final zone = json['timezone'] ?? json['time_zone'] ?? json['tz'];
+    final offset = zone is Map
+        ? zone['utc'] ?? zone['offset']
+        : json['utc_offset'] ?? json['timezone_offset'];
+    if (offset is int && offset.abs() <= 14 * 3600 && offset % 60 == 0) {
+      return _formatOffset(offset ~/ 60);
+    }
+    final id = zone is Map ? zone['id'] : zone;
+    for (final value in [offset, id]) {
+      if (value is! String) continue;
+      final text = value.trim();
+      if (text == 'UTC' || text == 'GMT') return 'UTC';
+      final parts = RegExp(r'^(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?$')
+          .firstMatch(text);
+      if (parts != null) {
+        final m = int.parse(parts[3] ?? '0');
+        final total = int.parse(parts[2]!) * 60 + m;
+        if (m < 60 && total <= 840) {
+          return _formatOffset(parts[1] == '-' ? -total : total);
+        }
+      }
+      if (RegExp(r'^[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)+$').hasMatch(text)) {
+        return text;
+      }
+    }
+    return null;
+  }
+
+  static String _formatOffset(int minutes) {
+    if (minutes == 0) return 'UTC';
+    final h = minutes.abs() ~/ 60;
+    final m = minutes.abs() % 60;
+    final suffix = m == 0 ? '' : ':${m.toString().padLeft(2, '0')}';
+    return 'UTC${minutes < 0 ? '-' : '+'}$h$suffix';
+  }
 
   // Only read metadata attached to this exact IP response. Never combine
   // the winner of the IP race with an organization from another route.
@@ -415,7 +456,7 @@ abstract class IpInfo with _$IpInfo {
     final connection = json['connection'];
     final source = connection is Map ? connection : json;
     String? organization;
-    for (final field in ['org', 'asn_organization', 'organization', 'isp']) {
+    for (final field in ['org', 'aso', 'asn_organization', 'organization', 'isp']) {
       final value = source[field];
       if (value is String && value.trim().isNotEmpty) {
         organization = value.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -430,9 +471,12 @@ abstract class IpInfo with _$IpInfo {
     final number = RegExp(r'^(?:AS)?(\d{1,10})$', caseSensitive: false)
         .firstMatch((source['asn'] ?? prefix?.group(1) ?? '').toString().trim());
     final asn = int.tryParse(number?.group(1) ?? '');
+    final city = json['city'];
     return IpInfo(
       ip: ip,
       countryCode: country,
+      city: city is String && city.trim().isNotEmpty ? city.trim() : null,
+      timeZoneLabel: _zone(json),
       organization: organization?.isNotEmpty == true ? organization : null,
       asn: asn != null && asn > 0 && asn <= 4294967295 ? 'AS$asn' : null,
     );

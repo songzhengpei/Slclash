@@ -10,6 +10,40 @@ import 'package:flutter/material.dart';
 
 import 'overview_traffic_ring.dart';
 
+/// Fixed outer insets and first/last anchors shared by half-width tiles.
+/// An unbounded row (large type) grows with its content instead of clipping.
+class DashboardTileGrid extends StatelessWidget {
+  const DashboardTileGrid({super.key, required this.rows});
+  final List<Widget> rows;
+
+  static EdgeInsets padding(DashboardResponsiveLayout layout) =>
+      EdgeInsets.symmetric(
+        horizontal: layout.geometry(14),
+        vertical: layout.geometry(12),
+      );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      for (final (index, row) in rows.indexed)
+        if (index == 0 || index == rows.length - 1)
+          ConstrainedBox(
+            // Match the connection count's 24 sp × 1.25 line box. Even a
+            // single flag or a short city name keeps the same optical centre.
+            constraints: BoxConstraints(minHeight: index == 0 ? 30 : 18),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: row,
+            ),
+          )
+        else
+          row,
+    ],
+  );
+}
+
 Text overviewMetricText({
   required String number,
   required String unit,
@@ -25,7 +59,7 @@ Text overviewMetricText({
     ],
   ),
   semanticsLabel: '$number$unit',
-  style: style,
+  style: style.copyWith(fontFeatures: SlclashTypeScale.tabularFigures),
   maxLines: 1,
   softWrap: false,
 );
@@ -49,19 +83,8 @@ class OverviewTrafficMetrics extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final semantic = surge.semantic;
-    final target = dark ? Colors.white : Colors.black;
-    final upload = Color.lerp(
-      semantic.dashboardDynamicActive,
-      target,
-      dark ? 0.37 : 0.12,
-    )!;
-    final download = Color.lerp(
-      semantic.dashboardActiveGreen,
-      target,
-      dark ? 0.16 : 0.33,
-    )!;
+    final upload = surge.semantic.palette.latencySlow;
+    final download = surge.semantic.palette.latencyGood;
     // Both rows share the space to the right of the title and ring column.
     final reserved = layout.requiresReflow
         ? 0.0
@@ -92,7 +115,9 @@ class OverviewTrafficMetrics extends StatelessWidget {
           : math.max(layout.legacy(28), layout.textIcon(18)),
       child: Flex(
         direction: stacked ? Axis.vertical : Axis.horizontal,
-        crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+        crossAxisAlignment: stacked
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.center,
         children: [
           amount(SurgeIcons.arrowUp, traffic.up, upload),
           SizedBox(width: layout.geometry(8), height: layout.geometry(8)),
@@ -120,7 +145,12 @@ Widget _reading(
       mainAxisSize: MainAxisSize.min,
       textDirection: TextDirection.ltr,
       children: [
-        SlIcon(icon, duotone: false, color: color, size: layout.textIcon(inRing ? 12 : 14)),
+        SlIcon(
+          icon,
+          duotone: false,
+          color: color,
+          size: layout.textIcon(inRing ? 12 : 14),
+        ),
         SizedBox(width: layout.geometry(inRing ? 1.5 : 3)),
         overviewMetricText(
           number: formatted.value,
