@@ -128,6 +128,52 @@ Future<void> _mount(
 }
 
 void main() {
+  for (final isMap in [false, true]) {
+    testWidgets(
+      'back clears selection then returns ordered ${isMap ? "map" : "list"}',
+      (tester) async {
+        await _mount(tester, isMap ? _map() : _list());
+        final route = ModalRoute.of(
+          tester.element(find.byKey(const Key('page'))),
+        )!;
+        tester
+            .widget<ReorderableListView>(find.byType(ReorderableListView))
+            .onReorderItem!(0, 2);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(SurgeSelectIndicator).first);
+        await tester.pumpAndSettle();
+        expect(find.byIcon(SurgeIcons.delete), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(route.isCurrent, isTrue);
+        expect(find.byIcon(SurgeIcons.delete), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(route.isActive, isFalse);
+        final result = await route.popped;
+        if (isMap) {
+          final entries = result as Map<String, String>;
+          expect(entries.keys, [
+            'api.example.org',
+            'images.example.net',
+            'local.example',
+            'cdn.example.org',
+          ]);
+          expect(entries, (_map() as MapInputPage).map);
+        } else {
+          expect(result, [
+            '*.example.org',
+            'services.example.net',
+            'localhost',
+            '*.local',
+            'updates.example.org',
+            '*.example.com',
+          ]);
+        }
+      },
+    );
+  }
+
   testWidgets('empty map keeps one add action and no secondary action', (
     tester,
   ) async {

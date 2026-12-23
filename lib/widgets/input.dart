@@ -703,40 +703,184 @@ class ListInputPage extends ConsumerStatefulWidget {
   ConsumerState createState() => _ListInputPageState();
 }
 
-class _ListInputPageState extends ConsumerState<ListInputPage> {
-  List<String> _items = [];
-  late List<String> _originItems;
+// Both editors own a separate selection provider. Map identity is its key,
+// while list identity is the submitted, normalized string.
+abstract class _EntryEditorState<W extends ConsumerStatefulWidget, T>
+    extends ConsumerState<W> {
   final _key = utils.id;
+  late List<T> _items;
+  late final List<T> _originItems;
+
+  String get _title;
+  IconData get _emptyIcon;
+  List<T> _initialItems();
+  String _id(T value);
+  bool get _changed;
+  void _finish();
+  Future<void> _handleAddOrEdit();
+  Widget _buildItem({
+    required T value,
+    required int index,
+    required int length,
+    required bool isSelected,
+    required bool isEditing,
+  });
 
   @override
   void initState() {
     super.initState();
-    _items = widget.items;
-    _originItems = List<String>.from(_items);
+    _items = _initialItems();
+    _originItems = List<T>.from(_items);
   }
 
   void _handleReorder(int oldIndex, int newIndex) {
-    final nextItems = List<String>.from(_items);
+    final nextItems = List<T>.from(_items);
     final item = nextItems.removeAt(oldIndex);
     nextItems.insert(newIndex, item);
     _items = nextItems;
     setState(() {});
   }
 
-  void _handleSelected(String value) {
+  void _handleSelected(T value) {
     ref.read(itemsProvider(_key).notifier).update((state) {
-      final newState = Set<String>.from(state)..addOrRemove(value);
+      final newState = Set<String>.from(state)..addOrRemove(_id(value));
       return newState;
     });
   }
 
   void _handleSelectAll() {
-    final ids = _items.toSet();
+    final ids = _items.map(_id).toSet();
     ref.read(itemsProvider(_key).notifier).update((selected) {
       return selected.containsAll(ids) ? {} : ids;
     });
   }
 
+  void _handleDelete() {
+    final selectedItems = ref.read(itemsProvider(_key));
+    final newItems = _items
+        .where((item) => !selectedItems.contains(_id(item)))
+        .toList();
+    _items = newItems;
+    ref.read(itemsProvider(_key).notifier).value = {};
+    setState(() {});
+  }
+
+  Future<void> _handleReset() async {
+    final res = await globalState.showMessage(
+      danger: true,
+      confirmText: context.appLocalizations.reset,
+      message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
+    );
+    if (!mounted || res != true) {
+      return;
+    }
+    _items = _originItems;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appLocalizations = context.appLocalizations;
+    final selectedItems = ref.watch(itemsProvider(_key));
+    return CommonPopScope(
+      onPop: (_) {
+        if (selectedItems.isNotEmpty) {
+          ref.read(itemsProvider(_key).notifier).value = {};
+          return false;
+        }
+        _finish();
+        return false;
+      },
+      child: CommonScaffold(
+        backgroundColor: SurgeTheme.of(context).background,
+        title: _title,
+        appBarActions: [
+          if (selectedItems.isNotEmpty)
+            SlAppBarIconAction(
+              icon: SurgeIcons.delete,
+              tooltip: appLocalizations.delete,
+              onPressed: _handleDelete,
+              tone: SlAppBarActionTone.destructive,
+            )
+          else if (_changed)
+            SlAppBarIconAction(
+              icon: SurgeIcons.replay,
+              tooltip: appLocalizations.reset,
+              onPressed: _handleReset,
+            ),
+          SlAppBarIconAction(
+            icon: selectedItems.isNotEmpty
+                ? SurgeIcons.selectAll
+                : SurgeIcons.add,
+            tooltip: selectedItems.isNotEmpty
+                ? appLocalizations.selectAll
+                : appLocalizations.add,
+            onPressed: () {
+              if (selectedItems.isNotEmpty) {
+                _handleSelectAll();
+              } else {
+                _handleAddOrEdit();
+              }
+            },
+          ),
+        ],
+        body: _items.isEmpty
+            ? NullStatus(label: appLocalizations.noData, emptyIcon: _emptyIcon)
+            : ReorderableListView.builder(
+                padding: const EdgeInsets.only(
+                  bottom: 16 + 64,
+                  top: 16,
+                  left: 16,
+                  right: 16,
+                ),
+                buildDefaultDragHandles: false,
+                itemCount: _items.length,
+                itemBuilder: (context, index) {
+                  final value = _items[index];
+                  return _buildItem(
+                    value: value,
+                    index: index,
+                    length: _items.length,
+                    isSelected: selectedItems.contains(_id(value)),
+                    isEditing: selectedItems.isNotEmpty,
+                  );
+                },
+                proxyDecorator: (child, index, animation) {
+                  final value = _items[index];
+                  return commonProxyDecorator(
+                    _buildItem(
+                      value: value,
+                      index: index,
+                      length: _items.length,
+                      isSelected: selectedItems.contains(_id(value)),
+                      isEditing: selectedItems.isNotEmpty,
+                    ),
+                    index,
+                    animation,
+                  );
+                },
+                onReorderItem: _handleReorder,
+              ),
+      ),
+    );
+  }
+}
+
+class _ListInputPageState extends _EntryEditorState<ListInputPage, String> {
+  @override
+  String get _title => widget.title;
+  @override
+  IconData get _emptyIcon => SurgeIcons.list;
+  @override
+  List<String> _initialItems() => widget.items;
+  @override
+  String _id(String value) => value;
+  @override
+  bool get _changed => !stringListEquality.equals(_items, _originItems);
+  @override
+  void _finish() => Navigator.of(context).pop(_items);
+
+  @override
   Future<void> _handleAddOrEdit([String? item]) async {
     final appLocalizations = context.appLocalizations;
     final normalize = widget.normalizeSubmittedValue;
@@ -775,7 +919,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       ),
     );
 
-    if (submitted == null) return;
+    if (!mounted || submitted == null) return;
     final value = normalize == null ? submitted : accepted;
     if (value == null) return;
     final index = _items.indexWhere((entry) {
@@ -791,29 +935,7 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
     setState(() {});
   }
 
-  void _handleDelete() {
-    final selectedItems = ref.read(itemsProvider(_key));
-    final newItems = _items
-        .where((item) => !selectedItems.contains(item))
-        .toList();
-    _items = newItems;
-    ref.read(itemsProvider(_key).notifier).value = {};
-    setState(() {});
-  }
-
-  Future<void> _handleReset() async {
-    final res = await globalState.showMessage(
-      danger: true,
-      confirmText: context.appLocalizations.reset,
-      message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
-    );
-    if (res != true) {
-      return;
-    }
-    _items = _originItems;
-    setState(() {});
-  }
-
+  @override
   Widget _buildItem({
     required String value,
     required int index,
@@ -832,96 +954,6 @@ class _ListInputPageState extends ConsumerState<ListInputPage> {
       selected: isSelected,
       onSelect: () => _handleSelected(value),
       onTap: () => isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    final selectedItems = ref.watch(itemsProvider(_key));
-    return CommonPopScope(
-      onPop: (_) {
-        if (selectedItems.isNotEmpty) {
-          ref.read(itemsProvider(_key).notifier).value = {};
-          return false;
-        }
-        Navigator.of(context).pop(_items);
-        return false;
-      },
-      child: CommonScaffold(
-        backgroundColor: SurgeTheme.of(context).background,
-        title: widget.title,
-        appBarActions: [
-          if (selectedItems.isNotEmpty)
-            SlAppBarIconAction(
-              icon: SurgeIcons.delete,
-              tooltip: appLocalizations.delete,
-              onPressed: _handleDelete,
-              tone: SlAppBarActionTone.destructive,
-            )
-          else if (!stringListEquality.equals(_items, _originItems))
-            SlAppBarIconAction(
-              icon: SurgeIcons.replay,
-              tooltip: appLocalizations.reset,
-              onPressed: _handleReset,
-            ),
-          SlAppBarIconAction(
-            icon: selectedItems.isNotEmpty
-                ? SurgeIcons.selectAll
-                : SurgeIcons.add,
-            tooltip: selectedItems.isNotEmpty
-                ? appLocalizations.selectAll
-                : appLocalizations.add,
-            onPressed: () {
-              if (selectedItems.isNotEmpty) {
-                _handleSelectAll();
-              } else {
-                _handleAddOrEdit();
-              }
-            },
-          ),
-        ],
-        body: _items.isEmpty
-            ? NullStatus(
-                label: appLocalizations.noData,
-                emptyIcon: SurgeIcons.list,
-              )
-            : ReorderableListView.builder(
-                padding: const EdgeInsets.only(
-                  bottom: 16 + 64,
-                  top: 16,
-                  left: 16,
-                  right: 16,
-                ),
-                buildDefaultDragHandles: false,
-                itemCount: _items.length,
-                itemBuilder: (context, index) {
-                  final value = _items[index];
-                  return _buildItem(
-                    value: value,
-                    index: index,
-                    length: _items.length,
-                    isSelected: selectedItems.contains(value),
-                    isEditing: selectedItems.isNotEmpty,
-                  );
-                },
-                proxyDecorator: (child, index, animation) {
-                  final value = _items[index];
-                  return commonProxyDecorator(
-                    _buildItem(
-                      value: value,
-                      index: index,
-                      length: _items.length,
-                      isSelected: selectedItems.contains(value),
-                      isEditing: selectedItems.isNotEmpty,
-                    ),
-                    index,
-                    animation,
-                  );
-                },
-                onReorderItem: _handleReorder,
-              ),
-      ),
     );
   }
 }
@@ -959,40 +991,24 @@ class MapInputPage extends ConsumerStatefulWidget {
   ConsumerState<MapInputPage> createState() => _MapInputPageState();
 }
 
-class _MapInputPageState extends ConsumerState<MapInputPage> {
-  List<MapEntry<String, String>> _items = [];
-  late final List<MapEntry<String, String>> _originItems;
-  final _key = utils.id;
+class _MapInputPageState
+    extends _EntryEditorState<MapInputPage, MapEntry<String, String>> {
+  @override
+  String get _title => widget.title;
+  @override
+  IconData get _emptyIcon => SurgeIcons.code;
+  @override
+  List<MapEntry<String, String>> _initialItems() => widget.map.entries.toList();
+  @override
+  String _id(MapEntry<String, String> value) => value.key;
+  @override
+  bool get _changed =>
+      !stringAndStringMapEntryListEquality.equals(_items, _originItems);
+  @override
+  void _finish() =>
+      Navigator.of(context).pop(Map<String, String>.fromEntries(_items));
 
   @override
-  void initState() {
-    super.initState();
-    _items = List<MapEntry<String, String>>.from(widget.map.entries);
-    _originItems = List<MapEntry<String, String>>.from(_items);
-  }
-
-  void _handleReorder(int oldIndex, int newIndex) {
-    final nextItems = List<MapEntry<String, String>>.from(_items);
-    final item = nextItems.removeAt(oldIndex);
-    nextItems.insert(newIndex, item);
-    _items = nextItems;
-    setState(() {});
-  }
-
-  void _handleSelected(MapEntry<String, String> value) {
-    ref.read(itemsProvider(_key).notifier).update((state) {
-      final newState = Set<String>.from(state)..addOrRemove(value.key);
-      return newState;
-    });
-  }
-
-  void _handleSelectAll() {
-    final ids = _items.map((item) => item.key).toSet();
-    ref.read(itemsProvider(_key).notifier).update((selected) {
-      return selected.containsAll(ids) ? {} : ids;
-    });
-  }
-
   Future<void> _handleAddOrEdit([MapEntry<String, String>? item]) async {
     final appLocalizations = context.appLocalizations;
     String? uniqueValidator(String? value) {
@@ -1029,7 +1045,7 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
             : widget.addTitle ?? appLocalizations.add,
       ),
     );
-    if (value == null) return;
+    if (!mounted || value == null) return;
     final index = _items.indexWhere((entry) {
       return entry.key == item?.key;
     });
@@ -1044,29 +1060,7 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
     setState(() {});
   }
 
-  void _handleDelete() {
-    final selectedItems = ref.read(itemsProvider(_key));
-    final newItems = _items
-        .where((item) => !selectedItems.contains(item.key))
-        .toList();
-    _items = newItems;
-    ref.read(itemsProvider(_key).notifier).value = {};
-    setState(() {});
-  }
-
-  Future<void> _handleReset() async {
-    final res = await globalState.showMessage(
-      danger: true,
-      confirmText: context.appLocalizations.reset,
-      message: TextSpan(text: context.appLocalizations.resetPageChangesTip),
-    );
-    if (res != true) {
-      return;
-    }
-    _items = _originItems;
-    setState(() {});
-  }
-
+  @override
   Widget _buildItem({
     required MapEntry<String, String> value,
     required int index,
@@ -1085,99 +1079,6 @@ class _MapInputPageState extends ConsumerState<MapInputPage> {
       selected: isSelected,
       onSelect: () => _handleSelected(value),
       onTap: () => isEditing ? _handleSelected(value) : _handleAddOrEdit(value),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    final selectedItems = ref.watch(itemsProvider(_key));
-    return CommonPopScope(
-      onPop: (_) {
-        if (selectedItems.isNotEmpty) {
-          ref.read(itemsProvider(_key).notifier).value = {};
-          return false;
-        }
-        Navigator.of(context).pop(Map<String, String>.fromEntries(_items));
-        return false;
-      },
-      child: CommonScaffold(
-        backgroundColor: SurgeTheme.of(context).background,
-        title: widget.title,
-        appBarActions: [
-          if (selectedItems.isNotEmpty)
-            SlAppBarIconAction(
-              icon: SurgeIcons.delete,
-              tooltip: appLocalizations.delete,
-              onPressed: _handleDelete,
-              tone: SlAppBarActionTone.destructive,
-            )
-          else if (!stringAndStringMapEntryListEquality.equals(
-            _items,
-            _originItems,
-          ))
-            SlAppBarIconAction(
-              icon: SurgeIcons.replay,
-              tooltip: appLocalizations.reset,
-              onPressed: _handleReset,
-            ),
-          SlAppBarIconAction(
-            icon: selectedItems.isNotEmpty
-                ? SurgeIcons.selectAll
-                : SurgeIcons.add,
-            tooltip: selectedItems.isNotEmpty
-                ? appLocalizations.selectAll
-                : appLocalizations.add,
-            onPressed: () {
-              if (selectedItems.isNotEmpty) {
-                _handleSelectAll();
-              } else {
-                _handleAddOrEdit();
-              }
-            },
-          ),
-        ],
-        body: _items.isEmpty
-            ? NullStatus(
-                label: appLocalizations.noData,
-                emptyIcon: SurgeIcons.code,
-              )
-            : ReorderableListView.builder(
-                padding: const EdgeInsets.only(
-                  bottom: 16 + 64,
-                  top: 16,
-                  left: 16,
-                  right: 16,
-                ),
-                buildDefaultDragHandles: false,
-                itemCount: _items.length,
-                itemBuilder: (context, index) {
-                  final value = _items[index];
-                  return _buildItem(
-                    value: value,
-                    index: index,
-                    length: _items.length,
-                    isSelected: selectedItems.contains(value.key),
-                    isEditing: selectedItems.isNotEmpty,
-                  );
-                },
-                proxyDecorator: (child, index, animation) {
-                  final value = _items[index];
-                  return commonProxyDecorator(
-                    _buildItem(
-                      value: value,
-                      index: index,
-                      length: _items.length,
-                      isSelected: selectedItems.contains(value.key),
-                      isEditing: selectedItems.isNotEmpty,
-                    ),
-                    index,
-                    animation,
-                  );
-                },
-                onReorderItem: _handleReorder,
-              ),
-      ),
     );
   }
 }
