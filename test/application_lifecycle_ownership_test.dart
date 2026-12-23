@@ -31,7 +31,7 @@ void main() {
     expect(destroyOwners, hasLength(1));
     expect(
       destroyOwners.single.replaceAll('\\', '/'),
-      endsWith('lib/providers/action.dart'),
+      endsWith('lib/providers/actions/system_action.dart'),
     );
   });
 

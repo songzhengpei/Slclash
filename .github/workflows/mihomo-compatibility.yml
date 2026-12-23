@@ -44,6 +44,7 @@ jobs:
               - 'lib/enum/enum.dart'
               - 'lib/core/**'
               - 'lib/providers/action.dart'
+              - 'lib/providers/actions/**'
               - 'lib/common/task.dart'
               - 'lib/models/clash_config.dart'
               - 'lib/models/profile.dart'
