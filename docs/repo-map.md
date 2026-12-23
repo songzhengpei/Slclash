@@ -20,3 +20,11 @@
 1. 依照[开发环境](development.md)准备锁定版本，运行 `python3 scripts/check_repo_health.py`。生成源有变更时按 [AGENTS](../AGENTS.md) 重新生成，再执行 `flutter analyze --no-fatal-infos lib test` 和相关测试。
 2. 配置或内核变更先运行 `flutter test test/mihomo` 生成本轮配置样本。按构建流程应用补丁，运行 `go -C core test -count=1 ./configfixture ./providerbridge` 与 `python3 scripts/check_mihomo_patch_contracts.py`。禁止复用其他提交生成的样本。
 3. 合入前另跑全量 Flutter、JVM、Python 测试和 ARM64 Profile 构建。系统 VPN 授权、TUN 接管、真实换网与视觉效果须用独立测试设备确认。
+
+## 原生和工具边界
+
+- [Android 服务索引](../android/service/README.md) 按故障定位锁、会话与回执。[Go 索引](../core/README.md) 包含入口、补丁和样本执行顺序。
+- [scripts](../scripts/) 维护仓库验证、构建及发布脚本。日常验证运行 `python3 -m unittest discover -s scripts -p 'test_*.py'` 与 `bash scripts/test_mihomo_core_relationship_contract.sh`。发布脚本及工作流可写远端，不作日常验证入口。
+- [tool](../tool/) 存放应用维护工具、资源生成器和可选 ADB 伴生桥。桥接测试运行 `python3 -m unittest discover -s tool -p 'test_slclash_adb_mcp.py'`。
+- [tools/perf](../tools/perf/README.md) 负责 Android 设备采集、样本、指标和对比。宿主运行 `python3 -m unittest tools/perf/tests/test_harness.py`。设备采集前核对包名与场景副作用。
+- [build_tool](../plugins/setup/buildkit/build_tool/) 单独解析 Dart 依赖。进入该目录运行 `dart pub get --enforce-lockfile` 和 `dart test`。
