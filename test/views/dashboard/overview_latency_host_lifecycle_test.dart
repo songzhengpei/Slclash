@@ -61,6 +61,43 @@ Widget _app(DashboardResponsiveLayout layout, {Widget? child}) {
 void main() {
   setUp(OverviewLatencyHostLifecycle.reset);
 
+  testWidgets(
+    'narrow station samples announce complete readings without a live probe',
+    (tester) async {
+      final layout = _layout(320);
+      await tester.pumpWidget(
+        _app(
+          layout,
+          child: DashboardBentoGrid(
+            layout: layout,
+            modules: const [DashboardModule.latency],
+            tileBuilder: (layout, module) => OverviewModuleBlock(
+              layout: layout,
+              module: module,
+              preview: true,
+              sample: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in [
+        'GitHub, 香港, 68 ms',
+        'YouTube, 日本, 142 ms',
+        'ChatGPT, 新加坡, 103 ms',
+      ]) {
+        expect(
+          find.bySemanticsLabel(RegExp(RegExp.escape(label))),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(find.byKey(const ValueKey(DashboardModule.latency)));
+      await tester.pump(const Duration(seconds: 61));
+      expect(OverviewLatencyHostLifecycle.mounts, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('only a long press on the module opens the editor', (
     tester,
   ) async {

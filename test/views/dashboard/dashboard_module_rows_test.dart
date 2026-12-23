@@ -19,6 +19,7 @@ import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/views/dashboard/widgets/overview_traffic_chart.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -230,6 +231,56 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('short IPv6 tile keeps the full address for speech and copying', (tester) async {
+    const ip = '2001:0db8:1234:5678:9abc:def0:1234:abcd';
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final detection = _TestDetection();
+    final container = ProviderContainer(overrides: [
+      isMobileViewProvider.overrideWithValue(true),
+      networkDetectionProvider.overrideWith(() => detection),
+      initProvider.overrideWithValue(true),
+    ]);
+    globalState.container = container;
+    addTearDown(container.dispose);
+    container.read(runTimeProvider.notifier).value = 100;
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 320, viewportHeight: 854, textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(_app(container, SizedBox(
+      width: 288,
+      child: DashboardBentoGrid(
+        layout: layout,
+        modules: const [DashboardModule.exit],
+        tileBuilder: (l, m) => OverviewModuleBlock(layout: l, module: m),
+      ),
+    )));
+    detection.value = const NetworkDetectionState(
+      isLoading: false, hasChecked: true,
+      ipInfo: IpInfo(ip: ip, countryCode: 'SG'),
+    );
+    await tester.pump();
+    final address = find.text('2001:0db8…:abcd');
+    expect(find.text('IPv6'), findsOneWidget);
+    expect(tester.widget<Text>(address).semanticsLabel, ip);
+    expect(tester.widget<Text>(address).textDirection, TextDirection.ltr);
+    await tester.tap(address);
+    await tester.pumpAndSettle();
+    expect(find.text(ip), findsOneWidget);
+    await tester.tap(find.byTooltip('复制 IP'));
+    await tester.pumpAndSettle();
+    expect(copied, [ip]);
+    expect(find.byTooltip('复制 IP'), findsNothing);
+    expect(detection.checks, 0);
   });
 
   testWidgets('exit marks previous results and rejects them after a route change', (tester) async {
