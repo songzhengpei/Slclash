@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/status_manager.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/models/profile.dart';
@@ -7,8 +12,8 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host(Widget toolbar, bool zh) {
@@ -31,8 +36,14 @@ Widget _host(Widget toolbar, bool zh) {
         SurgeTypography.fromTextTheme(text),
       ],
     ),
-    home: Scaffold(
-      appBar: AppBar(title: const Text('代理'), actions: [toolbar]),
+    home: ProviderScope(
+      overrides: [overlayTopOffsetProvider.overrideWithValue(56)],
+      child: StatusManager(
+        renewal: true,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('配置'), actions: [toolbar]),
+        ),
+      ),
     ),
   );
 }
@@ -46,7 +57,7 @@ void main() {
         _host(
           ProfilesToolbar(
             profiles: const [],
-            onSync: () {},
+            onSync: (_) async => fail('No URLs'),
             onManage: () => opens++,
           ),
           true,
@@ -77,20 +88,35 @@ void main() {
     autoUpdateDuration: Duration.zero,
     url: 'https://example.invalid',
   );
+  const second = Profile(
+    id: 3,
+    autoUpdateDuration: Duration.zero,
+    url: 'https://second.invalid',
+  );
+  Finder glyph({bool complete = false}) => find.byWidgetPredicate(
+    (w) =>
+        w is CustomPaint &&
+        w.painter is ManagementSync &&
+        (w.painter! as ManagementSync).complete == complete,
+  );
   for (final zh in [true, false]) {
     testWidgets(
-      'sync all needs a subscription and explicit confirmation (zh=$zh)',
+      'one tap rotates the sync glyph, then confirms in place (zh=$zh)',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(320, 680));
         addTearDown(() => tester.binding.setSurfaceSize(null));
-        var syncs = 0;
+        final syncs = <int>[];
+        final done = Completer<ProfileSourceMutationOutcome>();
         var opens = 0;
         Future<void> show(List<Profile> profiles) async {
           await tester.pumpWidget(
             _host(
               ProfilesToolbar(
                 profiles: profiles,
-                onSync: () => syncs++,
+                onSync: (profile) {
+                  syncs.add(profile.id);
+                  return done.future;
+                },
                 onManage: () => opens++,
               ),
               zh,
@@ -112,7 +138,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(opens, 2);
-        await show([file, url]);
+        await show([file, url, second]);
         expect(find.bySemanticsLabel(label), findsOneWidget);
         expect(tester.getSize(sync), const Size.square(48));
         if (zh) {
@@ -120,39 +146,104 @@ void main() {
           expect(tester.getSize(management), const Size.square(48));
           expect(tester.getTopRight(sync), tester.getTopLeft(management));
         }
-        await tester.tap(sync);
-        await tester.pumpAndSettle();
-        expect(syncs, 0);
-        void checkMenu() {
-          final menu = tester.getRect(find.byType(CommonPopupMenu));
-          expect(menu.top, tester.getCenter(sync).dy + 19 + 4);
-          expect(menu.left, greaterThanOrEqualTo(0));
-          expect(menu.right, lessThanOrEqualTo(304));
-          final text = find.text(label);
-          expect(
-            tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
-            isFalse,
-          );
-          expect(menu.contains(tester.getTopLeft(text)), isTrue);
-          expect(menu.contains(tester.getBottomRight(text)), isTrue);
-        }
-
-        checkMenu();
-        await tester.tapAt(const Offset(10, 500));
-        await tester.pumpAndSettle();
-        expect(syncs, 0);
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await tester.pumpAndSettle();
+        final center = tester.getCenter(glyph());
+        expect(tester.getSize(glyph()), const Size.square(20));
+        expect(
+          tester.renderObject(glyph()),
+          paintsExactlyCountTimes(#drawPath, 2),
+        );
         await tester.tap(sync);
+        await tester.pump();
+        expect(syncs, [2, 3]);
+        expect(find.byType(CommonPopupMenu), findsNothing);
+        await tester.pump(const Duration(milliseconds: 250));
+        final rotation = find.ancestor(
+          of: glyph(),
+          matching: find.byType(RotationTransition),
+        );
+        expect(
+          tester.widget<RotationTransition>(rotation).turns.value,
+          closeTo(.25, .01),
+        );
+        await tester.tapAt(center);
+        expect(syncs, [2, 3]);
+        done.complete(ProfileSourceMutationOutcome.committed);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        final check = glyph(complete: true);
+        expect(tester.getCenter(check), center);
+        expect(tester.getSize(check), const Size.square(20));
+        expect(glyph(), findsNothing);
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 750));
+        expect(check, findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 120));
         await tester.pumpAndSettle();
-        checkMenu();
-        await tester.tap(find.text(label));
-        await tester.pumpAndSettle();
-        expect(syncs, 1);
+        expect(check, findsNothing);
+        expect(tester.getCenter(glyph()), center);
+        expect(find.textContaining('已同步'), findsNothing);
+        expect(syncs, [2, 3]);
         expect(opens, 2);
         expect(tester.takeException(), isNull);
       },
     );
   }
+  for (final allFailed in [true, false]) {
+    testWidgets('one redacted summary, no check on failure (all=$allFailed)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          ProfilesToolbar(
+            profiles: const [file, url, second],
+            onManage: () {},
+            onSync: (profile) async {
+              if (profile.id == 2) throw StateError('https://private.invalid');
+              return allFailed
+                  ? ProfileSourceMutationOutcome.superseded
+                  : ProfileSourceMutationOutcome.committed;
+            },
+          ),
+          true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(glyph());
+      await tester.pumpAndSettle();
+      expect(find.text('订阅同步失败 ${allFailed ? 2 : 1}/2'), findsOneWidget);
+      expect(find.textContaining('private'), findsNothing);
+      expect(glyph(complete: true), findsNothing);
+      expect(glyph(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+  testWidgets('no ticker on reduced motion, safe disposal during sync', (
+    tester,
+  ) async {
+    final done = Completer<ProfileSourceMutationOutcome>();
+    await tester.pumpWidget(
+      _host(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: ProfilesToolbar(
+            profiles: const [url],
+            onManage: () {},
+            onSync: (_) => done.future,
+          ),
+        ),
+        true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(glyph());
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('同步中'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    done.complete(ProfileSourceMutationOutcome.superseded);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 }

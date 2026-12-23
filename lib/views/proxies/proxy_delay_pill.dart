@@ -1,4 +1,5 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
@@ -21,6 +22,7 @@ class ProxyDelayPill extends StatelessWidget {
   final Color? selectedSurface;
   final bool compact;
   final bool refined;
+
   /// Center the readout in the first line while retaining the full tap target.
   final double? lineAreaHeight;
   final VoidCallback onTap;
@@ -30,6 +32,7 @@ class ProxyDelayPill extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final l10n = context.appLocalizations;
     final value = delay;
+    final palette = surge.semantic.palette;
     final (state, label, accent) = switch (value) {
       null => (
         SurgeMetricState.idle,
@@ -37,11 +40,11 @@ class ProxyDelayPill extends StatelessWidget {
         surge.textPrimary,
       ),
       0 => (SurgeMetricState.loading, '', surge.textSecondary),
-      < 0 => (SurgeMetricState.error, l10n.timeout, surge.red),
+      < 0 => (SurgeMetricState.error, l10n.timeout, palette.latencyFailed),
       _ => (
         SurgeMetricState.value,
         '$value ms',
-        utils.getDelayColor(value) ?? surge.green,
+        value < 600 ? palette.latencyGood : palette.latencySlow,
       ),
     };
     final neutral = value == null || value == 0;
@@ -56,10 +59,13 @@ class ProxyDelayPill extends StatelessWidget {
                 surge.card,
               )
         : surge.card;
+    Color readable(Color ink, Color surface) =>
+        surge.readableInk(ink, surface, minimum: 5);
+
     if (compact && refined) {
       final metrics = SoftOsMetrics.of(context);
-      final muted = _readableInk(surge.textSecondary, row);
-      final ink = neutral ? muted : _readableInk(accent, row);
+      final muted = readable(surge.textSecondary, row);
+      final ink = neutral ? muted : readable(accent, row);
       final unit = context.typography.navigationLabel.copyWith(color: muted);
       Widget alignReadout(Widget child) {
         if (lineAreaHeight == null) return child;
@@ -98,7 +104,7 @@ class ProxyDelayPill extends StatelessWidget {
                       text: '$value',
                       style: context.typography.pillLabel.copyWith(
                         color: ink,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                        fontFeatures: SlclashTypeScale.tabularFigures,
                       ),
                       children: [TextSpan(text: ' ms', style: unit)],
                     ),
@@ -128,23 +134,10 @@ class ProxyDelayPill extends StatelessWidget {
         border: neutral
             ? surge.separator.withValues(alpha: .42)
             : accent.withValues(alpha: .14),
-        foreground: _readableInk(accent, Color.alphaBlend(tint, row)),
+        foreground: readable(accent, Color.alphaBlend(tint, row)),
         singleLayer: true,
         onTap: onTap,
       ),
     );
-  }
-
-  static Color _readableInk(Color accent, Color background) {
-    final base = background.computeLuminance() + .05;
-    final dark = base < .23;
-    final endpoint = dark ? Colors.white : Colors.black;
-    final opaque = accent.withValues(alpha: 1);
-    for (var step = 0; step < 20; step++) {
-      final ink = Color.lerp(opaque, endpoint, step / 20)!;
-      final light = ink.computeLuminance() + .05;
-      if ((dark ? light / base : base / light) >= 5) return ink;
-    }
-    return endpoint;
   }
 }

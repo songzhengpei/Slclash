@@ -2,6 +2,7 @@ import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/widgets/selection_check.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/services/profile_order.dart';
+import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -48,7 +49,36 @@ bool get _renewMenus {
   return enabled;
 }
 
-class ProfilesToolbar extends StatelessWidget {
+typedef SyncSubscription = Future<ProfileSourceMutationOutcome> Function(Profile);
+
+Future<bool> _syncSubscriptions(
+  BuildContext context,
+  List<Profile> profiles,
+  SyncSubscription sync,
+) async {
+  final results = await Future.wait(
+    profiles.where((profile) => profile.type == ProfileType.url).map((profile) async {
+      try {
+        return await sync(profile) == ProfileSourceMutationOutcome.committed;
+      } catch (_) {
+        // Do not put subscription URLs or download errors in the notice.
+        return false;
+      }
+    }),
+  );
+  if (!context.mounted || results.isEmpty) return false;
+  final failed = results.where((committed) => !committed).length;
+  if (failed == 0) return true;
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  context.showNotifier(
+    zh ? '订阅同步失败 $failed/${results.length}' : 'Sync failed for $failed/${results.length}',
+    tag: 'profiles-sync',
+    compact: true,
+  );
+  return false;
+}
+
+class ProfilesToolbar extends StatefulWidget {
   const ProfilesToolbar({
     super.key,
     required this.profiles,
@@ -57,35 +87,90 @@ class ProfilesToolbar extends StatelessWidget {
   });
 
   final List<Profile> profiles;
-  final VoidCallback onSync;
+  final SyncSubscription onSync;
   final VoidCallback onManage;
 
   @override
+  State<ProfilesToolbar> createState() => _ProfilesToolbarState();
+}
+
+class _ProfilesToolbarState extends State<ProfilesToolbar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rotation;
+  bool _busy = false;
+  Timer? _confirmation;
+
+  @override
+  void initState() {
+    super.initState();
+    _rotation = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    );
+  }
+
+  @override
+  void dispose() {
+    _confirmation?.cancel();
+    _rotation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sync() async {
+    if (_busy || _confirmation != null) return;
+    setState(() => _busy = true);
+    if (!MediaQuery.disableAnimationsOf(context)) _rotation.repeat();
+    final success = await _syncSubscriptions(context, widget.profiles, widget.onSync);
+    if (!mounted) return;
+    _rotation.stop();
+    setState(() {
+      _busy = false;
+      if (success) {
+        _confirmation = Timer(const Duration(milliseconds: 1050), () {
+          setState(() => _confirmation = null);
+          _rotation.reset();
+        });
+      } else {
+        _rotation.reset();
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final syncAll = Localizations.localeOf(context).languageCode == 'zh'
-        ? '同步全部订阅'
-        : 'Sync all subscriptions';
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final complete = _confirmation != null;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final label = switch ((_busy, complete)) {
+      (true, _) => zh ? '同步中' : 'Syncing',
+      (_, true) => zh ? '已同步全部订阅' : 'Subscriptions synced',
+      _ => zh ? '同步全部订阅' : 'Sync all subscriptions',
+    };
     return SurgeManagementToolbar(
       label: context.appLocalizations.profileManagement,
-      onManage: onManage,
-      leading: profiles.any((profile) => profile.type == ProfileType.url)
+      onManage: widget.onManage,
+      leading: widget.profiles.any((profile) => profile.type == ProfileType.url)
           ? (ink) => ManagementButton(
-              tooltip: syncAll,
-              icon: SlIcon(SurgeIcons.sync, size: 20, color: ink),
-              // Leave room for CommonPopupRoute's safe offset on narrow screens.
-              popup: LayoutBuilder(
-                builder: (_, bounds) => ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: bounds.maxWidth - 32),
-                  child: CommonPopupMenu(
-                    items: [
-                      PopupMenuItemData(
-                        icon: SurgeIcons.sync,
-                        label: syncAll,
-                        onPressed: onSync,
+              enabled: !_busy && !complete,
+              tooltip: label,
+              onTap: _sync,
+              icon: AnimatedSwitcher(
+                duration: reduced ? Duration.zero : SurgeDurations.selection,
+                child: complete
+                    ? CustomPaint(
+                        size: const Size.square(20),
+                        painter: ManagementSync(
+                          SurgeTheme.of(context).semantic.palette.check,
+                          complete: true,
+                        ),
+                      )
+                    : RotationTransition(
+                        turns: reduced ? const AlwaysStoppedAnimation(0.0) : _rotation,
+                        child: CustomPaint(
+                          size: const Size.square(20),
+                          painter: ManagementSync(ink),
+                        ),
                       ),
-                    ],
-                  ),
-                ),
               ),
             )
           : null,
@@ -125,29 +210,26 @@ class _ProfilesViewState extends State<ProfilesView> {
     // });
   }
 
+  Future<ProfileSourceMutationOutcome> _updateSubscription(Profile profile) {
+    final container = globalState.container;
+    if (container.read(isUpdatingProvider(profile.updatingKey))) {
+      return Future.value(ProfileSourceMutationOutcome.superseded);
+    }
+    return container.read(profilesActionProvider.notifier).updateProfile(
+      profile,
+      showLoading: true,
+      publishInput: false,
+    );
+  }
+
   Future<void> _updateProfiles(List<Profile> profiles) async {
-    if (_isUpdating == true) {
-      return;
-    }
+    if (_isUpdating) return;
     _isUpdating = true;
-    final List<UpdatingMessage> messages = [];
-    final updateProfiles = profiles.map<Future>((profile) async {
-      if (profile.type == ProfileType.file) return;
-      try {
-        await globalState.container
-            .read(profilesActionProvider.notifier)
-            .updateProfile(profile, showLoading: true, publishInput: false);
-      } catch (e) {
-        messages.add(
-          UpdatingMessage(label: profile.realLabel, message: e.toString()),
-        );
-      }
-    });
-    await Future.wait(updateProfiles);
-    if (messages.isNotEmpty) {
-      globalState.showAllUpdatingMessagesDialog(messages);
+    try {
+      await _syncSubscriptions(context, profiles, _updateSubscription);
+    } finally {
+      _isUpdating = false;
     }
-    _isUpdating = false;
   }
 
   void _showManagement(List<Profile> profiles) {
@@ -207,7 +289,7 @@ class _ProfilesViewState extends State<ProfilesView> {
         ProfilesToolbar(
           profiles: profiles,
           onManage: () => _showManagement(profiles),
-          onSync: () => unawaited(_updateProfiles(profiles)),
+          onSync: _updateSubscription,
         ),
       ],
     );
@@ -336,10 +418,11 @@ bool get _renewProfiles {
 }
 
 class _ProfileRoundIcon extends StatelessWidget {
-  const _ProfileRoundIcon(this.icon, {this.iconSize = 16});
+  const _ProfileRoundIcon(this.icon, {this.iconSize = 16, this.ink});
 
   final IconData icon;
   final double iconSize;
+  final Color? ink;
 
   @override
   Widget build(BuildContext context) {
@@ -354,10 +437,26 @@ class _ProfileRoundIcon extends StatelessWidget {
           child: SlIcon(
             icon,
             size: iconSize,
-            color: surge.textPrimary.withValues(alpha: .72),
+            color: ink ?? surge.textPrimary.withValues(alpha: .72),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ProfileEntryIcon extends StatelessWidget {
+  const _ProfileEntryIcon(this.icon);
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return SlIcon(
+      icon,
+      size: 18,
+      color: SurgeTheme.of(context).semantic.palette.url,
+      duotone: false,
     );
   }
 }
@@ -388,7 +487,7 @@ class _MediaCheckCompactRow extends StatelessWidget {
         child: Row(
           children: [
             if (_renewProfiles)
-              SlIcon(SurgeIcons.mediaCheck, size: 18, color: surge.textSecondary)
+              const _ProfileEntryIcon(SurgeIcons.mediaCheck)
             else
               _SoftOsIconSurface(
                 icon: SurgeIcons.mediaCheck,
@@ -429,7 +528,7 @@ class _MediaCheckCompactRow extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             if (_renewProfiles)
-              const _ProfileRoundIcon(SurgeIcons.chevronRight)
+              _ProfileRoundIcon(SurgeIcons.chevronRight, ink: surge.semantic.palette.url)
             else
               const SoftOsIconButton(
                 icon: SurgeIcons.chevronRight,
@@ -1057,7 +1156,7 @@ class _ProfileSortOption extends StatelessWidget {
                               .copyWith(color: surge.textPrimary),
                         ),
                       ),
-                      if (selected) const SelectionCheck(),
+                      if (selected) SelectionCheck(color: surge.semantic.palette.check),
                     ],
                   ),
                 ),
@@ -1501,7 +1600,7 @@ class _CurrentProfileExpandButton extends StatelessWidget {
             child: Row(
               children: [
                 if (_renewProfiles)
-                  SlIcon(SurgeIcons.hub, size: 18, color: surge.textSecondary)
+                  const _ProfileEntryIcon(SurgeIcons.hub)
                 else
                   _SoftOsIconSurface(
                     icon: SurgeIcons.hub,
@@ -1531,7 +1630,10 @@ class _CurrentProfileExpandButton extends StatelessWidget {
                         ? Duration.zero
                         : SurgeMotion.reveal,
                     child: _renewProfiles
-                        ? const _ProfileRoundIcon(SurgeIcons.expand)
+                        ? _ProfileRoundIcon(
+                            SurgeIcons.expand,
+                            ink: enabled ? surge.semantic.palette.file : surge.textSecondary,
+                          )
                         : SoftOsIconButton(
                             icon: SurgeIcons.expand,
                             onPressed: enabled ? onTap : null,
@@ -2543,26 +2645,38 @@ class _ProfileTextBlock extends StatelessWidget {
       children: [
         Row(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Flexible(
-              child: Text(
-                profile.realLabel,
-                style:
-                    (selected
-                            ? context.typography.selectedRowTitle
-                            : context.typography.rowTitle)
-                        .copyWith(color: surge.textPrimary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Flexible(
+                    child: Text(
+                      profile.realLabel,
+                      style: (selected
+                              ? context.typography.selectedRowTitle
+                              : context.typography.rowTitle)
+                          .copyWith(color: surge.textPrimary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (showTypePill) ...[
+                    const SizedBox(width: 7),
+                    // The small capitals end about 1 dp above the larger
+                    // title's ink on Android, even on a shared baseline.
+                    Transform.translate(
+                      offset: const Offset(0, 1),
+                      child: _ProfileTypeLabel(type: profile.type),
+                    ),
+                  ],
+                ],
               ),
             ),
-            if (showTypePill) ...[
-              const SizedBox(width: 7),
-              _ProfileTypeLabel(type: profile.type),
-            ],
-            if (selected) const SelectionCheck(),
+            if (selected) SelectionCheck(color: surge.semantic.palette.check),
           ],
         ),
         if (info.isNotEmpty)
@@ -2585,24 +2699,14 @@ class _ProfileTypeLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final baseColor = switch (type) {
-      ProfileType.url => surge.semantic.dashboardActiveGreen,
-      ProfileType.file => surge.semantic.dashboardDynamicActive,
-    };
-    final color = Color.lerp(baseColor, surge.textPrimary, 0.12)!;
-    return Padding(
-      padding: const EdgeInsets.only(top: 1),
-      child: Text(
-        _renewProfiles && type == ProfileType.file
-            ? 'File'
-            : type.name.toUpperCase(),
-        maxLines: 1,
-        textScaler: TextScaler.noScaling,
-        style: SlclashTypeScale.profileTypeLabel.copyWith(
-          color: _renewProfiles
-              ? surge.textSecondary
-              : color.withValues(alpha: 0.92),
-        ),
+    return Text(
+      _renewProfiles && type == ProfileType.file
+          ? 'File'
+          : type.name.toUpperCase(),
+      maxLines: 1,
+      textScaler: TextScaler.noScaling,
+      style: SlclashTypeScale.profileTypeLabel.copyWith(
+        color: surge.textSecondary,
       ),
     );
   }
@@ -2625,6 +2729,7 @@ class _ProfileListSummary extends StatelessWidget {
     final progress = hasTraffic ? (used / total).clamp(0.0, 1.0) : 0.0;
     final detailStyle = context.typography.detailLabel.copyWith(
       color: surge.textSecondary,
+      fontFeatures: SlclashTypeScale.tabularFigures,
     );
 
     if (!hasTraffic) {
@@ -2650,11 +2755,11 @@ class SoftOsUsageBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final progress = value.clamp(0.0, 1.0);
-    final color = progress >= 0.95
-        ? surge.red.withValues(alpha: 0.82)
-        : progress >= 0.8
-        ? surge.orange.withValues(alpha: 0.78)
-        : surge.primary.withValues(alpha: 0.72);
+    final color = switch (progress) {
+      >= .95 => surge.semantic.palette.latencyFailed,
+      >= .8 => surge.semantic.palette.paused,
+      _ => surge.primary,
+    };
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(2.5),
@@ -2692,6 +2797,7 @@ class _ProfileCombinedSummary extends StatelessWidget {
         : context.appLocalizations.neverExpires;
     final style = context.typography.detailLabel.copyWith(
       color: surge.textSecondary,
+      fontFeatures: SlclashTypeScale.tabularFigures,
     );
     if (profile.lastUpdateDate == null) {
       return _SummaryText(text: '$trafficText · $expireText', style: style);

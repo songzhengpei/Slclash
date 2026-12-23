@@ -134,6 +134,12 @@ abstract final class SlclashTypeScale {
     fontWeight: FontWeight.w400,
     letterSpacing: _letterSpacing,
   );
+  static const heroAction = TextStyle(
+    fontSize: 15,
+    height: 1,
+    fontWeight: FontWeight.w600,
+    letterSpacing: _letterSpacing,
+  );
   static const controlLabel = TextStyle(
     fontSize: 14,
     height: 1.4286,

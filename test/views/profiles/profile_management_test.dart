@@ -7,6 +7,7 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/profiles.dart';
 import 'package:fl_clash/widgets/sheet_glass_scope.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -146,7 +147,9 @@ void main() {
             expect(
               find.descendant(
                 of: find.byType(ProfilesToolbar),
-                matching: find.byIcon(SurgeIcons.sync),
+                matching: find.byWidgetPredicate(
+                  (w) => w is CustomPaint && w.painter is ManagementSync,
+                ),
               ),
               file ? findsNothing : findsOneWidget,
             );

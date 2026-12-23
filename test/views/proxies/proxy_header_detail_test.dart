@@ -98,6 +98,39 @@ void main() {
     }
   });
 
+  testWidgets('dense strategy labels align optically with the group name', (
+    tester,
+  ) async {
+    double baseline(Finder finder) {
+      final box = tester.renderObject<RenderBox>(finder);
+      return tester.getTopLeft(finder).dy +
+          box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+    }
+
+    for (final type in GroupType.values) {
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 320,
+            child: ProxyGroupTitle(
+              name: 'Final',
+              type: type,
+              dense: true,
+              refined: true,
+            ),
+          ),
+        ),
+      );
+      final title = find.byType(EmojiText);
+      final label = find.text(type.name);
+      expect(baseline(title) - baseline(label), closeTo(.66, .01));
+      expect(
+        tester.getTopLeft(label).dx - tester.getTopRight(title).dx,
+        closeTo(8, .01),
+      );
+    }
+  });
+
   testWidgets('narrow title keeps a line and full path has no type suffix', (
     tester,
   ) async {
@@ -213,7 +246,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 30));
         expect(tester.getCenter(toggle), center);
         await pump(true);
-        await tester.pump(const Duration(milliseconds: 210));
+        await tester.pump(SurgeDurations.slide);
         expect(tester.getCenter(toggle), center);
         expect(tester.getSize(glass).width, 110);
         for (final action in ['Locate', 'Test', 'Collapse']) {

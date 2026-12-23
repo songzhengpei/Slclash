@@ -1,11 +1,13 @@
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:fl_clash/models/models.dart' show Proxy, SelectedProxyState;
+import 'package:fl_clash/models/models.dart'
+    show Group, Proxy, SelectedProxyState;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/card.dart';
 import 'package:fl_clash/views/proxies/list.dart';
+import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
 import 'package:fl_clash/views/proxies/scrolling_label.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/text.dart';
@@ -73,6 +75,96 @@ Widget _pair(
 }
 
 void main() {
+  testWidgets('paired header, outer text and delay share the same margins', (
+    tester,
+  ) async {
+    final playback = ProxyLabelPlaybackCoordinator();
+    addTearDown(playback.dispose);
+    final text = buildSlclashTextTheme();
+    const first = '🇭🇰 HK 01';
+    const second = 'JP 02';
+    ProxyCard cell(String name) => ProxyCard(
+      groupName: 'Edge 01',
+      testUrl: null,
+      proxy: Proxy(name: name, type: 'VLESS'),
+      groupType: GroupType.Selector,
+      type: ProxyCardType.expand,
+      compactColumn: true,
+      trailingColumn: name == second,
+      refined: true,
+      renewal: true,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          selectedProxyNameProvider.overrideWith((_, _) => null),
+          for (final name in [first, second]) ...[
+            realSelectedProxyStateProvider(
+              name,
+            ).overrideWithValue(SelectedProxyState(proxyName: name)),
+            delayProvider(proxyName: name, testUrl: null).overrideWithValue(30),
+          ],
+        ],
+        child: MaterialApp(
+          localizationsDelegates: const [AppLocalizations.delegate],
+          theme: ThemeData(
+            textTheme: text,
+            extensions: [
+              SurgeTypography.fromTextTheme(text),
+              SurgeTheme.light(),
+            ],
+          ),
+          home: Scaffold(
+            body: SizedBox(
+              width: 384,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 74,
+                      child: ListHeader(
+                        paired: true,
+                        enterAnimated: false,
+                        group: const Group(
+                          name: 'Edge 01',
+                          type: GroupType.Selector,
+                        ),
+                        isExpand: true,
+                        onChange: (_) {},
+                        onScrollToSelected: (_) {},
+                        labelPlaybackCoordinator: playback,
+                      ),
+                    ),
+                    SizedBox(
+                      height: 61,
+                      child: ProxyPairRow(
+                        first: cell(first),
+                        second: cell(second),
+                        last: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final header = tester.getTopLeft(find.byType(EmojiText).first).dx;
+    final names = find.byType(CompactProxyName);
+    final readouts = find.byType(ProxyDelayPill);
+    expect(tester.getTopLeft(names.first).dx, closeTo(header, .51));
+    expect(384 - tester.getTopRight(readouts.last).dx, closeTo(header, .51));
+    for (final box in tester.renderObjectList<RenderBox>(names)) {
+      expect(box.size.width, 159);
+    }
+    expect(tester.getTopLeft(names.last).dx, 197);
+    expect(tester.getTopRight(readouts.first).dx, 187);
+    expect(tester.takeException(), isNull);
+  });
   test('single and renewed pairs share the same inset', () {
     expect(proxySectionInset(refinedPair: false, renewal: true), 16);
     expect(proxySectionInset(refinedPair: true, renewal: true), 16);

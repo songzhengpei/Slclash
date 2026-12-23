@@ -12,18 +12,21 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Widget _host(StaticThemeSpec spec, Widget child) {
+Widget _host(StaticThemeSpec spec, Widget child) => _themed(
+  spec.colorScheme,
+  SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+  child,
+);
+
+Widget _themed(ColorScheme scheme, SurgeTheme surge, Widget child) {
   final text = buildSlclashTextTheme();
   return MaterialApp(
     localizationsDelegates: const [AppLocalizations.delegate],
     themeAnimationDuration: Duration.zero,
     theme: ThemeData(
-      colorScheme: spec.colorScheme,
+      colorScheme: scheme,
       textTheme: text,
-      extensions: [
-        SurgeTypography.fromTextTheme(text),
-        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
-      ],
+      extensions: [SurgeTypography.fromTextTheme(text), surge],
     ),
     home: MediaQuery(
       data: const MediaQueryData(size: Size(384, 800)),
@@ -69,59 +72,86 @@ void main() {
     expect(find.byType(SurgeMetricBadge), findsNWidgets(2));
   });
 
-  for (final spec in StaticThemeSpec.values) {
-    final surge = SurgeTheme.fromColors(
-      spec.colors,
-      stateColors: spec.stateColors,
-    );
+  final dynamicSchemes = [
+    for (final brightness in Brightness.values)
+      ColorScheme.fromSeed(seedColor: Colors.purple, brightness: brightness),
+  ];
+  for (final (scheme, surge) in [
+    for (final spec in StaticThemeSpec.values)
+      (
+        spec.colorScheme,
+        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+      ),
+    for (final scheme in dynamicSchemes)
+      (scheme, SurgeTheme.fromColorScheme(scheme)),
+  ]) {
+    final palette = surge.semantic.palette;
+    final groupInks = {
+      GroupType.Selector: palette.selector,
+      GroupType.URLTest: palette.urlTest,
+      GroupType.Fallback: palette.fallback,
+      GroupType.LoadBalance: palette.loadBalance,
+      GroupType.Relay: palette.relay,
+    };
+    final latency = {
+      599: palette.latencyGood,
+      600: palette.latencySlow,
+      -1: palette.latencyFailed,
+    };
     testWidgets(
-      '${spec.preset} ${spec.brightness} preserves Fallback and recolors four labels',
+      '${surge.family} ${surge.brightness} uses all five strategy roles and corrects latency on both surfaces',
       (tester) async {
-        await tester.pumpWidget(
-          _host(
-            spec,
-            Column(
-              children: [
-                for (final type in GroupType.values)
-                  for (final refined in [false, true])
+        for (final selected in [false, true]) {
+          final surface = selected ? proxySelectedSurface(surge) : surge.card;
+          await tester.pumpWidget(
+            _themed(
+              scheme,
+              surge,
+              Column(
+                children: [
+                  for (final type in GroupType.values)
                     ProxyGroupTitle(
                       name: 'Sample',
                       type: type,
                       dense: true,
-                      refined: refined,
+                      refined: true,
                     ),
-              ],
+                  for (final delay in latency.keys)
+                    ProxyDelayPill(
+                      delay: delay,
+                      selected: selected,
+                      selectedSurface: surface,
+                      onTap: () {},
+                    ),
+                ],
+              ),
             ),
-          ),
-        );
-        await tester.pump();
-        final colors = <Color>{};
-        final dark = spec.brightness == Brightness.dark;
-        for (final type in GroupType.values) {
-          final finder = find.text(type.name);
-          final before = tester.widget<Text>(finder.first).style!;
-          final after = tester.widget<Text>(finder.last).style!;
-          expect(after, before.copyWith(color: after.color));
-          expect(after.color, switch (type) {
-            GroupType.Selector =>
-              dark ? const Color(0xFF48DCC3) : const Color(0xFF00776B),
-            GroupType.URLTest =>
-              dark ? const Color(0xFFFF84B8) : const Color(0xFFB63270),
-            GroupType.Fallback => before.color,
-            GroupType.LoadBalance =>
-              dark ? const Color(0xFFCA99FF) : const Color(0xFF883BC1),
-            GroupType.Relay =>
-              dark ? const Color(0xFF96A8FF) : const Color(0xFF4055CC),
-          });
-          _checkInk(after.color!, surge.card);
-          colors.add(after.color!);
+          );
+          await tester.pump();
+          final colors = <Color>{};
+          for (final type in GroupType.values) {
+            final ink = tester.widget<Text>(find.text(type.name)).style!.color!;
+            expect(ink, groupInks[type]);
+            _checkInk(ink, surface);
+            colors.add(ink);
+          }
+          expect(colors, hasLength(5));
+          final badges = tester
+              .widgetList<SurgeMetricBadge>(find.byType(SurgeMetricBadge))
+              .toList();
+          expect(badges, hasLength(3));
+          for (final (i, accent) in latency.values.indexed) {
+            final badge = badges[i];
+            final bg = Color.alphaBlend(badge.background, surface);
+            expect(badge.foreground, surge.readableInk(accent, bg, minimum: 5));
+            _checkInk(badge.foreground, bg);
+          }
         }
-        expect(colors, hasLength(5));
       },
     );
 
     testWidgets(
-      '${spec.preset} ${spec.brightness} right aligned readouts and separate targets',
+      '${surge.family} ${surge.brightness} right aligned readouts and separate targets',
       (tester) async {
         var taps = 0;
         var selections = 0;
@@ -129,8 +159,9 @@ void main() {
           final surface = selected ? proxySelectedSurface(surge) : surge.card;
           for (final delay in [null, 0, 39, 600, 1234, -1]) {
             await tester.pumpWidget(
-              _host(
-                spec,
+              _themed(
+                scheme,
+                surge,
                 SizedBox(
                   width: 176,
                   height: 61,
@@ -182,10 +213,23 @@ void main() {
                 digits.style!.fontSize,
                 greaterThan(unit.style!.fontSize!),
               );
+              final accent = delay < 600
+                  ? palette.latencyGood
+                  : palette.latencySlow;
+              expect(
+                digits.style!.color,
+                surge.readableInk(accent, surface, minimum: 5),
+              );
               _checkInk(digits.style!.color!, surface);
               _checkInk(unit.style!.color!, surface);
             } else {
               expect(readout.data, delay == null ? 'Test' : 'Timeout');
+              if (delay != null) {
+                expect(
+                  readout.style!.color,
+                  surge.readableInk(palette.latencyFailed, surface, minimum: 5),
+                );
+              }
               _checkInk(readout.style!.color!, surface);
             }
             await tester.tapAt(Offset(box.left + 2, box.center.dy));

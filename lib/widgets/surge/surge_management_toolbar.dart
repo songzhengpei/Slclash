@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -95,12 +97,14 @@ class ManagementButton extends StatelessWidget {
     super.key,
     required this.tooltip,
     required this.icon,
+    this.enabled = true,
     this.onTap,
     this.popup,
   }) : assert((onTap == null) != (popup == null));
 
   final String tooltip;
   final Widget icon;
+  final bool enabled;
   final VoidCallback? onTap;
   final Widget? popup;
 
@@ -111,6 +115,7 @@ class ManagementButton extends StatelessWidget {
       excludeFromSemantics: true,
       child: SurgePressable(
         semanticLabel: tooltip,
+        enabled: enabled,
         onTap: onTap,
         compact: true,
         scaleFeedback: false,
@@ -133,6 +138,53 @@ class ManagementButton extends StatelessWidget {
       }),
     );
   }
+}
+
+class ManagementSync extends CustomPainter {
+  const ManagementSync(this.color, {this.complete = false});
+
+  final Color color;
+  final bool complete;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final ink = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.65
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    if (complete) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(3, 10.4)
+          ..lineTo(7.8, 15)
+          ..lineTo(17, 5.4),
+        ink,
+      );
+      return;
+    }
+    // Two matching shoulders, with each arrow tangent to its own arc.
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    final arc = Path()
+      ..addArc(
+        Rect.fromCircle(center: Offset.zero, radius: 7.4),
+        -math.pi + .32,
+        math.pi - .64,
+      )
+      ..relativeMoveTo(-3.9, -1.15)
+      ..relativeLineTo(3.9, 1.15)
+      ..relativeLineTo(1.15, -3.9);
+    canvas.drawPath(arc, ink);
+    canvas.rotate(math.pi);
+    canvas.drawPath(arc, ink);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(ManagementSync oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.complete != complete;
 }
 
 class ManagementSliders extends CustomPainter {

@@ -1,5 +1,4 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
+import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -9,13 +8,7 @@ import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
-/// Cohesive two-row ceramic-glass control dock anchored at the bottom of the
-/// Hero card.
-///
-/// Confirmed Candidate A layout:
-/// - Top row: Zero-jitter sculpted tactile Mode Segmented Control (`规则 | 直连 | 全局`)
-/// - 8 dp visual gap
-/// - Bottom row: High-legibility Dual Selector Bar (`Group v | Node v`).
+/// Both control plates let the full-card light through equally.
 class HeroControlDock extends StatelessWidget {
   const HeroControlDock({
     super.key,
@@ -30,7 +23,7 @@ class HeroControlDock extends StatelessWidget {
 
   final DashboardResponsiveLayout layout;
   final Mode mode;
-  final ValueChanged<Mode> onChangeMode;
+  final FutureOr<void> Function(Mode) onChangeMode;
   final String groupName;
   final String nodeName;
   final VoidCallback onGroupTap;
@@ -39,60 +32,70 @@ class HeroControlDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labels = context.appLocalizations;
-    // Both rows share one visual height so they read as a single control
-    // system. Deriving them from the same layout token is what keeps them
-    // level; two independent `max()` calls let them drift (36 dp vs 38 dp).
-    // The touch targets stay ≥44 dp without changing what the eye sees.
+    final surge = SurgeTheme.of(context);
+    final color = _plateBase(surge).withValues(alpha: .64);
     final rowHeight = layout.controlRowHeight;
-    final modeTrackHeight = rowHeight;
-    final modeHitHeight = layout.controlHitHeight;
-    final selectorVisualHeight = rowHeight;
-    final selectorHitHeight = layout.controlHitHeight;
-
-    // Exact *visual* separation between the two plates, measured outside the
-    // touch targets rather than between them.
-    final extraGap = layout.dockRowGap;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        HeroModeSegmentedControl(
-          value: mode,
-          items: [
-            SurgeSegmentedItem(value: Mode.rule, label: labels.rule),
-            SurgeSegmentedItem(value: Mode.direct, label: labels.direct),
-            SurgeSegmentedItem(value: Mode.global, label: labels.global),
-          ],
-          onChanged: onChangeMode,
-          hitHeight: modeHitHeight,
-          trackHeight: modeTrackHeight,
-          outerRadius: layout.geometry(13),
-          thumbRadius: layout.geometry(10),
-          padding: EdgeInsets.all(layout.legacy(3)),
-        ),
-        if (extraGap > 0) SizedBox(height: extraGap),
-        _HeroSelectorRow(
-          layout: layout,
-          groupName: groupName,
-          nodeName: nodeName,
-          onGroupTap: onGroupTap,
-          onNodeTap: onNodeTap,
-          hitHeight: selectorHitHeight,
-          visualHeight: selectorVisualHeight,
-        ),
-      ],
+    final hitHeight = layout.controlHitHeight;
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: color),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : SurgeDurations.selection,
+      curve: Curves.easeOutCubic,
+      builder: (context, plate, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          HeroModeSegmentedControl(
+            value: mode,
+            items: [
+              SurgeSegmentedItem(value: Mode.rule, label: labels.rule),
+              SurgeSegmentedItem(value: Mode.direct, label: labels.direct),
+              SurgeSegmentedItem(value: Mode.global, label: labels.global),
+            ],
+            onChanged: onChangeMode,
+            hitHeight: hitHeight,
+            trackHeight: rowHeight,
+            outerRadius: layout.geometry(13),
+            thumbRadius: layout.geometry(10),
+            padding: EdgeInsets.all(layout.legacy(3)),
+            plate: plate,
+          ),
+          if (layout.dockRowGap > 0) SizedBox(height: layout.dockRowGap),
+          _HeroSelectorRow(
+            layout: layout,
+            groupName: groupName,
+            nodeName: nodeName,
+            onGroupTap: onGroupTap,
+            onNodeTap: onNodeTap,
+            hitHeight: hitHeight,
+            visualHeight: rowHeight,
+            plate: plate!,
+          ),
+        ],
+      ),
     );
   }
 }
 
-/// Zero-jitter sculpted ceramic-glass tactile segmented control for the
-/// dashboard Hero card.
-///
-/// Intentionally avoids [BackdropFilter] and [SurgeSelectionLens] so Android
-/// `StretchEffect` overscroll transforms smoothly without ever causing thumb
-/// jitter.
-class HeroModeSegmentedControl extends StatelessWidget {
+Color _plateBase(SurgeTheme surge) => surge.brightness == Brightness.dark
+    ? Color.lerp(surge.card, surge.fill, .60)!
+    : surge.fill;
+
+BoxDecoration _dockPlate(SurgeTheme surge, Color color, double radius) =>
+    BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: surge.separator.withValues(alpha: .78),
+        width: .7,
+      ),
+    );
+
+/// The solid thumb covers the secondary text beneath it and reveals a
+/// matching foreground through a single moving mask. Only the lower row
+/// participates in hit testing and semantics.
+class HeroModeSegmentedControl extends StatefulWidget {
   const HeroModeSegmentedControl({
     super.key,
     required this.value,
@@ -103,123 +106,198 @@ class HeroModeSegmentedControl extends StatelessWidget {
     required this.outerRadius,
     required this.thumbRadius,
     required this.padding,
-  });
+    this.plate,
+  }) : assert(items.length > 0);
 
   final Mode value;
   final List<SurgeSegmentedItem<Mode>> items;
-  final ValueChanged<Mode> onChanged;
+  final FutureOr<void> Function(Mode) onChanged;
   final double hitHeight;
   final double trackHeight;
   final double outerRadius;
   final double thumbRadius;
   final EdgeInsetsGeometry padding;
+  final Color? plate;
+
+  @override
+  State<HeroModeSegmentedControl> createState() =>
+      _HeroModeSegmentedControlState();
+}
+
+class _HeroModeSegmentedControlState extends State<HeroModeSegmentedControl> {
+  Mode? _pending;
+  int _request = 0;
+
+  Future<void> _select(Mode mode) async {
+    // Resolving a profile override can briefly rebuild the parent with its
+    // old effective mode. Follow only the latest tap until the write settles.
+    final request = ++_request;
+    setState(() => _pending = mode);
+    try {
+      await widget.onChanged(mode);
+    } finally {
+      if (mounted && request == _request) {
+        // Give the provider's watcher one frame to publish the result. If a
+        // write was rejected, the confirmed value then takes precedence.
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted && request == _request) setState(() => _pending = null);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final selectedIndex = items.indexWhere((item) => item.value == value);
-    final resolvedIndex = selectedIndex < 0 ? 0 : selectedIndex;
-
-    final selectedInk = dark ? Colors.white : const Color(0xFF181816);
-    final unselectedInk = dark
-        ? const Color(0xFFA6A6A0)
-        : const Color(0xFF5C5C57);
-    final outerCorners = BorderRadius.circular(outerRadius);
-    final thumbCorners = BorderRadius.circular(thumbRadius);
-
+    final surge = SurgeTheme.of(context);
+    final plate = widget.plate ?? _plateBase(surge);
+    final thumb = surge.brightness == Brightness.dark
+        ? const Color(0xFF3B3C3F)
+        : Colors.white;
+    final primary = surge.selectionInk(thumb);
+    final secondary = surge.readableInk(
+      surge.textSecondary,
+      Color.alphaBlend(plate, surge.card),
+    );
+    final style = DefaultTextStyle.of(
+      context,
+    ).style.merge(context.typography.rowTitle);
+    final items = widget.items;
+    final selected = _pending ?? widget.value;
+    final slot = items.indexWhere((item) => item.value == selected);
     final direction = Directionality.of(context);
-    final inset = padding.resolve(direction);
+    final inset = widget.padding.resolve(direction);
     final start = direction == TextDirection.ltr ? inset.left : inset.right;
 
-    EdgeInsetsDirectional labelPadding(int slot) {
-      final shift = start - (slot + .5) * inset.horizontal / items.length;
-      return shift >= 0
-          ? EdgeInsetsDirectional.only(start: 2 * shift)
-          : EdgeInsetsDirectional.only(end: -2 * shift);
+    // Each touch target owns a full-width slot. Its label is centered on
+    // the corresponding, slightly shorter, thumb track.
+    Widget label(int index, {required bool active}) {
+      final shift = start - (index + .5) * inset.horizontal / items.length;
+      final text = items[index].label;
+      return Padding(
+        padding: shift >= 0
+            ? EdgeInsetsDirectional.only(start: 2 * shift)
+            : EdgeInsetsDirectional.only(end: -2 * shift),
+        child: Center(
+          child: active
+              ? RichText(
+                  text: TextSpan(
+                    text: text,
+                    style: style.copyWith(color: primary),
+                  ),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                )
+              : Text(
+                  text,
+                  style: style.copyWith(color: secondary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+        ),
+      );
     }
 
-    final trackDecoration = _dockPlate(dark, outerCorners);
-    final thumbDecoration = BoxDecoration(
-      borderRadius: thumbCorners,
-      color: dark ? const Color(0xFF3B3C3F) : Colors.white,
-    );
-
     return SizedBox(
-      height: hitHeight,
+      height: widget.hitHeight,
       child: Stack(
-        alignment: Alignment.center,
+        fit: StackFit.expand,
         children: [
-          SizedBox(
-            height: trackHeight,
-            width: double.infinity,
-            child: DecoratedBox(
-              decoration: trackDecoration,
-              child: Padding(
-                padding: padding,
-                child: AnimatedAlign(
-                  alignment: AlignmentDirectional(
-                    items.length > 1
-                        ? 2 * resolvedIndex / (items.length - 1) - 1
-                        : 0,
-                    0,
-                  ),
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : SurgeMotion.container,
-                  curve: SurgeMotion.stateCurve,
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / items.length,
-                    heightFactor: 1,
-                    child: DecoratedBox(decoration: thumbDecoration),
-                  ),
-                ),
+          Center(
+            child: SizedBox(
+              height: widget.trackHeight,
+              width: double.infinity,
+              child: DecoratedBox(
+                decoration: _dockPlate(surge, plate, widget.outerRadius),
               ),
             ),
           ),
           Row(
             children: [
-              for (final (slot, item) in items.indexed)
+              for (final (index, item) in items.indexed)
                 Expanded(
                   child: Semantics(
-                    selected: item.value == value,
-                    child: SurgePressable(
-                      compact: true,
-                      scaleFeedback: false,
-                      overlayOpacity: dark ? 0.08 : 0.05,
-                      borderRadius: thumbCorners,
-                      onTap: () => onChanged(item.value),
-                      child: Padding(
-                        padding: labelPadding(slot),
-                        child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: reduceMotion
-                                ? Duration.zero
-                                : SurgeMotion.state,
-                            curve: SurgeMotion.stateCurve,
-                            style: item.value == value
-                                ? context.typography.selectedModeTabLabel
-                                      .copyWith(color: selectedInk)
-                                : context.typography.modeTabLabel.copyWith(
-                                    color: unselectedInk,
-                                  ),
-                            child: Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ),
+                    button: true,
+                    selected: index == slot,
+                    inMutuallyExclusiveGroup: true,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _select(item.value),
+                      child: label(index, active: false),
                     ),
                   ),
                 ),
             ],
           ),
+          IgnorePointer(
+            child: ExcludeSemantics(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width =
+                      (constraints.maxWidth - inset.horizontal) / items.length;
+                  return TweenAnimationBuilder<double>(
+                    tween: Tween(end: slot < 0 ? 0.0 : slot.toDouble()),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : SurgeDurations.slide,
+                    curve: SurgeMotion.stateCurve,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < items.length; i++)
+                          Expanded(child: label(i, active: true)),
+                      ],
+                    ),
+                    builder: (context, position, foreground) {
+                      final visual = direction == TextDirection.ltr
+                          ? position
+                          : items.length - 1 - position;
+                      final rect = Rect.fromLTWH(
+                        inset.left + visual * width,
+                        (widget.hitHeight - widget.trackHeight) / 2 + inset.top,
+                        width,
+                        widget.trackHeight - inset.vertical,
+                      );
+                      return ClipRRect(
+                        clipper: _ThumbClip(
+                          RRect.fromRectAndRadius(
+                            rect,
+                            Radius.circular(widget.thumbRadius),
+                          ),
+                        ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Positioned.fromRect(
+                              rect: rect,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(color: thumb),
+                              ),
+                            ),
+                            foreground!,
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+class _ThumbClip extends CustomClipper<RRect> {
+  const _ThumbClip(this.rect);
+
+  final RRect rect;
+
+  @override
+  RRect getClip(Size size) => rect;
+
+  @override
+  bool shouldReclip(_ThumbClip oldClipper) => oldClipper.rect != rect;
 }
 
 class _HeroSelectorRow extends StatelessWidget {
@@ -231,6 +309,7 @@ class _HeroSelectorRow extends StatelessWidget {
     required this.onNodeTap,
     required this.hitHeight,
     required this.visualHeight,
+    required this.plate,
   });
 
   final DashboardResponsiveLayout layout;
@@ -240,20 +319,19 @@ class _HeroSelectorRow extends StatelessWidget {
   final VoidCallback? onNodeTap;
   final double hitHeight;
   final double visualHeight;
+  final Color plate;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final surge = SurgeTheme.of(context);
+    final dark = surge.brightness == Brightness.dark;
     final labels = context.appLocalizations;
     final radiusValue = layout.geometry(13);
-    final corners = BorderRadius.circular(radiusValue);
-
-    final primaryInk = dark ? const Color(0xFFF5F5F2) : const Color(0xFF1C1C1A);
-    final chevronInk = dark ? const Color(0xFFADADA7) : const Color(0xFF5A5A55);
+    final base = Color.alphaBlend(plate, surge.card);
+    final primaryInk = surge.readableInk(surge.textPrimary, base);
+    final chevronInk = surge.readableInk(surge.textSecondary, base);
     final disabledChevronInk = chevronInk.withValues(alpha: 0.35);
-    final dividerColor = dark
-        ? Colors.white.withValues(alpha: 0.15)
-        : const Color(0xFFC7C6BF);
+    final dividerColor = surge.separator;
     final labelStyle = context.typography.rowTitle.copyWith(color: primaryInk);
     final iconSize = layout.geometry(15);
 
@@ -321,7 +399,7 @@ class _HeroSelectorRow extends StatelessWidget {
       );
     }
 
-    final plateDecoration = _dockPlate(dark, corners);
+    final plateDecoration = _dockPlate(surge, plate, radiusValue);
 
     return SizedBox(
       height: hitHeight,
@@ -333,21 +411,11 @@ class _HeroSelectorRow extends StatelessWidget {
             width: double.infinity,
             child: DecoratedBox(
               decoration: plateDecoration,
-              child: CustomPaint(
-                painter: _TopSheenRimPainter(
-                  radius: radiusValue,
-                  color: Colors.white.withValues(alpha: dark ? 0.09 : 0.75),
-                  strokeWidth: 0.7,
-                  inset: 0.7,
-                ),
-                child: Center(
-                  child: IgnorePointer(
-                    child: SizedBox(
-                      width: 0.8,
-                      height: layout.geometry(16),
-                      child: ColoredBox(color: dividerColor),
-                    ),
-                  ),
+              child: Center(
+                child: SizedBox(
+                  width: 0.8,
+                  height: layout.geometry(16),
+                  child: ColoredBox(color: dividerColor),
                 ),
               ),
             ),
@@ -378,68 +446,3 @@ class _HeroSelectorRow extends StatelessWidget {
     );
   }
 }
-
-/// Subtle inner top specular glint painted inside sculpted ceramic/satin glass
-/// plates without using any [BackdropFilter].
-class _TopSheenRimPainter extends CustomPainter {
-  const _TopSheenRimPainter({
-    required this.radius,
-    required this.color,
-    required this.strokeWidth,
-    required this.inset,
-  });
-
-  final double radius;
-  final Color color;
-  final double strokeWidth;
-  final double inset;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.shortestSide <= inset * 2 + 1) return;
-    final rect = Offset.zero & size;
-    final offset = inset + strokeWidth / 2;
-    final shape = RRect.fromRectAndRadius(
-      rect.deflate(offset),
-      Radius.circular(math.max(0, radius - offset)),
-    ).scaleRadii();
-    canvas.drawRRect(
-      shape,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..shader = ui.Gradient.linear(
-          rect.topCenter,
-          Offset(rect.center.dx, size.height * 0.45),
-          [color, color.withValues(alpha: 0)],
-        ),
-    );
-  }
-
-  @override
-  bool hitTest(Offset position) => false;
-
-  @override
-  bool shouldRepaint(_TopSheenRimPainter oldDelegate) =>
-      radius != oldDelegate.radius ||
-      color != oldDelegate.color ||
-      strokeWidth != oldDelegate.strokeWidth ||
-      inset != oldDelegate.inset;
-}
-
-BoxDecoration _dockPlate(bool dark, BorderRadius corners) => BoxDecoration(
-  borderRadius: corners,
-  gradient: LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: dark
-        ? const [Color(0xFF2B2C2E), Color(0xFF252628)]
-        : const [Color(0xFFF3F2ED), Color(0xFFECEBE5)],
-  ),
-  border: Border.all(
-    color: dark
-        ? Colors.white.withValues(alpha: 0.11)
-        : const Color(0xFFD3D2CC),
-    width: 0.7,
-  ),
-);

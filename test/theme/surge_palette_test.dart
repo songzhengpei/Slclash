@@ -34,6 +34,15 @@ void _verify(SurgeTheme theme) {
   expect(chromas.last - chromas.first, lessThan(6));
   _contrast(p.onAction, p.start, 4.5);
   _contrast(p.onAction, p.stop, 4.5);
+  final dark = theme.brightness == Brightness.dark;
+  expect(p.resume, const Color(0xFFFFC15C));
+  expect(p.onResume, const Color(0xFF502B03));
+  expect(p.pausedGlow, const Color(0xFFE99C32));
+  expect(p.pausedFill, Color(dark ? 0xFF40321F : 0xFFFFEBC6));
+  expect(p.pausedMark, Color(dark ? 0xFFF6B856 : 0xFFB06E12));
+  expect(p.pausedTitle, Color(dark ? 0xFFFFF5E6 : 0xFF6B3A07));
+  _contrast(p.onResume, p.resume, 4.5);
+  _contrast(p.pausedTitle, p.pausedFill, 4.5);
   for (final surface in [
     theme.background,
     theme.card,
@@ -87,6 +96,64 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
+    test('distinct action, strategy and delay inks in ${brightness.name}', () {
+      final families = {
+        for (final spec in StaticThemeSpec.values)
+          if (spec.brightness == brightness)
+            spec.colors.family: SurgePalette.fromColors(spec.colors),
+      };
+      final gray = families[SurgeColorFamily.grayBlack]!;
+      final blue = families[SurgeColorFamily.blueWhite]!;
+      expect(gray.start, const Color(0xFF00735A));
+      expect(gray.stop, const Color(0xFFBD2943));
+      double hue(Color c) => Hct.fromInt(c.toARGB32()).hue;
+      for (final c in [gray.connected, gray.connectedGlow]) {
+        expect(hue(c), inInclusiveRange(150, 205));
+      }
+      for (final c in [blue.start, blue.connected, blue.connectedGlow]) {
+        expect(hue(c), inInclusiveRange(225, 285));
+      }
+      List<Color> roles(SurgePalette p) => [
+        p.start,
+        p.stop,
+        p.selector,
+        p.urlTest,
+        p.fallback,
+        p.loadBalance,
+        p.relay,
+        p.latencyGood,
+        p.latencySlow,
+        p.latencyFailed,
+      ];
+      final muted = roles(gray);
+      final ocean = roles(blue);
+      for (var i = 0; i < muted.length; i++) {
+        final a = muted[i], b = ocean[i];
+        final delta = (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs();
+        expect(delta * 255, greaterThan(30), reason: 'role $i');
+      }
+      for (var angle = 0; angle < 360; angle += 15) {
+        final scheme = ColorScheme.fromSeed(
+          seedColor: Color(Hct.from(angle.toDouble(), 55, 50).toInt()),
+          brightness: brightness,
+        );
+        final theme = SurgeTheme.fromColorScheme(scheme);
+        _verify(theme);
+        final p = theme.semantic.palette;
+        final colors = roles(p);
+        for (final c in [p.start, p.selector]) {
+          final angleDiff = (hue(c) - hue(scheme.primary) + 540) % 360 - 180;
+          expect(angleDiff.abs(), lessThan(4));
+        }
+        final hues = colors.sublist(2, 7).map(hue).toList()..sort();
+        for (var i = 0; i < hues.length; i++) {
+          expect((hues[(i + 1) % 5] - hues[i]) % 360, greaterThan(65));
+        }
+        expect(hue(p.latencyGood), inInclusiveRange(125, 180));
+        expect(hue(p.latencySlow), inInclusiveRange(40, 105));
+        expect((hue(p.latencyFailed) + 15) % 360, lessThan(55));
+      }
+    });
     for (final black in [false, if (brightness == Brightness.dark) true]) {
       test(
         'dynamic ${brightness.name}, pure black $black keeps functional hues',

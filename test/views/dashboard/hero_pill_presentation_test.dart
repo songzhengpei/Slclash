@@ -172,28 +172,31 @@ void main() {
     expect(HeroSession.failed.button(labels, false), 'Retry');
   });
 
-  test('calm ceramic outer surface keeps consistent theme ink across states', () {
-    for (final spec in StaticThemeSpec.values) {
-      final surge = SurgeTheme.fromColors(
-        spec.colors,
-        stateColors: spec.stateColors,
-      );
-      for (final state in HeroLinkState.values) {
-        expect(
-          HeroLivingSurface.usesLightInk(state, spec.brightness),
-          spec.brightness == Brightness.dark,
+  test(
+    'calm ceramic outer surface keeps consistent theme ink across states',
+    () {
+      for (final spec in StaticThemeSpec.values) {
+        final surge = SurgeTheme.fromColors(
+          spec.colors,
+          stateColors: spec.stateColors,
         );
-        expect(
-          HeroLivingSurface.primaryInk(state, spec.brightness, surge),
-          surge.textPrimary,
-        );
-        expect(
-          HeroLivingSurface.secondaryInk(state, spec.brightness, surge),
-          surge.textSecondary,
-        );
+        for (final state in HeroLinkState.values) {
+          expect(
+            HeroLivingSurface.usesLightInk(state, spec.brightness),
+            spec.brightness == Brightness.dark,
+          );
+          expect(
+            HeroLivingSurface.primaryInk(state, spec.brightness, surge),
+            surge.textPrimary,
+          );
+          expect(
+            HeroLivingSurface.secondaryInk(state, spec.brightness, surge),
+            surge.textSecondary,
+          );
+        }
       }
-    }
-  });
+    },
+  );
 
   test(
     'outer ceramic card and mineral status capsule meet WCAG contrast across themes',
@@ -253,7 +256,8 @@ void main() {
             );
             expect(
               _contrastRatio(capsule.secondaryInk, bg),
-              greaterThanOrEqualTo(4.5),
+              // The classic amber sky is a non-text glyph.
+              greaterThanOrEqualTo(state == HeroLinkState.paused ? 3 : 4.5),
               reason: '${spec.brightness.name} $state capsule secondary',
             );
           }
@@ -327,7 +331,7 @@ void main() {
     );
   }
 
-  test('ambient light separates idle gray, active indigo and pause amber', () {
+  test('ambient light separates idle gray, active pine and pause amber', () {
     for (final spec in [
       StaticThemeSpec.grayBlackLight,
       StaticThemeSpec.grayBlackDark,
@@ -345,12 +349,91 @@ void main() {
       final idle = HSLColor.fromColor(glow(HeroLinkState.idle));
       final active = HSLColor.fromColor(glow(HeroLinkState.active));
       expect(idle.saturation, lessThan(.06));
-      expect(active.hue, inInclusiveRange(230, 250));
+      expect(active.hue, inInclusiveRange(155, 190));
       expect(glow(HeroLinkState.paused), const Color(0xFFE99C32));
     }
   });
 
-  test('gray black strip reserves indigo for a confirmed connection', () {
+  test('ambient and status inks follow the active semantic palette', () {
+    for (final b in Brightness.values) {
+      final dynamicScheme = ColorScheme.fromSeed(
+        seedColor: Colors.deepOrange,
+        brightness: b,
+      );
+      for (final (theme, scheme) in [
+        (SurgeTheme.fromColorScheme(dynamicScheme), dynamicScheme),
+        for (final spec in StaticThemeSpec.values.where(
+          (s) => s.brightness == b,
+        ))
+          (
+            SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+            spec.colorScheme,
+          ),
+      ]) {
+        final palette = theme.semantic.palette;
+        for (final (state, accent, light) in [
+          (HeroLinkState.idle, palette.idle, palette.idleGlow),
+          (HeroLinkState.active, palette.connected, palette.connectedGlow),
+          (HeroLinkState.paused, palette.pausedMark, palette.pausedGlow),
+          (HeroLinkState.failed, palette.latencyFailed, palette.latencyFailed),
+        ]) {
+          final surface = HeroLivingPalette.resolve(
+            state: state,
+            brightness: b,
+            surge: theme,
+            scheme: scheme,
+          );
+          expect(surface.bloom, light);
+          final strip = HeroStatusCapsulePalette.resolve(
+            state: state,
+            brightness: b,
+            surge: theme,
+          );
+          if (state == HeroLinkState.paused) {
+            final dark = b == Brightness.dark;
+            final mark = dark
+                ? const Color(0xFFF6B856)
+                : const Color(0xFFB06E12);
+            expect(strip.medallionInk, mark);
+            expect(strip.secondaryInk, mark);
+            expect(
+              strip.titleInk,
+              dark ? const Color(0xFFFFF5E6) : const Color(0xFF6B3A07),
+            );
+            expect(
+              strip.bgTop,
+              dark ? const Color(0xFF40321F) : const Color(0xFFFFEBC6),
+            );
+            expect(strip.bgBottom, strip.bgTop);
+            expect(_contrastRatio(mark, strip.bgTop), greaterThanOrEqualTo(3));
+            expect(
+              _contrastRatio(strip.titleInk, strip.bgTop),
+              greaterThanOrEqualTo(7),
+            );
+            continue;
+          }
+          final backgrounds = [strip.bgTop, strip.bgBottom];
+          final weakest = backgrounds.reduce(
+            (a, c) =>
+                _contrastRatio(accent, a) < _contrastRatio(accent, c) ? a : c,
+          );
+          expect(strip.medallionInk, theme.readableInk(accent, weakest));
+          for (final background in backgrounds) {
+            expect(
+              _contrastRatio(strip.titleInk, background),
+              greaterThanOrEqualTo(7),
+            );
+            expect(
+              _contrastRatio(strip.medallionInk, background),
+              greaterThanOrEqualTo(4.5),
+            );
+          }
+        }
+      }
+    }
+  });
+
+  test('gray black strip reserves pine for a confirmed connection', () {
     for (final spec in [
       StaticThemeSpec.grayBlackLight,
       StaticThemeSpec.grayBlackDark,
@@ -367,24 +450,16 @@ void main() {
           );
       final idle = palette(HeroLinkState.idle);
       expect(HSLColor.fromColor(idle.medallionInk).saturation, lessThan(.08));
-      expect(
-        idle.bgTop,
-        spec.brightness == Brightness.dark
-            ? const Color(0xFF2B2C2E)
-            : const Color(0xFFF3F2ED),
-      );
+      expect(idle.medallionInk, surge.semantic.palette.idle);
+      expect(idle.bgTop, isNot(palette(HeroLinkState.active).bgTop));
       final active = palette(HeroLinkState.active);
       for (final ink in [active.titleInk, active.medallionInk]) {
         expect(ink.b, greaterThan(ink.r));
-        expect(ink.b, greaterThan(ink.g));
+        expect(ink.g, greaterThan(ink.b));
       }
       expect(palette(HeroLinkState.changing).medallionInk, idle.medallionInk);
-      expect(
-        palette(HeroLinkState.paused).medallionInk,
-        spec.brightness == Brightness.dark
-            ? const Color(0xFFF6B856)
-            : const Color(0xFFB06E12),
-      );
+      final paused = palette(HeroLinkState.paused);
+      expect(paused.medallionInk, surge.semantic.palette.pausedMark);
     }
   });
 
@@ -407,9 +482,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(HeroStatusGlassCapsule));
+    final strip = find.byType(HeroStatusGlassCapsule);
+    expect(
+      find.descendant(of: strip, matching: find.byType(GestureDetector)),
+      findsNothing,
+    );
+    await tester.tapAt(tester.getCenter(strip));
+    await tester.longPressAt(tester.getCenter(strip));
     await tester.pumpAndSettle();
     expect(starts, 0);
+    final mode = tester.widget<HeroModeSegmentedControl>(
+      find.byType(HeroModeSegmentedControl),
+    );
+    expect(mode.plate!.a, closeTo(.64, .001));
     expect(find.byType(SnackBar), findsNothing);
     expect(find.byType(HeroSignal), findsOneWidget);
     final button = find.ancestor(
@@ -421,55 +506,98 @@ void main() {
     expect(starts, 1);
   });
 
-  testWidgets('text-only actions stay stable during narrow screen transitions', (
-    tester,
-  ) async {
-    final narrow = DashboardResponsiveLayout.fromViewport(
-      viewportWidth: 320,
-      viewportHeight: 870,
-      textScaler: TextScaler.noScaling,
-    );
-    Rect? first;
-    for (final phase in HeroSession.values) {
-      await tester.pumpWidget(
-        host(
-          HeroSessionPanel(
-            layout: narrow,
-            session: phase,
-            profileLabel: '跨区域订阅 · 长期套餐 02',
-            mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
-            onChangeMode: (_) {},
-            onAction: () {},
+  testWidgets(
+    'narrow actions extend for breathing dots without moving their right edge',
+    (tester) async {
+      final narrow = DashboardResponsiveLayout.fromViewport(
+        viewportWidth: 320,
+        viewportHeight: 870,
+        textScaler: TextScaler.noScaling,
+      );
+      Rect? first;
+      double? previous;
+      for (final phase in HeroSession.values) {
+        await tester.pumpWidget(
+          host(
+            HeroSessionPanel(
+              layout: narrow,
+              session: phase,
+              profileLabel: '跨区域订阅 · 长期套餐 02',
+              mode: Mode.rule,
+              dynamicColor: false,
+              fill: const AlwaysStoppedAnimation(1),
+              onChangeMode: (_) {},
+              onAction: () {},
+            ),
+            width: 320,
+            reduced: false,
           ),
-          width: 320,
-          reduced: false,
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      final action = find.byType(SurgePressable).at(1);
-      final rect = tester.getRect(action);
-      first ??= rect;
-      expect(rect, first);
-      expect(rect.height, greaterThanOrEqualTo(44));
-      expect(tester.widget<SurgePressable>(action).enabled, !phase.busy);
-      expect(
-        find.descendant(of: action, matching: find.byType(CircularProgressIndicator)),
-        findsNothing,
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-      final content = find.descendant(of: action, matching: find.byType(Row));
-      expect(tester.getCenter(content).dx, closeTo(rect.center.dx, .1));
-      final dots = find.descendant(of: action, matching: find.byType(HeroSignalMotion));
-      expect(dots, phase.busy ? findsOneWidget : findsNothing);
-      expect(tester.widget<HeroSignal>(find.byType(HeroSignal)).state, isNot(HeroLinkState.changing));
-    }
-  });
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        final action = find.byType(SurgePressable).at(1);
+        final rect = tester.getRect(action);
+        first ??= rect;
+        expect(rect.right, first.right);
+        expect(rect.top, first.top);
+        final target = phase.busy ? 84.0 : 76.0;
+        if (previous != null && previous != target) {
+          expect(rect.width, inExclusiveRange(76, 84));
+        }
+        previous = target;
+        expect(rect.height, greaterThanOrEqualTo(44));
+        final visual = find.descendant(
+          of: action,
+          matching: find.byType(AnimatedContainer),
+        );
+        expect(tester.getSize(visual).height, 25);
+        expect(
+          (tester.getCenter(visual) - rect.center).distance,
+          lessThan(.01),
+        );
+        expect(tester.widget<SurgePressable>(action).enabled, !phase.busy);
+        expect(
+          find.descendant(
+            of: action,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        final content = find.descendant(of: action, matching: find.byType(Row));
+        final settled = tester.getRect(action);
+        expect(settled.width, target);
+        expect(tester.getCenter(content).dx, closeTo(settled.center.dx, .1));
+        final caption = find.descendant(
+          of: action,
+          matching: find.byType(Text),
+        );
+        expect(
+          tester.getCenter(caption).dx,
+          closeTo(settled.center.dx - (phase.busy ? 12.5 : 0), .1),
+        );
+        expect(tester.widget<Text>(caption).style!.fontSize, 15);
+        expect(tester.widget<Text>(caption).style!.fontWeight, FontWeight.w600);
+        final dots = find.descendant(
+          of: action,
+          matching: find.byType(HeroSignalMotion),
+        );
+        expect(dots, phase.busy ? findsOneWidget : findsNothing);
+        if (phase.busy) {
+          expect(tester.getSize(dots).width, 20);
+          expect(
+            tester.getRect(dots).left - tester.getRect(caption).right,
+            closeTo(5, .1),
+          );
+        }
+        expect(
+          tester.widget<HeroSignal>(find.byType(HeroSignal)).state,
+          isNot(HeroLinkState.changing),
+        );
+      }
+    },
+  );
 
-  testWidgets('all session designs keep the same dock geometry', (
-    tester,
-  ) async {
+  testWidgets('all sessions keep the same dock geometry', (tester) async {
     for (final (width, scale) in [(384.0, 1.0), (320.0, 2.0)]) {
       final metrics = DashboardResponsiveLayout.fromViewport(
         viewportWidth: width,
@@ -477,42 +605,37 @@ void main() {
         textScaler: TextScaler.linear(scale),
       );
       Rect? reference;
-      for (final style in HeroStatusStyle.values) {
-        final signal = style != HeroStatusStyle.path;
-        for (final session in HeroSession.values) {
-          await tester.pumpWidget(
-            host(
-              HeroSessionPanel(
-                style: style,
-                layout: metrics,
-                session: session,
-                profileLabel: '订阅',
-                mode: Mode.rule,
-                dynamicColor: false,
-                fill: const AlwaysStoppedAnimation(1),
-                onChangeMode: (_) {},
-                onAction: () {},
-              ),
-              width: width,
-              scale: scale,
+      for (final session in HeroSession.values) {
+        await tester.pumpWidget(
+          host(
+            HeroSessionPanel(
+              layout: metrics,
+              session: session,
+              profileLabel: '订阅',
+              mode: Mode.rule,
+              dynamicColor: false,
+              fill: const AlwaysStoppedAnimation(1),
+              onChangeMode: (_) {},
+              onAction: () {},
             ),
-          );
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
-          final strip = tester.getRect(find.byType(HeroStatusGlassCapsule));
-          expect(strip.height, closeTo(metrics.controlRowHeight, .01));
-          reference ??= strip;
-          expect(strip, reference);
-          expect(find.byType(HeroSignal), findsNWidgets(signal ? 1 : 0));
-          expect(find.byType(HeroLinkPath), findsNWidgets(signal ? 0 : 1));
-          expect(find.byType(HeroIdentityMark), findsNWidgets(signal ? 0 : 1));
-        }
+            width: width,
+            scale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final strip = tester.getRect(find.byType(HeroStatusGlassCapsule));
+        expect(strip.height, closeTo(metrics.controlRowHeight, .01));
+        reference ??= strip;
+        expect(strip, reference);
+        expect(find.byType(HeroSignal), findsOneWidget);
+        expect(find.byType(HeroIdentityMark), findsNothing);
       }
     }
   });
 
   testWidgets(
-    'living surface and status capsule animate 420ms transitions without BackdropFilter',
+    'living surface and status capsule share selection duration without filters',
     (tester) async {
       Widget buildScene(HeroLinkState state) => HeroLivingSurface(
         state: state,
@@ -522,7 +645,18 @@ void main() {
         ),
       );
 
-      await tester.pumpWidget(host(buildScene(HeroLinkState.idle), reduced: false));
+      // Keep the same app theme throughout the session transition.
+      final session = ValueNotifier(HeroLinkState.idle);
+      addTearDown(session.dispose);
+      await tester.pumpWidget(
+        host(
+          ValueListenableBuilder(
+            valueListenable: session,
+            builder: (_, state, _) => buildScene(state),
+          ),
+          reduced: false,
+        ),
+      );
       final surfaceState = tester.state<HeroLivingSurfaceState>(
         find.byType(HeroLivingSurface),
       );
@@ -533,48 +667,59 @@ void main() {
       expect(surfaceState.debugIsTransitionAnimating, isFalse);
       expect(capsuleState.debugIsAnimating, isFalse);
 
-      // Transition to active: starts 420ms palette transition on both surfaces.
-      await tester.pumpWidget(
-        host(buildScene(HeroLinkState.active), reduced: false),
-      );
+      expect(HeroLivingSurface.transitionDuration, SurgeDurations.selection);
+      session.value = HeroLinkState.active;
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       expect(surfaceState.debugIsTransitionAnimating, isTrue);
       expect(capsuleState.debugIsAnimating, isTrue);
 
-      // After 420ms transition completes, both settle with zero idle ticker.
-      await tester.pump(const Duration(milliseconds: 360));
+      await tester.pump(const Duration(milliseconds: 41));
       expect(surfaceState.debugIsTransitionAnimating, isFalse);
       expect(capsuleState.debugIsAnimating, isFalse);
 
       // Reduced motion disables transition animations immediately.
+      session.value = HeroLinkState.paused;
       await tester.pumpWidget(
-        host(buildScene(HeroLinkState.paused), reduced: true),
+        host(
+          ValueListenableBuilder(
+            valueListenable: session,
+            builder: (_, state, _) => buildScene(state),
+          ),
+          reduced: true,
+        ),
       );
       expect(surfaceState.debugIsTransitionAnimating, isFalse);
       expect(capsuleState.debugIsAnimating, isFalse);
     },
   );
 
-  testWidgets('arrival light only follows a new connection once', (tester) async {
+  testWidgets('arrival light only follows a new connection once', (
+    tester,
+  ) async {
     Future<void> show(
       HeroLinkState state, {
       bool reduced = false,
       bool stopping = false,
     }) {
       // Keep Riverpod's own frame callbacks out of the ticker assertion.
-      final app = host(
-        HeroLivingSurface(
-          state: state,
-          disconnecting: stopping,
-          child: const SizedBox(height: 80),
-        ),
-        reduced: reduced,
-      ) as ProviderScope;
+      final app =
+          host(
+                HeroLivingSurface(
+                  state: state,
+                  disconnecting: stopping,
+                  child: const SizedBox(height: 80),
+                ),
+                reduced: reduced,
+              )
+              as ProviderScope;
       return tester.pumpWidget(app.child);
     }
 
     await show(HeroLinkState.active);
-    final surface = tester.state<HeroLivingSurfaceState>(find.byType(HeroLivingSurface));
+    final surface = tester.state<HeroLivingSurfaceState>(
+      find.byType(HeroLivingSurface),
+    );
     await tester.pump(const Duration(milliseconds: 100));
     expect(surface.debugArrivalProgress, 0);
     await show(HeroLinkState.idle);
@@ -610,7 +755,6 @@ void main() {
         await tester.pumpWidget(
           host(
             HeroSessionPanel(
-              style: HeroStatusStyle.path,
               layout: large,
               session: HeroSession.paused,
               profileLabel:
@@ -628,13 +772,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         final status = tester.getRect(find.text('智能暂停'));
-        final mark = tester.getRect(find.byType(HeroIdentityMark));
-        final path = tester.getRect(find.byType(HeroLinkPath));
+        final strip = tester.getRect(find.byType(HeroSignal));
         expect(find.text('出站流量'), findsNothing);
         expect(find.text('Rule Mode'), findsNothing);
-        expect(mark.right, closeTo(path.left, 0.1));
-        expect(path.right, lessThanOrEqualTo(status.left));
-        expect(status.overlaps(path), isFalse);
+        expect(status.left, closeTo(strip.left + 34, .1));
+        expect(status.right, lessThanOrEqualTo(strip.right - 35.5));
         expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
@@ -661,7 +803,6 @@ void main() {
           await tester.pumpWidget(
             host(
               HeroSessionPanel(
-                style: HeroStatusStyle.path,
                 layout: narrow,
                 session: session,
                 profileLabel: '跨区域长名称订阅 · 新加坡与香港中转及自动切换 07',
@@ -677,13 +818,10 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          final mark = tester.getRect(find.byType(HeroIdentityMark));
+          final strip = tester.getRect(find.byType(HeroSignal));
           final status = tester.getRect(find.text(label).last);
-          expect(mark.right, lessThanOrEqualTo(status.left));
-          expect(
-            status.overlaps(tester.getRect(find.byType(HeroLinkPath))),
-            isFalse,
-          );
+          expect(status.left, closeTo(strip.left + 34, .1));
+          expect(status.right, lessThanOrEqualTo(strip.right - 35.5));
           final y = tester.getRect(find.byType(HeroControlDock)).top;
           dockTop ??= y;
           expect(y, closeTo(dockTop, .1));
@@ -692,14 +830,13 @@ void main() {
     }
   });
 
-  testWidgets('narrow English groups status with the 06 medallion', (
+  testWidgets('narrow English keeps status between the badge and sky', (
     tester,
   ) async {
     for (final scale in [1.2, 2.0]) {
       await tester.pumpWidget(
         host(
           HeroSessionPanel(
-            style: HeroStatusStyle.path,
             layout: DashboardResponsiveLayout.fromViewport(
               viewportWidth: 320,
               viewportHeight: 870,
@@ -722,10 +859,9 @@ void main() {
       expect(tester.takeException(), isNull);
       final status = tester.getRect(find.text('Disconnected'));
       expect(find.text('Global Mode'), findsNothing);
-      final mark = tester.getRect(find.byType(HeroIdentityMark));
-      expect(mark.right, lessThanOrEqualTo(status.left));
-      final path = tester.getRect(find.byType(HeroLinkPath));
-      expect(path.overlaps(status), isFalse);
+      final strip = tester.getRect(find.byType(HeroSignal));
+      expect(status.left, closeTo(strip.left + 34, .1));
+      expect(status.right, lessThanOrEqualTo(strip.right - 35.5));
     }
   });
 
@@ -770,13 +906,7 @@ void main() {
         // The strip states the confirmed link only. Transport and the session
         // clock are secondary facts and are no longer surfaced anywhere in the
         // hero, so no session state can imply a running VPN from either.
-        for (final absent in [
-          'Wi-Fi',
-          '移动网络',
-          '接入未知',
-          '无网络',
-          '28时2分',
-        ]) {
+        for (final absent in ['Wi-Fi', '移动网络', '接入未知', '无网络', '28时2分']) {
           expect(
             find.text(absent),
             findsNothing,
@@ -793,7 +923,7 @@ void main() {
   );
 
   testWidgets(
-    '06 medallion, status, enabled action and long-name width stay synchronized',
+    'status, action and remaining long-name space stay synchronized',
     (tester) async {
       const name = 'Example multi-region subscription with a long name';
       double? width;
@@ -811,7 +941,6 @@ void main() {
         await tester.pumpWidget(
           host(
             HeroSessionPanel(
-              style: HeroStatusStyle.path,
               layout: layout,
               session: phase,
               profileLabel: name,
@@ -825,16 +954,37 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(
-          tester.widget<HeroIdentityMark>(find.byType(HeroIdentityMark)).state,
-          mark,
-        );
+        expect(tester.widget<HeroSignal>(find.byType(HeroSignal)).state, mark);
         expect(find.text(status), findsOneWidget);
         final arrow = find.byIcon(SurgeIcons.expand).first;
         expect(tester.widget<Icon>(arrow).size, layout.geometry(14));
         final profile = find.byTooltip(name);
-        width ??= tester.getSize(profile).width;
-        expect(tester.getSize(profile).width, closeTo(width, 2.0));
+        // A truncated name may lose a whole glyph. Measure its allocated slot.
+        final selector = find.byType(SurgePressable).first;
+        width ??= tester.getSize(selector).width;
+        expect(
+          tester.getSize(selector).width,
+          closeTo(width - (phase.busy ? 8 : 0), .1),
+        );
+        final visual = find.descendant(
+          of: find.byType(SurgePressable).at(1),
+          matching: find.byType(AnimatedContainer),
+        );
+        final background =
+            (tester.widget<AnimatedContainer>(visual).decoration!
+                    as BoxDecoration)
+                .color!;
+        final ink = tester.widget<Text>(find.text(button).first).style!.color!;
+        expect(background, switch (mark) {
+          HeroLinkState.idle => const Color(0xFF00735A),
+          HeroLinkState.paused => const Color(0xFFFFC15C),
+          _ => const Color(0xFFBD2943),
+        });
+        expect(
+          ink,
+          mark == HeroLinkState.paused ? const Color(0xFF502B03) : Colors.white,
+        );
+        expect(_contrastRatio(ink, background), greaterThanOrEqualTo(4.5));
         expect(
           tester.getRect(arrow).left - tester.getRect(profile).right,
           closeTo(6, .1),
@@ -850,9 +1000,9 @@ void main() {
         if (phase == HeroSession.active) {
           final style = tester.widget<Text>(find.text(status)).style!;
           expect(style.fontSize, 15);
-          expect(style.fontWeight, FontWeight.w600);
+          expect(style.fontWeight, FontWeight.w500);
           await tester.tap(find.text(status));
-          await tester.tap(find.byType(HeroIdentityMark));
+          await tester.tapAt(tester.getCenter(find.byType(HeroSignal)));
           expect(taps, before);
         }
         await tester.tap(find.text(button).first, warnIfMissed: false);
@@ -862,7 +1012,7 @@ void main() {
   );
 
   testWidgets(
-    'Candidate A control dock puts zero-jitter mode above group/node and opens both sheets',
+    'control dock puts zero-jitter mode above group/node and opens both sheets',
     (tester) async {
       const groupName = '自动选择';
       const nodeName = '新加坡 01';
@@ -916,7 +1066,7 @@ void main() {
         expect(headline.style!.fontSize, 19);
         expect(headline.style!.fontWeight, FontWeight.w500);
 
-        // Candidate A has 1 subscription arrow + 2 selector arrows = 3.
+        // 1 subscription arrow + 2 selector arrows = 3.
         expect(find.byIcon(SurgeIcons.expand), findsNWidgets(3));
 
         final rects = <Rect>[];

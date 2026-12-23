@@ -26,21 +26,14 @@ class ProxyGroupTitle extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final (label, tint) = switch (type) {
-      GroupType.Selector => (zh ? '手动' : 'Manual', const Color(0xFF506078)),
-      GroupType.URLTest => (zh ? '自动' : 'Auto', const Color(0xFF315F92)),
-      GroupType.Fallback => (zh ? '故障转移' : 'Fallback', const Color(0xFF805823)),
-      GroupType.LoadBalance => (
-        zh ? '负载均衡' : 'Balance',
-        const Color(0xFF65518F),
-      ),
-      GroupType.Relay => (zh ? '链式' : 'Relay', const Color(0xFF375E71)),
+    final palette = surge.semantic.palette;
+    final (label, ink) = switch (type) {
+      GroupType.Selector => (zh ? '手动' : 'Manual', palette.selector),
+      GroupType.URLTest => (zh ? '自动' : 'Auto', palette.urlTest),
+      GroupType.Fallback => (zh ? '故障转移' : 'Fallback', palette.fallback),
+      GroupType.LoadBalance => (zh ? '负载均衡' : 'Balance', palette.loadBalance),
+      GroupType.Relay => (zh ? '链式' : 'Relay', palette.relay),
     };
-    final ink = dark ? Color.lerp(tint, Colors.white, .68)! : tint;
-    final fill = Color.alphaBlend(
-      ink.withValues(alpha: dark ? .12 : .085),
-      surge.card,
-    );
     final title = EmojiText(
       name,
       maxLines: 1,
@@ -50,20 +43,9 @@ class ProxyGroupTitle extends StatelessWidget {
       ),
     );
     if (dense) {
-      final original = Color.lerp(ink, surge.card, dark ? .14 : .12)!;
-      final color = !refined
-          ? original
-          : switch (type) {
-              GroupType.Selector =>
-                dark ? const Color(0xFF48DCC3) : const Color(0xFF00776B),
-              GroupType.URLTest =>
-                dark ? const Color(0xFFFF84B8) : const Color(0xFFB63270),
-              GroupType.Fallback => original,
-              GroupType.LoadBalance =>
-                dark ? const Color(0xFFCA99FF) : const Color(0xFF883BC1),
-              GroupType.Relay =>
-                dark ? const Color(0xFF96A8FF) : const Color(0xFF4055CC),
-            };
+      final color = refined
+          ? ink
+          : surge.readableInk(Color.lerp(ink, surge.card, .12)!, surge.card);
       final style = context.typography.navigationLabel.copyWith(color: color);
       return Semantics(
         excludeSemantics: true,
@@ -92,7 +74,12 @@ class ProxyGroupTitle extends StatelessWidget {
                 children: [
                   Flexible(child: title),
                   const SizedBox(width: 8),
-                  Text(type.name, maxLines: 1, style: style),
+                  // Match the visible bottom of the heavier group title.
+                  // The small label otherwise paints 1–2 px below it at 450 dpi.
+                  Transform.translate(
+                    offset: refined ? Offset(0, -em * .06) : Offset.zero,
+                    child: Text(type.name, maxLines: 1, style: style),
+                  ),
                 ],
               );
             },
@@ -100,7 +87,13 @@ class ProxyGroupTitle extends StatelessWidget {
         ),
       );
     }
-    final style = context.typography.badgeLabel.copyWith(color: ink);
+    final fill = Color.alphaBlend(
+      ink.withValues(alpha: dark ? .12 : .085),
+      surge.card,
+    );
+    final style = context.typography.badgeLabel.copyWith(
+      color: surge.readableInk(ink, fill),
+    );
     return Semantics(
       excludeSemantics: true,
       label: '$name, $label, ${type.name}',
@@ -180,7 +173,7 @@ class ProxyActionGlass extends StatelessWidget {
     final target = expanded ? 1.0 : 0.0;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: target),
-      duration: reduced ? Duration.zero : const Duration(milliseconds: 210),
+      duration: reduced ? Duration.zero : SurgeDurations.slide,
       curve: Curves.easeOutCubic,
       child: toggle,
       builder: (context, progress, button) {

@@ -390,7 +390,7 @@ class SurgeStateColors {
 }
 
 /// Card and row ink, independent of the older [SurgeStateColors] controls.
-/// Only the two glow colors are decorative. Use onAction on start and stop.
+/// Use onAction on start and stop, and onResume on the amber button.
 @immutable
 class SurgePalette {
   const SurgePalette._({
@@ -399,6 +399,9 @@ class SurgePalette {
     required this.connected,
     required this.idle,
     required this.paused,
+    required this.pausedFill,
+    required this.pausedMark,
+    required this.pausedTitle,
     required this.url,
     required this.file,
     required this.check,
@@ -416,6 +419,10 @@ class SurgePalette {
 
   final Color start, stop;
   Color get onAction => Colors.white;
+  Color get resume => const Color(0xFFFFC15C);
+  Color get onResume => const Color(0xFF502B03);
+  Color get pausedGlow => const Color(0xFFE99C32);
+  final Color pausedFill, pausedMark, pausedTitle;
   final Color connected, idle, paused;
   final Color url, file, check;
   final Color idleGlow, connectedGlow;
@@ -452,12 +459,27 @@ class SurgePalette {
     Color ink(Color color) => readableSurgeInk(color, surface);
     Color status(Color light, Color night) =>
         ink(harmonize(dark ? night : light));
-    Color action(Color base) => readableSurgeInk(harmonize(base), Colors.white);
-    // Use equal HCT tone and chroma across the five strategies. Their existing
-    // teal, rose, caramel, violet and indigo identities remain recognizable.
-    Color strategy(double hue) {
-      final color = Color(Hct.from(hue, 30, dark ? 76 : 38).toInt());
-      return ink(harmonize(color));
+    final source = Hct.fromInt(primary.toARGB32());
+    Color tone(double hue, double chroma, double lightness) =>
+        Color(Hct.from(hue, chroma, lightness).toInt());
+    // Rotate all five dynamic hues together so even a warm seed keeps the
+    // groups distinct. Constrain the latency hues to their functional ranges.
+    Color strategy(double muted, double ocean, double offset) {
+      if (gray) return ink(tone(muted, 21, dark ? 72 : 36));
+      if (dynamicColor) {
+        return ink(tone(source.hue + offset, 30, dark ? 76 : 38));
+      }
+      return ink(tone(ocean, 33, dark ? 78 : 39));
+    }
+
+    double shift(double hue, double limit) {
+      final delta = (source.hue - hue + 540) % 360 - 180;
+      return hue + (delta * .45).clamp(-limit, limit);
+    }
+
+    Color latency(int muted, int ocean, double hue, double limit) {
+      if (!dynamicColor) return ink(Color(gray ? muted : ocean));
+      return ink(tone(shift(hue, limit), 52, dark ? 77 : 40));
     }
 
     final url = gray
@@ -468,19 +490,36 @@ class SurgePalette {
         : status(const Color(0xFF506179), const Color(0xFFB1BFD1));
     final amber = status(const Color(0xFFA05B0D), const Color(0xFFF6B856));
     return SurgePalette._(
-      start: action(gray ? const Color(0xFF00735A) : const Color(0xFF006E71)),
-      stop: action(const Color(0xFFBD2943)),
+      start: switch (colors.family) {
+        SurgeColorFamily.grayBlack => const Color(0xFF00735A),
+        SurgeColorFamily.blueWhite => const Color(0xFF004C9F),
+        SurgeColorFamily.dynamicColor => readableSurgeInk(
+          tone(source.hue, source.chroma.clamp(28, 54), 32),
+          Colors.white,
+        ),
+      },
+      stop: switch (colors.family) {
+        SurgeColorFamily.grayBlack => const Color(0xFFBD2943),
+        SurgeColorFamily.blueWhite => const Color(0xFFB4175A),
+        SurgeColorFamily.dynamicColor => readableSurgeInk(
+          tone(shift(18, 14), 76, 39),
+          Colors.white,
+        ),
+      },
       connected: switch (colors.family) {
         SurgeColorFamily.grayBlack => ink(
-          dark ? const Color(0xFF9BAAFF) : const Color(0xFF515AE7),
+          dark ? const Color(0xFF87C8B8) : const Color(0xFF104B45),
         ),
         SurgeColorFamily.blueWhite => ink(
-          dark ? const Color(0xFF8EC6FF) : const Color(0xFF004F91),
+          dark ? const Color(0xFF69B4FF) : const Color(0xFF003F81),
         ),
         SurgeColorFamily.dynamicColor => ink(accent),
       },
       idle: idle,
       paused: amber,
+      pausedFill: dark ? const Color(0xFF40321F) : const Color(0xFFFFEBC6),
+      pausedMark: dark ? const Color(0xFFF6B856) : const Color(0xFFB06E12),
+      pausedTitle: dark ? const Color(0xFFFFF5E6) : const Color(0xFF6B3A07),
       url: url,
       file: gray
           ? ink(primary)
@@ -495,19 +534,25 @@ class SurgePalette {
       },
       connectedGlow: switch (colors.family) {
         SurgeColorFamily.grayBlack =>
-          dark ? const Color(0xFF7274ED) : const Color(0xFF787EF3),
+          dark ? const Color(0xFF24695F) : const Color(0xFF236B60),
         SurgeColorFamily.blueWhite =>
-          dark ? const Color(0xFF478FCC) : const Color(0xFF7AC2FA),
+          dark ? const Color(0xFF246DBB) : const Color(0xFF4099E2),
         SurgeColorFamily.dynamicColor => Color.lerp(primary, colors.card, .32)!,
       },
-      latencyGood: status(const Color(0xFF197349), const Color(0xFF79D69A)),
-      latencySlow: amber,
-      latencyFailed: status(const Color(0xFFB52C39), const Color(0xFFFF958E)),
-      selector: strategy(gray ? 183 : 199),
-      urlTest: strategy(gray ? 355 : 346),
-      fallback: strategy(gray ? 72 : 78),
-      loadBalance: strategy(gray ? 310 : 304),
-      relay: strategy(gray ? 278 : 261),
+      latencyGood: dark
+          ? latency(0xFF87C6AC, 0xFF37E2CB, 153, 20)
+          : latency(0xFF16604C, 0xFF00786E, 153, 20),
+      latencySlow: dark
+          ? latency(0xFFE1AD70, 0xFFFFCA44, 73, 23)
+          : latency(0xFF8E561C, 0xFF996600, 73, 23),
+      latencyFailed: dark
+          ? latency(0xFFDF9287, 0xFFFF779F, 14, 18)
+          : latency(0xFFA33B2C, 0xFFCC1544, 14, 18),
+      selector: strategy(186, 205, 0),
+      urlTest: strategy(356, 275, -72),
+      fallback: strategy(70, 355, 144),
+      loadBalance: strategy(309, 310, 72),
+      relay: strategy(260, 240, -144),
     );
   }
 
@@ -519,6 +564,9 @@ class SurgePalette {
       connected: mix(a.connected, b.connected),
       idle: mix(a.idle, b.idle),
       paused: mix(a.paused, b.paused),
+      pausedFill: mix(a.pausedFill, b.pausedFill),
+      pausedMark: mix(a.pausedMark, b.pausedMark),
+      pausedTitle: mix(a.pausedTitle, b.pausedTitle),
       url: mix(a.url, b.url),
       file: mix(a.file, b.file),
       check: mix(a.check, b.check),

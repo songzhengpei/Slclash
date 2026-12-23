@@ -1,5 +1,4 @@
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
-import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
 import 'package:fl_clash/views/dashboard/widgets/hero_signal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +9,7 @@ class _DotCanvas extends TestRecordingCanvas {
 
   @override
   void drawCircle(Offset c, double radius, Paint paint) {
-    if (c.dx > 90 && c.dx < 268) {
+    if (radius < 1.2 && c.dy.abs() <= 5) {
       dots[c] = (radius: radius, opacity: paint.color.a);
     }
   }
@@ -29,7 +28,15 @@ void main() {
       child: Center(
         child: SizedBox(
           width: width,
-          child: HeroLinkPath(state: state, color: Colors.teal),
+          height: 38,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: HeroSignal(
+              state: state,
+              ink: Colors.teal,
+              label: const SizedBox.shrink(),
+            ),
+          ),
         ),
       ),
     ),
@@ -43,7 +50,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 530));
         expect(
           tester.hasRunningAnimations,
-          state != HeroLinkState.failed,
+          state != HeroLinkState.failed && state != HeroLinkState.idle,
           reason: state.name,
         );
         expect(tester.takeException(), isNull);
@@ -88,34 +95,37 @@ void main() {
         );
         expect(tester.hasRunningAnimations, isFalse);
         final mark = paints;
-        if (state == HeroLinkState.idle || state == HeroLinkState.active) {
-          const throughSlash = Offset(2, 2);
-          const throughTick = Offset(-1.1, 1.5);
-          final open = state == HeroLinkState.idle;
-          mark.path(
-            color: Colors.teal,
-            includes: [open ? throughTick : throughSlash],
-            excludes: [open ? throughSlash : throughTick],
-          );
-        } else if (state == HeroLinkState.paused) {
-          mark.path(
-            color: Colors.teal,
-            includes: [Offset.zero],
-            excludes: [const Offset(-2.25, 0), const Offset(2.25, 0)],
-          );
-        }
-        if (state != HeroLinkState.changing && state != HeroLinkState.failed) {
-          mark
-            ..path(style: PaintingStyle.fill)
-            ..path(includes: [const Offset(0, 6.9)], excludes: [Offset.zero]);
-          expect(signal, mark);
+        switch (state) {
+          case HeroLinkState.idle:
+            mark
+              ..arc(strokeWidth: 1.75, strokeCap: StrokeCap.round)
+              ..line(p1: const Offset(-2.6, 2.6), p2: const Offset(2.6, -2.6));
+          case HeroLinkState.changing:
+            mark.arc(strokeWidth: 1.75, strokeCap: StrokeCap.round);
+          case HeroLinkState.active:
+            mark
+              ..circle(style: PaintingStyle.stroke, strokeWidth: 1.75)
+              ..path(style: PaintingStyle.stroke, strokeWidth: 1.75);
+          case HeroLinkState.paused:
+            mark
+              ..circle(style: PaintingStyle.stroke, strokeWidth: 1.75)
+              ..line(
+                p1: const Offset(-2.1, -2.65),
+                p2: const Offset(-2.1, 2.65),
+              )
+              ..line(p1: const Offset(2.1, -2.65), p2: const Offset(2.1, 2.65));
+          case HeroLinkState.failed:
+            mark
+              ..circle(style: PaintingStyle.stroke, strokeWidth: 1.75)
+              ..line(p1: const Offset(0, -3.6), p2: const Offset(0, .5))
+              ..circle(radius: 1);
         }
         if (dark) {
-          expect(signal, mark..path(color: const Color(0xFFDBE6FF)));
-        } else if (state == HeroLinkState.active ||
-            state == HeroLinkState.idle) {
-          expect(signal, paints..line(color: const Color(0xFFD49A42)));
+          mark.path(color: Colors.teal, strokeWidth: 1.75);
+        } else {
+          mark.circle(color: Colors.teal, radius: 3.45, strokeWidth: 1.75);
         }
+        expect(signal, mark);
       }
     }
   });
@@ -175,43 +185,10 @@ void main() {
       expect(highlights().first, greaterThan(middle.last));
       await tester.pump(const Duration(milliseconds: 900));
       expect(highlights(), isEmpty);
-      await tester.pump(const Duration(milliseconds: 2300));
+      expect(tester.hasRunningAnimations, isFalse);
+      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.pump(const Duration(milliseconds: 800));
       expect(highlights(), left);
     },
   );
-
-  testWidgets('static cues distinguish the open, flowing and held paths', (
-    tester,
-  ) async {
-    final rail = find.descendant(
-      of: find.byType(HeroLinkPath),
-      matching: find.byType(CustomPaint),
-    );
-    await tester.pumpWidget(scene(HeroLinkState.idle, reduced: true));
-    expect(
-      rail,
-      paints
-        ..circle(style: PaintingStyle.fill)
-        ..circle(radius: 2.8, style: PaintingStyle.stroke),
-    );
-    await tester.pumpWidget(scene(HeroLinkState.active, reduced: true));
-    expect(
-      rail,
-      paints
-        ..path(style: PaintingStyle.stroke)
-        ..path(style: PaintingStyle.stroke)
-        ..circle(radius: 2.8),
-    );
-    await tester.pumpWidget(scene(HeroLinkState.paused, reduced: true));
-    expect(
-      rail,
-      paints
-        ..line(p1: const Offset(80.9, 14), p2: const Offset(80.9, 26))
-        ..line(p1: const Offset(86.1, 14), p2: const Offset(86.1, 26)),
-    );
-    for (final state in HeroLinkState.values) {
-      await tester.pumpWidget(scene(state, width: 8));
-      expect(tester.takeException(), isNull);
-    }
-  });
 }

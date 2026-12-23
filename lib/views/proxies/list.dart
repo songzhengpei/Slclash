@@ -424,6 +424,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
         height: listHeaderHeight,
         child: ListHeader(
           key: ValueKey('proxy-header-${group.name}'),
+          paired: widget.columns == 2 && useR53,
           // Folding a group remounts later rows at new list indices.
           // Their headers must already be visible on the first frame.
           enterAnimated: !proxyHierarchyEnabled && !proxyDetailEnabled && !proxyDensityEnabled,
@@ -452,6 +453,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
       height: getProxyTileHeight(),
       child: ProxyCard(
         compactColumn: widget.columns == 2,
+        trailingColumn: proxyIndex.isOdd,
         coordinator: _refinedPair ? _labelPlaybackCoordinator : null,
         playbackOrder: groupIndex,
         testUrl: group.testUrl,
@@ -482,6 +484,7 @@ class _ProxiesListViewState extends State<ProxiesListView>
     return SizedBox(
       height: listHeaderHeight,
       child: ListHeader(
+        paired: widget.columns == 2 && useR53,
         labelPlaybackCoordinator: _labelPlaybackCoordinator,
         playbackOrder: playbackOrder,
         enterAnimated: false,
@@ -666,7 +669,9 @@ class _ProxiesListViewState extends State<ProxiesListView>
       sections.add(
         ProxySection(
           key: ValueKey((group.name, true)),
-          revision: (identity, expanded, headerHeight, _sectionInset),
+          // Both layouts share the card inset, but the title moves on a
+          // column change. Invalidate even when all groups are collapsed.
+          revision: (identity, expanded, headerHeight, _sectionInset, columns),
           count: 1,
           semanticOffset: semanticOffset++,
           itemExtent: headerHeight,
@@ -989,9 +994,11 @@ class ListHeader extends StatefulWidget {
   final ProxyLabelPlaybackCoordinator labelPlaybackCoordinator;
 
   final bool renewed;
+  final bool paired;
 
   const ListHeader({
     this.renewed = useR54,
+    this.paired = false,
     super.key,
     this.enterAnimated = true,
     this.material,
@@ -1124,6 +1131,7 @@ class _ListHeaderState extends State<ListHeader> {
           : BorderSide.none,
     );
     final translucent = widget.material != null;
+    final inset = widget.paired ? ProxyPairRow.outerInset : 16.0;
     final empty = widget.renewed && widget.group.all.isEmpty;
     final card = Material(
       key: widget.key,
@@ -1156,8 +1164,8 @@ class _ListHeaderState extends State<ListHeader> {
           child: Stack(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
+                padding: EdgeInsets.symmetric(
+                  horizontal: inset,
                   vertical: 12,
                 ),
                 child: Row(
@@ -1244,8 +1252,8 @@ class _ListHeaderState extends State<ListHeader> {
               ),
               if (widget.showDivider)
                 Positioned(
-                  left: 16,
-                  right: 16,
+                  left: inset,
+                  right: inset,
                   bottom: 0,
                   child: Divider(
                     height: 0,

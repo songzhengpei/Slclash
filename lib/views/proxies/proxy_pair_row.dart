@@ -4,6 +4,19 @@ import 'package:flutter/material.dart';
 /// Both cells share the outer frame and a single seam. An odd last cell
 /// keeps its ordinary width and the empty half has no gesture recognizer.
 class ProxyPairRow extends StatelessWidget {
+  // Match the group title at both outside edges. Trading three points of
+  // padding at the seam keeps the original 159 dp of text on a 384 dp phone.
+  static const outerInset = 12.0;
+  static const seamInset = 5.0;
+  static const leadingPadding = EdgeInsetsDirectional.only(
+    start: outerInset,
+    end: seamInset,
+  );
+  static const trailingPadding = EdgeInsetsDirectional.only(
+    start: seamInset,
+    end: outerInset,
+  );
+
   const ProxyPairRow({
     super.key,
     required this.first,
@@ -54,8 +67,8 @@ class ProxyPairRow extends StatelessWidget {
           ),
           if (!last)
             Positioned(
-              left: 16,
-              right: 16,
+              left: outerInset,
+              right: outerInset,
               bottom: 0,
               height: line,
               child: IgnorePointer(child: ColoredBox(color: divider)),

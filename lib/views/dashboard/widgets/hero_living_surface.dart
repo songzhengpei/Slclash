@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/views/dashboard/hero_identity.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -31,12 +30,14 @@ class HeroLivingPalette {
   final Color shadowColor;
   final Color ambientShadowColor;
 
-  static bool isGrayBlack(SurgeTheme surge) {
-    // Compare at 8-bit precision across AnimatedTheme interpolation.
-    final primary = surge.primary.toARGB32();
-    return primary ==
-            StaticThemeSpec.grayBlackLight.colors.primary.toARGB32() ||
-        primary == StaticThemeSpec.grayBlackDark.colors.primary.toARGB32();
+  static Color ambient(HeroLinkState state, SurgeTheme surge) {
+    final palette = surge.semantic.palette;
+    return switch (state) {
+      HeroLinkState.active => palette.connectedGlow,
+      HeroLinkState.paused => palette.pausedGlow,
+      HeroLinkState.failed => palette.latencyFailed,
+      _ => palette.idleGlow,
+    };
   }
 
   static HeroLivingPalette resolve({
@@ -46,33 +47,17 @@ class HeroLivingPalette {
     required ColorScheme scheme,
   }) {
     final dark = brightness == Brightness.dark;
-    final neutral = isGrayBlack(surge);
-    final accent = switch (state) {
-      HeroLinkState.active when neutral =>
-        dark ? const Color(0xFF7274ED) : const Color(0xFF787EF3),
-      HeroLinkState.idle when neutral =>
-        dark ? const Color(0xFF777879) : const Color(0xFFAFB0B0),
-      HeroLinkState.active => surge.semantic.state.heroLink,
-      HeroLinkState.paused => const Color(0xFFE99C32),
-      HeroLinkState.failed => const Color(0xFFD45151),
-      _ => const Color(0xFF7997CB),
-    };
+    final rim = surge.separator;
     return HeroLivingPalette(
-      bloom: accent,
-      baseTop: dark ? const Color(0xFF232425) : Colors.white,
-      baseMid: dark ? const Color(0xFF20201F) : const Color(0xFFFDFDFC),
-      baseBottom: dark ? const Color(0xFF1C1C1C) : const Color(0xFFF8F8F6),
-      borderTop: dark
-          ? Colors.white.withValues(alpha: .115)
-          : const Color(0xFFE4E4E1),
-      borderMid: dark
-          ? Colors.white.withValues(alpha: .07)
-          : const Color(0xFFE7E7E4),
-      borderBottom: dark
-          ? Colors.white.withValues(alpha: .04)
-          : const Color(0xFFDADAD7),
-      shadowColor: Colors.black.withValues(alpha: dark ? .26 : .045),
-      ambientShadowColor: Colors.black.withValues(alpha: dark ? .14 : .026),
+      bloom: ambient(state, surge),
+      baseTop: Color.lerp(surge.card, surge.elevatedCard, dark ? .32 : .05)!,
+      baseMid: surge.card,
+      baseBottom: Color.lerp(surge.card, surge.background, dark ? .32 : .54)!,
+      borderTop: rim.withValues(alpha: dark ? .85 : .68),
+      borderMid: rim.withValues(alpha: dark ? .55 : .56),
+      borderBottom: rim.withValues(alpha: dark ? .32 : .8),
+      shadowColor: scheme.shadow.withValues(alpha: dark ? .26 : .045),
+      ambientShadowColor: scheme.shadow.withValues(alpha: dark ? .14 : .026),
     );
   }
 
@@ -145,7 +130,7 @@ class HeroLivingSurface extends StatefulWidget {
   final BoxConstraints? constraints;
   final bool disconnecting;
 
-  static const Duration transitionDuration = Duration(milliseconds: 420);
+  static const transitionDuration = SurgeDurations.selection;
 
   /// True when foreground text/icons over the outer ceramic card use light ink.
   static bool usesLightInk(HeroLinkState state, Brightness brightness) =>
@@ -268,16 +253,14 @@ class HeroLivingSurfaceState extends State<HeroLivingSurface>
       _targetPalette = next;
       return;
     }
-    if (next == _targetPalette) return;
-
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (!allowAnimation || reduceMotion) {
+    if (!allowAnimation || !_motionEnabled) {
       _transitionController.stop();
       _fromPalette = next;
       _targetPalette = next;
       return;
     }
 
+    if (next == _targetPalette) return;
     _fromPalette = _evaluatePalette();
     _targetPalette = next;
     _transitionController.forward(from: 0);
@@ -368,14 +351,14 @@ class _CeramicSurfacePainter extends CustomPainter {
         ),
     );
 
-    // Diffuse the light across the header, fading out above the controls.
+    // Extend the same radial falloff behind the control plates.
     final dark = palette.baseMid.computeLuminance() < .5;
-    // A single smooth lift of the existing diffuse light, no extra layer.
     final gain = 1 + .16 * (1 - math.cos(2 * math.pi * arrival.value));
     final tint = Color.lerp(palette.bloom, Colors.white, dark ? .15 : .24)!;
+    Color light(double value) => tint.withValues(alpha: value * gain);
     canvas.save();
     canvas.translate(rect.center.dx, 0);
-    canvas.scale(size.width * .85, math.min(size.height * .55, 116));
+    canvas.scale(size.width * .85, size.height * 1.55);
     canvas.drawRect(
       const Rect.fromLTRB(-1, 0, 1, 1),
       Paint()
@@ -383,10 +366,10 @@ class _CeramicSurfacePainter extends CustomPainter {
           Offset.zero,
           1,
           [
-            tint.withValues(alpha: gain * (dark ? .28 : .245)),
-            tint.withValues(alpha: gain * (dark ? .23 : .19)),
-            tint.withValues(alpha: gain * (dark ? .065 : .045)),
-            tint.withValues(alpha: 0),
+            light(dark ? .28 : .245),
+            light(dark ? .23 : .19),
+            light(.14),
+            light(0),
           ],
           const [0, .32, .7, 1],
         ),
@@ -449,87 +432,63 @@ class HeroStatusCapsulePalette {
   }) {
     final dark = brightness == Brightness.dark;
 
-    if (HeroLivingPalette.isGrayBlack(surge) &&
-        state != HeroLinkState.paused &&
-        state != HeroLinkState.failed) {
-      // Start with the same warm paper / charcoal as the node selector.
-      // Reserve indigo for a confirmed connection.
-      final connected = state == HeroLinkState.active;
-      final indigo = dark ? const Color(0xFF9BAAFF) : const Color(0xFF515AE7);
-      final top = dark ? const Color(0xFF2B2C2E) : const Color(0xFFF3F2ED);
-      final bottom = dark ? const Color(0xFF252628) : const Color(0xFFECEBE5);
-      final neutral = dark ? const Color(0xFFADADA7) : const Color(0xFF656560);
-      final border = dark
-          ? Colors.white.withValues(alpha: .11)
-          : const Color(0xFFD3D2CC);
+    final p = surge.semantic.palette;
+    if (state == HeroLinkState.paused) {
       return HeroStatusCapsulePalette(
-        bgTop: connected ? Color.lerp(top, indigo, .085)! : top,
-        bgBottom: connected ? Color.lerp(bottom, indigo, .06)! : bottom,
-        borderColor: connected ? indigo.withValues(alpha: .28) : border,
+        bgTop: p.pausedFill,
+        bgBottom: p.pausedFill,
+        borderColor: p.pausedMark.withValues(alpha: .28),
         borderWidth: .7,
-        medallionInk: connected ? indigo : neutral,
-        titleInk: dark
-            ? (connected ? const Color(0xFFC3CDFF) : const Color(0xFFD0D0CB))
-            : (connected ? const Color(0xFF32378B) : const Color(0xFF464641)),
-        secondaryInk: dark ? const Color(0xFFCCCCCC) : const Color(0xFF555555),
+        medallionInk: p.pausedMark,
+        titleInk: p.pausedTitle,
+        secondaryInk: p.pausedMark,
       );
     }
     final accent = switch (state) {
-      HeroLinkState.active => surge.semantic.state.heroLink,
-      HeroLinkState.paused =>
-        dark ? const Color(0xFFF6B856) : const Color(0xFFB06E12),
-      HeroLinkState.failed =>
-        dark ? const Color(0xFFFF7A70) : const Color(0xFFB82E24),
-      HeroLinkState.idle || HeroLinkState.changing =>
-        dark ? const Color(0xFFA3BFFE) : const Color(0xFF526DA5),
+      HeroLinkState.active => p.connected,
+      HeroLinkState.failed => p.latencyFailed,
+      _ => p.idle,
     };
-
-    final titleInk = switch (state) {
-      HeroLinkState.active =>
-        dark
-            ? const Color(0xFFEAFFF6)
-            // Derived from the accent so the blue-white and grey-black presets
-            // each get their own hue, and darkened enough to clear 7:1 against
-            // the neutral strip.
-            : Color.lerp(accent, Colors.black, 0.40)!,
-      HeroLinkState.paused =>
-        dark ? const Color(0xFFFFF5E6) : const Color(0xFF6B3A07),
-      HeroLinkState.failed =>
-        dark ? const Color(0xFFFFEAEA) : const Color(0xFF7A1C17),
-      HeroLinkState.idle || HeroLinkState.changing =>
-        dark ? const Color(0xFFEAEAE6) : const Color(0xFF2B2B28),
-    };
-
-    final secondaryInk = dark
-        ? Color.lerp(accent, Colors.white, 0.25)!
-        : Color.lerp(accent, Colors.black, 0.25)!;
-
-    if (state == HeroLinkState.paused) {
-      final amber = dark ? const Color(0xFF40321F) : const Color(0xFFFFEBC6);
-      return HeroStatusCapsulePalette(
-        bgTop: amber,
-        bgBottom: amber,
-        borderColor: accent.withValues(alpha: .28),
-        borderWidth: .7,
-        medallionInk: accent,
-        titleInk: titleInk,
-        secondaryInk: secondaryInk,
-      );
-    }
-    final tintStrength = dark ? .064 : .058;
-    final baseTop = dark ? const Color(0xFF1A1E23) : Colors.white;
-    final baseBottom = dark ? const Color(0xFF121619) : const Color(0xFFF7FAFC);
-    final baseBorder = accent.withValues(alpha: dark ? .16 : .13);
-
+    final idle = state == HeroLinkState.idle || state == HeroLinkState.changing;
+    final neutral = Color.lerp(surge.card, surge.fill, dark ? .56 : .78)!;
+    final wash = idle ? p.idleGlow : accent;
+    final pine =
+        surge.family == SurgeColorFamily.grayBlack &&
+        state == HeroLinkState.active;
+    final top = Color.lerp(
+      neutral,
+      wash,
+      idle
+          ? .025
+          : pine
+          ? .12
+          : .085,
+    )!;
+    final bottom = Color.lerp(
+      neutral,
+      wash,
+      idle
+          ? .055
+          : pine
+          ? .10
+          : .065,
+    )!;
+    final weakest = (top.computeLuminance() > bottom.computeLuminance()) == dark
+        ? top
+        : bottom;
     return HeroStatusCapsulePalette(
-      bgTop: Color.lerp(baseTop, accent, tintStrength)!,
-      bgBottom: Color.lerp(baseBottom, accent, tintStrength * 0.8)!,
-      borderColor: baseBorder,
-      borderWidth: 0.7,
-
-      medallionInk: accent,
-      titleInk: titleInk,
-      secondaryInk: secondaryInk,
+      bgTop: top,
+      bgBottom: bottom,
+      borderColor: idle
+          ? surge.separator.withValues(alpha: .73)
+          : accent.withValues(alpha: .28),
+      borderWidth: .7,
+      medallionInk: surge.readableInk(accent, weakest),
+      titleInk: surge.readableInk(accent, weakest, minimum: 7),
+      secondaryInk: surge.readableInk(
+        Color.lerp(accent, surge.textPrimary, .35)!,
+        weakest,
+      ),
     );
   }
 
@@ -577,7 +536,7 @@ class HeroStatusCapsulePalette {
 /// Sculpted tinted mineral glass status capsule anchoring Row 2 of the Hero
 /// card.
 ///
-/// Smoothly animates color, mineral rim, and ink over 420ms without any
+/// Smoothly animates color, mineral rim, and ink in sync with the card, without any
 /// [BackdropFilter] so scrolling and overscroll remain jitter-free.
 class HeroStatusGlassCapsule extends StatefulWidget {
   const HeroStatusGlassCapsule({
@@ -671,9 +630,9 @@ class HeroStatusGlassCapsuleState extends State<HeroStatusGlassCapsule>
       _targetPalette = next;
       return;
     }
-    if (next == _targetPalette) return;
-
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled;
     if (!allowAnimation || reduceMotion) {
       _controller.stop();
       _fromPalette = next;
@@ -681,6 +640,7 @@ class HeroStatusGlassCapsuleState extends State<HeroStatusGlassCapsule>
       return;
     }
 
+    if (next == _targetPalette) return;
     _fromPalette = _evaluate();
     _targetPalette = next;
     _controller.forward(from: 0);

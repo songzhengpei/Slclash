@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 export 'package:fl_clash/common/ui_renewal.dart' show useR53;
 
 class SelectionCheck extends StatelessWidget {
-  const SelectionCheck({super.key});
+  const SelectionCheck({super.key, this.color});
+
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -13,7 +15,11 @@ class SelectionCheck extends StatelessWidget {
     return ExcludeSemantics(
       child: Padding(
         padding: const EdgeInsetsDirectional.only(start: 6),
-        child: SlIcon(SurgeIcons.confirm, size: 16, color: surge.textPrimary),
+        child: SlIcon(
+          SurgeIcons.confirm,
+          size: 16,
+          color: color ?? surge.textPrimary,
+        ),
       ),
     );
   }

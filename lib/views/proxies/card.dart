@@ -5,6 +5,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/proxies/common.dart';
 import 'package:fl_clash/views/proxies/proxy_delay_pill.dart';
+import 'package:fl_clash/views/proxies/proxy_pair_row.dart';
 import 'package:fl_clash/views/proxies/proxy_polish.dart';
 import 'package:fl_clash/views/proxies/proxy_selected_surface.dart';
 import 'package:fl_clash/views/proxies/scrolling_label.dart';
@@ -24,6 +25,7 @@ class ProxyCard extends StatelessWidget {
   final ProxyListRowPosition rowPosition;
   final bool showDivider;
   final bool compactColumn;
+  final bool trailingColumn;
   final bool renewal;
   final ProxyLabelPlaybackCoordinator? coordinator;
   final int playbackOrder;
@@ -40,6 +42,7 @@ class ProxyCard extends StatelessWidget {
     this.rowPosition = ProxyListRowPosition.single,
     this.showDivider = false,
     this.compactColumn = false,
+    this.trailingColumn = false,
     this.renewal = useR53,
     this.coordinator,
     this.playbackOrder = 0,
@@ -138,6 +141,7 @@ class ProxyCard extends StatelessWidget {
                     emphasized: selectedSurface != null,
                     renewal: renewal,
                     readout: readout,
+                    trailingColumn: trailingColumn,
                     mark: mark,
                     target: target,
                     refined: refined,
@@ -175,6 +179,7 @@ class _ProxyTextBlock extends ConsumerWidget {
     required this.type,
     required this.emphasized,
     this.readout,
+    this.trailingColumn = false,
     this.renewal = false,
     this.mark,
     this.target,
@@ -187,6 +192,7 @@ class _ProxyTextBlock extends ConsumerWidget {
   final ProxyCardType type;
   final bool emphasized;
   final Widget? readout;
+  final bool trailingColumn;
   final bool renewal;
   final Widget? mark;
   final String? target;
@@ -251,10 +257,11 @@ class _ProxyTextBlock extends ConsumerWidget {
         title.copyWith(color: surge.textPrimary),
       );
       return Padding(
-        padding: EdgeInsets.only(
-          left: renewal ? 9 : (refined ? 13 : 15),
-          right: 8,
-        ),
+        padding: !renewal
+            ? EdgeInsets.only(left: refined ? 13 : 15, right: 8)
+            : trailingColumn
+            ? ProxyPairRow.trailingPadding
+            : ProxyPairRow.leadingPadding,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -471,10 +478,12 @@ class _ProxyComputedMark extends ConsumerWidget {
     }
     return Container(
       padding: const EdgeInsets.all(3),
-      decoration: useR49 ? null : BoxDecoration(
-        shape: BoxShape.circle,
-        color: surge.textSecondary.withValues(alpha: 0.12),
-      ),
+      decoration: useR49
+          ? null
+          : BoxDecoration(
+              shape: BoxShape.circle,
+              color: surge.textSecondary.withValues(alpha: 0.12),
+            ),
       child: SlIcon(SurgeIcons.autoAwesome, size: 12, color: surge.textPrimary),
     );
   }
