@@ -1,5 +1,7 @@
 # AGENTS.md
 
+先读[任务与测试地图](docs/repo-map.md)，按业务域定位入口、状态归属与测试。默认检索跳过 `generated/`、`lib/l10n/`、`docs/_scratch/`。涉及生成或翻译时再按需展开。
+
 ## 范围
 
 - SlClash 是供个人使用的 Android 代理客户端，只维护 `arm64-v8a`。桌面平台、系统托盘、桌面热键、系统代理、Rust IPC 和其他 ABI 均不在范围内。
@@ -9,6 +11,8 @@
 - 推进 Android 界面焕新时先读[界面交付与评审](docs/ui-renewal.md)。主审、施工和独立设计评审各自负责不同环节。以用户最近的实机取舍为准，保留已确认的参照区域。
 
 ## 验证
+
+- 提交前运行 `python3 scripts/check_repo_health.py`。10 个 Mihomo 补丁的名称、内容和顺序固定。行数超过 500 时按职责复查，禁止为降低行数破坏公开接口或拆散同一事务。
 
 - 环境、构建、检查和发布见 [开发与发布](docs/development.md)。Windows 路径含空格，使用引号或 `Set-Location -LiteralPath`。保留 `.dev-tools/` 缓存。
 - 修改 Freezed、Riverpod 或 Drift 的生成源文件后，依次运行 `flutter pub get`、`dart run build_runner build --delete-conflicting-outputs`、`flutter analyze`。直接修改源文件，生成文件由工具更新。

@@ -7,7 +7,7 @@
 | MTU | 保留源配置的 `tun.mtu` | Builder 和 Go 文件描述符监听器均使用 9000 |
 | DNS 模式 | 保留 `tun.dns-mode`，兼容 `native`、`hijack`、`disabled` | Go 文件描述符监听器的 `DNSMode` 为空字符串。应用单独传入 53 端口劫持地址，旧 `dnsHijacking` 字段不改变此策略 |
 | 栈和路由 | 应用持有 `enable`、`device`、`stack`、`dns-hijack`、`route-address`、`auto-route` | 使用应用选定的栈。Android 按地址族设置路由，已启用的族没有指定路由时使用该族默认路由。Go 对该描述符关闭自动路由和接口自动检测 |
-| IPv6 | 内核 IPv6 设置限制 AAAA 查询 | VPN 总是建立 IPv4 地址，VPN IPv6 开关决定是否同时添加 IPv6 地址、路由与 DNS。物理上行网络可以单独是纯 IPv6 |
+| IPv6 | 内核 IPv6 设置限制 AAAA 查询 | VPN 总是建立 IPv4 地址，按生效 YAML 顶层布尔值 `ipv6` 决定是否增加 IPv6 地址、路由与 DNS。缺少规范值才回退到保存的 `vpnProps.ipv6`。嵌套的 `dns.ipv6` 不决定网卡地址族。物理上行网络可以单独是纯 IPv6 |
 
 Android 为 IPv4 分配 `172.19.0.1/30`，DNS 为 `172.19.0.2`。启用双栈后增加 `fdfe:dcba:9876::1/126` 和 DNS `fdfe:dcba:9876::2`。Go 在对应地址族同时收到通配地址与 VPN DNS 地址，均使用端口 53。物理网络提供的系统解析器列表走另一条更新路径。
 
