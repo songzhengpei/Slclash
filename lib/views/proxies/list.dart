@@ -23,8 +23,6 @@ import 'proxy_pair_row.dart';
 import 'proxy_section.dart';
 import 'scrolling_label.dart';
 
-typedef GroupNameProxiesMap = Map<String, List<Proxy>>;
-
 // Profiles defaults to [] until Drift returns its first result. A group
 // refresh can outlive that result on a fresh installation.
 bool proxyProfilesConfirmedEmpty(

@@ -110,7 +110,8 @@ void main() {
   ) async {
     final coordinator = ProxyLabelPlaybackCoordinator();
     addTearDown(coordinator.dispose);
-    for (final width in [64.0, 200.0]) {
+    final name = 'long title ' * 10;
+    for (final width in [64.0, 160.0, 200.0]) {
       for (final path in ['', 'A / B / C / D / long node name']) {
         await tester.pumpWidget(
           _host(
@@ -120,10 +121,7 @@ void main() {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ProxyGroupTitle(
-                    name: 'long title ' * 10,
-                    type: GroupType.LoadBalance,
-                  ),
+                  ProxyGroupTitle(name: name, type: GroupType.LoadBalance),
                   const SizedBox(height: 4),
                   Flexible(
                     child: ProxyHeaderSubtitle(
@@ -140,10 +138,21 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.bySemanticsLabel(RegExp('LoadBalance')), findsOneWidget);
+        expect(find.bySemanticsLabel('$name, LoadBalance'), findsOneWidget);
+        final title = find.descendant(
+          of: find.byType(ProxyGroupTitle),
+          matching: find.byType(EmojiText),
+        );
+        expect(tester.getSize(title).width, inInclusiveRange(1.0, width));
+        final strategy = find.text('LoadBalance');
+        if (width == 64) expect(strategy, findsNothing);
+        if (width == 200) expect(strategy, findsOneWidget);
         expect(
-          find.text('LoadBalance'),
-          width == 64 ? findsNothing : findsOneWidget,
+          find.descendant(
+            of: find.byType(ProxyHeaderSubtitle),
+            matching: strategy,
+          ),
+          findsNothing,
         );
         final caption = find.byType(ScrollingProxyLabel);
         if (path.isEmpty) {
