@@ -24,6 +24,9 @@ import 'overview_probe_display.dart';
 import 'overview_traffic_chart.dart';
 import 'overview_traffic_metrics.dart';
 part 'overview_blocks.dart';
+part 'exit_labels.dart';
+part 'exit_tile.dart';
+part 'station_grid.dart';
 
 /// Test-only mount/dispose counters. Production never reads these.
 @visibleForTesting
