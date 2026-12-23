@@ -29,6 +29,7 @@
 - [订阅管理](../lib/views/profiles/profile_management.dart)、[摘要](../lib/views/profiles/profile_summary.dart)、[排序](../lib/views/profiles/profile_reorder.dart) 和 [媒体检测](../lib/views/profiles/media_check.dart) 分开定位。修改覆写先看 [分组编辑](../lib/views/profiles/overwrite/custom/group_editor.dart) 或 [规则编辑](../lib/views/profiles/overwrite/custom/rule_editor.dart)。
 - [仪表盘](../lib/views/dashboard/) 按 [会话面板](../lib/views/dashboard/widgets/hero_session_panel.dart)、[节点选择](../lib/views/dashboard/widgets/hero_node_sheet.dart)、[出口](../lib/views/dashboard/widgets/exit_tile.dart) 和 [模块显示](../lib/views/dashboard/module_readout_view.dart) 定位。共用 [列表行](../lib/widgets/list_row.dart)、[输入编辑](../lib/widgets/entry_editors.dart) 和 [配色](../lib/widgets/surge/surge_palette.dart) 优先读对应部件。
 - [健康调度](../lib/providers/health_observation.dart) 的退避与批次规则在 [调度策略](../lib/providers/health_observation_policy.dart)。[诊断类型](../lib/services/diagnostics/diagnostic_types.dart) 与 [报告标签](../lib/services/diagnostics/report_labels.dart) 分开维护。
+- [有效模式与端口](../lib/providers/effective_mode_port.dart) 和 [选择预览](../lib/providers/selection_preview.dart) 仍归 [state.dart](../lib/providers/state.dart) 管理。预览不写入持久状态。配置弹窗从 [入口](../lib/views/config/config_dialogs.dart) 跳到 [列表](../lib/views/config/config_list_dialog.dart)、[映射](../lib/views/config/config_map_dialog.dart) 或 [YAML](../lib/views/config/config_yaml_dialog.dart)。覆写中[新增代理](../lib/views/profiles/overwrite/custom/add_proxies.dart)独立于排序页。
 
 ## 原生和工具边界
 
