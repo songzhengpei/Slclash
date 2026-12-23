@@ -481,7 +481,18 @@ void main() {
       final dashboard = File(
         'lib/views/dashboard/widgets/surge_dashboard_hero.dart',
       ).readAsStringSync();
+      final heroParts = RegExp(r"^part '([^']+)';", multiLine: true)
+          .allMatches(dashboard)
+          .map((match) => match.group(1)!);
+      expect(heroParts, contains('hero_session_panel.dart'));
+      for (final name in heroParts) {
+        final source = File('lib/views/dashboard/widgets/$name').readAsStringSync();
+        expect(source, isNot(contains('dashboard_palette')), reason: name);
+      }
       expect(dashboard.contains('dashboard_palette'), isFalse);
+      final sessionPanel = File(
+        'lib/views/dashboard/widgets/hero_session_panel.dart',
+      ).readAsStringSync();
 
       final themeSource = File(
         'lib/widgets/surge/surge_theme_extension.dart',
@@ -509,10 +520,10 @@ void main() {
       expect(application, contains('semantic.state.toggleActive'));
       expect(application, contains('semantic.state.onToggleActive'));
 
-      expect(dashboard, contains('palette.start'));
-      expect(dashboard, contains('palette.resume'));
-      expect(dashboard, contains('palette.stop'));
-      expect(dashboard, contains('palette.onAction'));
+      expect(sessionPanel, contains('palette.start'));
+      expect(sessionPanel, contains('palette.resume'));
+      expect(sessionPanel, contains('palette.stop'));
+      expect(sessionPanel, contains('palette.onAction'));
 
       final dashboardCard = File(
         'lib/views/dashboard/widgets/surge_dashboard_card.dart',
