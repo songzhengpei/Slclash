@@ -43,6 +43,14 @@ class RepositoryChecks(unittest.TestCase):
         self.write(health.MAP, "[page](../lib/missing.dart) [outside](../../)")
         self.assertEqual(len(health.check_map(self.root)), 2)
 
+    def test_native_index_missing_or_over_limit(self):
+        path = "core/README.md"
+        self.assertTrue(health.check_map(self.root, path, 40))
+        index = self.write(path, "[core](./)\n" * 40)
+        self.assertEqual(health.check_map(self.root, path, 40), [])
+        index.write_text("[core](./)\n" * 41, encoding="utf-8")
+        self.assertTrue(health.check_map(self.root, path, 40))
+
     def test_sizes_are_advisory(self):
         files = ["lib/page.dart", "lib/generated/code.dart", "lib/l10n/generated.dart"]
         for path in files:

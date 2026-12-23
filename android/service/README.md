@@ -21,6 +21,6 @@
 
 ## 验证
 
-在 android 目录运行 `./gradlew :service:testDebugUnitTest :common:testDebugUnitTest`，按问题核对 ServiceLifecycleTest、SettingsFenceTest、SmartPausePolicyTest、VpnReceiptTest 与 ProfileIpv6Test。检查 XML 中实际执行的用例和跳过数。
+全新克隆先按 [开发说明](../../docs/development.md) 在根目录完成一次 ARM64 APK 构建，生成本地 SDK 配置和 Gradle Wrapper。在 android 目录运行 `bash gradlew :service:testDebugUnitTest :common:testDebugUnitTest`，按问题核对 ServiceLifecycleTest、SettingsFenceTest、SmartPausePolicyTest、VpnReceiptTest 与 ProfileIpv6Test。检查 XML 中实际执行的用例和跳过数。
 
 对照 [Android TUN 契约](../../docs/android-tun-contract.md) 在独立 ARM64 设备验证授权、双栈、切网、手动停止和进程回收。不得中断日用 VPN。

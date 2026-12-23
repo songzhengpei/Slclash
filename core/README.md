@@ -4,7 +4,7 @@ Android 的 `libclash.so` 从本目录的 cgo 包构建。上游是 Git 固定�
 
 | 任务 | 入口 | 约束 |
 |---|---|---|
-| 原生调用 | [lib.go](lib.go) 的 `invokeAction` → [action.go](action.go) | [回调](action_callback.go)在正常返回、迟到和超时时仅释放一次，事件监听器独立管理 |
+| 原生调用 | [lib.go](lib.go) 的 `invokeAction` → [action.go](action.go) | [回调](action_callback.go)以 sync.Once 保证最多释放一次。只有允许超时的异步读取有 190 秒截止时间，异步写入等待实际回调，事件监听器独立管理 |
 | 运行配置 | [hub.go](hub.go)、[candidate.go](candidate.go) | 复核来源摘要、应用阶段、失败回滚与保留的运行配置，不用文件存在推断应用成功 |
 | 选择与节点 | [selection.go](selection.go)、[providerbridge](providerbridge/) | 检查选择代次和实际 Provider 来源，不能仅遍历订阅静态节点 |
 | Android TUN | [lib.go](lib.go) 的 `startTUN` → [选项](tun/options.go) | 使用 Android 已建的文件描述符及其地址族，MTU 9000。上行 DNS 更新另见 [dns_handover.go](dns_handover.go) |

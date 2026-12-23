@@ -62,17 +62,19 @@ def check_patches(root: Path) -> list[str]:
     return errors
 
 
-def check_map(root: Path) -> list[str]:
-    path = root / MAP
+def check_map(root: Path, name: str = MAP, limit: int = 120) -> list[str]:
+    path = root / name
+    if not path.is_file():
+        return [f"Missing index: {name}"]
     text = path.read_text("utf-8")
     links = re.findall(r"\]\(([^)]*)\)", text)
     errors = []
-    if not links or len(text.splitlines()) > 120:
-        errors.append(f"{MAP} requires local links and at most 120 lines")
+    if not links or len(text.splitlines()) > limit:
+        errors.append(f"{name} requires local links and at most {limit} lines")
     for link in links:
         target = (path.parent / link.split("#")[0]).resolve()
         if not target.is_relative_to(root) or not target.exists():
-            errors.append(f"Invalid local link in {MAP}: {link}")
+            errors.append(f"Invalid local link in {name}: {link}")
     return errors
 
 
@@ -115,6 +117,8 @@ def main() -> int:
     ).decode("utf-8").split("\0")
     errors, large = inspect_sources(ROOT, paths, UI_RETIRED)
     errors += check_patches(ROOT) + check_map(ROOT)
+    errors += check_map(ROOT, "core/README.md", 40)
+    errors += check_map(ROOT, "android/service/README.md", 80)
     print(f"Review only: {len(large)} handwritten files above 500 lines.")
     for count, name in large:
         print(f"{count:6d}  {name}")
