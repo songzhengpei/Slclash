@@ -496,7 +496,7 @@ void main() {
       expect(bottomNav, contains('_BasePalette('));
 
       final profiles = File(
-        'lib/views/profiles/profiles.dart',
+        'lib/views/profiles/profile_summary.dart',
       ).readAsStringSync();
       expect(profiles, contains('color = surge.semantic.state.profileActive'));
 
