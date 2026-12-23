@@ -120,14 +120,12 @@ class NullStatus extends StatelessWidget {
   final IconData? emptyIcon;
 
   final bool compact;
-  final bool shrinkWrap;
   final String? description;
   final Widget? action;
   final Widget? symbol;
 
   const NullStatus({
     this.compact = false,
-    this.shrinkWrap = false,
     this.description,
     this.action,
     this.symbol,
@@ -141,7 +139,6 @@ class NullStatus extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final hasDetail = description?.isNotEmpty == true;
     return Align(
-      heightFactor: shrinkWrap ? 1 : null,
       alignment: Alignment(0, compact ? -.35 : -.22),
       child: SingleChildScrollView(
         primary: false,

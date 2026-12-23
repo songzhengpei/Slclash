@@ -61,7 +61,6 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
               label: appLocalizations.noData,
               emptyIcon: SurgeIcons.resources,
               compact: true,
-              shrinkWrap: true,
             )
           : _ProviderList(proxies: proxyProviders, rules: ruleProviders),
       title: appLocalizations.providers,

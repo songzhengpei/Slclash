@@ -38,30 +38,27 @@ Widget _host(StaticThemeSpec spec, Widget child) {
 
 void main() {
   testWidgets(
-    'compact empty pages fill available space unless the sheet wraps content',
+    'compact empty status preserves the available height and alignment',
     (tester) async {
-      for (final wrap in [false, true]) {
-        await tester.pumpWidget(
-          _host(
-            StaticThemeSpec.grayBlackLight,
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 420),
-                child: NullStatus(
-                  label: 'No entries',
-                  compact: true,
-                  shrinkWrap: wrap,
-                ),
-              ),
+      await tester.pumpWidget(
+        _host(
+          StaticThemeSpec.grayBlackLight,
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: const NullStatus(label: 'No entries', compact: true),
             ),
           ),
-        );
-        final height = tester.getSize(find.byType(NullStatus)).height;
-        expect(height, wrap ? lessThan(200) : equals(420));
-      }
+        ),
+      );
+      final status = find.byType(NullStatus);
+      expect(tester.getSize(status).height, 420);
+      final align = find
+          .descendant(of: status, matching: find.byType(Align))
+          .first;
+      expect(tester.widget<Align>(align).alignment, const Alignment(0, -.35));
     },
   );
-
   for (final spec in [
     StaticThemeSpec.grayBlackLight,
     StaticThemeSpec.grayBlackDark,

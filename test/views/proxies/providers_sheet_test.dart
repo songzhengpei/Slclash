@@ -87,15 +87,20 @@ void main() {
     expect(find.byIcon(SurgeIcons.uploadFile), findsOneWidget);
   });
 
-  testWidgets('empty sheet wraps its content', (tester) async {
-    await tester.pumpWidget(_host([]));
-    await tester.pumpAndSettle();
-    expect(find.text('No data'), findsOneWidget);
-    expect(
-      tester.getSize(find.byType(AdaptiveSheetScaffold)).height,
-      lessThan(300),
-    );
-  });
+  testWidgets(
+    'empty provider sheet fills the available height without a sync action',
+    (tester) async {
+      await tester.pumpWidget(_host([]));
+      await tester.pumpAndSettle();
+      expect(find.text('No data'), findsOneWidget);
+      expect(find.byIcon(SurgeIcons.sync), findsNothing);
+      expect(find.byType(SheetSurface), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(AdaptiveSheetScaffold)).height,
+        equals(600),
+      );
+    },
+  );
 
   testWidgets('one file group wraps and only offers upload', (tester) async {
     await tester.pumpWidget(
