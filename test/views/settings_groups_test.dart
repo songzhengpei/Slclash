@@ -2,7 +2,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/application_setting.dart';
-import 'package:fl_clash/views/config/settings_groups.dart';
+import 'package:fl_clash/plugins/app.dart' show app;
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -67,57 +67,36 @@ Future<ProviderContainer> _mount(
 
 void main() {
   testWidgets(
-    'two Android application groups retain seven independent settings',
+    'single Android settings card retains five independent switches',
     (tester) async {
       final c = await _mount(
         tester,
         page: const ApplicationSettingView(renewal: true),
       );
-      expect(SettingsGlyph.values.map((glyph) => glyph.name), [
-        'minimize',
-        'run',
-        'hidden',
-        'animate',
-        'close',
-        'usage',
-        'update',
-      ]);
       final groups = find.byType(SurgeListSurface);
-      expect(groups, findsNWidgets(2));
-      expect(find.text('启动与显示'), findsOneWidget);
-      expect(find.text('连接与维护'), findsOneWidget);
-      final labels = AppLocalizations.of(tester.element(groups.first));
-      final rows = [
-        [
-          labels.minimizeOnExit,
-          labels.autoRun,
-          labels.exclude,
-          labels.tabAnimation,
-        ],
-        [
-          labels.autoCloseConnections,
-          labels.onlyStatisticsProxy,
-          labels.autoCheckUpdate,
-        ],
-      ];
-      for (final (i, titles) in rows.indexed) {
-        final group = groups.at(i);
+      expect(groups, findsOneWidget);
+      expect(find.text('启动与显示'), findsNothing);
+      expect(find.text('连接与维护'), findsNothing);
+      final labels = AppLocalizations.of(tester.element(groups));
+      for (final title in [
+        '打开应用时启动代理',
+        labels.exclude,
+        labels.autoCloseConnections,
+        labels.onlyStatisticsProxy,
+        labels.autoCheckUpdate,
+      ]) {
         expect(
-          find.descendant(of: group, matching: find.byType(SurgeSwitch)),
-          findsNWidgets(titles.length),
+          find.descendant(of: groups, matching: find.text(title)),
+          findsOneWidget,
         );
-        for (final title in titles) {
-          expect(
-            find.descendant(of: group, matching: find.text(title)),
-            findsOneWidget,
-          );
-        }
       }
+      expect(find.text(labels.minimizeOnExit), findsNothing);
+      expect(find.text(labels.tabAnimation), findsNothing);
       expect(find.text(labels.tabAnimationDesc), findsNothing);
       final original = c.read(appSettingProvider);
       final switches = find.byType(SurgeSwitch);
-      expect(switches, findsNWidgets(7));
-      for (var i = 0; i < 7; i++) {
+      expect(switches, findsNWidgets(5));
+      for (var i = 0; i < 5; i++) {
         expect(tester.widget<SurgeSwitch>(switches.at(i)).glass, isTrue);
         await tester.tapAt(tester.getCenter(switches.at(i)));
         await tester.pumpAndSettle();
@@ -125,10 +104,8 @@ void main() {
       expect(
         c.read(appSettingProvider),
         original.copyWith(
-          minimizeOnExit: !original.minimizeOnExit,
           autoRun: !original.autoRun,
           hidden: !original.hidden,
-          isAnimateToPage: !original.isAnimateToPage,
           closeConnections: !original.closeConnections,
           onlyStatisticsProxy: !original.onlyStatisticsProxy,
           autoCheckUpdate: !original.autoCheckUpdate,
@@ -148,13 +125,33 @@ void main() {
       dark: true,
       locale: const Locale('en'),
     );
-    final maintenance = find.text('Connections & maintenance');
-    await tester.scrollUntilVisible(maintenance, 200);
-    await tester.pumpAndSettle();
-    expect(maintenance, findsOneWidget);
+    expect(find.text('Start proxy when opening the app'), findsOneWidget);
     await tester.scrollUntilVisible(find.byType(AutoCheckUpdateItem), 200);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+  testWidgets('back backgrounds Android even with a legacy exit preference', (
+    tester,
+  ) async {
+    final c = await _mount(tester, page: const SizedBox());
+    c
+        .read(appSettingProvider.notifier)
+        .update((settings) => settings.copyWith(minimizeOnExit: false));
+    final calls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final channel = app!.methodChannel;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final action = c.read(systemActionProvider.notifier);
+    c.read(backBlockProvider.notifier).backBlock();
+    await action.handleBackOrExit();
+    expect(calls, isEmpty);
+    c.read(backBlockProvider.notifier).unBackBlock();
+    await action.handleBackOrExit();
+    expect(calls, ['moveTaskToBack']);
   });
   testWidgets('debug keeps the original layout by default', (tester) async {
     expect(const ApplicationSettingView().renewal, isFalse);

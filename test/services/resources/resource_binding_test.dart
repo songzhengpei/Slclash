@@ -63,7 +63,7 @@ void main() {
           plan: _plan(data),
           update: CoreController.test(core).updateGeoDataIfCurrent,
         );
-        final opening = binding.checkOnOpen(() => mounted);
+        final opening = binding.checkAutomatic(() => mounted);
         await core.waiting.future;
         if (disable) {
           await binding.setMode('off');
@@ -89,7 +89,7 @@ void main() {
           plan: _plan(data),
           update: CoreController.test(core).updateGeoDataIfCurrent,
         );
-        final opening = binding.checkOnOpen(() => true);
+        final opening = binding.checkAutomatic(() => true);
         await core.started.future;
         await binding.setMode('off');
         core.result.complete(result);
@@ -129,7 +129,7 @@ void main() {
       }
 
       final binding = ResourceUpdateBinding(update: update);
-      await binding.checkOnOpen(() => true);
+      await binding.checkAutomatic(() => true);
       expect(binding.mode.value, 'off');
       expect(calls, isEmpty);
       await binding.manual(() => true, key: 'mmdb');
@@ -138,7 +138,7 @@ void main() {
       expect(calls, hasLength(1));
 
       final reopened = ResourceUpdateBinding(update: update);
-      await reopened.checkOnOpen(() => true);
+      await reopened.checkAutomatic(() => true);
       expect(reopened.mode.value, 'everyThreeDays');
       expect(calls, [
         'MMDB/GEOIP.metadb',
@@ -146,7 +146,7 @@ void main() {
         'GEOSITE/GEOSITE.dat',
         'ASN/ASN.mmdb',
       ]);
-      await reopened.checkOnOpen(() => true);
+      await reopened.checkAutomatic(() => true);
       expect(calls, hasLength(4));
       await reopened.manual(() => true);
       expect(calls.skip(4), [
@@ -176,18 +176,18 @@ void main() {
           return '';
         },
       );
-      final first = binding.checkOnOpen(() => mounted);
+      final first = binding.checkAutomatic(() => mounted);
       await started.future;
       expect(binding.updating.value, {'geoip'});
       mounted = false;
-      await binding.checkOnOpen(() => true);
+      await binding.checkAutomatic(() => true);
       await expectLater(binding.manual(() => true), throwsStateError);
       expect(calls, ['GEOIP']);
       pending.complete('');
       await first;
       expect(calls, ['GEOIP']);
       expect(binding.updating.value, isEmpty);
-      await binding.checkOnOpen(() => true);
+      await binding.checkAutomatic(() => true);
       expect(calls, ['GEOIP', 'GEOSITE', 'MMDB', 'ASN']);
     },
   );
@@ -218,7 +218,7 @@ void main() {
           return '';
         },
       );
-      final opening = binding.checkOnOpen(() => true);
+      final opening = binding.checkAutomatic(() => true);
       await reading.future;
       final change = binding.setMode('everySevenDays');
       pending.complete('daily');
@@ -260,7 +260,7 @@ void main() {
         final config = loadYaml(output.a) as YamlMap;
         expect(config['geo-auto-update'], enabled);
         expect(config['geo-update-interval'], hours);
-        await binding.checkOnOpen(() => true);
+        await binding.checkAutomatic(() => true);
         expect(binding.mode.value, 'off');
         expect(calls, 0);
       }

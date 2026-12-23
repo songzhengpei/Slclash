@@ -227,7 +227,7 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _base = NavShapeScope.of(context) == NavShape.base;
-    _reduceMotion = _base && MediaQuery.disableAnimationsOf(context);
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (!_base || _reduceMotion) _stopTracking();
   }
 
@@ -300,11 +300,10 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
       return;
     }
     final request = ++_pageRequest;
-    final isAnimateToPage = ref.read(appSettingProvider).isAnimateToPage;
     final isMobile = ref.read(isMobileViewProvider);
     final base = _base && isMobile;
     final shouldAnimate =
-        isAnimateToPage && isMobile && !ignoreAnimateTo && !_reduceMotion;
+        isMobile && !ignoreAnimateTo && !_reduceMotion;
     final page = base && shouldAnimate && _pageController.hasClients
         ? _pageController.page
         : null;
@@ -455,14 +454,6 @@ class _HomePageViewState extends ConsumerState<_HomePageView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_base) {
-      ref.listen(appSettingProvider.select((state) => state.isAnimateToPage), (
-        _,
-        enabled,
-      ) {
-        if (!enabled) _stopTracking();
-      });
-    }
     final itemCount = ref.watch(
       currentNavigationItemsStateProvider.select((state) => state.value.length),
     );

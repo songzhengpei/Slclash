@@ -404,17 +404,17 @@ class _SurgeSegment<T> extends StatelessWidget {
     final foreground = selected ? surge.primary : surge.textSecondary;
 
     return AnimatedContainer(
-      duration: SurgeMotion.reveal,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : SurgeMotion.reveal,
       curve: SurgeMotion.stateCurve,
       decoration: BoxDecoration(
-        color: selected
-            ? surge.card.withValues(alpha: 0.92)
-            : Colors.transparent,
+        // Keep RGB fixed. Interpolating toward transparent black darkens
+        // both thumbs midway through a light-theme selection change.
+        color: surge.card.withValues(alpha: selected ? .92 : 0),
         borderRadius: BorderRadius.circular(surge.radii.button),
         border: Border.all(
-          color: selected
-              ? surge.separator.withValues(alpha: 0.72)
-              : Colors.transparent,
+          color: surge.separator.withValues(alpha: selected ? .72 : 0),
           width: surge.spacing.hairline,
         ),
       ),

@@ -28,6 +28,8 @@ import com.follow.clash.common.BetaDiagnostics
 import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.QuickAction
+import com.follow.clash.LaunchTheme
+import com.follow.clash.service.modules.NotificationModule
 import com.follow.clash.common.quickIntent
 import com.follow.clash.getPackageIconPath
 import com.follow.clash.models.Package
@@ -156,6 +158,16 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 result.success(true)
             }
 
+            "syncLaunchTheme" -> {
+                LaunchTheme.save(
+                    GlobalState.application,
+                    requireNotNull(call.argument<String>("mode")),
+                    requireNotNull(call.argument<Boolean>("pureBlack")),
+                    requireNotNull(call.argument<Number>("light")).toInt(),
+                    requireNotNull(call.argument<Number>("dark")).toInt(),
+                )
+                result.success(null)
+            }
             "getLauncherIcon", "setLauncherIcon", "initShortcuts" -> handleLauncher(call, result)
 
             "getPackages" -> {
@@ -238,6 +250,10 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                                 initShortcuts(argument, launcherIcons.current())
                             }
                             "setLauncherIcon" -> launcherIcons.select(requireNotNull(argument)) { id ->
+                                runCatching {
+                                    val app = GlobalState.application
+                                    app.sendBroadcast(Intent(NotificationModule.ICON_CHANGED).setPackage(app.packageName))
+                                }
                                 shortcutLabel?.let { label ->
                                     // A shortcut quota must not invalidate a successful icon change.
                                     runCatching { initShortcuts(label, id) }

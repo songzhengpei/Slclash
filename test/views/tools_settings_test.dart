@@ -363,12 +363,12 @@ void main() {
     expect(find.byType(AddedRulesView), findsOneWidget);
     expect(find.text('本订阅附加规则'), findsNothing);
     expect(find.text('自定义'), findsNothing);
-    expect(find.text('添加'), findsOneWidget);
+    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
     await tester.tap(find.text('脚本'));
     await tester.pumpAndSettle();
     expect(find.byType(ScriptsView), findsOneWidget);
     expect(find.text('覆写脚本库'), findsOneWidget);
-    expect(find.text('添加'), findsOneWidget);
+    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
     expect(find.text('启用脚本'), findsNothing);
   });
 
@@ -383,8 +383,15 @@ void main() {
     await tester.ensureVisible(find.text('语言'));
     await tester.tap(find.text('语言'));
     await tester.pumpAndSettle();
+    expect(find.byType(Radio<String>), findsNWidgets(3));
+    expect(find.text('zh-CN'), findsNothing);
     globalState.navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
     expect(container.read(appSettingProvider).locale, 'zh_CN');
+    await tester.tap(find.text('语言'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Radio<String>).first);
+    await tester.pumpAndSettle();
+    expect(container.read(appSettingProvider).locale, isNull);
   });
 }

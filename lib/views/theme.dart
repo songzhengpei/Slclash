@@ -66,11 +66,13 @@ class ThemeView extends StatelessWidget {
       body: renewal
           ? const ToolDetailList(
               children: [
-                ToolDetailGroup(children: [_ThemeModeItem(renewal: true)]),
-                ToolDetailGroup(children: [_DynamicColorItem(renewal: true)]),
-                ToolDetailGroup(children: [LauncherIconItem()]),
                 ToolDetailGroup(
-                  children: [_TextScaleFactorItem(renewal: true)],
+                  children: [
+                    _ThemeModeItem(),
+                    _DynamicColorItem(renewal: true),
+                    LauncherIconItem(),
+                    _TextScaleFactorItem(renewal: true),
+                  ],
                 ),
               ],
             )
@@ -150,8 +152,7 @@ class ItemCard extends StatelessWidget {
 }
 
 class _ThemeModeItem extends ConsumerWidget {
-  const _ThemeModeItem({this.renewal = false});
-  final bool renewal;
+  const _ThemeModeItem();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -182,13 +183,22 @@ class _ThemeModeItem extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            appLocalizations.themeMode,
-            style: _themePageTitleStyle(context, surge),
+          Row(
+            children: [
+              const ToolSymbolIcon(ToolSymbol.appearance),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  appLocalizations.themeMode,
+                  style: context.typography.toolTileTitle.copyWith(
+                    color: surge.textPrimary,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           _SurgeThemeModeControl(
-            renewal: renewal,
             value: themeMode,
             items: themeModeItems,
             onChanged: (value) {
@@ -204,9 +214,7 @@ class _ThemeModeItem extends ConsumerWidget {
 }
 
 class _SurgeThemeModeControl extends StatelessWidget {
-  final bool renewal;
   const _SurgeThemeModeControl({
-    required this.renewal,
     required this.value,
     required this.items,
     required this.onChanged,
@@ -219,7 +227,6 @@ class _SurgeThemeModeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SurgeSegmentedControl<ThemeMode>(
-      renewal: renewal,
       value: value,
       items: [
         for (final item in items)
@@ -235,9 +242,7 @@ class _SurgeThemeModeControl extends StatelessWidget {
 }
 
 class _SurgeSegmentedControl<T> extends StatelessWidget {
-  final bool renewal;
   const _SurgeSegmentedControl({
-    required this.renewal,
     required this.value,
     required this.items,
     required this.onChanged,
@@ -249,109 +254,133 @@ class _SurgeSegmentedControl<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
     final selectedIndex = items
         .indexWhere((item) => item.value == value)
         .clamp(0, items.length - 1);
-    if (renewal) {
-      return _ThemeChoices<T>(
-        items: items,
-        selectedIndex: selectedIndex,
-        onChanged: onChanged,
-      );
-    }
+    final surge = SurgeTheme.of(context);
+    final dark = surge.brightness == Brightness.dark;
+    final track = Color.alphaBlend(
+      surge.textPrimary.withValues(alpha: dark ? .065 : .13),
+      surge.card,
+    );
+    final indicator = dark
+        ? Color.alphaBlend(surge.textPrimary.withValues(alpha: .23), surge.card)
+        : Colors.white;
+    final active = surge.readableInk(surge.textPrimary, indicator);
+    final inactive = surge.readableInk(surge.textSecondary, track);
+    final radius = BorderRadius.circular(surge.radii.button);
     return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: surge.fill,
-        borderRadius: BorderRadius.circular(surge.radii.list),
-      ),
-      child: SizedBox(
-        height: 40,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final itemWidth = constraints.maxWidth / items.length;
-            return Stack(
+      key: const ValueKey('theme-choice-track'),
+      padding: const EdgeInsets.all(3),
+      decoration: ShapeDecoration(color: track, shape: const StadiumBorder()),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : SurgeMotion.container,
+              curve: SurgeMotion.stateCurve,
+              alignment: AlignmentDirectional(
+                -1 + 2 * selectedIndex / (items.length - 1),
+                0,
+              ),
+              child: FractionallySizedBox(
+                widthFactor: 1 / items.length,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  key: const ValueKey('theme-choice-indicator'),
+                  decoration: ShapeDecoration(
+                    color: indicator,
+                    shape: const StadiumBorder(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AnimatedPositioned(
-                  duration: SurgeMotion.container,
-                  curve: SurgeMotion.stateCurve,
-                  left: itemWidth * selectedIndex,
-                  top: 0,
-                  bottom: 0,
-                  width: itemWidth,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: surge.elevatedCard,
-                      borderRadius: BorderRadius.circular(
-                        surge.radii.segmentedIndicator,
+                for (final (i, item) in items.indexed)
+                  Expanded(
+                    child: Semantics(
+                      selected: i == selectedIndex,
+                      inMutuallyExclusiveGroup: true,
+                      child: SurgePressable(
+                        scaleFeedback: false,
+                        borderRadius: radius,
+                        onTap: () => onChanged(item.value),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (item.value is _StaticThemePreset)
+                                Container(
+                                  width: 14,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: surge.separator,
+                                      width: 0.6,
+                                    ),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        item.value ==
+                                                _StaticThemePreset.blueWhite
+                                            ? const Color(0xff5089df)
+                                            : const Color(0xff353638),
+                                        const Color(0xfffafafa),
+                                      ],
+                                      stops: const [.49, .51],
+                                    ),
+                                  ),
+                                )
+                              else if (item.value is ThemeMode)
+                                SlIcon(
+                                  item.value == ThemeMode.system
+                                      ? SurgeIcons.contrast
+                                      : item.iconData,
+                                  size: 17,
+                                  color: i == selectedIndex ? active : inactive,
+                                ),
+                              Text(
+                                item.label,
+                                textAlign: TextAlign.center,
+                                style:
+                                    (i == selectedIndex
+                                            ? context
+                                                  .typography
+                                                  .selectedModeTabLabel
+                                            : context.typography.modeTabLabel)
+                                        .copyWith(
+                                          color: i == selectedIndex
+                                              ? active
+                                              : inactive,
+                                        ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Row(
-                  children: [
-                    for (final item in items)
-                      Expanded(
-                        child: _SurgeSegmentedButton<T>(
-                          item: item,
-                          selected: value == item.value,
-                          onTap: () => onChanged(item.value),
-                        ),
-                      ),
-                  ],
-                ),
               ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _SurgeSegmentedButton<T> extends StatelessWidget {
-  const _SurgeSegmentedButton({
-    required this.item,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final _SegmentedItem<T> item;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(surge.radii.segmentedIndicator),
-        child: SizedBox(
-          height: 40,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              SlIcon(
-                item.iconData,
-                size: 17,
-                color: selected ? surge.primary : surge.textSecondary,
-              ),
-              const SizedBox(width: 6),
-              AnimatedDefaultTextStyle(
-                duration: SurgeMotion.state,
-                curve: SurgeMotion.stateCurve,
-                style: context.typography.controlLabel.copyWith(
-                  color: selected ? surge.textPrimary : surge.textSecondary,
-                ),
-                child: Text(item.label),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -430,7 +459,6 @@ class _DynamicColorItem extends ConsumerWidget {
               : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: dynamicColor
               ? _SurgeSegmentedControl<DynamicSchemeVariant>(
-                  renewal: renewal,
                   value: schemeVariant,
                   items: [
                     _SegmentedItem(
@@ -461,7 +489,6 @@ class _DynamicColorItem extends ConsumerWidget {
                   },
                 )
               : _SurgeSegmentedControl<_StaticThemePreset>(
-                  renewal: renewal,
                   value: staticPreset,
                   items: [
                     _SegmentedItem(
@@ -1105,145 +1132,4 @@ class _SliderDefaultsM3 extends SliderThemeData {
 
   @override
   double? get trackGap => 6.0;
-}
-
-class _ThemeChoices<T> extends StatelessWidget {
-  const _ThemeChoices({
-    required this.items,
-    required this.selectedIndex,
-    required this.onChanged,
-  });
-  final List<_SegmentedItem<T>> items;
-  final int selectedIndex;
-  final ValueChanged<T> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final radius = BorderRadius.circular(surge.radii.button);
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: surge.fill, borderRadius: radius),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: AnimatedAlign(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : SurgeMotion.container,
-              curve: SurgeMotion.stateCurve,
-              alignment: AlignmentDirectional(
-                -1 + 2 * selectedIndex / (items.length - 1),
-                0,
-              ),
-              child: FractionallySizedBox(
-                widthFactor: 1 / items.length,
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: surge.elevatedCard,
-                    borderRadius: BorderRadius.circular(
-                      surge.radii.segmentedIndicator,
-                    ),
-                    border: Border.all(width: 0.5, color: surge.separator),
-                    boxShadow: [
-                      BoxShadow(
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
-                        color: surge.shadow,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, item) in items.indexed)
-                  Expanded(
-                    child: Semantics(
-                      selected: i == selectedIndex,
-                      inMutuallyExclusiveGroup: true,
-                      child: SurgePressable(
-                        scaleFeedback: false,
-                        borderRadius: radius,
-                        onTap: () => onChanged(item.value),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 44),
-                          alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 8,
-                          ),
-                          child: Wrap(
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              if (item.value is _StaticThemePreset)
-                                Container(
-                                  width: 14,
-                                  height: 14,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: surge.separator,
-                                      width: 0.6,
-                                    ),
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        item.value ==
-                                                _StaticThemePreset.blueWhite
-                                            ? const Color(0xff5089df)
-                                            : const Color(0xff353638),
-                                        const Color(0xfffafafa),
-                                      ],
-                                      stops: const [.49, .51],
-                                    ),
-                                  ),
-                                )
-                              else if (item.value is ThemeMode)
-                                SlIcon(
-                                  item.value == ThemeMode.system
-                                      ? SurgeIcons.contrast
-                                      : item.iconData,
-                                  size: 17,
-                                  color: i == selectedIndex
-                                      ? surge.textPrimary
-                                      : surge.textSecondary,
-                                ),
-                              Text(
-                                item.label,
-                                textAlign: TextAlign.center,
-                                style:
-                                    (i == selectedIndex
-                                            ? context
-                                                  .typography
-                                                  .selectedModeTabLabel
-                                            : context.typography.modeTabLabel)
-                                        .copyWith(
-                                          color: i == selectedIndex
-                                              ? surge.textPrimary
-                                              : surge.textSecondary,
-                                        ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

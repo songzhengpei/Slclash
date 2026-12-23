@@ -13,6 +13,33 @@ import kotlin.test.assertTrue
 import org.w3c.dom.Element
 
 class LauncherIconsTest {
+    @Test
+    fun themeOverridePrecedesSystemBrightness() {
+        for (night in listOf(true, false)) {
+            assertEquals("dark", LaunchTheme.backgroundKey("dark", night))
+            assertEquals("light", LaunchTheme.backgroundKey("light", night))
+            assertEquals(if (night) "dark" else "light", LaunchTheme.backgroundKey("system", night))
+            assertEquals(if (night) "dark" else "light", LaunchTheme.backgroundKey(null, night))
+        }
+    }
+
+    @Test
+    fun adaptiveIconsShareAnOpaqueSingleColorSilhouette() {
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val res = File("src/main/res")
+        val icons = res.resolve("mipmap-anydpi-v26").listFiles()!!.filter { it.name.startsWith("ic_launcher") }
+        assertEquals(14, icons.size)
+        for (file in icons) {
+            val layer = parser.parse(file).getElementsByTagName("monochrome").item(0) as Element
+            assertEquals("@drawable/ic_launcher_monochrome", layer.getAttribute("android:drawable"))
+        }
+        val paths = parser.parse(res.resolve("drawable/ic_launcher_monochrome.xml")).getElementsByTagName("path")
+        assertEquals(2, paths.length)
+        for (i in 0 until paths.length) {
+            assertEquals("#FFFFFFFF", (paths.item(i) as Element).getAttribute("android:fillColor"))
+        }
+    }
+
     private val state = LauncherIcons.aliases.keys.associateWith { DEFAULT }.toMutableMap()
     private val batches = mutableListOf<List<String>>()
     private var failAfter: String? = null

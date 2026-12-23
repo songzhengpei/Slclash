@@ -6,6 +6,8 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'tool_detail.dart';
+
 const _original = 'default';
 const _colors = {'04': '翡翠', '06': '钛银', '09': '绯红', '10': '日落'};
 const _finishes = {'a': '纯渐变', 'b': '柔光玻璃', 'c': '折射玻璃'};
@@ -80,56 +82,40 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
   }
 
   @override
+  Widget build(BuildContext context) => ToolDetailRow(
+    ToolSymbol.launcher,
+    '应用图标',
+    detail: _names[_current] ?? (_loading ? '读取中' : '点按重试'),
+    onTap: _loading || _applying ? null : _open,
+  );
+}
+
+class CurrentLauncherIcon extends StatefulWidget {
+  const CurrentLauncherIcon({super.key, required this.size});
+
+  final double size;
+
+  @override
+  State<CurrentLauncherIcon> createState() => _CurrentLauncherIconState();
+}
+
+class _CurrentLauncherIconState extends State<CurrentLauncherIcon> {
+  late final _icon = App().getLauncherIcon();
+
+  @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final style = context.typography;
-    return SurgePressable(
-      onTap: _open,
-      enabled: !_loading && !_applying,
-      scaleFeedback: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 11, 14, 11),
-        child: Row(
-          children: [
-            if (_current case final id?)
-              _Thumbnail(id, 32)
-            else
-              SlIcon(
-                SurgeIcons.themeLight,
-                size: 32,
-                color: surge.textSecondary,
-              ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OverflowBar(
-                alignment: MainAxisAlignment.spaceBetween,
-                spacing: 10,
-                overflowSpacing: 3,
-                children: [
-                  Text(
-                    '应用图标',
-                    style: style.toolTileTitle.copyWith(
-                      color: surge.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    _names[_current] ?? (_loading ? '读取中' : '点按重试'),
-                    style: style.supporting.copyWith(
-                      color: surge.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 5),
-            SlIcon(
-              SurgeIcons.chevronRight,
-              size: 18,
-              color: surge.textSecondary,
-            ),
-          ],
-        ),
-      ),
+    return FutureBuilder(
+      future: _icon,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return SizedBox.square(dimension: widget.size);
+        }
+        final id = snapshot.data;
+        return _Thumbnail(
+          _names.containsKey(id) ? id! : _original,
+          widget.size,
+        );
+      },
     );
   }
 }
@@ -201,73 +187,40 @@ class _IconSheetState extends State<_IconSheet> {
     final surge = SurgeTheme.of(context);
     final selected = id == _draft;
     final radius = BorderRadius.circular(16);
-    final original = id == _original;
-    final check = ExcludeSemantics(
-      child: SlIcon(
-        SurgeIcons.confirm,
-        size: original ? 16 : 14,
-        color: surge.primary,
-      ),
-    );
     return Semantics(
       container: true,
       selected: selected,
       inMutuallyExclusiveGroup: true,
       child: SurgePressable(
         key: ValueKey('launcher-$id'),
-        semanticLabel: original ? null : _names[id],
+        semanticLabel: _names[id],
         enabled: !_saving,
         borderRadius: radius,
         onTap: () => setState(() {
           _draft = id;
           _failed = false;
         }),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: selected ? surge.selectedFill : null,
-            borderRadius: radius,
-          ),
-          child: original
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      _Thumbnail(id, 36),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _names[id]!,
-                          style: context.typography.sheetRowTitle.copyWith(
-                            color: surge.textPrimary,
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              const Spacer(),
+              _Thumbnail(id, 46),
+              Expanded(
+                child: Center(
+                  child: selected
+                      ? ExcludeSemantics(
+                          child: SlIcon(
+                            SurgeIcons.confirm,
+                            size: 16,
+                            color: surge.semantic.palette.check,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      if (selected) check else const SizedBox(width: 16),
-                    ],
-                  ),
-                )
-              : SizedBox(
-                  height: 62,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Equal gutters keep the image on the column axis.
-                      final size = (constraints.maxWidth - 36).clamp(0.0, 46.0);
-                      return Row(
-                        children: [
-                          const Spacer(),
-                          _Thumbnail(id, size),
-                          Expanded(
-                            child: Center(child: selected ? check : null),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                        )
+                      : null,
                 ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -278,9 +231,6 @@ class _IconSheetState extends State<_IconSheet> {
     final surge = SurgeTheme.of(context);
     final type = context.typography;
     final label = type.supporting.copyWith(color: surge.textSecondary);
-    final rowLabelWidth = MediaQuery.textScalerOf(
-      context,
-    ).scale(30).clamp(52.0, 68.0);
     return AdaptiveSheetScaffold(
       title: '应用图标',
       materialPreview: true,
@@ -307,44 +257,21 @@ class _IconSheetState extends State<_IconSheet> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    _option(_original),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        SizedBox(width: rowLabelWidth),
-                        for (final name in _finishes.values)
-                          Expanded(
-                            child: Text(
-                              name,
-                              textAlign: TextAlign.center,
-                              style: label,
-                            ),
-                          ),
-                      ],
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final columns = (constraints.maxWidth / 82)
+                            .floor()
+                            .clamp(1, 4);
+                        final width = constraints.maxWidth / columns;
+                        return Wrap(
+                          alignment: WrapAlignment.center,
+                          children: [
+                            for (final id in _names.keys)
+                              SizedBox(width: width, child: _option(id)),
+                          ],
+                        );
+                      },
                     ),
-                    for (final color in _colors.entries)
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: rowLabelWidth,
-                            child: Text(
-                              color.value,
-                              textAlign: TextAlign.center,
-                              style: label,
-                            ),
-                          ),
-                          for (final finish in _finishes.keys)
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 3,
-                                  horizontal: 2,
-                                ),
-                                child: _option(color.key + finish),
-                              ),
-                            ),
-                        ],
-                      ),
                   ],
                 ),
               ),

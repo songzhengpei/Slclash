@@ -286,15 +286,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     _showBackupInfo(title: appLocalizations.restore, message: message);
   }
 
-  void _handleChange(String? value, WidgetRef ref) {
-    if (value == null) {
-      return;
-    }
-    ref
-        .read(davSettingProvider.notifier)
-        .update((state) => state?.copyWith(fileName: value));
-  }
-
   Future<void> _handleFactoryReset() async {
     final res = await _showBackupConfirmation(
       title: context.appLocalizations.factoryReset,
@@ -312,7 +303,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Widget _settings(DAVProps? dav) {
     final l = context.appLocalizations;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final surge = SurgeTheme.of(context);
     return ToolDetailList(
       children: [
         ToolDetailGroup(
@@ -329,36 +319,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
               ),
             ),
             if (dav != null) ...[
-              ListItem.input(
-                leading: const ToolSymbolIcon(ToolSymbol.file),
-                horizontalTitleGap: 12,
-                minTileHeight: 52,
-                title: Text(
-                  l.file,
-                  style: context.typography.toolTileTitle.copyWith(
-                    color: surge.textPrimary,
-                  ),
-                ),
-                trailing: SlIcon(
-                  SurgeIcons.chevronRight,
-                  size: 18,
-                  color: surge.textSecondary,
-                ),
-                subtitle: Text(
-                  _backupFileLabel(dav.fileName),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.typography.supporting.copyWith(
-                    color: surge.textSecondary,
-                  ),
-                ),
-                delegate: InputDelegate(
-                  title: l.file,
-                  value: dav.fileName,
-                  resetValue: defaultDavFileName,
-                  onChanged: (value) => _handleChange(value, ref),
-                ),
-              ),
               ToolDetailRow(
                 ToolSymbol.upload,
                 l.backup,
@@ -503,18 +463,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                           },
                         ),
                       ),
-                      ListItem.input(
-                        title: Text(appLocalizations.file),
-                        subtitle: Text(dav.fileName),
-                        delegate: InputDelegate(
-                          title: appLocalizations.file,
-                          value: dav.fileName,
-                          resetValue: defaultDavFileName,
-                          onChanged: (value) {
-                            _handleChange(value, ref);
-                          },
-                        ),
-                      ),
                       ListItem(
                         onTap: () {
                           _backupOnWebDAV();
@@ -569,25 +517,6 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 }
 
-String _backupFileLabel(String value) {
-  final path = value.trim().replaceAll('\\', '/');
-  final uri = Uri.tryParse(path);
-  final name = p.posix.basename(
-    uri != null && uri.hasAuthority ? uri.path : path,
-  );
-  return name.isEmpty ? defaultDavFileName : name;
-}
-
-String _maskedAccount(String value) {
-  final name = value.trim().split('@').first;
-  if (name.isEmpty || name.contains(RegExp(r'[/\\:?&#]'))) return 'WebDAV';
-  final letters = name.characters;
-  if (letters.length == 1) return '•••';
-  final edge = letters.length >= 6 ? 2 : 1;
-  final suffix = letters.length > 2 ? letters.takeLast(edge).toString() : '';
-  return '${letters.take(edge)}•••$suffix';
-}
-
 class _DavAccountRow extends StatelessWidget {
   const _DavAccountRow({
     required this.user,
@@ -627,7 +556,7 @@ class _DavAccountRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      bound ? _maskedAccount(user!) : 'WebDAV',
+                      user ?? 'WebDAV',
                       style: context.typography.toolTileTitle.copyWith(
                         color: surge.textPrimary,
                       ),

@@ -51,6 +51,7 @@ class ResourceUpdateBinding {
   Future<void> setMode(String name) async {
     final revision = ++_revision;
     try {
+      if (name == 'off') _mode.value = name;
       await _plan.setMode(name);
     } finally {
       final saved = await _plan.loadMode();
@@ -58,12 +59,17 @@ class ResourceUpdateBinding {
     }
   }
 
-  Future<void> checkOnOpen(bool Function() active) async {
+  Future<void> refreshMode() async {
     final revision = _revision;
     final saved = await _plan.loadMode();
     if (revision != _revision) return;
     _mode.value = saved;
-    if (saved == 'off' || !active()) return;
+  }
+
+  Future<void> checkAutomatic(bool Function() active) async {
+    final revision = _revision;
+    await refreshMode();
+    if (revision != _revision || _mode.value == 'off' || !active()) return;
     await _plan.run(
       keys: _requests.keys,
       automatic: true,

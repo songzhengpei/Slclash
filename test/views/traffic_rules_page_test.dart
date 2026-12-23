@@ -70,6 +70,38 @@ class _Profiles extends Profiles {
 }
 
 void main() {
+  testWidgets('mode transition never interpolates the surface through black', (
+    tester,
+  ) async {
+    await mountConfigPage(
+      tester,
+      const TrafficRulesPage(),
+      source: _complete,
+      profiles: _Profiles.new,
+    );
+    final control = find.byType(SurgeSegmentedControl<String>);
+    final card = SurgeTheme.of(tester.element(control)).card;
+    await tester.tap(find.text('直连'));
+    await tester.pump();
+    var sawTransition = false;
+    for (var frame = 0; frame < 16; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      for (final box in tester.widgetList<DecoratedBox>(
+        find.descendant(of: control, matching: find.byType(DecoratedBox)),
+      )) {
+        final decoration = box.decoration;
+        if (decoration is! BoxDecoration || decoration.color == null) continue;
+        final fill = decoration.color!;
+        if (fill.a <= 0 || fill.a >= .92 || decoration.border == null) continue;
+        if (fill == SurgeTheme.of(tester.element(control)).fill) continue;
+        sawTransition = true;
+        expect(fill.computeLuminance(), closeTo(card.computeLuminance(), .01));
+      }
+    }
+    expect(sawTransition, isTrue);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'both scopes follow inherited mode after restoring the original',
     (tester) async {
@@ -94,6 +126,9 @@ void main() {
       }
 
       check(Mode.rule);
+      final selector = find.byType(SurgeSegmentedControl<String>);
+      final initial = tester.getRect(selector);
+      final row = tester.element(find.text('生效分流规则'));
       for (final all in [false, true]) {
         if (all) await _tap(tester, '共用覆写');
         expect(find.text('生效分流规则'), all ? findsNothing : findsOneWidget);
@@ -101,6 +136,8 @@ void main() {
         await _tap(tester, '全局');
         check(Mode.global);
         if (!all) {
+          expect(tester.getRect(selector), initial);
+          expect(tester.element(find.text('生效分流规则')), same(row));
           expect(c.read(checkIpNumProvider), before + 1);
           expect(c.read(profilesProvider).single.currentGroupName, 'GLOBAL');
         }

@@ -72,7 +72,8 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
 
   // Keep the mounted list (and its scroll offset) while the two asynchronous
   // previews settle. Never reuse a snapshot across profile lifetimes.
-  ({int id, EffectiveConfig actual, EffectiveConfig inherited})? _last;
+  ({int id, String url, EffectiveConfig actual, EffectiveConfig inherited})?
+  _last;
 
   @override
   Widget build(BuildContext context) {
@@ -86,6 +87,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
     final previous = _last;
     if (previous != null &&
         (id != previous.id ||
+            profile?.url != previous.url ||
             (latest != null && latest.scopeKey != previous.actual.scopeKey))) {
       _last = null;
     }
@@ -113,8 +115,22 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         id != null &&
         actual?.isLoading != true &&
         shared?.isLoading != true) {
-      _last = (id: id, actual: effective, inherited: inherited);
+      _last = (
+        id: id,
+        url: profile!.url,
+        actual: effective,
+        inherited: inherited,
+      );
     }
+    // A transient null/error during an apply must not replace the entire
+    // route. Keep the previous same-source rows inert until recovery.
+    final retained = _last;
+    final refreshing = actual?.isLoading == true || shared?.isLoading == true;
+    final keepRows =
+        !ready &&
+        retained != null &&
+        (shared?.value == null ||
+            shared?.value?.scopeKey == retained.actual.scopeKey);
     final modified = modifiedConfigKeys(edits, false, owner, widget.keys);
     final unlocked =
         id != null &&
@@ -126,7 +142,8 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
     final sharedTitle = t('共用覆写', 'Shared overrides');
 
     bool current() {
-      if (!mounted ||
+      if (!ready ||
+          !mounted ||
           ref.read(currentProfileProvider)?.id != id ||
           !identical(ref.read(configOverridesProvider), edits)) {
         return false;
@@ -333,10 +350,14 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         ),
         children: [
           if (ready)
-            ...sections(effective, inherited)
-          else if (actual?.isLoading == true || shared?.isLoading == true)
-            const LinearProgressIndicator()
-          else
+            for (final row in sections(effective, inherited))
+              IgnorePointer(ignoring: false, child: row)
+          else if (keepRows)
+            for (final row in sections(retained.actual, retained.inherited))
+              IgnorePointer(child: row),
+          if (!ready && refreshing && !keepRows)
+            const LinearProgressIndicator(),
+          if (!ready && !refreshing)
             TextButton(
               onPressed: () {
                 ref.invalidate(effectiveConfigProvider);

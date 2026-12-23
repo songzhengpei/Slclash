@@ -132,7 +132,9 @@ class _ModeCard extends ConsumerWidget {
                   ],
                 ),
               ),
-              if (reset != null)
+              if (reset == null)
+                const SizedBox(height: kMinInteractiveDimension)
+              else
                 TextButton(
                   onPressed: reset,
                   child: Text(t(data.resetLabel, 'Reset')),

@@ -30,6 +30,31 @@ class App {
     return _instance!;
   }
 
+  (ThemeMode, bool, int, int)? _lastLaunchTheme;
+
+  Future<void> syncLaunchTheme(
+    ThemeMode mode,
+    bool pureBlack,
+    Color light,
+    Color dark,
+  ) async {
+    final theme = (mode, pureBlack, light.toARGB32(), dark.toARGB32());
+    if (_lastLaunchTheme == theme) return;
+    _lastLaunchTheme = theme;
+    try {
+      await methodChannel.invokeMethod<void>('syncLaunchTheme', {
+        'mode': mode.name,
+        'pureBlack': pureBlack,
+        'light': theme.$3,
+        'dark': theme.$4,
+      });
+    } on MissingPluginException {
+      if (_lastLaunchTheme == theme) _lastLaunchTheme = null;
+    } on PlatformException {
+      if (_lastLaunchTheme == theme) _lastLaunchTheme = null;
+    }
+  }
+
   Future<String> getLauncherIcon() async =>
       (await methodChannel.invokeMethod<String>('getLauncherIcon'))!;
 

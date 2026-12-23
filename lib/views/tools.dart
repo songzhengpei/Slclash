@@ -17,7 +17,6 @@ import 'access.dart';
 import 'application_setting.dart';
 import 'backup_and_restore.dart';
 import 'config/advanced_page.dart';
-import 'config/config_dialogs.dart';
 import 'config/dns_page.dart';
 import 'config/network_page.dart';
 import 'config/override_labels.dart';
@@ -139,32 +138,25 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     });
   }
 
-  void _chooseLanguage(String? current) {
-    final labels = context.appLocalizations;
-    globalState.showCommonDialog<void>(
+  Future<void> _chooseLanguage(String? current) async {
+    // Empty selects the system locale. A dismissed radio dialog returns null.
+    final selected = await globalState.showCommonDialog<String>(
       context: context,
-      child: ConfigOptionDialog<String>(
-        title: labels.language,
+      child: OptionsDialog<String>(
+        renewal: false,
+        title: context.appLocalizations.language,
+        value: current ?? '',
         options: [
-          (
-            labels.defaultText,
-            settingsText(context, '跟随系统语言', 'Use device language'),
-            '',
-          ),
+          '',
           for (final locale in AppLocalizations.delegate.supportedLocales)
-            (
-              _localeLabel(locale.toString()),
-              locale.toLanguageTag(),
-              locale.toString(),
-            ),
+            locale.toString(),
         ],
-        selected: current ?? '',
-        onSelect: (selected) => ref
-            .read(appSettingProvider.notifier)
-            .update(
-              (s) => s.copyWith(locale: selected.isEmpty ? null : selected),
-            ),
+        textBuilder: _localeLabel,
       ),
+    );
+    if (!mounted || selected == null || selected == (current ?? '')) return;
+    ref.read(appSettingProvider.notifier).update(
+      (s) => s.copyWith(locale: selected.isEmpty ? null : selected),
     );
   }
 

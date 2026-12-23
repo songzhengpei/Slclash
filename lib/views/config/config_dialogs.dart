@@ -213,11 +213,13 @@ class _ConfigOptionDialogState<T> extends State<ConfigOptionDialog<T>> {
     final surge = SurgeTheme.of(context);
     final index = widget.options.indexWhere((o) => o.$3 == widget.selected);
     final highlight = Color.alphaBlend(
-      surge.primary.withValues(
-        alpha: surge.brightness == Brightness.dark ? .26 : .14,
-      ),
+      surge
+          .selectionInk(surge.card)
+          .withValues(alpha: surge.brightness == Brightness.dark ? .23 : .13),
       surge.card,
     );
+    final mark = surge.readableInk(surge.semantic.palette.check, highlight);
+    const radius = BorderRadius.all(Radius.circular(14));
     return CommonDialog(
       title: widget.title,
       renewal: true,
@@ -227,78 +229,104 @@ class _ConfigOptionDialogState<T> extends State<ConfigOptionDialog<T>> {
         onReset: widget.onReset,
       ),
       child: SurgeListSurface(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (i, (label, detail, value))
-                in widget.options.indexed) ...[
-              if (i > 0) Divider(height: 1, indent: 12, color: surge.separator),
-              Semantics(
-                key: i == index ? _selected : null,
-                selected: i == index,
-                inMutuallyExclusiveGroup: true,
-                child: SurgePressable(
-                  compact: true,
-                  onTap: () {
-                    Navigator.pop(context);
-                    widget.onSelect(value);
-                  },
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    color: i == index ? highlight : null,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 2,
-                            children: [
-                              Text(
-                                label,
-                                style:
-                                    (i == index
-                                            ? context.typography.cardTitle
-                                            : context.typography.rowTitle)
-                                        .copyWith(
-                                          color: i == index
-                                              ? surge.readableInk(
-                                                  surge.textPrimary,
-                                                  highlight,
-                                                )
-                                              : surge.textPrimary,
-                                        ),
-                              ),
-                              if (detail.trim().isNotEmpty && detail != label)
-                                Text(
-                                  detail,
-                                  style: context.typography.supporting.copyWith(
-                                    color: surge.readableInk(
-                                      surge.textSecondary,
-                                      i == index ? highlight : surge.card,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (i, (label, detail, value))
+                  in widget.options.indexed) ...[
+                if (i > 0) const SizedBox(height: 2),
+                Semantics(
+                  key: i == index ? _selected : null,
+                  selected: i == index,
+                  inMutuallyExclusiveGroup: true,
+                  child: SurgePressable(
+                    compact: true,
+                    borderRadius: radius,
+                    onTap: () {
+                      Navigator.pop(context);
+                      widget.onSelect(value);
+                    },
+                    child: ClipRRect(
+                      borderRadius: radius,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 50),
+                        color: i == index ? highlight : null,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
                         ),
-                        if (i == index)
-                          SlIcon(
-                            SurgeIcons.confirm,
-                            color: surge.selectionInk(highlight),
-                            size: 20,
-                          ),
-                      ],
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 2,
+                                children: [
+                                  Text(
+                                    label,
+                                    style:
+                                        (i == index
+                                                ? context.typography.cardTitle
+                                                : context.typography.rowTitle)
+                                            .copyWith(
+                                              color: i == index
+                                                  ? surge.selectionInk(
+                                                      highlight,
+                                                    )
+                                                  : surge.textPrimary,
+                                            ),
+                                  ),
+                                  if (detail.trim().isNotEmpty &&
+                                      detail != label)
+                                    Text(
+                                      detail,
+                                      style: context.typography.supporting
+                                          .copyWith(
+                                            color: surge.readableInk(
+                                              surge.textSecondary,
+                                              i == index
+                                                  ? highlight
+                                                  : surge.card,
+                                            ),
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox.square(
+                              dimension: 22,
+                              child: i != index
+                                  ? null
+                                  : DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: mark,
+                                      ),
+                                      child: Center(
+                                        child: SlIcon(
+                                          SurgeIcons.confirm,
+                                          color: surge.readableInk(
+                                            highlight,
+                                            mark,
+                                          ),
+                                          size: 15,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

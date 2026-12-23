@@ -30,15 +30,16 @@ class SettingsGroups extends StatelessWidget {
           children: [
             for (final (index, rows) in groups.indexed) ...[
               if (index > 0) const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 4, 7),
-                child: Text(
-                  titles[index],
-                  style: context.typography.sectionTitle.copyWith(
-                    color: surge.textSecondary,
+              if (titles[index].isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 7),
+                  child: Text(
+                    titles[index],
+                    style: context.typography.sectionTitle.copyWith(
+                      color: surge.textSecondary,
+                    ),
                   ),
                 ),
-              ),
               SurgeListSurface(
                 child: Column(
                   children: [
@@ -92,10 +93,7 @@ Widget settingsRow<T>(
       '退出时让应用在后台运行',
       'Keep the app in the background on exit',
     ),
-    SettingsGlyph.run => copy(
-      '打开应用时自动启动代理',
-      'Start the proxy when the app opens',
-    ),
+    SettingsGlyph.run => null,
     SettingsGlyph.hidden => copy(
       '仅在应用进入后台后隐藏',
       'Hide the app only after it enters the background',

@@ -8,9 +8,6 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/activity.dart';
-import 'package:fl_clash/views/tools_shortcuts.dart';
-import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/widgets/selection_check.dart' show useR53;
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
@@ -37,30 +34,6 @@ enum ResourceAutoUpdateMode {
     };
   }
 
-  String subtitle(BuildContext context) {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => context.appLocalizations.resourceManualOnly,
-      ResourceAutoUpdateMode.daily =>
-        context.appLocalizations.resourceDailyDesc,
-      ResourceAutoUpdateMode.everyThreeDays =>
-        context.appLocalizations.resourceThreeDaysDesc,
-      ResourceAutoUpdateMode.everySevenDays =>
-        context.appLocalizations.resourceSevenDaysDesc,
-    };
-  }
-
-  String statusText(BuildContext context) {
-    return switch (this) {
-      ResourceAutoUpdateMode.off => context.appLocalizations.manual,
-      ResourceAutoUpdateMode.daily =>
-        context.appLocalizations.resourceAutoDailyStatus,
-      ResourceAutoUpdateMode.everyThreeDays =>
-        context.appLocalizations.resourceAutoThreeDaysStatus,
-      ResourceAutoUpdateMode.everySevenDays =>
-        context.appLocalizations.resourceAutoSevenDaysStatus,
-    };
-  }
-
   static ResourceAutoUpdateMode fromName(String? name) {
     return ResourceAutoUpdateMode.values.firstWhere(
       (item) => item.name == name,
@@ -68,28 +41,6 @@ enum ResourceAutoUpdateMode {
     );
   }
 }
-
-const _newDefaultGeoXUrls = <String, String>{
-  'mmdb':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/geoip@release/Country.mmdb',
-  'geoip':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat',
-  'geosite':
-      'https://testingcf.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat',
-  'asn':
-      'https://testingcf.jsdelivr.net/gh/xishang0128/geoip@release/GeoLite2-ASN.mmdb',
-};
-
-const _oldDefaultGeoXUrls = <String, String>{
-  'mmdb':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
-  'geoip':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
-  'geosite':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
-  'asn':
-      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
-};
 
 @immutable
 class GeoItem {
@@ -135,47 +86,11 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
   ResourceAutoUpdateMode get _autoUpdateMode =>
       ResourceAutoUpdateMode.fromName(resourceUpdates.mode.value);
 
-  @override
-  void initState() {
-    super.initState();
-    resourceUpdates.mode.addListener(_modeChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _migrateGeoXUrls();
-      resourceUpdates.checkOnOpen(() => mounted);
-    });
-  }
-
-  @override
-  void dispose() {
-    resourceUpdates.mode.removeListener(_modeChanged);
-    super.dispose();
-  }
-
-  void _modeChanged() => setState(() {});
-
   Future<void> _setAutoUpdateMode(ResourceAutoUpdateMode mode) async {
     await globalState.safeRun<void>(
       () => resourceUpdates.setMode(mode.name),
       silence: false,
     );
-  }
-
-  void _migrateGeoXUrls() {
-    if (!mounted) return;
-    final config = ref.read(patchClashConfigProvider);
-    final map = Map<String, Object?>.from(config.geoXUrl.toJson());
-    var changed = false;
-    for (final entry in _oldDefaultGeoXUrls.entries) {
-      if (map[entry.key] == entry.value) {
-        map[entry.key] = _newDefaultGeoXUrls[entry.key];
-        changed = true;
-      }
-    }
-    if (!changed) return;
-    ref.read(patchClashConfigProvider.notifier).update((state) {
-      return state.copyWith(geoXUrl: GeoXUrl.fromJson(map));
-    });
   }
 
   Future<void> _handleUpdateItem(GeoItem item) => _manualUpdate(item.key);
@@ -201,51 +116,41 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
           title: context.appLocalizations.resourceAutoUpdate,
           materialPreview: useR45,
           appBarActions: const [],
-          body: useR45
-              ? ResourceSchedulePicker(
-                  value: _autoUpdateMode,
-                  onChanged: _setAutoUpdateMode,
-                  readMode: () => _autoUpdateMode,
-                )
-              : _ResourceAutoUpdateSheet(
-                  value: _autoUpdateMode,
-                  onChanged: _setAutoUpdateMode,
-                ),
+          body: ResourceSchedulePicker(
+            value: _autoUpdateMode,
+            onChanged: _setAutoUpdateMode,
+            readMode: () => _autoUpdateMode,
+          ),
         );
       },
     );
-  }
-
-  List<SlAppBarAction> _buildActions() {
-    if (useR45) return [resourceSyncAction(context, () => _handleUpdateAll())];
-    return [
-      SlAppBarOverflowAction(
-        tooltip: context.appLocalizations.more,
-        popup: CommonPopupMenu(
-          items: [
-            PopupMenuItemData(
-              icon: SurgeIcons.sync,
-              label: context.appLocalizations.sync,
-              onPressed: () => _handleUpdateAll(),
-            ),
-            PopupMenuItemData(
-              icon: SurgeIcons.schedule,
-              label: context.appLocalizations.autoUpdate,
-              onPressed: _showAutoUpdateSheet,
-            ),
-          ],
-        ),
-      ),
-    ];
   }
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     return CommonScaffold(
-      title: context.appLocalizations.resources,
       backgroundColor: surge.background,
-      appBarActions: _buildActions(),
+      appBar: AppBar(
+        backgroundColor: surge.background,
+        centerTitle: false,
+        titleSpacing: 4,
+        leading: SlAppBarIconButton(
+          icon: SurgeIcons.back,
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          onPressed: () => Navigator.maybePop(context),
+        ),
+        title: Text(
+          context.appLocalizations.resources,
+          style: context.typography.appBarTitle,
+        ),
+        actions: [
+          ResourceToolbar(
+            onSync: _handleUpdateAll,
+            onSchedule: _showAutoUpdateSheet,
+          ),
+        ],
+      ),
       body: ValueListenableBuilder(
         valueListenable: _updatingItems,
         builder: (_, updatingItems, _) {
@@ -255,16 +160,6 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
               bottom: SurgeBottomNavLayout.mainPageBottomPadding(context),
             ),
             children: [
-              if (useR45)
-                ResourceScheduleRow(
-                  description: _autoUpdateMode.subtitle(context),
-                  onTap: _showAutoUpdateSheet,
-                )
-              else
-                _ResourceStatusCard(
-                  mode: _autoUpdateMode,
-                  onTap: _showAutoUpdateSheet,
-                ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -289,86 +184,6 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _ResourceStatusCard extends StatelessWidget {
-  const _ResourceStatusCard({required this.mode, required this.onTap});
-
-  final ResourceAutoUpdateMode mode;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: SurgeCard(
-        shadow: false,
-        padding: EdgeInsets.zero,
-        child: SurgePressable(
-          onTap: onTap,
-          semanticLabel:
-              context.appLocalizations.openResourceAutoUpdateSettings,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: useR49 ? null : BoxDecoration(
-                    color: surge.textSecondary.withValues(alpha: 0.055),
-                    borderRadius: BorderRadius.circular(surge.radii.button),
-                  ),
-                  child: SlIcon(
-                    mode == ResourceAutoUpdateMode.off
-                        ? SurgeIcons.pause
-                        : SurgeIcons.update,
-                    size: useR49 ? 20 : 15,
-                    color: surge.textPrimary.withValues(alpha: 0.72),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        mode.statusText(context),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.typography.rowTitle.copyWith(
-                          color: surge.textPrimary,
-                        ),
-                      ),
-                      if (mode != ResourceAutoUpdateMode.off) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          mode.subtitle(context),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.typography.supporting.copyWith(
-                            color: surge.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SlIcon(
-                  SurgeIcons.chevronRight,
-                  size: 22,
-                  color: surge.textSecondary.withValues(alpha: 0.7),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -475,14 +290,18 @@ class _ResourceItemCard extends ConsumerWidget {
                 Container(
                   width: 34,
                   height: 34,
-                  decoration: useR49 ? null : BoxDecoration(
-                    color: surge.textSecondary.withValues(alpha: 0.055),
-                    borderRadius: BorderRadius.circular(surge.radii.menuRow),
-                    border: Border.all(
-                      color: surge.separator.withValues(alpha: 0.38),
-                      width: surge.spacing.hairline,
-                    ),
-                  ),
+                  decoration: useR49
+                      ? null
+                      : BoxDecoration(
+                          color: surge.textSecondary.withValues(alpha: 0.055),
+                          borderRadius: BorderRadius.circular(
+                            surge.radii.menuRow,
+                          ),
+                          border: Border.all(
+                            color: surge.separator.withValues(alpha: 0.38),
+                            width: surge.spacing.hairline,
+                          ),
+                        ),
                   child: SlIcon(
                     item.icon,
                     size: useR49 ? 21 : 17,
@@ -581,169 +400,6 @@ class _ResourceItemCard extends ConsumerWidget {
   }
 }
 
-class _ResourceAutoUpdateSheet extends StatefulWidget {
-  const _ResourceAutoUpdateSheet({
-    required this.value,
-    required this.onChanged,
-  });
-
-  final ResourceAutoUpdateMode value;
-  final Future<void> Function(ResourceAutoUpdateMode) onChanged;
-
-  @override
-  State<_ResourceAutoUpdateSheet> createState() =>
-      _ResourceAutoUpdateSheetState();
-}
-
-class _ResourceAutoUpdateSheetState extends State<_ResourceAutoUpdateSheet> {
-  late var _value = widget.value;
-  var _selection = 0;
-
-  Future<void> _select(ResourceAutoUpdateMode mode) async {
-    final selection = ++_selection;
-    setState(() => _value = mode);
-    await widget.onChanged(mode);
-    if (!mounted || selection != _selection) return;
-    final saved = ResourceAutoUpdateMode.fromName(resourceUpdates.mode.value);
-    if (_value != saved) setState(() => _value = saved);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        28 + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-            child: Text(
-              context.appLocalizations.updateFrequency,
-              style: context.typography.rowTitle.copyWith(
-                color: surge.textPrimary,
-              ),
-            ),
-          ),
-          Text(
-            context.appLocalizations.resourceUpdateTriggerHint,
-            style: context.typography.supporting.copyWith(
-              color: surge.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SurgeCard(
-            padding: EdgeInsets.zero,
-            borderRadius: 18,
-            shadow: true,
-            child: Column(
-              children: [
-                for (final mode in ResourceAutoUpdateMode.values)
-                  _ResourceSheetOption(
-                    icon: mode == ResourceAutoUpdateMode.off
-                        ? SurgeIcons.pause
-                        : SurgeIcons.update,
-                    title: mode.title(context),
-                    subtitle: mode.subtitle(context),
-                    selected: mode == _value,
-                    onTap: () => _select(mode),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ResourceSheetOption extends StatelessWidget {
-  const _ResourceSheetOption({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final foreground = selected ? surge.textPrimary : surge.textSecondary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: useR49 ? null : BoxDecoration(
-                  color: selected
-                      ? surge.primary.withValues(alpha: 0.1)
-                      : surge.textSecondary.withValues(alpha: 0.055),
-                  borderRadius: BorderRadius.circular(surge.radii.button),
-                  border: Border.all(
-                    color: surge.separator.withValues(alpha: 0.38),
-                    width: surge.spacing.hairline,
-                  ),
-                ),
-                child: SlIcon(icon, size: useR49 ? 20 : 15, color: foreground),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.typography.rowTitle.copyWith(
-                        color: surge.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.typography.supporting.copyWith(
-                        color: surge.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              SurgeSelectIndicator(
-                selected: selected,
-                size: 18,
-                iconSize: 12,
-                showCheck: false,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class UpdateGeoUrlFormDialog extends StatefulWidget {
   final String title;
   final String url;
@@ -813,72 +469,6 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
             onSubmit: _handleUpdate,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class ResourceScheduleRow extends StatelessWidget {
-  const ResourceScheduleRow({
-    super.key,
-    required this.description,
-    required this.onTap,
-  });
-  final String description;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 11),
-      child: SurgeListSurface(
-        child: SurgePressable(
-          onTap: onTap,
-          scaleFeedback: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            child: Row(
-              children: [
-                CustomPaint(
-                  size: const Size.square(24),
-                  painter: ToolsShortcutGlyph(
-                    PageLabel.resources,
-                    surge.textPrimary,
-                    ToolsShortcutGlyph.accentOf(context, PageLabel.resources)!,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        context.appLocalizations.autoUpdate,
-                        style: context.typography.toolTileTitle.copyWith(
-                          color: surge.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        description,
-                        style: context.typography.supporting.copyWith(
-                          color: surge.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SlIcon(
-                  SurgeIcons.chevronRight,
-                  size: 19,
-                  color: surge.textSecondary,
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -978,14 +568,29 @@ class ResourceDataRow extends StatelessWidget {
   }
 }
 
-SlAppBarIconAction resourceSyncAction(
-  BuildContext context,
-  VoidCallback onSync,
-) => SlAppBarIconAction(
-  icon: SurgeIcons.sync,
-  tooltip: context.appLocalizations.sync,
-  onPressed: onSync,
-);
+class ResourceToolbar extends StatelessWidget {
+  const ResourceToolbar({
+    super.key,
+    required this.onSync,
+    required this.onSchedule,
+  });
+  final VoidCallback onSync;
+  final VoidCallback onSchedule;
+
+  @override
+  Widget build(BuildContext context) => SurgeManagementToolbar(
+    label: context.appLocalizations.resourceAutoUpdate,
+    onManage: onSchedule,
+    leading: (ink) => ManagementButton(
+      tooltip: context.appLocalizations.sync,
+      icon: CustomPaint(
+        size: const Size.square(20),
+        painter: ManagementSync(ink),
+      ),
+      onTap: onSync,
+    ),
+  );
+}
 
 class ResourceSchedulePicker extends StatefulWidget {
   const ResourceSchedulePicker({
@@ -993,9 +598,7 @@ class ResourceSchedulePicker extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.readMode,
-    this.renewal = useR53,
   });
-  final bool renewal;
   final ResourceAutoUpdateMode value;
   final FutureOr<void> Function(ResourceAutoUpdateMode) onChanged;
   final ResourceAutoUpdateMode Function()? readMode;
@@ -1019,10 +622,6 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final strings = context.appLocalizations;
-    final secondary = context.typography.supporting.copyWith(
-      color: surge.textSecondary,
-    );
     final radius = BorderRadius.circular(20);
     final selectedSurface =
         sheetGlassDecoration(
@@ -1040,7 +639,6 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
       return Semantics(
         selected: selected,
         inMutuallyExclusiveGroup: true,
-        hint: mode.subtitle(context),
         child: SurgePressable(
           scaleFeedback: false,
           borderRadius: radius,
@@ -1064,67 +662,39 @@ class _ResourceSchedulePickerState extends State<ResourceSchedulePicker> {
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-            child: OverflowBar(
-              alignment: MainAxisAlignment.spaceBetween,
-              spacing: 8,
-              overflowSpacing: 4,
-              children: [
-                Text(
-                  strings.updateFrequency,
-                  style: context.typography.rowTitle.copyWith(
-                    color: surge.textPrimary,
+      child: DecoratedBox(
+        decoration: managementSurfaceDecoration(
+          context,
+        ).copyWith(borderRadius: BorderRadius.circular(24)),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              const modes = ResourceAutoUpdateMode.values;
+              final width = bounds.maxWidth / modes.length;
+              final vertical = modes.any((mode) {
+                final painter = TextPainter(
+                  text: TextSpan(
+                    text: mode.title(context),
+                    style: context.typography.selectedModeTabLabel,
                   ),
-                ),
-                Text(strings.resourceUpdateTriggerHint, style: secondary),
-              ],
-            ),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  textDirection: Directionality.of(context),
+                )..layout();
+                final tooWide = painter.width + 12 > width;
+                painter.dispose();
+                return tooWide;
+              });
+              return vertical
+                  ? Column(children: modes.map(option).toList())
+                  : Row(
+                      children: [
+                        for (final mode in modes) Expanded(child: option(mode)),
+                      ],
+                    );
+            },
           ),
-          DecoratedBox(
-            decoration: managementSurfaceDecoration(
-              context,
-            ).copyWith(borderRadius: BorderRadius.circular(24)),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: LayoutBuilder(
-                builder: (context, bounds) {
-                  const modes = ResourceAutoUpdateMode.values;
-                  final width = bounds.maxWidth / modes.length;
-                  final vertical = modes.any((mode) {
-                    final painter = TextPainter(
-                      text: TextSpan(
-                        text: mode.title(context),
-                        style: context.typography.selectedModeTabLabel,
-                      ),
-                      textScaler: MediaQuery.textScalerOf(context),
-                      textDirection: Directionality.of(context),
-                    )..layout();
-                    final tooWide = painter.width + 12 > width;
-                    painter.dispose();
-                    return tooWide;
-                  });
-                  return vertical
-                      ? Column(children: modes.map(option).toList())
-                      : Row(
-                          children: [
-                            for (final mode in modes)
-                              Expanded(child: option(mode)),
-                          ],
-                        );
-                },
-              ),
-            ),
-          ),
-          if (!widget.renewal)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-              child: Text(_value.subtitle(context), style: secondary),
-            ),
-        ],
+        ),
       ),
     );
   }

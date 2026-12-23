@@ -121,10 +121,16 @@ class SurgeDialogActionButton extends StatelessWidget {
         ? (onPressed == null
               ? surge.primary.withValues(alpha: 0.24)
               : surge.primary)
-        : surge.fill.withValues(alpha: 0.82);
+        : Color.alphaBlend(
+            surge.textPrimary.withValues(
+              alpha: surge.brightness == Brightness.dark ? .22 : .135,
+            ),
+            surge.card,
+          );
     final foreground = primary
         ? surge.onPrimary.withValues(alpha: onPressed == null ? 0.62 : 1)
-        : surge.textPrimary.withValues(alpha: onPressed == null ? 0.42 : 1);
+        : surge.readableInk(surge.textPrimary, background, minimum: 5.5)
+            .withValues(alpha: onPressed == null ? 0.42 : 1);
     return Expanded(
       child: SizedBox(
         height: 45,
@@ -135,6 +141,10 @@ class SurgeDialogActionButton extends StatelessWidget {
             minimumSize: const Size.fromHeight(45),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             backgroundColor: background,
+            side: primary ? null : BorderSide(
+              color: surge.textPrimary.withValues(alpha: .18),
+              width: surge.spacing.hairline,
+            ),
             foregroundColor: foreground,
             disabledBackgroundColor: background,
             disabledForegroundColor: foreground,

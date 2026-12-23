@@ -25,7 +25,6 @@ class McpSettingsPage extends ConsumerWidget {
     final typography = context.typography;
     final rowTitle = typography.rowTitle.copyWith(color: surge.textPrimary);
     final detail = typography.supporting.copyWith(color: surge.textSecondary);
-    final logs = ref.watch(mcpLogCountProvider);
     final lan = settings.allowLan;
     final protected = settings.bearerToken.isNotEmpty;
     final port = settings.port;
@@ -41,13 +40,6 @@ class McpSettingsPage extends ConsumerWidget {
         state.ready ? t('未开启', 'Off') : t('正在读取设置…', 'Loading settings…'),
       McpStatus.error => state.error ?? t('启动失败', 'Failed to start'),
     };
-    final warning = lan && !protected
-        ? t(
-            '当前局域网免密访问，可远程操控代理与修改配置，且应用重启后不会自动开启；仅建议在可信 Wi-Fi 下使用',
-            'Anyone on the LAN can control the proxy and change settings without a token. '
-                'The service stays off after an app restart. Use only on trusted Wi-Fi.',
-          )
-        : null;
     final portTitle = t('监听端口', 'Listening port');
     final tokenTitle = t('访问密钥', 'Access token');
 
@@ -118,7 +110,7 @@ class McpSettingsPage extends ConsumerWidget {
       indent: 16,
     );
     return CommonScaffold(
-      title: t('AI / MCP 服务', 'AI / MCP service'),
+      title: t('MCP 服务', 'MCP service'),
       backgroundColor: surge.background,
       body: ListView(
         padding: EdgeInsets.only(
@@ -128,7 +120,6 @@ class McpSettingsPage extends ConsumerWidget {
         children: [
           SurgeSection(
             title: t('连接设置', 'Connection'),
-            footer: warning,
             children: [
               toggle(
                 t('启用 MCP 服务', 'Enable MCP'),
@@ -159,10 +150,6 @@ class McpSettingsPage extends ConsumerWidget {
           ),
           SurgeSection(
             title: t('接入桌面端', 'Desktop connection'),
-            footer: t(
-              '${controller.toolCount} 个工具 · ${controller.promptCount} 个诊断模板 · 已缓存 $logs 条日志',
-              '${controller.toolCount} tools · ${controller.promptCount} prompts · $logs buffered logs',
-            ),
             children: [
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -184,20 +171,11 @@ class McpSettingsPage extends ConsumerWidget {
               divider,
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                minTileHeight: protected ? 64 : 52,
+                minTileHeight: 52,
                 title: Text(
                   t('复制 MCP 配置 JSON', 'Copy MCP JSON'),
                   style: rowTitle,
                 ),
-                subtitle: protected
-                    ? Text(
-                        t(
-                          '包含访问密钥，请勿分享',
-                          'Includes your token. Keep it private.',
-                        ),
-                        style: detail,
-                      )
-                    : null,
                 trailing: icon,
                 enabled: state.ready,
                 onTap: () => copy(controller.copyableClientConfig()),

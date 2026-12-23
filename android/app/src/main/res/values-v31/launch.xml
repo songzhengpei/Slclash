@@ -1,0 +1,3 @@
+<resources>
+    <bool name="disable_launch_preview">false</bool>
+</resources>

@@ -178,6 +178,8 @@ enum ToolSymbol {
   log,
   warning,
   clear,
+  appearance,
+  launcher,
   color,
   text,
 }
@@ -452,6 +454,26 @@ class _SymbolPainter extends CustomPainter {
             ..moveTo(12, 9)
             ..lineTo(12, 14),
         );
+      case ToolSymbol.appearance:
+        draw(
+          Path()
+            ..moveTo(11, 2.5)
+            ..cubicTo(6, 2, 2.4, 5.6, 2.4, 10)
+            ..cubicTo(2.4, 18.7, 14.6, 20.8, 17.5, 12.2)
+            ..cubicTo(11.4, 13.6, 7.4, 7.3, 11, 2.5)
+            ..close(),
+        );
+        draw(
+          Path()
+            ..moveTo(15.5, 2.6)
+            ..lineTo(15.5, 7.4)
+            ..moveTo(13.1, 5)
+            ..lineTo(17.9, 5),
+          true,
+        );
+      case ToolSymbol.launcher:
+        box(2.5, 2.5, 17.5, 17.5, 4.5);
+        canvas.drawCircle(const Offset(10, 10), 3.25, pen..color = accent);
       case ToolSymbol.color:
         canvas.drawCircle(const Offset(10, 10), 7.6, pen);
         draw(
@@ -463,15 +485,19 @@ class _SymbolPainter extends CustomPainter {
       case ToolSymbol.text:
         draw(
           Path()
-            ..moveTo(2, 16)
-            ..lineTo(7.5, 3)
-            ..lineTo(13, 16)
-            ..moveTo(4, 11.5)
-            ..lineTo(11, 11.5)
-            ..moveTo(14, 6)
-            ..lineTo(18, 6)
-            ..moveTo(16, 6)
-            ..lineTo(16, 13),
+            ..moveTo(1.5, 16)
+            ..lineTo(6.8, 3.5)
+            ..lineTo(12, 16)
+            ..moveTo(3.6, 11.3)
+            ..lineTo(10, 11.3),
+        );
+        draw(
+          Path()
+            ..moveTo(12.2, 8)
+            ..lineTo(18.4, 8)
+            ..moveTo(15.3, 8)
+            ..lineTo(15.3, 16),
+          true,
         );
     }
   }

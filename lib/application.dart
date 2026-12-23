@@ -12,6 +12,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/phase4_perf.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/agent/mcp_controller.dart';
+import 'package:fl_clash/services/resources/resource_update_scheduler.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
@@ -211,6 +212,12 @@ class ApplicationState extends ConsumerState<Application> {
           brightness: Brightness.dark,
           themeProps: themeProps,
         );
+        app?.syncLaunchTheme(
+          themeProps.themeMode,
+          themeProps.pureBlack,
+          light.scaffoldBackgroundColor,
+          dark.scaffoldBackgroundColor,
+        );
         final overlaySurge =
             (currentBrightness == Brightness.dark ? dark : light)
                 .extension<SurgeTheme>()!;
@@ -262,6 +269,7 @@ class ApplicationState extends ConsumerState<Application> {
         // The application owns the listener. Closing the settings page keeps
         // MCP running, while disposal releases the auto-disposed provider.
         ref.listenManual(mcpControllerProvider, (_, _) {});
+        ref.listenManual(resourceUpdateSchedulerProvider, (_, _) {});
       } else {
         exit(0);
       }

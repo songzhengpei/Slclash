@@ -71,7 +71,7 @@ class CustomContent extends ConsumerWidget {
         if (renewal)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
               child: SurgeListSurface(
                 child: Column(
                   children: [

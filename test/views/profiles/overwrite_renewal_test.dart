@@ -207,13 +207,25 @@ void main() {
     tester,
   ) async {
     final c = await _mount(tester, _home);
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -190),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(OverwriteLibraryHeader), findsNWidgets(2));
     expect(find.text('全局附加规则'), findsOneWidget);
     expect(find.text('本订阅附加规则'), findsOneWidget);
     expect(find.text('example.org'), findsWidgets);
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, 300),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('脚本'));
     await tester.pumpAndSettle();
     expect(c.read(profileProvider(7))?.overwriteType, OverwriteType.standard);
     expect(find.text('生效中 · 标准'), findsOneWidget);
+    expect(find.byType(OverwriteLibraryHeader), findsOneWidget);
     expect(find.text('覆写脚本库'), findsOneWidget);
     expect(find.text('当前脚本 · 本地分流'), findsNothing);
     await tester.tap(find.text('启用脚本'));
@@ -238,7 +250,10 @@ void main() {
     'global enable state follows disabled IDs without editing the rule',
     (tester) async {
       final c = await _mount(tester, _home);
-      expect(find.byType(AddedRulesView), findsNWidgets(2));
+      expect(
+        find.byType(AddedRulesView, skipOffstage: false),
+        findsNWidgets(2),
+      );
       await tester.tap(find.byType(SurgeSwitch).at(1));
       await tester.pumpAndSettle();
       expect(c.read(profileDisabledRuleIdsProvider(7)).value, isEmpty);

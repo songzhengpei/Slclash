@@ -45,17 +45,30 @@ data class ExtendedNotificationParams(
     val onlyStatisticsProxy: Boolean,
     val contentText: String,
     val stopData: String?,
+    val accent: Int,
 )
 
-val NotificationParams.extended: ExtendedNotificationParams
-    get() = ExtendedNotificationParams(
+private fun NotificationParams.extended(accent: Int) = ExtendedNotificationParams(
         title, stopText, onlyStatisticsProxy, Core.getSpeedTrafficText(onlyStatisticsProxy),
-        State.snapshot.notificationStopData(),
+        State.snapshot.notificationStopData(), accent,
     )
 
 class NotificationModule(private val service: Service) : Module() {
     companion object {
         const val REFRESH_INTERVAL_MILLIS = 10_000L
+        const val ICON_CHANGED = "com.follow.clash.LAUNCHER_ICON_CHANGED"
+
+        internal fun accentForAlias(alias: String?): Int = when (alias?.substringAfterLast("Launcher")?.take(2)) {
+            "04" -> 0xff00867d.toInt()
+            "06" -> 0xff586985.toInt()
+            "09" -> 0xffd91046.toInt()
+            "10" -> 0xfffa682d.toInt()
+            else -> 0xff515ae7.toInt()
+        }
+
+        private fun accent(service: Service) = accentForAlias(runCatching {
+            service.packageManager.getLaunchIntentForPackage(service.packageName)?.component?.className
+        }.getOrNull())
 
         fun showLoadingNotification(service: Service) {
             val intent = Intent().setComponent(Components.MAIN_ACTIVITY)
@@ -64,6 +77,7 @@ class NotificationModule(private val service: Service) : Module() {
                 GlobalState.NOTIFICATION_CHANNEL,
             ).apply {
                 setSmallIcon(R.drawable.ic_service)
+                setColor(accent(service))
                 setContentTitle(ServiceLabels.brand)
                 setContentText(ServiceLabels.startingService)
                 setContentIntent(intent.toPendingIntent)
@@ -92,17 +106,23 @@ class NotificationModule(private val service: Service) : Module() {
                 emit(isScreenOn())
             }
 
-            update(State.notificationParamsFlow.value?.extended ?: NotificationParams().extended, true)
+            val initialAccent = accent(service)
+            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initialAccent), true)
+            // The VPN runs in another process. Resolve the enabled alias only
+            // at startup and on changes, never on the traffic ticker.
+            val accents = service.receiveBroadcastFlow {
+                addAction(ICON_CHANGED)
+            }.map { accent(service) }.onStart { emit(initialAccent) }
 
             val ticks = tickerFlow(REFRESH_INTERVAL_MILLIS).onEach {
                 Phase4Mark.emit("notification_tick")
             }
             combine(
-                ticks, State.notificationParamsFlow, screenFlow
-            ) { _, params, screenOn ->
+                ticks, State.notificationParamsFlow, screenFlow, accents
+            ) { _, params, screenOn, color ->
                 if (screenOn && params != null) {
                     Phase4Mark.emit("notification_evaluated", mapOf("screen_on" to true))
-                    params.extended
+                    params.extended(color)
                 } else {
                     null
                 }
@@ -158,6 +178,7 @@ class NotificationModule(private val service: Service) : Module() {
 
         val notification = with(notificationBuilder) {
             setPriority(resolvePriority(forceForeground))
+            setColor(params.accent)
             setContentTitle(params.title)
             setContentText(params.contentText)
             clearActions()

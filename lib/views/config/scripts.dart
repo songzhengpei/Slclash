@@ -265,11 +265,13 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: OverwriteSectionHeader(
+          child: OverwriteLibraryHeader(
+            icon: SurgeIcons.code,
+            count: scripts.length,
             label: overwriteCopy(context, '覆写脚本库', 'Override scripts'),
             actions: [
-              OverwriteTextButton(
-                label: context.appLocalizations.add,
+              OverwriteIconButton(
+                icon: SurgeIcons.add,
                 onPressed: _handleToEditor,
               ),
             ],
@@ -341,8 +343,8 @@ class ScriptSummaryRow extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final labels = context.appLocalizations;
     return AdvancedListRow(
-      index: index,
-      count: count,
+      index: index + 1,
+      count: count + 1,
       selected: selected,
       child: Row(
         children: [

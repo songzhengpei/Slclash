@@ -191,6 +191,11 @@ void main() {
     expect(controller.page, 3);
     expect(progress.value, isNull);
     select(PageLabel.dashboard);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(controller.page, inExclusiveRange(0, 3));
+    expect(progress.value, isNotNull);
+    await tester.pumpAndSettle();
     expect(controller.page, 0);
     expect(progress.value, isNull);
     settings.update((value) => value.copyWith(isAnimateToPage: true));

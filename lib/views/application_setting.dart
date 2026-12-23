@@ -56,31 +56,6 @@ class UsageItem extends ConsumerWidget {
   }
 }
 
-class MinimizeItem extends ConsumerWidget {
-  const MinimizeItem({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final minimizeOnExit = ref.watch(
-      appSettingProvider.select((state) => state.minimizeOnExit),
-    );
-    final tile = ListItem.switchItem(
-      title: Text(appLocalizations.minimizeOnExit),
-      subtitle: Text(appLocalizations.minimizeOnExitDesc),
-      delegate: SwitchDelegate(
-        value: minimizeOnExit,
-        onChanged: (bool value) {
-          ref
-              .read(appSettingProvider.notifier)
-              .update((state) => state.copyWith(minimizeOnExit: value));
-        },
-      ),
-    );
-    return settingsRow(context, SettingsGlyph.minimize, tile);
-  }
-}
-
 class AutoLaunchItem extends ConsumerWidget {
   const AutoLaunchItem({super.key});
 
@@ -134,13 +109,15 @@ class AutoRunItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
     final autoRun = ref.watch(
       appSettingProvider.select((state) => state.autoRun),
     );
     final tile = ListItem.switchItem(
-      title: Text(appLocalizations.autoRun),
-      subtitle: Text(appLocalizations.autoRunDesc),
+      title: Text(
+        Localizations.localeOf(context).languageCode == 'zh'
+            ? '打开应用时启动代理'
+            : 'Start proxy when opening the app',
+      ),
       delegate: SwitchDelegate(
         value: autoRun,
         onChanged: (bool value) {
@@ -179,31 +156,6 @@ class HiddenItem extends ConsumerWidget {
   }
 }
 
-class AnimateTabItem extends ConsumerWidget {
-  const AnimateTabItem({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final isAnimateToPage = ref.watch(
-      appSettingProvider.select((state) => state.isAnimateToPage),
-    );
-    final tile = ListItem.switchItem(
-      title: Text(appLocalizations.tabAnimation),
-      subtitle: Text(appLocalizations.tabAnimationDesc),
-      delegate: SwitchDelegate(
-        value: isAnimateToPage,
-        onChanged: (value) {
-          ref
-              .read(appSettingProvider.notifier)
-              .update((state) => state.copyWith(isAnimateToPage: value));
-        },
-      ),
-    );
-    return settingsRow(context, SettingsGlyph.animate, tile);
-  }
-}
-
 class AutoCheckUpdateItem extends ConsumerWidget {
   const AutoCheckUpdateItem({super.key});
 
@@ -236,31 +188,30 @@ class ApplicationSettingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (renewal && system.isAndroid) {
-      final zh = Localizations.localeOf(context).languageCode == 'zh';
+    if (renewal) {
       return CommonScaffold(
         title: context.appLocalizations.application,
         body: SettingsGroups(
-          titles: [
-            zh ? '启动与显示' : 'Startup & display',
-            zh ? '连接与维护' : 'Connections & maintenance',
-          ],
+          titles: const [''],
           groups: const [
-            [MinimizeItem(), AutoRunItem(), HiddenItem(), AnimateTabItem()],
-            [CloseConnectionsItem(), UsageItem(), AutoCheckUpdateItem()],
+            [
+              AutoRunItem(),
+              HiddenItem(),
+              CloseConnectionsItem(),
+              UsageItem(),
+              AutoCheckUpdateItem(),
+            ],
           ],
         ),
       );
     }
     final List<Widget> items = [
-      const MinimizeItem(),
       if (system.isDesktop) ...[
         const AutoLaunchItem(),
         const SilentLaunchItem(),
       ],
       const AutoRunItem(),
       if (system.isAndroid) ...[const HiddenItem()],
-      const AnimateTabItem(),
       const CloseConnectionsItem(),
       const UsageItem(),
       const AutoCheckUpdateItem(),

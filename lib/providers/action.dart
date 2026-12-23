@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fl_clash/services/resources/resource_update_scheduler.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart' show showSettingsMessage;
 import 'package:crypto/crypto.dart';
@@ -1284,6 +1285,7 @@ class SetupAction extends _$SetupAction {
       final observedState = observedSession['state'];
       if (observedState is String) {
         _nativeSession = observedSession;
+        resourceNativeSession.value = observedSession;
         if (overviewChartEnabled &&
             (observedState == 'STOPPED' || observedState == 'PAUSED')) {
           unawaited(dashboardRecorder.flush(stopped: observedState == 'STOPPED'));
@@ -3061,7 +3063,7 @@ class SystemAction extends _$SystemAction {
 
   Future<void> handleBackOrExit() async {
     if (ref.read(backBlockProvider)) return;
-    if (ref.read(appSettingProvider).minimizeOnExit) {
+    if (system.isAndroid || ref.read(appSettingProvider).minimizeOnExit) {
       await system.back();
     } else {
       await handleExit();

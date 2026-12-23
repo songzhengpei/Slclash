@@ -1,3 +1,4 @@
+import 'launcher_icon.dart';
 import 'tool_detail.dart';
 import 'dart:async';
 
@@ -131,11 +132,7 @@ class AboutView extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
                       child: Column(
                         children: [
-                          Image.asset(
-                            'assets/images/icon.png',
-                            width: 76,
-                            height: 76,
-                          ),
+                          const CurrentLauncherIcon(size: 76),
                           const SizedBox(height: 12),
                           Text(
                             appName,
@@ -227,11 +224,7 @@ class AboutView extends StatelessWidget {
                             return _DeveloperModeDetector(
                               child: Row(
                                 children: [
-                                  Image.asset(
-                                    'assets/images/icon.png',
-                                    width: 58,
-                                    height: 58,
-                                  ),
+                                  const CurrentLauncherIcon(size: 58),
                                   const SizedBox(width: 14),
                                   Expanded(
                                     child: Column(

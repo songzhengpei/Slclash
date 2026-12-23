@@ -16,7 +16,7 @@ const _intervals = {
 };
 const _backoffMinutes = [15, 30, 60, 120, 240, 360];
 
-/// Shared by all resource pages. The caller checks on entry only. Subscription
+/// Shared by manual actions and the session scheduler. Subscription
 /// geo-update-interval is not an override for this local calendar-day plan.
 class ResourceUpdatePlan {
   ResourceUpdatePlan({
@@ -80,7 +80,7 @@ class ResourceUpdatePlan {
 
   Future<void> setMode(String name) {
     if (!_intervals.containsKey(name)) throw ArgumentError.value(name);
-    // Invalidate an opening check before waiting on disk, even for off -> on.
+    // Invalidate an automatic check before waiting on disk, even for off -> on.
     _generation++;
     final save = _writes.then((_) async {
       try {

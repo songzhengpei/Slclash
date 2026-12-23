@@ -86,22 +86,23 @@ Future<void> _tap(WidgetTester tester, String label) async {
 
 void main() {
   testWidgets(
-    'MCP defaults, LAN warning and token generation, cancellation and clearing',
+    'MCP keeps independent switches and token controls without footers',
     (tester) async {
       final container = await _mount(tester);
       McpSettings settings() => container.read(mcpControllerProvider).settings;
+      expect(find.text('MCP 服务'), findsOneWidget);
       expect(find.text('未开启'), findsOneWidget);
       expect(find.byType(Switch), findsNWidgets(2));
       expect(
         find.bySemanticsLabel(RegExp('127\\.0\\.0\\.1:17899/mcp')),
         findsOneWidget,
       );
-      expect(find.textContaining('13 个工具 · 4 个诊断模板'), findsOneWidget);
+      expect(find.textContaining('13 个工具 · 4 个诊断模板'), findsNothing);
       await _tap(tester, '允许局域网访问');
       expect(settings().allowLan, true);
       expect(settings().enabled, false);
       expect(find.text('192.168.10.111'), findsOneWidget);
-      expect(find.textContaining('可远程操控代理与修改配置，且应用重启后不会自动开启'), findsOneWidget);
+      expect(find.textContaining('可远程操控代理与修改配置，且应用重启后不会自动开启'), findsNothing);
       await _tap(tester, '访问密钥');
       await _tap(tester, '生成随机密钥');
       expect(
@@ -112,6 +113,7 @@ void main() {
       final token = settings().bearerToken;
       expect(token, hasLength(32));
       expect(find.text(token), findsNothing);
+      expect(find.text('包含访问密钥，请勿分享'), findsNothing);
       expect(find.text('••••••'), findsOneWidget);
       expect(find.textContaining('当前局域网免密访问'), findsNothing);
       await _tap(tester, '访问密钥');
@@ -122,7 +124,7 @@ void main() {
       await _tap(tester, '清空');
       await _tap(tester, '保存');
       expect(settings().bearerToken, isEmpty);
-      expect(find.textContaining('当前局域网免密访问'), findsOneWidget);
+      expect(find.textContaining('当前局域网免密访问'), findsNothing);
     },
   );
 

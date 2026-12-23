@@ -8,6 +8,7 @@ import 'package:fl_clash/views/connection/item.dart';
 import 'package:fl_clash/views/logs.dart';
 import 'package:fl_clash/views/resources.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
@@ -77,7 +78,7 @@ Widget list(List<Widget> children) => Padding(
 Widget resources(VoidCallback edit, VoidCallback sync, VoidCallback schedule) =>
     Column(
       children: [
-        ResourceScheduleRow(description: '满七天后首次打开自动更新', onTap: schedule),
+        ResourceToolbar(onSync: sync, onSchedule: schedule),
         list([
           for (final name in ['GEOIP', 'GEOSITE', 'MMDB', 'ASN'])
             ResourceDataRow(
@@ -94,25 +95,27 @@ Widget resources(VoidCallback edit, VoidCallback sync, VoidCallback schedule) =>
 
 void main() {
   testWidgets(
-    'resource toolbar exposes sync directly without a second schedule entry',
+    'resource toolbar groups manual sync and auto update in one capsule',
     (tester) async {
-      var taps = 0;
+      final taps = <String>[];
       await mount(
         tester,
-        Builder(
-          builder: (context) => SlAppBarActionsRenderer(
-            actions: [resourceSyncAction(context, () => taps++)],
-          ),
+        ResourceToolbar(
+          onSync: () => taps.add('sync'),
+          onSchedule: () => taps.add('schedule'),
         ),
       );
-      expect(find.byIcon(SurgeIcons.schedule), findsNothing);
-      await tester.tap(find.byIcon(SurgeIcons.sync));
-      expect(taps, 1);
+      expect(find.byType(SurgeManagementToolbar), findsOneWidget);
+      final buttons = find.byType(ManagementButton);
+      expect(buttons, findsNWidgets(2));
+      await tester.tap(buttons.first);
+      await tester.tap(buttons.last);
+      expect(taps, ['sync', 'schedule']);
     },
   );
 
   testWidgets(
-    'frequency selection stays open, describes the new value and uses a single glass sheet',
+    'frequency selection stays open without redundant captions and uses a single glass sheet',
     (tester) async {
       final choices = <ResourceAutoUpdateMode>[];
       await mount(
@@ -135,13 +138,13 @@ void main() {
       );
       expect(find.byType(BackdropFilter), findsOneWidget);
       expect(find.byType(SurgeSelectIndicator), findsNothing);
-      expect(find.text('满七天后首次打开自动更新'), findsOneWidget);
+      expect(find.text('满七天后首次打开自动更新'), findsNothing);
       await tester.tap(find.text('每日'));
       await tester.pumpAndSettle();
-      expect(find.text('每天首次打开资源页自动更新'), findsOneWidget);
+      expect(find.text('每天首次打开资源页自动更新'), findsNothing);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
-      expect(find.text('仅手动更新资源文件'), findsOneWidget);
+      expect(find.text('仅手动更新资源文件'), findsNothing);
       expect(choices, [
         ResourceAutoUpdateMode.daily,
         ResourceAutoUpdateMode.off,
@@ -157,7 +160,6 @@ void main() {
     await mount(
       tester,
       ResourceSchedulePicker(
-        renewal: true,
         value: ResourceAutoUpdateMode.everySevenDays,
         onChanged: choices.add,
       ),
@@ -167,10 +169,10 @@ void main() {
     for (final mode in ResourceAutoUpdateMode.values) {
       await tester.tap(find.text(mode.title(context)));
       await tester.pumpAndSettle();
-      expect(find.text(mode.subtitle(context)), findsNothing);
+      expect(find.byType(Text), findsNWidgets(4));
       expect(choices.last, mode);
     }
-    expect(find.text('首次打开资源页时触发'), findsOneWidget);
+    expect(find.text('首次打开资源页时触发'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -259,7 +261,7 @@ void main() {
       width: 320,
       scale: 1.4,
     );
-    await tester.tap(find.text('满七天后首次打开自动更新'));
+    await tester.tap(find.byType(ManagementButton).last);
     await tester.tap(find.byIcon(SurgeIcons.edit).first);
     await tester.tap(find.byIcon(SurgeIcons.sync).first);
     expect(events, ['schedule', 'edit', 'sync']);

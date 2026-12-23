@@ -1,6 +1,7 @@
 package com.follow.clash
 
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.util.Log
 import com.follow.clash.plugins.AppPlugin
@@ -17,6 +18,7 @@ class HostActivity : FlutterActivity(),
     CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        window.setBackgroundDrawable(ColorDrawable(LaunchTheme.background(this)))
         super.onCreate(savedInstanceState)
         if (Phase4PerfGate.enabled(this)) {
             handlePhase4Intent(intent)

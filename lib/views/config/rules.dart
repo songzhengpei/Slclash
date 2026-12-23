@@ -119,7 +119,9 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       child: SliverMainAxisGroup(
         slivers: [
           SliverToBoxAdapter(
-            child: OverwriteSectionHeader(
+            child: OverwriteLibraryHeader(
+              icon: widget.shared ? SurgeIcons.network : SurgeIcons.profileFile,
+              count: rules.length,
               label: label,
               actions: [
                 if (_editing) ...[
@@ -148,7 +150,7 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
                       label: overwriteCopy(context, '多选', 'Select'),
                       onPressed: () => setState(() => _editing = true),
                     ),
-                  OverwriteTextButton(label: labels.add, onPressed: _edit),
+                  OverwriteIconButton(icon: SurgeIcons.add, onPressed: _edit),
                 ],
               ],
             ),
@@ -267,8 +269,8 @@ class AddedRuleRow extends StatelessWidget {
       color: surge.textPrimary,
     );
     return AdvancedListRow(
-      index: index,
-      count: count,
+      index: index + 1,
+      count: count + 1,
       selected: selected,
       child: Row(
         children: [

@@ -29,6 +29,7 @@ Future<ProviderContainer> _mount(
   Widget page, {
   bool large = false,
   bool bound = false,
+  SurgeTheme? palette,
 }) async {
   final size = Size(large ? 320 : 384, 803);
   await tester.binding.setSurfaceSize(size);
@@ -66,7 +67,11 @@ Future<ProviderContainer> _mount(
           textTheme: text,
           extensions: [
             SurgeTypography.fromTextTheme(text),
-            SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+            palette ??
+                SurgeTheme.fromColors(
+                  spec.colors,
+                  stateColors: spec.stateColors,
+                ),
           ],
         ),
         builder: (context, child) => MediaQuery(
@@ -148,7 +153,31 @@ void main() {
           tester.widget<Image>(original).image,
           const AssetImage('assets/images/icon/launcher_default.png'),
         );
-        expect(tester.getSize(original), const Size.square(54));
+        expect(tester.getSize(original), const Size.square(69));
+        checkSelection(tester, 'default');
+        expect(
+          tester.getCenter(option('default')).dy,
+          tester.getCenter(option('04a')).dy,
+        );
+        expect(
+          tester.getCenter(option('10c')).dx,
+          tester.getCenter(apply()).dx,
+        );
+        expect(
+          find.descendant(
+            of: option('default'),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is DecoratedBox &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration as BoxDecoration).color ==
+                      SurgeTheme.of(
+                        tester.element(option('default')),
+                      ).selectedFill,
+            ),
+          ),
+          findsNothing,
+        );
         final targets = <Rect>[];
         for (final color in ['04', '06', '09', '10']) {
           for (final finish in ['a', 'b', 'c']) {
@@ -192,6 +221,18 @@ void main() {
         expect(find.text('默认蓝紫'), findsOneWidget);
       });
     }
+    testWidgets('about uses the native launcher icon without writing it', (
+      tester,
+    ) async {
+      current = '06c';
+      await _mount(tester, const AboutView(renewal: true));
+      final image = tester.widget<SvgPicture>(find.byType(SvgPicture).first);
+      expect(
+        (image.bytesLoader as SvgAssetLoader).assetName,
+        'assets/images/icon/launcher_06c.svg',
+      );
+      expect(writes, isEmpty);
+    });
     testWidgets('failed read, failed write, retry and single in-flight apply', (
       tester,
     ) async {
@@ -270,11 +311,108 @@ void main() {
     globalState.mihomoReleaseDate = '2026-01-01';
     globalState.coreBuildTime = '';
   });
+  for (final palette in [
+    for (final spec in StaticThemeSpec.values)
+      SurgeTheme.fromColors(spec.colors),
+    for (final brightness in Brightness.values)
+      SurgeTheme.fromColorScheme(
+        ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness),
+      ),
+  ]) {
+    for (final black in [
+      false,
+      if (palette.brightness == Brightness.dark) true,
+    ]) {
+      testWidgets(
+        'theme selectors ${palette.family} ${palette.brightness} black=$black',
+        (tester) async {
+          await _mount(
+            tester,
+            const ThemeView(renewal: true),
+            palette: black
+                ? palette.copyWith(background: Colors.black, card: Colors.black)
+                : palette,
+          );
+          expect(find.byType(ToolDetailGroup), findsOneWidget);
+          final tracks = find.byKey(const ValueKey('theme-choice-track'));
+          expect(tracks, findsNWidgets(2));
+          for (var i = 0; i < 2; i++) {
+            final track = tracks.at(i);
+            final indicator = find.descendant(
+              of: track,
+              matching: find.byKey(const ValueKey('theme-choice-indicator')),
+            );
+            final base =
+                tester.widget<Container>(track).decoration as ShapeDecoration;
+            final slider =
+                tester.widget<DecoratedBox>(indicator).decoration
+                    as ShapeDecoration;
+            expect(base.shape, isA<StadiumBorder>());
+            expect(slider.shape, isA<StadiumBorder>());
+            expect(
+              tester.getSize(track).height - tester.getSize(indicator).height,
+              6,
+            );
+            expect(tester.getCenter(track).dy, tester.getCenter(indicator).dy);
+            expect(
+              (slider.color!.computeLuminance() + .05) /
+                  (base.color!.computeLuminance() + .05),
+              greaterThan(1.2),
+            );
+          }
+        },
+      );
+    }
+  }
+  for (final dark in [false, true]) {
+    testWidgets('glass cancel is distinct and readable, dark=$dark', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        Scaffold(
+          body: SurgeDialogActionRow(
+            cancelLabel: '取消',
+            submitLabel: '打开',
+            onCancel: () {},
+            onSubmit: () {},
+          ),
+        ),
+        large: dark,
+      );
+      final button = find.widgetWithText(FilledButton, '取消');
+      final surge = SurgeTheme.of(tester.element(button));
+      final style = tester.widget<FilledButton>(button).style!;
+      final fill = style.backgroundColor!.resolve({})!;
+      final ink = style.foregroundColor!.resolve({})!;
+      double contrast(Color a, Color b) {
+        final ratio =
+            (a.computeLuminance() + .05) / (b.computeLuminance() + .05);
+        return ratio < 1 ? 1 / ratio : ratio;
+      }
+
+      expect(contrast(fill, surge.card), greaterThan(1.2));
+      expect(contrast(ink, fill), greaterThanOrEqualTo(5.5));
+      expect(style.side!.resolve({}), isNotNull);
+    });
+  }
+
   testWidgets('mode, conditional presets and text scale remain live', (
     tester,
   ) async {
     final container = await _mount(tester, const ThemeView(renewal: true));
     final l = AppLocalizations.current;
+    expect(
+      tester
+          .widgetList<ToolSymbolIcon>(find.byType(ToolSymbolIcon))
+          .map((w) => w.symbol),
+      containsAll([
+        ToolSymbol.appearance,
+        ToolSymbol.color,
+        ToolSymbol.launcher,
+        ToolSymbol.text,
+      ]),
+    );
     ThemeProps state() => container.read(themeSettingProvider);
     await tester.tap(find.text(l.dark));
     await tester.pumpAndSettle();
@@ -347,26 +485,27 @@ void main() {
     expect(find.text(l.factoryReset), findsOneWidget);
     expect(find.text(l.restoreStrategy), findsNothing);
   });
-  testWidgets('bound WebDAV masks identity and shows only the basename', (
-    tester,
-  ) async {
-    await _mount(
-      tester,
-      BackupAndRestore(renewal: true, connectionCheck: () async => true),
-      bound: true,
-    );
-    expect(find.text('pr•••nt'), findsOneWidget);
-    expect(find.text('编辑'), findsOneWidget);
-    expect(find.text('连接正常'), findsOneWidget);
-    expect(
-      find.text(AppLocalizations.current.remoteBackupDesc),
-      findsOneWidget,
-    );
-    expect(find.text('SlClash.zip'), findsOneWidget);
-    expect(find.textContaining('private-'), findsNothing);
-    expect(find.textContaining('sample.invalid'), findsNothing);
-    expect(find.textContaining('fixture'), findsNothing);
-  });
+  testWidgets(
+    'bound WebDAV shows the account without exposing credentials or rename',
+    (tester) async {
+      await _mount(
+        tester,
+        BackupAndRestore(renewal: true, connectionCheck: () async => true),
+        bound: true,
+      );
+      expect(find.text('private-account'), findsOneWidget);
+      expect(find.text('编辑'), findsOneWidget);
+      expect(find.text('连接正常'), findsOneWidget);
+      expect(
+        find.text(AppLocalizations.current.remoteBackupDesc),
+        findsOneWidget,
+      );
+      expect(find.text('SlClash.zip'), findsNothing);
+      expect(find.textContaining('private-folder'), findsNothing);
+      expect(find.textContaining('sample.invalid'), findsNothing);
+      expect(find.textContaining('fixture'), findsNothing);
+    },
+  );
   testWidgets('connection status belongs to the latest account, not the file', (
     tester,
   ) async {
@@ -392,7 +531,7 @@ void main() {
     settings.value = original.copyWith(user: 'second@example.invalid');
     await tester.pumpAndSettle();
     expect(find.text('检查中'), findsOneWidget);
-    expect(find.text('se•••nd'), findsOneWidget);
+    expect(find.text('second@example.invalid'), findsOneWidget);
     expect(find.text('连接正常'), findsNothing);
     settings.value = original.copyWith(user: 'third');
     await tester.pumpAndSettle();
@@ -406,7 +545,7 @@ void main() {
       fileName: r'C:\private-folder\local.zip',
     );
     await tester.pumpAndSettle();
-    expect(find.text('local.zip'), findsOneWidget);
+    expect(find.text('local.zip'), findsNothing);
     expect(find.textContaining('private-folder'), findsNothing);
     expect(checks, hasLength(3));
   });

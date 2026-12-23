@@ -351,6 +351,19 @@ void main() {
           )
           .firstWhere((c) => c.color != null)
           .color!;
+      final base = SurgeTheme.of(t.element(selected)).card;
+      final separation =
+          (base.computeLuminance() + .05) / (fill.computeLuminance() + .05);
+      expect(separation < 1 ? 1 / separation : separation, greaterThan(1.1));
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).shape == BoxShape.circle,
+        ),
+        findsOneWidget,
+      );
       for (final label in [selected, find.text('说明')]) {
         final text = t.widget<Text>(label).style!.color!;
         final ratio =
@@ -418,6 +431,44 @@ void main() {
         expect(find.text('共用设置'), findsNothing);
         expect(find.text('自动补全'), findsOneWidget);
       }
+    },
+  );
+
+  testWidgets(
+    'a transient empty preview keeps same-source rows mounted and locked',
+    (t) async {
+      var missing = false;
+      late ProviderContainer nested;
+      await mountConfigPage(
+        t,
+        ProviderScope(
+          overrides: [
+            effectiveConfigProvider.overrideWith(
+              (ref) async => missing
+                  ? null
+                  : synthesizeEffectiveConfig(
+                      source: const {},
+                      scopeKey: configTestScope,
+                    ),
+            ),
+          ],
+          child: Builder(
+            builder: (context) {
+              nested = ProviderScope.containerOf(context, listen: false);
+              return _page();
+            },
+          ),
+        ),
+      );
+      final row = t.element(find.text('测试字段'));
+      missing = true;
+      nested.invalidate(effectiveConfigProvider);
+      await t.pumpAndSettle();
+      expect(t.element(find.text('测试字段')), same(row));
+      expect(find.text('测试字段').hitTestable(), findsNothing);
+      missing = false;
+      await _tap(t, '无法读取订阅，点此重试');
+      expect(t.element(find.text('测试字段')), same(row));
     },
   );
 

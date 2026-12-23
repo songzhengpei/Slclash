@@ -1,0 +1,5 @@
+<resources>
+    <color name="launch_background">#F9F9F7</color>
+    <!-- Pre-31 starting windows cannot follow an app-specific night mode. -->
+    <bool name="disable_launch_preview">true</bool>
+</resources>
