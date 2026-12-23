@@ -145,6 +145,43 @@ void main() {
     expect(find.byIcon(SurgeIcons.add), findsOneWidget);
   });
 
+  for (final (name, page, first, second) in [
+    ('list', _list, 'localhost', '*.example.org'),
+    ('map', _map, 'local.example', 'api.example.org'),
+  ]) {
+    testWidgets(
+      '$name reset cancels without losing edits and restores order on confirmation',
+      (tester) async {
+        await _mount(tester, page());
+        final labels = AppLocalizations.current;
+        final reset = find.byIcon(SurgeIcons.replay);
+        expect(reset, findsNothing);
+        tester
+            .widget<ReorderableListView>(find.byType(ReorderableListView))
+            .onReorderItem!(0, 1);
+        await tester.pumpAndSettle();
+        double top(String value) => tester.getTopLeft(find.text(value)).dy;
+        expect(top(first), greaterThan(top(second)));
+        await tester.tap(reset);
+        await tester.pumpAndSettle();
+        expect(find.text(labels.resetPageChangesTip), findsOneWidget);
+        await tester.tap(find.text(labels.cancel));
+        await tester.pumpAndSettle();
+        expect(top(first), greaterThan(top(second)));
+        await tester.tap(reset);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(labels.reset));
+        await tester.pumpAndSettle();
+        expect(top(first), lessThan(top(second)));
+        expect(reset, findsNothing);
+        if (name == 'map') {
+          expect(find.text('127.0.0.1'), findsOneWidget);
+          expect(find.text('192.0.2.120'), findsOneWidget);
+        }
+      },
+    );
+  }
+
   testWidgets('list: reorder, select all and delete', (tester) async {
     await _mount(tester, _list());
     tester
