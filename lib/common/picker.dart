@@ -47,21 +47,21 @@ class Picker {
     return path;
   }
 
-  Future<String?> pickerConfigQRCode() async {
+  Future<BarcodeCapture?> pickerConfigQRCode(
+    MobileScannerController controller,
+  ) async {
     final xFile = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (xFile == null) {
       return null;
     }
-    final controller = MobileScannerController();
     final capture = await controller.analyzeImage(
       xFile.path,
       formats: [BarcodeFormat.qrCode],
     );
-    final result = capture?.barcodes.first.rawValue;
-    if (result == null || !result.isUrl) {
+    if (capture == null || capture.barcodes.isEmpty) {
       throw currentAppLocalizations.pleaseUploadValidQrcode;
     }
-    return result;
+    return capture;
   }
 }
 

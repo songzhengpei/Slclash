@@ -57,12 +57,12 @@ class _ProfilesManageSheetState extends State<ProfilesManageSheet> {
   }
 
   Future<void> _toScan() async {
-    final url = await BaseNavigator.push(context, const ScanPage());
-    if (url != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _handleAddProfileFormURL(url);
-      });
-    }
+    final link = await BaseNavigator.push<SubscriptionLink>(
+      context,
+      const ScanPage(),
+    );
+    if (link == null || !mounted) return;
+    await _handleAddProfileFormURL(link.url, label: link.name);
   }
 
   Future<void> _toAddUrl() async {

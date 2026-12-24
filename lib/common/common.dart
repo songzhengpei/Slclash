@@ -17,6 +17,7 @@ export 'indexing.dart';
 export 'iterable.dart';
 export 'javascript.dart';
 export 'link.dart';
+export 'subscription_link.dart';
 export 'measure.dart';
 export 'media_check_data.dart';
 export 'migration.dart';

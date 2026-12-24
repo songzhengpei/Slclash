@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 
 import 'print.dart';
+import 'subscription_link.dart';
 
-typedef InstallConfigCallBack = void Function(String url);
+typedef InstallConfigCallBack = void Function(SubscriptionLink link);
 
 class LinkManager {
   static LinkManager? _instance;
@@ -16,19 +17,14 @@ class LinkManager {
   }
 
   Future<void> initAppLinksListen(
-    Function(String url) installConfigCallBack,
+    InstallConfigCallBack installConfigCallBack,
   ) async {
     commonPrint.log('initAppLinksListen');
     destroy();
     subscription = _appLinks.uriLinkStream.listen((uri) {
-      commonPrint.log('onAppLink: $uri');
-      if (uri.host == 'install-config') {
-        final parameters = uri.queryParameters;
-        final url = parameters['url'];
-        if (url != null) {
-          installConfigCallBack(url);
-        }
-      }
+      if (uri.host != 'install-config') return;
+      final link = SubscriptionLink.parse(uri.toString());
+      if (link != null) installConfigCallBack(link);
     });
   }
 

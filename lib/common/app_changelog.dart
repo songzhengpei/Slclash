@@ -12,6 +12,13 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.3.0',
+    date: '2026-12-24',
+    changes: [
+      '修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。',
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.2.9',
     date: '2026-12-24',
     changes: [

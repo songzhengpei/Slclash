@@ -310,14 +310,14 @@ class ApplicationState extends ConsumerState<Application> {
   }
 
   void _initLink() {
-    linkManager.initAppLinksListen((url) async {
+    linkManager.initAppLinksListen((link) async {
       final res = await globalState.showMessage(
         title: currentAppLocalizations.addProfile,
         message: TextSpan(
           children: [
             TextSpan(text: currentAppLocalizations.doYouWantToPass),
             TextSpan(
-              text: ' $url ',
+              text: ' ${Uri.parse(link.url).host} ',
               style: context.typography.body.copyWith(
                 color: context.colorScheme.primary,
                 decoration: TextDecoration.underline,
@@ -329,7 +329,10 @@ class ApplicationState extends ConsumerState<Application> {
         ),
       );
       if (res != true) return;
-      ref.read(profilesActionProvider.notifier).addProfileFormURL(url);
+      if (!mounted) return;
+      await ref
+          .read(profilesActionProvider.notifier)
+          .addProfileFormURL(link.url, label: link.name);
     });
   }
 

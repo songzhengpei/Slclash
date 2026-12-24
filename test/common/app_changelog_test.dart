@@ -2,10 +2,19 @@ import 'package:fl_clash/common/app_changelog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('latest changelog matches the v2.2.9 release', () {
-    expect(appChangelogEntries.first.version, 'v2.2.9');
+  test('v2.3.0 only announces automatic QR subscription import', () {
+    expect(appChangelogEntries.first.version, 'v2.3.0');
     expect(appChangelogEntries.first.date, '2026-12-24');
     expect(appChangelogEntries.first.changes, [
+      '修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。',
+    ]);
+  });
+
+  test('keeps the history through v2.2.9', () {
+    final history = appChangelogEntries.skip(1).toList();
+    expect(history.first.version, 'v2.2.9');
+    expect(history.first.date, '2026-12-24');
+    expect(history.first.changes, [
       '更新 Mihomo 内核至 v1.19.35，默认使用 Mips 协议栈。',
       '新增 Tailscale 家庭网络，支持随代理连接并自动识别家庭网段。',
       '新增 MCP 服务，可通过 AI 助手查看连接、检测节点和排查网络问题。',
@@ -17,9 +26,9 @@ void main() {
       '恢复备份前可预览内容，选择合并或覆盖本机订阅。',
       '优化订阅和资源自动更新，修复请求列表未实时刷新的问题。',
     ]);
-    expect(appChangelogEntries[1].version, 'v2.2.8');
-    expect(appChangelogEntries[1].date, '2026-12-20');
-    expect(appChangelogEntries[1].changes, [
+    expect(history[1].version, 'v2.2.8');
+    expect(history[1].date, '2026-12-20');
+    expect(history[1].changes, [
       '全新界面设计，重塑导航、卡片、弹窗与交互动效，优化深色模式体验。',
       '全新仪表盘，支持长按编辑、自由排列及个性化信息组件。',
       '新增多款可切换的应用图标。',
@@ -28,20 +37,20 @@ void main() {
       '增强订阅更新、备份恢复及应用更新的安全性与可靠性。',
       '修复多项已知问题，提升整体运行稳定性。',
     ]);
-    expect(appChangelogEntries[2].version, 'v2.2.7');
-    expect(appChangelogEntries[2].date, '2026-12-11');
-    expect(appChangelogEntries[2].changes, [
+    expect(history[2].version, 'v2.2.7');
+    expect(history[2].date, '2026-12-11');
+    expect(history[2].changes, [
       '更新 Mihomo 内核至 v1.19.34。',
       '改善 Wi-Fi 与移动数据切换后的恢复，隔离旧网络的代理连接和 DNS 查询。',
       '修复建连取消与首包握手超时，修复 VPN 接管后端口残留及连接状态误报。',
     ]);
-    expect(appChangelogEntries[3].version, 'v2.2.6');
-    expect(appChangelogEntries[3].changes, [
+    expect(history[3].version, 'v2.2.6');
+    expect(history[3].changes, [
       '更新 Mihomo 内核至最新稳定版 v1.19.33。',
       '优化公共 Wi-Fi 认证完成及网络恢复后的连接清理，减少失效连接残留。',
       '统一节点与策略组面板样式，修复访问控制设置对齐问题。',
     ]);
-    expect(appChangelogEntries[4].version, 'v2.2.5');
+    expect(history[4].version, 'v2.2.5');
     expect(
       appChangelogEntries.map((entry) => entry.version),
       isNot(contains('v2.1.6')),

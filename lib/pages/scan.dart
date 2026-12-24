@@ -4,7 +4,8 @@ import 'dart:math';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/color.dart';
 import 'package:fl_clash/common/icons.dart';
-import 'package:fl_clash/providers/action.dart';
+import 'package:fl_clash/common/picker.dart';
+import 'package:fl_clash/common/subscription_link.dart';
 import 'package:fl_clash/state.dart';
 
 import 'package:fl_clash/theme/typography/typography_context.dart';
@@ -19,45 +20,69 @@ class ScanPage extends StatefulWidget {
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
-  MobileScannerController controller = MobileScannerController(
-    detectionSpeed: DetectionSpeed.noDuplicates,
+  // Android's noDuplicates filter runs before the scan-window check.
+  // Retry frames so a code first seen outside the frame still works.
+  final controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.normal,
     formats: const [BarcodeFormat.qrCode],
   );
 
-  StreamSubscription<Object?>? _subscription;
+  bool _picking = false;
+  bool _finished = false;
+  bool _invalid = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _subscription = controller.barcodes.listen(_handleBarcode);
-    unawaited(controller.start());
   }
 
-  void _handleBarcode(BarcodeCapture barcodeCapture) {
-    final barcode = barcodeCapture.barcodes.first;
-    if (barcode.type == BarcodeType.url) {
-      Navigator.pop<String>(context, barcode.rawValue);
-    } else {
-      Navigator.pop(context);
+  void _handleBarcode(BarcodeCapture capture) {
+    if (!mounted ||
+        _finished ||
+        _picking ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
     }
+    // ML Kit may classify a custom scheme as text, even for a valid link.
+    for (final barcode in capture.barcodes) {
+      final link = SubscriptionLink.parse(barcode.rawValue);
+      if (link == null) continue;
+      _finished = true;
+      Navigator.pop<SubscriptionLink>(context, link);
+      return;
+    }
+    if (!_invalid && capture.barcodes.isNotEmpty) {
+      setState(() => _invalid = true);
+    }
+  }
+
+  Future<void> _pick() async {
+    if (_finished || _picking) return;
+    _picking = true;
+    BarcodeCapture? capture;
+    try {
+      capture = await globalState.safeRun<BarcodeCapture?>(
+        () => picker.pickerConfigQRCode(controller),
+      );
+    } finally {
+      _picking = false;
+    }
+    if (capture != null) _handleBarcode(capture);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    if (_finished || !controller.value.hasCameraPermission) return;
     switch (state) {
       case AppLifecycleState.detached:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
         return;
       case AppLifecycleState.resumed:
-        _subscription = controller.barcodes.listen(_handleBarcode);
-
         unawaited(controller.start());
       case AppLifecycleState.inactive:
-        unawaited(_subscription?.cancel());
-        _subscription = null;
         unawaited(controller.stop());
     }
   }
@@ -75,7 +100,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
     return ScanViewfinder(
       scanWindow: scanWindow,
-      camera: MobileScanner(controller: controller, scanWindow: scanWindow),
+      camera: MobileScanner(
+        controller: controller,
+        scanWindow: scanWindow,
+        onDetect: _handleBarcode,
+      ),
       torch: ValueListenableBuilder<MobileScannerState>(
         valueListenable: controller,
         builder: (context, state, _) => ScanTorchButton(
@@ -83,18 +112,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           onTap: controller.toggleTorch,
         ),
       ),
-      onPick: globalState.container
-          .read(profilesActionProvider.notifier)
-          .addProfileFormQrCode,
+      onPick: _pick,
+      invalid: _invalid,
     );
   }
 
   @override
-  Future<void> dispose() async {
+  void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_subscription?.cancel());
-    _subscription = null;
-    await controller.dispose();
+    unawaited(controller.dispose());
     super.dispose();
   }
 }
@@ -136,11 +162,13 @@ class ScanViewfinder extends StatelessWidget {
     required this.camera,
     required this.torch,
     required this.onPick,
+    this.invalid = false,
   });
   final Rect scanWindow;
   final Widget camera;
   final Widget torch;
   final VoidCallback onPick;
+  final bool invalid;
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
@@ -176,7 +204,11 @@ class ScanViewfinder extends StatelessWidget {
                   ),
                   const Spacer(),
                   Text(
-                    zh ? '将二维码放入框内' : 'Center the QR code in the frame',
+                    invalid
+                        ? (zh
+                              ? '未找到订阅链接，请扫描订阅二维码'
+                              : 'Scan a subscription QR code')
+                        : (zh ? '将二维码放入框内' : 'Center the QR code in the frame'),
                     textAlign: TextAlign.center,
                     style: context.typography.itemLabel.copyWith(
                       color: Colors.white,
