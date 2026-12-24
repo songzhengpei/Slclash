@@ -2,7 +2,9 @@ import 'dart:ui' show Tristate;
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
-import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/models/models.dart' show Group;
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/proxies/proxy_toolbar.dart';
@@ -59,7 +61,194 @@ Widget _sheet(Widget child) => Align(
   ),
 );
 
+class _RestoreActions extends ProxiesAction {
+  final restored = <String>[];
+
+  @override
+  void restoreSelectorDefault(String groupName) => restored.add(groupName);
+}
+
+const _sample = [
+  Group(name: '日常线路', type: GroupType.Selector),
+  Group(name: '自动选择', type: GroupType.URLTest),
+  Group(name: '已恢复', type: GroupType.Selector),
+  Group(name: '未选择', type: GroupType.Selector),
+];
+const _chosen = {
+  '日常线路': '测试节点 A',
+  '自动选择': '测试节点 B',
+  '已恢复': '',
+  '不存在': '测试节点 C',
+};
+
+Future<ProviderContainer> _mountSettings(
+  WidgetTester tester, {
+  int? owner = 9,
+  List<Group> groups = _sample,
+  Map<String, String> chosen = _chosen,
+  double width = 384,
+  double scale = 1,
+}) async {
+  final size = Size(width, 720);
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  tester.view.padding = const FakeViewPadding(bottom: 24);
+  addTearDown(tester.view.reset);
+  tester.platformDispatcher.textScaleFactorTestValue = scale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  final c = ProviderContainer(
+    overrides: [
+      viewSizeProvider.overrideWithBuild((_, _) => size),
+      isMobileViewProvider.overrideWithValue(true),
+      groupsProvider.overrideWithBuild((_, _) => groups),
+      groupsOwnerProfileIdProvider.overrideWithBuild((_, _) => owner),
+      currentProfileIdProvider.overrideWithBuild((_, _) => 9),
+      selectedMapProvider.overrideWithValue(chosen),
+      proxiesActionProvider.overrideWith(_RestoreActions.new),
+    ],
+  );
+  globalState.container = c;
+  addTearDown(c.dispose);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(
+        theme: _theme,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: AppLocalizations.delegate.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSheet<void>(
+                context: context,
+                props: const SheetProps(
+                  isScrollControlled: true,
+                  materialPreview: true,
+                ),
+                builder: (_) => const ProxySettingsSheet(columns: 1),
+              ),
+              child: const Text('打开设置'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('打开设置'));
+  await tester.pumpAndSettle();
+  return c;
+}
+
+Future<void> _openRestore(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('恢复订阅默认'));
+  await tester.tap(find.text('恢复订阅默认'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'restore lists only manual selectors and submits one group once',
+    (tester) async {
+      final c = await _mountSettings(tester);
+      final actions = c.read(proxiesActionProvider.notifier) as _RestoreActions;
+      expect(find.text('1 组'), findsOneWidget);
+      await _openRestore(tester);
+      expect(find.text('测试节点 A'), findsOneWidget);
+      expect(find.textContaining('当前选择 · '), findsNothing);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(DecoratedSliver), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      expect(find.byIcon(SurgeIcons.back), findsOneWidget);
+      expect(find.byIcon(SurgeIcons.close), findsNothing);
+      expect(find.byIcon(SurgeIcons.undo), findsOneWidget);
+      expect(find.bySemanticsLabel('恢复日常线路的订阅默认'), findsOneWidget);
+      for (final name in ['自动选择', '已恢复', '未选择', '不存在']) {
+        expect(find.text(name), findsNothing);
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(actions.restored, isEmpty);
+      await _openRestore(tester);
+      await tester.tap(find.byIcon(SurgeIcons.back));
+      await tester.pumpAndSettle();
+      expect(actions.restored, isEmpty);
+      expect(find.byIcon(SurgeIcons.close), findsOneWidget);
+      await _openRestore(tester);
+      await tester.tap(find.text('日常线路'));
+      await tester.pumpAndSettle();
+      expect(actions.restored, ['日常线路']);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text('图标样式'), findsOneWidget);
+    },
+  );
+
+  for (final owner in [null, 10, 9]) {
+    testWidgets('no eligible choice for owner $owner', (tester) async {
+      await _mountSettings(
+        tester,
+        owner: owner,
+        chosen: owner == 9 ? const {} : _chosen,
+      );
+      expect(find.text('恢复订阅默认'), findsNothing);
+      expect(find.text('图标样式'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a stale picker cannot restore a group in a new profile', (
+    tester,
+  ) async {
+    final c = await _mountSettings(tester);
+    await _openRestore(tester);
+    final actions = c.read(proxiesActionProvider.notifier) as _RestoreActions;
+    final stale = tester
+        .widget<SurgePressable>(find.byKey(const ValueKey('日常线路')))
+        .onTap!;
+    c.read(currentProfileIdProvider.notifier).value = 10;
+    c.read(groupsOwnerProfileIdProvider.notifier).set(10);
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.text('日常线路'), findsNothing);
+    expect(find.textContaining('订阅已切换'), findsOneWidget);
+    expect(actions.restored, isEmpty);
+  });
+
+  testWidgets(
+    'long group names scroll to the last choice above the safe area',
+    (tester) async {
+      final names = List.generate(50, (i) => '跨区域影音长名称测试线路 · 香港与新加坡高可用备用线路 $i');
+      final c = await _mountSettings(
+        tester,
+        width: 320,
+        scale: 1.2,
+        groups: [
+          for (final name in names) Group(name: name, type: GroupType.Selector),
+        ],
+        chosen: {for (final name in names) name: '当前选择测试节点 123'},
+      );
+      await _openRestore(tester);
+      await tester.scrollUntilVisible(
+        find.text(names.last),
+        350,
+        scrollable: find.byType(Scrollable).last,
+        maxScrolls: 40,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(find.text(names.last)).dy, lessThan(696));
+      await tester.tap(find.text(names.last));
+      await tester.pumpAndSettle();
+      expect(
+        (c.read(proxiesActionProvider.notifier) as _RestoreActions).restored,
+        [names.last],
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'direct targets preserve dimensions, long press and optional providers',
     (tester) async {
@@ -129,6 +318,16 @@ void main() {
         tester.element(find.byType(ProxiesSetting)),
       );
       final initial = container.read(proxiesStyleSettingProvider);
+      // All three rows use the proxy settings' original glass selector.
+      for (final label in ['单列', '默认', '无']) {
+        expect(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(SurgePressable),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(find.byIcon(SurgeIcons.confirm), findsNothing);
       expect(tester.getSize(find.byType(SheetSurface)).height, lessThan(500));
       expect(find.byType(BackdropFilter), findsOneWidget);
@@ -190,6 +389,12 @@ void main() {
           tester.getSemantics(find.text('1 column')).flagsCollection.isSelected,
           Tristate.isTrue,
         );
+        if (scale <= 1.2) {
+          final middle = tester.getCenter(find.text('Standard')).dy;
+          for (final label in ['none', 'Icon']) {
+            expect(tester.getCenter(find.text(label)).dy, closeTo(middle, .5));
+          }
+        }
         await tester.ensureVisible(find.text('Standard'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Standard'));

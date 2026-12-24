@@ -69,24 +69,20 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     showSheet(
       context: context,
       props: const SheetProps(isScrollControlled: true, materialPreview: true),
-      builder: (_) => AdaptiveSheetScaffold(
-        title: context.appLocalizations.settings,
-        materialPreview: true,
-        body: StatefulBuilder(
-          builder: (sheetContext, refresh) {
-            final available = _canPair(sheetContext);
-            return ProxiesSetting(
-              columns: available && _twoColumns ? 2 : 1,
-              onColumnsChanged: !available
-                  ? null
-                  : (value) {
-                      if (!mounted || !sheetContext.mounted) return;
-                      setState(() => _twoColumns = value == 2);
-                      refresh(() {});
-                    },
-            );
-          },
-        ),
+      builder: (_) => StatefulBuilder(
+        builder: (sheetContext, refresh) {
+          final available = _canPair(sheetContext);
+          return ProxySettingsSheet(
+            columns: available && _twoColumns ? 2 : 1,
+            onColumnsChanged: !available
+                ? null
+                : (value) {
+                    if (!mounted || !sheetContext.mounted) return;
+                    setState(() => _twoColumns = value == 2);
+                    refresh(() {});
+                  },
+          );
+        },
       ),
     );
   }

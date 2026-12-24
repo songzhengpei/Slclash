@@ -1,7 +1,9 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/widgets/inherited.dart';
+import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +11,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'proxy_toolbar.dart';
 
+part 'selector_defaults.dart';
+
 class ProxiesSetting extends ConsumerWidget {
-  const ProxiesSetting({super.key, this.columns, this.onColumnsChanged});
+  const ProxiesSetting({
+    super.key,
+    this.columns,
+    this.onColumnsChanged,
+    this.onRestore,
+  });
+
+  final ValueChanged<RuntimeProfileIdentity>? onRestore;
 
   final int? columns;
   final ValueChanged<int>? onColumnsChanged;
@@ -69,6 +80,7 @@ class ProxiesSetting extends ConsumerWidget {
     if (columns != null) {
       final zh = Localizations.localeOf(context).languageCode == 'zh';
       return SingleChildScrollView(
+        key: const PageStorageKey('proxy-settings'),
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -124,6 +136,7 @@ class ProxiesSetting extends ConsumerWidget {
                   ),
               ],
             ),
+            if (onRestore != null) _RestoreDefaultsEntry(onRestore!),
           ],
         ),
       );
