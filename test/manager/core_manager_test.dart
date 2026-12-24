@@ -70,6 +70,19 @@ void main() {
       );
     });
 
+    test('pushed requests view collects only while the app is in foreground', () {
+      for (final foreground in [true, false]) {
+        expect(
+          shouldCollectCoreRequests(
+            appForeground: foreground,
+            currentPageLabel: PageLabel.tools,
+            requestsViewActive: true,
+          ),
+          foreground,
+        );
+      }
+    });
+
     test('does not collect request events in background', () {
       expect(
         shouldCollectCoreRequests(

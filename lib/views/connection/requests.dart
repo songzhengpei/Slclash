@@ -7,6 +7,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/activity.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
@@ -15,6 +16,10 @@ import 'item.dart';
 
 class RequestsView extends ConsumerStatefulWidget {
   const RequestsView({super.key});
+
+  // showExtend pushes this view without changing the selected navigation tab.
+  static final _activeCount = ValueNotifier<int>(0);
+  static ValueListenable<int> get activeCount => _activeCount;
 
   @override
   ConsumerState<RequestsView> createState() => _RequestsViewState();
@@ -45,6 +50,7 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
   @override
   void initState() {
     super.initState();
+    RequestsView._activeCount.value++;
     _requests = ref.read(requestsProvider).list;
     _scrollController = ScrollController();
     _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
@@ -66,6 +72,7 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
 
   @override
   void dispose() {
+    RequestsView._activeCount.value--;
     _requestsStateNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -83,13 +90,9 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
       if (isEquality) {
         return;
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
-            trackerInfos: _requests,
-          );
-        }
-      });
+      _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
+        trackerInfos: _requests,
+      );
     }, duration: commonDuration);
   }
 
