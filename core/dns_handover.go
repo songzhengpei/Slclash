@@ -29,6 +29,7 @@ func handleUpdateDns(value *string, networkChanged bool) {
 	if networkChanged {
 		dialer.AdvanceNetworkGeneration()
 		anytlsSession.InvalidateOutboundSessions()
+		go homeNetworkChanged()
 	} else if value != nil {
 		// Finish clearing old answers before acknowledging the DNS change.
 		// DefaultResolver is Mihomo's Resolvers (main, proxy and direct).

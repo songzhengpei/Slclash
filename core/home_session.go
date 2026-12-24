@@ -1,0 +1,320 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outbound"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+// The wrapper stays in the parsed graph across a listener pause. The real
+// outbound is created only for a running, authorized session. A closed
+// Tailscale cannot be restarted (upstream startOnce), so never reuse it.
+type homeAdapter struct {
+	*outbound.Base
+	binding homeBinding
+	nets    []netip.Prefix
+	domains []homeDomain
+	subnets bool
+	mu      sync.RWMutex
+	live    *homeSession
+	status  string
+}
+
+type homeSession struct {
+	proxy  C.ProxyAdapter
+	cancel context.CancelFunc
+	wake   chan struct{}
+	target C.Metadata
+}
+
+func (h *homeAdapter) IsL3Protocol(*C.Metadata) bool { return true }
+
+func (h *homeAdapter) allowed(m *C.Metadata) bool {
+	if m.Host != "" {
+		for _, d := range h.domains {
+			if d.MatchDomain(m.Host) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range h.nets {
+		if n.Contains(m.DstIP) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *homeAdapter) active(m *C.Metadata) C.ProxyAdapter {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.live == nil || !h.allowed(m) {
+		return nil
+	}
+	return h.live.proxy
+}
+
+func (h *homeAdapter) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+	if live := h.active(m); live != nil {
+		return live.DialContext(ctx, m)
+	}
+	return nil, errHome
+}
+
+func (h *homeAdapter) ListenPacketContext(ctx context.Context, m *C.Metadata) (C.PacketConn, error) {
+	if live := h.active(m); live != nil {
+		return live.ListenPacketContext(ctx, m)
+	}
+	return nil, errHome
+}
+
+func (h *homeAdapter) Close() error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	old := h.live
+	h.live = nil
+	h.status = "waiting"
+	h.mu.Unlock()
+	if old != nil {
+		old.cancel()
+		return old.proxy.Close()
+	}
+	return nil
+}
+
+func (h *homeAdapter) setStatus(live *homeSession, status string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.live == live {
+		h.status = status
+	}
+}
+
+func (h *homeAdapter) probe(ctx context.Context, live *homeSession) {
+	// This is a TCP handshake to one user-selected service. No URLTest,
+	// HTTP data, delay history, provider, or normal proxy fallback.
+	delays := []time.Duration{0, 5 * time.Second, 15 * time.Second, 45 * time.Second}
+	for {
+		for _, delay := range delays {
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-live.wake:
+					timer.Stop()
+				case <-timer.C:
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			h.setStatus(live, "connecting")
+			check, cancel := context.WithTimeout(ctx, 10*time.Second)
+			dst := live.target
+			conn, err := live.proxy.DialContext(check, &dst)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil && conn != nil {
+				h.setStatus(live, "reachable")
+				break
+			}
+			h.setStatus(live, "failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-live.wake:
+		}
+	}
+}
+
+func (h *homeAdapter) retry() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.live == nil {
+		return h.status
+	}
+	if h.status != "connecting" {
+		h.status = "connecting"
+		select {
+		case h.live.wake <- struct{}{}:
+		default:
+		}
+	}
+	return h.status
+}
+
+func identityID() string {
+	b, err := os.ReadFile(filepath.Join(homeRoot(), "identity"))
+	if err != nil || !homeRevision.Match(b) {
+		return ""
+	}
+	return string(b)
+}
+
+func removeHomeIdentity() error {
+	id := identityID()
+	if id == "" {
+		return nil
+	}
+	// A fixed child under the app's private directory, never a profile path.
+	if err := os.RemoveAll(filepath.Join(homeRoot(), "node-"+id)); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(homeRoot(), "identity"))
+}
+
+func (h *homeAdapter) start(key string) string {
+	return h.startWith(key, outbound.NewTailscale)
+}
+
+func (h *homeAdapter) startWith(key string, create func(outbound.TailscaleOption) (*outbound.Tailscale, error)) string {
+	if h == nil {
+		return "inactive"
+	}
+	if !isRunning || tunnel.Mode() != tunnel.Rule {
+		return "waiting"
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.live != nil {
+		if key != "" {
+			return "error"
+		}
+		return h.status
+	}
+	h.status = "error"
+	s, err := h.binding.settings()
+	if err != nil {
+		return h.status
+	}
+	dst := C.Metadata{NetWork: C.TCP, DstPort: s.ProbePort}
+	if ip, e := netip.ParseAddr(s.ProbeHost); e == nil {
+		dst.DstIP = ip
+	} else {
+		dst.Host = s.ProbeHost
+	}
+	if !h.allowed(&dst) {
+		return h.status
+	}
+	id := identityID()
+	if key != "" {
+		if id != "" {
+			return h.status
+		}
+		var nonce [16]byte
+		if _, err = rand.Read(nonce[:]); err != nil {
+			return h.status
+		}
+		id = hex.EncodeToString(nonce[:])
+		if err = os.WriteFile(filepath.Join(homeRoot(), "identity"), []byte(id), 0600); err != nil {
+			return h.status
+		}
+	} else if id == "" {
+		h.status = "login"
+		return h.status
+	}
+	opt := outbound.TailscaleOption{Name: h.Name(), Hostname: s.Hostname, AuthKey: key, UDP: true,
+		StateDir: filepath.Join(homeRoot(), "node-"+id), AcceptRoutes: &h.subnets}
+	ts, err := create(opt)
+	if err != nil {
+		if key != "" {
+			_ = removeHomeIdentity()
+		}
+		return h.status
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	live := &homeSession{proxy: ts, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
+	h.live = live
+	h.status = "connecting"
+	go h.probe(ctx, live)
+	return h.status
+}
+
+var homeAuthKey = regexp.MustCompile("^tskey-auth-[A-Za-z0-9_-]{8,512}$")
+
+// Only direct, local app IPC; never accept a credential via subscription
+// options or the persisted setup payload. Mutations share the core run lock.
+func handleHomeNetwork(data any) string {
+	m, _ := data.(map[string]any)
+	op, _ := m["op"].(string)
+	rev, _ := m["revision"].(string)
+	if !homeRevision.MatchString(rev) {
+		return "error"
+	}
+	runLock.Lock()
+	defer runLock.Unlock()
+	h := currentGroups.home
+	if op == "forget" {
+		var cfg homeSettings
+		b, err := os.ReadFile(filepath.Join(homeRoot(), "settings.json"))
+		if err != nil || json.Unmarshal(b, &cfg) != nil || cfg.Enabled || cfg.Revision != rev {
+			return "error"
+		}
+		if h.Close() != nil || removeHomeIdentity() != nil {
+			return "error"
+		}
+		return "off"
+	}
+	if h == nil || h.binding.Revision != rev {
+		return "inactive"
+	}
+	switch op {
+	case "status":
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		if h.status == "" {
+			return "waiting"
+		}
+		return h.status
+	case "retry":
+		if !isRunning || tunnel.Mode() != tunnel.Rule {
+			return "waiting"
+		}
+		return h.retry()
+	case "login":
+		key, _ := m["key"].(string)
+		if !homeAuthKey.MatchString(key) {
+			return "error"
+		}
+		return h.start(key)
+	}
+	return "error"
+}
+
+func homeNetworkChanged() {
+	runLock.Lock()
+	defer runLock.Unlock()
+	if h := currentGroups.home; h != nil && isRunning && tunnel.Mode() == tunnel.Rule {
+		h.retry()
+	}
+}
+
+// Control-plane URLs and keys are never forwarded to the Flutter log stream.
+func sensitiveHomeLog(s string) bool {
+	return strings.Contains(s, "[Tailscale](sl-home-") || strings.Contains(s, "tskey-") ||
+		strings.Contains(s, "login.tailscale.com/") ||
+		(strings.Contains(s, "[Tailscale]") && (strings.Contains(s, "https://") || strings.Contains(s, "http://")))
+}

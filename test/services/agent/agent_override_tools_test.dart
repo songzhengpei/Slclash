@@ -297,6 +297,7 @@ void main() {
       },
       {'yamlPatch': 'secret: privateToken'},
       {'yamlPatch': 'authentication: [privateToken]'},
+      {'yamlPatch': 'proxies: [{name: Home, type: tailscale, auth-key: privateToken}]'},
       {'yamlPatch': 'mode: privateToken'},
       {'yamlPatch': '[privateToken'},
     ]) {

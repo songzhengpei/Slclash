@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outbound"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+const testHomeRev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const testHomeSource = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+func testHomeDocument(t *testing.T, targets []string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"revision": testHomeRev, "scope": "7:" + testHomeSource, "targets": targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(homeHeader + base64.URLEncoding.EncodeToString(raw) + "\n" +
+		"mode: rule\ndns: {enable: true, nameserver: [system://]}\nproxies: [{name: Normal, type: direct}]\nproxy-groups: [{name: All, type: select, include-all: true}]\nrules: ['MATCH,DIRECT']\n")
+}
+
+func TestHomePrivateStateIsNotAnOrdinaryConfigPath(t *testing.T) {
+	for _, src := range []string{
+		"proxies: [{type: tailscale, name: other, state-dir: ../no_backup/slclash-home/node-test}]",
+		"proxy-providers: {other: {type: file, path: ../no_backup/slclash-home/identity}}",
+		"proxy-providers: {other: {type: inline, payload: [{type: tailscale, name: other, state-dir: ../no_backup/slclash-home/node-test}]}}",
+	} {
+		if _, _, err := prepareDocument([]byte(src)); err != errHome {
+			t.Fatalf("reserved path accepted or wrong error: %v", err)
+		}
+	}
+}
+
+func TestHomeIsolationAndNarrowRules(t *testing.T) {
+	b := testHomeDocument(t, []string{"192.168.50.0/24", "nas.family.ts.net", "100.101.102.103", "fd7a:115c:a1e0::7"})
+	cfg, g, err := prepareDocument(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.home
+	if h == nil || h.live != nil || !h.subnets || !h.SupportUDP() || g.proxyCount != 1 || isFrontendVisibleProxy(cfg.Proxies[h.Name()]) {
+		t.Fatal("wrong adapter lifetime or visibility")
+	}
+	for _, name := range []string{"All", "GLOBAL"} {
+		raw, e := cfg.Proxies[name].MarshalJSON()
+		if e != nil || strings.Contains(string(raw), h.Name()) {
+			t.Fatalf("leak in %s", name)
+		}
+	}
+	if len(cfg.Rules) != 5 || cfg.Rules[4].Adapter() != "DIRECT" {
+		t.Fatal("existing rules changed")
+	}
+	for i, dst := range []string{"192.168.50.1", "nas.family.ts.net", "100.101.102.103", "fd7a:115c:a1e0::7"} {
+		m := &C.Metadata{NetWork: C.TCP, DstPort: 443}
+		if ip, e := netip.ParseAddr(dst); e == nil {
+			m.DstIP = ip
+		} else {
+			m.Host = dst
+		}
+		ok, name := cfg.Rules[i].Match(m, C.RuleMatchHelper{})
+		if !ok || name != h.Name() || !h.allowed(m) {
+			t.Errorf("unrouted destination %d", i)
+		}
+		if _, err = h.DialContext(context.Background(), m); err == nil {
+			t.Fatal("inactive adapter should reject")
+		}
+	}
+	if h.allowed(&C.Metadata{DstIP: netip.MustParseAddr("192.168.51.2")}) || h.allowed(&C.Metadata{Host: "other.home.ts.net"}) {
+		t.Fatal("unrequested destination")
+	}
+	policy := cfg.DNS.NameServerPolicy[0]
+	if !policy.Matcher.MatchDomain("NAS.FAMILY.TS.NET.") || policy.Matcher.MatchDomain("x.nas.family.ts.net") || policy.NameServers[0].Net != "tailscale" || policy.NameServers[0].Addr != h.Name() {
+		t.Fatal("DNS scope")
+	}
+	if _, g, err := prepareDocument([]byte("rules: ['MATCH,DIRECT']\n")); err != nil || g.home != nil {
+		t.Fatal("default-on")
+	}
+	for _, s := range []string{"0.0.0.0/0", "10.0.0.1/24", "10.0.0.0/7", "100.128.0.1", "127.0.0.1", "example.org", "bad/office.ts.net", "foo.ts.net", "::/0"} {
+		if _, _, err := prepareDocument(testHomeDocument(t, []string{s})); err == nil {
+			t.Errorf("accepted %s", s)
+		}
+	}
+}
+
+func TestHomeBindingRequiresCurrentSourceAndDeviceRevision(t *testing.T) {
+	old := C.Path.HomeDir()
+	defer C.SetHomeDir(old)
+	C.SetHomeDir(filepath.Join(t.TempDir(), "files"))
+	owner := filepath.Join(C.Path.HomeDir(), ".runtime-owners", "7")
+	if err := os.MkdirAll(filepath.Dir(owner), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(homeRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(homeRoot(), "settings.json")
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := homeSettings{Enabled: true, Hostname: "SlClash", Revision: testHomeRev, Targets: []string{"192.168.50.0/24"}, ProbeHost: "192.168.50.1", ProbePort: 443, Scopes: []string{"7:" + testHomeSource}}
+	save := func() { raw, _ := json.Marshal(s); write(settings, string(raw)) }
+	save()
+	write(owner, testHomeSource)
+	_, g, e := prepareDocument(testHomeDocument(t, s.Targets))
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := g.home
+	if _, e := h.binding.settings(); e != nil {
+		t.Fatal(e)
+	}
+	oldRunning, oldMode := isRunning, tunnel.Mode()
+	defer func() { isRunning = oldRunning; tunnel.SetMode(oldMode) }()
+	isRunning = true
+	tunnel.SetMode(tunnel.Rule)
+	if h.start("") != "login" || h.live != nil {
+		t.Fatal("must not start an unauthorized server")
+	}
+	write(owner, testHomeRev)
+	if _, e := h.binding.settings(); e == nil {
+		t.Fatal("source replacement inherited access")
+	}
+	write(owner, testHomeSource)
+	s.Revision = testHomeSource
+	save()
+	if _, e := h.binding.settings(); e == nil {
+		t.Fatal("stale revision")
+	}
+	s.Revision = testHomeRev
+	s.Enabled = false
+	save()
+	if _, e := h.binding.settings(); e == nil {
+		t.Fatal("disabled authorization")
+	}
+	write(filepath.Join(homeRoot(), "identity"), testHomeSource)
+	write(filepath.Join(homeRoot(), "sentinel"), "untouched")
+	if err := os.Mkdir(filepath.Join(homeRoot(), "node-"+testHomeSource), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if handleHomeNetwork(map[string]any{"op": "forget", "revision": testHomeRev}) != "off" || identityID() != "" {
+		t.Fatal("identity not released")
+	}
+	if _, err := os.Stat(filepath.Join(homeRoot(), "sentinel")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type testHomeService struct {
+	*outbound.Base
+	called chan C.Metadata
+	closed chan struct{}
+}
+
+func (s *testHomeService) DialContext(_ context.Context, m *C.Metadata) (C.Conn, error) {
+	s.called <- *m
+	c, peer := net.Pipe()
+	_ = peer.Close()
+	return outbound.NewConn(c, s), nil
+}
+func (s *testHomeService) Close() error { close(s.closed); return nil }
+
+func TestHomeProbeOnceRetryAndStop(t *testing.T) {
+	fake := &testHomeService{Base: outbound.NewBase(outbound.BaseOption{Name: "home-test", Type: C.Tailscale}), called: make(chan C.Metadata, 2), closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	live := &homeSession{proxy: fake, cancel: cancel, wake: make(chan struct{}, 1), target: C.Metadata{NetWork: C.TCP, DstIP: netip.MustParseAddr("192.168.50.1"), DstPort: 8443}}
+	h := &homeAdapter{live: live, status: "connecting"}
+	done := make(chan struct{})
+	go func() { defer close(done); h.probe(ctx, live) }()
+	for n := 0; n < 2; n++ {
+		if n == 1 {
+			h.retry()
+		}
+		select {
+		case dst := <-fake.called:
+			if dst.DstIP != live.target.DstIP || dst.DstPort != 8443 {
+				t.Fatal("changed target")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("probe not received")
+		}
+		until := time.Now().Add(time.Second)
+		for {
+			h.mu.RLock()
+			ok := h.status == "reachable"
+			h.mu.RUnlock()
+			if ok {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("no confirmation")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not stop")
+	}
+	h.setStatus(live, "reachable")
+	if h.status != "waiting" || h.live != nil || len(fake.called) != 0 {
+		t.Fatal("late result changed the current session")
+	}
+	for _, line := range []string{"[Tailscale](sl-home-example) tsnet running state path /private/node", "[Tailscale](x) https://example.test/login/xxx", "auth-key: tskey-auth-dummy", "https://login.tailscale.com/a/xxx"} {
+		if !sensitiveHomeLog(line) {
+			t.Error("unmasked credential")
+		}
+	}
+}

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import '../home_network_config.dart';
 
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -59,7 +60,7 @@ VpnOptions settingsVpnOptions(Config config, {String? document}) {
     systemProxy: vpn.systemProxy,
     bypassDomain: config.networkProps.bypassDomain,
     stack: config.patchClashConfig.tun.stack.name,
-    routeAddress: settingsRouteAddresses(config),
+    routeAddress: homeRouteAddresses(settingsRouteAddresses(config), document),
   );
 }
 

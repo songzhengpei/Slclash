@@ -52,6 +52,9 @@ func handleAction(action *Action, result ActionResult) {
 		}
 	}()
 	switch action.Method {
+	case "homeNetwork":
+		result.success(handleHomeNetwork(action.Data))
+		return
 	case initClashMethod:
 		paramsString := action.Data.(string)
 		result.success(handleInitClash(paramsString))

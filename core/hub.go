@@ -84,6 +84,7 @@ func startListenerLocked() error {
 		return err
 	}
 	resolver.ResetConnection()
+	currentGroups.home.start("")
 	return nil
 }
 
@@ -96,6 +97,7 @@ func handleStopListener() bool {
 
 func stopListenerLocked() {
 	isRunning = false
+	_ = currentGroups.home.Close()
 	stopListeners()
 	closeConnections()
 	resolver.ResetConnection()
@@ -119,6 +121,7 @@ func handleShutdown() bool {
 	runLock.Lock()
 	defer runLock.Unlock()
 	isRunning = false
+	_ = currentGroups.home.Close()
 	stopListeners()
 	executor.Shutdown()
 	activeConfigSHA = ""
@@ -201,7 +204,7 @@ func handleGetProxies() ProxiesData {
 }
 
 func isFrontendVisibleProxy(proxy constant.Proxy) bool {
-	if proxy == nil {
+	if proxy == nil || isHomeProxy(proxy) {
 		return false
 	}
 	switch proxy.Type() {
@@ -391,7 +394,7 @@ func handleAsyncTestDelay(paramsString string, fn func(string)) {
 			Name: params.ProxyName,
 		}
 
-		if proxy == nil {
+		if proxy == nil || isHomeProxy(proxy) {
 			delayData.Value = -1
 			data, _ := json.Marshal(delayData)
 			fn(string(data))
@@ -611,7 +614,7 @@ func handleStartLog() {
 					flush()
 					return
 				}
-				if logData.LogLevel < log.Level() {
+				if logData.LogLevel < log.Level() || sensitiveHomeLog(logData.Payload) {
 					continue
 				}
 				batch = append(batch, logData)

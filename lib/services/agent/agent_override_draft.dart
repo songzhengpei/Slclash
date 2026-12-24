@@ -12,14 +12,14 @@ import 'agent_redaction.dart';
 import 'mcp_protocol.dart';
 
 const _credentials = McpToolFailure(
-  '请在「端口与局域网」或客户端本地管理 authentication 和 secret',
+  '请在客户端本地管理 authentication、secret 和 auth-key',
 );
 const _invalid = McpToolFailure('Invalid override field or value');
 
 bool _protected(String key) => key
     .toLowerCase()
     .split('.')
-    .any((part) => const {'authentication', 'secret'}.contains(part.trim()));
+    .any((part) => const {'authentication', 'secret', 'auth-key'}.contains(part.trim()));
 
 void _inspect(Object? root) {
   var count = 0;

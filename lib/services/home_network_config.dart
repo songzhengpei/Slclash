@@ -1,0 +1,192 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:path/path.dart' as p;
+
+const _header = '# slclash-home-v1 ';
+const _private = [
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  '100.64.0.0/10',
+  'fd7a:115c:a1e0::/48',
+];
+final _label = RegExp(
+  r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$',
+  caseSensitive: false,
+);
+
+bool _inside(String address, String network) {
+  final ip = InternetAddress.tryParse(address)?.rawAddress;
+  final parts = network.split('/');
+  final base = InternetAddress.tryParse(parts.first)?.rawAddress;
+  if (ip == null || base == null || base.length != ip.length) return false;
+  final bits = parts.length == 1 ? ip.length * 8 : int.tryParse(parts.last);
+  if (bits == null || bits < 0 || bits > ip.length * 8) return false;
+  for (int i = 0; i < bits; i++) {
+    final mask = 128 >> (i % 8);
+    if ((base[i ~/ 8] & mask) != (ip[i ~/ 8] & mask)) return false;
+  }
+  return true;
+}
+
+bool validHomeTarget(String target) {
+  if (target.contains('%') || target.length > 253 || target != target.trim()) {
+    return false;
+  }
+  final lower = target.toLowerCase();
+  if (lower.endsWith('.ts.net')) {
+    final parts = lower.split('.');
+    return parts.length >= 4 && parts.every(_label.hasMatch);
+  }
+  final parts = target.split('/');
+  if (parts.length > 2) return false;
+  final address = InternetAddress.tryParse(parts.first);
+  if (address == null) return false;
+  final bytes = address.rawAddress;
+  final bits = parts.length == 1 ? bytes.length * 8 : int.tryParse(parts.last);
+  if (bits == null ||
+      bits < 1 ||
+      bits > bytes.length * 8 ||
+      (parts.length > 1 && '$bits' != parts.last)) {
+    return false;
+  }
+  for (int i = bits; i < bytes.length * 8; i++) {
+    if ((bytes[i ~/ 8] & (128 >> (i % 8))) != 0) return false;
+  }
+  return _private.any(
+    (net) =>
+        bits >= int.parse(net.split('/').last) && _inside(parts.first, net),
+  );
+}
+
+bool validHomeProbe(String host, int port, List<String> targets) =>
+    port > 0 &&
+    port <= 65535 &&
+    !host.contains('/') &&
+    validHomeTarget(host) &&
+    targets.any(
+      (t) => t.toLowerCase() == host.toLowerCase() || _inside(host, t),
+    );
+
+class HomeNetworkConfig {
+  const HomeNetworkConfig({
+    this.enabled = false,
+    this.hostname = 'SlClash',
+    this.targets = const [],
+    this.probeHost = '',
+    this.probePort = 443,
+    this.scopes = const [],
+  });
+  final bool enabled;
+  final String hostname, probeHost;
+  final List<String> targets, scopes;
+  final int probePort;
+
+  HomeNetworkConfig copyWith({
+    bool? enabled,
+    String? hostname,
+    List<String>? targets,
+    String? probeHost,
+    int? probePort,
+    List<String>? scopes,
+  }) => HomeNetworkConfig(
+    enabled: enabled ?? this.enabled,
+    hostname: hostname ?? this.hostname,
+    targets: targets ?? this.targets,
+    probeHost: probeHost ?? this.probeHost,
+    probePort: probePort ?? this.probePort,
+    scopes: scopes ?? this.scopes,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'hostname': hostname,
+    'targets': targets,
+    'probeHost': probeHost,
+    'probePort': probePort,
+    'scopes': scopes,
+  };
+
+  factory HomeNetworkConfig.fromJson(Map<String, dynamic> m) =>
+      HomeNetworkConfig(
+        enabled: m['enabled'] as bool,
+        hostname: m['hostname'] as String,
+        targets: List<String>.from(m['targets'] as List),
+        probeHost: m['probeHost'] as String,
+        probePort: m['probePort'] as int,
+        scopes: List<String>.from(m['scopes'] as List),
+      );
+}
+
+String? homeNetworkValidation(HomeNetworkConfig config) {
+  if (!_label.hasMatch(config.hostname)) return 'hostname';
+  if ((config.enabled && config.targets.isEmpty) ||
+      config.targets.length > 64 ||
+      !config.targets.every(validHomeTarget)) {
+    return 'targets';
+  }
+  if ((config.enabled || config.probeHost.isNotEmpty) &&
+      !validHomeProbe(config.probeHost, config.probePort, config.targets)) {
+    return 'probe';
+  }
+  if (config.enabled && config.scopes.isEmpty) return 'scopes';
+  return null;
+}
+
+// Android application support = filesDir. Its no_backup sibling is outside
+// both Android Auto Backup and the profile archives.
+File homeSettingsFile(String home) =>
+    File(p.join(p.dirname(home), 'no_backup', 'slclash-home', 'settings.json'));
+
+Future<Map<String, dynamic>?> readHomeSettings(String home) async {
+  final file = homeSettingsFile(home);
+  if (!await file.exists()) return null;
+  return jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+}
+
+// Only the final runtime document gets a binding. User YAML, scripts and
+// previews are serialized from maps and cannot author this first-line comment.
+String bindHomeNetwork(
+  String yaml,
+  String? scope,
+  Map<String, dynamic>? saved,
+) {
+  if (saved == null ||
+      scope == null ||
+      saved['enabled'] != true ||
+      !(saved['scopes'] as List).contains(scope)) {
+    return yaml;
+  }
+  final meta = jsonEncode({
+    'revision': saved['revision'],
+    'scope': scope,
+    'targets': saved['targets'],
+  });
+  final encoded = base64Url.encode(utf8.encode(meta));
+  return '$_header$encoded\n$yaml';
+}
+
+List<String> homeRouteAddresses(List<String> base, String? yaml) {
+  if (base.isEmpty || yaml == null || !yaml.startsWith(_header)) return base;
+  final encoded = yaml.substring(_header.length, yaml.indexOf('\n'));
+  final meta = jsonDecode(utf8.decode(base64Url.decode(encoded))) as Map;
+  final routes = base.toSet();
+  for (final target in (meta['targets'] as List).cast<String>()) {
+    final addr = target.split('/').first;
+    final ip = InternetAddress.tryParse(addr);
+    if (ip == null || !validHomeTarget(target)) continue;
+    final v6 = ip.type == InternetAddressType.IPv6;
+    // An empty family already gets a default route in AndroidTunPlan.
+    if (!base.any((e) => e.contains(':') == v6)) continue;
+    final prefix = target.contains('/')
+        ? int.parse(target.split('/').last)
+        : ip.rawAddress.length * 8;
+    if (base.any(
+      (r) => _inside(addr, r) && int.parse(r.split('/').last) <= prefix,
+    )) {
+      continue;
+    }
+    routes.add('$addr/$prefix');
+  }
+  return routes.toList();
+}

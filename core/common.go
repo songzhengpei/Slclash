@@ -213,6 +213,11 @@ func updateConfigLocked(params *UpdateParams) error {
 	if params.Mode != nil {
 		general.Mode = *params.Mode
 		tunnel.SetMode(general.Mode)
+		if general.Mode == tunnel.Rule {
+			currentGroups.home.start("")
+		} else {
+			_ = currentGroups.home.Close()
+		}
 	}
 	if params.LogLevel != nil {
 		general.LogLevel = *params.LogLevel
@@ -328,6 +333,7 @@ func applyConfigLocked(params *SetupParams) error {
 }
 
 type groupManifest struct {
+	home *homeAdapter
 	// ParseRawConfig consumes RespectRules and injects built-in proxies.
 	// Keep only scalar evidence from the same accepted document.
 	respectRules            bool
@@ -347,6 +353,9 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 		if err := validateDNSListen(raw.DNS.Listen); err != nil {
 			return nil, groups, err
 		}
+	}
+	if err := guardHomeState(raw); err != nil {
+		return nil, groups, err
 	}
 	// ParseRawConfig sorts groups in place. Preserve the user's order first.
 	groups.respectRules = raw.DNS.RespectRules
@@ -370,6 +379,9 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 		}
 	}
 	next, err := config.ParseRawConfig(raw)
+	if err == nil {
+		groups.home, err = prepareHome(buf, next)
+	}
 	return next, groups, err
 }
 
@@ -382,6 +394,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 	if defaultTestURL == "" {
 		defaultTestURL = constant.DefaultTestURL
 	}
+	_ = currentGroups.home.Close()
 	currentConfig, currentGroups = next, groups
 	activeConfigSHA = ""
 	hub.ApplyConfig(currentConfig)
@@ -392,6 +405,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 		return err
 	}
 	activeConfigSHA = digest
+	currentGroups.home.start("")
 	return nil
 }
 

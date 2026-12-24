@@ -22,6 +22,7 @@ YamlList? _accounts(YamlNode root) {
 // Bind each masked scalar to its exact YAML path and containing endpoint.
 // A moved node must never acquire credentials from the previous occupant.
 const proxyCredentialKeys = {
+  'auth-key',
   'age-secret-key',
   'primary-key',
   'key',
