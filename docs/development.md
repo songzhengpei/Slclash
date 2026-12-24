@@ -8,18 +8,25 @@
 git submodule update --init --recursive
 ```
 
-工具链以 [Android 版本目录](../android/gradle/libs.versions.toml) 和 [Beta 工作流](../.github/workflows/slclash-android-beta.yml) 为准。Windows 本机可在 Command Prompt 运行 [dev-env.bat](../dev-env.bat)，然后在同一窗口执行构建。PowerShell 使用以下环境变量。其他机器按实际安装目录调整 SDK 路径。
+版本以 [Android 版本目录](../android/gradle/libs.versions.toml)和 [Beta 工作流](../.github/workflows/slclash-android-beta.yml)为准。当前 CI 使用 Flutter 3.44.1、JDK 21、Go 1.24.0 和 Android NDK r28c。将 Flutter、Go、Python 3、Android SDK 的 platform-tools 加入 PATH，设置 `ANDROID_HOME` 指向本机 SDK。Windows 构建入口优先使用 `FLUTTER_ROOT` 下的 Dart，其次在 PATH 中查找 Flutter 或独立 Dart SDK。Bash 检查可使用 Git Bash。
 
 ```powershell
-$slclashCache = Join-Path (Get-Location).Path '.dev-tools'
-$env:Path = "D:\Code\Tools\Go\go\bin;D:\Code\Tools\flutter\bin;D:\Code\Tools\Android\Sdk\platform-tools;$env:Path"
-$env:GRADLE_USER_HOME = Join-Path $slclashCache 'gradle'
-$env:GOPATH = Join-Path $slclashCache 'go-pkg'
+$env:ANDROID_NDK = Join-Path $env:ANDROID_HOME 'ndk/28.2.13676358'
+flutter doctor -v
+go version
+java -version
+adb devices
+```
+
+可选的项目缓存放在已忽略的 `.dev-tools/`。已有缓存可继续使用，以下设置仅作用于当前 PowerShell 会话。
+
+```powershell
+$cache = Join-Path (Get-Location).Path '.dev-tools'
+$env:GRADLE_USER_HOME = Join-Path $cache 'gradle'
+$env:GOPATH = Join-Path $cache 'go-pkg'
 $env:GOMODCACHE = Join-Path $env:GOPATH 'mod'
-$env:GOCACHE = Join-Path $slclashCache 'go-cache'
-$env:PUB_CACHE = Join-Path $slclashCache 'pub-cache'
-$env:ANDROID_HOME = 'D:\Code\Tools\Android\Sdk'
-$env:ANDROID_NDK = Join-Path $env:ANDROID_HOME 'ndk\28.2.13676358'
+$env:GOCACHE = Join-Path $cache 'go-cache'
+$env:PUB_CACHE = Join-Path $cache 'pub-cache'
 ```
 
 ## 构建与安装
@@ -36,10 +43,27 @@ Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调�
 
 Debug、Profile、Beta 和正式版共用定版界面。用 `flutter build apk --profile --target-platform android-arm64` 构建实机对照包，覆盖前核对签名、版本码和 VPN 状态。参见[界面交付与评审](ui-renewal.md)。[运行体检](beta-diagnostics.md)仅向标准 Profile 和满足包名、签名与渠道条件的 Beta 开放。调试签名的本地 release 不能验证正式覆盖安装。
 
+## 脚本与维护工具
+
+| 用途 | 入口与调用方 |
+| --- | --- |
+| 日常检查 | [仓库检查](../scripts/check_repo_health.py)验证文档地图、补丁和退役入口。[兼容性工作流](../.github/workflows/mihomo-compatibility.yml)在 PR 上运行。 |
+| 内核升级 | [更新工作流](../.github/workflows/mihomo-core-update.yml)使用版本关系检查、回归、变更摘要与草稿 PR 脚本。[补丁说明](../core/patches/mihomo/README.md)列出加载顺序。 |
+| 发布 | [正式版工作流](../.github/workflows/slclash-android-release.yml)调用来源锁定、备份清单、回归、[更新日志](../tool/add_release_changelog.dart)和 APK 校验。发布与更新脚本可能写入远端。 |
+| 启动图标 | [生成器](../tool/generate_launcher_icons.cjs)从 `assets/images/icon/launcher_*.svg` 生成 Android 资源。修改图标时按文件首行运行，复查产物差异。 |
+| 设备诊断 | [性能采集](../tools/perf/README.md)与 [MCP 伴生桥](mcp.md#开发者-adb-伴生桥)分别面向性能复测和开发排障。 |
+
 ## 检查
 
+以下命令使用 Python 3。若本机命令为 `python3`，对应替换 `python`。按改动范围运行定向测试，集成验证执行完整的 `flutter test`。
+
 ```powershell
-flutter analyze --no-fatal-infos lib test
+python -B scripts/check_repo_health.py
+python -B -m unittest discover -s scripts -p 'test_*.py'
+python -B -m unittest discover -s tool -p 'test_slclash_adb_mcp.py'
+python -B -m unittest tools/perf/tests/test_harness.py
+bash scripts/test_mihomo_core_relationship_contract.sh
+flutter analyze
 flutter test test/views/profiles/media_check_test.dart
 flutter test test/build_channel_contract_test.dart test/services/diagnostics/beta_diagnostics_test.dart
 ```
@@ -69,7 +93,7 @@ python -B -c "import sys; sys.path.insert(0, 'scripts'); from verify_release_apk
 & "$env:ANDROID_HOME/build-tools/36.0.0/zipalign.exe" -c -P 16 4 $apk
 ```
 
-Beta 和正式版共用 [APK 检查](../scripts/verify_release_apk.py)。每个 arm64 动态库的 ELF 加载段都须满足至少 16 KB 的对齐要求和地址偏移同余。未压缩库还须检查 ZIP 数据起点。压缩库解包后仍须满足 ELF 要求。验包同时核对必需库，包含 QuickJS。
+Beta 和正式版工作流共用 [APK 检查](../scripts/verify_release_apk.py)。本地也可用上面的命令复查 Profile 包。每个 arm64 动态库的 ELF 加载段都须满足至少 16 KB 的对齐要求和地址偏移同余。未压缩库还须检查 ZIP 数据起点。压缩库解包后仍须满足 ELF 要求。验包同时核对必需库，包含 QuickJS。
 
 在 4 KB 和 16 KB Android 环境分别运行 `adb -s <设备> shell getconf PAGE_SIZE`，应分别得到 4096 和 16384。检查首次冷启，再通过实际脚本入口验证返回配置、中文嵌套数据、异常传递和错误后再次执行。使用转译环境时另核实包的 `primaryCpuAbi` 及进程读到的页大小。详见 [Android 页大小指南](https://developer.android.com/guide/practices/page-sizes)。
 

@@ -19,6 +19,10 @@
 - [SettingsGate](src/main/java/com/follow/clash/service/SettingsFence.kt) 在 `runLock` 内访问，原子 `sessionChanged()` 例外。核对 sessionId、state、epoch 和 configRevision。校验候选摘要可在锁外执行，提交前重查。异步操作只由所属票据结束，超时和服务重建不能替代确认。
 - [VpnService](src/main/java/com/follow/clash/service/VpnService.kt) 建立文件描述符，启动内核并生成 [VpnReceipt](src/main/java/com/follow/clash/service/VpnReceipt.kt)。仅当前运行会话的 ID 与启动时间同时匹配才可使用。实际连通性仍须通过受管应用请求核实。
 
+## 区分前台刷新与服务状态
+
+面板遮挡会暂停仪表盘动画，切换主页会停止界面流量读取。诊断断连时先核对原生会话和 TUN 回执，不能从曲线是否移动推断 VPN 已停止。复查进程恢复时对照[智能暂停和网络恢复](../../docs/architecture.md#智能暂停与网络恢复)。
+
 ## 验证
 
 全新克隆先按 [开发说明](../../docs/development.md) 在根目录完成一次 ARM64 APK 构建，生成本地 SDK 配置和 Gradle Wrapper。在 android 目录运行 `bash gradlew :service:testDebugUnitTest :common:testDebugUnitTest`，按问题核对 ServiceLifecycleTest、SettingsFenceTest、SmartPausePolicyTest、VpnReceiptTest 与 ProfileIpv6Test。检查 XML 中实际执行的用例和跳过数。

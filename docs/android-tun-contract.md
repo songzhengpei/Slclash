@@ -11,4 +11,4 @@
 
 Android 为 IPv4 分配 `172.19.0.1/30`，DNS 为 `172.19.0.2`。启用双栈后增加 `fdfe:dcba:9876::1/126` 和 DNS `fdfe:dcba:9876::2`。Go 在对应地址族同时收到通配地址与 VPN DNS 地址，均使用端口 53。物理网络提供的系统解析器列表走另一条更新路径。
 
-代码入口为 Dart `settingsVpnOptions`、Kotlin `AndroidTunPlan` 和 Go `core/tun/androidTunOptions`。调整这些策略时应一起验证 Android 和 Go 选项，并保留源配置字段。宿主机测试可验证参数及源配置解析。设备实际接管、路径 MTU、系统解析请求、IPv6 出站及换网表现需要独立的真机测试。
+实现入口为 [Dart 设置](../lib/services/settings/settings_contract.dart)、[AndroidTunPlan](../android/service/src/main/java/com/follow/clash/service/models/VpnOptions.kt) 和 [Go 文件描述符选项](../core/tun/options.go)。调整这些策略时应一起验证 Android 和 Go 选项，并保留源配置字段。宿主机可对照 [Dart 契约测试](../test/settings/settings_contract_test.dart)、[Android 地址族测试](../android/service/src/test/java/com/follow/clash/service/models/AndroidTunPlanTest.kt)和 [Go 选项测试](../core/tun/options_test.go)检查参数与源配置解析。设备实际接管、路径 MTU、系统解析请求、IPv6 出站及换网表现需要独立的真机测试。

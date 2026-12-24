@@ -12,8 +12,8 @@
 
 ## 验证
 
+- 仅提交任务涉及的文件。实机原图、性能采集和本机 SDK 路径保留在本地。公开预览使用[虚构数据](docs/ui-renewal.md#readme-预览图)。
 - 提交前运行 `python3 scripts/check_repo_health.py`。10 个 Mihomo 补丁的名称、内容和顺序固定。行数超过 500 时按职责复查，禁止为降低行数破坏公开接口或拆散同一事务。
-
 - 环境、构建、检查和发布见 [开发与发布](docs/development.md)。Windows 路径含空格，使用引号或 `Set-Location -LiteralPath`。保留 `.dev-tools/` 缓存。
 - 修改 Freezed、Riverpod 或 Drift 的生成源文件后，依次运行 `flutter pub get`、`dart run build_runner build --delete-conflicting-outputs`、`flutter analyze`。直接修改源文件，生成文件由工具更新。
 - 行为变化更新对应测试。Flutter 检查不得引入新的错误或警告。Go 依赖变化在 `core/` 运行 `go mod tidy`。
@@ -22,6 +22,6 @@
 ## 行为约束
 
 - 代理节点使用运行时数据。需要叶子节点时优先用 `coreController.getRuntimeLeafProxies()`，包含 Provider 下载的节点。
-- GPT、YouTube 和健康检测相互独立。打开媒体检测页不自动启动 GPT 或 YouTube。健康检测保留有界并发、结果缓存和慢节点冷却。
+- GPT、YouTube 和健康检测相互独立。打开媒体检测页和切换项目不触发手动检测。定时健康观测独立调度。健康检测保留有界并发、结果缓存和慢节点冷却。
 - VPN 会话状态由 Android 原生服务确认。智能暂停依据可信 IP/CIDR 或启用的前台应用条件，保留显式停止与手动恢复的语义。
 - 配置合成保留 Mihomo 配置语义，按 SlClash 的字段所有权应用设置。详见 [运行架构](docs/architecture.md)。

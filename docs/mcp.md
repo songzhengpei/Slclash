@@ -8,19 +8,25 @@
 2. 设置访问密钥，打开「允许局域网访问」。手机将监听 `0.0.0.0`。复制页面显示的 Wi-Fi 地址或「复制 MCP 配置 JSON」。留空密钥时，能连接该端口的设备都可以读取数据、控制 VPN 和提交覆写。
 3. 在电脑客户端添加 HTTP 服务，按下方格式替换示例地址和密钥。连接后查看工具列表，先试「用 SlClash 做一次全面体检，不发起主动探测」。使用完毕关闭手机 MCP 服务。
 
+允许局域网访问时，即使服务已关闭，[设置页](../lib/views/mcp_settings.dart)仍可按需预览地址和复制配置。预览地址不表示端口已监听。关闭服务后，[控制器](../lib/services/agent/mcp_controller.dart)不再因网络或前后台变化自动枚举网卡。
+
 ### 客户端配置
 
-手机复制的 JSON 使用 [Claude Code](https://code.claude.com/docs/en/mcp) 的 `http` 格式。下例为免密连接。
+手机复制的 JSON 使用 [Claude Code](https://code.claude.com/docs/en/mcp) 的 `http` 格式。以下示例使用密钥，连接前替换示例 IP 和 `YOUR_TOKEN`。
 
 ```json
 {
   "mcpServers": {
-    "slclash": {"type": "http", "url": "http://192.168.1.20:17899/mcp"}
+    "slclash": {
+      "type": "http",
+      "url": "http://192.168.1.20:17899/mcp",
+      "headers": {"Authorization": "Bearer YOUR_TOKEN"}
+    }
   }
 }
 ```
 
-[Cursor](https://cursor.com/docs/context/mcp) 的 `mcp.json` 可使用以下带密钥的写法。Claude Code 可将同样的 `headers` 加在上例的 `url` 旁。
+[Cursor](https://cursor.com/docs/context/mcp) 的 `mcp.json` 可使用以下带密钥的写法。
 
 ```json
 {
@@ -107,7 +113,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 ## 隐私与运行体检
 
-运行体检使用当前 V5 账本。旧模板中的 V4 字样不决定读取格式。工具直接复用 [DiagnosticReport](../lib/services/diagnostics/report.dart)，响应中的 `version` 是应用版本。构建支持但本次读取失败时，`available: true`、`enabled: null`、`status: "unavailable"`，不能据此判定用户关闭了记录。
+运行体检使用当前 V5 账本。工具直接复用 [DiagnosticReport](../lib/services/diagnostics/report.dart)，响应中的 `version` 是应用版本。构建支持但本次读取失败时，`available: true`、`enabled: null`、`status: "unavailable"`，不能据此判定用户关闭了记录。
 
 - 排障默认可见域名、IP、包名、规则、代理链、DNS、嗅探配置、智能暂停轨迹和日志。日志可能含敏感数据。热操控可直接执行，只向可信客户端开放权限。
 - 配置与 Diff 默认隐藏认证密码、`secret`、节点密码、UUID、私钥、PSK、Token、混淆密码及 Provider URL 中可识别的凭据参数。仅在确有需要时向支持的工具传 `includeSecrets: true`（全面体检、生效配置、覆写预检）。
@@ -133,7 +139,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
   "mcpServers": {
     "slclash-adb": {
       "command": "python",
-      "args": ["D:/Code/SlClash/tool/slclash_adb_mcp.py"]
+      "args": ["/path/to/SlClash/tool/slclash_adb_mcp.py"]
     }
   }
 }

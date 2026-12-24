@@ -13,7 +13,9 @@
 | 资源更新 | [调度](../lib/services/resources/resource_update_scheduler.dart) | 以原生会话确认决定自动派发。切换和取消时防止迟到请求写入新会话 | [调度测试](../test/services/resources/resource_scheduler_test.dart) |
 | 运行体检 | [Dart 资格](../lib/services/diagnostics/beta_diagnostics.dart) → [原生账本](../android/common/src/main/java/com/follow/clash/common/DiagnosticStore.kt) | 账本按代次写入，核对包名、渠道、同意和安装标识。[解释口径](beta-diagnostics.md)禁止从无样本推导正常 | [资格测试](../test/services/diagnostics/beta_diagnostics_test.dart)、JVM |
 | 新增 MCP 工具 | [注册](../lib/services/agent/agent_service.dart) → [协议](../lib/services/agent/mcp_protocol.dart) | 名称唯一。读工具默认脱敏。操作委托给原业务写入者，覆写用提案与队列。参阅 [MCP](mcp.md) | [握手和权限](../test/services/agent/mcp_http_server_test.dart)、[提案](../test/services/agent/agent_proposal_lifecycle_test.dart) |
-| 主题与仪表盘 | [主题](../lib/theme/static_theme.dart)、[界面约束](ui-renewal.md)、[仪表盘口径](dashboard-research.md) | 主题经 ThemeAction，流量采样经 [SetupAction](../lib/providers/actions/setup_action.dart)。保留亮暗视觉、后台采样边界与会话隔离 | [主题](../test/theme/)、[采样](../test/providers/dashboard_sampling_test.dart)、[弹层](../test/widgets/sheet_surface_golden_test.dart) |
+| 主题与仪表盘 | [主题](../lib/theme/static_theme.dart)、[界面约束](ui-renewal.md)、[仪表盘口径](dashboard.md) | 主题经 ThemeAction，流量采样经 [SetupAction](../lib/providers/actions/setup_action.dart)。保留亮暗视觉、后台采样边界与会话隔离 | [主题](../test/theme/)、[采样](../test/providers/dashboard_sampling_test.dart)、[弹层](../test/widgets/sheet_surface_golden_test.dart) |
+| 遮挡与离页计时 | [点阵](../lib/views/dashboard/widgets/hero_link_path.dart)、[趋势](../lib/views/dashboard/widgets/overview_traffic_chart.dart)、[订阅时间](../lib/views/profiles/profile_labels.dart) | 区分路由遮挡和切换主页。遮挡期间继续接收流量，切页后只更新时长 | [动画](../test/views/dashboard/hero_link_path_test.dart)、[计时](../test/providers/dashboard_traffic_scope_test.dart)、[订阅](../test/views/profiles/profile_overview_test.dart) |
+| 日志与 MCP | [日志首屏](../lib/views/logs.dart)、[MCP 控制器](../lib/services/agent/mcp_controller.dart) | 保留暂停跟随，区分服务自动刷新与设置页地址预览 | [日志](../test/views/logs_test.dart)、[地址刷新](../test/services/agent/mcp_settings_test.dart) |
 
 ## 验证顺序
 
@@ -23,7 +25,7 @@
 2. 配置或内核变更先运行 `flutter test test/mihomo` 生成本轮配置样本。按构建流程应用补丁，运行 `go -C core test -count=1 ./configfixture ./providerbridge` 与 `python3 scripts/check_mihomo_patch_contracts.py`。禁止复用其他提交生成的样本。
 3. 合入前另跑全量 Flutter、JVM、Python 测试和 ARM64 Profile 构建。系统 VPN 授权、TUN 接管、真实换网与视觉效果须用独立测试设备确认。
 
-## Dart 拆分后的入口
+## Dart 入口
 
 - 继续导入 [action.dart](../lib/providers/action.dart)。[各动作](../lib/providers/actions/) 共享私有状态与一份生成代码。入口负责库指令，不要直接导入 part 文件。会话协调在 [setup](../lib/providers/actions/setup_action.dart)，系统操作在 [system](../lib/providers/actions/system_action.dart)，订阅在 [profiles](../lib/providers/actions/profiles_action.dart)，恢复在 [backup](../lib/providers/actions/backup_action.dart)。检查 [生命周期](../test/providers/action_lifecycle_test.dart)。
 - [订阅管理](../lib/views/profiles/profile_management.dart)、[摘要](../lib/views/profiles/profile_summary.dart)、[排序](../lib/views/profiles/profile_reorder.dart) 和 [媒体检测](../lib/views/profiles/media_check.dart) 分开定位。修改覆写先看 [分组编辑](../lib/views/profiles/overwrite/custom/group_editor.dart) 或 [规则编辑](../lib/views/profiles/overwrite/custom/rule_editor.dart)。
@@ -34,7 +36,7 @@
 ## 原生和工具边界
 
 - [Android 服务索引](../android/service/README.md) 按故障定位锁、会话与回执。[Go 索引](../core/README.md) 包含入口、补丁和样本执行顺序。
-- [scripts](../scripts/) 维护仓库验证、构建及发布脚本。日常验证运行 `python3 -m unittest discover -s scripts -p 'test_*.py'` 与 `bash scripts/test_mihomo_core_relationship_contract.sh`。发布脚本及工作流可写远端，不作日常验证入口。
+- [scripts](../scripts/) 维护仓库验证、构建及发布脚本。职责见[脚本索引](development.md#脚本与维护工具)。日常验证运行 `python3 -m unittest discover -s scripts -p 'test_*.py'` 与 `bash scripts/test_mihomo_core_relationship_contract.sh`。发布脚本及工作流可写远端，不作日常验证入口。
 - [tool](../tool/) 存放应用维护工具、资源生成器和可选 ADB 伴生桥。桥接测试运行 `python3 -m unittest discover -s tool -p 'test_slclash_adb_mcp.py'`。
 - [tools/perf](../tools/perf/README.md) 负责 Android 设备采集、样本、指标和对比。宿主运行 `python3 -m unittest tools/perf/tests/test_harness.py`。设备采集前核对包名与场景副作用。
 - [build_tool](../plugins/setup/buildkit/build_tool/) 单独解析 Dart 依赖。进入该目录运行 `dart pub get --enforce-lockfile` 和 `dart test`。

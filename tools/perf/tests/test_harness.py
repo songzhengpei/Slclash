@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from adbutil import HarnessError, select_device  # noqa: E402
+from adbutil import HarnessError, resolve_adb, select_device  # noqa: E402
 from build_mode import (  # noqa: E402
     default_package_for_mode,
     is_formal_eligible,
@@ -662,6 +662,15 @@ class RunningNavigationGateTests(unittest.TestCase):
 
 
 class DeviceErrorTests(unittest.TestCase):
+    def test_adb_respects_explicit_and_portable_locations(self):
+        with patch.dict("os.environ", {"ADB": "sdk-adb"}, clear=True):
+            self.assertEqual(resolve_adb("custom-adb"), "custom-adb")
+            self.assertEqual(resolve_adb(), "sdk-adb")
+        with patch.dict("os.environ", {}, clear=True):
+            with patch("adbutil.shutil.which", return_value="path-adb") as which:
+                self.assertEqual(resolve_adb(), "path-adb")
+                which.assert_called_once_with("adb")
+
     def test_no_device(self) -> None:
         with patch("adbutil.Adb.devices", return_value=[]):
             with self.assertRaises(HarnessError) as ctx:
@@ -958,6 +967,9 @@ class SchemaTests(unittest.TestCase):
             "background",
         ):
             self.assertIn(key, example)
+        self.assertEqual(example["build"]["mode"], "profile")
+        self.assertEqual(example["build"]["package"], default_package_for_mode("profile"))
+        self.assertEqual(example["env"]["package"], example["build"]["package"])
         self.assertIn("startup_marks", example["cold_start"])
         self.assertIn("vpn_ready", example["vpn"])
         self.assertIn("stop_success", example["vpn"])

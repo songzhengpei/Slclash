@@ -27,9 +27,6 @@ def resolve_adb(explicit: str | None = None) -> str:
         )
         if candidate.exists():
             return str(candidate)
-    default_win = Path(r"D:\Code\Tools\Android\Sdk\platform-tools\adb.exe")
-    if default_win.exists():
-        return str(default_win)
     found = shutil.which("adb")
     if found:
         return found

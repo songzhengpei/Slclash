@@ -1,11 +1,11 @@
 {
   "ok": true,
-  "timestamp": "2026-08-19T00:00:00Z",
-  "commit": "b7e08b6ef84546e9b3d084a411c3a59e3e4df7c8",
-  "phase4_product_baseline": "b7e08b6ef84546e9b3d084a411c3a59e3e4df7c8",
+  "timestamp": "2026-12-24T00:00:00Z",
+  "commit": "efac81cd9a203b58053a15309b8eb624d5247434",
+  "phase4_product_baseline": "efac81cd9a203b58053a15309b8eb624d5247434",
   "device": "Example Device",
   "build": {
-    "package": "com.slclash.app.dev",
+    "package": "com.slclash.app.profile",
     "version_name": "0.0.0-example",
     "version_code": "1",
     "mode": "profile",
@@ -16,10 +16,10 @@
   "env": {
     "model": "Example Device",
     "android_version": "15",
-    "package": "com.slclash.app.dev",
+    "package": "com.slclash.app.profile",
     "flutter_pid": 1001,
     "remote_pid": null,
-    "git_commit": "b7e08b6ef84546e9b3d084a411c3a59e3e4df7c8"
+    "git_commit": "efac81cd9a203b58053a15309b8eb624d5247434"
   },
   "errors": [],
   "cold_start": {

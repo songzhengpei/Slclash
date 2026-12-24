@@ -77,9 +77,9 @@ from report import (  # noqa: E402
 )
 from stats import summarize  # noqa: E402
 
-PRODUCT_BASELINE = "b7e08b6ef84546e9b3d084a411c3a59e3e4df7c8"
+# Approved arm64 Profile 9.9.10+1798082254. Each capture records its own commit.
+PRODUCT_BASELINE = "efac81cd9a203b58053a15309b8eb624d5247434"
 PHASE4E_BASELINE = "1a591aa025e825eebfb0abb735ac62649acb1e8b"
-DEFAULT_PACKAGE = "com.slclash.app.dev"
 MAIN_ACTIVITY = "com.follow.clash.HostActivity"
 TEMP_ACTIVITY = "com.follow.clash.TempActivity"
 WARMUP_RUNS = 2

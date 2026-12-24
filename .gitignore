@@ -15,6 +15,10 @@ migrate_working_dir/
 # Dev tools cache (local, do not commit)
 .dev-tools/
 .mimocode/
+# Machine-specific SDK launchers and the retired local capture helper
+/dev-env.bat
+/dev-env.sh
+/tools/perf/collect_android_perf.ps1
 
 # IntelliJ related
 *.iml
@@ -86,6 +90,7 @@ devtools_options.yaml
 
 # Local performance captures
 .perf-captures/
+/tools/perf/fixtures/selector_*.yaml
 
 # FVM Version Cache
 .fvm/

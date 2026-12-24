@@ -23,18 +23,22 @@ if not exist "%BUILD_TOOL_TEMP_DIR%" (
 )
 cd /D "%BUILD_TOOL_TEMP_DIR%"
 
-if not "%FLUTTER_ROOT%" == "" (
-    SET DART=%FLUTTER_ROOT%\bin\cache\dart-sdk\bin\dart
-) else if exist "D:\Code\Tools\flutter\bin\cache\dart-sdk\bin\dart.exe" (
-    SET DART=D:\Code\Tools\flutter\bin\cache\dart-sdk\bin\dart.exe
-) else (
+REM Use the SDK executable directly so a dart.bat shim cannot end this runner.
+set "DART="
+if defined FLUTTER_ROOT if exist "%FLUTTER_ROOT%\bin\cache\dart-sdk\bin\dart.exe" (
+    set "DART=%FLUTTER_ROOT%\bin\cache\dart-sdk\bin\dart.exe"
+)
+if not defined DART (
     for /f "delims=" %%I in ('where dart.bat 2^>nul') do (
-        if "%DART%" == "" SET DART=%%I
+        if not defined DART if exist "%%~dpIcache\dart-sdk\bin\dart.exe" set "DART=%%~dpIcache\dart-sdk\bin\dart.exe"
     )
-    if "%DART%" == "" (
-        echo Error: Could not find dart.bat in PATH.
-        exit /b 1
-    )
+)
+if not defined DART (
+    for /f "delims=" %%I in ('where dart.exe 2^>nul') do if not defined DART set "DART=%%I"
+)
+if not defined DART (
+    echo Error: Set FLUTTER_ROOT or add Flutter or Dart to PATH.
+    exit /b 1
 )
 
 set BUILD_TOOL_PKG_DIR_POSIX=%BUILD_TOOL_PKG_DIR:\=/%

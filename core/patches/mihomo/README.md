@@ -22,4 +22,4 @@
 
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
-The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).
+The [patch loader](../../../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart) defines the application order. Run `python3 scripts/check_repo_health.py` from the repository root to verify all ten filenames, digests and their order. Follow the [Go validation sequence](../../README.md#配置验证) in a separate checkout before changing the pinned submodule.

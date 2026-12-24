@@ -59,9 +59,15 @@
 
 入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
 
+## 仪表盘与离页更新
+
+[界面计时器](../lib/providers/actions/setup_action.dart)由前台状态、会话和页签共同决定。仪表盘每秒获取流量，弹层遮挡时只暂停底层装饰动画和曲线补间。切到其他主页后运行时长每 5 秒更新一次，返回仪表盘后旧请求不可回填。[组件和统计口径](dashboard.md)单独说明速率、累计、内核内存与服务进程 RSS。
+
+[订阅相对时间](../lib/views/profiles/profile_labels.dart)仅在前台配置页可见时计时，文字不变时跳过重绘。[日志页](../lib/views/logs.dart)首次布局定位到末尾，之后按当前筛选和跟随状态更新。
+
 ## 媒体检测与界面
 
-- GPT、YouTube 和健康检测各自独立运行。进入媒体检测页不会发起 GPT 或 YouTube 检测。健康检测限制并发，复用有效缓存，并跳过冷却中的节点。
+- GPT、YouTube 和健康检测各自独立运行。进入页面或切换模式只加载目标与缓存。手动检测期间锁定参数，并发范围为 1–10。健康定时观测独立调度，复用有效缓存并跳过冷却中的节点。清理单项缓存或取消操作后，旧响应不得写回。
 - GPT 的 trace 只观测请求地区。clean 表示地区通过内置规则，无法证明账号可登录或完整对话可用。
 - YouTube 页面响应、地区、Premium 标记与推断分开解释。仅明确的 CN 地区与确认状态一致时计数。正文中的 google.cn 字样只算推断，Premium 不可用仍保留原地区。历史排序和缓存期限沿用原候选分组，原样本在读取时重新判定。
 - 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。
@@ -72,4 +78,4 @@
 ## MCP 控制面
 
 [SlClash MCP](mcp.md) 默认关闭，使用 Streamable HTTP 的 `POST /mcp` 返回 JSON。端口、监听选项与密钥仅保存在本机，不进入统一备份。
-配置覆写复用 `ConfigOverrides` 和 `SettingsApplyQueue` 单写者通道，不改订阅原文。手机日志页和 MCP 通过独立租约共享内核日志流，未新增 Mihomo 补丁。
+配置覆写复用 `ConfigOverrides` 和 `SettingsApplyQueue` 单写者通道，不改订阅原文。手机日志页和 MCP 通过独立租约共享内核日志流。服务关闭时跳过自动网卡枚举。允许局域网访问时，[设置页](../lib/views/mcp_settings.dart)单独按需读取预览地址，退出后释放。

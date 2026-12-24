@@ -1,6 +1,6 @@
 # Beta 与 Profile 运行体检 V5
 
-Android arm64 上以下两个构建可使用运行体检。
+从「工具 → 日志 → 更多 → 运行体检」查看本机记录。入口由[构建资格](../lib/services/diagnostics/beta_diagnostics.dart)决定。需要逐帧耗时、进程内存或 CPU 数据时另用[性能采集工具](../tools/perf/README.md)。
 
 | 构建 | 条件 |
 | --- | --- |
@@ -11,7 +11,7 @@ Android arm64 上以下两个构建可使用运行体检。
 
 ## 日常使用
 
-1. 打开「日志 → 更多 → 运行体检」，开启「本地运行记录」。默认关闭，从开启时开始统计。重启保留开关。构建号或安装更新时间改变会清理旧记录，升级后需重新开启。同包切到非 Beta 构建也会清理旧数据。
+1. 开启「本地运行记录」。默认关闭，从开启时开始统计。重启保留开关。构建号或安装更新时间改变会清理旧记录，升级后需重新开启。同包切到非 Beta 构建也会清理旧数据。
 2. 默认看「近 24 小时」。先看版本、时段、代理进程的确认时间和记录缺口，再看自动展开的「需要关注」。切到「近 7 天」可展开「每日小结」。
 3. 点击「重新读取」获取快照，已运行的代理进程会异步核对开关并尝试写出积压记录。结果可能下次读取才可见。没有确认时无法判断覆盖情况，最近确认也不能证明代理此刻仍在运行。
 4. 排查具体日志可在「日志 → 更多 → 按日志级别筛选」选择级别，或点日志的级别标签。级别筛选和文字、关键词条件同时生效，独立于体检开关。正文出现 error 不改变级别。
@@ -52,8 +52,8 @@ Android arm64 上以下两个构建可使用运行体检。
 
 - 本机私有目录 `noBackupFilesDir/beta-diagnostics` 不参与系统备份。最多保留 7 天，总计 1 MB 以内。无自动上传、额外联网探测或定时唤醒，不持续抓取原始日志。
 - 仅导出版本、时段、缺口、固定类别、结果、次数和分档。操作票据仅在本机临时核对，同一来源的关联只留在内存。体检不收集网址、IP、网络名、订阅、节点、账号、设备标识、原始日志、响应、异常文本或堆栈。
-- `DiagnosticStore.kt` 的 V5 格式使用 `MAGIC = 0x53434405`。正式文件和临时文件各限 490,000 字节。耗时和内存分档用单字节索引存储，基础行每条 13 字节，最多 34,000 行、128 个未结束票据，任务分类预算最多 32 种。超出行数预算时淘汰最旧小时并登记缺口。等待项仅在读取时计算。
-- Kotlin `DiagnosticEvent.kt` 和 Dart [`diagnostic_types.dart`](../lib/services/diagnostics/diagnostic_types.dart) 的事件、操作、耗时与内存分档须匹配。`vpnStarted` 起为原生事件，Dart 不可写入。Dart 的 `core` 不建持久票据。增加分类时核对 `report.dart` 的标签、优先级、分母及容量。磁盘按枚举序号编码，改变旧序号或布局需更新 `MAGIC`。
+- [DiagnosticStore](../android/common/src/main/java/com/follow/clash/common/DiagnosticStore.kt) 的 V5 格式使用 `MAGIC = 0x53434405`。正式文件和临时文件各限 490,000 字节。耗时和内存分档用单字节索引存储，基础行每条 13 字节，最多 34,000 行、128 个未结束票据，任务分类预算最多 32 种。超出行数预算时淘汰最旧小时并登记缺口。等待项仅在读取时计算。
+- Kotlin [DiagnosticEvent](../android/common/src/main/java/com/follow/clash/common/DiagnosticEvent.kt) 和 Dart [`diagnostic_types.dart`](../lib/services/diagnostics/diagnostic_types.dart) 的事件、操作、耗时与内存分档须匹配。`vpnStarted` 起为原生事件，Dart 不可写入。Dart 的 `core` 不建持久票据。增加分类时核对 `report.dart` 的标签、优先级、分母及容量。磁盘按枚举序号编码，改变旧序号或布局需更新 `MAGIC`。
 - `slclash/beta_diagnostics` 通道以 `begin` 开始，`finish` 同时提交结果和关闭票据，`end` 只关闭。独立事件走 `record`，仅允许指定统计事件批量计数，范围 1 至 1,000,000。连续失败按最大值合并。等待与中断的 `tasks` 明细只接受固定任务类型。清空和关闭须阻止旧任务回写。
 
 ## 针对性验证
@@ -70,4 +70,4 @@ flutter test test/services/diagnostics test/common/beta_lookup_test.dart test/vi
 .\gradlew.bat :common:testDebugUnitTest --tests com.follow.clash.common.BetaDiagnosticsTest --tests com.follow.clash.common.VpnDiagnosticSignalsTest
 ```
 
-**真机验证**　分别核对标准 Profile 和 Beta 发布包的标识、开关、两进程同步、出口查询、导出和清空。核对报告来源时无需切换现用代理。在安排好的启停验证中检查手动重开不会误报。同一构建下对照未进日志页、进入、筛选、滚动、离开时的 Android 资源提示。首周第 1、3、7 天观察记录缺口、反复恢复及额外开销，两个包分别统计。
+**真机验证**　分别核对标准 Profile 和 Beta 发布包的标识、开关、两进程同步、出口查询、导出和清空。核对报告来源时无需切换现用代理。在安排好的启停验证中检查手动重开不会误报。同一构建下对照未进日志页、进入、筛选、滚动、离开时的 Android 资源提示。跨日检查记录缺口、反复恢复及额外开销，两个包分别统计。
