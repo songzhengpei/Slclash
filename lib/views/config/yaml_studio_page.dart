@@ -156,7 +156,8 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
                 style: context.typography.supporting.copyWith(color: surge.textSecondary),
               ),
               SizedBox(
-                width: 174,
+                // Space for both four-character labels at the chosen text scale.
+                width: 62 + 8 * MediaQuery.textScalerOf(context).scale(14),
                 child: _switch(
                   onlyChanges,
                   {true: t('仅看差异', 'Changes'), false: t('完整对比', 'Full diff')},

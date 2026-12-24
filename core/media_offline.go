@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/md5"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/provider"
+	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -125,6 +127,10 @@ func (b *mediaBatch) loadOffline(path string) bool {
 }
 
 func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, profiles, dir string) {
+	// Dynamic expressions can replace the adapter type after validation.
+	if override, ok := mapping["override"].(map[string]any); ok && override["override-expr"] != nil {
+		return
+	}
 	var path string
 	switch mapping["type"] {
 	case "inline":
@@ -162,16 +168,15 @@ func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, pr
 		if err != nil {
 			return
 		}
+		if bytes.HasPrefix(buf, []byte(age.FileHeader)) {
+			return // Decryption belongs to the owning runtime, including its global keys.
+		}
 		nodes, err := normalizeProviderContent(buf)
 		if err != nil {
 			return
 		}
 		mapping["type"] = "inline"
 		mapping["payload"] = nodes
-	}
-	// Dynamic expressions can replace the adapter type after validation.
-	if override, ok := mapping["override"].(map[string]any); ok && override["override-expr"] != nil {
-		return
 	}
 	var payload []map[string]any
 	switch nodes := mapping["payload"].(type) {
@@ -213,5 +218,5 @@ func (b *mediaBatch) loadOfflineProvider(name string, mapping map[string]any, pr
 // Only a live, acknowledged runtime can safely supply their instances.
 func isolatedMediaAdapter(node map[string]any) bool {
 	kind, _ := node["type"].(string)
-	return kind != "tailscale" && kind != "easytier"
+	return kind != "tailscale" && kind != "easytier" && kind != "rematch"
 }

@@ -22,6 +22,14 @@ YamlList? _accounts(YamlNode root) {
 // Bind each masked scalar to its exact YAML path and containing endpoint.
 // A moved node must never acquire credentials from the previous occupant.
 const proxyCredentialKeys = {
+  'age-secret-key',
+  'primary-key',
+  'key',
+  'seed',
+  'tls-auth',
+  'tls-crypt',
+  'tls-crypt-v2',
+  'header-protection-key',
   'userkey',
   'identity-secret',
   'network-secret',
@@ -60,7 +68,7 @@ Map<String, YamlNode> _credentials(YamlNode root, {bool restoring = false}) {
     final ancestors = [...parents, node];
     if (node is YamlMap) {
       final identity = [
-        for (final key in ['name', 'type', 'server', 'port'])
+        for (final key in ['name', 'type', 'server', 'port', 'url', 'path'])
           if (node[key] is String || node[key] is num) [key, node[key]],
       ];
       for (final entry in node.nodes.entries) {

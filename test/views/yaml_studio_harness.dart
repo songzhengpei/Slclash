@@ -54,6 +54,7 @@ class StudioDocuments implements YamlDocuments {
 Future<ProviderContainer> mountStudio(
   WidgetTester tester, {
   double width = 384,
+  double scale = 1,
   ConfigOverrides edits = const ConfigOverrides.empty(),
   StudioDocuments? documents,
   bool dark = false,
@@ -63,6 +64,7 @@ Future<ProviderContainer> mountStudio(
     tester,
     YamlStudioPage(profile: _profile, scope: docs.owner),
     width: width,
+    scale: scale,
     edits: edits,
     documents: docs,
     dark: dark,

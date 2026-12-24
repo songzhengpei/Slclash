@@ -263,7 +263,7 @@ func (b *mediaBatch) add(proxy C.Proxy) {
 		proxy = nil
 	} else {
 		switch proxy.Type() {
-		case C.PassRule, C.Selector, C.URLTest, C.Fallback, C.Relay, C.LoadBalance:
+		case C.PassRule, C.Rematch, C.Selector, C.URLTest, C.Fallback, C.Relay, C.LoadBalance:
 			proxy = nil
 		}
 	}

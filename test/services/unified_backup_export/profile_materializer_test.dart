@@ -27,13 +27,15 @@ void main() {
       final result = await materializeProfileForUnifiedExport(
         profileId: 7,
         profilesDirectory: profiles,
-        profileBytes: Uint8List.fromList(utf8.encode('''
+        profileBytes: Uint8List.fromList(
+          utf8.encode('''
 proxy-providers:
   remote:
     type: http
     url: $url
     path: 'providers/7/proxies/${url.toMd5()}'
-''')),
+'''),
+        ),
       );
       return utf8.decode(result.providerSourceYaml);
     }
@@ -47,6 +49,65 @@ proxy-providers:
     await old.delete();
     expect(await read(), yaml);
   });
+
+  test(
+    'Worker v1 keeps source nodes and Android keeps dynamic overrides',
+    () async {
+      final bytes = Uint8List.fromList(
+        utf8.encode('''
+proxy-providers:
+  local:
+    type: inline
+    payload: [{name: source, type: direct}]
+    override:
+      override-expr: ['.name = "runtime"']
+'''),
+      );
+      final result = await materializeProfileForUnifiedExport(
+        profileId: 1,
+        profileBytes: bytes,
+        profilesDirectory: 'unused',
+      );
+      expect(result.yaml, bytes);
+      final worker = loadYaml(utf8.decode(result.providerSourceYaml));
+      expect(worker['proxies'].single['name'], 'source');
+      expect(worker['proxy-providers'], isNull);
+    },
+  );
+
+  test(
+    'encrypted cache is never passed to the ordinary subscription converter',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('provider-');
+      addTearDown(() => directory.delete(recursive: true));
+      const url = 'https://provider.invalid/sub';
+      final cache = File(
+        p.join(directory.path, 'providers', '7', 'proxies', url.toMd5()),
+      );
+      await cache.parent.create(recursive: true);
+      await cache.writeAsString(
+        '-----BEGIN AGE ENCRYPTED FILE-----\nprivate-data',
+      );
+      await expectLater(
+        materializeProfileForUnifiedExport(
+          profileId: 7,
+          profilesDirectory: directory.path,
+          profileBytes: Uint8List.fromList(
+            utf8.encode('proxy-providers: {remote: {type: http, url: "$url"}}'),
+          ),
+          normalizeProviderContent: (_) =>
+              fail('ciphertext passed to a converter'),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'reason',
+            allOf(contains('encrypted'), isNot(contains('private-data'))),
+          ),
+        ),
+      );
+    },
+  );
 
   test('returns an inline profile unchanged', () async {
     final bytes = Uint8List.fromList(

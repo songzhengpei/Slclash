@@ -89,6 +89,20 @@ func mediaProbe(id, name string) string {
 
 // CONNECT is terminated at each local listener. No lookup or packet to the
 // requested Internet endpoint can leave the test proxy.
+func TestRematchIsNotAMediaExit(t *testing.T) {
+	spec := map[string]any{"type": "rematch", "name": "again", "target-rematch-name": "nested"}
+	proxy, err := adapter.ParseProxy(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	b := mediaBatch{leaves: make(map[string]C.Proxy)}
+	b.add(proxy)
+	if b.leaves["again"] != nil || isolatedMediaAdapter(spec) {
+		t.Fatal("rematch may take part in rules but cannot act as a probe endpoint")
+	}
+}
+
 func TestMediaBatchSameNameDifferentExit(t *testing.T) {
 	var a, b atomic.Int32
 	listener := func(counter *atomic.Int32, code int) int {

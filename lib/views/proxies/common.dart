@@ -118,6 +118,7 @@ Future<void> proxyDelayTest(
   String? testUrl,
   RuntimeProfileIdentity? runtimeIdentity,
 ]) async {
+  if (proxy.type.toLowerCase() == 'rematch') return;
   final ref = globalState.container;
   final proxiesAction = ref.read(proxiesActionProvider.notifier);
   final identity =
