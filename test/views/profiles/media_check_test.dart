@@ -847,8 +847,13 @@ void main() {
 
       expect(find.text('流媒体检测'), findsOneWidget);
       final run = find.byKey(const Key('media-check-run-button'));
-      expect(tester.getSize(run).width, greaterThanOrEqualTo(88));
-      expect(tester.getSize(run).height, greaterThanOrEqualTo(38));
+      final capsule = find.descendant(
+        of: run,
+        matching: find.byKey(const Key('media-action-capsule')),
+      );
+      expect(tester.getSize(run).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(capsule).width, greaterThanOrEqualTo(76));
+      expect(tester.getSize(capsule).height, inInclusiveRange(26, 28));
       expect(find.text('Daily'), findsOneWidget);
       expect(find.text('GPT'), findsWidgets);
       expect(find.text('YouTube'), findsWidgets);
