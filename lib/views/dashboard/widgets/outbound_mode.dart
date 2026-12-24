@@ -88,12 +88,12 @@ class OutboundModeV2 extends StatelessWidget {
 List<SurgeSegmentedItem<Mode>> _modeItems(BuildContext context) => [
   SurgeSegmentedItem(value: Mode.rule, label: context.appLocalizations.rule),
   SurgeSegmentedItem(
-    value: Mode.global,
-    label: context.appLocalizations.global,
-  ),
-  SurgeSegmentedItem(
     value: Mode.direct,
     label: context.appLocalizations.direct,
+  ),
+  SurgeSegmentedItem(
+    value: Mode.global,
+    label: context.appLocalizations.global,
   ),
 ];
 

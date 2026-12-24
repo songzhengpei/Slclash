@@ -8,6 +8,7 @@ const overrideLabels = <String, String>{
   'dns.ipv6': 'IPv6 解析',
   'dns.nameserver': '默认 DNS',
   'dns.fallback': '备用 DNS',
+  'dns.fallback-lazy-query': '备用查询方式',
   'dns.fallback-filter': '备用过滤策略',
   'dns.fallback-filter.geoip': '按 IP 所在地区过滤',
   'dns.fallback-filter.geoip-code': '地区代码',

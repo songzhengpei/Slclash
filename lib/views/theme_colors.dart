@@ -15,13 +15,6 @@ class _DynamicColorItem extends ConsumerWidget {
         ? _StaticThemePreset.grayBlack
         : _StaticThemePreset.blueWhite;
     final schemeVariant = normalizeDynamicSchemeVariant(theme.schemeVariant);
-    final description = dynamicColor
-        ? context.appLocalizations.followMaterialYou(
-            _schemeVariantLabel(context, schemeVariant),
-          )
-        : isLegacyGray
-        ? context.appLocalizations.darkMonochromeStyle
-        : context.appLocalizations.blueWhiteMonochromeStyle;
     final toggle = SwitchDelegate(
       value: dynamicColor,
       onChanged: (value) {
@@ -47,28 +40,24 @@ class _DynamicColorItem extends ConsumerWidget {
         ToolDetailRow(
           ToolSymbol.color,
           context.appLocalizations.dynamicColor,
-          subtitle: description,
           toggle: toggle,
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
           child: dynamicColor
-              ? _SurgeSegmentedControl<DynamicSchemeVariant>(
+              ? SurgeSegmentedControl<DynamicSchemeVariant>(
                   value: schemeVariant,
                   items: [
-                    _SegmentedItem(
+                    SurgeSegmentedItem(
                       value: DynamicSchemeVariant.monochrome,
-                      iconData: SurgeIcons.contrast,
                       label: context.appLocalizations.monochrome,
                     ),
-                    _SegmentedItem(
+                    SurgeSegmentedItem(
                       value: DynamicSchemeVariant.tonalSpot,
-                      iconData: SurgeIcons.blur,
                       label: context.appLocalizations.tonal,
                     ),
-                    _SegmentedItem(
+                    SurgeSegmentedItem(
                       value: DynamicSchemeVariant.content,
-                      iconData: SurgeIcons.appearance,
                       label: context.appLocalizations.contentColor,
                     ),
                   ],
@@ -118,18 +107,6 @@ class _DynamicColorItem extends ConsumerWidget {
       ],
     );
   }
-}
-
-String _schemeVariantLabel(
-  BuildContext context,
-  DynamicSchemeVariant schemeVariant,
-) {
-  return switch (schemeVariant) {
-    DynamicSchemeVariant.monochrome => context.appLocalizations.monochrome,
-    DynamicSchemeVariant.tonalSpot => context.appLocalizations.tonal,
-    DynamicSchemeVariant.content => context.appLocalizations.contentColor,
-    _ => context.appLocalizations.monochrome,
-  };
 }
 
 class _PrimaryColorItem extends ConsumerStatefulWidget {

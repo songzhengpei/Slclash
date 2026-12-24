@@ -4,6 +4,12 @@ import 'package:collection/collection.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+// These selectors distinguish inheriting from explicitly pinning the same value.
+const explicitDnsChoices = {
+  'dns.fake-ip-disable-mapping',
+  'dns.fallback-lazy-query',
+};
+
 const globalAllowedKeys = {
   'dns.enable',
   'dns.enhanced-mode',
@@ -14,7 +20,7 @@ const globalAllowedKeys = {
   'dns.prefer-h3',
   'dns.use-system-hosts',
   'dns.fake-ip-range',
-  'dns.fake-ip-disable-mapping',
+  ...explicitDnsChoices,
   'dns.fake-ip-filter',
   'dns.fallback-filter.geoip',
   'dns.fallback-filter.geoip-code',
@@ -243,7 +249,7 @@ bool? _validStructuredField(String key, dynamic value) => switch (key) {
   'mode' => const {'rule', 'global', 'direct'}.contains(value),
   'rules' => value is List && value.every((item) => item is String && item.trim().isNotEmpty),
   'authentication' => value is List && value.every((item) => item is String),
-  'dns.fake-ip-disable-mapping' ||
+  _ when explicitDnsChoices.contains(key) => value is bool,
   'allow-lan' ||
   'unified-delay' ||
   'tcp-concurrent' => value is bool,
@@ -310,7 +316,7 @@ class ProfileOverrideEntry {
       ProfileOverrideEntry(
         fields: {
           for (final e in (json['fields'] as Map? ?? const {}).entries)
-            if (!const {'mode', 'rules', 'dns.fake-ip-disable-mapping'}.contains(e.key) ||
+            if (!const {'mode', 'rules', ...explicitDnsChoices}.contains(e.key) ||
                 _validStructuredField(e.key, e.value) == true)
               e.key as String: e.value,
         },
