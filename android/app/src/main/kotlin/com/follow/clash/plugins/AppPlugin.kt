@@ -22,7 +22,6 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
-import com.slclash.app.R
 import com.slclash.app.BuildConfig
 import com.follow.clash.common.BetaDiagnostics
 import com.follow.clash.common.Components
@@ -271,13 +270,16 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     private fun initShortcuts(label: String, id: String): Boolean {
+        val app = GlobalState.application
+        val launcher = LauncherIcons.component(app, id)
+        val icon = app.packageManager.getActivityInfo(launcher, 0).iconResource
         val shortcut = with(ShortcutInfoCompat.Builder(GlobalState.application, "toggle")) {
-            setActivity(LauncherIcons.component(GlobalState.application, id))
+            setActivity(launcher)
             setShortLabel(label)
             setIcon(
                 IconCompat.createWithResource(
                     GlobalState.application,
-                    R.mipmap.ic_launcher_round,
+                    icon,
                 )
             )
             setIntent(QuickAction.TOGGLE.quickIntent)

@@ -5,11 +5,13 @@ import android.app.NotificationManager
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_REMOVE
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
+import androidx.core.graphics.drawable.toBitmap
 import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
@@ -39,18 +41,22 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-data class ExtendedNotificationParams(
+internal data class NotificationArtwork(val alias: String?, val icon: Bitmap?) {
+    val accent = NotificationModule.accentForAlias(alias)
+}
+
+internal data class ExtendedNotificationParams(
     val title: String,
     val stopText: String,
     val onlyStatisticsProxy: Boolean,
     val contentText: String,
     val stopData: String?,
-    val accent: Int,
+    val artwork: NotificationArtwork,
 )
 
-private fun NotificationParams.extended(accent: Int) = ExtendedNotificationParams(
+private fun NotificationParams.extended(artwork: NotificationArtwork) = ExtendedNotificationParams(
         title, stopText, onlyStatisticsProxy, Core.getSpeedTrafficText(onlyStatisticsProxy),
-        State.snapshot.notificationStopData(), accent,
+        State.snapshot.notificationStopData(), artwork,
     )
 
 class NotificationModule(private val service: Service) : Module() {
@@ -66,9 +72,21 @@ class NotificationModule(private val service: Service) : Module() {
             else -> 0xff515ae7.toInt()
         }
 
-        private fun accent(service: Service) = accentForAlias(runCatching {
-            service.packageManager.getLaunchIntentForPackage(service.packageName)?.component?.className
-        }.getOrNull())
+        private fun artwork(service: Service): NotificationArtwork {
+            val pm = service.packageManager
+            val component = runCatching {
+                pm.getLaunchIntentForPackage(service.packageName)?.component
+            }.getOrNull()
+            // Load the activity alias, not the package's fixed application icon.
+            // Keep an icon lookup failure from preventing VPN startup.
+            val bitmap = component?.let {
+                runCatching {
+                    val side = (48 * service.resources.displayMetrics.density).toInt().coerceIn(1, 144)
+                    pm.getActivityIcon(it).toBitmap(side, side, Bitmap.Config.ARGB_8888)
+                }.getOrNull()
+            }
+            return NotificationArtwork(component?.className, bitmap)
+        }
 
         fun showLoadingNotification(service: Service) {
             val intent = Intent().setComponent(Components.MAIN_ACTIVITY)
@@ -77,7 +95,9 @@ class NotificationModule(private val service: Service) : Module() {
                 GlobalState.NOTIFICATION_CHANNEL,
             ).apply {
                 setSmallIcon(R.drawable.ic_service)
-                setColor(accent(service))
+                val image = artwork(service)
+                setColor(image.accent)
+                setLargeIcon(image.icon)
                 setContentTitle(ServiceLabels.brand)
                 setContentText(ServiceLabels.startingService)
                 setContentIntent(intent.toPendingIntent)
@@ -106,23 +126,23 @@ class NotificationModule(private val service: Service) : Module() {
                 emit(isScreenOn())
             }
 
-            val initialAccent = accent(service)
-            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initialAccent), true)
+            val initial = artwork(service)
+            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initial), true)
             // The VPN runs in another process. Resolve the enabled alias only
             // at startup and on changes, never on the traffic ticker.
-            val accents = service.receiveBroadcastFlow {
+            val images = service.receiveBroadcastFlow {
                 addAction(ICON_CHANGED)
-            }.map { accent(service) }.onStart { emit(initialAccent) }
+            }.map { artwork(service) }.onStart { emit(initial) }
 
             val ticks = tickerFlow(REFRESH_INTERVAL_MILLIS).onEach {
                 Phase4Mark.emit("notification_tick")
             }
             combine(
-                ticks, State.notificationParamsFlow, screenFlow, accents
-            ) { _, params, screenOn, color ->
+                ticks, State.notificationParamsFlow, screenFlow, images
+            ) { _, params, screenOn, image ->
                 if (screenOn && params != null) {
                     Phase4Mark.emit("notification_evaluated", mapOf("screen_on" to true))
-                    params.extended(color)
+                    params.extended(image)
                 } else {
                     null
                 }
@@ -178,7 +198,8 @@ class NotificationModule(private val service: Service) : Module() {
 
         val notification = with(notificationBuilder) {
             setPriority(resolvePriority(forceForeground))
-            setColor(params.accent)
+            setColor(params.artwork.accent)
+            setLargeIcon(params.artwork.icon)
             setContentTitle(params.title)
             setContentText(params.contentText)
             clearActions()
