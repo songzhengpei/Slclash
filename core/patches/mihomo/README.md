@@ -23,3 +23,20 @@
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
 The rest of the upgrade checks are documented in the [development guide](../../../docs/development.md).
+
+## When to retire a patch
+
+Use [the upgrade procedure](../../../docs/mihomo-upgrade.md) before refreshing a patch. Reproduce each gap against an unmodified official checkout. Prefer a public API or wrapper over maintaining an alternative core implementation. Keep independent tests after retirement.
+
+| Patch | Remaining requirement and exit condition |
+| --- | --- |
+| proxy-only-traffic | The manager exposes totals and live trackers. Retire when a public counter includes completed proxied flows and excludes direct and compatible traffic. |
+| vpn-runtime-hooks | Retire when the Android service can publish and clear callbacks safely and a prepared socket keeps a stable callback through dial and listen. |
+| anytls-network-handover | Retire when a path change invalidates idle and late sessions without closing existing streams. Idle timeouts alone cannot establish network identity. |
+| protocol-network-handover | Review each pool independently. Remove a protocol when its public retirement hook prevents reuse across paths and permits active flows to drain. XHTTP uses official selection, expiry and capacity logic. A network change exhausts the old leases and starts an empty pool. |
+| dial-budget | Retire when retries honor cancellation, close late sockets and bound lazy handshakes without truncating an established stream. |
+| dns-network-handover | Official singleflight reset handles waiting queries. Keep the cache write guard until the [late-answer test](../../configfixture/dns_reset_test.go) also passes upstream. Review Android server publication and active DoH, DoT and DoQ retirement separately. |
+| mixed-listener-startup | Retire when the official mixed listener reports TCP and UDP bind failures and publishes the port only after both succeed. |
+| provider-commit-guard | Move to the wrapper when a public pre-commit hook covers the response, metadata, file and retry state atomically across manual and scheduled updates. |
+| https-redirect-guard | Retire only after official downloads reject HTTPS downgrade, strip cross-origin credentials and preserve legitimate redirects in loopback tests. |
+| provider-observation | Retire when official callbacks identify each scheduled attempt including retries, without requiring raw provider details or counting manual updates. |

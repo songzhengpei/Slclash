@@ -29,7 +29,9 @@ SUBMODULE_DIR="${1:?usage: mihomo-core-relationship.sh <submodule-dir>}"
 
 git -C "$SUBMODULE_DIR" remote add metacubex https://github.com/MetaCubeX/mihomo.git 2>/dev/null || \
   git -C "$SUBMODULE_DIR" remote set-url metacubex https://github.com/MetaCubeX/mihomo.git
-git -C "$SUBMODULE_DIR" fetch --tags --force metacubex >/dev/null 2>&1 || true
+# Refresh official refs for the history/Alpha report. A stale local or fork
+# tag must never stand in for the release resolved from MetaCubeX.
+git -C "$SUBMODULE_DIR" fetch --tags --force metacubex >/dev/null
 
 CURRENT_SHA="$(git -C "$SUBMODULE_DIR" rev-parse HEAD)"
 NEAREST_RELEASE_TAG="$(git -C "$SUBMODULE_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
@@ -39,6 +41,8 @@ if [ -z "$LATEST_STABLE_TAG" ] || ! [[ "$LATEST_STABLE_TAG" =~ ^v[0-9]+\.[0-9]+\
   echo "Unexpected Mihomo stable release tag: $LATEST_STABLE_TAG" >&2
   exit 1
 fi
+git -C "$SUBMODULE_DIR" fetch --no-tags --force metacubex \
+  "refs/tags/$LATEST_STABLE_TAG:refs/tags/$LATEST_STABLE_TAG" >/dev/null
 LATEST_STABLE_SHA="$(git -C "$SUBMODULE_DIR" rev-parse "refs/tags/$LATEST_STABLE_TAG^{commit}")"
 
 LATEST_ALPHA_SHA="$(git -C "$SUBMODULE_DIR" rev-parse "refs/tags/Prerelease-Alpha^{commit}" 2>/dev/null || \

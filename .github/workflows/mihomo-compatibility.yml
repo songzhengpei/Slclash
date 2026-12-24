@@ -46,6 +46,10 @@ jobs:
               - 'test/fixtures/mihomo/**'
               - 'test/mihomo/**'
               - 'test/models/tun_stack_test.dart'
+              - 'lib/views/config/network_editors.dart'
+              - 'lib/views/dashboard/widgets/quick_options.dart'
+              - 'test/views/network_page_test.dart'
+              - 'test/views/dashboard/quick_options_test.dart'
               - 'lib/enum/enum.dart'
               - 'lib/core/**'
               - 'lib/providers/action.dart'
@@ -54,10 +58,18 @@ jobs:
               - 'lib/models/clash_config.dart'
               - 'lib/models/profile.dart'
               - 'lib/services/mihomo_config/**'
+              - 'lib/services/agent/agent_redaction.dart'
+              - 'lib/views/config/authentication_mask.dart'
+              - 'lib/views/config/dns_*.dart'
+              - 'test/views/dns_page_test.dart'
+              - 'test/views/yaml_studio_page_test.dart'
+              - 'test/services/agent/agent_readonly_tools_test.dart'
 
       - name: Verify updater reporting
         shell: bash
-        run: python3 scripts/test_mihomo_update_reporting.py
+        run: |
+          python3 scripts/test_mihomo_update_reporting.py
+          python3 scripts/test_mihomo_upgrade_review.py
 
       - name: Set up Go
         if: steps.sensitive.outputs.core == 'true'
@@ -111,7 +123,10 @@ jobs:
           flutter test test/mihomo/script_source_preservation_test.dart
           flutter test test/mihomo/e2e_compatibility_test.dart
           flutter test test/models/clash_config_rule_test.dart
-          flutter test test/models/tun_stack_test.dart
+          flutter test test/models/tun_stack_test.dart test/views/network_page_test.dart \
+            test/views/dashboard/quick_options_test.dart
+          flutter test test/views/dns_page_test.dart test/views/yaml_studio_page_test.dart \
+            test/services/agent/agent_readonly_tools_test.dart
 
       - name: Go bridge compatibility tests
         if: steps.sensitive.outputs.core == 'true'

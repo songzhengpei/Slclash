@@ -19,7 +19,10 @@ flutter test test/core/controller_test.dart test/core/command_outcome_test.dart
 flutter test test/mihomo/structural_config_diff_test.dart
 flutter test test/mihomo/script_source_preservation_test.dart
 flutter test test/mihomo/e2e_compatibility_test.dart
-flutter test test/models/tun_stack_test.dart
+flutter test test/models/tun_stack_test.dart test/views/network_page_test.dart \
+  test/views/dashboard/quick_options_test.dart
+flutter test test/views/dns_page_test.dart test/views/yaml_studio_page_test.dart \
+  test/services/agent/agent_readonly_tools_test.dart
 
 cd core
 go mod tidy
@@ -28,7 +31,7 @@ cd ..
 
 # The non-cgo wrapper supports host tests. The arm64 build exercises native integration.
 bash scripts/mihomo_regression.sh
-(cd core/Clash.Meta && go test ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
+(cd core/Clash.Meta && go test ./common/convert ./component/http ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)
 

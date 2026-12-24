@@ -77,7 +77,7 @@ Beta 和正式版共用 [APK 检查](../scripts/verify_release_apk.py)。每个 
 
 - Beta 从 `beta` 手动触发，标签为 `YYYY.MM.DD-beta`，产出 GitHub prerelease。工作流按 Go 源码、子模块提交和工具链缓存原生构建产物。
 - 正式版先将 `beta` 合入 `main` 并推送，再推送 `vX.Y.Z` 或 `X.Y.Z` 标签。也可以从 `main` 手动触发正式版工作流。正式版重新编译 Go 内核。
-- [Mihomo 更新工作流](../.github/workflows/mihomo-core-update.yml) 检查官方稳定版并维护面向 `beta` 的草稿 PR。合入前检查该提交的兼容性、Android 构建结果和产品影响。
+- [Mihomo 更新工作流](../.github/workflows/mihomo-core-update.yml) 检查官方稳定版并维护面向 `beta` 的草稿 PR。参见[升级、产品评估和补丁退役](mihomo-upgrade.md)。合入前检查该提交的兼容性、Android 构建结果和产品影响。
 
 ```powershell
 gh workflow run slclash-android-beta.yml --ref beta -f tag="YYYY.MM.DD-beta"
