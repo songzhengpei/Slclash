@@ -250,7 +250,8 @@ class _MediaResultList extends StatelessWidget {
           onClear: cached ? onClear : null,
         ),
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          // CommonScaffold already consumes the bottom system inset.
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
           sliver: SliverList.builder(
             itemCount: rows.length,
             itemBuilder: (_, index) {

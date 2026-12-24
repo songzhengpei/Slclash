@@ -314,8 +314,8 @@ class _ModuleView {
         alignment: AlignmentDirectional.centerStart,
         child: Text(
           bytes == null
-              ? trailingText ?? (zh ? '内存 —' : 'Memory —')
-              : (zh ? '内存  $trailingText' : 'Memory  $trailingText'),
+              ? trailingText ?? (zh ? '内核内存 —' : 'Core memory —')
+              : (zh ? '内核内存  $trailingText' : 'Core memory  $trailingText'),
           style: detail,
         ),
       );

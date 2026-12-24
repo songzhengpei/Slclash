@@ -28,7 +28,8 @@ func TestDashboardRuntimeAggregatesWithoutTrackerDetails(t *testing.T) {
 		return &memory.MemoryInfoStat{RSS: 1 << 33, VMS: 123}, nil
 	}
 	got := dashboardRuntime(manager, read)
-	if len(got) != 2 || got["connections"] != 2 || got["memoryBytes"] != 1<<33 {
+	if len(got) != 3 || got["connections"] != 2 || got["processRssBytes"] != 1<<33 ||
+		got["memoryBytes"] == 0 || got["memoryBytes"] == got["processRssBytes"] {
 		t.Fatalf("unexpected aggregate: %v", got)
 	}
 	manager.Leave(b)
@@ -41,7 +42,26 @@ func TestDashboardRuntimeMissingRSSPreservesZeroConnections(t *testing.T) {
 	got := dashboardRuntime(new(statistic.Manager), func(int32) (*memory.MemoryInfoStat, error) {
 		return nil, os.ErrPermission
 	})
-	if count, ok := got["connections"]; !ok || count != 0 || len(got) != 1 {
+	if count, ok := got["connections"]; !ok || count != 0 || len(got) != 2 || got["memoryBytes"] == 0 {
 		t.Fatalf("unexpected aggregate: %v", got)
+	}
+}
+
+func TestDashboardMemoryBreakdownIsOptIn(t *testing.T) {
+	sample := handleDashboardInsights("memoryBreakdown")
+	if sample["memoryBytes"] != sample["heapInuse"].(uint64)+sample["stackInuse"].(uint64) ||
+		sample["heapAlloc"].(uint64) > sample["heapInuse"].(uint64) ||
+		sample["heapReleased"].(uint64) > sample["heapIdle"].(uint64) {
+		t.Fatalf("inconsistent Go memory snapshot: %v", sample)
+	}
+	if _, ok := sample["connections"]; ok {
+		t.Fatal("memory-only snapshot must not include connections")
+	}
+	row := handleDashboardInsights("runtime")
+	if row["memoryBytes"].(uint64) == 0 || row["heapAlloc"] != nil {
+		t.Fatalf("unexpected runtime snapshot: %v", row)
+	}
+	if handleDashboardInsights("ranking")["memoryBytes"] != nil {
+		t.Fatal("ranking must not collect memory")
 	}
 }

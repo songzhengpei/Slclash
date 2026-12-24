@@ -14,6 +14,7 @@ import 'package:fl_clash/views/profiles/media_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -289,6 +290,13 @@ void main() {
         expect(actionDecoration().shape, isA<StadiumBorder>());
         expect(actionDecoration().shadows, isNull);
         expect(actionDecoration().gradient, isNull);
+        final glow = tester.widget<TweenAnimationBuilder<Color?>>(
+          find.descendant(
+            of: find.byType(SurgeCard).first,
+            matching: find.byType(TweenAnimationBuilder<Color?>),
+          ),
+        );
+        expect(glow.tween.end, surge.readableInk(surge.primary, surge.card));
         expect(
           tester.getCenter(capsule).dy,
           closeTo(tester.getCenter(find.text('Daily')).dy, .5),
@@ -321,15 +329,45 @@ void main() {
           findsOneWidget,
         );
         final track = tester.getRect(slider);
+        final control = tester.widget<Slider>(slider);
+        expect((control.min, control.max, control.divisions), (1, 10, 9));
+        final theme = SliderTheme.of(tester.element(slider));
+        expect(theme.trackHeight, inInclusiveRange(3, 3.5));
+        expect(theme.tickMarkShape, isA<RoundSliderTickMarkShape>());
+        expect(theme.activeTickMarkColor, surge.onPrimary);
+        expect(theme.inactiveTickMarkColor, surge.primary);
+        var haptics = 0;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'HapticFeedback.vibrate' &&
+              call.arguments == 'HapticFeedbackType.selectionClick') {
+            haptics++;
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
         await tester.dragFrom(track.center, Offset(track.width, 0));
         await tester.pumpAndSettle();
+        expect(haptics, isPositive);
+        haptics = 0;
         expect(tester.widget<Slider>(slider).value, 10);
         expect(tester.getRect(slider), track);
         await tester.tapAt(track.topLeft + const Offset(14, 3));
         await tester.pumpAndSettle();
         expect(tester.widget<Slider>(slider).value, 1);
+        expect(haptics, 1);
+        await tester.tapAt(track.topLeft + const Offset(14, 3));
+        await tester.pumpAndSettle();
+        expect(haptics, 1);
         await tester.tapAt(track.center);
         await tester.pumpAndSettle();
+        expect(haptics, 2);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
         expect(tester.widget<SurgeSwitch>(toggle).value, isFalse);
         expect(find.text('Every 1 hr'), findsOneWidget);
         await tester.tap(interval);

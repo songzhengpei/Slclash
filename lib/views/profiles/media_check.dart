@@ -16,6 +16,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/config_dialogs.dart';
@@ -661,6 +662,8 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
       onConcurrencyChanged: _checking
           ? null
           : (value) {
+              if (_checking || _concurrency == value) return;
+              unawaited(HapticFeedback.selectionClick());
               setState(() {
                 _concurrency = value;
               });

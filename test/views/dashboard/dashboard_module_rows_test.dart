@@ -133,6 +133,40 @@ void main() {
     }
   });
 
+  testWidgets('service RSS stays in details alongside the Go snapshot', (tester) async {
+    final container = ProviderContainer(overrides: [
+      isMobileViewProvider.overrideWithValue(true),
+      isStartProvider.overrideWithValue(true),
+      isSmartStoppedProvider.overrideWithValue(false),
+      dashboardInsightsReaderProvider.overrideWithValue(
+        (_) async => const DashboardInsights(
+          connections: 7,
+          memoryBytes: 32 << 20,
+          processRssBytes: 128 << 20,
+        ),
+      ),
+    ]);
+    globalState.container = container;
+    addTearDown(container.dispose);
+    overviewTrafficHistory.syncSession(DateTime(2026), 2);
+    final layout = DashboardResponsiveLayout.fromViewport(
+      viewportWidth: 384, viewportHeight: 854, textScaler: TextScaler.noScaling,
+    );
+    await tester.pumpWidget(_app(container, DashboardBentoGrid(
+      layout: layout, modules: const [DashboardModule.runtime],
+      tileBuilder: (l,m) => OverviewModuleBlock(layout: l, module: m),
+    )));
+    await tester.pumpAndSettle();
+    final memory = find.textContaining('内核内存  32');
+    expect(memory, findsOneWidget);
+    expect(find.textContaining('128'), findsNothing);
+    await tester.tap(memory);
+    await tester.pumpAndSettle();
+    expect(find.text('内核内存'), findsOneWidget);
+    expect(find.text('服务进程 (RSS)'), findsOneWidget);
+    expect(find.textContaining('128'), findsOneWidget);
+  });
+
   testWidgets('only traffic details load composition and inspect samples', (tester) async {
     var reads = 0;
     final container = ProviderContainer(overrides: [

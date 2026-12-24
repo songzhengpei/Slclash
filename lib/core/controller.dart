@@ -408,15 +408,15 @@ class CoreController {
   Future<Object?> getDashboardInsights(String fields) =>
       _interface.getDashboardRuntime(fields);
 
-  /// All active core connections and optional core process RSS, in bytes.
+  /// All active core connections and Go heap spans plus stacks, in bytes.
   Future<({int connections, int? memoryBytes})?> getDashboardRuntime() async {
     try {
       final reply = await _interface.getDashboardRuntime();
       if (reply case {'connections': final int count} when count >= 0) {
-        final rss = reply['memoryBytes'];
+        final memory = reply['memoryBytes'];
         return (
           connections: count,
-          memoryBytes: rss is int && rss > 0 ? rss : null,
+          memoryBytes: memory is int && memory > 0 ? memory : null,
         );
       }
     } on Exception {

@@ -103,7 +103,7 @@ func TestDashboardRuntimeReplyContainsOnlyAggregates(t *testing.T) {
 		t.Fatalf("missing runtime counters: %v", result.Code)
 	}
 	for key := range data {
-		if key != "connections" && key != "memoryBytes" {
+		if key != "connections" && key != "memoryBytes" && key != "processRssBytes" {
 			t.Fatalf("unexpected field: %v", key)
 		}
 	}

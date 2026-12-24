@@ -11,7 +11,7 @@
 | 组件 | 模板 | 数据与边界 |
 | --- | --- | --- |
 | 流量趋势 | 2×1 | [速率历史](../lib/services/overview_traffic_history.dart)与累计共用既有采样。双线各取可见窗口最多 37 个样本的峰值。窄屏优先保留实时速率、图与累计。 |
-| 连接与内核 | 1×1 | [Go 汇总](../core/dashboard_insights.go)与[前台采样器](../lib/providers/dashboard_insights.dart)按需读取活跃连接数、TCP、UDP、未分类和进程 RSS。约每 5 秒读取一次，内存缺失时省略。 |
+| 连接与内核 | 1×1 | [Go 汇总](../core/dashboard_insights.go)与[前台采样器](../lib/providers/dashboard_insights.dart)按需读取活跃连接数、TCP、UDP、未分类及内核内存（Go HeapInuse + StackInuse）。约每 5 秒读取一次，详情另列服务进程 RSS。两项独立判缺，不能相加。 |
 | 网络出口 | 1×1 | [已有并发检测](../lib/common/request.dart)首个有效结果决定 IP 和国家。若缺机构名，最多等 160 ms，从相同 IP 的在途结果补充。[解析](../lib/models/common.dart)兼容 connection.org、ISP、org、asn_organization 和 AS 前缀。机构和 ASN 分开排，无来源则退回地址族。网络登记机构不一定是代理服务商，不按地区猜厂商。 |
 | 三站延迟 | 2×1 | [现有探测](../lib/views/dashboard/widgets/overview_blocks.dart)按站点显示名称、路径、延迟。读屏和编辑预览在齐全时报告中位数，缺项报告有效数，点任一站重测整组。路径只代表本次请求。 |
 | 节点健康 | 1×1 | 运行时叶子节点与对应健康缓存汇总达标、异常、未测和过期。不因打开首页启动健康检测。 |

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:fl_clash/pages/error.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/providers/dashboard_insights.dart'
+    show registerCoreMemoryProbe;
 import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -18,6 +20,7 @@ Future<void> main() async {
     final version = await system.version;
     StartupTrace.mark('system.version');
     final container = await globalState.init(version);
+    registerCoreMemoryProbe();
     StartupTrace.mark('globalState.init');
     HttpOverrides.global = FlClashHttpOverrides();
     unawaited(

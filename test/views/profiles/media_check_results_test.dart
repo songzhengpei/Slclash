@@ -97,6 +97,7 @@ Future<void> _mount(
   MediaCheckConfigLoader? loader,
   double scale = 1,
   double width = 384,
+  double bottomInset = 0,
 }) async {
   globalState.container = ProviderContainer();
   addTearDown(globalState.container.dispose);
@@ -139,9 +140,11 @@ Future<void> _mount(
         locale: const Locale('zh', 'CN'),
         home: Builder(
           builder: (context) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              padding: EdgeInsets.only(bottom: bottomInset),
+              viewPadding: EdgeInsets.only(bottom: bottomInset),
+            ),
             child: ProfileMediaCheckView(
               testCacheStore: store,
               profiles: const [_profile],
@@ -163,6 +166,22 @@ Future<void> _mount(
 }
 
 void main() {
+  testWidgets('last row clears the system gesture inset', (tester) async {
+    final names = List.generate(36, (i) => 'Node $i');
+    await _mount(tester, names: names, cache: _cache(names), bottomInset: 36);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    for (var i = 0; i < 3; i++) {
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+    }
+    final last = find.byType(SurgeSelectableRow).last;
+    expect(
+      tester.widget<SurgeSelectableRow>(last).position,
+      SurgeSelectableRowPosition.last,
+    );
+    expect(854 - tester.getBottomLeft(last).dy, greaterThanOrEqualTo(36 + 24));
+  });
+
   for (final family in SurgeColorFamily.values) {
     for (final dark in [false, true]) {
       testWidgets('result card ink and mode changes on $family dark=$dark', (

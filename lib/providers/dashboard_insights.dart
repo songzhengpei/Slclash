@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, kProfileMode;
 import 'package:fl_clash/plugins/service.dart' show service;
 import 'package:fl_clash/common/media_check_data.dart';
 import 'package:fl_clash/core/controller.dart';
@@ -21,6 +22,25 @@ typedef DashboardRank = ({String name, int bytes});
 typedef DashboardRules = ({int domain, int ip, int other});
 typedef DashboardRuleHits = ({int policy, int direct, int reject, int other});
 typedef DashboardTrafficComposition = ({int proxy, int total});
+
+// A single numeric snapshot for the Profile VM service. No timer, connection
+// traversal or dependency on the dashboard being visible.
+void registerCoreMemoryProbe() {
+  if (!kProfileMode) return;
+  developer.registerExtension('ext.slclash.coreMemory', (_, _) async {
+    try {
+      final sample = await coreController
+          .getDashboardInsights('memoryBreakdown')
+          .timeout(const Duration(seconds: 3));
+      if (sample is Map && sample['memoryBytes'] is int) {
+        return developer.ServiceExtensionResponse.result(jsonEncode(sample));
+      }
+    } catch (_) {
+      // The remote service may not have initialized yet.
+    }
+    return developer.ServiceExtensionResponse.result('{"available":false}');
+  });
+}
 
 String _digest(String yaml) => sha256.convert(utf8.encode(yaml)).toString();
 
@@ -159,6 +179,7 @@ class DashboardInsights {
   const DashboardInsights({
     required this.connections,
     this.memoryBytes,
+    this.processRssBytes,
     this.tcp = 0,
     this.udp = 0,
     this.ranking = const [],
@@ -168,6 +189,7 @@ class DashboardInsights {
   });
   final int connections, tcp, udp;
   final int? memoryBytes;
+  final int? processRssBytes;
   final List<DashboardRank> ranking;
   final DashboardRules? rules;
   final DashboardRuleHits? ruleHits;
@@ -178,7 +200,8 @@ class DashboardInsights {
     final count = raw['connections'];
     if (fields.contains('runtime') && (count is! int || count < 0)) return null;
     final connections = count is int && count >= 0 ? count : 0;
-    final tcp = raw['tcp'], udp = raw['udp'], rss = raw['memoryBytes'];
+    final tcp = raw['tcp'], udp = raw['udp'];
+    final memory = raw['memoryBytes'], rss = raw['processRssBytes'];
     final valid =
         tcp is int &&
         udp is int &&
@@ -204,7 +227,8 @@ class DashboardInsights {
     };
     return DashboardInsights(
       connections: connections,
-      memoryBytes: rss is int && rss > 0 ? rss : null,
+      memoryBytes: memory is int && memory > 0 ? memory : null,
+      processRssBytes: rss is int && rss > 0 ? rss : null,
       tcp: valid ? tcp : 0,
       udp: valid ? udp : 0,
       ranking: ranking,

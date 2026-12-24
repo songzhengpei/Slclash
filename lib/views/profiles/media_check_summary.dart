@@ -67,7 +67,8 @@ enum _MediaCheckFilter {
   Color color(SurgeTheme surge) {
     final palette = surge.semantic.palette;
     return switch (this) {
-      _MediaCheckFilter.chatGPT => palette.loadBalance,
+      // Warm brown, cool blue or the system accent, shared with the globe.
+      _MediaCheckFilter.chatGPT => surge.readableInk(surge.primary, surge.card),
       _MediaCheckFilter.youTubeCN => palette.latencySlow,
       _MediaCheckFilter.green => palette.latencyGood,
     };

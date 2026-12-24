@@ -54,7 +54,7 @@ extension _MediaControls on _MediaCheckControlCard {
         Expanded(
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              trackHeight: 2,
+              trackHeight: 3.5,
               trackShape: const RoundedRectSliderTrackShape(),
               thumbShape: const RoundSliderThumbShape(
                 enabledThumbRadius: 8,
@@ -64,7 +64,11 @@ extension _MediaControls on _MediaCheckControlCard {
               thumbColor: surge.primary,
               activeTrackColor: surge.primary,
               inactiveTrackColor: surge.textPrimary.withValues(alpha: .13),
-              tickMarkShape: SliderTickMarkShape.noTickMark,
+              activeTickMarkColor: surge.onPrimary,
+              inactiveTickMarkColor: surge.primary,
+              tickMarkShape: const RoundSliderTickMarkShape(
+                tickMarkRadius: 1.65,
+              ),
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
               overlayColor: surge.primary.withValues(alpha: .08),
             ),
@@ -79,11 +83,7 @@ extension _MediaControls on _MediaCheckControlCard {
                 semanticFormatterCallback: (v) => '$label ${v.round()}',
                 onChanged: onConcurrencyChanged == null
                     ? null
-                    : (v) {
-                        if (concurrency != v.round()) {
-                          onConcurrencyChanged!(v.round());
-                        }
-                      },
+                    : (v) => onConcurrencyChanged!(v.round()),
               ),
             ),
           ),
@@ -208,7 +208,7 @@ extension _MediaControls on _MediaCheckControlCard {
             ],
           ),
           Text('$nodeLabel  ·  ${l10n.cache} $cached', style: secondary),
-          const SizedBox(height: 10),
+          const SizedBox(height: 15),
           _modes(context),
           const SizedBox(height: 2),
           _workers(context),

@@ -4,6 +4,31 @@ import 'package:fl_clash/services/dashboard_archive.dart' show DashboardLedger;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Go memory and service RSS degrade independently', () {
+    for (final missing in [null, 0, -1, 'bad']) {
+      final sample = DashboardInsights.decode({
+        'connections': 0,
+        'memoryBytes': missing,
+        'processRssBytes': 1 << 33,
+      }, 'runtime')!;
+      expect(sample.memoryBytes, isNull);
+      expect(sample.processRssBytes, 1 << 33);
+      expect(
+        DashboardInsights.decode({
+          'connections': 1,
+          'processRssBytes': missing,
+        }, 'runtime')!.processRssBytes,
+        isNull,
+      );
+    }
+    final legacy = DashboardInsights.decode({
+      'connections': 1,
+      'memoryBytes': 8400,
+    }, 'runtime')!;
+    expect(legacy.memoryBytes, 8400);
+    expect(legacy.processRssBytes, isNull);
+  });
+
   test(
     'D02 unrelated IPC fields are ignored, malformed counts do not invent protocol splits',
     () {

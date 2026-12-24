@@ -274,6 +274,8 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
               ),
             if (data.memoryBytes case final bytes?)
               (zh ? '内核内存' : 'Core memory', _bytes(bytes)),
+            if (data.processRssBytes case final rss?)
+              (zh ? '服务进程 (RSS)' : 'Service process (RSS)', _bytes(rss)),
           ],
         );
       case DashboardModule.health:

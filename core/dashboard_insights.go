@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"sort"
 	"strings"
 
@@ -35,9 +34,9 @@ func handleDashboardInsights(fields string) map[string]any {
 	if wanted["runtime"] || wanted["ranking"] {
 		dashboardConnections(out, statistic.DefaultManager, wanted["runtime"], wanted["ranking"])
 	}
-	if wanted["runtime"] {
-		if info, err := memory.GetMemoryInfo(int32(os.Getpid())); err == nil && info != nil && info.RSS > 0 {
-			out["memoryBytes"] = info.RSS
+	if wanted["runtime"] || wanted["memoryBreakdown"] {
+		for key, value := range dashboardMemory(memory.GetMemoryInfo, wanted["memoryBreakdown"]) {
+			out[key] = value
 		}
 	}
 	if wanted["rules"] {

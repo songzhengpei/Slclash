@@ -387,9 +387,13 @@ void main() {
       expect(zero?.totalTraffic, const Traffic());
     });
 
-    test('dashboard runtime preserves real zeros and optional RSS', () async {
+    test('dashboard runtime preserves real zeros and optional Go memory', () async {
       when(() => mock.getDashboardRuntime()).thenAnswer(
-        (_) async => {'connections': 3, 'memoryBytes': 1 << 33},
+        (_) async => {
+          'connections': 3,
+          'memoryBytes': 1 << 33,
+          'processRssBytes': 1 << 34,
+        },
       );
       expect(await controller.getDashboardRuntime(), (
         connections: 3,
