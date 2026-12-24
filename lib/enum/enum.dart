@@ -71,8 +71,11 @@ extension GroupTypeExtension on GroupType {
       GroupType.values.map((e) => e.toString().split('.').last).toList();
 
   bool get isComputedSelected {
-    return [GroupType.URLTest, GroupType.Fallback, GroupType.LoadBalance]
-        .contains(this);
+    return [
+      GroupType.URLTest,
+      GroupType.Fallback,
+      GroupType.LoadBalance,
+    ].contains(this);
   }
 
   /// Mihomo SelectAble groups that accept PUT /proxies/{name}.
@@ -388,14 +391,20 @@ enum RuleAction {
   OR('OR'),
   NOT('NOT'),
   SUB_RULE('SUB-RULE'),
-  MATCH('MATCH');
+  MATCH('MATCH'),
+  REMATCH_NAME('REMATCH-NAME'),
+  RAW('RAW');
+
+  static final editable = values
+      .where((item) => item != RAW)
+      .toList(growable: false);
 
   final String value;
 
   const RuleAction(this.value);
 
   static List<RuleAction> get addedRuleActions {
-    return RuleAction.values
+    return RuleAction.editable
         .where(
           (item) => ![
             RuleAction.MATCH,
@@ -421,6 +430,14 @@ extension RuleActionExt on RuleAction {
   String getDesc(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return switch (this) {
+      RuleAction.RAW =>
+        Localizations.localeOf(context).languageCode == 'zh'
+            ? '保留原始规则，只读'
+            : 'Original rule, read only',
+      RuleAction.REMATCH_NAME =>
+        Localizations.localeOf(context).languageCode == 'zh'
+            ? '匹配重新分流时指定的名称'
+            : 'Match the name assigned when routing again',
       RuleAction.DOMAIN => appLocalizations.ruleActionDomainDesc,
       RuleAction.DOMAIN_SUFFIX => appLocalizations.ruleActionDomainSuffixDesc,
       RuleAction.DOMAIN_KEYWORD => appLocalizations.ruleActionDomainKeywordDesc,
@@ -470,6 +487,15 @@ enum OverwriteType {
 enum RuleTarget {
   DIRECT,
   REJECT;
+
+  // PASS-RULE is a routing target, never a selectable proxy-group member.
+  static const routingTargets = [
+    'DIRECT',
+    'REJECT',
+    'PASS',
+    'PASS-RULE',
+    'REJECT-DROP',
+  ];
 
   static Set<String> get baseTargets =>
       RuleTarget.values.map((item) => item.name).toSet();

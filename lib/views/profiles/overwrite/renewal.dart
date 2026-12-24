@@ -44,64 +44,19 @@ class OverwriteTabs extends StatelessWidget {
                   label: context.appLocalizations.overrideMode,
                   container: true,
                   explicitChildNodes: true,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: surge.fill,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final mode in OverwriteType.values.take(
-                              labels.length,
-                            ))
-                              Expanded(
-                                child: Semantics(
-                                  button: true,
-                                  selected: value == mode,
-                                  child: SurgePressable(
-                                    onTap: () => onChanged(mode),
-                                    scaleFeedback: false,
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: AnimatedContainer(
-                                      duration: SurgeMotion.state,
-                                      alignment: Alignment.center,
-                                      constraints: const BoxConstraints(
-                                        minHeight: 44,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: value == mode
-                                            ? surge.card
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Text(
-                                        labels[mode.index],
-                                        textAlign: TextAlign.center,
-                                        style: value == mode
-                                            ? type.controlLabel.copyWith(
-                                                color: surge.textPrimary,
-                                              )
-                                            : type.compactRowTitle.copyWith(
-                                                color: surge.textSecondary,
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                  child: labels.length == 3
+                      ? SurgeSegmentedControl<OverwriteType>(
+                          value: value,
+                          items: [
+                            for (final mode in OverwriteType.values)
+                              SurgeSegmentedItem(
+                                value: mode,
+                                label: labels[mode.index],
                               ),
                           ],
-                        ),
-                      ),
-                    ),
-                  ),
+                          onChanged: onChanged,
+                        )
+                      : _twoModes(context),
                 ),
                 if (active != null)
                   Padding(
@@ -143,6 +98,69 @@ class OverwriteTabs extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _twoModes(BuildContext context) {
+    final surge = SurgeTheme.of(context);
+    final type = context.typography;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: surge.fill,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final mode in OverwriteType.values.take(
+                labels.length,
+              ))
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: value == mode,
+                    child: SurgePressable(
+                      onTap: () => onChanged(mode),
+                      scaleFeedback: false,
+                      borderRadius: BorderRadius.circular(12),
+                      child: AnimatedContainer(
+                        duration: SurgeMotion.state,
+                        alignment: Alignment.center,
+                        constraints: const BoxConstraints(
+                          minHeight: 44,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: value == mode
+                              ? surge.card
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          labels[mode.index],
+                          textAlign: TextAlign.center,
+                          style: value == mode
+                              ? type.controlLabel.copyWith(
+                                  color: surge.textPrimary,
+                                )
+                              : type.compactRowTitle.copyWith(
+                                  color: surge.textSecondary,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -435,11 +453,10 @@ class OverwriteRuleRow extends StatelessWidget {
     final builtin =
         rule.ruleAction != RuleAction.SUB_RULE &&
         {
-          'DIRECT',
-          'REJECT',
+          ...RuleTarget.routingTargets,
           if (checkInvalid == null) 'MATCH',
         }.contains(rule.ruleTarget?.toUpperCase());
-    final invalid = !builtin && !muted && (checkInvalid?.call(rule) ?? false);
+    final invalid = rule.ruleAction != RuleAction.RAW && !builtin && !muted && (checkInvalid?.call(rule) ?? false);
     final content = rule.realContent ?? '';
     return OverwriteRow(
       index: index,
@@ -451,7 +468,7 @@ class OverwriteRuleRow extends StatelessWidget {
           : content,
       kind: [
         if (content.isNotEmpty || rule.ruleAction == RuleAction.MATCH)
-          rule.ruleAction.value,
+          rule.ruleAction == RuleAction.RAW ? rule.ruleAction.getDesc(context) : rule.ruleAction.value,
         if (rule.src) 'src',
         if (rule.noResolve) 'no-resolve',
         if (muted) overwriteCopy(context, '已停用', 'Disabled'),

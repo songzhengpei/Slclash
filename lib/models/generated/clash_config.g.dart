@@ -379,6 +379,8 @@ const _$RuleActionEnumMap = {
   RuleAction.NOT: 'NOT',
   RuleAction.SUB_RULE: 'SUB_RULE',
   RuleAction.MATCH: 'MATCH',
+  RuleAction.REMATCH_NAME: 'REMATCH_NAME',
+  RuleAction.RAW: 'RAW',
 };
 
 _ClashConfig _$ClashConfigFromJson(Map<String, dynamic> json) => _ClashConfig(

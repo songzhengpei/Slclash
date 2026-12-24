@@ -46,7 +46,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
         children: [
           Flexible(
             child: Text(
-              action.name,
+              action == RuleAction.REMATCH_NAME ? action.value : action.name,
               style: context.textTheme.bodyLarge?.copyWith(
                 color: SurgeTheme.of(context).textSecondary,
               ),

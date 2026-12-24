@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:flutter/material.dart';
 
 import 'surge_motion.dart';
 import 'surge_pressable.dart';
 import 'surge_theme_extension.dart';
+
+part 'surge_sliding_track.dart';
 
 @immutable
 class SurgeSegmentedItem<T> {
@@ -34,8 +38,48 @@ class SurgeSegmentedControl<T> extends StatelessWidget {
   final double? height;
   final EdgeInsetsGeometry padding;
 
+  // The dashboard fixes the geometry of both its rows together. Elsewhere
+  // allow longer labels and icons to wrap without shrinking any of the text.
+  Widget _slidingTrack(BuildContext context, BoxConstraints bounds) {
+    final style = DefaultTextStyle.of(
+      context,
+    ).style.merge(context.typography.rowTitle);
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final width = (bounds.maxWidth - padding.horizontal) / items.length - 8;
+    var labelHeight = 0.0;
+    var stackIcons = false;
+    for (final item in items) {
+      final painter = TextPainter(
+        text: TextSpan(text: item.label, style: style),
+        textScaler: scaler,
+        textDirection: direction,
+      )..layout(maxWidth: math.max(1, width));
+      // Keep every label on the same baseline when one icon needs to move.
+      if (item.icon != null && painter.maxIntrinsicWidth + 23 > width) {
+        stackIcons = true;
+      }
+      labelHeight = math.max(labelHeight, painter.height);
+      painter.dispose();
+    }
+    final track = math.max(38.0, labelHeight + (stackIcons ? 21 : 0) + 12);
+    return SurgeSlidingTrack<T>(
+      value: value,
+      items: items,
+      onChanged: onChanged,
+      hitHeight: math.max(track, math.max(44, height ?? 0)),
+      trackHeight: track,
+      outerRadius: 13,
+      thumbRadius: 10,
+      padding: padding,
+      wrap: true,
+      stackIcons: stackIcons,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (items.length == 3) return LayoutBuilder(builder: _slidingTrack);
     final surge = SurgeTheme.of(context);
     final radius = BorderRadius.circular(surge.radii.button);
     final height = this.height ?? surge.controls.segmentedHeight;

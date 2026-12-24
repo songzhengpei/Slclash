@@ -40,6 +40,10 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
       const [];
 
   Future<void> _edit([Rule? rule]) async {
+    if (rule?.ruleAction == RuleAction.RAW) {
+      globalState.showNotifier(RuleAction.RAW.getDesc(context));
+      return;
+    }
     final res = await globalState.showCommonDialog<Rule>(
       child: AddOrEditRuleDialog(rule: rule),
     );
@@ -256,12 +260,18 @@ class AddedRuleRow extends StatelessWidget {
     final target = rule.realTarget ?? '';
     final invalid =
         rule.ruleAction == RuleAction.SUB_RULE ||
-        !const {'DIRECT', 'REJECT', 'MATCH'}.contains(target.toUpperCase());
+        (rule.ruleAction != RuleAction.RAW &&
+            !const {
+              ...RuleTarget.routingTargets,
+              'MATCH',
+            }.contains(target.toUpperCase()));
     final content = rule.ruleAction == RuleAction.MATCH
         ? strings.ruleActionMatchDesc
         : rule.realContent ?? '';
     final detail = [
-      rule.ruleAction.value,
+      rule.ruleAction == RuleAction.RAW
+          ? rule.ruleAction.getDesc(context)
+          : rule.ruleAction.value,
       if (rule.ruleAction.hasParams && rule.src) 'src',
       if (rule.ruleAction.hasParams && rule.noResolve) 'no-resolve',
     ].join('  ·  ');

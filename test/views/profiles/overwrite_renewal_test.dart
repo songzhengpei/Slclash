@@ -207,6 +207,7 @@ void main() {
     tester,
   ) async {
     final c = await _mount(tester, _home);
+    expect(find.byType(SurgeSlidingTrack<OverwriteType>), findsOneWidget);
     await tester.drag(
       find.byType(CustomScrollView).first,
       const Offset(0, -190),
