@@ -12,6 +12,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/batch"
+	"github.com/metacubex/mihomo/common/structure"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
@@ -144,6 +145,11 @@ func patchSelectGroup(mapping map[string]string) {
 			continue
 		}
 
+		if _, isSelector := selector.(*outboundgroup.Selector); isSelector && selected == "" {
+			// An empty confirmed choice means follow the current document,
+			// including a default that is still waiting on its provider.
+			selected = currentGroups.selectorDefaults[name]
+		}
 		selector.ForceSet(selected)
 	}
 }
@@ -328,6 +334,7 @@ type groupManifest struct {
 	proxyCount              int
 	names                   []string
 	explicitFallbackMembers map[string]bool
+	selectorDefaults        map[string]string
 }
 
 func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
@@ -346,9 +353,17 @@ func prepareDocument(buf []byte) (*config.Config, groupManifest, error) {
 	groups.proxyCount = len(raw.Proxy)
 	groups.names = make([]string, 0, len(raw.ProxyGroup))
 	groups.explicitFallbackMembers = make(map[string]bool)
+	groups.selectorDefaults = make(map[string]string)
+	decoder := structure.NewDecoder(structure.Option{TagName: "group", WeaklyTypedInput: true})
 	for _, mapping := range raw.ProxyGroup {
 		if name, _ := mapping["name"].(string); name != "" {
 			groups.names = append(groups.names, name)
+			if mapping["type"] == "select" {
+				var option outboundgroup.SelectorOption
+				if decoder.Decode(mapping, &option) == nil {
+					groups.selectorDefaults[name] = option.DefaultSelected
+				}
+			}
 			if hasExplicitFallbackMember(mapping) {
 				groups.explicitFallbackMembers[name] = true
 			}

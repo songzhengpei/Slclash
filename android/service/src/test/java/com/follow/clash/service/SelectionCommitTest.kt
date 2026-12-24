@@ -19,6 +19,7 @@ class SelectionCommitTest {
         var active = true
         var stored = true
         var coreChoice = "A"
+        var selector = false
         var operation = ""
         var writes = 0
         var reads = 0
@@ -35,6 +36,7 @@ class SelectionCommitTest {
                 if (write) {
                     assertEquals(1L, epoch)
                     writes++
+                    if (selector) assertEquals(intent.choice.isEmpty(), intent.restoreDefault)
                     if (reject) SelectionObservation("rejected", 1, "", "", "unknown member")
                     else {
                         operation = intent.id
@@ -45,7 +47,7 @@ class SelectionCommitTest {
                 } else {
                     reads++
                     if ((skipStatus && epoch != 0L) || (skipPreflight && epoch == 0L)) null
-                    else SelectionObservation("observed", 1, operation, coreChoice, "")
+                    else SelectionObservation("observed", 1, operation, coreChoice, "", selector)
                 }
             },
             persist = {
@@ -54,6 +56,30 @@ class SelectionCommitTest {
                 stored
             },
         )
+    }
+
+    @Test
+    fun restoreSubscriptionDefaultSurvivesLostReceiptAndRollback() = runBlocking {
+        val f = Fixture()
+        val reset = SelectionIntent.parse(
+            """{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","group":"route","choice":"","seq":12,"restoreDefault":true}""",
+        )
+        assertTrue(reset.restoreDefault)
+        f.skipReceipt = true
+        assertEquals("selected", f.submit(reset)?.stage)
+        assertEquals("", f.submit(reset, query = true)?.selection)
+        assertEquals(1, f.writes)
+        assertEquals("""{"route":""}""", f.image.confirmedChoices())
+        f.skipReceipt = false
+        f.selector = true
+        f.stored = false
+        assertEquals("rejected", f.submit(f.c)?.stage)
+        assertEquals("", f.coreChoice)
+        val failed = Fixture()
+        failed.stored = false
+        assertEquals("rejected", failed.submit(reset)?.stage)
+        assertEquals("A", failed.coreChoice)
+        assertEquals(failed.original, failed.image)
     }
 
     @Test

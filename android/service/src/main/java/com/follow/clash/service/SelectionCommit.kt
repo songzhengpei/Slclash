@@ -11,8 +11,10 @@ import kotlin.coroutines.resume
 internal fun String.isSelectionCommand() =
     this == "selection" || this == "selectionStatus" || this == "selectionSnapshot"
 
-internal data class SelectionIntent(val id: String, val group: String, val choice: String, val seq: Long) {
+internal data class SelectionIntent(val id: String, val group: String, val choice: String, val seq: Long,
+                                    val restoreDefault: Boolean = false) {
     init {
+        require(!restoreDefault || choice.isEmpty())
         require(id.matches(Regex("[0-9a-f]{32}")) && group.isNotEmpty() && seq > 0)
     }
 
@@ -20,7 +22,8 @@ internal data class SelectionIntent(val id: String, val group: String, val choic
         fun parse(data: String): SelectionIntent {
             val json = JsonParser.parseString(data).asJsonObject
             fun string(key: String) = json.getAsJsonPrimitive(key).also { require(it.isString) }.asString
-            return SelectionIntent(string("id"), string("group"), string("choice"), json.get("seq").asLong)
+            return SelectionIntent(string("id"), string("group"), string("choice"), json.get("seq").asLong,
+                json.get("restoreDefault")?.let { require(it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false)
         }
     }
 }
@@ -83,6 +86,7 @@ internal data class SelectionObservation(
     val operationId: String,
     val selection: String,
     val message: String,
+    val selector: Boolean = false,
 )
 
 private val selectionOrder = AtomicLong()
@@ -99,6 +103,7 @@ internal suspend fun observeSelection(
     val data = JsonObject().apply {
         addProperty("group", intent.group)
         addProperty("choice", intent.choice)
+        if (intent.restoreDefault) addProperty("restoreDefault", true)
         addProperty("id", intent.id)
         addProperty("digest", digest)
         addProperty("epoch", epoch)
@@ -119,7 +124,7 @@ internal suspend fun observeSelection(
         val json = JsonParser.parseString(raw).asJsonObject
         SelectionObservation(
             json.get("stage").asString, json.get("epoch").asLong, json.get("operationId").asString,
-            json.get("selection").asString, json.get("message").asString,
+            json.get("selection").asString, json.get("message").asString, json.get("selector")?.asBoolean ?: false,
         ).also { require(it.epoch > 0 && (epoch == 0L || epoch == it.epoch)) }
     }.getOrNull()
 }
@@ -127,7 +132,7 @@ internal suspend fun observeSelection(
 // RemoteService serializes the complete operation under State.runLock. A
 // missing Go receipt allows one read, never another execution of the intent.
 internal class SelectionCommitter {
-    private class Entry(val intent: SelectionIntent, val epoch: Long, val before: String) {
+    private class Entry(val intent: SelectionIntent, val epoch: Long, val before: String, val wasDefault: Boolean = false) {
         var rejection: String? = null
         var committed = false
     }
@@ -166,7 +171,13 @@ internal class SelectionCommitter {
             latest[intent.group] = Entry(intent, 0L, "")
             val before = core(intent, 0, false) ?: return null
             if (!owned()) return null
-            entry = Entry(intent, before.epoch, before.selection)
+            // An effective node may have come from default-selected. Rollback
+            // must not pin that node if there was no manual override.
+            val wasDefault = before.selector && runCatching {
+                JsonParser.parseString(image.setup).asJsonObject.getAsJsonObject("selected-map")
+                    ?.get(intent.group)?.asString.isNullOrEmpty()
+            }.getOrDefault(false)
+            entry = Entry(intent, before.epoch, if (wasDefault) "" else before.selection, wasDefault)
             latest[intent.group] = entry
             if (before.stage == "rejected") {
                 entry.rejection = before.message
@@ -195,7 +206,10 @@ internal class SelectionCommitter {
                 // report rejection if Go also verified the previous value.
                 if (!owned()) return null
                 if (entry.before != intent.choice) {
-                    val undo = intent.copy(id = UUID.randomUUID().toString().replace("-", ""), choice = entry.before)
+                    val undo = intent.copy(
+                        id = UUID.randomUUID().toString().replace("-", ""),
+                        choice = entry.before, restoreDefault = entry.wasDefault,
+                    )
                     val restored = core(undo, entry.epoch, true) ?: return null
                     if (restored.stage != "selected" || restored.operationId != undo.id ||
                         restored.selection != entry.before || !owned()

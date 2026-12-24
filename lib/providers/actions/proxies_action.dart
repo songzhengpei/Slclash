@@ -468,6 +468,28 @@ class ProxiesAction extends _$ProxiesAction {
     );
   }
 
+  void restoreSelectorDefault(String groupName) {
+    final identity = captureRuntimeProfileIdentity();
+    if (identity == null ||
+        ref.read(groupsOwnerProfileIdProvider) != identity.profileId ||
+        ref.read(groupsProvider).getGroup(groupName)?.type !=
+            GroupType.Selector ||
+        ref.read(selectedMapProvider)[groupName]?.isNotEmpty != true) {
+      return;
+    }
+    captureSelectionBaseline(identity, groupName);
+    ref
+        .read(profilesActionProvider.notifier)
+        .updateSelectedMapEntryForProfile(identity.profileId, groupName, '');
+    _scheduleSelectionDebounce(
+      identity: identity,
+      groupName: groupName,
+      proxyName: '',
+      unfix: true,
+      restoreDefault: true,
+    );
+  }
+
   void unfixProxyDebounce(
     RuntimeProfileIdentity identity,
     String groupName, {
@@ -487,6 +509,7 @@ class ProxiesAction extends _$ProxiesAction {
     required String groupName,
     required String proxyName,
     required bool unfix,
+    bool restoreDefault = false,
     int gen = 0,
   }) {
     final selection = (
@@ -501,6 +524,7 @@ class ProxiesAction extends _$ProxiesAction {
       profileId: identity.profileId,
       group: groupName,
       choice: proxyName,
+      restoreDefault: restoreDefault,
       owner: _ownerFor(identity.profileId),
       fence: isRuntimeIdentityActive(identity) ? service?.freshSettingsFence() : null,
     );
