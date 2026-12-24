@@ -20,6 +20,30 @@ CodeEditor _editor(WidgetTester tester) => tester.widget<CodeEditor>(find.byType
 List<YamlLine> _rows(WidgetTester tester) => tester.widget<YamlDiffView>(find.byType(YamlDiffView)).lines;
 
 void main() {
+  test('proxy secrets stay masked and bound to the original endpoint', () {
+    const raw =
+        'proxies: [{name: n, server: relay.example, userkey: client-id, '
+        'ws-opts: {headers: {Authorization: token, Host: relay.example}}}]';
+    final masked = maskAuthenticationYaml(raw);
+    expect(masked, isNot(contains('client-id')));
+    expect(masked, isNot(contains('token')));
+    expect(masked, contains('Host: relay.example'));
+    final result = restoreAuthenticationYaml('$masked\nipv6: true', raw);
+    expect(
+      parseMihomoSourceConfig(result)['proxies'],
+      parseMihomoSourceConfig(raw)['proxies'],
+    );
+    for (final proposed in [
+      masked.replaceAll('relay.example', 'other.example'),
+      "${masked.replaceFirst('[{', '[&node {')}\ncopy: *node",
+      masked.replaceFirst('userkey:', 'name2:'),
+    ]) {
+      expect(
+        () => restoreAuthenticationYaml(proposed, raw),
+        throwsFormatException,
+      );
+    }
+  });
   testWidgets('all four surfaces and clipboard hide passwords, unrelated edits preserve the exact secret', (
     tester,
   ) async {

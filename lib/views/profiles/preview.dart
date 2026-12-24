@@ -2,6 +2,8 @@ import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/config/authentication_mask.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 Future<bool> _ensurePreviewCore() =>
@@ -18,7 +20,10 @@ Future<String> _generateYaml(int id) async {
         setupState: setup,
         patchConfig: container.read(patchClashConfigProvider),
       );
-  return config.a;
+  final yaml = config.a;
+  return yaml.length > 32000
+      ? compute(maskAuthenticationYaml, yaml)
+      : maskAuthenticationYaml(yaml);
 }
 
 class PreviewProfileView extends StatefulWidget {

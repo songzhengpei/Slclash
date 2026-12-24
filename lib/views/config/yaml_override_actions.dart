@@ -162,7 +162,7 @@ class YamlStudioSession {
       } on YamlException {
         rethrow;
       } on FormatException {
-        throw const YamlStudioProblem('认证账号需要保留原位的密码占位符，不能用别名引用。请在端口与局域网中管理账号。');
+        throw const YamlStudioProblem('认证账号和节点凭据需保留原位的占位符，不能用别名引用。更换节点时请重新填写凭据。');
       }
       if (draft.trim().isNotEmpty) parseMihomoSourceConfig(draft);
       if (!current) throw const _Changed();
