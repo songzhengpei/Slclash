@@ -12,6 +12,18 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.2.9',
+    date: '2026-12-24',
+    changes: [
+      '更新 Mihomo 内核至 v1.19.35，默认使用 Mips 协议栈。',
+      '新增 Tailscale 家庭网络，支持随代理连接并自动识别家庭网段。',
+      '新增 MCP 服务，支持通过 AI 助手查看连接、诊断网络。',
+      '重整工具页，支持按订阅单独设置 DNS、网络和流量规则。',
+      '智能暂停支持匹配 Wi-Fi 网关，通知栏同步显示暂停状态。',
+      '优化仪表盘、代理列表和流媒体检测界面。',
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.2.8',
     date: '2026-12-20',
     changes: [
