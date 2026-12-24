@@ -52,6 +52,36 @@ final mcpAddressesProvider = Provider<Future<List<String>> Function()>(
   (_) => _localAddresses,
 );
 
+// Only the settings page needs a LAN URL preview while the server is off.
+// Keep this request separate from the long-lived controller's address cache.
+final mcpLanPreviewProvider = FutureProvider.autoDispose<List<String>>((ref) {
+  if (!ref.watch(appForegroundProvider)) return const [];
+  ref.watch(connectivityResultsProvider);
+  return _usableAddresses(ref.watch(mcpAddressesProvider));
+});
+
+Future<List<String>> _usableAddresses(
+  Future<List<String>> Function() read,
+) async {
+  final ips = <String>{};
+  try {
+    for (final value in await read()) {
+      final address = InternetAddress.tryParse(value);
+      if (address != null &&
+          address.type == InternetAddressType.IPv4 &&
+          !address.isLoopback &&
+          !address.isMulticast &&
+          !address.isLinkLocal &&
+          value != '0.0.0.0') {
+        ips.add(address.address);
+      }
+    }
+  } catch (_) {
+    // No usable address yet. Local access still works on a wildcard bind.
+  }
+  return ips.toList();
+}
+
 Future<List<String>> _localAddresses() async {
   List<String>? native;
   try {
@@ -216,7 +246,7 @@ class McpController extends Notifier<McpState> {
   }
 
   Future<void> _apply(McpSettings next) async {
-    final ips = next.allowLan ? state.lanIps : const <String>[];
+    final ips = next.enabled && next.allowLan ? state.lanIps : const <String>[];
     state = McpState(
       ready: true,
       settings: next,
@@ -256,27 +286,14 @@ class McpController extends Notifier<McpState> {
   }
 
   Future<void> refreshAddresses() async {
+    // Invalidate pending replies even when switching the service off.
     final request = ++_addressRequest;
-    if (!ref.mounted || !state.settings.allowLan) return;
-    final ips = <String>{};
-    try {
-      final addresses = await ref.read(mcpAddressesProvider)();
-      for (final value in addresses) {
-        final address = InternetAddress.tryParse(value);
-        if (address != null &&
-            address.type == InternetAddressType.IPv4 &&
-            !address.isLoopback &&
-            !address.isMulticast &&
-            !address.isLinkLocal &&
-            value != '0.0.0.0') {
-          ips.add(address.address);
-        }
-      }
-    } catch (_) {
-      // No usable address yet. Local access still works on a wildcard bind.
+    if (!ref.mounted || !state.settings.enabled || !state.settings.allowLan) {
+      return;
     }
+    final ips = await _usableAddresses(ref.read(mcpAddressesProvider));
     if (ref.mounted && request == _addressRequest) {
-      state = state.withAddresses(ips.toList());
+      state = state.withAddresses(ips);
     }
   }
 

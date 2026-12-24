@@ -1,11 +1,19 @@
 import 'dart:async';
 
 import 'package:fl_clash/core/controller.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/overview_traffic_history.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _CountRuntime extends CommonAction {
+  int calls = 0;
+
+  @override
+  void updateRunTime() => calls++;
+}
 
 void main() {
   final history = overviewTrafficHistory;
@@ -26,6 +34,61 @@ void main() {
               state.copyWith(onlyStatisticsProxy: !state.onlyStatisticsProxy),
         );
   }
+
+  testWidgets(
+    'one traffic timer on dashboard, six runtime updates per 30s elsewhere',
+    (tester) async {
+      final runtime = _CountRuntime();
+      final stale = Completer<TrafficSnapshot?>();
+      var samples = 0;
+      final c = ProviderContainer(
+        overrides: [
+          commonActionProvider.overrideWith(() => runtime),
+          dashboardTrafficReaderProvider.overrideWithValue((_) async {
+            samples++;
+            return samples == 2 ? stale.future : null;
+          }),
+        ],
+      );
+      try {
+        final setup = c.read(setupActionProvider.notifier);
+        setup.startTime = DateTime.now().subtract(const Duration(minutes: 1));
+        setup.reconcileUiStatsTimerIfNeeded();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(samples, 2);
+        final nav = c.read(currentPageLabelProvider.notifier);
+        nav.toProfiles();
+        nav.toPage(PageLabel.dashboard);
+        stale.complete(snapshot);
+        await tester.pump();
+        expect(history.value, isEmpty);
+        nav.toProfiles();
+        final before = runtime.calls;
+        await tester.pump(const Duration(seconds: 4));
+        nav.toPage(PageLabel.tools);
+        await tester.pump(const Duration(seconds: 1));
+        expect(runtime.calls - before, 1);
+        await tester.pump(const Duration(seconds: 25));
+        expect(runtime.calls - before, 6);
+        expect(samples, 2);
+        c.read(appForegroundProvider.notifier).set(false);
+        await tester.pump(const Duration(seconds: 30));
+        expect(runtime.calls - before, 6);
+        c.read(appForegroundProvider.notifier).set(true);
+        await tester.pump(const Duration(seconds: 5));
+        expect(runtime.calls - before, 8);
+        nav.toPage(PageLabel.dashboard);
+        setup.reconcileUiStatsTimerIfNeeded();
+        await tester.pump(const Duration(seconds: 1));
+        expect(samples, 3);
+        await tester.pump(const Duration(seconds: 1));
+        expect(samples, 4);
+      } finally {
+        c.dispose();
+      }
+    },
+  );
 
   test(
     'scope resets samples and rejects late reads even after two toggles',

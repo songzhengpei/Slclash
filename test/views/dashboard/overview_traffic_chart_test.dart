@@ -63,6 +63,71 @@ int _alpha(Uint8List data, int x, int y) =>
     data[4 * (y * _size.width.toInt() + x) + 3];
 
 void main() {
+  testWidgets('covered charts still consume samples and never replay them', (
+    tester,
+  ) async {
+    final samples = ValueNotifier<List<Traffic>>([_idle, _peak]);
+    addTearDown(samples.dispose);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        home: Center(
+          child: SizedBox.fromSize(
+            size: _size,
+            child: ValueListenableBuilder(
+              valueListenable: samples,
+              builder: (_, value, _) => OverviewTrafficChart(
+                samples: value,
+                connected: true,
+                uploadColor: Colors.red,
+                downloadColor: Colors.green,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final chart = find.byType(OverviewTrafficChart);
+    Future<Uint8List> pixels() => _pixels(
+      tester,
+      tester
+          .widget<CustomPaint>(
+            find.descendant(of: chart, matching: find.byType(CustomPaint)),
+          )
+          .painter!,
+    );
+    samples.value = [...samples.value, _idle];
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.hasRunningAnimations, isTrue);
+    final middle = await pixels();
+    showModalBottomSheet<void>(
+      context: tester.element(chart),
+      builder: (_) => const SizedBox(height: 100),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(await pixels(), middle);
+    for (var i = 0; i < 3; i++) {
+      samples.value = [...samples.value, _idle];
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.widget<OverviewTrafficChart>(chart).samples, samples.value);
+      expect(tester.hasRunningAnimations, isFalse);
+    }
+    final latest = await pixels();
+    expect(_alpha(latest, 257, 1), greaterThan(120));
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(await pixels(), latest);
+    await tester.pumpAndSettle();
+    samples.value = [...samples.value, _idle];
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a 60-sample feed moves a peak to center after 18 seconds', (
     tester,
   ) async {
@@ -93,6 +158,8 @@ void main() {
     }
     expect(samples, contains(_peak));
     expect(overviewTrafficHeights(samples), everyElement(Offset.zero));
+    await _pump(tester, List.filled(37, _idle), reduceMotion: false);
+    expect(tester.hasRunningAnimations, isFalse);
   });
 
   testWidgets('a steady rise stays linear between interior samples', (

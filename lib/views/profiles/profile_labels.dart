@@ -152,6 +152,28 @@ class SoftOsUsageBar extends StatelessWidget {
   }
 }
 
+Widget _profileTime(DateTime date, Widget Function(String) label) {
+  return Consumer(
+    builder: (context, ref, _) {
+      final visible =
+          ref.watch(appForegroundProvider) &&
+          ref.watch(currentPageLabelProvider) == PageLabel.profiles;
+      String description() => date.getLastUpdateTimeDesc(context);
+      late String displayed;
+      return TickBuilder(
+        enabled: visible,
+        duration: const Duration(minutes: 1),
+        // A visible hours/days label need not submit a frame every minute.
+        shouldTick: () => description() != displayed,
+        builder: (_, _) {
+          displayed = description();
+          return label(displayed);
+        },
+      );
+    },
+  );
+}
+
 class _ProfileCombinedSummary extends StatelessWidget {
   const _ProfileCombinedSummary({required this.profile});
 
@@ -176,11 +198,10 @@ class _ProfileCombinedSummary extends StatelessWidget {
     if (profile.lastUpdateDate == null) {
       return _SummaryText(text: '$trafficText · $expireText', style: style);
     }
-    return TickBuilder(
-      duration: const Duration(minutes: 1),
-      builder: (context, _) => _SummaryText(
-        text:
-            '${profile.lastUpdateDate!.getLastUpdateTimeDesc(context)} · $trafficText · $expireText',
+    return _profileTime(
+      profile.lastUpdateDate!,
+      (time) => _SummaryText(
+        text: '$time · $trafficText · $expireText',
         style: style,
       ),
     );
@@ -206,15 +227,9 @@ class _ProfileUpdateSummary extends StatelessWidget {
     final prefix = profile.type == ProfileType.file
         ? '${context.appLocalizations.localFile} · '
         : '';
-    return TickBuilder(
-      duration: const Duration(minutes: 1),
-      builder: (context, _) {
-        return _SummaryText(
-          text:
-              '$prefix${profile.lastUpdateDate!.getLastUpdateTimeDesc(context)}',
-          style: style,
-        );
-      },
+    return _profileTime(
+      profile.lastUpdateDate!,
+      (time) => _SummaryText(text: '$prefix$time', style: style),
     );
   }
 }
@@ -251,14 +266,6 @@ class LastUpdateTimeText extends StatelessWidget {
     if (lastUpdateDate == null) {
       return Text('', style: style);
     }
-    return TickBuilder(
-      duration: const Duration(minutes: 1),
-      builder: (context, _) {
-        return Text(
-          lastUpdateDate!.getLastUpdateTimeDesc(context),
-          style: style,
-        );
-      },
-    );
+    return _profileTime(lastUpdateDate!, (time) => Text(time, style: style));
   }
 }

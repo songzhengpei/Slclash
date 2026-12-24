@@ -1,3 +1,4 @@
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -5,6 +6,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/profiles.dart';
+import 'package:fl_clash/widgets/builder.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,6 +55,47 @@ Widget _host(StaticThemeSpec spec, double scale) {
 }
 
 void main() {
+  testWidgets('relative time ticks only on the foreground profiles tab', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nav = container.read(currentPageLabelProvider.notifier);
+    final foreground = container.read(appForegroundProvider.notifier);
+    nav.toProfiles();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: const [AppLocalizations.delegate],
+          home: LastUpdateTimeText(
+            lastUpdateDate: DateTime.now().subtract(
+              const Duration(hours: 3, minutes: 5),
+            ),
+          ),
+        ),
+      ),
+    );
+    final tick = find.byType(TickBuilder);
+    final text = find.descendant(of: tick, matching: find.byType(Text));
+    final original = tester.widget<Text>(text);
+    expect(tester.widget<TickBuilder>(tick).enabled, isTrue);
+    await tester.pump(const Duration(minutes: 1));
+    expect(tester.widget<Text>(text), same(original));
+    nav.toPage(PageLabel.tools);
+    await tester.pump();
+    expect(tester.widget<TickBuilder>(tick).enabled, isFalse);
+    foreground.set(false);
+    nav.toProfiles();
+    await tester.pump();
+    expect(tester.widget<TickBuilder>(tick).enabled, isFalse);
+    final hidden = tester.widget<Text>(text);
+    foreground.set(true);
+    await tester.pump();
+    expect(tester.widget<TickBuilder>(tick).enabled, isTrue);
+    expect(tester.widget<Text>(text), isNot(same(hidden)));
+  });
+
   for (final spec in [
     StaticThemeSpec.grayBlackLight,
     StaticThemeSpec.grayBlackDark,

@@ -18,7 +18,12 @@ class McpSettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(mcpControllerProvider);
+    final service = ref.watch(mcpControllerProvider);
+    final state = !service.settings.enabled && service.settings.allowLan
+        ? service.withAddresses(
+            ref.watch(mcpLanPreviewProvider).asData?.value ?? const [],
+          )
+        : service;
     final controller = ref.read(mcpControllerProvider.notifier);
     final settings = state.settings;
     final surge = SurgeTheme.of(context);
@@ -178,7 +183,11 @@ class McpSettingsPage extends ConsumerWidget {
                 ),
                 trailing: icon,
                 enabled: state.ready,
-                onTap: () => copy(controller.copyableClientConfig()),
+                onTap: () => copy(
+                  controller.copyableClientConfig(
+                    hostOverride: state.recommendedHost,
+                  ),
+                ),
               ),
             ],
           ),

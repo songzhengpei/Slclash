@@ -54,12 +54,14 @@ class OverviewTrafficChart extends StatefulWidget {
     required this.connected,
     required this.uploadColor,
     required this.downloadColor,
+    this.motionEnabled = true,
   });
 
   final List<Traffic> samples;
   final bool connected;
   final Color uploadColor;
   final Color downloadColor;
+  final bool motionEnabled;
 
   @override
   State<OverviewTrafficChart> createState() => _OverviewTrafficChartState();
@@ -84,18 +86,35 @@ class _OverviewTrafficChartState extends State<OverviewTrafficChart>
 
   late List<Offset> _current = _heights;
   List<Offset> _previous = const [];
-  bool _reduceMotion = false;
+  bool _canSlide = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (_reduceMotion && _slide.isAnimating) _slide.value = 1;
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    _canSlide =
+        !reduced &&
+        widget.motionEnabled &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (reduced && _slide.value != 1) {
+      _slide.value = 1;
+    } else if (!_canSlide) {
+      _slide.stop();
+    } else if (!_slide.isAnimating && _slide.value != 1) {
+      // Only finish the same sample. A newer covered sample settles below.
+      _slide.forward();
+    }
   }
 
   @override
   void didUpdateWidget(OverviewTrafficChart oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.motionEnabled != widget.motionEnabled) _syncMotion();
     final before = visibleOverviewSamples(oldWidget.samples);
     final after = visibleOverviewSamples(widget.samples);
     if (widget.connected == oldWidget.connected &&
@@ -106,7 +125,7 @@ class _OverviewTrafficChartState extends State<OverviewTrafficChart>
     _current = _heights;
     final count = _current.length;
     final oldCount = _previous.length;
-    if (!_reduceMotion &&
+    if (_canSlide &&
         oldCount > 0 &&
         count == math.min(oldCount + 1, _slots) &&
         !listEquals(_current, _previous) &&
@@ -117,7 +136,7 @@ class _OverviewTrafficChartState extends State<OverviewTrafficChart>
           after.sublist(0, count - 1),
         )) {
       _slide.forward(from: 0);
-    } else if (_slide.isAnimating) {
+    } else if (_slide.value != 1 || _slide.isAnimating) {
       _slide.value = 1;
     }
   }

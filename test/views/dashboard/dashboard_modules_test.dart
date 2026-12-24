@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -11,6 +12,7 @@ import 'package:fl_clash/views/dashboard/dashboard_layout.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules.dart';
 import 'package:fl_clash/views/dashboard/dashboard_modules_editor.dart';
 import 'package:fl_clash/views/dashboard/widgets/dashboard_bento_grid.dart';
+import 'package:fl_clash/views/dashboard/widgets/hero_link_path.dart';
 import 'package:fl_clash/views/dashboard/widgets/network_overview_card.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -782,6 +784,42 @@ void main() {
 
   Finder card(DashboardModule module) =>
       find.byKey(ValueKey('edit-card-${module.name}'), skipOffstage: false);
+
+  testWidgets('editing pauses only the hero signal across library visits', (
+    tester,
+  ) async {
+    await open(tester);
+    final hero = find.text('hero');
+    final original = tester.element(hero);
+    void checkHero({required bool editing}) {
+      expect(tester.element(hero), same(original));
+      expect(HeroSignalPause.of(original), editing);
+      expect(TickerMode.valuesOf(original).enabled, isTrue);
+      expect(
+        original.findAncestorWidgetOfExactType<AnimatedOpacity>()!.opacity,
+        editing ? 0.70 : 1.0,
+      );
+      final filter = original.findAncestorWidgetOfExactType<ImageFiltered>()!;
+      expect(filter.enabled, editing);
+      if (editing) {
+        expect(filter.imageFilter, ImageFilter.blur(sigmaX: 1.6, sigmaY: 1.6));
+      }
+    }
+
+    checkHero(editing: false);
+    for (final action in ['取消', '完成']) {
+      await tester.longPress(find.text('live-traffic'));
+      await tester.pumpAndSettle();
+      checkHero(editing: true);
+      await tap(tester, find.byKey(const ValueKey('add-module')));
+      checkHero(editing: true);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      checkHero(editing: true);
+      await tap(tester, find.byTooltip(action));
+      checkHero(editing: false);
+    }
+  });
 
   testWidgets('multiple additions and undo remain local until Done', (
     tester,

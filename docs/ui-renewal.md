@@ -6,10 +6,10 @@ Debug、Profile、Beta 和正式版共用定版界面。视觉基线以最近确
 
 [Beta 工作流](../.github/workflows/slclash-android-beta.yml)和[正式版工作流](../.github/workflows/slclash-android-release.yml)使用 release 模式，分别传入 `APP_ENV=beta`、`APP_ENV=stable`。更新、签名和[运行体检](beta-diagnostics.md)仍按渠道独立核对。正式版使用稳定更新通道，不显示 PRE。本地调试签名的 `.dev` 包仅供开发验证。
 
-从仓库根目录构建标准 Profile。覆盖已有测试包时，示例版本码应换成高于已装版本的值。
+以下为定版包在仓库根目录、依赖已就绪时使用的标准 Profile 构建命令。后续覆盖安装时，版本码应高于已装版本。
 
 ```powershell
-flutter build apk --profile --target-platform android-arm64 --build-number=1793167400
+flutter build apk --profile --no-pub --target-platform android-arm64 --build-number=1798082254
 ```
 
 - 覆盖前核对 `com.slclash.app.profile`、签名、版本码与 VPN 状态。首装场景可用 `--android-project-arg=slclashIsolatedProfile=true` 构建隔离包，核对 `.qa17.profile` 后缀。隔离包不具备运行体检资格，不清空用户数据，不中断日常 VPN。
@@ -101,6 +101,14 @@ flutter build apk --profile --target-platform android-arm64 --build-number=17931
 - 首装用独立 Profile 数据复验，不清空日常版或用户的 Profile。隔离包必须先核对包名和应用代码一致性，测试后仅移除本轮创建的临时包。浏览或导入真实订阅不属于空态验证。正式版专用更新流程仍需单独验收。
 
 ## 动效与性能
+
+当前同机验收基线为 `beta` 的 arm64-v8a Profile `9.9.10+1798082254`，对照包为 `97b5379c` 的 `9.9.10+1798082251`。已连接时各测 5 次，每次 8 秒。策略组面板遮挡时主进程 CPU 从 84.25% 降到 7.93%，编辑锁定时从 81.16% 降到 5.77%（按单核折算）。无遮挡仪表盘未见降耗。添加面板首开仍有超预算帧，复查时同时记录每次超限帧数与比例。
+
+- 弹层遮挡或编辑锁定时暂停[主控扫光](../lib/views/dashboard/widgets/hero_link_path.dart)与[曲线补间](../lib/views/dashboard/widgets/overview_traffic_chart.dart)。仪表盘仍每秒接收样本，恢复时接续扫光，曲线显示最新数据。保留编辑态 σ1.6 弱磨砂和整面玻璃的动态采样。
+- 前台连接时切到其他主页面，[运行时长](../lib/providers/actions/setup_action.dart)每 5 秒更新一次。配置和工具页各测 5 次，每 30 秒均为 6 次计时回调、0 次流量快照。回到仪表盘恢复每秒采样。[订阅相对时间](../lib/views/profiles/profile_labels.dart)不可见时停表，返回立即校正。
+- [日志](../lib/views/logs.dart)首次布局直接定位末尾，复核筛选、暂停与恢复跟随。MCP 关闭时跳过自动网卡枚举，允许局域网访问时仍可在[设置页](../lib/views/mcp_settings.dart)按需预览和复制地址。
+
+### 共用动效与计时
 
 - [底栏](../lib/widgets/surge/surge_nav_base_motion.dart)保留已定版实现。绘制平移与前景缓存两种候选均未在同机测量中证实收益，已撤回。复核相邻、跨页和中途改点，检查途经项轮廓、最终实心图标与页面一致。组件测试的回退材质不能代表实机折射。
 - [代理列表](../lib/views/proxies/list.dart)保留展开曲线和可见行构建方式。[长名称](../lib/views/proxies/scrolling_label.dart)启动前检查可见性，切页或减弱动画时停止。复核短组、长组快速反点与滚动，确认收起后没有残留刷新。

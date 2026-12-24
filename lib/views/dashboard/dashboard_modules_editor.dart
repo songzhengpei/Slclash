@@ -21,6 +21,7 @@ import 'dashboard_modules.dart';
 import 'dashboard_modules_rows.dart';
 import 'dashboard_surface.dart';
 import 'widgets/dashboard_bento_grid.dart';
+import 'widgets/hero_link_path.dart';
 
 part 'dashboard_module_library.dart';
 part 'dashboard_layout_actions.dart';
@@ -644,7 +645,10 @@ class _DashboardModuleEditorState extends ConsumerState<DashboardModuleEditor>
                                               ),
                                               child: child,
                                             ),
-                                        child: widget.heroBuilder(layout),
+                                        child: HeroSignalPause(
+                                          paused: _editing,
+                                          child: widget.heroBuilder(layout),
+                                        ),
                                       ),
                                     ),
                                   ),

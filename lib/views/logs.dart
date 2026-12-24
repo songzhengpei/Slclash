@@ -39,7 +39,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
     super.initState();
     LogsView._activeCount.value++;
     _logs = ref.read(logsProvider).list;
-    _scrollController = ScrollController();
+    _scrollController = _LogsController();
     _logsStateNotifier.value = _logsStateNotifier.value.copyWith(logs: _logs);
     ref.listenManual(logsProvider.select((state) => VM(state.list)), (
       prev,
@@ -216,7 +216,48 @@ class _LogsViewState extends ConsumerState<LogsView> {
   }
 }
 
+// Start the first layout at the live end instead of animating through a
+// 500-row buffer. Later attaches (e.g. clearing a filter) and new entries
+// keep ScrollToEndBox's existing pause/follow behavior.
+class _LogsController extends ScrollController {
+  bool _first = true;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    if (!_first) {
+      return super.createScrollPosition(physics, context, oldPosition);
+    }
+    _first = false;
+    return _LogsPosition(physics: physics, context: context);
+  }
+}
+
+class _LogsPosition extends ScrollPositionWithSingleContext {
+  _LogsPosition({required super.physics, required super.context});
+  bool _initial = true;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    if (_initial) {
+      _initial = false;
+      if (pixels != maxScrollExtent) {
+        // One correction only. SuperListView anchors newly measured tail rows.
+        correctBy(maxScrollExtent - pixels);
+        return false;
+      }
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+  }
+}
+
 List<Log> filterLogsByLevel(LogsState state, LogLevel? level) {
+  if (level == null && state.query.isEmpty && state.keywords.isEmpty) {
+    return state.logs;
+  }
   if (level == null) return state.list;
   return state.list.where((log) => log.logLevel == level).toList();
 }

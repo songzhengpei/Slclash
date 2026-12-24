@@ -189,6 +189,7 @@ class OverviewTrafficBlock extends ConsumerWidget {
       final chart = OverviewTrafficChart(
         samples: samples,
         connected: active,
+        motionEnabled: !namedTile,
         uploadColor: active ? up : surge.inactive,
         downloadColor: active ? down : surge.inactive,
       );

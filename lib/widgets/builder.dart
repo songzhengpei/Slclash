@@ -8,9 +8,16 @@ typedef TickWidgetBuilder = Widget Function(BuildContext context, int tick);
 class TickBuilder extends StatefulWidget {
   final Duration duration;
   final TickWidgetBuilder builder;
+  final bool enabled;
+  final bool Function()? shouldTick;
 
-  const TickBuilder({super.key, required this.duration, required this.builder})
-    : assert(duration > Duration.zero);
+  const TickBuilder({
+    super.key,
+    required this.duration,
+    required this.builder,
+    this.enabled = true,
+    this.shouldTick,
+  }) : assert(duration > Duration.zero);
 
   @override
   State<TickBuilder> createState() => _TickBuilderState();
@@ -21,16 +28,17 @@ class _TickBuilderState extends State<TickBuilder> {
   int _tick = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _startTimer();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTimer();
   }
 
   @override
   void didUpdateWidget(covariant TickBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.duration != widget.duration) {
-      _startTimer();
+    if (oldWidget.duration != widget.duration ||
+        oldWidget.enabled != widget.enabled) {
+      _syncTimer();
     }
   }
 
@@ -40,10 +48,16 @@ class _TickBuilderState extends State<TickBuilder> {
     super.dispose();
   }
 
-  void _startTimer() {
+  void _syncTimer() {
     _timer?.cancel();
+    if (!widget.enabled ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.isCurrentOf(context) == false) {
+      _timer = null;
+      return;
+    }
     _timer = Timer.periodic(widget.duration, (_) {
-      if (!mounted) return;
+      if (!mounted || widget.shouldTick?.call() == false) return;
       setState(() {
         _tick++;
       });

@@ -177,7 +177,11 @@ void main() {
     expect(config(), {'type': 'http', 'url': 'http://127.0.0.1:17899/mcp'});
     expect(config('::1')['url'], 'http://[::1]:17899/mcp');
     await controller.update(allowLan: true);
-    expect(config(), {'type': 'http', 'url': 'http://192.168.1.2:17899/mcp'});
+    final preview = await container.read(mcpLanPreviewProvider.future);
+    expect(config(preview.first), {
+      'type': 'http',
+      'url': 'http://192.168.1.2:17899/mcp',
+    });
     await controller.update(bearerToken: 'a"b', port: 18999);
     expect(config('desk.local'), {
       'type': 'http',
@@ -284,6 +288,61 @@ void main() {
   });
 
   test(
+    'disabled LAN skips enumeration and invalidates in-flight address reads',
+    () async {
+      final old = Completer<List<String>>();
+      var calls = 0;
+      await store.save(
+        McpSettings(allowLan: true, port: await _availablePort()),
+      );
+      await mount(
+        addresses: () {
+          calls++;
+          return old.future;
+        },
+      );
+      container.read(appForegroundProvider.notifier).set(false);
+      container.read(appForegroundProvider.notifier).set(true);
+      container.read(connectivityResultsProvider.notifier).set([]);
+      await controller.refreshAddresses();
+      expect(calls, 0);
+      await controller.update(enabled: true, bearerToken: 'test');
+      expect(calls, 1);
+      await controller.update(enabled: false);
+      old.complete(['10.1.1.1']);
+      await Future<void>.delayed(Duration.zero);
+      expect(current().lanIps, isEmpty);
+      expect(calls, 1);
+    },
+  );
+
+  test(
+    'settings preview drops pending results on exit and loads fresh addresses',
+    () async {
+      final old = Completer<List<String>>();
+      var calls = 0;
+      await store.save(const McpSettings(allowLan: true));
+      await mount(
+        addresses: () async {
+          if (++calls == 1) return old.future;
+          return ['10.0.0.3'];
+        },
+      );
+      final first = container.listen(mcpLanPreviewProvider, (_, _) {});
+      expect(calls, 1);
+      first.close();
+      await container.pump();
+      final second = container.listen(mcpLanPreviewProvider, (_, _) {});
+      expect(await container.read(mcpLanPreviewProvider.future), ['10.0.0.3']);
+      old.complete(['10.1.1.1']);
+      await container.pump();
+      expect(second.read().requireValue, ['10.0.0.3']);
+      expect(current().lanIps, isEmpty);
+      expect(calls, 2);
+    },
+  );
+
+  test(
     'network refresh filters unusable IPs and ignores stale replies',
     () async {
       final old = Completer<List<String>>();
@@ -302,7 +361,13 @@ void main() {
         },
       );
       expect(calls, 0);
-      await controller.update(allowLan: true);
+      final port = await _availablePort();
+      await controller.update(
+        enabled: true,
+        allowLan: true,
+        port: port,
+        bearerToken: 'test',
+      );
       container.read(appForegroundProvider.notifier).set(false);
       container.read(appForegroundProvider.notifier).set(true);
       await Future<void>.delayed(Duration.zero);
@@ -310,9 +375,9 @@ void main() {
       old.complete(['10.1.1.1']);
       await Future<void>.delayed(Duration.zero);
       expect(current().lanIps, ['10.0.0.1']);
-      await controller.update(allowLan: false);
+      await controller.update(allowLan: false, enabled: false);
       expect(current().lanIps, isEmpty);
-      expect(current().url, 'http://127.0.0.1:17899/mcp');
+      expect(current().url, 'http://127.0.0.1:$port/mcp');
     },
   );
 }

@@ -56,8 +56,10 @@ class SetupAction extends _$SetupAction {
       },
     );
     ref.listen(currentPageLabelProvider, (prev, next) {
-      if (prev != next) {
+      if ((prev == PageLabel.dashboard) != (next == PageLabel.dashboard)) {
         if (prev == PageLabel.dashboard) {
+          // An in-flight read must not publish after a quick round-trip.
+          _uiStatsRequest = null;
           unawaited(dashboardRecorder.flush());
         }
         _restartUiStatsTimerIfNeeded();
@@ -131,13 +133,10 @@ class SetupAction extends _$SetupAction {
 
   /// Full chain: fetch snapshot, update speed (1s), chart (2s), total (5s), runtime (5s).
   Future<void> _updateUiStats() async {
-    // Visibility gate: only non-dashboard pages → skip everything except runtime at 5s
+    // Off the dashboard the timer itself runs at the runtime cadence.
     if (!_isDashboardActive) {
-      final now = DateTime.now();
-      if (_shouldRun(now, _lastRuntimeUpdateAt, _runtimeUpdateInterval)) {
-        ref.read(commonActionProvider.notifier).updateRunTime();
-        _lastRuntimeUpdateAt = now;
-      }
+      ref.read(commonActionProvider.notifier).updateRunTime();
+      _lastRuntimeUpdateAt = DateTime.now();
       return;
     }
     if (_uiStatsRequest != null) return;
@@ -225,7 +224,8 @@ class SetupAction extends _$SetupAction {
 
   void _startUiStatsTimer() {
     _updateTimer?.cancel();
-    _updateTimer = Timer.periodic(_tickInterval, (_) {
+    final interval = _isDashboardActive ? _tickInterval : _runtimeUpdateInterval;
+    _updateTimer = Timer.periodic(interval, (_) {
       StartupTrace.mark(
         'ui_stats_tick',
         extras: {'page': ref.read(currentPageLabelProvider).name},
