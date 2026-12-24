@@ -940,6 +940,7 @@ class SetupAction extends _$SetupAction {
       setupState: setupState,
       patchConfig: candidate.patchClashConfig.copyWith.tun(enable: false),
       settingsSnapshot: candidate,
+      runtimeDocument: true,
     );
     final validation = await coreController.validateConfigWithData(materialized.a);
     if (!active() || !isLatest() || !ref.read(isStartProvider)) {
@@ -1068,6 +1069,7 @@ class SetupAction extends _$SetupAction {
     Config? settingsSnapshot,
     void Function(EffectiveConfig)? onEffective,
     bool preview = false,
+    bool runtimeDocument = false,
     String? unownedPreviewScope,
   }) async {
     final profileId = setupState.profileId;
@@ -1159,7 +1161,10 @@ class SetupAction extends _$SetupAction {
       scopeKey: scope ?? (preview ? unownedPreviewScope : null),
       onEffective: onEffective,
     );
-    return res;
+    if (!runtimeDocument || preview || !system.isAndroid) return res;
+    final materialized = await res;
+    final bound = bindHomeNetwork(materialized.a, scope, await readHomeSettings(home));
+    return bound == materialized.a ? materialized : VM2(bound, bound.toMd5());
   }
 
   Future<String> getProfileWithId(int profileId) async {
@@ -1308,6 +1313,7 @@ class SetupAction extends _$SetupAction {
         setupState: setupState,
         patchConfig: realPatchConfig,
         settingsSnapshot: settingsSnapshot,
+        runtimeDocument: true,
       );
       StartupTrace.mark('getProfile');
       var yamlString = vm2.a;
@@ -1354,6 +1360,7 @@ class SetupAction extends _$SetupAction {
                   enable: realTunEnable,
                 ),
                 settingsSnapshot: settingsSnapshot,
+                runtimeDocument: true,
               );
               yamlString = updated.a;
               yamlMd5 = updated.b;
@@ -1418,7 +1425,10 @@ class SetupAction extends _$SetupAction {
                 operation: 'profileSetup',
                 // setupData carries the core parameters. A running profile
                 // change also needs the effective address family before publish.
-                data: jsonEncode(runtimeIpv6(yamlString)),
+                data: jsonEncode({
+                  'ipv6': runtimeIpv6(yamlString),
+                  'routes': settingsVpnOptions(settingsSnapshot, document: yamlString).routeAddress,
+                }),
                 materialized: yamlString,
                 configFile: File(configFilePath),
               );
@@ -1461,9 +1471,7 @@ class SetupAction extends _$SetupAction {
                   final shared = ref.read(sharedStateProvider);
                   final options = settingsVpnOptions(settingsSnapshot, document: yamlString);
                   final resolved = shared.copyWith(vpnOptions: options);
-                  if (preloadInvoke != null &&
-                      (shared.vpnOptions?.port != options.port ||
-                          shared.vpnOptions?.ipv6 != options.ipv6)) {
+                  if (preloadInvoke != null && shared.vpnOptions != options) {
                     await channel.syncState(resolved.needSyncSharedState);
                   }
                   await preferences.saveShareState(resolved);

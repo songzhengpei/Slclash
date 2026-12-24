@@ -1,0 +1,123 @@
+import 'dart:convert';
+import 'package:fl_clash/services/home_network_config.dart';
+import 'package:fl_clash/services/agent/agent_redaction.dart';
+import 'package:fl_clash/views/config/authentication_mask.dart';
+import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const scope = '71:abababababababababababababababab';
+  const config = HomeNetworkConfig(
+    targets: ['192.168.50.0/24', '100.101.102.103', 'nas.family.ts.net'],
+    scopes: [scope],
+    probeHost: '192.168.50.1',
+    probePort: 8443,
+  );
+  final enabled = config.copyWith(enabled: true);
+  const yaml = 'mode: "rule"\nipv6: false\nmixed-port: 7891\n';
+  final saved = {
+    ...enabled.toJson(),
+    'revision': 'abababababababababababababababab',
+  };
+  test(
+    'default off, draft can be incomplete, activation needs explicit targets, probe and owner',
+    () {
+      expect(const HomeNetworkConfig().enabled, isFalse);
+      expect(homeNetworkValidation(const HomeNetworkConfig()), isNull);
+      expect(homeNetworkValidation(enabled), isNull);
+      expect(homeNetworkValidation(enabled.copyWith(scopes: [])), 'scopes');
+      expect(
+        homeNetworkValidation(enabled.copyWith(probeHost: '192.168.51.1')),
+        'probe',
+      );
+      expect(
+        homeNetworkValidation(enabled.copyWith(hostname: 'x.y')),
+        'hostname',
+      );
+      expect(homeNetworkValidation(enabled.copyWith(targets: [])), 'targets');
+      expect(HomeNetworkConfig.fromJson(saved).toJson(), enabled.toJson());
+    },
+  );
+  test('only selected private, tailnet and named MagicDNS destinations', () {
+    for (final s in [
+      '100.64.0.1',
+      '192.168.0.0/16',
+      '172.31.255.255',
+      '10.12.0.0/16',
+      'fd7a:115c:a1e0::7',
+      'pc.home.ts.net',
+    ]) {
+      expect(validHomeTarget(s), isTrue, reason: s);
+    }
+    for (final s in [
+      '100.128.0.1',
+      '192.168.0.0/15',
+      '10.0.1.1/24',
+      '10.0.0.0/7',
+      '0.0.0.0/0',
+      '::/0',
+      '192.168.0.1/1',
+      '127.0.0.1',
+      '8.8.8.8',
+      'foo.ts.net',
+      'invalid.@.ts.net',
+      'host.site.ts.net/path',
+      'localhost',
+      '',
+    ]) {
+      expect(validHomeTarget(s), isFalse, reason: s);
+    }
+    expect(validHomeProbe('NAS.family.ts.net', 443, config.targets), isTrue);
+    expect(validHomeProbe('192.168.50.254', 65535, config.targets), isTrue);
+    expect(validHomeProbe('192.168.50.254', 0, config.targets), isFalse);
+    expect(validHomeProbe('192.168.50.254', 65536, config.targets), isFalse);
+    expect(validHomeProbe('192.168.50.0/24', 80, config.targets), isFalse);
+    expect(
+      validHomeProbe('camera.family.ts.net', 443, config.targets),
+      isFalse,
+    );
+  });
+  test(
+    'source replacement, disabled, and unrelated profiles are byte-identical',
+    () {
+      for (final s in [
+        null,
+        '71:different',
+        '72:abababababababababababababababab',
+      ]) {
+        expect(bindHomeNetwork(yaml, s, saved), same(yaml));
+      }
+      expect(bindHomeNetwork(yaml, scope, null), same(yaml));
+      expect(bindHomeNetwork(yaml, scope, config.toJson()), same(yaml));
+      final bound = bindHomeNetwork(yaml, scope, saved);
+      expect(bound, endsWith(yaml));
+      expect(runtimeMixedPort(bound), 7891);
+      expect(runtimeIpv6(bound), false);
+      expect(homeRouteAddresses([], bound), isEmpty);
+      expect(homeRouteAddresses(['0.0.0.0/0'], bound), ['0.0.0.0/0']);
+      const routes = ['96.0.0.0/4', '::/0'];
+      expect(homeRouteAddresses(routes, bound), [...routes, '192.168.50.0/24']);
+      expect(homeRouteAddresses(routes, yaml), same(routes));
+      expect(homeRouteAddresses(['1.0.0.0/8'], bound), [
+        '1.0.0.0/8',
+        '192.168.50.0/24',
+        '100.101.102.103/32',
+      ]);
+      expect(jsonEncode(saved), isNot(contains('auth-key')));
+    },
+  );
+  test('YAML and agent outputs mask user supplied Tailscale keys', () {
+    const raw = 'proxies: [{name: Home, type: tailscale, auth-key: dummy-key}]';
+    final masked = maskAuthenticationYaml(raw);
+    expect(masked, isNot(contains('dummy-key')));
+    expect(restoreAuthenticationYaml(masked, raw), contains('dummy-key'));
+    expect(
+      jsonEncode(
+        redactConfigValue('proxies', [
+          {'auth-key': 'dummy-key'},
+        ]),
+      ),
+      isNot(contains('dummy-key')),
+    );
+  });
+}

@@ -18,5 +18,5 @@
 
 - 按[开发与发布](docs/development.md)准备环境和检查。Windows 路径含空格时加引号或用 `Set-Location -LiteralPath`。保留 `.dev-tools/` 缓存。构建依赖 `plugins/setup/`、`plugins/wifi_ssid/` 和 Mihomo 子模块。
 - 行为变化补对应测试。Freezed、Riverpod、Drift 只改生成源，按[检查顺序](docs/development.md#检查)重新生成并分析。Flutter 不引入错误或警告。
-- Mihomo 升级时核对子模块、Go 依赖和补丁版本。10 个补丁的名称、内容和顺序固定。构建可能应用补丁，先核对本地差异，保留已有修改。
+- Mihomo 升级时核对子模块、Go 依赖和补丁版本。按清单校验补丁名称、哈希和顺序。先验证官方原版，优先用公开接口，只为可复现缺陷或 Android 必需能力保留最小补丁。上游覆盖后按[升级流程](docs/mihomo-upgrade.md)缩减或移除，同步更新清单和测试。构建可能应用补丁，先核对本地差异，保留已有修改。
 - 提交前运行 `python -B scripts/check_repo_health.py`（Python 3）。超过 500 行按职责复查，保留公开接口和事务完整性。只暂存任务文件。实机原图、性能采集、凭据和本机 SDK 路径留在本地。

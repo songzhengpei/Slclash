@@ -1,8 +1,8 @@
 diff --git a/dns/patch_android.go b/dns/patch_android.go
-index cad718b6..5e7b7cb1 100644
+index cad718b6..22a0fb74 100644
 --- a/dns/patch_android.go
 +++ b/dns/patch_android.go
-@@ -3,35 +3,47 @@
+@@ -3,10 +3,12 @@
  package dns
  
  import (
@@ -15,18 +15,8 @@ index cad718b6..5e7b7cb1 100644
 +var systemResolver atomic.Pointer[[]dnsClient]
  
  func FlushCacheWithDefaultResolver() {
--	resolver.ClearCache()
-+	for _, r := range []resolver.Resolver{
-+		resolver.DefaultResolver,
-+		resolver.ProxyServerHostResolver,
-+		resolver.DirectHostResolver,
-+		resolver.SystemResolver,
-+	} {
-+		if r != nil {
-+			r.ClearCache()
-+		}
-+	}
- 	resolver.ResetConnection()
+ 	resolver.ClearCache()
+@@ -14,24 +16,25 @@ func FlushCacheWithDefaultResolver() {
  }
  
  func UpdateSystemDNS(addr []string) {
@@ -60,7 +50,7 @@ index cad718b6..5e7b7cb1 100644
  	}
  }
 diff --git a/dns/resolver.go b/dns/resolver.go
-index b8742f24..769236f6 100644
+index eb3f3569..8f762a9d 100644
 --- a/dns/resolver.go
 +++ b/dns/resolver.go
 @@ -4,11 +4,13 @@ import (
@@ -77,29 +67,18 @@ index b8742f24..769236f6 100644
  	"github.com/metacubex/mihomo/component/resolver"
  	"github.com/metacubex/mihomo/component/trie"
  	C "github.com/metacubex/mihomo/constant"
-@@ -36,6 +38,11 @@ type result struct {
- 	Error error
- }
- 
-+type dnsQueries struct {
-+	generation uint64
-+	group      singleflight.Group[*D.Msg]
-+}
-+
- type Resolver struct {
- 	ipv6                  bool
- 	ipv6Timeout           time.Duration
-@@ -44,7 +51,8 @@ type Resolver struct {
+@@ -44,7 +46,10 @@ type Resolver struct {
  	fallbackDomainFilters []C.DomainMatcher
  	fallbackIPFilters     []C.IpMatcher
  	fallbackLazyQuery     bool
--	group                 singleflight.Group[*D.Msg]
 +	cacheMu               sync.Mutex
-+	queries               *dnsQueries
+ 	group                 singleflight.Group[*D.Msg]
++	cacheRevision         uint64
++	cacheNetwork          uint64
  	cache                 dnsCache
  	policy                []dnsPolicy
  	defaultResolver       *Resolver
-@@ -153,20 +161,34 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+@@ -153,20 +158,31 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
  	if len(m.Question) == 0 {
  		return nil, errors.New("should have one question at least")
  	}
@@ -108,14 +87,11 @@ index b8742f24..769236f6 100644
 +	}
 +	q := m.Question[0]
 +	r.cacheMu.Lock()
-+	generation := dialer.NetworkGeneration()
-+	if r.queries == nil || r.queries.generation != generation {
-+		if r.queries != nil {
-+			r.cache.Clear()
-+		}
-+		r.queries = &dnsQueries{generation: generation}
++	if network := dialer.NetworkGeneration(); r.cacheNetwork != network {
++		r.invalidateLocked()
++		r.cacheNetwork = network
 +	}
-+	queries := r.queries
++	revision := r.cacheRevision
 +	msg, expireTime, hit := getMsgFromCache(r.cache, q)
 +	r.cacheMu.Unlock()
 +
@@ -126,7 +102,7 @@ index b8742f24..769236f6 100644
  				ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout)
  				defer cancel()
 -				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
-+				_, _ = r.exchangeWithoutCache(ctx, m, queries) // refresh only the original query generation
++				_, _ = r.exchangeWithoutCache(ctx, m, revision) // refresh only the original query generation
  			}()
  		}
  	}()
@@ -137,80 +113,90 @@ index b8742f24..769236f6 100644
  	if hit {
  		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", domain, msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
  		now := time.Now()
-@@ -179,16 +201,23 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
+@@ -179,12 +195,13 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
  		}
  		return
  	}
 -	return r.exchangeWithoutCache(ctx, m)
-+	return r.exchangeWithoutCache(ctx, m, queries)
++	return r.exchangeWithoutCache(ctx, m, revision)
  }
  
  // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
 -func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
-+func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, queries *dnsQueries) (msg *D.Msg, err error) {
++func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, revision uint64) (msg *D.Msg, err error) {
  	q := m.Question[0]
 +	key := q.String()
  
  	retryNum := 0
--	retryMax := 3
-+	const retryMax = 3
- 	fn := func() (result *D.Msg, err error) {
-+		r.cacheMu.Lock()
-+		current := r.queries == queries && queries.generation == dialer.NetworkGeneration()
-+		r.cacheMu.Unlock()
-+		if !current {
-+			return &D.Msg{MsgHdr: D.MsgHdr{Opcode: retryMax}}, context.Canceled
-+		}
- 		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
- 		defer cancel()
- 		cache := false
-@@ -202,7 +231,11 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+ 	retryMax := 3
+@@ -202,7 +219,11 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
  			}
  
  			if cache {
 -				putMsgToCache(r.cache, q, result)
 +				r.cacheMu.Lock()
-+				if r.queries == queries && queries.generation == dialer.NetworkGeneration() {
++				if r.cacheRevision == revision && r.cacheNetwork == dialer.NetworkGeneration() {
 +					putMsgToCache(r.cache, q, result)
 +				}
 +				r.cacheMu.Unlock()
  			}
  		}()
  
-@@ -220,7 +253,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+@@ -220,7 +241,20 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
  		return
  	}
  
 -	ch := r.group.DoChan(q.String(), fn)
-+	ch := queries.group.DoChan(key, fn)
++	// Serialize registration (including retries) with cache invalidation.
++	// DoChan starts the lookup asynchronously. Never hold cacheMu during I/O.
++	start := func() <-chan singleflight.Result[*D.Msg] {
++		r.cacheMu.Lock()
++		defer r.cacheMu.Unlock()
++		if r.cacheRevision != revision || r.cacheNetwork != dialer.NetworkGeneration() {
++			return nil
++		}
++		return r.group.DoChan(key, fn)
++	}
++	ch := start()
++	if ch == nil {
++		return nil, context.Canceled
++	}
  
  	var result singleflight.Result[*D.Msg]
  
-@@ -236,7 +269,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+@@ -236,7 +270,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
  				result := <-ch
  				ret, err, shared := result.Val, result.Err, result.Shared
  				if err != nil && !shared && ret.Opcode < retryMax { // retry
 -					r.group.DoChan(q.String(), fn)
-+					queries.group.DoChan(key, fn)
++					start()
  				}
  			}()
  			return nil, ctx.Err()
-@@ -245,7 +278,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
+@@ -245,7 +279,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
  
  	ret, err, shared := result.Val, result.Err, result.Shared
  	if err != nil && !shared && ret.Opcode < retryMax { // retry
 -		r.group.DoChan(q.String(), fn)
-+		queries.group.DoChan(key, fn)
++		start()
  	}
  
  	if err == nil {
-@@ -392,7 +425,13 @@ func (r *Resolver) Invalid() bool {
+@@ -390,9 +424,20 @@ func (r *Resolver) Invalid() bool {
+ 	return len(r.main) > 0
+ }
  
++func (r *Resolver) invalidateLocked() {
++	r.cacheRevision++
++	r.group.Reset()
++	r.cache.Clear()
++}
++
  func (r *Resolver) ClearCache() {
  	if r != nil && r.cache != nil {
+-		r.cache.Clear()
 +		r.cacheMu.Lock()
-+		r.queries = nil
- 		r.cache.Clear()
++		r.invalidateLocked()
 +		r.cacheMu.Unlock()
 +		if r.defaultResolver != nil {
 +			r.defaultResolver.ClearCache()

@@ -7,6 +7,7 @@ Dart 动作从 [action.dart](../lib/providers/action.dart) 导入，`actions/` �
 | 任务 | 入口与写入路径 | 定向测试或排查 |
 | --- | --- | --- |
 | VPN 启停、TUN | [RemoteService](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt) → [VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) | [原生服务](../android/service/README.md) · [TUN 契约](android-tun-contract.md) |
+| Tailscale 家庭网络 | [设置](../lib/views/config/tailscale.dart) → [本机授权](../lib/services/home_network.dart) → [运行规则](../core/home_plan.go) → [出站生命周期](../core/home_session.go) | [配置](../test/services/home_network_test.dart) · [界面](../test/views/tailscale_test.dart) · `go -C core test -tags=with_gvisor,cmfa -run TestHome .` |
 | 智能暂停、切网恢复 | [SmartPausePolicy](../android/service/src/main/java/com/follow/clash/service/SmartPausePolicy.kt) | [策略](../android/service/src/test/java/com/follow/clash/service/SmartPausePolicyTest.kt) · [应用状态](../test/providers/smart_auto_stop_test.dart) |
 | 配置覆写、合成 | [字段](../lib/services/mihomo_config/config_overrides.dart) → [合成](../lib/services/mihomo_config/config_pipeline.dart) | [归属](../test/mihomo/runtime_config_ownership_test.dart) · [Mihomo 样本](../test/fixtures/mihomo/e2e/README.md) |
 | 设置生效、回滚 | [监听](../lib/providers/settings_apply.dart) → [队列](../lib/services/settings/settings_apply_queue.dart) → [运行提交](../lib/services/mihomo_config/runtime_config_commit.dart) | [队列](../test/settings/settings_apply_queue_test.dart) · [事务](../test/settings/settings_commit_test.dart) |

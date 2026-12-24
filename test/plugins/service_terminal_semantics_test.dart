@@ -316,6 +316,26 @@ void main() {
       );
     }
 
+    test('selector reset retains its intent when reconciling a lost receipt', () async {
+      final op = SelectionAttempt(
+        profileId: 41,
+        group: 'G',
+        choice: '',
+        restoreDefault: true,
+        fence: Future.value(fence),
+        owner: Future.value('owner'),
+      );
+      expect(jsonDecode(attempt('').data), isNot(contains('restoreDefault')));
+      respond = (operation, data) {
+        expect(data['restoreDefault'], isTrue);
+        expect(data['choice'], '');
+        return operation == 'selection' ? null : selected(data);
+      };
+      expect((await apply(op)).state, SelectionState.selected);
+      expect(calls, ['selection', 'selectionStatus']);
+      expect(saved, ['']);
+    });
+
     test('only an explicit rejection permits rollback', () async {
       respond = (_, data) => reject(data);
       expect((await apply(attempt('B'))).state, SelectionState.rejected);

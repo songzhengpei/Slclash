@@ -80,25 +80,36 @@ void main() {
       profiles: _Profiles.new,
     );
     final control = find.byType(SurgeSegmentedControl<String>);
-    final card = SurgeTheme.of(tester.element(control)).card;
+    final track = find.byType(SurgeSlidingTrack<String>);
+    expect(track, findsOneWidget);
+    expect(
+      tester
+          .widget<SurgeSegmentedControl<String>>(control)
+          .items
+          .map((i) => i.label),
+      ['规则', '直连', '全局'],
+    );
+    final mask = find.descendant(of: track, matching: find.byType(ClipRRect));
+    final thumb = find.descendant(
+      of: mask,
+      matching: find.byType(DecoratedBox),
+    );
+    final start = tester.getCenter(thumb).dx;
+    final end = tester.getCenter(find.text('直连')).dx;
     await tester.tap(find.text('直连'));
     await tester.pump();
     var sawTransition = false;
     for (var frame = 0; frame < 16; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
-      for (final box in tester.widgetList<DecoratedBox>(
-        find.descendant(of: control, matching: find.byType(DecoratedBox)),
-      )) {
-        final decoration = box.decoration;
-        if (decoration is! BoxDecoration || decoration.color == null) continue;
-        final fill = decoration.color!;
-        if (fill.a <= 0 || fill.a >= .92 || decoration.border == null) continue;
-        if (fill == SurgeTheme.of(tester.element(control)).fill) continue;
-        sawTransition = true;
-        expect(fill.computeLuminance(), closeTo(card.computeLuminance(), .01));
-      }
+      final box =
+          tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
+      expect(box.color, Colors.white);
+      expect(box.border, isNull);
+      final x = tester.getCenter(thumb).dx;
+      if (x > start && x < end) sawTransition = true;
     }
     expect(sawTransition, isTrue);
+    expect(tester.getCenter(thumb).dx, closeTo(end, .01));
     await tester.pumpAndSettle();
   });
 

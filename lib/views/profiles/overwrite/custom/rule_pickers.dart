@@ -25,10 +25,13 @@ class _RuleTypeSelectedView extends ConsumerWidget {
             bottom: 20,
             top: OverwriteGlass.top(context, context.sheetTopPadding),
           ),
-          itemCount: RuleAction.values.length,
+          itemCount: RuleAction.editable.length,
           itemBuilder: (_, index) {
-            final ruleAction = RuleAction.values[index];
-            final position = ItemPosition.get(index, RuleAction.values.length);
+            final ruleAction = RuleAction.editable[index];
+            final position = ItemPosition.get(
+              index,
+              RuleAction.editable.length,
+            );
             return ItemPositionProvider(
               position: position,
               child: OverwriteListItem(
@@ -45,7 +48,11 @@ class _RuleTypeSelectedView extends ConsumerWidget {
                             : 'Match domain names with a regular expression')
                       : ruleAction.getDesc(context),
                 ),
-                title: Text(ruleAction.name),
+                title: Text(
+                  ruleAction == RuleAction.REMATCH_NAME
+                      ? ruleAction.value
+                      : ruleAction.name,
+                ),
                 trailing: ruleAction == currentRuleAction
                     ? const OverwriteCheck()
                     : null,
@@ -137,21 +144,21 @@ class _RuleTargetSelectedView extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverList.builder(
                 itemBuilder: (_, index) {
-                  final target = RuleTarget.values[index];
+                  final target = RuleTarget.routingTargets[index];
                   final position = ItemPosition.get(
                     index,
-                    RuleTarget.values.length,
+                    RuleTarget.routingTargets.length,
                   );
                   return _buildItem(
-                    title: target.name,
+                    title: target,
                     position: position,
                     onPressed: () {
-                      _handleSelected(context, target.name);
+                      _handleSelected(context, target);
                     },
-                    isSelected: currentRuleTarget == target.name,
+                    isSelected: currentRuleTarget == target,
                   );
                 },
-                itemCount: RuleTarget.values.length,
+                itemCount: RuleTarget.routingTargets.length,
               ),
             ),
             SliverPadding(

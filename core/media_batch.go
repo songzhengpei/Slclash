@@ -247,7 +247,7 @@ func (b *mediaBatch) current(verify bool) bool {
 // Matches the built-in and group exclusions of profile_proxy_resolver.dart.
 // A duplicate must remain unusable regardless of provider iteration order.
 func (b *mediaBatch) add(proxy C.Proxy) {
-	if proxy == nil {
+	if proxy == nil || isHomeProxy(proxy) {
 		return
 	}
 	name := proxy.Name()
@@ -263,7 +263,7 @@ func (b *mediaBatch) add(proxy C.Proxy) {
 		proxy = nil
 	} else {
 		switch proxy.Type() {
-		case C.PassRule, C.Selector, C.URLTest, C.Fallback, C.Relay, C.LoadBalance:
+		case C.PassRule, C.Rematch, C.Selector, C.URLTest, C.Fallback, C.Relay, C.LoadBalance:
 			proxy = nil
 		}
 	}

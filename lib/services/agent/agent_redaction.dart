@@ -21,6 +21,7 @@ const _credentials = {
   'uuid',
   'private-key',
   'psk',
+  ...proxyCredentialKeys,
   'token',
   'auth-str',
   'auth',
@@ -28,11 +29,6 @@ const _credentials = {
   'short-id',
   'public-key',
   'username',
-  'authorization',
-  'cookie',
-  'proxy-authorization',
-  'x-api-key',
-  'api-key',
   'client-secret',
 };
 

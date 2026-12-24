@@ -132,7 +132,7 @@ class _ThemeModeItem extends ConsumerWidget {
     );
     final List<ThemeModeItem> themeModeItems = [
       ThemeModeItem(
-        iconData: SurgeIcons.loading,
+        iconData: SurgeIcons.contrast,
         label: appLocalizations.auto,
         themeMode: ThemeMode.system,
       ),
@@ -167,9 +167,16 @@ class _ThemeModeItem extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 10),
-          _SurgeThemeModeControl(
+          SurgeSegmentedControl<ThemeMode>(
             value: themeMode,
-            items: themeModeItems,
+            items: [
+              for (final item in themeModeItems)
+                SurgeSegmentedItem(
+                  value: item.themeMode,
+                  icon: item.iconData,
+                  label: item.label,
+                ),
+            ],
             onChanged: (value) {
               ref
                   .read(themeSettingProvider.notifier)
@@ -178,34 +185,6 @@ class _ThemeModeItem extends ConsumerWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _SurgeThemeModeControl extends StatelessWidget {
-  const _SurgeThemeModeControl({
-    required this.value,
-    required this.items,
-    required this.onChanged,
-  });
-
-  final ThemeMode value;
-  final List<ThemeModeItem> items;
-  final ValueChanged<ThemeMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SurgeSegmentedControl<ThemeMode>(
-      value: value,
-      items: [
-        for (final item in items)
-          _SegmentedItem(
-            value: item.themeMode,
-            iconData: item.iconData,
-            label: item.label,
-          ),
-      ],
-      onChanged: onChanged,
     );
   }
 }
@@ -316,14 +295,6 @@ class _SurgeSegmentedControl<T> extends StatelessWidget {
                                       stops: const [.49, .51],
                                     ),
                                   ),
-                                )
-                              else if (item.value is ThemeMode)
-                                SlIcon(
-                                  item.value == ThemeMode.system
-                                      ? SurgeIcons.contrast
-                                      : item.iconData,
-                                  size: 17,
-                                  color: i == selectedIndex ? active : inactive,
                                 ),
                               Text(
                                 item.label,

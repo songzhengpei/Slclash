@@ -24,9 +24,27 @@ void main() {
       expect(rule.rawValue, 'MATCH,DIRECT');
     });
 
+    test('unknown rules remain read-only and survive serialization', () {
+      const input = 'FUTURE-MATCH,src,value,Policy,new-param';
+      final rule = Rule.parse(input, id: 42);
+      expect(rule.ruleAction, RuleAction.RAW);
+      expect(Rule.fromJson(rule.toJson()).rawValue, input);
+      expect(RuleAction.editable, isNot(contains(RuleAction.RAW)));
+      expect(RuleTarget.routingTargets, contains('PASS-RULE'));
+      expect(RuleTarget.baseTargets, isNot(contains('PASS-RULE')));
+      expect(
+        Rule.parse('REMATCH-NAME,src-set,PASS-RULE').ruleAction,
+        RuleAction.REMATCH_NAME,
+      );
+    });
+
     test('round-trips representative actions', () {
       const cases = [
         'DOMAIN,example.com,PROXY',
+        'REMATCH-NAME,src-set,PASS-RULE',
+        'AND,((DOMAIN,example.org),(NETWORK,tcp)),PASS',
+        'SUB-RULE,(DOMAIN,example.org),nested',
+        'DOMAIN,src.example.com,src-network',
         'DOMAIN-SUFFIX,example.com,PROXY',
         'DOMAIN-KEYWORD,ads,DIRECT',
         r'DOMAIN-REGEX,^ads\.example\.com$,REJECT',
@@ -51,11 +69,7 @@ void main() {
         'SUB-RULE,myrule,REJECT',
       ];
       for (final input in cases) {
-        expect(
-          Rule.parse(input).rawValue,
-          input,
-          reason: 'round-trip $input',
-        );
+        expect(Rule.parse(input).rawValue, input, reason: 'round-trip $input');
       }
     });
   });

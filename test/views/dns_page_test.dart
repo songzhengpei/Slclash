@@ -167,11 +167,12 @@ void main() {
         '域名解析策略',
         '自定义 Hosts',
         '节点域名 DNS',
-        'dns.prefer-h3',
+        '优先 HTTP/3',
         '启用系统 Hosts',
       ]) {
         expect(find.text(key), findsOneWidget);
       }
+      expect(find.text('dns.prefer-h3'), findsNothing);
       expect(find.text('自动补全'), findsNothing);
     },
   );
@@ -242,7 +243,7 @@ void main() {
     (tester) async {
       await _mount(tester, source: {..._complete, 'ipv6': false});
       expect(tester.widget<SurgeSwitch>(_switch('IPv6 解析')).value, isTrue);
-      expect(find.text('dns.ipv6'), findsOneWidget);
+      expect(find.text('dns.ipv6'), findsNothing);
       await _press(tester, 'YAML');
       _dialog(tester, '生效 YAML');
       final doc = loadYaml(
@@ -356,8 +357,12 @@ void main() {
     await _press(tester, '共用覆写');
     await _press(tester, '备用 DNS');
     expect(find.text('备用过滤策略'), findsNothing);
+    expect(find.text('备用查询方式'), findsNothing);
     await tester.enterText(find.byType(TextField), 'tls://1.1.1.1');
     await _tap(tester, find.byTooltip('添加'));
+    expect(find.byTooltip('内核默认 · 并行'), findsOneWidget);
+    expect(find.text('内核默认 · 并行'), findsNothing);
+    await _press(tester, '按需');
     await _press(tester, '备用过滤策略');
     _dialog(tester, '备用过滤策略');
     _externalLabel(tester, '地区代码', find.byType(TextField).last);
@@ -368,8 +373,90 @@ void main() {
     expect(container.read(configOverridesProvider).global, {
       'dns.fallback': ['tls://1.1.1.1'],
       'dns.fallback-filter.geoip-code': 'US',
+      'dns.fallback-lazy-query': true,
+    });
+    await _press(tester, '备用 DNS');
+    await _tap(tester, find.byTooltip('重置全部备用 DNS 设置'));
+    expect(container.read(configOverridesProvider).global, isEmpty);
+  });
+
+  const lazy = 'dns.fallback-lazy-query';
+  testWidgets('fallback respects readonly and can pin an inherited false', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      width: 320,
+      source: const {
+        'dns': {
+          'enable': true,
+          'fallback': ['tls://1.1.1.1'],
+          'fallback-lazy-query': false,
+        },
+      },
+    );
+    await _press(tester, '备用 DNS');
+    expect(find.text('备用查询方式'), findsNothing);
+    final yaml = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(loadYaml(yaml.data!)[lazy], false);
+    await _press(tester, '关闭');
+    await _press(tester, '开启订阅覆写');
+    await _press(tester, '备用 DNS');
+    expect(find.byTooltip('订阅 · 并行'), findsOneWidget);
+    expect(find.text('订阅 · 并行'), findsNothing);
+    expect(
+      find.byWidgetPredicate((widget) =>
+          widget is Semantics &&
+          widget.properties.label == '备用查询方式' &&
+          widget.properties.value == '订阅 · 并行'),
+      findsOneWidget,
+    );
+    await tester.longPress(find.text('跟随'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('订阅 · 并行', findRichText: true), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('订阅 · 并行', findRichText: true), findsNothing);
+    expect(find.byType(SurgeSlidingTrack<bool?>), findsOneWidget);
+    await _press(tester, '并行');
+    await _press(tester, '取消');
+    expect(container.read(configOverridesProvider).profiles, isEmpty);
+    await _press(tester, '备用 DNS');
+    await _press(tester, '并行');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).profiles[_scope]!.fields, {
+      lazy: false,
     });
   });
+
+  for (final empty in [false, true]) {
+    testWidgets('follow clears only fallback query mode, empty=$empty', (
+      tester,
+    ) async {
+      var original = const ConfigOverrides.empty()
+          .setField(lazy, true)
+          .setField('dns.fallback-filter.geoip-code', 'US', scope: _scope);
+      if (!empty) {
+        original = original.setField('dns.fallback', [
+          '9.9.9.9',
+        ], scope: _scope);
+      }
+      final container = await _mount(
+        tester,
+        edits: original.setField(lazy, false, scope: _scope),
+        dark: true,
+      );
+      await _press(tester, '备用 DNS');
+      expect(find.text('共用设置 · 按需'), findsNothing);
+      expect(find.byTooltip('未生效'), empty ? findsOneWidget : findsNothing);
+      await _press(tester, '跟随');
+      expect(find.byTooltip(empty ? '未生效' : '共用设置 · 按需'), findsOneWidget);
+      await _press(tester, '保存');
+      expect(container.read(configOverridesProvider), original);
+      await _press(tester, '备用 DNS');
+      expect(find.text('备用查询方式'), empty ? findsNothing : findsOneWidget);
+    });
+  }
 
   testWidgets(
     'shared policy list opens a two-field editor and supports removal',
@@ -425,6 +512,133 @@ void main() {
     expect(container.read(configOverridesProvider), edits);
   });
 
+  const mapping = 'dns.fake-ip-disable-mapping';
+  testWidgets('mapping follows the shared value and resets only itself', (
+    tester,
+  ) async {
+    final original = const ConfigOverrides.empty()
+        .setField(mapping, true)
+        .setField('dns.fake-ip-range', '198.19.0.1/16', scope: _scope)
+        .setField('dns.fake-ip-filter', ['*.lan'], scope: _scope);
+    final container = await _mount(tester, width: 320, edits: original);
+    await _press(tester, 'Fake-IP 设置');
+    _dialog(tester, 'Fake-IP 设置');
+    expect(find.byType(SurgeSlidingTrack<bool?>), findsOneWidget);
+    expect(find.byTooltip('共用设置 · 关闭'), findsOneWidget);
+    await _press(tester, '开启');
+    await _press(tester, '取消');
+    expect(container.read(configOverridesProvider), original);
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '开启');
+    await _press(tester, '保存');
+    expect(
+      container.read(configOverridesProvider),
+      original.setField(mapping, false, scope: _scope),
+    );
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider), original);
+    await _press(tester, 'Fake-IP 设置');
+    const label = '重置全部 Fake-IP 设置';
+    final reset = find.byTooltip(label);
+    final heading = find.text('Fake-IP 设置').last;
+    expect(find.text(label), findsNothing);
+    expect(find.bySemanticsLabel(label), findsOneWidget);
+    expect(tester.getSize(reset).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getCenter(heading).dx, closeTo(160, 1));
+    expect(
+      tester.getCenter(reset).dy,
+      closeTo(tester.getCenter(heading).dy, 1),
+    );
+    expect(tester.getRect(reset).overlaps(tester.getRect(heading)), isFalse);
+    expect(tester.getCenter(reset).dx, greaterThan(160));
+    await _tap(tester, reset);
+    expect(container.read(configOverridesProvider).profiles, isEmpty);
+    expect(container.read(configOverridesProvider).global, {mapping: true});
+  });
+
+  testWidgets('a mapping choice matching its source remains explicit', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      source: const {
+        'dns': {'enable': true, 'fake-ip-disable-mapping': false},
+      },
+      dark: true,
+    );
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.byType(TextFormField), findsNothing);
+    final yaml = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(loadYaml(yaml.data!)[mapping], false);
+    await _press(tester, '关闭');
+    await _press(tester, '共用覆写');
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.byTooltip('订阅 · 开启'), findsOneWidget);
+    expect(find.byTooltip('重置全部 Fake-IP 设置'), findsNothing);
+    await _press(tester, '开启');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, {mapping: false});
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '关闭');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, {mapping: true});
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, isEmpty);
+  });
+
+  testWidgets('following releases only the mapping key from advanced YAML', (
+    tester,
+  ) async {
+    final original = const ConfigOverrides.empty().setYamlPatch(
+      _scope,
+      'dns:\n  fake-ip-disable-mapping: true\n  fake-ip-ttl: 10\n',
+    );
+    final container = await _mount(tester, edits: original);
+    for (final confirm in [false, true]) {
+      await _press(tester, 'Fake-IP 设置');
+      await _press(tester, '跟随');
+      await _press(tester, '保存');
+      _dialog(tester, '解除高级覆写控制');
+      await _press(tester, confirm ? '解除高级覆写控制' : '取消');
+      final current = container.read(configOverridesProvider);
+      if (!confirm) {
+        expect(current, original);
+      } else {
+        expect(current.profiles[_scope]!.patchMap, {
+          'dns': {'fake-ip-ttl': 10},
+        });
+        expect(current.profiles[_scope]!.fields, isEmpty);
+      }
+    }
+  });
+
+  testWidgets('Redir-Host keeps a stale mapping override resettable', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      source: const {
+        'dns': {'enable': true, 'enhanced-mode': 'redir-host'},
+      },
+      edits: const ConfigOverrides.empty().setField(
+        mapping,
+        true,
+        scope: _scope,
+      ),
+    );
+    expect(find.text('仅在 Fake-IP 模式下生效'), findsNothing);
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.byTooltip('未生效'), findsOneWidget);
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).profiles, isEmpty);
+    expect(find.text('Fake-IP 设置'), findsNothing);
+  });
+
   testWidgets('shared Fake-IP validates CIDR and saves its list', (
     tester,
   ) async {
@@ -446,6 +660,9 @@ void main() {
     _externalLabel(tester, 'Fake-IP 网段', find.byType(TextField).first);
     await tester.enterText(find.byType(TextFormField), '198.19.0.1/16');
     await tester.enterText(find.byType(TextField).last, '*.home');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+    expect(find.text('保存').hitTestable(), findsOneWidget);
     await _press(tester, '保存');
     expect(container.read(configOverridesProvider).global, {
       'dns.fake-ip-range': '198.19.0.1/16',

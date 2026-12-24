@@ -65,6 +65,7 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
         );
       }
       final bytes = await readFileProvider(providerName, path);
+      _requirePortableSource(bytes, providerName);
       final root = loadYaml(utf8.decode(bytes));
       if (root is! YamlMap ||
           root.length != 1 ||
@@ -119,6 +120,18 @@ Future<UnifiedMaterializedProfile> materializeProfileForUnifiedExport({
   );
 }
 
+// Worker v1 expects ordinary source nodes. Never pass an encrypted cache to
+// a generic subscription converter or decrypt it into the portable archive.
+void _requirePortableSource(Uint8List bytes, String name) {
+  const header = '-----BEGIN AGE ENCRYPTED FILE-----';
+  if (bytes.length >= header.length &&
+      String.fromCharCodes(bytes, 0, header.length) == header) {
+    throw FormatException(
+      'Provider "$name" is encrypted and cannot be exported as a plain node list',
+    );
+  }
+}
+
 Future<List<Object?>> _readProviderNodes({
   required ProviderCache cache,
   required String providerName,
@@ -142,6 +155,7 @@ Future<List<Object?>> _readProviderNodes({
     final file = File(path);
     if (!await file.exists()) continue;
     final bytes = await file.readAsBytes();
+    _requirePortableSource(bytes, providerName);
     final yamlNodes = _yamlProviderNodes(bytes);
     if (yamlNodes != null) {
       if (yamlNodes.isEmpty) {

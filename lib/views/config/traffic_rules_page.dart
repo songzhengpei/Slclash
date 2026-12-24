@@ -64,7 +64,6 @@ class TrafficRulesPage extends StatelessWidget {
     return [
       ConfigSelectTile(
         title: t('生效分流规则', 'Effective rules'),
-        subtitle: 'rules',
         readOnly: data.readOnly,
         onView: viewRules,
         value: count == 0 ? empty : t('$count 条', '$count'),
@@ -74,7 +73,6 @@ class TrafficRulesPage extends StatelessWidget {
       ),
       ConfigSelectTile(
         title: t('规则集', 'Rule sets'),
-        subtitle: 'rule-providers',
         readOnly: data.readOnly,
         onView: viewProviders,
         value: providers.isEmpty
@@ -106,29 +104,17 @@ class _ModeCard extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 3,
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
                   children: [
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      children: [
-                        Text(
-                          t('代理模式', 'Proxy mode'),
-                          style: context.typography.rowTitle.copyWith(
-                            color: surge.textPrimary,
-                          ),
-                        ),
-                        if (mode.overridden) ConfigSourceBadge(mode.source),
-                      ],
-                    ),
                     Text(
-                      'mode',
-                      style: context.typography.supporting.copyWith(
-                        color: surge.textSecondary,
+                      t('代理模式', 'Proxy mode'),
+                      style: context.typography.rowTitle.copyWith(
+                        color: surge.textPrimary,
                       ),
                     ),
+                    if (mode.overridden) ConfigSourceBadge(mode.source),
                   ],
                 ),
               ),
@@ -147,8 +133,8 @@ class _ModeCard extends ConsumerWidget {
             height: 50,
             items: [
               SurgeSegmentedItem(value: 'rule', label: t('规则', 'Rule')),
-              SurgeSegmentedItem(value: 'global', label: t('全局', 'Global')),
               SurgeSegmentedItem(value: 'direct', label: t('直连', 'Direct')),
+              SurgeSegmentedItem(value: 'global', label: t('全局', 'Global')),
             ],
             onChanged: (next) {
               if (next == selected) return;
@@ -182,20 +168,13 @@ class _DefaultRoute extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            t('当前订阅没有分流规则', 'This profile has no routing rules'),
-            style: context.typography.rowTitle.copyWith(
-              color: surge.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            t(
-              '规则模式下缺少分流规则时，流量可能不会按预期走代理。可为当前订阅添加一条可随时撤销的默认出口规则（不修改订阅原文）。',
-              'Traffic may bypass the proxy in rule mode. Add a default route for this profile. You can undo it anytime without changing the original.',
-            ),
-            style: context.typography.supporting.copyWith(
-              color: surge.textSecondary,
+          Tooltip(
+            message: t('规则模式下流量可能绕过代理', 'Traffic may bypass the proxy in rule mode'),
+            child: Text(
+              t('当前订阅没有分流规则', 'This profile has no routing rules'),
+              style: context.typography.rowTitle.copyWith(
+                color: surge.textPrimary,
+              ),
             ),
           ),
           if (!data.readOnly)

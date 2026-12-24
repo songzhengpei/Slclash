@@ -241,6 +241,7 @@ void main() {
           proxies: {
             'DIRECT': {'name': 'DIRECT', 'type': 'Direct'},
             'PASS-RULE': {'name': 'PASS-RULE', 'type': 'PassRule'},
+            'reroute': {'name': 'reroute', 'type': 'Rematch'},
             'GLOBAL': {'name': 'GLOBAL', 'type': 'Selector'},
             'American': {'name': 'American', 'type': 'Selector'},
             'Japan': {'name': 'Japan', 'type': 'URLTest'},

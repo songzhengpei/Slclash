@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/common/constant.dart' show legacyGraySeedColor;
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
@@ -329,32 +330,36 @@ void main() {
                 : palette,
           );
           expect(find.byType(ToolDetailGroup), findsOneWidget);
-          final tracks = find.byKey(const ValueKey('theme-choice-track'));
-          expect(tracks, findsNWidgets(2));
-          for (var i = 0; i < 2; i++) {
-            final track = tracks.at(i);
-            final indicator = find.descendant(
-              of: track,
-              matching: find.byKey(const ValueKey('theme-choice-indicator')),
-            );
-            final base =
-                tester.widget<Container>(track).decoration as ShapeDecoration;
-            final slider =
-                tester.widget<DecoratedBox>(indicator).decoration
-                    as ShapeDecoration;
-            expect(base.shape, isA<StadiumBorder>());
-            expect(slider.shape, isA<StadiumBorder>());
-            expect(
-              tester.getSize(track).height - tester.getSize(indicator).height,
-              6,
-            );
-            expect(tester.getCenter(track).dy, tester.getCenter(indicator).dy);
-            expect(
-              (slider.color!.computeLuminance() + .05) /
-                  (base.color!.computeLuminance() + .05),
-              greaterThan(1.2),
-            );
-          }
+          final track = find.byKey(const ValueKey('theme-choice-track'));
+          final mode = find.byType(SurgeSlidingTrack<ThemeMode>);
+          expect(mode, findsOneWidget);
+          expect(
+            find.descendant(of: mode, matching: find.byType(ClipRRect)),
+            findsOneWidget,
+          );
+          // Only the two static palette swatches retain their pill track.
+          expect(track, findsOneWidget);
+          final indicator = find.descendant(
+            of: track,
+            matching: find.byKey(const ValueKey('theme-choice-indicator')),
+          );
+          final base =
+              tester.widget<Container>(track).decoration as ShapeDecoration;
+          final slider =
+              tester.widget<DecoratedBox>(indicator).decoration
+                  as ShapeDecoration;
+          expect(base.shape, isA<StadiumBorder>());
+          expect(slider.shape, isA<StadiumBorder>());
+          expect(
+            tester.getSize(track).height - tester.getSize(indicator).height,
+            6,
+          );
+          expect(tester.getCenter(track).dy, tester.getCenter(indicator).dy);
+          expect(
+            (slider.color!.computeLuminance() + .05) /
+                (base.color!.computeLuminance() + .05),
+            greaterThan(1.2),
+          );
         },
       );
     }
@@ -418,10 +423,15 @@ void main() {
     }
     await tester.tap(find.text(l.darkMonochrome));
     await tester.pumpAndSettle();
-    expect(find.text(l.darkMonochromeStyle), findsOneWidget);
+    expect(find.text(l.darkMonochromeStyle), findsNothing);
+    expect(state().primaryColor, legacyGraySeedColor);
     await tester.tap(find.text(l.dynamicColor));
     await tester.pumpAndSettle();
     expect(find.text(l.contentColor), findsOneWidget);
+    expect(
+      find.byType(SurgeSlidingTrack<DynamicSchemeVariant>),
+      findsOneWidget,
+    );
     expect(find.text(l.darkMonochrome), findsNothing);
     if (!state().textScale.enable) {
       await tester.tap(find.text(l.textScale));

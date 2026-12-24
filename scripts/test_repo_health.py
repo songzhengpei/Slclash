@@ -31,7 +31,7 @@ class RepositoryChecks(unittest.TestCase):
         loader.write_text(original, encoding="utf-8")
         path = folder / first
         path.write_bytes((folder / second).read_bytes())
-        self.assertEqual(len(list(folder.glob("*.patch"))), 10)
+        self.assertEqual(len(list(folder.glob("*.patch"))), len(health.PATCHES))
         self.assertIn(f"Changed patch: {first}", health.check_patches(self.root))
         path.rename(folder / "replacement.patch")
         self.assertTrue(health.check_patches(self.root))

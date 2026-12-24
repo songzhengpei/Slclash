@@ -19,6 +19,7 @@ import 'config_scope_page.dart';
 import 'network_editors.dart';
 import 'network_trigger_preview.dart';
 import 'override_labels.dart';
+import 'tailscale.dart';
 
 class NetworkPage extends ConsumerWidget {
   const NetworkPage({super.key});
@@ -206,6 +207,7 @@ List<Widget> _deviceRows(BuildContext context, WidgetRef ref) {
         onTap: editors.bypass,
       ),
     const NetworkSmartPauseGroup(key: Key('smart-pause-section')),
+    const TailscaleSettings.entry(),
     ..._routing(context, ref),
   ];
 }

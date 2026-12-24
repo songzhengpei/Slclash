@@ -31,7 +31,8 @@ import 'tools_settings.dart';
 import 'tools_shortcuts.dart';
 
 ToolGlyph _destination(String key) {
-  if (key.startsWith('dns.') ||
+  if (key == 'dns' ||
+      key.startsWith('dns.') ||
       key == 'hosts' ||
       key == 'networkProps.appendSystemDns') {
     return ToolGlyph.dns;
@@ -53,7 +54,17 @@ ToolGlyph _destination(String key) {
 
 // Search only public, static labels. Display hints can contain user data.
 const _keywords = <ToolGlyph, List<String>>{
-  ToolGlyph.network: ['网络与 VPN', '智能暂停', 'network', 'tun'],
+  ToolGlyph.network: [
+    '网络与 VPN',
+    '智能暂停',
+    'network',
+    'tun',
+    'tailscale',
+    'tailnet',
+    'magicdns',
+    '随代理连接',
+    '家庭网络',
+  ],
   ToolGlyph.dns: ['域名解析', 'fakeip', 'redir-host', 'append-system-dns'],
   ToolGlyph.config: ['端口与局域网', '基本配置', 'ports', 'lan'],
   ToolGlyph.access: ['分应用代理', '应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
@@ -184,11 +195,16 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     VoidCallback open(Widget page) =>
         () => showExtend(context, builder: (_) => page);
     final groups = <Widget>[];
-    // Exact routing keys should not also match dns.respect-rules or enhanced-mode.
-    final exact = const {'mode', 'rules', 'rule-providers'}.contains(query);
+    // Exact searches must not pick up MagicDNS, dns.respect-rules or enhanced-mode.
+    final exact = const {
+      'dns',
+      'mode',
+      'rules',
+      'rule-providers',
+    }.contains(query);
     final fieldMatches = {
       if (exact) _destination(query),
-      if (!exact && query.isNotEmpty && query != 'dns')
+      if (!exact && query.isNotEmpty)
         for (final field in overrideLabels.entries)
           if (_matches(field.key) || _matches(field.value))
             _destination(field.key),

@@ -97,6 +97,10 @@ class _CustomRulesViewState extends ConsumerState<CustomRulesView>
   }
 
   void _handleAddOrUpdate({Rule? rule}) {
+    if (rule?.ruleAction == RuleAction.RAW) {
+      globalState.showNotifier(RuleAction.RAW.getDesc(context));
+      return;
+    }
     showSheet(
       context: context,
       props: const SheetProps(

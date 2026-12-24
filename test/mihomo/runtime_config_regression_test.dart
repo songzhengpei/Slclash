@@ -279,6 +279,50 @@ void main() {
       ]);
     });
 
+    test('retains upstream options only for the same group and type', () async {
+      final output = await _materialize(
+        {
+          'proxy-groups': [
+            {
+              'name': 'route',
+              'type': 'select',
+              'default-selected': 'B',
+              'empty-fallback': 'DIRECT',
+              'proxies': ['A', 'B'],
+            },
+            {'name': 'balance', 'type': 'load-balance', 'hash-key': 'src-ip'},
+            {'name': 'changed', 'type': 'select', 'default-selected': 'C'},
+          ],
+        },
+        proxyGroups: const [
+          ProxyGroup(
+            id: 1,
+            name: 'route',
+            type: GroupType.Selector,
+            proxies: ['B', 'A'],
+          ),
+          ProxyGroup(
+            id: 2,
+            name: 'balance',
+            type: GroupType.LoadBalance,
+            proxies: ['B', 'A'],
+          ),
+          ProxyGroup(
+            id: 3,
+            name: 'changed',
+            type: GroupType.Fallback,
+            proxies: ['B', 'A'],
+          ),
+        ],
+      );
+      final groups = output['proxy-groups'] as List;
+      expect(groups[0]['proxies'], ['B', 'A']);
+      expect(groups[0]['default-selected'], 'B');
+      expect(groups[0]['empty-fallback'], 'DIRECT');
+      expect(groups[1]['hash-key'], 'src-ip');
+      expect(groups[2], isNot(contains('default-selected')));
+    });
+
     test(
       'replaces proxy groups only when overwrite groups are supplied',
       () async {

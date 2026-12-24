@@ -32,7 +32,8 @@ case "${ACTION:-}" in
       echo "- Dry run：不 push、不创建 PR、不打 tag、不发布。"
     elif [ "${PUBLICATION_OUTCOME:-skipped}" = success ] && [ -n "${PR_NUMBER:-}" ]; then
       echo "- Draft PR：#$PR_NUMBER"
-      if [ "${VALIDATION_OUTCOME:-skipped}" != success ] || [ "${REVIEW_OUTCOME:-skipped}" != success ]; then
+      if [ "${VALIDATION_OUTCOME:-skipped}" != success ] || [ "${REVIEW_OUTCOME:-skipped}" != success ] || \
+         [ "${PROPOSAL_STATE:-}" = failure ]; then
         echo "- PR 已标记阻塞，修复并重新通过完整验证前禁止合并。"
       else
         echo "- 自动评估：${REVIEW:-unknown}，风险：${REVIEW_RISK:-unknown}"

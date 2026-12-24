@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'dart:io';
 import 'dart:math';
 
@@ -434,6 +435,7 @@ Future<void> commitRunningSettings({
         kind == SettingsApplyKind.vpn ||
         (options.enable &&
             (options.ipv6 != previousOptions?.ipv6 ||
+                !listEquals(options.routeAddress, previousOptions?.routeAddress) ||
                 (options.systemProxy &&
                     options.port != previousOptions?.port)))) {
       await write('reconfigure', jsonEncode(options));

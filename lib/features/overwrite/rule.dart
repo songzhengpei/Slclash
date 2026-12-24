@@ -46,7 +46,8 @@ class RuleItem extends StatelessWidget {
           false,
           SurgeTheme.of(context).semantic.palette.latencyFailed,
         );
-      } else if (hasMatch && ruleTarget.toUpperCase() == 'MATCH') {
+      } else if (RuleTarget.routingTargets.contains(ruleTarget.toUpperCase()) ||
+          (hasMatch && ruleTarget.toUpperCase() == 'MATCH')) {
         return VM2(false, SurgeTheme.of(context).semantic.palette.check);
       }
     }
@@ -282,7 +283,7 @@ class _AddOrEditRuleDialogState extends State<AddOrEditRuleDialog> {
     final target = await _pick<String>(
       context.appLocalizations.ruleTarget,
       {
-        ...RuleTarget.baseTargets,
+        ...RuleTarget.routingTargets,
         'MATCH',
         if (value.isNotEmpty) value,
       }.toList(),

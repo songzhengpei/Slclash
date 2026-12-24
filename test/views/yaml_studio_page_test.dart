@@ -6,6 +6,7 @@ import 'package:fl_clash/views/config/authentication_mask.dart';
 import 'package:fl_clash/views/config/yaml_studio_page.dart';
 import 'package:fl_clash/views/config/yaml_studio_views.dart';
 import 'package:fl_clash/widgets/dialog.dart';
+import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,53 @@ CodeEditor _editor(WidgetTester tester) => tester.widget<CodeEditor>(find.byType
 List<YamlLine> _rows(WidgetTester tester) => tester.widget<YamlDiffView>(find.byType(YamlDiffView)).lines;
 
 void main() {
+  testWidgets('large text keeps the YAML tabs and diff labels legible', (tester) async {
+    await mountStudio(tester, width: 320, scale: 1.2);
+    expect(find.byWidgetPredicate((w) => w is SurgeSlidingTrack), findsOneWidget);
+    for (final label in ['仅看差异', '完整对比']) {
+      expect(tester.getSize(find.text(label)).height, lessThan(32));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  test('provider and tunnel secrets stay bound to the source', () {
+    const raw = 'proxy-providers:\n  plan:\n    type: http\n    url: https://example.org/x\n    age-secret-key: secret-age\n'
+        'proxies: [{name: demo, key: secret-keydata, seed: secret-seed, tls-auth: secret-auth, tls-crypt-v2: secret-v2, '
+        'tlsmirror-opts: {primary-key: secret-primary}, '
+        'amnezia-wg-option: {header-protection-key: secret-header}}]';
+    final masked = maskAuthenticationYaml(raw);
+    expect(masked, isNot(contains(RegExp('secret-(age|auth|v2|primary|header|keydata|seed)'))));
+    expect(parseMihomoSourceConfig(restoreAuthenticationYaml(masked, raw)),
+        parseMihomoSourceConfig(raw));
+    expect(() => restoreAuthenticationYaml(
+        masked.replaceFirst('example.org', 'other.example'), raw),
+        throwsFormatException);
+  });
+
+  test('proxy secrets stay masked and bound to the original endpoint', () {
+    const raw =
+        'proxies: [{name: n, server: relay.example, userkey: client-id, '
+        'ws-opts: {headers: {Authorization: token, Host: relay.example}}}]';
+    final masked = maskAuthenticationYaml(raw);
+    expect(masked, isNot(contains('client-id')));
+    expect(masked, isNot(contains('token')));
+    expect(masked, contains('Host: relay.example'));
+    final result = restoreAuthenticationYaml('$masked\nipv6: true', raw);
+    expect(
+      parseMihomoSourceConfig(result)['proxies'],
+      parseMihomoSourceConfig(raw)['proxies'],
+    );
+    for (final proposed in [
+      masked.replaceAll('relay.example', 'other.example'),
+      "${masked.replaceFirst('[{', '[&node {')}\ncopy: *node",
+      masked.replaceFirst('userkey:', 'name2:'),
+    ]) {
+      expect(
+        () => restoreAuthenticationYaml(proposed, raw),
+        throwsFormatException,
+      );
+    }
+  });
   testWidgets('all four surfaces and clipboard hide passwords, unrelated edits preserve the exact secret', (
     tester,
   ) async {

@@ -1,7 +1,9 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/widgets/inherited.dart';
+import 'package:fl_clash/widgets/sheet.dart';
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +11,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'proxy_toolbar.dart';
 
+part 'selector_defaults.dart';
+
 class ProxiesSetting extends ConsumerWidget {
-  const ProxiesSetting({super.key, this.columns, this.onColumnsChanged});
+  const ProxiesSetting({
+    super.key,
+    this.columns,
+    this.onColumnsChanged,
+    this.onRestore,
+  });
+
+  final ValueChanged<RuntimeProfileIdentity>? onRestore;
 
   final int? columns;
   final ValueChanged<int>? onColumnsChanged;
@@ -69,6 +80,7 @@ class ProxiesSetting extends ConsumerWidget {
     if (columns != null) {
       final zh = Localizations.localeOf(context).languageCode == 'zh';
       return SingleChildScrollView(
+        key: const PageStorageKey('proxy-settings'),
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -124,6 +136,7 @@ class ProxiesSetting extends ConsumerWidget {
                   ),
               ],
             ),
+            if (onRestore != null) _RestoreDefaultsEntry(onRestore!),
           ],
         ),
       );
@@ -191,6 +204,25 @@ class _Choice {
   final VoidCallback? onTap;
 }
 
+const _segmentTrackInset = 4.0;
+
+class _SettingTitle extends StatelessWidget {
+  const _SettingTitle(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 6, bottom: 7),
+    child: Text(
+      title,
+      style: context.typography.rowTitle.copyWith(
+        color: SurgeTheme.of(context).textPrimary,
+      ),
+    ),
+  );
+}
+
 class _SettingSegments extends StatelessWidget {
   const _SettingSegments({required this.title, required this.choices});
 
@@ -206,18 +238,11 @@ class _SettingSegments extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 6, bottom: 7),
-          child: Text(
-            title,
-            style: context.typography.rowTitle.copyWith(
-              color: surge.textPrimary,
-            ),
-          ),
-        ),
+        _SettingTitle(title),
         LayoutBuilder(
           builder: (context, bounds) {
-            final width = (bounds.maxWidth - 8) / choices.length;
+            final width =
+                (bounds.maxWidth - 2 * _segmentTrackInset) / choices.length;
             final stacked = choices.any((choice) {
               final painter = TextPainter(
                 text: TextSpan(text: choice.label, style: labelStyle),
@@ -249,7 +274,7 @@ class _SettingSegments extends StatelessWidget {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(_segmentTrackInset),
                 child: vertical
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

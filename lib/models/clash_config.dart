@@ -203,9 +203,8 @@ abstract class SnifferConfig with _$SnifferConfig {
       _$SnifferConfigFromJson(json);
 }
 
-TunStack _tunStackFromJson(String? value) => value == null
-    ? TunStack.mixed
-    : TunStack.values.byName(value.toLowerCase());
+TunStack _tunStackFromJson(String? value) =>
+    value == null ? TunStack.mips : TunStack.values.byName(value.toLowerCase());
 
 @freezed
 abstract class Tun with _$Tun {
@@ -214,7 +213,7 @@ abstract class Tun with _$Tun {
     @Default(appName) String device,
     @JsonKey(name: 'auto-route') @Default(false) bool autoRoute,
     @JsonKey(fromJson: _tunStackFromJson)
-    @Default(TunStack.mixed)
+    @Default(TunStack.mips)
     TunStack stack,
     @JsonKey(name: 'dns-hijack') @Default(['any:53']) List<String> dnsHijack,
     @JsonKey(name: 'route-address') @Default([]) List<String> routeAddress,
@@ -385,47 +384,48 @@ abstract class Rule with _$Rule {
         ruleTarget: RuleTarget.DIRECT.name,
       );
     }
-    final splits = value.split(',');
-    final shortSplits = splits
-        .where(
-          (item) =>
-              !item.contains('src') &&
-              !item.contains('no-resolve') &&
-              item.isNotEmpty,
-        )
-        .map((item) => item.trim())
-        .toList();
-    final ruleAction = RuleAction.values.firstWhere(
-      (item) => item.value == shortSplits.first,
-      orElse: () => RuleAction.DOMAIN,
+    // Keep future syntax intact through Drift and custom profile export.
+    Rule opaque() => Rule(id: id!, ruleAction: RuleAction.RAW, content: value);
+    final parts = value.split(',').map((item) => item.trim()).toList();
+    final action = RuleAction.editable.firstWhere(
+      (item) => item.value == parts.first,
+      orElse: () => RuleAction.RAW,
     );
-    String? subRule;
-    String? ruleTarget;
-
-    if (ruleAction == RuleAction.SUB_RULE) {
-      subRule = shortSplits.last;
-    } else {
-      ruleTarget = shortSplits.last;
+    if (action == RuleAction.RAW || parts.length < 2) return opaque();
+    final flags = <String>{};
+    while (action.hasParams &&
+        parts.length > 3 &&
+        const {'src', 'no-resolve'}.contains(parts.last)) {
+      flags.add(parts.removeLast());
     }
-
-    String? content;
-    String? ruleProvider;
-
-    if (ruleAction == RuleAction.RULE_SET) {
-      ruleProvider = shortSplits[1];
-    } else {
-      content = shortSplits[1];
+    if (parts.last.isEmpty ||
+        (action == RuleAction.MATCH ? parts.length != 2 : parts.length < 3)) {
+      return opaque();
     }
-
+    final payload = parts.sublist(1, parts.length - 1).join(',');
+    if (parts.length > 3 &&
+        !const {
+          RuleAction.AND,
+          RuleAction.OR,
+          RuleAction.NOT,
+          RuleAction.SUB_RULE,
+          RuleAction.DOMAIN_REGEX,
+          RuleAction.PROCESS_NAME_REGEX,
+          RuleAction.PROCESS_PATH_REGEX,
+        }.contains(action)) {
+      return opaque();
+    }
     return Rule(
       id: id,
-      ruleAction: ruleAction,
-      content: content,
-      src: splits.contains('src'),
-      ruleProvider: ruleProvider,
-      noResolve: splits.contains('no-resolve'),
-      subRule: subRule,
-      ruleTarget: ruleTarget,
+      ruleAction: action,
+      content: action == RuleAction.MATCH || action == RuleAction.RULE_SET
+          ? null
+          : payload,
+      src: flags.contains('src'),
+      ruleProvider: action == RuleAction.RULE_SET ? payload : null,
+      noResolve: flags.contains('no-resolve'),
+      subRule: action == RuleAction.SUB_RULE ? parts.last : null,
+      ruleTarget: action == RuleAction.SUB_RULE ? null : parts.last,
     );
   }
 
@@ -462,6 +462,7 @@ extension RuleExt on Rule {
   }
 
   String get rawValue {
+    if (ruleAction == RuleAction.RAW) return content ?? '';
     return [
       ruleAction.value,
       // MATCH has no payload; emitting it yields "MATCH,null,DIRECT",

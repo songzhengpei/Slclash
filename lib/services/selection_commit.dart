@@ -11,6 +11,7 @@ class SelectionAttempt {
     required this.profileId,
     required this.group,
     required this.choice,
+    this.restoreDefault = false,
     required this.fence,
     required this.owner,
   }) : seq = _nextSeq(),
@@ -31,13 +32,19 @@ class SelectionAttempt {
   final int profileId;
   final String group;
   final String choice;
+  final bool restoreDefault;
   final Future<SettingsFence?>? fence;
   final Future<String?> owner;
   final int seq;
   final String id;
 
-  String get data =>
-      jsonEncode({'id': id, 'seq': seq, 'group': group, 'choice': choice});
+  String get data => jsonEncode({
+    'id': id,
+    'seq': seq,
+    'group': group,
+    'choice': choice,
+    if (restoreDefault) 'restoreDefault': true,
+  });
 }
 
 enum SelectionState { selected, rejected, unconfirmed, expired }

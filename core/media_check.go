@@ -224,7 +224,7 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 				}
 			}
 		}
-		if proxy == nil {
+		if proxy == nil || isHomeProxy(proxy) {
 			return nil, fmt.Errorf("proxy not found: %s", params.ProxyName)
 		}
 		return proxy, nil

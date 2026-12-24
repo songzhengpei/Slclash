@@ -13,6 +13,23 @@ class ProfileIpv6Test {
         false, true, listOf("private.test"), "mixed", listOf("0.0.0.0/0"),
     )
 
+    @Test fun homeRoutesTravelWithTheSameInterfaceTransaction() = runBlocking {
+        val calls = mutableListOf<VpnOptions>()
+        val target = original.copy(routeAddress = listOf("1.0.0.0/8", "192.168.50.0/24"))
+        val data = """{"ipv6":false,"routes":["1.0.0.0/8","192.168.50.0/24"]}"""
+        assertFalse(publishProfileWithIpv6(
+            original, data, { calls.add(it) }, { false }, { fail() },
+        ))
+        assertEquals(listOf(target, original), calls)
+        assertTrue(publishProfileWithIpv6(
+            target, data, { fail() }, { true }, { fail() },
+        ))
+        assertTrue(publishProfileWithIpv6(
+            target, """{"ipv6":false,"routes":[]}""", { it.routeAddress.isEmpty() },
+            { true }, { fail() },
+        ))
+    }
+
     @Test fun switchesOnlyIpv6BeforePublishing() = runBlocking {
         for (target in listOf(true, false)) {
             val calls = mutableListOf<VpnOptions>()

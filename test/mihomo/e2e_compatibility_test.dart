@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/task.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
 import 'package:fl_clash/services/mihomo_config/structural_config_diff.dart';
@@ -78,10 +77,10 @@ dynamic _plainYaml(dynamic value) {
 }
 
 void main() {
-  test('selected Mips stack reaches reparsable runtime YAML', () async {
+  test('default Mips stack reaches reparsable runtime YAML', () async {
     final runtime = await _materialize(
       _bridgeToDart(_readRawConfigJson('bridge_contract', '-v1.19.32')),
-      patch: const PatchClashConfig(tun: Tun(enable: true, stack: TunStack.mips)),
+      patch: const PatchClashConfig(tun: Tun(enable: true)),
       writeTo: p.join('build', 'mihomo-runtime-fixtures', 'e2e_mips.yaml'),
     );
     expect(runtime['tun']['stack'], 'mips');
@@ -96,7 +95,7 @@ void main() {
       final wire = jsonEncode(options);
       final fields = jsonDecode(wire) as Map<String, dynamic>;
       expect(fields['ipv6'], dual);
-      expect(fields['stack'], 'mixed');
+      expect(fields['stack'], 'mips');
       expect(fields.containsKey('mtu'), isFalse);
       expect(fields.containsKey('dns-mode'), isFalse);
       final family = dual ? 'dual' : 'v4';
@@ -131,7 +130,7 @@ void main() {
       expect(runtime['tun']['mtu'], 1380);
     });
   }
-  for (final baseline in ['', '-v1.19.31', '-v1.19.32', '-v1.19.33']) {
+  for (final baseline in ['', '-v1.19.31', '-v1.19.32', '-v1.19.33', '-v1.19.35']) {
     group('reviewed bridge ${baseline.isEmpty ? 'v1.19.30' : baseline.substring(1)}', () {
       _testBaseline(baseline);
     });

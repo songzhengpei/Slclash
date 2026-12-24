@@ -26,6 +26,7 @@ const _proxyGroupTypes = <String>{
   'loadbalance',
   'relay',
   'passrule',
+  'rematch',
 };
 
 String _normalizeProxyType(String type) {
@@ -314,6 +315,9 @@ Future<List<Proxy>> resolveProfileProxies(int profileId) async {
   for (final entry in proxyProviders.entries) {
     final providerName = entry.key as String;
     final provider = entry.value as Map;
+    // Only a running Mihomo instance knows the effective names and types.
+    final override = provider['override'];
+    if (override is Map && override['override-expr'] != null) continue;
     final providerUrl = provider['url'] as String?;
     final providerPathCfg = provider['path'] as String?;
 
@@ -322,7 +326,8 @@ Future<List<Proxy>> resolveProfileProxies(int profileId) async {
     if (providerUrl != null) {
       cachePaths.add(cache.file('proxies', providerUrl.toMd5()));
     }
-    if (providerPathCfg != null && cache.allowConfiguredPath(provider['type'])) {
+    if (providerPathCfg != null &&
+        cache.allowConfiguredPath(provider['type'])) {
       // file 类型或处理后的 path
       cachePaths.add(
         p.isAbsolute(providerPathCfg)
@@ -400,9 +405,9 @@ Future<List<Proxy>> resolveProfileProxies(int profileId) async {
         'resolveProfileProxies: provider "$providerName" '
         'added=$addedCount path=$cachePath',
       );
-    } catch (e) {
+    } catch (_) {
       commonPrint.log(
-        'resolveProfileProxies: failed to read provider "$providerName": $e',
+        'resolveProfileProxies: failed to read provider "$providerName"',
       );
       continue;
     }

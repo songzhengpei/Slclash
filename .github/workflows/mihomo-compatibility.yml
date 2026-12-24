@@ -46,6 +46,10 @@ jobs:
               - 'test/fixtures/mihomo/**'
               - 'test/mihomo/**'
               - 'test/models/tun_stack_test.dart'
+              - 'lib/views/config/network_editors.dart'
+              - 'lib/views/dashboard/widgets/quick_options.dart'
+              - 'test/views/network_page_test.dart'
+              - 'test/views/dashboard/quick_options_test.dart'
               - 'lib/enum/enum.dart'
               - 'lib/core/**'
               - 'lib/providers/action.dart'
@@ -54,10 +58,30 @@ jobs:
               - 'lib/models/clash_config.dart'
               - 'lib/models/profile.dart'
               - 'lib/services/mihomo_config/**'
+              - 'lib/services/agent/agent_redaction.dart'
+              - 'lib/views/config/authentication_mask.dart'
+              - 'lib/views/config/dns_*.dart'
+              - 'lib/common/profile_proxy_resolver.dart'
+              - 'lib/services/selection_commit.dart'
+              - 'lib/services/unified_backup_export/profile_materializer.dart'
+              - 'lib/views/proxies/setting.dart'
+              - 'lib/views/proxies/proxies.dart'
+              - 'lib/views/config/traffic_rules_page.dart'
+              - 'lib/widgets/surge/surge_segmented_control.dart'
+              - 'lib/views/dashboard/widgets/hero_control_dock.dart'
+              - 'lib/views/proxies/selector_defaults.dart'
+              - 'lib/widgets/surge/surge_sliding_track.dart'
+              - 'lib/views/profiles/overwrite/custom/rule*.dart'
+              - 'android/service/src/main/java/com/follow/clash/service/SelectionCommit.kt'
+              - 'test/views/dns_page_test.dart'
+              - 'test/views/yaml_studio_page_test.dart'
+              - 'test/services/agent/agent_readonly_tools_test.dart'
 
       - name: Verify updater reporting
         shell: bash
-        run: python3 scripts/test_mihomo_update_reporting.py
+        run: |
+          python3 scripts/test_mihomo_update_reporting.py
+          python3 scripts/test_mihomo_upgrade_review.py
 
       - name: Set up Go
         if: steps.sensitive.outputs.core == 'true'
@@ -110,8 +134,15 @@ jobs:
           flutter test test/mihomo/structural_config_diff_test.dart
           flutter test test/mihomo/script_source_preservation_test.dart
           flutter test test/mihomo/e2e_compatibility_test.dart
-          flutter test test/models/clash_config_rule_test.dart
-          flutter test test/models/tun_stack_test.dart
+          flutter test test/models/tun_stack_test.dart test/views/network_page_test.dart \
+            test/views/dashboard/quick_options_test.dart
+          flutter test test/views/dns_page_test.dart test/views/yaml_studio_page_test.dart \
+            test/services/agent/agent_readonly_tools_test.dart
+          flutter test test/mihomo/config_pipeline_test.dart test/models/clash_config_rule_test.dart \
+            test/views/traffic_rules_page_test.dart test/widgets/hero_mode_motion_test.dart test/views/tool_detail_test.dart \
+            test/views/profiles/overwrite_renewal_test.dart test/views/proxies/proxy_sheets_test.dart \
+            test/plugins/service_terminal_semantics_test.dart test/views/profiles/media_check_test.dart \
+            test/services/unified_backup_export test/services/backup/worker_v1_parser_test.dart
 
       - name: Go bridge compatibility tests
         if: steps.sensitive.outputs.core == 'true'

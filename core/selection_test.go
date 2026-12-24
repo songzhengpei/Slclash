@@ -41,6 +41,7 @@ proxies:
 proxy-groups:
   - {name: route, type: select, proxies: [pool, C]}
   - {name: pool, type: select, proxies: [A, B, C]}
+  - {name: follow, type: select, proxies: [A, B, C], default-selected: C}
   - {name: latency, type: url-test, proxies: [A, B], url: '%s'}
   - {name: backup, type: fallback, proxies: [A, B], url: '%s'}
 rules:
@@ -125,6 +126,9 @@ rules:
 		return got
 	}
 	if phase == "restart" {
+		if got := tunnel.Proxies()["follow"].Adapter().(*outboundgroup.Selector).Now(); got != "C" {
+			t.Fatalf("restored selector pinned after restart: %s", got)
+		}
 		leaf("B")
 		check(request("pool", "verify", "", false), "observed", "B", "")
 		check(request("latency", "verify", "", false), "observed", "", "")
@@ -254,7 +258,21 @@ rules:
 	if epoch == stale.Epoch {
 		t.Fatal("identical YAML reload reused the old generation")
 	}
-	choices := map[string]string{"route": "pool"}
+	check(request("follow", "initial", "", false), "observed", "C", "")
+	check(request("follow", "manual", "B", true), "selected", "B", "manual")
+	reset := request("follow", "reset", "", true)
+	reset.RestoreDefault = true
+	check(reset, "selected", "", "reset")
+	check(request("follow", "verify-reset", "", false), "observed", "", "reset")
+	if got := tunnel.Proxies()["follow"].Adapter().(*outboundgroup.Selector).Now(); got != "C" {
+		t.Fatalf("default-selected lost: %s", got)
+	}
+	check(request("follow", "manual-again", "A", true), "selected", "A", "manual-again")
+	reset = request("follow", "reset-again", "", true)
+	reset.RestoreDefault = true
+	check(reset, "selected", "", "reset-again")
+	leaf("A")
+	choices := map[string]string{"route": "pool", "follow": ""}
 	choices["pool"] = check(request("pool", "final", "B", true), "selected", "B", "final").Selection
 	leaf("B")
 	for _, group := range []string{"latency", "backup"} {

@@ -33,7 +33,6 @@ class DnsPage extends ConsumerWidget {
         data,
         ConfigSwitchTile(
           title: '追加系统 DNS',
-          subtitle: 'append-system-dns',
           value: append,
           onChanged: (enabled) => ref
               .read(networkSettingProvider.notifier)
@@ -54,6 +53,7 @@ class DnsPage extends ConsumerWidget {
     final edit = DnsEditors(
       context: context,
       config: config,
+      shared: data.shared.config,
       global: data.all,
       modified: modified,
       save: data.save,
@@ -64,7 +64,11 @@ class DnsPage extends ConsumerWidget {
           context: context,
           child: ConfigYamlDialog(yaml: codec.yaml.encode(entries)),
         );
-    final fakeKeys = {'dns.fake-ip-range', 'dns.fake-ip-filter'};
+    const fakeKeys = {
+      'dns.fake-ip-range',
+      'dns.fake-ip-disable-mapping',
+      'dns.fake-ip-filter',
+    };
     final fakeEdits = modified.intersection(fakeKeys);
     final fakeSource = fakeKeys
         .map((key) => config.field(key.split('.')).source)
@@ -84,7 +88,6 @@ class DnsPage extends ConsumerWidget {
       final key = 'dns.$name';
       return ConfigSwitchTile(
         title: title,
-        subtitle: key,
         source: field.source,
         readOnly: scope.readOnly,
         value: scope.display(field),
@@ -97,13 +100,26 @@ class DnsPage extends ConsumerWidget {
       final field = config.field<List<String>>(['dns', name]);
       final key = 'dns.$name';
       final values = data.display(field);
+      final lazy = key == 'dns.fallback'
+          ? config.field<bool?>(fallbackLazyKey.split('.'))
+          : null;
+      final source =
+          lazy?.source == FieldSource.profileOverride ||
+              (lazy?.overridden == true && !field.overridden)
+          ? lazy!.source
+          : field.source;
       return ConfigSelectTile(
         title: title,
-        subtitle: key,
         value: values.isEmpty ? '未启用' : '${values.length} 项',
-        source: values.isEmpty && !field.overridden ? null : field.source,
+        source: values.isEmpty && !field.overridden && lazy?.overridden != true
+            ? null
+            : source,
         readOnly: data.readOnly,
-        onView: () => view({key: values}),
+        onView: () => view({
+          key: values,
+          if (lazy != null && data.display(lazy) != null)
+            fallbackLazyKey: data.display(lazy),
+        }),
         onTap: () => edit.servers(key, title),
         onReset: data.reset(key),
       );
@@ -114,7 +130,6 @@ class DnsPage extends ConsumerWidget {
       final values = data.display(field);
       return ConfigSelectTile(
         title: title,
-        subtitle: key,
         value: values.isEmpty ? '未设置' : '${values.length} 条',
         source: field.source,
         readOnly: data.readOnly,
@@ -135,7 +150,6 @@ class DnsPage extends ConsumerWidget {
           if (data.all || !enable.all) toggle('enable', '启用 DNS'),
           ConfigSelectTile(
             title: '解析模式',
-            subtitle: 'dns.enhanced-mode',
             value: switch (displayedMode) {
               'fake-ip' => 'Fake-IP',
               'redir-host' => 'Redir-Host',
@@ -149,14 +163,14 @@ class DnsPage extends ConsumerWidget {
           if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
             ConfigSelectTile(
               title: 'Fake-IP 设置',
-              subtitle: 'fake-ip-range / fake-ip-filter',
               source: fakeSource.contains(FieldSource.profileOverride)
                   ? FieldSource.profileOverride
                   : fakeSource.firstOrNull,
               readOnly: data.readOnly,
               onView: () => view({
                 for (final key in fakeKeys)
-                  key: data.display(config.field<dynamic>(key.split('.'))),
+                  if (config.field<dynamic>(key.split('.')).value != null)
+                    key: data.display(config.field<dynamic>(key.split('.'))),
               }),
               onTap: edit.fakeIp,
               onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),

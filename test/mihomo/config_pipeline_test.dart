@@ -11,6 +11,7 @@ import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  const empty = ConfigOverrides.empty();
   test(
     'legacy owner is read-only for preview and repaired on first write',
     () async {
@@ -135,10 +136,31 @@ void main() {
     expect(disabled.field(['dns', 'nameserver']).source, FieldSource.profile);
   });
 
+  for (final key in explicitDnsChoices) {
+    test('$key inherits without injecting a default and requires booleans', () {
+      final name = key.split('.').last;
+      final config = synthesizeEffectiveConfig(source: {});
+      expect(config.resolved['dns'], isNot(contains(name)));
+      for (final scope in [null, '9:owner']) {
+        expect(empty.setField(key, 'false', scope: scope), empty);
+        final explicit = empty.setField(key, false, scope: scope);
+        expect(ConfigOverrides.fromJson(explicit.toJson()), explicit);
+        final applied = synthesizeEffectiveConfig(
+          source: {'dns': {name: true}},
+          scopeKey: '9:owner',
+          overrides: explicit,
+        );
+        expect(applied.resolved['dns'][name], false);
+      }
+    });
+  }
+
   test('shared DNS lists and maps round trip as typed overrides', () {
     final shared = {
       'dns.fake-ip-range': '198.18.0.1/16',
       'dns.fake-ip-filter': ['*.lan'],
+      'dns.fake-ip-disable-mapping': false,
+      'dns.fallback-lazy-query': true,
       'dns.proxy-server-nameserver': ['tls://1.1.1.1'],
       'dns.nameserver-policy': {
         '+.example.org': ['8.8.8.8'],
@@ -231,7 +253,6 @@ void main() {
 
   final a = profileScopeKey(1, 'a');
   final b = profileScopeKey(2, 'b');
-  const empty = ConfigOverrides.empty();
   const original = Config(themeProps: defaultThemeProps);
 
   test(
@@ -351,7 +372,7 @@ hosts: {test.example: 1.2.3.4}
       final imported = ConfigOverrides.fromJson({'global': input});
       input['secret'] = 'changed';
       expect(imported.global, {'ipv6': true});
-      expect(globalAllowedKeys, hasLength(43));
+      expect(globalAllowedKeys, hasLength(45));
       for (final entry in sensitive.entries) {
         expect(empty.setField(entry.key, entry.value).global, isEmpty);
       }

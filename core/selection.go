@@ -12,11 +12,13 @@ import (
 // Order is process-wide: a read can fence out a dispatched but still queued write.
 var selectionEpoch, selectionOrder uint64
 var selectionIDs map[string]string
+var selectionRestored map[string]bool
 var selectionTemporaryOnly = true
 
 func advanceSelectionEpoch() {
 	selectionEpoch++
 	selectionIDs = make(map[string]string)
+	selectionRestored = make(map[string]bool)
 }
 
 type selectionRequest struct {
@@ -25,9 +27,11 @@ type selectionRequest struct {
 	Epoch, Order      uint64
 	Write             bool
 	Temporary         bool
+	RestoreDefault    bool
 }
 
 type selectionReply struct {
+	Selector    bool   `json:"selector,omitempty"`
 	Stage       string `json:"stage"`
 	Selection   string `json:"selection"`
 	OperationID string `json:"operationId"`
@@ -66,7 +70,12 @@ func selectionLocked(req selectionRequest) selectionReply {
 	}
 	if req.Write {
 		var err error
-		if *req.Choice == "" {
+		if req.RestoreDefault {
+			if _, ok := selectable.(*outboundgroup.Selector); !ok || *req.Choice != "" {
+				return selectionReply{Stage: "rejected", Epoch: selectionEpoch, Message: "Invalid selector reset"}
+			}
+			selectable.ForceSet(currentGroups.selectorDefaults[req.Group])
+		} else if *req.Choice == "" {
 			err = applyUnfix(selectable, group.Type())
 		} else {
 			err = selectable.Set(*req.Choice)
@@ -75,6 +84,7 @@ func selectionLocked(req selectionRequest) selectionReply {
 			return selectionReply{Stage: "rejected", Epoch: selectionEpoch, Message: err.Error()}
 		}
 		selectionIDs[req.Group] = req.ID
+		selectionRestored[req.Group] = req.RestoreDefault
 		if !req.Temporary {
 			cachefile.Cache().SetSelected(req.Group, *req.Choice)
 		}
@@ -83,7 +93,12 @@ func selectionLocked(req selectionRequest) selectionReply {
 	reply.OperationID = selectionIDs[req.Group]
 	switch adapter := group.Adapter().(type) {
 	case *outboundgroup.Selector:
-		reply.Selection = adapter.Now()
+		reply.Selector = true
+		// The receipt records the manual override, not the effective node.
+		// A lost reply must not pin the node chosen by the subscription.
+		if !selectionRestored[req.Group] {
+			reply.Selection = adapter.Now()
+		}
 	case *outboundgroup.Fallback, *outboundgroup.URLTest:
 		var value struct{ Fixed *string }
 		raw, err := adapter.MarshalJSON()

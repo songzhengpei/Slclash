@@ -92,10 +92,11 @@ Future<VM2<String, String>> makeRealProfileTask(
   String? scopeKey,
   void Function(EffectiveConfig)? onEffective,
 }) async {
-  final effective = await compute(
-    _makeRealProfileTask,
-    (data, overrides, scopeKey),
-  );
+  final effective = await compute(_makeRealProfileTask, (
+    data,
+    overrides,
+    scopeKey,
+  ));
   onEffective?.call(effective);
   return VM2(effective.yaml, effective.yaml.toMd5());
 }
@@ -153,9 +154,21 @@ Future<EffectiveConfig> _makeRealProfileTask(
     rules = data.rules.map((item) => item.rawValue).toList();
   }
   if (data.proxyGroups.isNotEmpty) {
-    rawConfig['proxy-groups'] = [
-      for (final group in data.proxyGroups) group.toJson(),
-    ];
+    // Keep Mihomo-only options when editing an existing group. A new group
+    // or a type change must not inherit options from the replaced definition.
+    final originals = {
+      if (rawConfig['proxy-groups'] case final List groups)
+        for (final source in groups.whereType<Map>())
+          (source['name'], source['type']): source,
+    };
+    rawConfig['proxy-groups'] = data.proxyGroups.map((group) {
+      final edited = group.toJson();
+      final original = originals[(group.name, edited['type'])];
+      return <String, dynamic>{
+        if (original != null) ...original.cast<String, dynamic>(),
+        ...edited,
+      };
+    }).toList();
   }
   rawConfig['rules'] = rules;
   return synthesizeEffectiveConfig(

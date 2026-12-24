@@ -9,6 +9,7 @@ class ConfigListDialog extends StatefulWidget {
     required this.validate,
     this.resetLabel = '恢复原值',
     this.onReset,
+    this.resetInTitle = false,
     this.normalize,
     this.allowEmpty = true,
     this.addLabel = '添加地址',
@@ -22,6 +23,7 @@ class ConfigListDialog extends StatefulWidget {
   final ValueChanged<List<String>> onSave;
   final String? Function(String) validate;
   final VoidCallback? onReset;
+  final bool resetInTitle;
   final String Function(String)? normalize;
   final bool allowEmpty;
   final String? sectionLabel;
@@ -152,10 +154,20 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
     );
     return CommonDialog(
       title: widget.title,
+      titleAction: widget.resetInTitle && widget.onReset != null
+          ? SlAppBarIconButton(
+              icon: SurgeIcons.undo,
+              tooltip: widget.resetLabel,
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onReset!();
+              },
+            )
+          : null,
       actions: configDialogActions(
         context,
         onSave: save,
-        onReset: widget.onReset,
+        onReset: widget.resetInTitle ? null : widget.onReset,
         resetLabel: widget.resetLabel,
       ),
       child: Column(

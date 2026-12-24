@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'config_dialogs.dart';
 import 'config_override_actions.dart' show privateDnsMessage;
 
+const fallbackLazyKey = 'dns.fallback-lazy-query';
 const _primary = 'dns.nameserver';
 const _bootstrap = 'dns.default-nameserver';
 const _filter = 'dns.fallback-filter';
@@ -54,6 +55,7 @@ class DnsEditors {
   const DnsEditors({
     required this.context,
     required this.config,
+    required this.shared,
     required this.global,
     required this.modified,
     required this.save,
@@ -61,7 +63,7 @@ class DnsEditors {
   });
 
   final BuildContext context;
-  final EffectiveConfig config;
+  final EffectiveConfig config, shared;
   final bool global;
   final Set<String> modified;
   final ValueChanged<Map<String, dynamic>> save;
@@ -151,6 +153,9 @@ class DnsEditors {
     final fallback = key == 'dns.fallback';
     final values = _list(key);
     final filters = <String, dynamic>{};
+    final pinned = fallback && modified.contains(fallbackLazyKey);
+    final initial = pinned ? _value<bool?>(fallbackLazyKey) : null;
+    var lazy = initial;
     _show(
       ConfigListDialog(
         title: title,
@@ -168,22 +173,40 @@ class DnsEditors {
           return _checkText(address) ?? '基础 DNS 请使用纯 IP 地址';
         },
         allowEmpty: key != _primary && key != _bootstrap,
-        resetLabel: _resetLabel,
+        resetLabel: fallback ? '重置全部备用 DNS 设置' : _resetLabel,
+        resetInTitle: fallback,
         onReset: _restore({
           key,
+          if (fallback) fallbackLazyKey,
           if (fallback) ...modified.where((k) => k.startsWith('$_filter.')),
         }),
         footer: !fallback
             ? null
-            : (draft) => draft.isEmpty
-                  ? const SizedBox.shrink()
-                  : TextButton(
+            : (draft) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (draft.isNotEmpty || pinned)
+                    _choice(
+                      key: fallbackLazyKey,
+                      label: '备用查询方式',
+                      yes: '按需',
+                      no: '并行',
+                      value: lazy,
+                      onChanged: (v) => lazy = v,
+                      active: draft.isNotEmpty,
+                    ),
+                  if (draft.isNotEmpty)
+                    TextButton(
                       onPressed: () => _filters(filters),
                       child: const Text('备用过滤策略'),
                     ),
+                ],
+              ),
         onSave: (next) {
           final changes = {
             if (!_equality.equals(values, next)) key: next,
+            if (fallback && lazy != initial && (next.isNotEmpty || pinned))
+              fallbackLazyKey: lazy,
             if (next.isNotEmpty) ...filters,
           };
           if (changes.isNotEmpty) save(changes);
@@ -257,7 +280,6 @@ class DnsEditors {
               children: [
                 SurgeToggleFieldRow(
                   label: '按 IP 所在地区过滤',
-                  subtitle: 'geoip',
                   value: changes[_geoIp] ?? initialGeo,
                   onChanged: (v) =>
                       refresh(() => update(_geoIp, v, initialGeo)),
@@ -311,24 +333,100 @@ class DnsEditors {
     ),
   );
 
+  Widget _choice({
+    required String key,
+    required String label,
+    required String yes,
+    required String no,
+    required bool? value,
+    required ValueChanged<bool?> onChanged,
+    required bool active,
+  }) {
+    final field = shared.field<bool?>(key.split('.'));
+    final followsShared = !global && field.source == FieldSource.globalOverride;
+    final inherited = followsShared ? field.configuredValue : field.sourceValue;
+    final origin = followsShared
+        ? '共用设置'
+        : inherited == null
+        ? '内核默认'
+        : '订阅';
+    final order = key == fallbackLazyKey
+        ? const [true, false]
+        : const [false, true];
+    final state = inherited == true ? yes : no;
+    final followLabel = '$origin · $state';
+    return StatefulBuilder(
+      builder: (context, refresh) => SurgeField(
+        label: label,
+        child: Tooltip(
+          message: active ? followLabel : '未生效',
+          excludeFromSemantics: true,
+          child: Semantics(
+            container: true,
+            label: label,
+            value: !active
+                ? '未生效'
+                : switch (value) {
+                    null => followLabel,
+                    true => yes,
+                    false => no,
+                  },
+            child: SurgeSegmentedControl<bool?>(
+              value: value,
+              height: SurgeTheme.of(context).controls.minimumTapExtent + 8,
+              items: [
+                const SurgeSegmentedItem(value: null, label: '跟随'),
+                for (final flag in order)
+                  SurgeSegmentedItem(value: flag, label: flag ? yes : no),
+              ],
+              onChanged: (v) {
+                refresh(() => value = v);
+                onChanged(v);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void fakeIp() {
     const range = 'dns.fake-ip-range';
     const filter = 'dns.fake-ip-filter';
     final form = GlobalKey<FormState>();
     final original = _value<String>(range);
     final filters = _list(filter);
+    const mapping = 'dns.fake-ip-disable-mapping';
+    final active = _value<String>('dns.enhanced-mode') == 'fake-ip';
+    final initial = modified.contains(mapping) ? _value<bool?>(mapping) : null;
+    var disabled = initial;
     var cidr = original;
     _show(
       ConfigListDialog(
         title: 'Fake-IP 设置',
         header: Form(
           key: form,
-          child: _input(
-            'Fake-IP 网段',
-            original,
-            (s) => cidr = s,
-            (value) =>
-                isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              _input(
+                'Fake-IP 网段',
+                original,
+                (s) => cidr = s,
+                (value) =>
+                    isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
+              ),
+              _choice(
+                key: mapping,
+                label: '真实 IP 域名映射',
+                yes: '关闭',
+                no: '开启',
+                value: disabled,
+                onChanged: (v) => disabled = v,
+                active: active,
+              ),
+            ],
           ),
         ),
         values: filters,
@@ -336,11 +434,13 @@ class DnsEditors {
         addLabel: '添加过滤规则',
         validate: _checkText,
         beforeSave: () => form.currentState!.validate(),
-        resetLabel: _resetLabel,
-        onReset: _restore({range, filter}),
+        resetLabel: '重置全部 Fake-IP 设置',
+        resetInTitle: true,
+        onReset: _restore({range, mapping, filter}),
         onSave: (next) {
           final changes = {
             if (original != cidr) range: cidr,
+            if (disabled != initial) mapping: disabled,
             if (!_equality.equals(filters, next)) filter: next,
           };
           if (changes.isNotEmpty) save(changes);

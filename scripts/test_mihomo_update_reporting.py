@@ -16,7 +16,19 @@ git() {
   printf 'git %s\n' "$*" >> "$CALL_LOG"
   case "$*" in
     'rev-parse HEAD') echo proposal-sha ;;
-    'rev-parse HEAD:core/Clash.Meta') echo "$PINNED_SHA" ;;
+    'rev-parse HEAD:core/Clash.Meta'|'rev-parse proposal-sha:core/Clash.Meta'|'rev-parse bot:core/Clash.Meta') echo "$PINNED_SHA" ;;
+    'rev-parse HEAD^'|'rev-parse bot^') echo base ;;
+    'ls-remote '*)
+      printf '%s\trefs/heads/beta\n' "${LIVE_BETA:-base}"
+      if [[ -n "${OLD:-}" ]]; then printf 'bot\trefs/heads/%s\n' "$BRANCH"; fi
+      if [[ -n "${ADAPT:-}" ]]; then printf 'manual\trefs/heads/fix/mihomo-%s\n' "$LATEST_TAG"; fi ;;
+    'show -s --format=%P '*) echo base ;;
+    'show -s --format=%ae bot') echo "${OLD_AUTHOR:-github-actions[bot]@users.noreply.github.com}" ;;
+    'show -s --format=%ae '*) echo 'github-actions[bot]@users.noreply.github.com' ;;
+    'show -s --format=%s '*) echo "chore: update mihomo core to $LATEST_TAG" ;;
+    'diff --name-only '*) printf '%s\n' core/Clash.Meta core/go.mod; if [[ -n "${EXTRA:-}" ]]; then echo lib/main.dart; fi ;;
+    'merge-base '*) test -z "${DIVERGED:-}" ;;
+
   esac
 }
 gh() {
@@ -38,7 +50,7 @@ class ReportingTests(unittest.TestCase):
             (work / 'review.md').write_text('Reviewed compatibility result', encoding='utf-8')
             (work / 'mihomo-core-validation.log').write_text('patch application failed', encoding='utf-8')
             env = os.environ | {
-                'BRANCH': 'codex/mihomo-core-v1.19.32',
+                'BRANCH': 'codex/mihomo-core-v1.19.32', 'BETA_SHA': 'base',
                 'LATEST_TAG': 'v1.19.32', 'LATEST_SHA': 'stable-sha',
                 'PINNED_SHA': 'stable-sha', 'GITHUB_REPOSITORY': 'owner/repo',
                 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '123',
@@ -72,6 +84,42 @@ class ReportingTests(unittest.TestCase):
         self.assertIn('当前禁止合并', body)
         self.assertNotIn('Reviewed compatibility result', body)
         self.assertIn('pr_number=42', output)
+
+    def test_failure_keeps_the_product_assessment(self):
+        result, _, body, _ = self.run_script(
+            'publish_mihomo_update.sh', VALIDATION_OUTCOME='failure')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Reviewed compatibility result', body)
+        self.assertIn('当前禁止合并', body)
+
+    def test_publish_requires_fresh_beta_and_an_exclusively_bot_owned_diff(self):
+        for env in [dict(LIVE_BETA='changed'), dict(ADAPT='yes'), dict(EXTRA='yes'),
+                    dict(OLD='yes', DIVERGED='yes'), dict(OLD='yes', OLD_AUTHOR='manual')]:
+            with self.subTest(env=env):
+                result, calls, _, _ = self.run_script('publish_mihomo_update.sh', **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('git push', calls)
+                self.assertNotIn('gh ', calls)
+
+    def test_lease_pins_the_verified_branch_tip(self):
+        for old in ('', 'bot'):
+            result, calls, _, _ = self.run_script('publish_mihomo_update.sh', OLD=old)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('--force-with-lease=refs/heads/codex/mihomo-core-v1.19.32:' + old + ' ', calls)
+
+    def test_preflight_conflict_blocks_even_when_validation_succeeds(self):
+        result, calls, body, _ = self.run_script('publish_mihomo_update.sh', PATCH_CONFLICTS='2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('state=failure', calls)
+        self.assertIn('补丁预检冲突数：2', body)
+        result, _, _, _ = self.run_script('mihomo_update_summary.sh', PROPOSAL_STATE='failure')
+        self.assertIn('PR 已标记阻塞', result.stdout)
+        self.assertNotIn('等待人工审核后合入', result.stdout)
+
+    def test_previous_main_workflow_uses_the_proposal_parent(self):
+        result, _, body, _ = self.run_script('publish_mihomo_update.sh', BETA_SHA='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('beta 基线：base', body)
 
     def test_setup_failure_still_publishes_review(self):
         result, calls, body, _ = self.run_script(
@@ -127,6 +175,8 @@ class ReportingTests(unittest.TestCase):
 
     def test_workflow_publishes_after_failure_but_not_dry_run_or_cancellation(self):
         workflow = (ROOT / '.github/workflows/mihomo-core-update.yml').read_text(encoding='utf-8')
+        self.assertLess(workflow.index('id: review'), workflow.index('id: validation'))
+        self.assertIn('20 3 * * *', workflow)
         publisher = workflow.split('- name: Publish update review\n', 1)[1].split('- name: Summary', 1)[0]
         self.assertIn('!cancelled()', publisher)
         self.assertIn("steps.update.outputs.branch != ''", publisher)

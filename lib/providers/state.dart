@@ -623,7 +623,7 @@ CustomOverwriteDate customOverwriteDate(Ref ref, int profileId) {
           .a ??
       [];
   final ruleTargets = {
-    ...RuleTarget.baseTargets,
+    ...RuleTarget.routingTargets,
     ...proxies.map((item) => item.name),
     ...proxyGroups.map((item) => item.name),
   };

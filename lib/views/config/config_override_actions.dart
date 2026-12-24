@@ -223,7 +223,10 @@ Future<void> editConfigOverrides(
         : inherited?.field<dynamic>(path).configuredValue;
     final clear =
         value == null ||
-        const DeepCollectionEquality().equals(original, value) ||
+        // DNS selectors can explicitly choose "follow" (null).
+        // A forced value must survive a later subscription or shared change.
+        (!explicitDnsChoices.contains(key) &&
+            const DeepCollectionEquality().equals(original, value)) ||
         (!all &&
             original == null &&
             ((value is List && value.isEmpty) ||

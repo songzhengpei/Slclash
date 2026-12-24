@@ -115,7 +115,7 @@ void main() {
   );
 
   test(
-    'reset and clear preserve other owners and never remove authentication',
+    'reset and clear preserve other owners and never remove credentials',
     () async {
       const empty = ConfigOverrides.empty();
       final base = empty
@@ -141,19 +141,24 @@ void main() {
         expect(result['noChanges'], true);
         expect(result, isNot(contains('proposalId')));
       }
-      fixture.config = fixture.config.copyWith(
-        configOverrides: base.setYamlPatch(
-          fixture.scope!,
-          'authentication: [alice:protected]',
-        ),
-      );
-      for (final args in [
-        {'resetScope': true},
-        {'yamlPatch': ''},
+      for (final yaml in [
+        'authentication: [alice:privateToken]',
+        'secret: privateToken',
+        'proxies: [{name: Home, type: tailscale, auth-key: privateToken}]',
       ]) {
-        final invalid = await tool(preview, args);
-        expect(invalid['valid'], false);
-        expect(invalid['error'], contains('端口与局域网'));
+        final stored = base.setYamlPatch(fixture.scope!, yaml);
+        fixture.config = fixture.config.copyWith(configOverrides: stored);
+        for (final args in [
+          {'resetScope': true},
+          {'yamlPatch': ''},
+        ]) {
+          final invalid = await tool(preview, args);
+          expect(invalid['valid'], false);
+          expect(invalid['error'], contains('客户端本地管理'));
+          expect(invalid, isNot(contains('proposalId')));
+          expect(invalid.toString(), isNot(contains('privateToken')));
+          expect(fixture.config.configOverrides, stored);
+        }
       }
     },
   );

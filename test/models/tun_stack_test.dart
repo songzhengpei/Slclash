@@ -15,8 +15,11 @@ void main() {
       expect(Tun.fromJson(tun.toJson()), tun);
       expect(tun.toJson()['stack'], entry.value.name);
     }
-    expect(const Tun().stack, TunStack.mixed);
-    expect(Tun.fromJson({}).stack, TunStack.mixed);
+    expect(const Tun().stack, TunStack.mips);
+    expect(Tun.fromJson({}).stack, TunStack.mips);
+    expect(Tun.fromJson({'stack': null}).stack, TunStack.mips);
+    expect(PatchClashConfig.fromJson({}).tun.stack, TunStack.mips);
+    expect(Tun.fromJson({'stack': 'mixed'}).stack, TunStack.mixed);
     expect(() => Tun.fromJson({'stack': 'unknown'}), throwsArgumentError);
   });
 
