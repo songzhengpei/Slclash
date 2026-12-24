@@ -156,6 +156,24 @@ void main() {
     (tester) async {
       final c = await _mountSettings(tester);
       final actions = c.read(proxiesActionProvider.notifier) as _RestoreActions;
+      final heading = find.text('代理组');
+      final icons = find.text('图标样式');
+      expect(heading, findsOneWidget);
+      expect(
+        tester.widget<Text>(heading).style,
+        tester.widget<Text>(icons).style,
+      );
+      final position = tester.getTopLeft(heading);
+      final previous = tester.getTopLeft(icons);
+      expect(position.dx, previous.dx);
+      expect(
+        position.dy - previous.dy,
+        closeTo(previous.dy - tester.getTopLeft(find.text('排序')).dy, 1),
+      );
+      expect(
+        tester.getBottomLeft(heading).dy,
+        lessThan(tester.getTopLeft(find.text('恢复订阅默认')).dy),
+      );
       expect(find.text('1 组'), findsOneWidget);
       await _openRestore(tester);
       expect(find.text('测试节点 A'), findsOneWidget);
@@ -194,6 +212,7 @@ void main() {
         owner: owner,
         chosen: owner == 9 ? const {} : _chosen,
       );
+      expect(find.text('代理组'), findsNothing);
       expect(find.text('恢复订阅默认'), findsNothing);
       expect(find.text('图标样式'), findsOneWidget);
     });

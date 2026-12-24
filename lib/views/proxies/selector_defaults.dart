@@ -105,55 +105,63 @@ class _RestoreDefaultsEntry extends ConsumerWidget {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
     final surface = _groupSurface(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 18),
-      child: DecoratedBox(
-        decoration: surface,
-        child: SurgePressable(
-          scaleFeedback: false,
-          borderRadius: surface.borderRadius!,
-          onTap: () {
-            final identity = ref
-                .read(proxiesActionProvider.notifier)
-                .captureRuntimeProfileIdentity();
-            if (identity == null ||
-                identity.profileId != ref.read(groupsOwnerProfileIdProvider)) {
-              return;
-            }
-            open(identity);
-          },
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 52),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                spacing: 6,
-                children: [
-                  Expanded(
-                    child: Text(
-                      _restoreLabel(context),
-                      style: context.typography.rowTitle.copyWith(
-                        color: surge.textPrimary,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 18),
+        _SettingTitle(zh ? '代理组' : context.appLocalizations.proxyGroup),
+        DecoratedBox(
+          decoration: surface,
+          child: SurgePressable(
+            scaleFeedback: false,
+            borderRadius: surface.borderRadius!,
+            onTap: () {
+              final identity = ref
+                  .read(proxiesActionProvider.notifier)
+                  .captureRuntimeProfileIdentity();
+              if (identity == null ||
+                  identity.profileId !=
+                      ref.read(groupsOwnerProfileIdProvider)) {
+                return;
+              }
+              open(identity);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _restoreLabel(context),
+                        style: context.typography.rowTitle.copyWith(
+                          color: surge.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                  Text(
-                    zh ? '$count 组' : '$count',
-                    style: context.typography.supporting.copyWith(
+                    Text(
+                      zh ? '$count 组' : '$count',
+                      style: context.typography.supporting.copyWith(
+                        color: surge.textSecondary,
+                      ),
+                    ),
+                    SlIcon(
+                      SurgeIcons.chevronRight,
+                      size: 18,
                       color: surge.textSecondary,
                     ),
-                  ),
-                  SlIcon(
-                    SurgeIcons.chevronRight,
-                    size: 18,
-                    color: surge.textSecondary,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -204,6 +204,23 @@ class _Choice {
   final VoidCallback? onTap;
 }
 
+class _SettingTitle extends StatelessWidget {
+  const _SettingTitle(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 6, bottom: 7),
+    child: Text(
+      title,
+      style: context.typography.rowTitle.copyWith(
+        color: SurgeTheme.of(context).textPrimary,
+      ),
+    ),
+  );
+}
+
 class _SettingSegments extends StatelessWidget {
   const _SettingSegments({required this.title, required this.choices});
 
@@ -219,15 +236,7 @@ class _SettingSegments extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 6, bottom: 7),
-          child: Text(
-            title,
-            style: context.typography.rowTitle.copyWith(
-              color: surge.textPrimary,
-            ),
-          ),
-        ),
+        _SettingTitle(title),
         LayoutBuilder(
           builder: (context, bounds) {
             final width = (bounds.maxWidth - 8) / choices.length;
