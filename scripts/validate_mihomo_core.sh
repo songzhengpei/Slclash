@@ -23,6 +23,11 @@ flutter test test/models/tun_stack_test.dart test/views/network_page_test.dart \
   test/views/dashboard/quick_options_test.dart
 flutter test test/views/dns_page_test.dart test/views/yaml_studio_page_test.dart \
   test/services/agent/agent_readonly_tools_test.dart
+flutter test test/mihomo/config_pipeline_test.dart test/models/clash_config_rule_test.dart \
+  test/views/traffic_rules_page_test.dart test/widgets/hero_mode_motion_test.dart test/views/tool_detail_test.dart \
+  test/views/profiles/overwrite_renewal_test.dart test/views/proxies/proxy_sheets_test.dart \
+  test/plugins/service_terminal_semantics_test.dart test/views/profiles/media_check_test.dart \
+  test/services/unified_backup_export test/services/backup/worker_v1_parser_test.dart
 
 cd core
 go mod tidy

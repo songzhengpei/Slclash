@@ -9,9 +9,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "core/Clash.Meta"
 PATCHES = ROOT / "core/patches/mihomo"
-TAG = re.compile(r'\b(yaml|proxy|json):"([^",]+)')
-SECRET = re.compile(r"secret|pass(word|wd)?|userkey|private-key|auth|credential|token|psk", re.I)
-REMOVAL = re.compile(r"breaking|deprecat|rename|remove|drop support|incompatib", re.I)
+TAG = re.compile(r'\b(yaml|proxy|json|group|provider|inbound):"([^",]+)')
+SECRET = re.compile(r"secret|pass(word|wd)?|userkey|(?:private|primary|protection)-key|tls-crypt|auth|credential|token|psk|^(?:seed|key)$", re.I)
+REMOVAL = re.compile(r"\bbreak(?:ing)?\b|deprecat|rename|remove|drop support|incompatib", re.I)
 FEATURE = re.compile(r"\bfeat\b|support|default|enable|disable", re.I)
 
 
@@ -126,6 +126,9 @@ def review(base, target, tag, beta, notes):
 
     section("补丁冲突与退出评估", patches, 9000)
     section("敏感字段与默认脱敏", secrets)
+    section("代理组、Provider 与入站字段", [
+        field for field in added if field.split(" · ")[-1].startswith(("group ", "provider ", "inbound "))
+    ], 2300)
     section("UI 提醒 · 新增字段", added)
     section("UI 提醒 · 删除、改名与不兼容信号", removed + signals)
     section("功能和默认值变化", features)

@@ -26,6 +26,20 @@ type Node struct {
             ("Node", "proxy", "enabled"),
         })
 
+    def test_historical_non_yaml_namespaces_and_risks(self):
+        for kind, key in (
+            ('provider', 'age-secret-key'), ('provider', 'path-in-bundle'),
+            ('group', 'empty-fallback'), ('group', 'default-selected'),
+            ('provider', 'override-expr'), ('group', 'hash-key'),
+            ('inbound', 'quic-version-probe'),
+        ):
+            src = 'type Options struct {\n X string ' + chr(96) + kind + ':"' + key + ',omitempty"' + chr(96) + '\n}'
+            self.assertIn(('Options', kind, key), review.fields(src))
+        for key in ('age-secret-key', 'primary-key', 'tls-auth', 'tls-crypt-v2',
+                    'header-protection-key', 'identity-secret', 'userkey'):
+            self.assertRegex(key, review.SECRET)
+        self.assertRegex('85c1798f break: restore original Clash /proxies behavior', review.REMOVAL)
+
     def test_failed_patch_still_identifies_ui_changes_and_sensitive_fields(self):
         def git(*args):
             if args[0] == "show":

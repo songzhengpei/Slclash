@@ -13,6 +13,8 @@ python3 scripts/mihomo_upgrade_review.py --base "$CURRENT_SHA" --target "$LATEST
 
 报告列出配置标签增删、公开接口变化、敏感字段、Android 相关路径、补丁重叠、发布说明和提交。字段可能改名、移动、换类型或仅调整默认值，须结合完整差异手工确认。验证失败时保留报告，区分未运行和失败的检查。禁止以补丁匹配成功代替行为验证。
 
+扫描器同时检查 YAML、JSON、节点、代理组、Provider 与入站的 Go 标签。更新工作流在取得官方标签后，用 v1.19.25 到 v1.19.35 的十次稳定版变更校验扫描器。完整历史可在本地用 `REQUIRE_MIHOMO_HISTORY=1 python3 scripts/test_mihomo_release_history.py` 复查。该检查验证识别能力，具体运行行为由下面的各层回归覆盖。
+
 ## 机器人分支与人工适配
 
 - 机器人维护 `codex/mihomo-core-vX.Y.Z` 草稿。每次从 beta 生成一笔提交，只允许子模块指针及 `core/go.mod`、`core/go.sum`。发布前重新读取远端 beta 和提案分支，检查父提交、作者、版本、路径和分叉，并以刚核验的远端提交作为推送条件。
@@ -41,4 +43,6 @@ go -C core test -count=1 ./configfixture -run TestDNSResetRejectsLateCacheWrite
 1. 优先保留订阅原文、字段来源和官方默认行为。新增字段先验证真实 YAML、RawConfig、JSON、Dart 合成、按订阅覆写与最终解析。快照失配时逐项比对新旧输出，仅在确认变更后由人工执行 `go -C core run ./configfixture/cmd/generate -baseline vX.Y.Z`，并把评审版本加入 [Dart E2E](../test/mihomo/e2e_compatibility_test.dart)。相同快照无需重复生成。
 2. 区分 Android VPN 的文件描述符启动参数与普通 TUN 配置。能解析但未传到 Android 启动路径的选项不提供无效按钮。协议级高级参数优先通过订阅与 YAML 保留。新增常用项需支持跟随、显式值、单项恢复和只读检查。官方删除能力时检查历史偏好与旧订阅兼容，先提醒再做取舍。
 3. 检查节点身份、口令、私钥、请求头等字段的 MCP 默认投影、预览、差异和复制边界。真实凭据只保留在所属订阅和授权的原始配置流转路径，不能把展示占位符写进内核。
-4. 按[开发说明](development.md)和[验证脚本](../scripts/validate_mihomo_core.sh)完成配置、Go、Flutter、JVM 和 ARM64 构建检查。Android VPN 实际授权、切网以及系统键盘交互另记实机证据，电脑端测试无法替代。
+4. 保持统一备份 Worker v1 格式。Android 恢复读取 `profiles/` 中的订阅，动态覆写由 Mihomo 按订阅执行。`providers/` 中的兼容列表保留源节点，不承诺复现运行时覆写。仅有加密缓存且无法生成普通节点列表时，沿用导出失败路径，不在 ZIP 中额外写入解密后的节点。
+5. 代理页设置中的「恢复订阅默认」只清除所选组的手动选择。检查 `default-selected`、无指定默认值、Provider 尚未就绪、切换订阅、重启和写入失败。`rematch` 参与路由，不作为媒体探测出口。
+6. 按[开发说明](development.md)和[验证脚本](../scripts/validate_mihomo_core.sh)完成配置、Go、Flutter、JVM 和 ARM64 构建检查。Android VPN 实际授权、切网以及系统键盘交互另记实机证据，电脑端测试无法替代。

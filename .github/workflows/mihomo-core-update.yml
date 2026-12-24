@@ -128,6 +128,10 @@ jobs:
             --tag "$LATEST_TAG" --beta "$BETA_SHA" --notes "$RUNNER_TEMP/release.md" \
             --output "$RUNNER_TEMP/mihomo-upgrade-review.md"
 
+      - name: Check the scanner against historical stable releases
+        if: steps.decision.outputs.action == 'upgrade_stable' || steps.decision.outputs.action == 'validate_current'
+        run: REQUIRE_MIHOMO_HISTORY=1 python3 scripts/test_mihomo_release_history.py
+
       - name: Update Mihomo submodule to stable
         if: ${{ steps.decision.outputs.action == 'upgrade_stable' }}
         id: update
