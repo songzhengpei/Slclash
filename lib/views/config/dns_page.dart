@@ -64,7 +64,11 @@ class DnsPage extends ConsumerWidget {
           context: context,
           child: ConfigYamlDialog(yaml: codec.yaml.encode(entries)),
         );
-    final fakeKeys = {'dns.fake-ip-range', 'dns.fake-ip-filter'};
+    const fakeKeys = {
+      'dns.fake-ip-range',
+      'dns.fake-ip-disable-mapping',
+      'dns.fake-ip-filter',
+    };
     final fakeEdits = modified.intersection(fakeKeys);
     final fakeSource = fakeKeys
         .map((key) => config.field(key.split('.')).source)
@@ -149,16 +153,19 @@ class DnsPage extends ConsumerWidget {
           if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
             ConfigSelectTile(
               title: 'Fake-IP 设置',
-              subtitle: 'fake-ip-range / fake-ip-filter',
+              subtitle: displayedMode == 'fake-ip'
+                  ? '网段、域名映射与过滤'
+                  : '仅在 Fake-IP 模式下生效',
               source: fakeSource.contains(FieldSource.profileOverride)
                   ? FieldSource.profileOverride
                   : fakeSource.firstOrNull,
               readOnly: data.readOnly,
               onView: () => view({
                 for (final key in fakeKeys)
-                  key: data.display(config.field<dynamic>(key.split('.'))),
+                  if (config.field<dynamic>(key.split('.')).value != null)
+                    key: data.display(config.field<dynamic>(key.split('.'))),
               }),
-              onTap: edit.fakeIp,
+              onTap: () => edit.fakeIp(data.shared.config),
               onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
             ),
           toggle('ipv6', 'IPv6 解析'),

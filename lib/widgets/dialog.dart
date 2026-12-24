@@ -19,6 +19,7 @@ class CommonDialog extends ConsumerWidget {
       : null;
 
   final String title;
+  final Widget? titleAction;
   final Widget? child;
   final List<Widget>? actions;
   final EdgeInsets? padding;
@@ -28,7 +29,7 @@ class CommonDialog extends ConsumerWidget {
   const CommonDialog({
     super.key,
     required this.title,
-
+    this.titleAction,
     this.wide = false,
     this.actions,
     this.child,
@@ -41,8 +42,9 @@ class CommonDialog extends ConsumerWidget {
   Widget build(BuildContext context, ref) {
     final surge = SurgeTheme.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final heading = Padding(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 17),
+    final inset = titleAction == null ? 20.0 : 58.0;
+    final label = Padding(
+      padding: EdgeInsets.fromLTRB(inset, 22, inset, 17),
       child: Semantics(
         namesRoute: true,
         header: true,
@@ -55,6 +57,19 @@ class CommonDialog extends ConsumerWidget {
         ),
       ),
     );
+    final heading = titleAction == null
+        ? label
+        : Stack(
+            children: [
+              Center(child: label),
+              PositionedDirectional(
+                end: 10,
+                top: 5,
+                bottom: 0,
+                child: Center(child: MergeSemantics(child: titleAction)),
+              ),
+            ],
+          );
     final content = Padding(
       padding:
           padding ??

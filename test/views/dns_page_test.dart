@@ -425,6 +425,133 @@ void main() {
     expect(container.read(configOverridesProvider), edits);
   });
 
+  const mapping = 'dns.fake-ip-disable-mapping';
+  testWidgets('mapping follows the shared value and resets only itself', (
+    tester,
+  ) async {
+    final original = const ConfigOverrides.empty()
+        .setField(mapping, true)
+        .setField('dns.fake-ip-range', '198.19.0.1/16', scope: _scope)
+        .setField('dns.fake-ip-filter', ['*.lan'], scope: _scope);
+    final container = await _mount(tester, width: 320, edits: original);
+    await _press(tester, 'Fake-IP 设置');
+    _dialog(tester, 'Fake-IP 设置');
+    expect(find.textContaining('跟随值为关闭（共用设置）'), findsOneWidget);
+    await _press(tester, '开启');
+    await _press(tester, '取消');
+    expect(container.read(configOverridesProvider), original);
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '开启');
+    await _press(tester, '保存');
+    expect(
+      container.read(configOverridesProvider),
+      original.setField(mapping, false, scope: _scope),
+    );
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider), original);
+    await _press(tester, 'Fake-IP 设置');
+    const label = '重置全部 Fake-IP 设置';
+    final reset = find.byTooltip(label);
+    final heading = find.text('Fake-IP 设置').last;
+    expect(find.text(label), findsNothing);
+    expect(find.bySemanticsLabel(label), findsOneWidget);
+    expect(tester.getSize(reset).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getCenter(heading).dx, closeTo(160, 1));
+    expect(
+      tester.getCenter(reset).dy,
+      closeTo(tester.getCenter(heading).dy, 1),
+    );
+    expect(tester.getRect(reset).overlaps(tester.getRect(heading)), isFalse);
+    expect(tester.getCenter(reset).dx, greaterThan(160));
+    await _tap(tester, reset);
+    expect(container.read(configOverridesProvider).profiles, isEmpty);
+    expect(container.read(configOverridesProvider).global, {mapping: true});
+  });
+
+  testWidgets('a mapping choice matching its source remains explicit', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      source: const {
+        'dns': {'enable': true, 'fake-ip-disable-mapping': false},
+      },
+      dark: true,
+    );
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.byType(TextFormField), findsNothing);
+    final yaml = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(loadYaml(yaml.data!)[mapping], false);
+    await _press(tester, '关闭');
+    await _press(tester, '共用覆写');
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.textContaining('跟随值为开启（订阅）'), findsOneWidget);
+    expect(find.byTooltip('重置全部 Fake-IP 设置'), findsNothing);
+    await _press(tester, '开启');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, {mapping: false});
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '关闭');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, {mapping: true});
+    await _press(tester, 'Fake-IP 设置');
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).global, isEmpty);
+  });
+
+  testWidgets('following releases only the mapping key from advanced YAML', (
+    tester,
+  ) async {
+    final original = const ConfigOverrides.empty().setYamlPatch(
+      _scope,
+      'dns:\n  fake-ip-disable-mapping: true\n  fake-ip-ttl: 10\n',
+    );
+    final container = await _mount(tester, edits: original);
+    for (final confirm in [false, true]) {
+      await _press(tester, 'Fake-IP 设置');
+      await _press(tester, '跟随');
+      await _press(tester, '保存');
+      _dialog(tester, '解除高级覆写控制');
+      await _press(tester, confirm ? '解除高级覆写控制' : '取消');
+      final current = container.read(configOverridesProvider);
+      if (!confirm) {
+        expect(current, original);
+      } else {
+        expect(current.profiles[_scope]!.patchMap, {
+          'dns': {'fake-ip-ttl': 10},
+        });
+        expect(current.profiles[_scope]!.fields, isEmpty);
+      }
+    }
+  });
+
+  testWidgets('Redir-Host keeps a stale mapping override resettable', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      source: const {
+        'dns': {'enable': true, 'enhanced-mode': 'redir-host'},
+      },
+      edits: const ConfigOverrides.empty().setField(
+        mapping,
+        true,
+        scope: _scope,
+      ),
+    );
+    expect(find.text('仅在 Fake-IP 模式下生效'), findsOneWidget);
+    await _press(tester, 'Fake-IP 设置');
+    expect(find.textContaining('跟随值为开启（内核默认）'), findsOneWidget);
+    expect(find.textContaining('仅在 Fake-IP 模式下生效。'), findsOneWidget);
+    await _press(tester, '跟随');
+    await _press(tester, '保存');
+    expect(container.read(configOverridesProvider).profiles, isEmpty);
+    expect(find.text('Fake-IP 设置'), findsNothing);
+  });
+
   testWidgets('shared Fake-IP validates CIDR and saves its list', (
     tester,
   ) async {
@@ -446,6 +573,9 @@ void main() {
     _externalLabel(tester, 'Fake-IP 网段', find.byType(TextField).first);
     await tester.enterText(find.byType(TextFormField), '198.19.0.1/16');
     await tester.enterText(find.byType(TextField).last, '*.home');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+    expect(find.text('保存').hitTestable(), findsOneWidget);
     await _press(tester, '保存');
     expect(container.read(configOverridesProvider).global, {
       'dns.fake-ip-range': '198.19.0.1/16',

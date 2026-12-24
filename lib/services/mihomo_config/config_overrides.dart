@@ -14,6 +14,7 @@ const globalAllowedKeys = {
   'dns.prefer-h3',
   'dns.use-system-hosts',
   'dns.fake-ip-range',
+  'dns.fake-ip-disable-mapping',
   'dns.fake-ip-filter',
   'dns.fallback-filter.geoip',
   'dns.fallback-filter.geoip-code',
@@ -242,7 +243,10 @@ bool? _validStructuredField(String key, dynamic value) => switch (key) {
   'mode' => const {'rule', 'global', 'direct'}.contains(value),
   'rules' => value is List && value.every((item) => item is String && item.trim().isNotEmpty),
   'authentication' => value is List && value.every((item) => item is String),
-  'allow-lan' || 'unified-delay' || 'tcp-concurrent' => value is bool,
+  'dns.fake-ip-disable-mapping' ||
+  'allow-lan' ||
+  'unified-delay' ||
+  'tcp-concurrent' => value is bool,
   _ => null,
 };
 
@@ -306,7 +310,8 @@ class ProfileOverrideEntry {
       ProfileOverrideEntry(
         fields: {
           for (final e in (json['fields'] as Map? ?? const {}).entries)
-            if (!(e.key == 'mode' || e.key == 'rules') || _validStructuredField(e.key, e.value) == true)
+            if (!const {'mode', 'rules', 'dns.fake-ip-disable-mapping'}.contains(e.key) ||
+                _validStructuredField(e.key, e.value) == true)
               e.key as String: e.value,
         },
         yamlPatch: json['yamlPatch'],

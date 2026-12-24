@@ -4,6 +4,7 @@ const overrideLabels = <String, String>{
   'dns.enhanced-mode': '解析模式',
   'dns.fake-ip-range': 'Fake-IP 网段',
   'dns.fake-ip-filter': 'Fake-IP 过滤',
+  'dns.fake-ip-disable-mapping': '真实 IP 域名映射',
   'dns.ipv6': 'IPv6 解析',
   'dns.nameserver': '默认 DNS',
   'dns.fallback': '备用 DNS',

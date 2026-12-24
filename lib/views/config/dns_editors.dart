@@ -311,24 +311,72 @@ class DnsEditors {
     ),
   );
 
-  void fakeIp() {
+  void fakeIp(EffectiveConfig shared) {
     const range = 'dns.fake-ip-range';
     const filter = 'dns.fake-ip-filter';
     final form = GlobalKey<FormState>();
     final original = _value<String>(range);
     final filters = _list(filter);
+    const mapping = 'dns.fake-ip-disable-mapping';
+    final field = shared.field<bool?>(mapping.split('.'));
+    final followsShared = !global && field.source == FieldSource.globalOverride;
+    final inherited = followsShared ? field.configuredValue : field.sourceValue;
+    final origin = followsShared
+        ? '共用设置'
+        : inherited == null
+        ? '内核默认'
+        : '订阅';
+    final state = inherited == true ? '关闭' : '开启';
+    final followLabel = '跟随值为$state（$origin）';
+    final active = _value<String>('dns.enhanced-mode') == 'fake-ip';
+    final initial = modified.contains(mapping) ? _value<bool?>(mapping) : null;
+    var disabled = initial;
     var cidr = original;
     _show(
       ConfigListDialog(
         title: 'Fake-IP 设置',
         header: Form(
           key: form,
-          child: _input(
-            'Fake-IP 网段',
-            original,
-            (s) => cidr = s,
-            (value) =>
-                isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              _input(
+                'Fake-IP 网段',
+                original,
+                (s) => cidr = s,
+                (value) =>
+                    isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
+              ),
+              StatefulBuilder(
+                builder: (context, refresh) => SurgeField(
+                  label: '真实 IP 域名映射',
+                  helperText: active
+                      ? '$followLabel\n关闭映射可能影响部分域名规则。'
+                      : '$followLabel\n仅在 Fake-IP 模式下生效。',
+                  child: Semantics(
+                    container: true,
+                    label: '真实 IP 域名映射',
+                    value: switch (disabled) {
+                      null => followLabel,
+                      true => '关闭',
+                      false => '开启',
+                    },
+                    child: SurgeSegmentedControl<bool?>(
+                      value: disabled,
+                      height:
+                          SurgeTheme.of(context).controls.minimumTapExtent + 8,
+                      items: const [
+                        SurgeSegmentedItem(value: null, label: '跟随'),
+                        SurgeSegmentedItem(value: false, label: '开启'),
+                        SurgeSegmentedItem(value: true, label: '关闭'),
+                      ],
+                      onChanged: (value) => refresh(() => disabled = value),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         values: filters,
@@ -336,11 +384,13 @@ class DnsEditors {
         addLabel: '添加过滤规则',
         validate: _checkText,
         beforeSave: () => form.currentState!.validate(),
-        resetLabel: _resetLabel,
-        onReset: _restore({range, filter}),
+        resetLabel: '重置全部 Fake-IP 设置',
+        resetInTitle: true,
+        onReset: _restore({range, mapping, filter}),
         onSave: (next) {
           final changes = {
             if (original != cidr) range: cidr,
+            if (disabled != initial) mapping: disabled,
             if (!_equality.equals(filters, next)) filter: next,
           };
           if (changes.isNotEmpty) save(changes);

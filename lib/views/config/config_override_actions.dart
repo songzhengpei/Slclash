@@ -223,7 +223,10 @@ Future<void> editConfigOverrides(
         : inherited?.field<dynamic>(path).configuredValue;
     final clear =
         value == null ||
-        const DeepCollectionEquality().equals(original, value) ||
+        // The mapping selector has an explicit "follow" choice (null).
+        // A forced value must survive a later subscription or shared change.
+        (key != 'dns.fake-ip-disable-mapping' &&
+            const DeepCollectionEquality().equals(original, value)) ||
         (!all &&
             original == null &&
             ((value is List && value.isEmpty) ||
