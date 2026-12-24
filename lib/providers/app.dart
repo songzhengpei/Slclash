@@ -137,7 +137,17 @@ class Requests extends _$Requests with AutoDisposeNotifierMixin {
     }
     final batch = List<TrackerInfo>.of(_pendingRequests);
     _pendingRequests.clear();
-    value = state.copyWith()..addAll(batch);
+    appendNew(batch);
+  }
+
+  // Native batches and live connection snapshots may describe the same request.
+  void appendNew(Iterable<TrackerInfo> items) {
+    final known = {for (final item in state.list) item.id};
+    final fresh = items.where((item) => known.add(item.id)).toList()
+      ..sort((a, b) => a.start.compareTo(b.start));
+    if (fresh.isNotEmpty) {
+      value = state.copyWith()..addAll(fresh);
+    }
   }
 
   int get droppedRequests => _droppedRequests;

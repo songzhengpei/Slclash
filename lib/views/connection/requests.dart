@@ -14,6 +14,10 @@ import 'package:super_sliver_list/super_sliver_list.dart';
 
 import 'item.dart';
 
+final requestSnapshotProvider = Provider(
+  (ref) => coreController.getConnections,
+);
+
 class RequestsView extends ConsumerStatefulWidget {
   const RequestsView({super.key});
 
@@ -32,7 +36,9 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
   final _requestsStateNotifier = ValueNotifier<TrackerInfosState>(
     const TrackerInfosState(),
   );
-  List<TrackerInfo> _requests = [];
+  Timer? _timer;
+  bool _inFlight = false;
+  Set<String> _activeIds = {};
   late final ScrollController _scrollController;
 
   void _onSearch(String value) {
@@ -51,84 +57,68 @@ class _RequestsViewState extends ConsumerState<RequestsView> {
   void initState() {
     super.initState();
     RequestsView._activeCount.value++;
-    _requests = ref.read(requestsProvider).list;
     _scrollController = ScrollController();
     _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
-      trackerInfos: _requests,
+      trackerInfos: ref.read(requestsProvider).list,
     );
-    ref.listenManual(requestsProvider.select((state) => VM(state.list)), (
-      prev,
-      next,
-    ) {
-      _requests = next.a;
-      updateRequestsThrottler();
+    ref.listenManual(requestsProvider, (_, next) {
+      _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
+        trackerInfos: next.list,
+      );
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(_primeRuntimeRequests());
-      }
-    });
+    ref.listenManual(appForegroundProvider, (_, _) => _syncSampling());
+    ref.listenManual(isStartProvider, (_, _) => _syncSampling());
+    ref.listenManual(suspendProvider, (_, _) => _syncSampling());
+    _syncSampling();
   }
 
   @override
   void dispose() {
+    _timer?.cancel();
+    _timer = null;
     RequestsView._activeCount.value--;
     _requestsStateNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void updateRequestsThrottler() {
-    throttler.call(FunctionTag.requests, () {
-      if (!mounted) {
-        return;
-      }
-      final isEquality = trackerInfoListEquality.equals(
-        _requests,
-        _requestsStateNotifier.value.trackerInfos,
-      );
-      if (isEquality) {
-        return;
-      }
-      _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
-        trackerInfos: _requests,
-      );
-    }, duration: commonDuration);
-  }
-
-  Future<void> _ensureRuntimeListener() async {
-    if (!ref.read(isStartProvider) || ref.read(suspendProvider)) {
+  // The Android core exposes active trackers but does not emit request events.
+  // Reading them must not restart the VPN listeners or close existing sockets.
+  void _syncSampling() {
+    if (!ref.read(appForegroundProvider) ||
+        !ref.read(isStartProvider) ||
+        ref.read(suspendProvider)) {
+      _timer?.cancel();
+      _timer = null;
+      _activeIds.clear();
       return;
     }
-    try {
-      await coreController.startListener();
-    } catch (e) {
-      commonPrint.log(
-        'start listener for requests failed: $e',
-        logLevel: LogLevel.warning,
-      );
-    }
+    if (_timer != null) return;
+    _timer = Timer.periodic(commonDuration, _sample);
+    unawaited(_sample(_timer!));
   }
 
-  Future<void> _primeRuntimeRequests() async {
-    await _ensureRuntimeListener();
-    if (!mounted || _requests.isNotEmpty || !ref.read(isStartProvider)) {
-      return;
-    }
+  Future<void> _sample(Timer owner) async {
+    if (_inFlight) return;
+    _inFlight = true;
     try {
-      final trackerInfos = await coreController.getConnections();
-      if (!mounted || trackerInfos.isEmpty || _requests.isNotEmpty) {
-        return;
+      final items = await ref.read(requestSnapshotProvider)();
+      if (!mounted || owner != _timer) return;
+      // Do not reinsert long-lived connections after bounded history evicts them.
+      final fresh = items.where((item) => !_activeIds.contains(item.id));
+      if (fresh.isNotEmpty) {
+        ref.read(requestsProvider.notifier).appendNew(fresh);
       }
-      _requests = trackerInfos;
-      _requestsStateNotifier.value = _requestsStateNotifier.value.copyWith(
-        trackerInfos: _requests,
-      );
+      _activeIds = {for (final item in items) item.id};
     } catch (e) {
-      commonPrint.log(
-        'prime runtime requests failed: $e',
-        logLevel: LogLevel.warning,
-      );
+      if (mounted && owner == _timer) {
+        commonPrint.log(
+          'Read request snapshot failed: $e',
+          logLevel: LogLevel.warning,
+        );
+      }
+    } finally {
+      _inFlight = false;
     }
   }
 

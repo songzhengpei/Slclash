@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/fixed.dart';
 import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/event_lease.dart';
@@ -17,18 +19,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('showExtend requests streams live events and releases on pop', (
-    tester,
-  ) async {
+  Future<ProviderContainer> mount(
+    WidgetTester tester, {
+    Future<List<TrackerInfo>> Function()? snapshot,
+  }) async {
     addTearDown(CoreEventTypeLease.resetForTest);
     final container = ProviderContainer(
       overrides: [
         isMobileViewProvider.overrideWithValue(true),
         currentPageLabelProvider.overrideWithValue(PageLabel.tools),
-        appForegroundProvider.overrideWithValue(true),
+        if (snapshot != null)
+          requestSnapshotProvider.overrideWithValue(snapshot),
         currentProfileIdProvider.overrideWithValue(null),
         coreStatusProvider.overrideWithValue(CoreStatus.connected),
-        isStartProvider.overrideWithValue(false),
+        isStartProvider.overrideWithValue(snapshot != null),
         suspendProvider.overrideWithValue(false),
       ],
     );
@@ -38,31 +42,122 @@ void main() {
       500,
     );
     final text = buildSlclashTextTheme();
+    final app = MaterialApp(
+      navigatorKey: globalState.navigatorKey,
+      supportedLocales: AppLocalizations.delegate.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      theme: ThemeData(
+        textTheme: text,
+        extensions: [SurgeTheme.light(), SurgeTypography.fromTextTheme(text)],
+      ),
+      home: const Scaffold(body: Text('Tools')),
+    );
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: CoreManager(
-          child: MaterialApp(
-            navigatorKey: globalState.navigatorKey,
-            supportedLocales: AppLocalizations.delegate.supportedLocales,
-            localizationsDelegates: const [
-              AppLocalizations.delegate,
-              ...GlobalMaterialLocalizations.delegates,
-            ],
-            theme: ThemeData(
-              textTheme: text,
-              extensions: [
-                SurgeTheme.light(),
-                SurgeTypography.fromTextTheme(text),
-              ],
-            ),
-            home: const Scaffold(body: Text('Tools')),
-          ),
-        ),
+        // Keep the singleton event stream in the test zone that emits events.
+        child: snapshot == null ? CoreManager(child: app) : app,
       ),
     );
     await tester.pumpAndSettle();
 
+    return container;
+  }
+
+  TrackerInfo item(String id, String host, int second) => TrackerInfo(
+    id: id,
+    start: DateTime.utc(2026, 12, 24, 2, 0, second),
+    metadata: Metadata(network: 'tcp', host: host, destinationPort: '443'),
+    chains: const ['Edge 01'],
+    rule: 'RuleSet',
+    rulePayload: 'test',
+  );
+
+  testWidgets(
+    'idle requests receive snapshots, retain history and deduplicate events',
+    (tester) async {
+      final first = item('one', 'first.example', 1);
+      final second = item('two', 'github.com', 2);
+      final third = item('three', 'other.example', 3);
+      var live = [first];
+      var calls = 0;
+      final container = await mount(
+        tester,
+        snapshot: () async {
+          calls++;
+          return live;
+        },
+      );
+      showExtend<void>(
+        tester.element(find.text('Tools')),
+        builder: (_) => const RequestsView(),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('first.example'), findsWidgets);
+      live = [third, first, second];
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('github.com'), findsWidgets);
+      live = [];
+      container.read(requestsProvider.notifier).addRequest(second);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(container.read(requestsProvider).list.map((e) => e.id), [
+        'one',
+        'two',
+        'three',
+      ]);
+      expect(find.textContaining('github.com'), findsWidgets);
+      Navigator.of(tester.element(find.byType(RequestsView))).pop();
+      await tester.pumpAndSettle();
+      final afterPop = calls;
+      await tester.pump(const Duration(seconds: 2));
+      expect(calls, afterPop);
+    },
+  );
+
+  testWidgets(
+    'sampling never overlaps and drops stale replies on background and pop',
+    (tester) async {
+      final pending = <Completer<List<TrackerInfo>>>[];
+      final container = await mount(
+        tester,
+        snapshot: () {
+          final call = Completer<List<TrackerInfo>>();
+          pending.add(call);
+          return call.future;
+        },
+      );
+      showExtend<void>(
+        tester.element(find.text('Tools')),
+        builder: (_) => const RequestsView(),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      expect(pending, hasLength(1));
+      container.read(appForegroundProvider.notifier).set(false);
+      pending.first.complete([item('stale', 'old.example', 1)]);
+      await tester.pump(const Duration(seconds: 2));
+      expect(pending, hasLength(1));
+      expect(container.read(requestsProvider).list, isEmpty);
+      container.read(appForegroundProvider.notifier).set(true);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(pending, hasLength(2));
+      Navigator.of(tester.element(find.byType(RequestsView))).pop();
+      await tester.pumpAndSettle();
+      pending.last.complete([item('gone', 'late.example', 2)]);
+      await tester.pump();
+      expect(container.read(requestsProvider).list, isEmpty);
+    },
+  );
+
+  testWidgets('showExtend requests streams live events and releases on pop', (
+    tester,
+  ) async {
+    final container = await mount(tester);
     Future<void> emitRequest(String id, String host) async {
       coreEventManager.sendEvent(
         CoreEvent(
