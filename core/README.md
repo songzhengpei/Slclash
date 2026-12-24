@@ -9,7 +9,7 @@ Android 的 `libclash.so` 从本目录的 cgo 包构建。上游是 Git 固定�
 | 选择与节点 | [selection.go](selection.go)、[providerbridge](providerbridge/) | 检查选择代次和实际 Provider 来源，不能仅遍历订阅静态节点 |
 | 仪表盘统计 | [连接与规则](dashboard_insights.go)、[运行时内存](dashboard_runtime.go)、[统计口径](../docs/dashboard.md) | 区分 Go 内核内存、服务进程 RSS、规则命中次数和传输字节。无可用读数时保留缺失状态 |
 | Android TUN | [lib.go](lib.go) 的 `startTUN` → [选项](tun/options.go) | 使用 Android 已建的文件描述符及其地址族，MTU 9000。上行 DNS 更新另见 [dns_handover.go](dns_handover.go) |
-| 上游维护 | [补丁说明](patches/mihomo/README.md)、[加载顺序](../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart) | 固定 10 个补丁。子模块应用后可见预期差异，不提交生成库或补丁后的子模块指针 |
+| 上游维护 | [补丁说明](patches/mihomo/README.md)、[加载顺序](../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart) | 按[审查清单](../scripts/check_repo_health.py)核对补丁。子模块应用后可见预期差异，不提交生成库或补丁后的子模块指针 |
 
 ## 配置验证
 

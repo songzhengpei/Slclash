@@ -34,7 +34,7 @@ func TestHomeMihomoLocalControlLifecycle(t *testing.T) {
 	if err := os.MkdirAll(homeRoot(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s := homeSettings{Enabled: true, Hostname: "SlClash", Revision: testHomeRev, Targets: []string{"192.168.50.0/24"}, ProbeHost: "192.168.50.1", ProbePort: 443, Scopes: []string{"7:" + testHomeSource}}
+	s := homeSettings{Enabled: true, Hostname: "SlClash", Revision: testHomeRev, Targets: []string{}, Scopes: []string{"7:" + testHomeSource}}
 	raw, _ := json.Marshal(s)
 	if err := os.WriteFile(filepath.Join(homeRoot(), "settings.json"), raw, 0600); err != nil {
 		t.Fatal(err)
@@ -47,12 +47,12 @@ func TestHomeMihomoLocalControlLifecycle(t *testing.T) {
 	defer h.Close()
 	tunnel.SetMode(tunnel.Rule)
 	isRunning = false
-	if h.start("") != "waiting" || h.live != nil {
+	if h.start(false) != "waiting" || h.live != nil {
 		t.Fatal("started before listener")
 	}
 	isRunning = true
-	if h.start("") != "login" || h.live != nil {
-		t.Fatal("started without credentials")
+	if h.start(false) != "login" || h.live != nil {
+		t.Fatal("started without explicit login")
 	}
 	var first string
 	for i := 0; i < 2; i++ {
@@ -65,12 +65,8 @@ func TestHomeMihomoLocalControlLifecycle(t *testing.T) {
 			http.Error(w, "test control offline", 503)
 		}))
 		defer control.Close()
-		key := ""
-		if i == 0 {
-			key = "tskey-auth-test-only"
-		}
-		state := h.startWith(key, func(opt outbound.TailscaleOption) (*outbound.Tailscale, error) {
-			if opt.AuthKey != key || opt.AcceptRoutes == nil || !*opt.AcceptRoutes || !opt.UDP {
+		state := h.startWith(i == 0, func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, error) {
+			if opt.AuthKey != "" || opt.AcceptRoutes == nil || *opt.AcceptRoutes || !opt.UDP {
 				t.Fatal("wrong login or route settings")
 			}
 			if i == 0 {
@@ -79,11 +75,7 @@ func TestHomeMihomoLocalControlLifecycle(t *testing.T) {
 				t.Fatal("identity path changed")
 			}
 			opt.ControlURL = control.URL
-			ts, err := outbound.NewTailscale(opt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return ts, nil
+			return newHomeTailscale(opt)
 		})
 		if state != "connecting" {
 			t.Fatalf("start %d: %s", i, state)

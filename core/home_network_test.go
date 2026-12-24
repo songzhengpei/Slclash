@@ -127,7 +127,7 @@ func TestHomeBindingRequiresCurrentSourceAndDeviceRevision(t *testing.T) {
 	defer func() { isRunning = oldRunning; tunnel.SetMode(oldMode) }()
 	isRunning = true
 	tunnel.SetMode(tunnel.Rule)
-	if h.start("") != "login" || h.live != nil {
+	if h.start(false) != "login" || h.live != nil {
 		t.Fatal("must not start an unauthorized server")
 	}
 	write(owner, testHomeRev)

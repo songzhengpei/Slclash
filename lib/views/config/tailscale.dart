@@ -24,7 +24,9 @@ String _status(BuildContext context, String status) {
     'connecting' => t('连接中', 'Connecting'),
     'reachable' => t('服务可达', 'Reachable'),
     'failed' => t('服务不可达', 'Unreachable'),
-    'login' => t('待授权', 'Sign in'),
+    'login' => t('登录', 'Sign in'),
+    'connected' => t('已连接', 'Connected'),
+    'approval' => t('等待审批', 'Approval pending'),
     'paused' => t('已暂停', 'Paused'),
     'inactive' => t('订阅未启用', 'Inactive'),
     'mode' => t('需规则模式', 'Rule mode only'),
@@ -40,7 +42,9 @@ String _failure(BuildContext context, String? code) {
     'targets' => t('请设置有效的目标地址', 'Set a valid target address'),
     'probe' => t('请设置访问范围内的检测服务', 'Set a service within the allowed targets'),
     'scopes' => t('请选择允许的订阅', 'Choose an allowed profile'),
-    'key' || 'login' => t('请检查一次性授权密钥', 'Check the one-time auth key'),
+    'login' => t('暂时无法登录，请重试', 'Could not sign in. Try again'),
+    'browser' => t('无法打开浏览器', 'Cannot open the browser'),
+    'timeout' => t('登录超时，点按账号重试', 'Sign-in timed out. Tap Account to retry'),
     'running' => t('请先启动代理', 'Start the proxy first'),
     'mode' => t('请先切换到规则模式', 'Switch to Rule mode first'),
     'busy' => t('操作进行中，请稍后重试', 'Busy. Try again later'),
@@ -145,35 +149,38 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     }
   }
 
-  void _save(HomeNetworkConfig config, {String key = ''}) {
+  void _save(HomeNetworkConfig config) {
     final error = homeNetworkValidation(config);
     if (error != null) {
       showSettingsMessage(_failure(context, error));
       return;
     }
-    _run(() => _service.save(config, authKey: key));
+    _run(() => _service.save(config));
   }
 
-  void _enable(HomeNetworkSnapshot state) {
-    final next = state.config.copyWith(enabled: true);
-    if (state.hasIdentity && state.status != 'login') {
-      _save(next);
-      return;
-    }
+  void _login(HomeNetworkSnapshot state) {
     final error =
-        homeNetworkValidation(next) ??
+        homeNetworkValidation(state.config.copyWith(enabled: true)) ??
         (!state.running
             ? 'running'
             : !state.ruleMode
             ? 'mode'
+            : state.status == 'inactive'
+            ? 'scopes'
             : null);
     if (error != null) {
       showSettingsMessage(_failure(context, error));
       return;
     }
-    _editKey(context, (key) {
-      if (mounted) _save(next, key: key);
-    });
+    _run(
+      () => _service.login(
+        state.config,
+        () =>
+            mounted &&
+            _visible &&
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      ),
+    );
   }
 
   Future<void> _forget() async {
@@ -237,7 +244,14 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     String t(String zh, String en) => settingsText(context, zh, en);
     final config = data.config;
     final unset = t('未设置', 'Not set');
-    final needsKey = !data.hasIdentity || data.status == 'login';
+    final account = data.account ?? data.status;
+    final signIn =
+        !data.hasIdentity ||
+        account == 'login' ||
+        account == 'error' ||
+        account == 'unavailable';
+    final connected =
+        account == 'connected' || account == 'reachable' || account == 'failed';
     final allowed = [
       for (final scope in config.scopes)
         if (data.profiles.containsKey(scope)) data.profiles[scope]!,
@@ -247,6 +261,8 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     });
     final host = config.probeHost;
     final canTest =
+        config.probeEnabled &&
+        connected &&
         config.enabled &&
         data.running &&
         data.ruleMode &&
@@ -266,34 +282,59 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
         32 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
-        ConfigSection(t('本机', 'This device'), [
+        ConfigSection(t('连接', 'Connection'), [
           ConfigSwitchTile(
             title: t('随代理连接', 'Connect with proxy'),
             value: config.enabled,
-            onChanged: (value) =>
-                value ? _enable(data) : _save(config.copyWith(enabled: false)),
+            onChanged: (value) {
+              if (value && signIn) {
+                _login(data);
+              } else {
+                _save(config.copyWith(enabled: value));
+              }
+            },
           ),
+          ConfigSelectTile(
+            title: t('Tailscale 账号', 'Tailscale account'),
+            value: connected
+                ? t('已连接', 'Connected')
+                : signIn
+                ? (data.hasIdentity
+                      ? t('重新登录', 'Sign in again')
+                      : t('登录', 'Sign in'))
+                : _status(context, account),
+            readOnly: !signIn,
+            onTap: () => _login(data),
+          ),
+        ]),
+        ConfigSection(t('家庭网络', 'Home network'), [
+          ConfigSwitchTile(
+            title: t('访问家庭子网', 'Use home subnets'),
+            value: config.allowSubnets,
+            onChanged: (value) => _save(config.copyWith(allowSubnets: value)),
+          ),
+          ConfigSelectTile(
+            title: t('目标地址', 'Targets'),
+            value: config.targets.isEmpty
+                ? (data.routes.isNotEmpty && config.allowSubnets
+                      ? t('选择网段', 'Choose subnet')
+                      : unset)
+                : config.targets.length == 1
+                ? config.targets.first
+                : t(
+                    '${config.targets.length} 项',
+                    '${config.targets.length} targets',
+                  ),
+            onTap: () =>
+                editors.targets(config.allowSubnets ? data.routes : const []),
+          ),
+        ]),
+        ConfigSection(t('高级设置', 'Advanced'), [
           ConfigSelectTile(
             title: t('设备名', 'Device name'),
             value: config.hostname,
             onTap: editors.hostname,
           ),
-          if (needsKey)
-            ConfigSelectTile(
-              title: t('一次性授权密钥', 'One-time auth key'),
-              value: data.hasIdentity
-                  ? t('重新授权', 'Sign in again')
-                  : t('未授权', 'Not linked'),
-              onTap: () => _enable(data),
-            ),
-          if (data.hasIdentity)
-            ConfigSelectTile(
-              title: t('本机身份', 'Device identity'),
-              value: t('移除', 'Remove'),
-              onTap: _forget,
-            ),
-        ]),
-        ConfigSection(t('访问范围', 'Access'), [
           ConfigSelectTile(
             title: t('允许订阅', 'Allowed profiles'),
             value: switch (allowed.length) {
@@ -303,47 +344,45 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
             },
             onTap: () => editors.profiles(data.profiles),
           ),
-          ConfigSelectTile(
-            title: t('目标地址', 'Targets'),
-            value: config.targets.isEmpty
-                ? unset
-                : t('${config.targets.length} 项', '${config.targets.length}'),
-            onTap: editors.targets,
-          ),
-        ]),
-        ConfigSection(t('TCP 检测', 'TCP check'), [
           _ServiceTile(
-            title: t('检测服务', 'Service'),
+            title: t('连接检测', 'Connection check'),
             endpoint: host.isEmpty
                 ? unset
                 : '${host.contains(':') ? '[$host]' : host}:${config.probePort}',
             onTap: editors.probe,
           ),
-          SurgeListTile(
-            dense: true,
-            showDivider: false,
-            title: t('检测连接', 'Test now'),
-            onTap: canTest ? () => _run(_service.retry) : null,
-            enabled: canTest,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 6,
-              children: [
-                Text(
-                  status,
-                  style: context.typography.supporting.copyWith(
-                    color: surge.textSecondary,
+          if (config.probeEnabled)
+            SurgeListTile(
+              dense: true,
+              showDivider: false,
+              title: t('检测连接', 'Test now'),
+              onTap: canTest ? () => _run(_service.retry) : null,
+              enabled: canTest,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  Text(
+                    status,
+                    style: context.typography.supporting.copyWith(
+                      color: surge.textSecondary,
+                    ),
                   ),
-                ),
-                if (canTest)
-                  SlIcon(
-                    SurgeIcons.refresh,
-                    size: 18,
-                    color: surge.textSecondary,
-                  ),
-              ],
+                  if (canTest)
+                    SlIcon(
+                      SurgeIcons.refresh,
+                      size: 18,
+                      color: surge.textSecondary,
+                    ),
+                ],
+              ),
             ),
-          ),
+          if (data.hasIdentity)
+            ConfigSelectTile(
+              title: t('本机身份', 'Device identity'),
+              value: t('移除', 'Remove'),
+              onTap: _forget,
+            ),
         ]),
       ],
     );

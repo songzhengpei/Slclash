@@ -214,7 +214,7 @@ func updateConfigLocked(params *UpdateParams) error {
 		general.Mode = *params.Mode
 		tunnel.SetMode(general.Mode)
 		if general.Mode == tunnel.Rule {
-			currentGroups.home.start("")
+			currentGroups.home.start(false)
 		} else {
 			_ = currentGroups.home.Close()
 		}
@@ -405,7 +405,7 @@ func installDocumentLocked(next *config.Config, groups groupManifest, params *Se
 		return err
 	}
 	activeConfigSHA = digest
-	currentGroups.home.start("")
+	currentGroups.home.start(false)
 	return nil
 }
 

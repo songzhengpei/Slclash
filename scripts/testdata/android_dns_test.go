@@ -16,6 +16,12 @@ import (
 	D "github.com/miekg/dns"
 )
 
+// The DNS overlay builds only dns_handover.go. Observe its asynchronous
+// notification without starting a real Tailscale session.
+var homeChanges = make(chan struct{}, 16)
+
+func homeNetworkChanged() { homeChanges <- struct{}{} }
+
 func init() {
 	// Use a real system client without Mihomo's optional public bootstrap
 	// servers. An empty-list test must never send a query to the internet.
@@ -47,6 +53,11 @@ func TestCMFAPathAndServers(t *testing.T) {
 		handleUpdateDns(step.value, step.changed)
 		var delta uint64
 		if step.changed {
+			select {
+			case <-homeChanges:
+			case <-time.After(time.Second):
+				t.Fatal("missing home network notification")
+			}
 			delta = 1
 		}
 		if dialer.NetworkGeneration() != before+delta || anytls.ContractNetworkEpoch() != session+delta {

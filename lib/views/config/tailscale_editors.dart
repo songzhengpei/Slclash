@@ -1,66 +1,5 @@
 part of 'tailscale.dart';
 
-void _editKey(BuildContext context, ValueChanged<String> onSubmit) {
-  globalState.showCommonDialog<void>(
-    context: context,
-    child: _KeyDialog(onSubmit),
-  );
-}
-
-// The key is never part of route results, settings drafts or restoration data.
-class _KeyDialog extends StatefulWidget {
-  const _KeyDialog(this.onSubmit);
-  final ValueChanged<String> onSubmit;
-
-  @override
-  State<_KeyDialog> createState() => _KeyDialogState();
-}
-
-class _KeyDialogState extends State<_KeyDialog> {
-  final _key = TextEditingController();
-  final _form = GlobalKey<FormState>();
-
-  @override
-  void dispose() {
-    _key.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    String t(String zh, String en) => settingsText(context, zh, en);
-    return CommonDialog(
-      title: t('一次性授权密钥', 'One-time auth key'),
-      wide: true,
-      actions: configDialogActions(
-        context,
-        confirm: t('授权并开启', 'Link & enable'),
-        onSave: () {
-          if (!_form.currentState!.validate()) return;
-          final key = _key.text.trim();
-          _key.clear();
-          Navigator.pop(context);
-          widget.onSubmit(key);
-        },
-      ),
-      child: Form(
-        key: _form,
-        child: TextFormField(
-          controller: _key,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          decoration: surgeInputDecoration(context, dialogGlass: true),
-          validator: (value) => (value ?? '').trim().isEmpty
-              ? t('请输入授权密钥', 'Enter your auth key')
-              : null,
-        ),
-      ),
-    );
-  }
-}
-
 class _Editors {
   const _Editors(this.context, this.config, this.save);
 
@@ -153,7 +92,7 @@ class _Editors {
                 dialogGlass: true,
               ).copyWith(errorMaxLines: 4),
               validator: (_) =>
-                  host.isEmpty && !config.enabled ||
+                  host.isEmpty ||
                       validHomeProbe(host, port.clamp(1, 65535), config.targets)
                   ? null
                   : t(
@@ -173,7 +112,7 @@ class _Editors {
                 dialog,
                 dialogGlass: true,
               ).copyWith(errorMaxLines: 3),
-              validator: (_) => port >= 1 && port <= 65535
+              validator: (_) => host.isEmpty || (port >= 1 && port <= 65535)
                   ? null
                   : t('端口范围为 1–65535', 'Enter a port from 1 to 65535'),
             ),
@@ -182,7 +121,10 @@ class _Editors {
       ),
       () => host == config.probeHost && port == config.probePort
           ? null
-          : config.copyWith(probeHost: host, probePort: port),
+          : config.copyWith(
+              probeHost: host,
+              probePort: host.isEmpty ? 443 : port,
+            ),
     );
   }
 
@@ -245,7 +187,7 @@ class _Editors {
     );
   }
 
-  void targets() {
+  void targets(List<String> routes) {
     final entries = {
       for (final address in config.targets) UniqueKey(): address,
       UniqueKey(): '',
@@ -298,6 +240,23 @@ class _Editors {
                 child: Column(
                   spacing: 8,
                   children: [
+                    for (final route in routes)
+                      if (!entries.values.contains(route))
+                        SurgeListTile(
+                          title: route,
+                          dense: true,
+                          showDivider: false,
+                          trailing: SlIcon(
+                            SurgeIcons.add,
+                            size: 18,
+                            color: SurgeTheme.of(dialog).primary,
+                          ),
+                          onTap: () => update(() {
+                            final draft = entries.remove(pending)!;
+                            entries[UniqueKey()] = route;
+                            entries[pending] = draft;
+                          }),
+                        ),
                     for (final id in entries.keys)
                       TextFormField(
                         key: id,
@@ -330,9 +289,7 @@ class _Editors {
                         ).copyWith(errorMaxLines: 4),
                         validator: (_) {
                           final value = entries[id]!;
-                          if (id == pending &&
-                              value.isEmpty &&
-                              (!config.enabled || entries.length > 1)) {
+                          if (id == pending && value.isEmpty) {
                             return null;
                           }
                           if (!validHomeTarget(value)) {

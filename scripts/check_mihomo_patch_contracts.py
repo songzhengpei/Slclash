@@ -67,6 +67,9 @@ CONTRACTS = {
         "TestAutomaticPullDropsStaleReceipt",
         "TestAutomaticPullConditionalReceipt",
     )),
+    "tailscale-managed-login.patch": ("adapter/outbound", (
+        "TestManagedLoginLogIsolation",
+    )),
 }
 
 
@@ -96,7 +99,7 @@ def check_contracts():
     names = {re.escape(name.partition("/")[0]) for _, name in required}
     pattern = "^(" + "|".join(sorted(names)) + ")$"
     result = subprocess.run(
-        ["go", "test", "-mod=readonly", "-count=1", "-json", "-run", pattern,
+        ["go", "test", "-mod=readonly", "-count=1", "-json", "-tags=with_gvisor", "-run", pattern,
          *sorted(packages)],
         cwd=CORE / "Clash.Meta", stdout=subprocess.PIPE, encoding="utf-8",
     )
@@ -111,7 +114,7 @@ def require_passes(result, required):
         event = json.loads(line)
         key = event.get("Package"), event.get("Test")
         action = event["Action"]
-        if action == "output":
+        if action in {"output", "build-output"}:
             print(event["Output"], end="")
         elif action == "run":
             ran.add(key)

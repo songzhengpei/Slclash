@@ -23,6 +23,7 @@ flutter test test/models/tun_stack_test.dart test/views/network_page_test.dart \
   test/views/dashboard/quick_options_test.dart
 flutter test test/views/dns_page_test.dart test/views/yaml_studio_page_test.dart \
   test/services/agent/agent_readonly_tools_test.dart
+flutter test test/services/home_network_test.dart test/services/home_login_test.dart test/views/tailscale_test.dart
 flutter test test/mihomo/config_pipeline_test.dart test/models/clash_config_rule_test.dart \
   test/views/traffic_rules_page_test.dart test/widgets/hero_mode_motion_test.dart test/views/tool_detail_test.dart \
   test/views/profiles/overwrite_renewal_test.dart test/views/proxies/proxy_sheets_test.dart \
@@ -36,6 +37,7 @@ cd ..
 
 # The non-cgo wrapper supports host tests. The arm64 build exercises native integration.
 bash scripts/mihomo_regression.sh
+(cd core && CGO_ENABLED=0 go test -count=1 -tags=with_gvisor,cmfa -run '^TestHome' .)
 (cd core/Clash.Meta && go test ./common/convert ./component/http ./dns ./listener ./tunnel ./tunnel/statistic ./component/dialer ./component/networkpath \
   ./adapter/outbound ./transport/anytls/session ./transport/gun ./transport/xhttp \
   ./transport/snell ./transport/mekya ./transport/kcptun ./transport/shadowquic ./transport/sudoku)

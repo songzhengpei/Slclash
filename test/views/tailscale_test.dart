@@ -27,7 +27,8 @@ class _Network extends Fake implements HomeNetworkService {
   bool ruleMode = true;
   String status = 'off';
   int reads = 0, saves = 0, retries = 0, removed = 0;
-  bool suppliedKey = false;
+  int logins = 0;
+  List<String> routes = const [];
   Map<String, String> profiles = {'current': '日常订阅', 'other': '周末线路'};
 
   @override
@@ -40,14 +41,21 @@ class _Network extends Fake implements HomeNetworkService {
       running: running,
       ruleMode: ruleMode,
       profiles: profiles,
+      routes: routes,
     );
   }
 
   @override
-  Future<void> save(HomeNetworkConfig config, {String authKey = ''}) async {
+  Future<void> login(HomeNetworkConfig config, bool Function() visible) async {
+    if (!visible()) return;
+    logins++;
+    identity = true;
+    await save(config.copyWith(enabled: true));
+  }
+
+  @override
+  Future<void> save(HomeNetworkConfig config) async {
     saves++;
-    suppliedKey = authKey.isNotEmpty;
-    identity |= suppliedKey;
     this.config = config;
     status = config.enabled ? 'connecting' : 'off';
   }
@@ -72,6 +80,7 @@ Future<void> _mount(
   bool narrow = false,
   Widget home = const TailscaleSettings(),
 }) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final size = narrow ? const Size(320, 690) : const Size(384, 824);
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -179,7 +188,7 @@ void main() {
       );
       expect(find.text('等待代理'), findsOneWidget);
       await _press(tester, 'Tailscale');
-      expect(find.byType(SurgeSwitch), findsOneWidget);
+      expect(find.byType(SurgeSwitch), findsNWidgets(2));
       final reads = service.reads;
       service.status = 'failed';
       await tester.pump(const Duration(seconds: 6));
@@ -193,41 +202,41 @@ void main() {
   );
 
   testWidgets(
-    'first switch requires a masked temporary key and cancellation discards it',
+    'first switch opens sign-in without any target, probe or credential entry',
     (tester) async {
-      final service = _Network();
+      final service = _Network()
+        ..config = const HomeNetworkConfig(scopes: ['current']);
       await _mount(tester, service);
       expect(
-        tester.widget<SurgeSwitch>(find.byType(SurgeSwitch)).value,
+        tester.widget<SurgeSwitch>(find.byType(SurgeSwitch).first).value,
         isFalse,
       );
       expect(find.text('日常订阅'), findsOneWidget);
+      expect(find.text('登录'), findsOneWidget);
+      expect(find.text('一次性授权密钥'), findsNothing);
+      expect(find.text('检测连接'), findsNothing);
       await _press(tester, '随代理连接');
-      final input = tester.widget<TextField>(find.byType(TextField));
-      expect(input.obscureText, isTrue);
-      expect(input.enableIMEPersonalizedLearning, isFalse);
-      expect(input.enableSuggestions, isFalse);
-      expect(input.autofillHints, isNull);
-      await tester.enterText(find.byType(TextField), 'temporary-test');
-      await _press(tester, '取消');
-      expect(service.saves, 0);
-      await _press(tester, '一次性授权密钥');
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).controller!.text,
-        isEmpty,
-      );
-      await tester.enterText(find.byType(TextField), 'temporary-test');
-      await _press(tester, '授权并开启');
-      expect(service.saves, 1);
+      expect(service.logins, 1);
       expect(service.config.enabled, isTrue);
-      expect(service.suppliedKey, isTrue);
-      expect(find.text('连接中'), findsOneWidget);
-      expect(find.textContaining('temporary-test'), findsNothing);
-      await _press(tester, '随代理连接');
-      await _press(tester, '随代理连接');
-      expect(service.saves, 3);
-      expect(service.suppliedKey, isFalse);
       expect(find.byType(TextField), findsNothing);
+      service.status = 'connected';
+      service.routes = ['192.168.55.0/24'];
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('选择网段'), findsOneWidget);
+      expect(service.config.targets, isEmpty);
+      await _press(tester, '目标地址');
+      await _press(tester, '192.168.55.0/24');
+      await _press(tester, '保存');
+      expect(service.config.targets, ['192.168.55.0/24']);
+      await _press(tester, '访问家庭子网');
+      expect(service.config.activeTargets, isEmpty);
+      await _press(tester, '随代理连接');
+      await _press(tester, '随代理连接');
+      expect(service.logins, 1);
+      expect(service.config.targets, ['192.168.55.0/24']);
     },
   );
 
@@ -239,12 +248,9 @@ void main() {
         ..config = _config.copyWith(enabled: true)
         ..status = 'login';
       await _mount(tester, service);
-      await _press(tester, '重新授权');
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).obscureText,
-        isTrue,
-      );
-      await _press(tester, '取消');
+      await _press(tester, '重新登录');
+      expect(service.logins, 1);
+      expect(find.byType(TextField), findsNothing);
       await _press(tester, '本机身份');
       await _press(tester, '取消');
       expect(service.removed, 0);
@@ -309,7 +315,7 @@ void main() {
       expect(service.retries, 0);
       await _press(tester, '检测连接');
       expect(service.retries, 1);
-      await _press(tester, '检测服务');
+      await _press(tester, '连接检测');
       await tester.enterText(find.byType(TextField).first, '192.168.15.1');
       await tester.enterText(find.byType(TextField).last, '65536');
       await _press(tester, '保存');
@@ -322,6 +328,11 @@ void main() {
       await _press(tester, '保存');
       expect(service.config.probeHost, 'storage.test-lab.ts.net');
       expect(service.config.probePort, 443);
+      await _press(tester, '连接检测');
+      await tester.enterText(find.byType(TextField).first, '');
+      await _press(tester, '保存');
+      expect(service.config.probeEnabled, isFalse);
+      expect(find.text('检测连接'), findsNothing);
     },
   );
 

@@ -28,6 +28,7 @@ class MihomoPatcher {
       'provider-commit-guard.patch',
       'https-redirect-guard.patch',
       'provider-observation.patch',
+      'tailscale-managed-login.patch',
     ]) {
       _applyPatch(name);
     }

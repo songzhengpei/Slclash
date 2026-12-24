@@ -20,7 +20,7 @@ void main() {
     'revision': 'abababababababababababababababab',
   };
   test(
-    'default off, draft can be incomplete, activation needs explicit targets, probe and owner',
+    'default off, draft can be incomplete, activation needs an owner but no target or probe',
     () {
       expect(const HomeNetworkConfig().enabled, isFalse);
       expect(homeNetworkValidation(const HomeNetworkConfig()), isNull);
@@ -34,7 +34,31 @@ void main() {
         homeNetworkValidation(enabled.copyWith(hostname: 'x.y')),
         'hostname',
       );
-      expect(homeNetworkValidation(enabled.copyWith(targets: [])), 'targets');
+      expect(homeNetworkValidation(enabled.copyWith(targets: [])), 'probe');
+      expect(
+        homeNetworkValidation(enabled.copyWith(targets: [], probeHost: '')),
+        isNull,
+      );
+      final restricted = enabled.copyWith(allowSubnets: false);
+      expect(restricted.probeEnabled, isFalse);
+      expect(restricted.activeTargets, [
+        '100.101.102.103',
+        'nas.family.ts.net',
+      ]);
+      final bound = bindHomeNetwork(yaml, scope, {
+        ...saved,
+        'allowSubnets': false,
+      });
+      expect(homeRouteAddresses(['1.0.0.0/8'], bound), [
+        '1.0.0.0/8',
+        '100.101.102.103/32',
+      ]);
+      expect(
+        HomeNetworkConfig.fromJson(
+          {...saved}..remove('allowSubnets'),
+        ).allowSubnets,
+        isTrue,
+      );
       expect(HomeNetworkConfig.fromJson(saved).toJson(), enabled.toJson());
     },
   );

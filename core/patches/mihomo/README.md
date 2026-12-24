@@ -20,9 +20,11 @@
 
 [`provider-observation.patch`](provider-observation.patch) gives the Android Beta process a receipt for each scheduled proxy or rule provider refresh attempt, including retries. Only the consent generation and success flag cross the bridge. Manual updates, initial reads, filesystem callbacks and superseded attempts are excluded. This patch follows the provider commit guard.
 
+[`tailscale-managed-login.patch`](tailscale-managed-login.patch) adds a managed constructor and local status query for the app-owned Tailscale instance. It silences both tsnet log callbacks before DNS registration. The unmodified constructor emits interactive sign-in URLs to every log subscriber even at silent level. Subscription nodes retain the upstream constructor. Run `TestManagedLoginLogIsolation` with `with_gvisor` and the [wrapper checks](../../home_account_test.go) on every upgrade.
+
 The Android build and the [Mihomo update workflow](../../../.github/workflows/mihomo-core-update.yml) apply these patches. See the [core validation script](../../../scripts/validate_mihomo_core.sh) for the corresponding tests.
 
-The [patch loader](../../../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart) defines the application order. Run `python3 scripts/check_repo_health.py` from the repository root to verify all ten filenames, digests and their order. Follow the [Go validation sequence](../../README.md#配置验证) in a separate checkout before changing the pinned submodule.
+The [patch loader](../../../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart) defines the application order. Run `python3 scripts/check_repo_health.py` from the repository root to verify the reviewed filenames, digests and their order. Follow the [Go validation sequence](../../README.md#配置验证) in a separate checkout before changing the pinned submodule.
 
 ## When to retire a patch
 
@@ -40,3 +42,4 @@ Use [the upgrade procedure](../../../docs/mihomo-upgrade.md) before refreshing a
 | provider-commit-guard | Move to the wrapper when a public pre-commit hook covers the response, metadata, file and retry state atomically across manual and scheduled updates. |
 | https-redirect-guard | Retire only after official downloads reject HTTPS downgrade, strip cross-origin credentials and preserve legitimate redirects in loopback tests. |
 | provider-observation | Retire when official callbacks identify each scheduled attempt including retries, without requiring raw provider details or counting manual updates. |
+| tailscale-managed-login | Retire when the public adapter can start without traffic, provide private interactive login and status including subnet routes, and prevent both log sinks from receiving managed authorization URLs. Keep the isolation and session tests. |

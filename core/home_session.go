@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -33,10 +32,12 @@ type homeAdapter struct {
 }
 
 type homeSession struct {
-	proxy  C.ProxyAdapter
-	cancel context.CancelFunc
-	wake   chan struct{}
-	target C.Metadata
+	proxy   C.ProxyAdapter
+	ctx     context.Context
+	inspect homeInspector
+	cancel  context.CancelFunc
+	wake    chan struct{}
+	target  C.Metadata
 }
 
 func (h *homeAdapter) IsL3Protocol(*C.Metadata) bool { return true }
@@ -153,7 +154,7 @@ func (h *homeAdapter) probe(ctx context.Context, live *homeSession) {
 func (h *homeAdapter) retry() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.live == nil {
+	if h.live == nil || h.live.target.DstPort == 0 {
 		return h.status
 	}
 	if h.status != "connecting" {
@@ -186,11 +187,11 @@ func removeHomeIdentity() error {
 	return os.Remove(filepath.Join(homeRoot(), "identity"))
 }
 
-func (h *homeAdapter) start(key string) string {
-	return h.startWith(key, outbound.NewTailscale)
+func (h *homeAdapter) start(enroll bool) string {
+	return h.startWith(enroll, newHomeTailscale)
 }
 
-func (h *homeAdapter) startWith(key string, create func(outbound.TailscaleOption) (*outbound.Tailscale, error)) string {
+func (h *homeAdapter) startWith(enroll bool, create homeConstructor) string {
 	if h == nil {
 		return "inactive"
 	}
@@ -200,9 +201,6 @@ func (h *homeAdapter) startWith(key string, create func(outbound.TailscaleOption
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.live != nil {
-		if key != "" {
-			return "error"
-		}
 		return h.status
 	}
 	h.status = "error"
@@ -216,14 +214,14 @@ func (h *homeAdapter) startWith(key string, create func(outbound.TailscaleOption
 	} else {
 		dst.Host = s.ProbeHost
 	}
-	if !h.allowed(&dst) {
+	if s.ProbeHost == "" || (!h.subnets && dst.DstIP.IsPrivate() && dst.DstIP.Is4() && s.AllowSubnets != nil && !*s.AllowSubnets) {
+		dst = C.Metadata{}
+	} else if !h.allowed(&dst) {
 		return h.status
 	}
 	id := identityID()
-	if key != "" {
-		if id != "" {
-			return h.status
-		}
+	fresh := id == "" && enroll
+	if fresh {
 		var nonce [16]byte
 		if _, err = rand.Read(nonce[:]); err != nil {
 			return h.status
@@ -236,24 +234,22 @@ func (h *homeAdapter) startWith(key string, create func(outbound.TailscaleOption
 		h.status = "login"
 		return h.status
 	}
-	opt := outbound.TailscaleOption{Name: h.Name(), Hostname: s.Hostname, AuthKey: key, UDP: true,
+	opt := outbound.TailscaleOption{Name: h.Name(), Hostname: s.Hostname, UDP: true,
 		StateDir: filepath.Join(homeRoot(), "node-"+id), AcceptRoutes: &h.subnets}
-	ts, err := create(opt)
+	ts, inspect, err := create(opt)
 	if err != nil {
-		if key != "" {
+		if fresh {
 			_ = removeHomeIdentity()
 		}
 		return h.status
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	live := &homeSession{proxy: ts, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
+	live := &homeSession{proxy: ts, ctx: ctx, inspect: inspect, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
 	h.live = live
 	h.status = "connecting"
-	go h.probe(ctx, live)
+	go h.begin(live)
 	return h.status
 }
-
-var homeAuthKey = regexp.MustCompile("^tskey-auth-[A-Za-z0-9_-]{8,512}$")
 
 // Only direct, local app IPC; never accept a credential via subscription
 // options or the persisted setup payload. Mutations share the core run lock.
@@ -263,6 +259,9 @@ func handleHomeNetwork(data any) string {
 	rev, _ := m["revision"].(string)
 	if !homeRevision.MatchString(rev) {
 		return "error"
+	}
+	if op == "snapshot" || op == "login" || op == "renew" {
+		return readHomeAccount(rev, op)
 	}
 	runLock.Lock()
 	defer runLock.Unlock()
@@ -294,12 +293,7 @@ func handleHomeNetwork(data any) string {
 			return "waiting"
 		}
 		return h.retry()
-	case "login":
-		key, _ := m["key"].(string)
-		if !homeAuthKey.MatchString(key) {
-			return "error"
-		}
-		return h.start(key)
+
 	}
 	return "error"
 }

@@ -37,13 +37,28 @@ type homeBinding struct {
 }
 
 type homeSettings struct {
-	Revision  string
-	Enabled   bool
-	Hostname  string
-	Targets   []string
-	ProbeHost string
-	ProbePort uint16
-	Scopes    []string
+	Revision     string
+	Enabled      bool
+	Hostname     string
+	Targets      []string
+	ProbeHost    string
+	ProbePort    uint16
+	Scopes       []string
+	AllowSubnets *bool
+}
+
+func (s homeSettings) activeTargets() []string {
+	if s.AllowSubnets == nil || *s.AllowSubnets {
+		return s.Targets
+	}
+	var out []string
+	for _, target := range s.Targets {
+		if p, ok := homePrefix(target); ok && p.Addr().Is4() && p.Addr().IsPrivate() {
+			continue
+		}
+		out = append(out, target)
+	}
+	return out
 }
 
 func homeRoot() string {
@@ -98,8 +113,8 @@ func (b homeBinding) settings() (homeSettings, error) {
 	var s homeSettings
 	buf, err := os.ReadFile(filepath.Join(homeRoot(), "settings.json"))
 	if err != nil || json.Unmarshal(buf, &s) != nil || !s.Enabled || s.Revision != b.Revision ||
-		!slices.Contains(s.Scopes, b.Scope) || !slices.Equal(s.Targets, b.Targets) ||
-		!homeLabel.MatchString(s.Hostname) || s.ProbePort == 0 {
+		!slices.Contains(s.Scopes, b.Scope) || !slices.Equal(s.activeTargets(), b.Targets) ||
+		!homeLabel.MatchString(s.Hostname) || (s.ProbeHost != "" && s.ProbePort == 0) {
 		return s, errHome
 	}
 	// A reused numeric profile id must not inherit the previous source's grant.
@@ -162,7 +177,7 @@ func prepareHome(buf []byte, cfg *config.Config) (*homeAdapter, error) {
 	line, _, _ := bytes.Cut(buf[len(homeHeader):], []byte("\n"))
 	raw, err := base64.URLEncoding.DecodeString(strings.TrimSpace(string(line)))
 	var b homeBinding
-	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) == 0 || len(b.Targets) > 64 {
+	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) > 64 {
 		return nil, errHome
 	}
 	name := "sl-home-" + b.Revision

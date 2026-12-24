@@ -84,7 +84,7 @@ func startListenerLocked() error {
 		return err
 	}
 	resolver.ResetConnection()
-	currentGroups.home.start("")
+	currentGroups.home.start(false)
 	return nil
 }
 

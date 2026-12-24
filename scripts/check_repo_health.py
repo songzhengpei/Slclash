@@ -24,6 +24,7 @@ PATCHES = {
     "provider-commit-guard.patch": "4aa5ed01c83c6f1f7b4d60e87a383068f4c7969ac878b20d20915a9a935ded22",
     "https-redirect-guard.patch": "28a2b43339d31cb8d49be7697fcb0438656b736ecdde1f80e99e9e31533bd428",
     "provider-observation.patch": "29d0b4adcbc225c1ac52aa8ae4b5b1e53a0201e9a41c932e7a2941cd50d3c05c",
+    "tailscale-managed-login.patch": "3953c3ce827771f1d1f3c1ad54d19ac0040c8422db856fe8876300bdfd491b22",
 }
 FORBIDDEN = (
     "lib/services/mihomo_config/runtime_schema.dart",

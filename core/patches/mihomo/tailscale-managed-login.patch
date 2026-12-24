@@ -1,0 +1,122 @@
+diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+--- a/adapter/outbound/tailscale.go
++++ b/adapter/outbound/tailscale.go
+@@ -25,6 +25,7 @@
+ 	"github.com/metacubex/tailscale/envknob"
+ 	"github.com/metacubex/tailscale/hostinfo"
+ 	"github.com/metacubex/tailscale/ipn"
++	"github.com/metacubex/tailscale/ipn/ipnstate"
+ 	"github.com/metacubex/tailscale/net/netmon"
+ 	"github.com/metacubex/tailscale/tailcfg"
+ 	"github.com/metacubex/tailscale/tsnet"
+@@ -47,6 +48,7 @@
+ 	backendInitErr  error
+ 
+ 	serverStarted bool
++	managed       bool
+ 
+ 	unregisterDNSResolver func()
+ }
+@@ -112,6 +114,35 @@
+ }
+ 
+ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
++	return newTailscale(option, false)
++}
++
++// NewManagedTailscale keeps interactive credentials out of both log sinks.
++// Only local callers can opt in. No subscription field enables management.
++func NewManagedTailscale(option TailscaleOption) (*Tailscale, error) {
++	return newTailscale(option, true)
++}
++
++func (t *Tailscale) ManagedStatus(ctx context.Context, interactive bool) (*ipnstate.Status, error) {
++	if !t.managed {
++		return nil, errors.New("unmanaged tailscale")
++	}
++	if err := t.start(); err != nil {
++		return nil, err
++	}
++	lc, err := t.server.LocalClient()
++	if err != nil {
++		return nil, err
++	}
++	if interactive {
++		if err := lc.StartLoginInteractive(ctx); err != nil {
++			return nil, err
++		}
++	}
++	return lc.Status(ctx)
++}
++
++func newTailscale(option TailscaleOption, managed bool) (*Tailscale, error) {
+ 	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
+ 		return nil, err
+ 	}
+@@ -183,6 +214,11 @@
+ 			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
+ 		},
+ 	}
++	if managed {
++		outbound.managed = true
++		outbound.server.UserLogf = func(string, ...any) {}
++		outbound.server.Logf = func(string, ...any) {}
++	}
+ 	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
+ 	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
+ 	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
+diff --git a/adapter/outbound/tailscale_login_test.go b/adapter/outbound/tailscale_login_test.go
+new file mode 100644
+--- /dev/null
++++ b/adapter/outbound/tailscale_login_test.go
+@@ -0,0 +1,50 @@
++//go:build with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/metacubex/mihomo/log"
++)
++
++func TestManagedLoginLogIsolation(t *testing.T) {
++	sub := log.Subscribe()
++	defer log.UnSubscribe(sub)
++
++	opt := TailscaleOption{Name: "test", StateDir: "tailscale-test"}
++	original, err := NewTailscale(opt)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer original.Close()
++	original.server.UserLogf("synthetic-link-%s", "original")
++	select {
++	case e := <-sub:
++		if !strings.Contains(e.Payload, "synthetic-link-original") {
++			t.Fatal("expected original user log")
++		}
++	case <-time.After(time.Second):
++		t.Fatal("missing upstream event")
++	}
++
++	opt.Name = "managed"
++	managed, err := NewManagedTailscale(opt)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer managed.Close()
++	managed.server.UserLogf("synthetic-link-managed")
++	managed.server.Logf("synthetic-debug-managed")
++	log.Infoln("end-of-test")
++	select {
++	case e := <-sub:
++		if e.Payload != "end-of-test" {
++			t.Fatal("managed data reached log subscriber")
++		}
++	case <-time.After(time.Second):
++		t.Fatal("missing log barrier")
++	}
++}

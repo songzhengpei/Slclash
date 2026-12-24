@@ -10,6 +10,7 @@ import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 
 import 'home_network_config.dart';
 import 'mihomo_config/config_overrides.dart';
@@ -27,10 +28,14 @@ class HomeNetworkSnapshot {
     required this.hasIdentity,
     required this.running,
     required this.ruleMode,
+    this.account,
+    this.routes = const [],
   });
   final HomeNetworkConfig config;
   final Map<String, String> profiles;
   final String status;
+  final String? account;
+  final List<String> routes;
   final bool hasIdentity, running, ruleMode;
 }
 
@@ -41,7 +46,8 @@ class HomeNetworkException implements Exception {
 
 abstract interface class HomeNetworkService {
   Future<HomeNetworkSnapshot> read();
-  Future<void> save(HomeNetworkConfig config, {String authKey = ''});
+  Future<void> save(HomeNetworkConfig config);
+  Future<void> login(HomeNetworkConfig config, bool Function() visible);
   Future<void> retry();
   Future<void> forget();
 }
@@ -55,7 +61,7 @@ String _id() {
 }
 
 // No credential enters a generated model, preferences, YAML, or an exception.
-Future<String> _command(String op, String revision, {String key = ''}) async {
+Future<String> _command(String op, String revision) async {
   final id = 'home#${_id()}';
   const method = 'homeNetwork';
   try {
@@ -66,11 +72,7 @@ Future<String> _command(String op, String revision, {String key = ''}) async {
             'timeout-ms': 8000,
             'id': id,
             'method': method,
-            'data': {
-              'op': op,
-              'revision': revision,
-              if (key.isNotEmpty) 'key': key,
-            },
+            'data': {'op': op, 'revision': revision},
           }),
         )
         .timeout(const Duration(seconds: 9));
@@ -87,6 +89,41 @@ Future<String> _command(String op, String revision, {String key = ''}) async {
     /* never propagate the request */
   }
   return 'unavailable';
+}
+
+// Only a foreground tap can initiate this flow. Snapshots, automatic resume,
+// and background reconnects cannot launch a browser.
+Future<void> openHomeLogin(
+  bool Function() active,
+  Future<String> Function(String) command,
+  Future<bool> Function(Uri) open, {
+  Duration delay = const Duration(milliseconds: 400),
+}) async {
+  final trusted = RegExp(
+    r'^https://login\.tailscale\.com/a/[A-Za-z0-9_-]{1,512}$',
+  );
+  var renewed = false;
+  for (var attempt = 0; attempt < 30 && active(); attempt++) {
+    final op = attempt >= 6 && !renewed ? 'renew' : 'login';
+    renewed |= op == 'renew';
+    final value = await command(op);
+    if (!active()) return;
+    if (value == 'connected' || value == 'approval') return;
+    if (value == 'inactive') throw const HomeNetworkException('scopes');
+    if (trusted.hasMatch(value)) {
+      try {
+        if (await open(Uri.parse(value))) return;
+      } catch (_) {
+        // Never forward a platform exception containing the approval URL.
+      }
+      throw const HomeNetworkException('browser');
+    }
+    if (value != 'login' && value != 'connecting' && value != 'waiting') {
+      throw const HomeNetworkException('login');
+    }
+    await Future<void>.delayed(delay);
+  }
+  if (active()) throw const HomeNetworkException('timeout');
 }
 
 class _DeviceHome implements HomeNetworkService {
@@ -135,7 +172,7 @@ class _DeviceHome implements HomeNetworkService {
     final hasIdentity = await File(
       p.join(homeSettingsFile(home).parent.path, 'identity'),
     ).exists();
-    final status = !config.enabled
+    var status = !config.enabled
         ? 'off'
         : !selection.any(config.scopes.contains)
         ? 'inactive'
@@ -145,8 +182,21 @@ class _DeviceHome implements HomeNetworkService {
         ? 'waiting'
         : !ruleMode
         ? 'mode'
-        : await _command('status', saved!['revision'] as String);
+        : await _command('snapshot', saved!['revision'] as String);
+    String? account;
+    var routes = <String>[];
+    if (status.startsWith('{')) {
+      final data = jsonDecode(status) as Map;
+      status = data['status'] as String;
+      account = data['account'] as String;
+      routes = (data['routes'] as List? ?? const [])
+          .whereType<String>()
+          .where((s) => validHomeTarget(s) && homeSubnet(s))
+          .toList();
+    }
     return HomeNetworkSnapshot(
+      routes: routes,
+      account: account,
       config: config,
       profiles: profiles,
       status: status,
@@ -164,8 +214,32 @@ class _DeviceHome implements HomeNetworkService {
   }
 
   @override
-  Future<void> save(HomeNetworkConfig config, {String authKey = ''}) =>
-      _guard(() => _save(config, authKey.trim()));
+  Future<void> save(HomeNetworkConfig config) => _guard(() => _save(config));
+
+  @override
+  Future<void> login(HomeNetworkConfig config, bool Function() visible) =>
+      _guard(() async {
+        final profile = ref.read(currentProfileIdProvider);
+        if (!config.enabled) await _save(config.copyWith(enabled: true));
+        final saved = await readHomeSettings(await appPath.homeDirPath);
+        if (saved == null || saved['enabled'] != true) {
+          throw const HomeNetworkException('apply');
+        }
+        final revision = saved['revision'] as String;
+        bool active() =>
+            visible() &&
+            ref.read(currentProfileIdProvider) == profile &&
+            ref.read(isStartProvider) &&
+            !ref.read(isSmartStoppedProvider) &&
+            ref.read(effectiveModeProvider) == Mode.rule;
+        await openHomeLogin(active, (op) => _command(op, revision), (
+          uri,
+        ) async {
+          final latest = await readHomeSettings(await appPath.homeDirPath);
+          if (latest?['revision'] != revision || !active()) return false;
+          return launchUrl(uri, mode: LaunchMode.externalApplication);
+        });
+      });
 
   Future<void> _guard(Future<void> Function() body) async {
     if (_writing) throw const HomeNetworkException('busy');
@@ -181,17 +255,17 @@ class _DeviceHome implements HomeNetworkService {
     }
   }
 
-  Future<void> _save(HomeNetworkConfig input, String key) async {
+  Future<void> _save(HomeNetworkConfig input) async {
     final validation = homeNetworkValidation(input);
     if (validation != null) throw HomeNetworkException(validation);
     final home = await appPath.homeDirPath;
     final file = homeSettingsFile(home);
     final old = await readHomeSettings(home);
-    final state = await read();
     final current = ref.read(currentProfileIdProvider);
+    final profiles = await _profiles(home);
     final scopes = <String>[];
     for (final value in input.scopes) {
-      if (!state.profiles.containsKey(value)) continue;
+      if (!profiles.containsKey(value)) continue;
       final id = int.parse(value.split(':').first);
       final owner = await captureProfileOwner(home, id);
       final scope = profileScopeKey(id, owner);
@@ -200,19 +274,6 @@ class _DeviceHome implements HomeNetworkService {
     final next = input.copyWith(scopes: scopes);
     if (next.enabled && scopes.isEmpty) {
       throw const HomeNetworkException('scopes');
-    }
-    if (key.isNotEmpty) {
-      if (!next.enabled || !state.running || !state.ruleMode) {
-        throw const HomeNetworkException('running');
-      }
-      if (!scopes.any((s) => s.startsWith('$current:'))) {
-        throw const HomeNetworkException('scopes');
-      }
-      if (!RegExp(r'^tskey-auth-[a-zA-Z0-9_-]{8,512}$').hasMatch(key)) {
-        throw const HomeNetworkException('key');
-      }
-    } else if (next.enabled && !state.hasIdentity) {
-      throw const HomeNetworkException('key');
     }
     final revision = _id();
     final data = <String, dynamic>{...next.toJson(), 'revision': revision};
@@ -225,12 +286,6 @@ class _DeviceHome implements HomeNetworkService {
                 .read(setupActionProvider.notifier)
                 .applyProfile(force: true, silence: true)) {
           throw const HomeNetworkException('apply');
-        }
-      }
-      if (key.isNotEmpty) {
-        if (ref.read(currentProfileIdProvider) != current ||
-            await _command('login', revision, key: key) != 'connecting') {
-          throw const HomeNetworkException('login');
         }
       }
     } catch (_) {
@@ -261,7 +316,7 @@ class _DeviceHome implements HomeNetworkService {
   @override
   Future<void> forget() => _guard(() async {
     final state = await read();
-    await _save(state.config.copyWith(enabled: false), '');
+    await _save(state.config.copyWith(enabled: false));
     final saved = await readHomeSettings(await appPath.homeDirPath);
     if (await _command('forget', saved!['revision'] as String) != 'off') {
       throw const HomeNetworkException('apply');

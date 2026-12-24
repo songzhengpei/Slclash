@@ -59,6 +59,9 @@ bool validHomeTarget(String target) {
   );
 }
 
+bool homeSubnet(String target) =>
+    _private.take(3).any((net) => _inside(target.split('/').first, net));
+
 bool validHomeProbe(String host, int port, List<String> targets) =>
     port > 0 &&
     port <= 65535 &&
@@ -71,19 +74,25 @@ bool validHomeProbe(String host, int port, List<String> targets) =>
 class HomeNetworkConfig {
   const HomeNetworkConfig({
     this.enabled = false,
+    this.allowSubnets = true,
     this.hostname = 'SlClash',
     this.targets = const [],
     this.probeHost = '',
     this.probePort = 443,
     this.scopes = const [],
   });
-  final bool enabled;
+  final bool enabled, allowSubnets;
+  List<String> get activeTargets =>
+      allowSubnets ? targets : targets.where((s) => !homeSubnet(s)).toList();
+  bool get probeEnabled =>
+      probeHost.isNotEmpty && (allowSubnets || !homeSubnet(probeHost));
   final String hostname, probeHost;
   final List<String> targets, scopes;
   final int probePort;
 
   HomeNetworkConfig copyWith({
     bool? enabled,
+    bool? allowSubnets,
     String? hostname,
     List<String>? targets,
     String? probeHost,
@@ -91,6 +100,7 @@ class HomeNetworkConfig {
     List<String>? scopes,
   }) => HomeNetworkConfig(
     enabled: enabled ?? this.enabled,
+    allowSubnets: allowSubnets ?? this.allowSubnets,
     hostname: hostname ?? this.hostname,
     targets: targets ?? this.targets,
     probeHost: probeHost ?? this.probeHost,
@@ -100,6 +110,7 @@ class HomeNetworkConfig {
 
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
+    'allowSubnets': allowSubnets,
     'hostname': hostname,
     'targets': targets,
     'probeHost': probeHost,
@@ -110,6 +121,7 @@ class HomeNetworkConfig {
   factory HomeNetworkConfig.fromJson(Map<String, dynamic> m) =>
       HomeNetworkConfig(
         enabled: m['enabled'] as bool,
+        allowSubnets: m['allowSubnets'] as bool? ?? true,
         hostname: m['hostname'] as String,
         targets: List<String>.from(m['targets'] as List),
         probeHost: m['probeHost'] as String,
@@ -120,12 +132,10 @@ class HomeNetworkConfig {
 
 String? homeNetworkValidation(HomeNetworkConfig config) {
   if (!_label.hasMatch(config.hostname)) return 'hostname';
-  if ((config.enabled && config.targets.isEmpty) ||
-      config.targets.length > 64 ||
-      !config.targets.every(validHomeTarget)) {
+  if (config.targets.length > 64 || !config.targets.every(validHomeTarget)) {
     return 'targets';
   }
-  if ((config.enabled || config.probeHost.isNotEmpty) &&
+  if (config.probeHost.isNotEmpty &&
       !validHomeProbe(config.probeHost, config.probePort, config.targets)) {
     return 'probe';
   }
@@ -160,7 +170,7 @@ String bindHomeNetwork(
   final meta = jsonEncode({
     'revision': saved['revision'],
     'scope': scope,
-    'targets': saved['targets'],
+    'targets': HomeNetworkConfig.fromJson(saved).activeTargets,
   });
   final encoded = base64Url.encode(utf8.encode(meta));
   return '$_header$encoded\n$yaml';
