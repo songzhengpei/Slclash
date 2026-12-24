@@ -170,10 +170,25 @@ void main() {
         position.dy - previous.dy,
         closeTo(previous.dy - tester.getTopLeft(find.text('排序')).dy, 1),
       );
-      expect(
-        tester.getBottomLeft(heading).dy,
-        lessThan(tester.getTopLeft(find.text('恢复订阅默认')).dy),
-      );
+      double gap(String title, String target) {
+        final surface = find
+            .ancestor(
+              of: find.text(target),
+              matching: find.byType(SurgePressable),
+            )
+            .first;
+        return tester.getTopLeft(surface).dy -
+            tester.getBottomLeft(find.text(title)).dy;
+      }
+
+      final restoreGap = gap('代理组', '恢复订阅默认');
+      for (final (title, choice) in [
+        ('列数', '单列'),
+        ('排序', '默认'),
+        ('图标样式', '无'),
+      ]) {
+        expect(restoreGap, closeTo(gap(title, choice), 0.01), reason: title);
+      }
       expect(find.text('1 组'), findsOneWidget);
       await _openRestore(tester);
       expect(find.text('测试节点 A'), findsOneWidget);

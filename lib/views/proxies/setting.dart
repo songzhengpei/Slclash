@@ -204,6 +204,8 @@ class _Choice {
   final VoidCallback? onTap;
 }
 
+const _segmentTrackInset = 4.0;
+
 class _SettingTitle extends StatelessWidget {
   const _SettingTitle(this.title);
 
@@ -239,7 +241,8 @@ class _SettingSegments extends StatelessWidget {
         _SettingTitle(title),
         LayoutBuilder(
           builder: (context, bounds) {
-            final width = (bounds.maxWidth - 8) / choices.length;
+            final width =
+                (bounds.maxWidth - 2 * _segmentTrackInset) / choices.length;
             final stacked = choices.any((choice) {
               final painter = TextPainter(
                 text: TextSpan(text: choice.label, style: labelStyle),
@@ -271,7 +274,7 @@ class _SettingSegments extends StatelessWidget {
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(4),
+                padding: const EdgeInsets.all(_segmentTrackInset),
                 child: vertical
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

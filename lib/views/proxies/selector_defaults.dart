@@ -110,6 +110,7 @@ class _RestoreDefaultsEntry extends ConsumerWidget {
       children: [
         const SizedBox(height: 18),
         _SettingTitle(zh ? '代理组' : context.appLocalizations.proxyGroup),
+        const SizedBox(height: _segmentTrackInset),
         DecoratedBox(
           decoration: surface,
           child: SurgePressable(
