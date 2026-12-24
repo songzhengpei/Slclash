@@ -48,11 +48,8 @@ internal fun manualResumeTrusted(
     source: PausedResumeSource,
     network: PhysicalNetworkSnapshot?,
     config: SmartPauseConfig,
-): Boolean = source == PausedResumeSource.USER && network?.let {
-    it.transport == "wifi" &&
-        it.isKnown &&
-        TrustedNetworkMatcher.matchesAny(it.ipv4Addresses, config.trustedNetworks)
-} == true
+): Boolean = source == PausedResumeSource.USER && classifySmartPauseNetwork(network, config.trustedNetworks) ==
+    SmartPausePhysicalNetwork.TRUSTED_WIFI
 
 internal fun classifySmartPauseNetwork(
     network: PhysicalNetworkSnapshot?,
@@ -66,7 +63,9 @@ internal fun classifySmartPauseNetwork(
     if (network.transport != "wifi" || network.ipv4Addresses.isEmpty()) {
         return SmartPausePhysicalNetwork.UNKNOWN
     }
-    return if (TrustedNetworkMatcher.matchesAny(network.ipv4Addresses, trustedNetworks)) {
+    return if (TrustedNetworkMatcher.matchesAny(network.ipv4Addresses, trustedNetworks) ||
+        TrustedNetworkMatcher.matchesAny(network.ipv4Gateways, trustedNetworks)
+    ) {
         SmartPausePhysicalNetwork.TRUSTED_WIFI
     } else {
         SmartPausePhysicalNetwork.UNTRUSTED_WIFI

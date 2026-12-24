@@ -44,7 +44,11 @@ String _failure(BuildContext context, String? code) {
     'scopes' => t('请选择允许的订阅', 'Choose an allowed profile'),
     'login' => t('暂时无法登录，请重试', 'Could not sign in. Try again'),
     'browser' => t('无法打开浏览器', 'Cannot open the browser'),
-    'timeout' => t('登录超时，点按账号重试', 'Sign-in timed out. Tap Account to retry'),
+    'timeout' => t(
+      '未取得登录链接，请点账号重试或切换网络',
+      'No sign-in link. Tap Account to retry or switch networks',
+    ),
+    'paused' => t('智能暂停中，请先手动恢复代理', 'Resume the paused proxy first'),
     'running' => t('请先启动代理', 'Start the proxy first'),
     'mode' => t('请先切换到规则模式', 'Switch to Rule mode first'),
     'busy' => t('操作进行中，请稍后重试', 'Busy. Try again later'),
@@ -66,6 +70,8 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
   HomeNetworkSnapshot? _snapshot;
   Timer? _timer;
   bool _visible = false, _busy = false, _failed = false;
+  bool _loggingIn = false;
+  String? _autoAttempt;
   int _revision = 0;
   int? _reading;
 
@@ -127,11 +133,24 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
       _snapshot = next;
       _failed = next == null;
     });
+    final selection = next?.automaticSelection;
+    final revision = next?.revision;
+    if (selection != null && revision != null && _autoAttempt != revision) {
+      // Reapplying the profile can reconnect the adapter. Never loop on failure.
+      _autoAttempt = revision;
+      await _run(() => _service.save(selection, expectedRevision: revision));
+    }
   }
 
-  Future<void> _run(Future<void> Function() operation) async {
+  Future<void> _run(
+    Future<void> Function() operation, {
+    bool login = false,
+  }) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _loggingIn = login;
+    });
     _schedule();
     try {
       await operation();
@@ -143,7 +162,10 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
       }
     } finally {
       if (mounted) {
-        setState(() => _busy = false);
+        setState(() {
+          _busy = false;
+          _loggingIn = false;
+        });
         _schedule();
       }
     }
@@ -161,7 +183,9 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
   void _login(HomeNetworkSnapshot state) {
     final error =
         homeNetworkValidation(state.config.copyWith(enabled: true)) ??
-        (!state.running
+        (state.paused || state.status == 'paused'
+            ? 'paused'
+            : !state.running
             ? 'running'
             : !state.ruleMode
             ? 'mode'
@@ -180,6 +204,7 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
             _visible &&
             WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
       ),
+      login: true,
     );
   }
 
@@ -188,14 +213,14 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     final confirmed = await globalState.showCommonDialog<bool>(
       context: context,
       child: MessageDialog(
-        title: t('移除本机身份？', 'Remove this identity?'),
+        title: t('注销账号？', 'Sign out?'),
         message: TextSpan(
           text: t(
-            '将关闭随代理连接，保留访问范围和检测设置。',
-            'This turns off automatic connection and keeps your targets and service settings.',
+            '仅退出本机 Tailscale 并关闭随代理连接，保留家庭网络设置。',
+            'Sign out on this device and turn off automatic connection. Home network settings are kept.',
           ),
         ),
-        confirm: t('移除', 'Remove'),
+        confirm: t('注销', 'Sign out'),
         cancel: MaterialLocalizations.of(context).cancelButtonLabel,
         danger: true,
       ),
@@ -248,6 +273,7 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     final signIn =
         !data.hasIdentity ||
         account == 'login' ||
+        account == 'connecting' ||
         account == 'error' ||
         account == 'unavailable';
     final connected =
@@ -296,14 +322,18 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
           ),
           ConfigSelectTile(
             title: t('Tailscale 账号', 'Tailscale account'),
-            value: connected
+            value: _loggingIn
+                ? t('正在登录…', 'Signing in…')
+                : account == 'connecting'
+                ? t('连接中，点按重试', 'Connecting, tap to retry')
+                : connected
                 ? t('已连接', 'Connected')
                 : signIn
                 ? (data.hasIdentity
                       ? t('重新登录', 'Sign in again')
                       : t('登录', 'Sign in'))
                 : _status(context, account),
-            readOnly: !signIn,
+            readOnly: connected || account == 'approval',
             onTap: () => _login(data),
           ),
         ]),
@@ -337,11 +367,13 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
           ),
           ConfigSelectTile(
             title: t('允许订阅', 'Allowed profiles'),
-            value: switch (allowed.length) {
-              0 => unset,
-              1 => allowed.first,
-              final n => t('$n 个订阅', '$n profiles'),
-            },
+            value: config.allProfiles && allowed.isNotEmpty
+                ? t('全部订阅', 'All profiles')
+                : switch (allowed.length) {
+                    0 => unset,
+                    1 => allowed.first,
+                    final n => t('$n 个订阅', '$n profiles'),
+                  },
             onTap: () => editors.profiles(data.profiles),
           ),
           _ServiceTile(
@@ -378,11 +410,7 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
               ),
             ),
           if (data.hasIdentity)
-            ConfigSelectTile(
-              title: t('本机身份', 'Device identity'),
-              value: t('移除', 'Remove'),
-              onTap: _forget,
-            ),
+            ConfigSelectTile(title: t('注销账号', 'Sign out'), onTap: _forget),
         ]),
       ],
     );

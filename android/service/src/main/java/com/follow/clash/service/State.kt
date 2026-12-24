@@ -33,8 +33,9 @@ object State {
     var onVpnRevoked: ((SessionSnapshot) -> Unit)? = null
     @Volatile
     internal var onDelegateDisconnected: ((Long, String) -> Unit)? = null
+    internal val notificationSession = MutableStateFlow(SessionSnapshot.stopped())
     @Volatile
-    var snapshot: SessionSnapshot = SessionSnapshot.stopped()
+    var snapshot: SessionSnapshot = notificationSession.value
         set(value) {
             val previous = field
             val recoveryOwned = recoveryClaim?.starting === previous
@@ -43,6 +44,7 @@ object State {
                 settingsGate.sessionChanged()
             }
             field = value
+            notificationSession.value = value
             Phase4Mark.emit(
                 "vpn_state_transition",
                 mapOf(

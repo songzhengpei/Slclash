@@ -29,14 +29,37 @@ class HomeNetworkSnapshot {
     required this.running,
     required this.ruleMode,
     this.account,
+    this.revision,
+    this.paused = false,
     this.routes = const [],
   });
   final HomeNetworkConfig config;
   final Map<String, String> profiles;
   final String status;
-  final String? account;
+  final String? account, revision;
+  final bool paused;
   final List<String> routes;
   final bool hasIdentity, running, ruleMode;
+
+  HomeNetworkConfig? get automaticSelection {
+    if (!config.enabled ||
+        !config.allowSubnets ||
+        !config.autoTargets ||
+        config.targets.isNotEmpty ||
+        !running ||
+        !ruleMode ||
+        paused ||
+        (account ?? status) != 'connected') {
+      return null;
+    }
+    final selected = routes
+        .where((s) => s.contains('/') && validHomeTarget(s) && homeSubnet(s))
+        .toSet()
+        .take(64)
+        .toList();
+    if (selected.isEmpty) return null;
+    return config.copyWith(targets: selected, autoTargets: false);
+  }
 }
 
 class HomeNetworkException implements Exception {
@@ -46,7 +69,7 @@ class HomeNetworkException implements Exception {
 
 abstract interface class HomeNetworkService {
   Future<HomeNetworkSnapshot> read();
-  Future<void> save(HomeNetworkConfig config);
+  Future<void> save(HomeNetworkConfig config, {String? expectedRevision});
   Future<void> login(HomeNetworkConfig config, bool Function() visible);
   Future<void> retry();
   Future<void> forget();
@@ -102,11 +125,17 @@ Future<void> openHomeLogin(
   final trusted = RegExp(
     r'^https://login\.tailscale\.com/a/[A-Za-z0-9_-]{1,512}$',
   );
+  final elapsed = Stopwatch()..start();
+  const limit = Duration(seconds: 16);
   var renewed = false;
   for (var attempt = 0; attempt < 30 && active(); attempt++) {
     final op = attempt >= 6 && !renewed ? 'renew' : 'login';
     renewed |= op == 'renew';
-    final value = await command(op);
+    final remaining = limit - elapsed.elapsed;
+    if (remaining <= Duration.zero) break;
+    final value = await command(
+      op,
+    ).timeout(remaining, onTimeout: () => 'waiting');
     if (!active()) return;
     if (value == 'connected' || value == 'approval') return;
     if (value == 'inactive') throw const HomeNetworkException('scopes');
@@ -118,7 +147,7 @@ Future<void> openHomeLogin(
       }
       throw const HomeNetworkException('browser');
     }
-    if (value != 'login' && value != 'connecting' && value != 'waiting') {
+    if (!{'login', 'connecting', 'waiting', 'unavailable'}.contains(value)) {
       throw const HomeNetworkException('login');
     }
     await Future<void>.delayed(delay);
@@ -163,9 +192,7 @@ class _DeviceHome implements HomeNetworkService {
     final selection = profiles.keys
         .where((scope) => scope.startsWith('$current:'))
         .toList();
-    final config = saved == null
-        ? HomeNetworkConfig(scopes: selection)
-        : HomeNetworkConfig.fromJson(saved);
+    final config = HomeNetworkConfig.forDevice(saved, profiles.keys);
     final paused = ref.read(isSmartStoppedProvider);
     final running = ref.read(isStartProvider) && !paused;
     final ruleMode = ref.read(effectiveModeProvider) == Mode.rule;
@@ -195,6 +222,8 @@ class _DeviceHome implements HomeNetworkService {
           .toList();
     }
     return HomeNetworkSnapshot(
+      revision: saved?['revision'] as String?,
+      paused: paused,
       routes: routes,
       account: account,
       config: config,
@@ -214,7 +243,8 @@ class _DeviceHome implements HomeNetworkService {
   }
 
   @override
-  Future<void> save(HomeNetworkConfig config) => _guard(() => _save(config));
+  Future<void> save(HomeNetworkConfig config, {String? expectedRevision}) =>
+      _guard(() => _save(config, expectedRevision: expectedRevision));
 
   @override
   Future<void> login(HomeNetworkConfig config, bool Function() visible) =>
@@ -226,12 +256,23 @@ class _DeviceHome implements HomeNetworkService {
           throw const HomeNetworkException('apply');
         }
         final revision = saved['revision'] as String;
-        bool active() =>
-            visible() &&
-            ref.read(currentProfileIdProvider) == profile &&
-            ref.read(isStartProvider) &&
-            !ref.read(isSmartStoppedProvider) &&
-            ref.read(effectiveModeProvider) == Mode.rule;
+        bool active() {
+          if (!visible()) return false;
+          if (ref.read(currentProfileIdProvider) != profile) {
+            throw const HomeNetworkException('scopes');
+          }
+          if (ref.read(isSmartStoppedProvider)) {
+            throw const HomeNetworkException('paused');
+          }
+          if (!ref.read(isStartProvider)) {
+            throw const HomeNetworkException('running');
+          }
+          if (ref.read(effectiveModeProvider) != Mode.rule) {
+            throw const HomeNetworkException('mode');
+          }
+          return true;
+        }
+
         await openHomeLogin(active, (op) => _command(op, revision), (
           uri,
         ) async {
@@ -255,18 +296,28 @@ class _DeviceHome implements HomeNetworkService {
     }
   }
 
-  Future<void> _save(HomeNetworkConfig input) async {
+  Future<void> _save(
+    HomeNetworkConfig input, {
+    String? expectedRevision,
+  }) async {
     final validation = homeNetworkValidation(input);
     if (validation != null) throw HomeNetworkException(validation);
     final home = await appPath.homeDirPath;
     final file = homeSettingsFile(home);
     final old = await readHomeSettings(home);
+    if (expectedRevision != null && old?['revision'] != expectedRevision) {
+      throw const HomeNetworkException('apply');
+    }
     final current = ref.read(currentProfileIdProvider);
     final profiles = await _profiles(home);
     final scopes = <String>[];
-    for (final value in input.scopes) {
+    for (final value in input.allProfiles ? profiles.keys : input.scopes) {
       if (!profiles.containsKey(value)) continue;
       final id = int.parse(value.split(':').first);
+      if (input.allProfiles && id != current) {
+        scopes.add(value);
+        continue;
+      }
       final owner = await captureProfileOwner(home, id);
       final scope = profileScopeKey(id, owner);
       if (value.endsWith(':') || value == scope) scopes.add(scope);

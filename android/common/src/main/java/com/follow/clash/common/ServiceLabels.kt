@@ -6,6 +6,7 @@ object ServiceLabels {
     const val brand = "SlClash"
     private val chinese get() = Locale.getDefault().language == "zh"
 
+    val smartPaused get() = if (chinese) "智能暂停中" else "Smart pause active"
     val stop get() = if (chinese) "停止" else "Stop"
     val startingVpn get() = if (chinese) "正在启动 VPN…" else "Starting VPN…"
     val stoppingVpn get() = if (chinese) "正在停止 VPN…" else "Stopping VPN…"

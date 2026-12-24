@@ -181,9 +181,13 @@ class _Editors {
       ),
       () =>
           selected.length == config.scopes.length &&
-              selected.containsAll(config.scopes)
+              selected.containsAll(config.scopes) &&
+              config.allProfiles == (selected.length == profiles.length)
           ? null
-          : config.copyWith(scopes: selected.toList()),
+          : config.copyWith(
+              scopes: selected.toList(),
+              allProfiles: selected.length == profiles.length,
+            ),
     );
   }
 
@@ -216,7 +220,10 @@ class _Editors {
                 final targets = entries.values
                     .where((s) => s.isNotEmpty)
                     .toList();
-                final next = config.copyWith(targets: targets);
+                final next = config.copyWith(
+                  targets: targets,
+                  autoTargets: false,
+                );
                 final error = homeNetworkValidation(next);
                 if (error != null) {
                   showSettingsMessage(

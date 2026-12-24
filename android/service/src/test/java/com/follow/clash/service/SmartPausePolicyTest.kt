@@ -9,6 +9,33 @@ import kotlin.test.assertTrue
 
 class SmartPausePolicyTest {
     @Test
+    fun wifiTrustUsesPhoneOrDefaultGatewayButNeverVpnDnsOrStaleEvidence() {
+        val wifi = PhysicalNetworkSnapshot(
+            7, 123, "wifi", listOf("172.20.15.40"), listOf("192.168.1.1"),
+            ipv4Gateways = listOf("172.20.8.1"),
+        )
+        for (rule in listOf("172.20.8.1", "172.20.8.0/24", "172.20.15.40", "172.20.8.0/21")) {
+            val config = SmartPauseConfig(true, listOf(rule))
+            val network = classifySmartPauseNetwork(wifi, config.trustedNetworks)
+            assertEquals(SmartPausePhysicalNetwork.TRUSTED_WIFI, network)
+            val policy = SmartPausePolicy()
+            assertEquals(SmartPauseDesiredState.PAUSED, policy.desiredState(config, SessionState.RUNNING, network, false))
+            policy.markManualResume(manualResumeTrusted(PausedResumeSource.USER, wifi, config))
+            assertEquals(SmartPauseDesiredState.RUNNING, policy.desiredState(config, SessionState.RUNNING, network, false))
+            assertFalse(manualResumeTrusted(PausedResumeSource.POLICY, wifi, config))
+            assertFalse(manualResumeTrusted(PausedResumeSource.USER, wifi.copy(transport = "cellular"), config))
+            assertFalse(manualResumeTrusted(PausedResumeSource.USER, wifi.copy(ipv4Addresses = emptyList()), config))
+        }
+        assertEquals(SmartPausePhysicalNetwork.UNTRUSTED_WIFI, classifySmartPauseNetwork(wifi, listOf("192.168.1.1")))
+        val info = com.follow.clash.service.modules.NetworkInfo()
+        val gateway = java.net.InetAddress.getByName("172.20.8.1")
+        info.observeLink(emptyList(), listOf(gateway), listOf(gateway, java.net.InetAddress.getByName("0.0.0.0")))
+        assertEquals(wifi.ipv4Gateways, info.ipv4Gateways)
+        info.observeLink(null, emptyList())
+        assertTrue(info.ipv4Gateways.isEmpty())
+    }
+
+    @Test
     fun explicitRestartDiscardsOldApplicationGraceWithoutBypassingLiveTriggers() {
         val config = SmartPauseConfig(true, listOf("192.168.100.0/24"),
             triggerApplications = listOf("app.a"))

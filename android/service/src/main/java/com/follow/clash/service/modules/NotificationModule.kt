@@ -5,13 +5,11 @@ import android.app.NotificationManager
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_REMOVE
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
-import androidx.core.graphics.drawable.toBitmap
 import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
@@ -24,6 +22,7 @@ import com.follow.clash.common.toPendingIntent
 import com.follow.clash.core.Core
 import com.follow.clash.service.R
 import com.follow.clash.service.State
+import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.getSpeedTrafficText
 import com.follow.clash.service.models.notificationStopData
@@ -41,7 +40,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-internal data class NotificationArtwork(val alias: String?, val icon: Bitmap?) {
+internal data class NotificationArtwork(val alias: String?, val icon: Int?) {
     val accent = NotificationModule.accentForAlias(alias)
 }
 
@@ -54,10 +53,15 @@ internal data class ExtendedNotificationParams(
     val artwork: NotificationArtwork,
 )
 
-private fun NotificationParams.extended(artwork: NotificationArtwork) = ExtendedNotificationParams(
-        title, stopText, onlyStatisticsProxy, Core.getSpeedTrafficText(onlyStatisticsProxy),
-        State.snapshot.notificationStopData(), artwork,
-    )
+internal fun NotificationParams.extended(
+    artwork: NotificationArtwork,
+    session: SessionSnapshot,
+    traffic: (Boolean) -> String = { Core.getSpeedTrafficText(it) },
+) = ExtendedNotificationParams(
+    title, stopText, onlyStatisticsProxy,
+    if (session.smartPaused) ServiceLabels.smartPaused else traffic(onlyStatisticsProxy),
+    session.notificationStopData(), artwork,
+)
 
 class NotificationModule(private val service: Service) : Module() {
     companion object {
@@ -77,15 +81,12 @@ class NotificationModule(private val service: Service) : Module() {
             val component = runCatching {
                 pm.getLaunchIntentForPackage(service.packageName)?.component
             }.getOrNull()
-            // Load the activity alias, not the package's fixed application icon.
-            // Keep an icon lookup failure from preventing VPN startup.
-            val bitmap = component?.let {
-                runCatching {
-                    val side = (48 * service.resources.displayMetrics.density).toInt().coerceIn(1, 144)
-                    pm.getActivityIcon(it).toBitmap(side, side, Bitmap.Config.ARGB_8888)
-                }.getOrNull()
-            }
-            return NotificationArtwork(component?.className, bitmap)
+            // Resolve the enabled launcher alias in the app package, including
+            // its adaptive icon. Never attach a second, end-of-row large icon.
+            val icon = component?.let {
+                runCatching { pm.getActivityInfo(it, 0).iconResource }.getOrNull()
+            }?.takeIf { it != 0 }
+            return NotificationArtwork(component?.className, icon)
         }
 
         fun showLoadingNotification(service: Service) {
@@ -94,10 +95,9 @@ class NotificationModule(private val service: Service) : Module() {
                 service,
                 GlobalState.NOTIFICATION_CHANNEL,
             ).apply {
-                setSmallIcon(R.drawable.ic_service)
                 val image = artwork(service)
+                setSmallIcon(image.icon ?: R.drawable.ic_service)
                 setColor(image.accent)
-                setLargeIcon(image.icon)
                 setContentTitle(ServiceLabels.brand)
                 setContentText(ServiceLabels.startingService)
                 setContentIntent(intent.toPendingIntent)
@@ -127,7 +127,7 @@ class NotificationModule(private val service: Service) : Module() {
             }
 
             val initial = artwork(service)
-            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initial), true)
+            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initial, State.snapshot), true)
             // The VPN runs in another process. Resolve the enabled alias only
             // at startup and on changes, never on the traffic ticker.
             val images = service.receiveBroadcastFlow {
@@ -137,19 +137,20 @@ class NotificationModule(private val service: Service) : Module() {
             val ticks = tickerFlow(REFRESH_INTERVAL_MILLIS).onEach {
                 Phase4Mark.emit("notification_tick")
             }
+            // Traffic sampling sleeps with the screen. Session transitions
+            // still refresh immediately, including pause while locked.
+            val refresh = combine(ticks, screenFlow) { _, screenOn -> screenOn }
+                .filter { it && !State.snapshot.smartPaused }
+                .onStart { emit(true) }
             combine(
-                ticks, State.notificationParamsFlow, screenFlow, images
-            ) { _, params, screenOn, image ->
-                if (screenOn && params != null) {
-                    Phase4Mark.emit("notification_evaluated", mapOf("screen_on" to true))
-                    params.extended(image)
-                } else {
-                    null
-                }
-            }.filter { params -> params != null }
+                refresh, State.notificationParamsFlow, images, State.notificationSession,
+            ) { _, params, image, session ->
+                Phase4Mark.emit("notification_evaluated", mapOf("screen_on" to isScreenOn()))
+                (params ?: NotificationParams()).extended(image, session)
+            }
                 .distinctUntilChanged()
                 .collect { params ->
-                    update(params!!)
+                    update(params)
                 }
         }
     }
@@ -168,7 +169,6 @@ class NotificationModule(private val service: Service) : Module() {
         NotificationCompat.Builder(
             service, GlobalState.NOTIFICATION_CHANNEL
         ).apply {
-            setSmallIcon(R.drawable.ic_service)
             setContentTitle(ServiceLabels.brand)
             setContentIntent(intent.toPendingIntent)
             setPriority(NotificationCompat.PRIORITY_LOW)
@@ -199,7 +199,7 @@ class NotificationModule(private val service: Service) : Module() {
         val notification = with(notificationBuilder) {
             setPriority(resolvePriority(forceForeground))
             setColor(params.artwork.accent)
-            setLargeIcon(params.artwork.icon)
+            setSmallIcon(params.artwork.icon ?: R.drawable.ic_service)
             setContentTitle(params.title)
             setContentText(params.contentText)
             clearActions()

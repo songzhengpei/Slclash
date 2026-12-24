@@ -108,7 +108,7 @@ internal data class ManualResumeStamp(
             ) return null
             val wifi = network?.takeIf {
                 manualResumeTrusted(PausedResumeSource.USER, it, config)
-            }?.let { hash("wifi:${it.networkId}:${it.ipv4Addresses.sorted()}") }
+            }?.let { hash("wifi:${it.networkId}:${it.ipv4Addresses.sorted()}:${it.ipv4Gateways.sorted()}") }
             val app = appSince?.takeIf { it > 0 && config.triggerApplications.isNotEmpty() }
                 ?.let { hash("app:$it") }
             if (wifi == null && app == null) return null

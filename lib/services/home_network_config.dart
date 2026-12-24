@@ -80,8 +80,23 @@ class HomeNetworkConfig {
     this.probeHost = '',
     this.probePort = 443,
     this.scopes = const [],
+    this.allProfiles = false,
+    this.autoTargets = true,
   });
-  final bool enabled, allowSubnets;
+  final bool enabled, allowSubnets, allProfiles, autoTargets;
+
+  factory HomeNetworkConfig.forDevice(
+    Map<String, dynamic>? saved,
+    Iterable<String> available,
+  ) {
+    final config = saved == null
+        ? const HomeNetworkConfig(allProfiles: true)
+        : HomeNetworkConfig.fromJson(saved);
+    return config.allProfiles
+        ? config.copyWith(scopes: available.toList())
+        : config;
+  }
+
   List<String> get activeTargets =>
       allowSubnets ? targets : targets.where((s) => !homeSubnet(s)).toList();
   bool get probeEnabled =>
@@ -98,6 +113,8 @@ class HomeNetworkConfig {
     String? probeHost,
     int? probePort,
     List<String>? scopes,
+    bool? allProfiles,
+    bool? autoTargets,
   }) => HomeNetworkConfig(
     enabled: enabled ?? this.enabled,
     allowSubnets: allowSubnets ?? this.allowSubnets,
@@ -106,6 +123,8 @@ class HomeNetworkConfig {
     probeHost: probeHost ?? this.probeHost,
     probePort: probePort ?? this.probePort,
     scopes: scopes ?? this.scopes,
+    allProfiles: allProfiles ?? this.allProfiles,
+    autoTargets: autoTargets ?? this.autoTargets,
   );
 
   Map<String, dynamic> toJson() => {
@@ -116,6 +135,8 @@ class HomeNetworkConfig {
     'probeHost': probeHost,
     'probePort': probePort,
     'scopes': scopes,
+    'allProfiles': allProfiles,
+    'autoTargets': autoTargets,
   };
 
   factory HomeNetworkConfig.fromJson(Map<String, dynamic> m) =>
@@ -127,6 +148,9 @@ class HomeNetworkConfig {
         probeHost: m['probeHost'] as String,
         probePort: m['probePort'] as int,
         scopes: List<String>.from(m['scopes'] as List),
+        allProfiles: m['allProfiles'] == true,
+        autoTargets:
+            m['autoTargets'] as bool? ?? (m['targets'] as List).isEmpty,
       );
 }
 
@@ -164,7 +188,8 @@ String bindHomeNetwork(
   if (saved == null ||
       scope == null ||
       saved['enabled'] != true ||
-      !(saved['scopes'] as List).contains(scope)) {
+      (saved['allProfiles'] != true &&
+          !(saved['scopes'] as List).contains(scope))) {
     return yaml;
   }
   final meta = jsonEncode({

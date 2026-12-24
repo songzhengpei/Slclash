@@ -24,14 +24,14 @@ void main() {
   });
 
   test('Mips is offered only on a supporting bundled core', () {
-    for (final version in ['', 'unknown', 'v1.19.29', '1.19.30']) {
+    for (final version in ['unknown', 'v1.19.29', '1.19.30']) {
       expect(tunStacksForMihomoVersion(version), [
         TunStack.gvisor,
         TunStack.system,
         TunStack.mixed,
       ]);
     }
-    for (final version in ['v1.19.31', '1.19.32', '1.19.33', '1.20.0', '2.0.0']) {
+    for (final version in ['', 'v1.19.31', '1.19.32', '1.19.33', '1.20.0', '2.0.0']) {
       expect(tunStacksForMihomoVersion(version), contains(TunStack.mips));
     }
   });

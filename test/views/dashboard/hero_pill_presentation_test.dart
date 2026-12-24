@@ -29,6 +29,12 @@ double _contrastRatio(Color foreground, Color background) {
 }
 
 void main() {
+  test('dashboard glow gains 25% without changing its pulse', () {
+    expect(HeroLivingPalette.bloomGain(0), 1.25);
+    expect(HeroLivingPalette.bloomGain(.5), closeTo(1.32 * 1.25, 1e-6));
+    expect(HeroLivingPalette.bloomGain(1), 1.25);
+  });
+
   HeroSession resolve({
     bool active = false,
     bool paused = false,

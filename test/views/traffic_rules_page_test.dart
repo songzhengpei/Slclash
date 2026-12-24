@@ -82,6 +82,11 @@ void main() {
     final control = find.byType(SurgeSegmentedControl<String>);
     final track = find.byType(SurgeSlidingTrack<String>);
     expect(track, findsOneWidget);
+    final title = find.text('代理模式');
+    expect(
+      tester.getTopLeft(control).dy - tester.getBottomLeft(title).dy,
+      lessThanOrEqualTo(16),
+    );
     expect(
       tester
           .widget<SurgeSegmentedControl<String>>(control)

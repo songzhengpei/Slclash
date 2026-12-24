@@ -41,17 +41,26 @@ internal class NetworkInfo {
         private set
     var ipv4List: List<String> = emptyList()
         private set
+    var ipv4Gateways: List<String> = emptyList()
+        private set
     var outboundAddresses: Set<String> = emptySet()
         private set
     val validation = NetworkValidationTracker()
 
     fun isAvailable(): Boolean = losingMs < System.currentTimeMillis()
 
-    fun observeLink(servers: List<InetAddress>?, addresses: List<InetAddress>) {
+    fun observeLink(
+        servers: List<InetAddress>?,
+        addresses: List<InetAddress>,
+        gateways: List<InetAddress> = emptyList(),
+    ) {
         // A null refresh can supersede the publication of a queued callback.
         // Keep its last confirmed DNS (even an empty list) and outbound path.
         // IPv4 trust always requires current evidence.
         ipv4List = addresses.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
+        ipv4Gateways = gateways.filterIsInstance<Inet4Address>()
+            .filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isMulticastAddress }
+            .mapNotNull { it.hostAddress }.distinct()
         if (servers == null) return
         dnsList = servers.toList()
         outboundAddresses = addresses.mapNotNull {
@@ -63,6 +72,7 @@ internal class NetworkInfo {
 private fun NetworkInfo.observeLink(properties: LinkProperties?) = observeLink(
     properties?.dnsServers,
     properties?.linkAddresses.orEmpty().map { it.address },
+    properties?.routes.orEmpty().filter { it.isDefaultRoute }.mapNotNull { it.gateway },
 )
 
 class NetworkObserveModule(private val service: Service) : Module() {
@@ -333,6 +343,7 @@ class NetworkObserveModule(private val service: Service) : Module() {
             networkId = physicalPrimary?.key?.networkHandle,
             transport = transport,
             ipv4Addresses = physicalPrimary?.value?.ipv4List ?: emptyList(),
+            ipv4Gateways = if (transport == "wifi") physicalPrimary?.value?.ipv4Gateways.orEmpty() else emptyList(),
             dnsServers = dnsList.orEmpty(),
             reason = updateReason,
             validation = physicalPrimary?.value?.validation?.state ?: NetworkValidationState(),

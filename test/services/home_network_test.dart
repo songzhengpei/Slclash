@@ -62,6 +62,28 @@ void main() {
       expect(HomeNetworkConfig.fromJson(saved).toJson(), enabled.toJson());
     },
   );
+  test('all profiles follows additions, old selections stay restricted', () {
+    const another = '72:abababababababababababababababab';
+    final initial = HomeNetworkConfig.forDevice(null, [scope]);
+    expect(initial.enabled, isFalse);
+    expect(initial.allProfiles, isTrue);
+    final all = {...saved, 'allProfiles': true};
+    expect(HomeNetworkConfig.forDevice(all, [scope, another]).scopes, [
+      scope,
+      another,
+    ]);
+    expect(bindHomeNetwork(yaml, another, all), endsWith(yaml));
+    expect(bindHomeNetwork(yaml, another, all), isNot(yaml));
+    expect(bindHomeNetwork(yaml, null, all), same(yaml));
+    final old = {...saved}
+      ..remove('allProfiles')
+      ..remove('autoTargets');
+    final restored = HomeNetworkConfig.forDevice(old, [scope, another]);
+    expect(restored.scopes, [scope]);
+    expect(restored.autoTargets, isFalse);
+    expect(bindHomeNetwork(yaml, another, old), same(yaml));
+  });
+
   test('only selected private, tailnet and named MagicDNS destinations', () {
     for (final s in [
       '100.64.0.1',

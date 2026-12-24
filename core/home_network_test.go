@@ -130,6 +130,16 @@ func TestHomeBindingRequiresCurrentSourceAndDeviceRevision(t *testing.T) {
 	if h.start(false) != "login" || h.live != nil {
 		t.Fatal("must not start an unauthorized server")
 	}
+	s.Scopes = nil
+	save()
+	if _, e := h.binding.settings(); e == nil {
+		t.Fatal("empty restricted selection granted access")
+	}
+	s.AllProfiles = true
+	save()
+	if _, e := h.binding.settings(); e != nil {
+		t.Fatal("all profiles should include newly added sources")
+	}
 	write(owner, testHomeRev)
 	if _, e := h.binding.settings(); e == nil {
 		t.Fatal("source replacement inherited access")

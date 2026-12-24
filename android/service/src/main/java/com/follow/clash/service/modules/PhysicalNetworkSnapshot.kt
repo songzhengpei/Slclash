@@ -28,6 +28,7 @@ data class PhysicalNetworkSnapshot(
     val outboundNetworkId: Long? = null,
     val outboundAddresses: Set<String> = emptySet(),
     val outboundValidation: NetworkValidationState? = null,
+    val ipv4Gateways: List<String> = emptyList(),
 ) {
     // Only current, local IPv4 evidence can contribute to trusted LAN policy.
     val isKnown: Boolean get() = networkId != null && ipv4Addresses.isNotEmpty()

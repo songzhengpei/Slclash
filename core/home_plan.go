@@ -44,6 +44,7 @@ type homeSettings struct {
 	ProbeHost    string
 	ProbePort    uint16
 	Scopes       []string
+	AllProfiles  bool
 	AllowSubnets *bool
 }
 
@@ -113,7 +114,7 @@ func (b homeBinding) settings() (homeSettings, error) {
 	var s homeSettings
 	buf, err := os.ReadFile(filepath.Join(homeRoot(), "settings.json"))
 	if err != nil || json.Unmarshal(buf, &s) != nil || !s.Enabled || s.Revision != b.Revision ||
-		!slices.Contains(s.Scopes, b.Scope) || !slices.Equal(s.activeTargets(), b.Targets) ||
+		(!s.AllProfiles && !slices.Contains(s.Scopes, b.Scope)) || !slices.Equal(s.activeTargets(), b.Targets) ||
 		!homeLabel.MatchString(s.Hostname) || (s.ProbeHost != "" && s.ProbePort == 0) {
 		return s, errHome
 	}

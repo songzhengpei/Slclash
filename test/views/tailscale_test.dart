@@ -35,6 +35,7 @@ class _Network extends Fake implements HomeNetworkService {
   Future<HomeNetworkSnapshot> read() async {
     reads++;
     return HomeNetworkSnapshot(
+      revision: 'revision-$saves',
       config: config,
       status: status,
       hasIdentity: identity,
@@ -54,10 +55,18 @@ class _Network extends Fake implements HomeNetworkService {
   }
 
   @override
-  Future<void> save(HomeNetworkConfig config) async {
+  Future<void> save(
+    HomeNetworkConfig config, {
+    String? expectedRevision,
+  }) async {
+    if (expectedRevision != null && expectedRevision != 'revision-$saves') {
+      throw const HomeNetworkException('apply');
+    }
     saves++;
     this.config = config;
-    status = config.enabled ? 'connecting' : 'off';
+    if (status != 'connected' || !config.enabled) {
+      status = config.enabled ? 'connecting' : 'off';
+    }
   }
 
   @override
@@ -146,6 +155,22 @@ Future<void> _press(WidgetTester tester, String label) async {
 }
 
 void main() {
+  test('discovery waits for login and respects manual choices', () async {
+    final service = _Network()
+      ..identity = true
+      ..routes = ['192.168.55.0/24']
+      ..config = const HomeNetworkConfig(enabled: true, scopes: ['current'])
+      ..status = 'connecting';
+    expect((await service.read()).automaticSelection, isNull);
+    service.status = 'connected';
+    service.config = service.config.copyWith(allowSubnets: false);
+    expect((await service.read()).automaticSelection, isNull);
+    service.config = _config.copyWith(enabled: true);
+    expect((await service.read()).automaticSelection, isNull);
+    service.config = const HomeNetworkConfig(scopes: ['current']);
+    expect((await service.read()).automaticSelection, isNull);
+  });
+
   testWidgets(
     'authorization is unavailable before startup or in non-rule mode',
     (tester) async {
@@ -225,18 +250,67 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('已连接'), findsOneWidget);
-      expect(find.text('选择网段'), findsOneWidget);
-      expect(service.config.targets, isEmpty);
-      await _press(tester, '目标地址');
-      await _press(tester, '192.168.55.0/24');
-      await _press(tester, '保存');
+      expect(service.saves, 2);
       expect(service.config.targets, ['192.168.55.0/24']);
+      await tester.pump();
+      expect(find.text('192.168.55.0/24'), findsOneWidget);
       await _press(tester, '访问家庭子网');
       expect(service.config.activeTargets, isEmpty);
       await _press(tester, '随代理连接');
       await _press(tester, '随代理连接');
       expect(service.logins, 1);
       expect(service.config.targets, ['192.168.55.0/24']);
+    },
+  );
+
+  testWidgets('pending identities can retry without leaving the page', (
+    tester,
+  ) async {
+    final service = _Network()
+      ..identity = true
+      ..config = _config.copyWith(enabled: true)
+      ..status = 'connecting';
+    await _mount(tester, service);
+    await _press(tester, 'Tailscale 账号');
+    expect(service.logins, 1);
+    service.status = 'paused';
+    service.running = false;
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await _press(tester, 'Tailscale 账号');
+    expect(service.logins, 1);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+    'only discovered home routes are selected and clearing is sticky',
+    (tester) async {
+      final service = _Network()
+        ..identity = true
+        ..config = HomeNetworkConfig.forDevice(null, [
+          'current',
+          'other',
+        ]).copyWith(enabled: true)
+        ..routes = [
+          '0.0.0.0/0',
+          '8.8.8.0/24',
+          '100.64.0.0/10',
+          '192.168.55.0/24',
+          '192.168.55.0/24',
+        ]
+        ..status = 'connected';
+      await _mount(tester, service);
+      expect(find.text('全部订阅'), findsOneWidget);
+      expect(service.config.targets, ['192.168.55.0/24']);
+      await _press(tester, '目标地址');
+      await tester.tap(find.byTooltip('删除地址'));
+      await tester.pumpAndSettle();
+      await _press(tester, '保存');
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(service.config.targets, isEmpty);
+      expect(service.config.autoTargets, isFalse);
+      expect(service.saves, 2);
     },
   );
 
@@ -251,11 +325,11 @@ void main() {
       await _press(tester, '重新登录');
       expect(service.logins, 1);
       expect(find.byType(TextField), findsNothing);
-      await _press(tester, '本机身份');
+      await _press(tester, '注销账号');
       await _press(tester, '取消');
       expect(service.removed, 0);
-      await _press(tester, '本机身份');
-      await _press(tester, '移除');
+      await _press(tester, '注销账号');
+      await _press(tester, '注销');
       expect(service.removed, 1);
       expect(service.config.enabled, isFalse);
       expect(service.config.targets, _config.targets);
@@ -351,6 +425,12 @@ void main() {
       await _press(tester, 'Home');
       await _press(tester, 'Save');
       expect(service.config.scopes, ['current', 'other']);
+      expect(service.config.allProfiles, isTrue);
+      await _press(tester, 'Allowed profiles');
+      await _press(tester, 'Home');
+      await _press(tester, 'Save');
+      expect(service.config.allProfiles, isFalse);
+      expect(service.config.scopes, ['current']);
       await _press(tester, 'Device name');
       await tester.enterText(find.byType(TextField), 'home-phone');
       await _press(tester, 'Save');

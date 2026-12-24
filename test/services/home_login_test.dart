@@ -35,6 +35,30 @@ void main() {
       expect(opened, hasLength(1));
     },
   );
+  test(
+    'transient IPC loss retries and missing sign-in link times out',
+    () async {
+      var count = 0;
+      await openHomeLogin(
+        () => true,
+        (_) async => ++count == 1 ? 'unavailable' : link,
+        (_) async => true,
+        delay: Duration.zero,
+      );
+      expect(count, 2);
+      await expectLater(
+        openHomeLogin(
+          () => true,
+          (_) async => 'connecting',
+          (_) async => fail('missing link'),
+          delay: Duration.zero,
+        ),
+        throwsA(
+          isA<HomeNetworkException>().having((e) => e.code, 'code', 'timeout'),
+        ),
+      );
+    },
+  );
   test('foreign and malformed login targets never reach the browser', () async {
     for (final bad in [
       'http://login.tailscale.com/a/token',

@@ -137,10 +137,11 @@ enum ProxiesSortType { none, delay, name }
 
 enum TunStack { gvisor, system, mixed, mips }
 
-// Mips was introduced in Mihomo 1.19.31. Unknown build metadata must not
-// offer a stack that an older bundled core cannot start.
+// A local Profile build may omit the release metadata. The bundled core
+// already uses Mips by default. Keep the gate for explicit older versions.
 List<TunStack> tunStacksForMihomoVersion(String version) {
-  final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$').firstMatch(version);
+  if (version.trim().isEmpty) return TunStack.values;
+  final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)$').firstMatch(version.trim());
   final parts = match == null
       ? null
       : [for (var i = 1; i <= 3; i++) int.parse(match.group(i)!)];

@@ -20,6 +20,10 @@ class HeroLivingPalette {
     required this.ambientShadowColor,
   });
 
+  // Use one multiplier for both themes and the full arrival animation.
+  static double bloomGain(double arrival) =>
+      1.25 * (1 + .16 * (1 - math.cos(2 * math.pi * arrival)));
+
   final Color bloom;
   final Color baseTop;
   final Color baseMid;
@@ -353,7 +357,7 @@ class _CeramicSurfacePainter extends CustomPainter {
 
     // Extend the same radial falloff behind the control plates.
     final dark = palette.baseMid.computeLuminance() < .5;
-    final gain = 1 + .16 * (1 - math.cos(2 * math.pi * arrival.value));
+    final gain = HeroLivingPalette.bloomGain(arrival.value);
     final tint = Color.lerp(palette.bloom, Colors.white, dark ? .15 : .24)!;
     Color light(double value) => tint.withValues(alpha: value * gain);
     canvas.save();

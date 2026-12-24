@@ -97,7 +97,7 @@ class _ModeCard extends ConsumerWidget {
     final reset = data.reset('mode');
     final selected = live ? ref.watch(effectiveModeProvider).name : mode.value;
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 9),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -118,16 +118,14 @@ class _ModeCard extends ConsumerWidget {
                   ],
                 ),
               ),
-              if (reset == null)
-                const SizedBox(height: kMinInteractiveDimension)
-              else
+              const SizedBox(height: kMinInteractiveDimension),
+              if (reset != null)
                 TextButton(
                   onPressed: reset,
                   child: Text(t(data.resetLabel, 'Reset')),
                 ),
             ],
           ),
-          const SizedBox(height: 12),
           SurgeSegmentedControl<String>(
             value: selected,
             height: 50,
