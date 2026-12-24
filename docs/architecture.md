@@ -4,8 +4,9 @@
 
 - Android `VpnService` 配置地址、路由、应用范围和 MTU，将 TUN 文件描述符交给 Go。Go 包装层接入 Mihomo TUN 栈，并通过原生回调保护出站 socket，避免这些连接再次进入 VPN。
 - Mihomo 处理 DNS、规则和策略组，建立出站连接并转发 TCP/UDP。Flutter 通过 Android 服务管理配置、会话和运行状态。
-- Android 原生服务确认 VPN 会话。虚拟网卡建立且 TUN 启动后，原生服务生成 [VpnReceipt](../android/service/src/main/java/com/follow/clash/service/VpnReceipt.kt)。Flutter 重建时同步原生会话，[校验回执](../lib/services/settings/vpn_receipt.dart)时只接受与当前运行会话匹配的结果。诊断运行中的 VPN 时分别确认服务、TUN 和业务请求的连通性。
+- Android 原生服务确认 VPN 会话。虚拟网卡建立且 TUN 启动后，原生服务生成 [VpnReceipt](../android/service/src/main/java/com/follow/clash/service/VpnReceipt.kt)。Flutter 重建时同步原生会话，[校验回执](../lib/services/settings/vpn_receipt.dart)时只接受与当前运行会话匹配的结果。排查时按 [TUN 契约](android-tun-contract.md)分别确认服务、接管和业务连通性。
 - 策略组、代理选择和检测从内核运行时读取数据。使用 `getRuntimeLeafProxies()` 获取包含 Provider 节点的叶子列表。
+- 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。排查现场记录见[运行体检](beta-diagnostics.md)。
 
 入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [RemoteService](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
 
@@ -32,7 +33,6 @@
 ## 订阅源与备份
 
 - 选择订阅后，由 [CoreManager](../lib/manager/core_manager.dart) 触发一次[订阅切换](../lib/services/providers/profile_switch.dart)。同一运行版本的页面和恢复请求共享结果。配置提交后等待来源与分组就绪，失败不自动重复提交。再次选择同一订阅也按新的运行版本区分。
-
 - [整份订阅下载](../lib/models/profile.dart)要求最终响应为 HTTP 200 且不含 `Content-Range`。不符合条件的响应即使正文是合法 YAML，也会在读取配额、暂存文件前被拒绝。其他下载入口保留各自的响应规则。
 - 新增、替换和删除订阅时，[源文件事务](../lib/services/profile_source_journal.dart)先在同卷保存撤销材料，再将提交凭据与订阅行写入同一 SQLite 事务。首次导入、改网址、删除及同 ID 重建都会更换来源标记，同网址刷新保留原标记。
 - 冷启动先恢复未结的源文件事务，再处理备份导入恢复。按凭据确认提交结果，未提交时恢复原文件和标记，已提交时核对新文件并完成标记更新。无法确认时保留材料并停止后续处理。原生最后成功运行版本另行管理。
@@ -59,23 +59,22 @@
 
 入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
 
-## 仪表盘与离页更新
+## 离页与恢复
 
-[界面计时器](../lib/providers/actions/setup_action.dart)由前台状态、会话和页签共同决定。仪表盘每秒获取流量，弹层遮挡时只暂停底层装饰动画和曲线补间。切到其他主页后运行时长每 5 秒更新一次，返回仪表盘后旧请求不可回填。[组件和统计口径](dashboard.md)单独说明速率、累计、内核内存与服务进程 RSS。
+- 仪表盘按前台状态、会话和页签控制采样。遮挡、切页、暂停与停止的区别见[更新与恢复](dashboard.md#更新与恢复)。
+- [订阅相对时间](../lib/views/profiles/profile_labels.dart)仅在前台配置页可见时计时，文字不变时跳过重绘，重新可见立即校正。
+- [日志页](../lib/views/logs.dart)首次布局定位到末尾，保持原顺序，之后按筛选和暂停跟随状态更新。手机日志页与 MCP 通过独立租约共享内核日志流。
 
-[订阅相对时间](../lib/views/profiles/profile_labels.dart)仅在前台配置页可见时计时，文字不变时跳过重绘。[日志页](../lib/views/logs.dart)首次布局定位到末尾，之后按当前筛选和跟随状态更新。
+## 媒体检测
 
-## 媒体检测与界面
+- 进入页面和切项只加载目标与缓存。冷启动直达当前订阅时，优先使用已确认归属的运行时节点，缺失时按代理页流程准备并保护现有 VPN。Provider 文件缓存数量不代表运行时节点数。非当前订阅和普通文件按自身配置解析。加载失败不能报零。
+- GPT、YouTube 和健康检测各自运行和缓存。手动检测期间锁定参数，并发范围 1–10。健康定时观测独立调度，复用有效缓存并跳过冷却节点。切换订阅、清理单项或取消后，迟到响应不得覆盖新结果。
+- 摘要只计有效样本。GPT 统计识别出地区的节点，trace 的 clean 表示地区通过内置规则，不能据此判断账号登录或对话可用。GPT 与 YouTube 各读本项 `region`，用[本地地区表](../lib/views/profiles/media_check_region.dart)显示名称，避免共享 `regionText` 串项。
+- YouTube 分开解释页面响应、地区、Premium 和推断。只统计明确 CN 且确认送中的节点。正文里的 google.cn 只算推断，GL 是解析依据，Premium 不可用仍保留原地区。排序和缓存期限沿用原候选分组，读取历史样本时重新判定。
+- 健康摘要统计历史稳定节点。达标率需结合样本数，一次成功可显示 100%，稳定性仍按历史判据计算。
 
-- GPT、YouTube 和健康检测各自独立运行。进入页面或切换模式只加载目标与缓存。手动检测期间锁定参数，并发范围为 1–10。健康定时观测独立调度，复用有效缓存并跳过冷却中的节点。清理单项缓存或取消操作后，旧响应不得写回。
-- GPT 的 trace 只观测请求地区。clean 表示地区通过内置规则，无法证明账号可登录或完整对话可用。
-- YouTube 页面响应、地区、Premium 标记与推断分开解释。仅明确的 CN 地区与确认状态一致时计数。正文中的 google.cn 字样只算推断，Premium 不可用仍保留原地区。历史排序和缓存期限沿用原候选分组，原样本在读取时重新判定。
-- 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。
-- UI 使用 Material `TextTheme` 和 `SurgeTypography` 语义角色。修改全局字阶从主题定义入手，组件沿用现有角色。
-
-入口：[媒体检测回归](../test/views/profiles/media_check_test.dart) · [字体主题](../lib/theme/typography/) · [字体检查](../test/theme/typography/)
+[页面与缓存回归](../test/views/profiles/media_check_test.dart) · [地区解析](../test/views/profiles/media_check_region_test.dart) · [观测调度](../test/providers/health_observation_test.dart)
 
 ## MCP 控制面
 
-[SlClash MCP](mcp.md) 默认关闭，使用 Streamable HTTP 的 `POST /mcp` 返回 JSON。端口、监听选项与密钥仅保存在本机，不进入统一备份。
-配置覆写复用 `ConfigOverrides` 和 `SettingsApplyQueue` 单写者通道，不改订阅原文。手机日志页和 MCP 通过独立租约共享内核日志流。服务关闭时跳过自动网卡枚举。允许局域网访问时，[设置页](../lib/views/mcp_settings.dart)单独按需读取预览地址，退出后释放。
+[SlClash MCP](mcp.md) 默认关闭。端口、监听选项与密钥只保存在本机，不进入统一备份。覆写复用 `ConfigOverrides` 和 `SettingsApplyQueue` 单写者通道，保留订阅原文。地址预览与自动枚举见[局域网接入](mcp.md#三步局域网接入)，工具注册与权限见[开发约束](mcp.md#开发约束)。

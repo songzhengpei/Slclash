@@ -1,12 +1,43 @@
-<p align="center"><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
+<p align="center">
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
+</p>
 
 # SlClash
 
-SlClash 是基于 [FlClash](https://github.com/chen08209/FlClash) 和 [Mihomo](https://github.com/MetaCubeX/mihomo) 的 Android 代理客户端，仅支持 `arm64-v8a`。从仪表盘启停 VPN、切换策略组和节点，查看流量经过了哪里。
+SlClash 是基于 [FlClash](https://github.com/chen08209/FlClash) 与 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续裁剪、重构和重新设计的 Android 代理客户端。
 
-[下载正式版](https://github.com/songzhengpei/Slclash/releases/latest) · [所有版本与 Beta](https://github.com/songzhengpei/Slclash/releases) · [文档](docs/README.md) · [反馈问题](https://github.com/songzhengpei/Slclash/issues)
+它只做 Android，只维护 `arm64-v8a`。我们不想再做一个仅仅“能把 Mihomo 跑起来”的外壳，而是希望维护一款自己愿意长期依赖、持续审视细节，并认真对待性能、功耗和交互体验的移动端客户端。
+
+## 我们围绕 Mihomo 做什么
+
+SlClash 的使命，是在 Android 上可靠承载 Mihomo 的完整语义，而不是在内核之上再发明一套私有的“简化代理语义”。
+
+Mihomo 的配置、Provider、策略组、规则和运行时状态，既是能力来源，也是 SlClash 判断真实状态的依据。只要一份配置能够被当前版本的 Mihomo 裸核运行，SlClash 的目标就是不改写其语义地接纳它，并把 Provider 节点、策略组和规则纳入同一条运行链路。Mihomo 随版本新增或调整配置字段、协议与运行时能力后，我们会在完成 Android 生命周期和兼容性验证后持续跟进，而不是另造一套不兼容的替代方案。
+
+这也定义了项目的边界：
+
+- Mihomo 负责代理内核、规则引擎与配置语义；SlClash 负责 Android 上的可靠承载、移动交互、生命周期、性能、订阅工作流和可观察性。
+- 完整承载 Mihomo 语义是长期方向。我们会努力提高覆盖度，但不会用“天然、即时 100% 支持未来所有功能”这样的口号替代验证和维护。
+- 项目只维护 Android 与 `arm64-v8a`，不重新建设桌面端、系统托盘、桌面热键、桌面系统代理或发行版包装。真实的跨平台需求，则通过与成熟桌面客户端兼容的数据迁移能力来解决。
+- 统一订阅中心属于订阅整理、迁移和恢复能力，不改变也不替代 Mihomo 的内核语义。
+
+## 维护与反馈
+
+SlClash 仍在持续维护。真实设备上的稳定性、兼容性和日常体验，是我们最关心的反馈。
+
+欢迎通过 [GitHub Issues](https://github.com/songzhengpei/Slclash/issues) 或邮件 [nudymanu@gmail.com](mailto:nudymanu@gmail.com) 联系我。明确的故障、兼容问题和体验不足会继续修复；新功能不会机械地照单添加，而会结合 Mihomo 语义一致性、Android 项目边界、长期维护成本和真实需求具体评估。
+
+## 项目背景
+
+Android 上围绕 Mihomo 的客户端并不少，但数量不等于精品。我们仍然缺少一款自己愿意长期依赖、每天打开也不会厌倦的客户端：代理切换要可靠，启动要顺畅，后台要克制，内存与耗电要合理，界面也要经得起长期使用。
+
+因此，SlClash 不以堆叠功能数量为目标。性能、省电和内存控制不是发布之后才补做的优化，而是功能本身；一次不必要的刷新、一个没有边界的后台任务、一段网络切换后的陈旧状态，都属于需要认真处理的产品问题。
+
+我们也把审美当作工程的一部分。专业工具可以保持足够的信息密度，同时拥有清晰的层级、克制的材质和舒适的触控路径。SlClash 希望做一套经得起时间考验、又能随着设计语言持续演进的界面，而不是停留在“功能能用即可”的工程面板。
 
 ## 界面预览
+
+灰黑单色主题，上排为浅色，下排为深色。预览由 SlClash 的 Flutter 组件渲染，订阅、节点、地址和读数均为示例。
 
 <p align="center">
   <img src="docs/images/readme/dashboard.png" width="32%" alt="已连接的仪表盘与流量趋势">
@@ -20,36 +51,72 @@ SlClash 是基于 [FlClash](https://github.com/chen08209/FlClash) 和 [Mihomo](h
   <img src="docs/images/readme/media.png" width="32%" alt="GPT 地区检测结果">
 </p>
 
-上排为灰黑单色浅色，下排为同一主题的深色。预览由当前 `beta` 的 Flutter 组件渲染，订阅、节点、地址与读数均为示例。已发布版本的界面可能有所不同。
+## 统一订阅中心：把短期入口变成可长期维护的订阅资产
 
-## 第一次使用
+现实中的订阅并不总是一个可以保存多年、始终有效的 URL。阅后即焚链接、多个机场订阅、自建节点、外部 Provider，以及不断变化或失效的入口，往往同时存在。它们分散在手机、桌面和不同备份中之后，重新整理、迁移和恢复的成本会越来越高。
 
-1. 在 **配置** 页打开订阅管理，通过链接、二维码或本地文件导入配置，选择要使用的订阅。
-2. 在 **代理** 页展开策略组，查看节点、测试延迟并选择出口。动态下载的 Provider 节点会随运行配置载入。
-3. 回到 **仪表盘**，选择规则、直连或全局模式，点「启动」并确认 Android VPN 授权。连接后点流量趋势可查看详情，长按曲线可查某一秒的读数。
+[Mihomo Subscription Vault](https://github.com/songzhengpei/mihomo-subscription-vault) 正是为此设计的私人订阅快照中心。它目前已经以 MIT 协议开放源代码，使用 Cloudflare Workers + R2 部署，可将不同格式和生命周期的上游来源整理为固定的 Provider 地址，并保留不可变版本、历史回滚和完整备份导出能力。客户端只需要保存稳定入口，不必反复追逐短期上游链接。
 
-## 日常使用
+同一条 Provider 地址可以供 SlClash、Clash Verge Rev、OpenClash 等 Mihomo 客户端使用；中心导出的订阅归档也可以直接通过 SlClash 的恢复入口导入。再结合 Clash Verge Rev 备份兼容能力，就形成了 SlClash、Clash Verge Rev 与统一订阅中心之间清晰的迁移和备份路径。
 
-| 想做什么 | 从哪里开始 |
-| --- | --- |
-| 整理首页 | 长按仪表盘下方的组件进入编辑。9 个组件可选，默认显示 7 个。点卡面替换，按住拖动排序，完成后保存。 |
-| 在特定网络或应用中暂停 | 在「工具 → 网络与 VPN」设置智能暂停。可按可信 IP/CIDR 或前台应用触发。手动恢复会暂时抑制自动暂停，手动停止会结束会话。 |
-| 按应用分流 | 在「工具 → 分应用代理」选择 VPN 接管范围，在「流量与规则」检查生效模式与规则。 |
-| 检查节点 | 在「配置 → 流媒体检测」选择 GPT、YouTube 或健康，再点「开始」。打开页面和切换项目均不触发手动检测。三项独立缓存，健康定时观测可单独开启。GPT 地区结果不能保证账号可用。 |
-| 排查连接 | 在「工具」查看请求、连接、资源和日志。Beta 和标准 Profile 可选用[本地运行体检](docs/beta-diagnostics.md)。需要外部工具时可配置默认关闭的 [MCP 服务](docs/mcp.md)。 |
+这个中心面向私有部署：订阅地址、访问令牌和节点资产应当掌握在使用者自己的 Cloudflare 环境中。项目已经公开，可以直接查看实现并自行部署；后续仍会继续完善格式兼容、恢复行为和跨客户端工作流。
 
-## 配置与迁移
+## 为什么要兼容 Clash Verge Rev 备份
 
-Mihomo 负责协议、规则匹配与策略组。SlClash 管理 Android VPN 会话、订阅和运行配置。可在手机上查看生效 YAML，按订阅添加规则、策略组或脚本。全局与单订阅覆写的边界见[运行架构](docs/architecture.md)。
+[Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 已经是一款成熟而优秀的桌面客户端，在界面、功能、兼容性和资源管理上都有扎实积累。SlClash 没有必要在复杂的桌面环境中重复建设同一套能力，但手机和桌面也不应该各自维护一份互不相通的订阅。
 
-支持本地与 WebDAV 备份。与 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 双向迁移订阅时，WebDAV 共用 `/clash-verge-rev-backup` 目录。只恢复订阅可保留本机应用设置、脚本和自定义规则。更换设备前，请保留原备份并核对恢复范围。
+因此，SlClash 可以导入 Clash Verge Rev 的订阅备份，SlClash 导出的订阅母包也可以导入 Clash Verge Rev，实现手机与桌面之间的双向订阅迁移。
 
-需要在多台设备间共用订阅时，可自行部署 [Mihomo Subscription Vault](https://github.com/songzhengpei/mihomo-subscription-vault)。它通过 Cloudflare Workers 和 R2 保存订阅快照，提供固定 Provider 地址与可在 SlClash 恢复的归档。
+WebDAV 备份沿用 Clash Verge Rev 使用的 `/clash-verge-rev-backup` 目录约定，让跨客户端备份共享同一个明确入口，而不是再制造一套孤立目录。恢复订阅时，SlClash 只更新相关订阅数据，并保护应用设置、脚本、规则和自定义策略组，避免一次迁移误伤其他本地状态。
 
-## 开发与反馈
+## 为手机重新设计，而不是简单换色
 
-日常开发在 `beta`，正式版从 `main` 发布。参阅[开发与发布](docs/development.md)、[代码与测试地图](docs/repo-map.md)和[界面验收基线](docs/ui-renewal.md#动效与性能)。
+FlClash 为项目提供了优秀的跨平台与 Material You 基础；SlClash 则选择把设计资源集中到 Android 手机这一种形态上。我们保留代理客户端需要的信息密度，同时重新组织启动、暂停、恢复、模式切换、订阅选择、策略组选择和流量观察等高频路径，让常用操作离手指更近，让状态变化更容易确认。
 
-可通过 [Issues](https://github.com/songzhengpei/Slclash/issues) 或 [邮件](mailto:nudymanu@gmail.com) 反馈。请附应用版本、Android 版本、复现步骤和预期结果。公开截图或日志前请移除订阅链接、密钥、节点名和真实地址。
+界面使用统一的圆角、间距、字阶、语义状态色和模块化卡片体系。仪表盘、代理、配置、工具、底部导航、弹层和对话框不是彼此独立的页面拼装，而是共享同一套视觉与交互语言。重要状态醒目但不过度喧闹，次要信息保持可查而不争夺注意力，触控区域和页面节奏也围绕单手使用持续调整。
 
-感谢 FlClash、Mihomo 及社区贡献者。项目采用 [GNU GPL v3](LICENSE)。
+浅色、深色、纯黑、动态色和自定义主题并非简单反色：卡片层级、边框、填充、状态色、图表、导航与系统栏会共同响应主题。以后我们仍会持续打磨系统材质、信息密度和模块化展示，做一套经常使用也不显疲惫、版本更新后仍有新鲜感的界面。
+
+## 性能、省电与内存是功能本身
+
+SlClash 做过的大量优化，并不是一句笼统的“轻量化”口号，而是对平台范围、刷新调度、缓存边界、页面重建、网络切换和 VPN 生命周期逐项收紧：
+
+- **平台裁剪：** 只保留 Android 与 `arm64-v8a`，移除桌面平台、系统托盘、桌面热键、桌面系统代理、Rust IPC 和发行版包装等无关链路，减少构建体积与运行复杂度。
+- **按页面和生命周期调度：** 首页流量探测仅在服务运行、页面可见且应用处于前台时工作；日志和请求采用推送与批量刷新，高频数据使用固定长度缓存、节流和防抖，避免后台空转和全局 UI 连续重建。
+- **空闲启动更克制：** 服务未运行时，冷启动不再为了界面展示提前拉起远程核心进程。Phase 4 的一台实测设备上，这条路径避免了约 45 MB 的远程进程 PSS；这是特定设备基线，不包装成所有设备都相同的宣传数字。
+- **重建范围可控：** 高频运行状态被隔离到真正依赖它的组件；无收益的周期刷新已移除。项目使用真实 `FrameTiming` 审计页面流畅度，也不会为了表面上的切页速度，无条件让所有离屏页面常驻内存。
+- **代理选择即时而稳定：** 选择节点后界面立即反馈，同一策略组的连续操作独立防抖，不同组互不阻塞；运行时 Provider 节点、所有权校验和快照新鲜度共同避免陈旧数据覆盖最新选择。
+- **VPN 生命周期少做无用功：** 原生层是 VPN 状态的权威来源。运行中重新连接会复用现有远程进程、会话与 TUN，避免重复启动；智能暂停只移除 TUN 并保留会话与核心，离开可信网络后无需完整冷启动。
+- **网络与检测有明确边界：** 网络切换会更新本地状态、清理陈旧连接并抑制短时间重复触发；健康检测使用并发上限、结果缓存和慢节点冷却，避免反复测试已经失效或处于冷却期的节点。
+
+项目提供基于真实 Android 设备的 Phase 4 性能审计工具，覆盖启动、内存、导航、代理组、IPC、VPN 生命周期和后台行为；详见 [性能测试说明](tools/perf/README.md)。完整文档索引见 [docs/README.md](docs/README.md)。
+
+## 围绕真实使用场景的功能
+
+### 智能暂停
+
+连接到家庭、公司、旁路由等可信 IP/CIDR 网络时自动暂停 VPN，离开后自动恢复。它带有防抖、重复操作保护和会话级手动恢复保护，避免自动状态与用户操作互相争抢。
+
+### 独立的流媒体与健康检测
+
+GPT、YouTube 和健康检测是三个独立模式。打开页面不会自动发起检测，运行一种模式也不会连带触发其他模式。结果按模式缓存，健康检测还会复用缓存，并冷却连续超时或高延迟节点。
+
+检测节点来自 Mihomo 运行时的真实叶子节点数据，包括 Provider 下载的节点，而不是只搜索静态配置文件。
+
+### 订阅、代理与资源管理
+
+代理页支持策略组展开、节点选择、单节点与整组延迟检测；配置页集中展示订阅状态并提供直接管理入口；资源页负责 GEOIP、GEOSITE、MMDB、ASN 及更新计划。网络概览则汇集实时速率、流量趋势、常用站点延迟和路由区域提示，让运行状态能够被看见和判断。
+
+更多能力仍在开发中，但每一项新增功能都会先回答两个问题：它是否符合 Mihomo 的原始语义，以及它是否真正改善 Android 上的长期使用体验。
+
+## 获取
+
+正式版和测试版安装包见 [GitHub Releases](https://github.com/songzhengpei/Slclash/releases)。
+
+本项目仅支持 Android `arm64-v8a`。自行构建前请阅读 [构建与发布说明](docs/development.md)，仓库协作规则见 [`AGENTS.md`](AGENTS.md)；README 不展开个人开发环境中的 SDK 路径。
+
+## 致谢
+
+SlClash 建立在 [FlClash](https://github.com/chen08209/FlClash) 的跨平台、Material You 项目基础，以及 [Mihomo](https://github.com/MetaCubeX/mihomo) / Clash.Meta 生态之上。
+
+感谢原项目作者和社区长期提供的内核、客户端基础与公开讨论。FlClash 选择服务多平台，SlClash 选择把 Android 与 `arm64-v8a` 做深；这不是对原项目的否定，而是在同一基础上针对不同使用场景做出的取舍。

@@ -41,7 +41,9 @@ Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调�
 
 默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
 
-Debug、Profile、Beta 和正式版共用定版界面。用 `flutter build apk --profile --target-platform android-arm64` 构建实机对照包，覆盖前核对签名、版本码和 VPN 状态。参见[界面交付与评审](ui-renewal.md)。[运行体检](beta-diagnostics.md)仅向标准 Profile 和满足包名、签名与渠道条件的 Beta 开放。调试签名的本地 release 不能验证正式覆盖安装。
+Debug、Profile、Beta 和正式版共用定版界面。用 `flutter build apk --profile --target-platform android-arm64` 构建实机对照包，覆盖前核对包名、签名和 VPN 状态，用 `--build-number` 指定高于已装包的版本码。记录源码提交、构建参数与 APK 摘要，按[界面规范](ui-guidelines.md#实机评审)验收。
+
+首装验证可追加 `--android-project-arg=slclashIsolatedProfile=true`，确认包名后缀 `.qa17.profile`。不清空日常数据，验证后只移除本轮创建的隔离包。[运行体检](beta-diagnostics.md)仅向标准 Profile 和满足包名、签名与渠道条件的 Beta 开放。调试签名的本地 release 不能验证正式覆盖安装。
 
 ## 脚本与维护工具
 
@@ -68,13 +70,14 @@ flutter test test/views/profiles/media_check_test.dart
 flutter test test/build_channel_contract_test.dart test/services/diagnostics/beta_diagnostics_test.dart
 ```
 
-- 改动生成模型、Provider 或数据库 schema 时，先执行 `flutter pub get`，再执行 `dart run build_runner build --delete-conflicting-outputs`。
-- Android 服务可在 `android/` 运行 `.\gradlew.bat :service:testDebugUnitTest`。
-- 改动 Go 依赖时，在 `core/` 运行 `go mod tidy`。配置回归需要先由 Flutter 生成运行 YAML，然后执行 Go 检查。
+- 改动生成模型、Provider 或数据库 schema 时，先执行 `flutter pub get`，再执行 `dart run build_runner build --delete-conflicting-outputs`，最后执行 `flutter analyze`。
+- 首次构建 ARM64 APK 后，在 `android/` 运行 `.\gradlew.bat :app:testDebugUnitTest :service:testDebugUnitTest :common:testDebugUnitTest`。Bash 用 `bash gradlew` 替换 `.\gradlew.bat`。
+- [构建工具](../plugins/setup/buildkit/build_tool/)独立解析依赖，在该目录运行 `dart pub get --enforce-lockfile` 和 `dart test`。
+- 改动 Go 依赖时，在 `core/` 运行 `go mod tidy`。配置回归用本轮 Flutter 测试生成运行 YAML，确认构建已应用对应补丁，再执行 Go 检查。
 
 ```powershell
 flutter test test/mihomo/runtime_config_regression_test.dart test/mihomo/runtime_config_ownership_test.dart test/mihomo/e2e_compatibility_test.dart
-go -C core test ./configfixture ./providerbridge
+go -C core test -count=1 ./configfixture ./providerbridge
 go -C core/Clash.Meta test ./tunnel/statistic
 ```
 
@@ -98,6 +101,8 @@ Beta 和正式版工作流共用 [APK 检查](../scripts/verify_release_apk.py)�
 在 4 KB 和 16 KB Android 环境分别运行 `adb -s <设备> shell getconf PAGE_SIZE`，应分别得到 4096 和 16384。检查首次冷启，再通过实际脚本入口验证返回配置、中文嵌套数据、异常传递和错误后再次执行。使用转译环境时另核实包的 `primaryCpuAbi` 及进程读到的页大小。详见 [Android 页大小指南](https://developer.android.com/guide/practices/page-sizes)。
 
 ## 发布
+
+中英文 README 的正文由 `main` 维护。`beta` 更新[预览图](ui-guidelines.md#readme-预览图)，仅涉及图片、替代文字和对应图注。分支维护说明放在 `docs/`。合并前运行 `git diff origin/main beta -- README.md README_EN.md docs/images/readme`，合并后再对照合并前的 `main` 核对结果，保留预览区以外的原文。
 
 - Beta 从 `beta` 手动触发，标签为 `YYYY.MM.DD-beta`，产出 GitHub prerelease。工作流按 Go 源码、子模块提交和工具链缓存原生构建产物。
 - 正式版先将 `beta` 合入 `main` 并推送，再推送 `vX.Y.Z` 或 `X.Y.Z` 标签。也可以从 `main` 手动触发正式版工作流。正式版重新编译 Go 内核。

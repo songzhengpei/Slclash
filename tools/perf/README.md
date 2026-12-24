@@ -10,7 +10,7 @@
 | `profile` | `com.slclash.app.profile` | Same-device performance comparisons |
 | `release` | `com.slclash.app` | Signed distribution build checks |
 
-The [approved UI baseline](../../docs/ui-renewal.md#动效与性能) is arm64 Profile `9.9.10+1798082254` at `efac81cd`. The harness records the checkout revision separately. Verify that the installed APK came from the revision under test. Standard Profile builds include trace marks. Follow the [build guide](../../docs/development.md) and use a higher version code for an upgrade.
+See the [same-device UI baseline](../../docs/ui-guidelines.md#动效与性能) for the reference build, scenarios and results. The harness records the checkout revision separately. Verify that the installed APK came from the revision under test. Standard Profile builds include trace marks. Follow the [build guide](../../docs/development.md) and use a higher version code for an upgrade.
 
 ## Run from the repository root
 
