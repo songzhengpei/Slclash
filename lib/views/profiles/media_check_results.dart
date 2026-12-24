@@ -2,13 +2,11 @@ part of 'media_check.dart';
 
 class _R39ResultHeading extends StatelessWidget {
   const _R39ResultHeading({
-    required this.title,
     required this.filter,
     this.lastCachedAt,
     this.onClear,
   });
 
-  final String title;
   final _MediaCheckFilter filter;
   final int? lastCachedAt;
   final VoidCallback? onClear;
@@ -23,7 +21,7 @@ class _R39ResultHeading extends StatelessWidget {
         : 'Clear ${filter.label(context)} results';
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 6, 0),
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 2, 6, 2),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
           child: Row(
@@ -56,21 +54,35 @@ class _R39ResultHeading extends StatelessWidget {
                         ),
                         style: context.typography.detailLabel.copyWith(
                           color: surge.textSecondary,
+                          fontFeatures: SlclashTypeScale.tabularFigures,
                         ),
                       ),
                   ],
                 ),
               ),
               if (stamp != null || onClear != null)
-                IconButton(
-                  tooltip: clearLabel,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 44,
-                    height: 44,
+                Tooltip(
+                  message: clearLabel,
+                  excludeFromSemantics: true,
+                  child: SurgePressable(
+                    semanticLabel: clearLabel,
+                    enabled: onClear != null,
+                    onTap: onClear,
+                    compact: true,
+                    borderRadius: BorderRadius.circular(22),
+                    child: SizedBox.square(
+                      dimension: 44,
+                      child: Center(
+                        child: SlIcon(
+                          SurgeIcons.delete,
+                          size: 18,
+                          color: onClear == null
+                              ? surge.inactive
+                              : surge.textSecondary,
+                        ),
+                      ),
+                    ),
                   ),
-                  onPressed: onClear,
-                  color: surge.textSecondary,
-                  icon: const SlIcon(SurgeIcons.delete, size: 17),
                 ),
             ],
           ),
@@ -82,7 +94,6 @@ class _R39ResultHeading extends StatelessWidget {
 
 class _R39EmptyResultCard extends StatelessWidget {
   const _R39EmptyResultCard({
-    required this.title,
     required this.message,
     required this.filter,
     required this.hasTargets,
@@ -90,9 +101,18 @@ class _R39EmptyResultCard extends StatelessWidget {
     required this.checked,
     this.lastCachedAt,
     this.onClear,
-  });
+  }) : onRetry = null;
 
-  final String title;
+  const _R39EmptyResultCard.failure({
+    required this.filter,
+    required VoidCallback this.onRetry,
+  }) : message = '',
+       hasTargets = false,
+       checking = false,
+       checked = false,
+       lastCachedAt = null,
+       onClear = null;
+
   final String message;
   final _MediaCheckFilter filter;
   final bool hasTargets;
@@ -100,21 +120,23 @@ class _R39EmptyResultCard extends StatelessWidget {
   final bool checked;
   final int? lastCachedAt;
   final VoidCallback? onClear;
+  final VoidCallback? onRetry;
 
   (String, String) _copy(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
+    if (onRetry != null) {
+      return (zh ? '节点读取失败' : 'Could not read nodes', '');
+    }
     if (!hasTargets) {
       return (message, zh ? '请选择含有节点的订阅' : 'Choose a profile with nodes.');
     }
     if (checking) return (zh ? '正在等待检测结果' : 'Waiting for results', '');
     if (checked) return (message, '');
-    final start = context.appLocalizations.start;
+    final start = zh ? '开始' : context.appLocalizations.start;
     return switch (filter) {
       _MediaCheckFilter.chatGPT => (
         zh ? '尚未检测 GPT' : 'GPT not checked yet',
-        zh
-            ? '点「$start」查看节点的出口地区'
-            : 'Tap $start to check node exit regions.',
+        zh ? '点「$start」查看节点的出口地区' : 'Tap $start to check node exit regions.',
       ),
       _MediaCheckFilter.youTubeCN => (
         zh ? '尚未检测 YouTube' : 'YouTube not checked yet',
@@ -133,30 +155,34 @@ class _R39EmptyResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
     final (heading, hint) = _copy(context);
+    final surge = SurgeTheme.of(context);
     return SliverMainAxisGroup(
       slivers: [
-        if (lastCachedAt != null || onClear != null)
-          _R39ResultHeading(
-            title: title,
-            filter: filter,
-            lastCachedAt: lastCachedAt,
-            onClear: onClear,
-          ),
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 36),
+        _R39ResultHeading(
+          filter: filter,
+          lastCachedAt: lastCachedAt,
+          onClear: onClear,
+        ),
+        SliverToBoxAdapter(
+          child: SurgeCard(
+            shadow: false,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 40),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (checking)
-                  SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.8,
-                      color: surge.textSecondary,
+                  SizedBox(
+                    height: 94,
+                    child: Center(
+                      child: SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: surge.textSecondary,
+                        ),
+                      ),
                     ),
                   )
                 else
@@ -185,6 +211,11 @@ class _R39EmptyResultCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (onRetry != null)
+                  TextButton(
+                    onPressed: onRetry,
+                    child: Text(context.appLocalizations.reload),
+                  ),
               ],
             ),
           ),
@@ -211,28 +242,34 @@ class _R39ResultList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
     return SliverMainAxisGroup(
       slivers: [
         _R39ResultHeading(
-          title: filter.subtitle(context),
           filter: filter,
           lastCachedAt: lastCachedAt,
           onClear: cached ? onClear : null,
         ),
-        SliverList.separated(
-          itemCount: rows.length,
-          separatorBuilder: (_, _) => Divider(
-            height: 1,
-            thickness: surge.spacing.hairline,
-            indent: 16,
-            endIndent: 16,
-            color: surge.separator.withValues(alpha: .45),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          sliver: SliverList.builder(
+            itemCount: rows.length,
+            itemBuilder: (_, index) {
+              final last = index == rows.length - 1;
+              return SurgeSelectableRow(
+                selected: false,
+                showBorder: true,
+                showDivider: !last,
+                position: switch ((index == 0, last)) {
+                  (true, true) => SurgeSelectableRowPosition.single,
+                  (true, false) => SurgeSelectableRowPosition.first,
+                  (false, true) => SurgeSelectableRowPosition.last,
+                  (false, false) => SurgeSelectableRowPosition.middle,
+                },
+                child: _R39ResultRow(row: rows[index], filter: filter),
+              );
+            },
           ),
-          itemBuilder: (_, index) =>
-              _R39ResultRow(row: rows[index], filter: filter),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     );
   }
@@ -312,44 +349,48 @@ class _R39ResultRow extends StatelessWidget {
       _MediaCheckFilter.green => https?.statusColor(surge),
     };
     final evidence = isYoutube ? item?.evidence ?? '' : '';
-    final hint = [
-      if (row.running && status.isNotEmpty) status,
-      if (row.expired) strings.expired,
-      if (isHealth && https != null) 'HTTPS',
+    String statusHint() {
+      if (row.expired) return strings.expired;
+      if (row.running) return status;
+      if (isHealth && https != null) return 'HTTPS';
       if (premium == YouTubePremiumEvidence.pageMarker ||
-          premium == YouTubePremiumEvidence.unavailableMarker)
-        'Premium',
-    ].join(' · ');
-    final extra = [
-      if (evidence.length > 12) evidence,
-      if (history &&
-          health.sampleCount > 1 &&
-          health.medianDelay > 0 &&
-          health.medianDelay != https?.delay)
-        '${zh ? '中位延迟' : 'Median'} ${health.medianDelay} ms',
-    ].join(' · ');
+          premium == YouTubePremiumEvidence.unavailableMarker) {
+        return 'Premium';
+      }
+      return '';
+    }
+
+    final hint = statusHint();
+    final showMedian =
+        history &&
+        health.sampleCount > 1 &&
+        health.medianDelay > 0 &&
+        health.medianDelay != https?.delay;
     final typography = context.typography;
+    final muted = surge.readableInk(surge.textSecondary, surge.card);
     final secondary = typography.proxyCardSubtitle.copyWith(
-      color: surge.textSecondary,
+      color: muted,
+      fontFeatures: SlclashTypeScale.tabularFigures,
     );
     final emphasis = typography.controlLabel.copyWith(
-      color: row.expired || row.running
-          ? surge.textSecondary
-          : surge.textPrimary,
-      fontFeatures: const [FontFeature.tabularFigures()],
+      color: row.expired || row.running ? muted : surge.textPrimary,
+      fontFeatures: SlclashTypeScale.tabularFigures,
     );
     final name = LongPressFullText(
       message: proxy.name,
       child: CompactProxyName(
         name: proxy.name,
-        style: typography.compactRowTitle.copyWith(color: surge.textPrimary),
+        style: typography.compactRowTitle.copyWith(
+          color: surge.textPrimary,
+          fontFeatures: SlclashTypeScale.tabularFigures,
+        ),
         refined: true,
       ),
     );
     final valueStyle = emphasis.copyWith(
       color: row.expired || row.running || accent == null
-          ? surge.textSecondary
-          : _readable(accent, surge),
+          ? muted
+          : surge.readableInk(accent, surge.card),
     );
     final readout = delay && !row.running
         ? Text.rich(
@@ -358,9 +399,7 @@ class _R39ResultRow extends StatelessWidget {
               children: [
                 TextSpan(
                   text: ' ms',
-                  style: typography.mediaResultTitle.copyWith(
-                    color: valueStyle.color,
-                  ),
+                  style: secondary.merge(SlclashTypeScale.overviewLatencyUnit),
                 ),
               ],
             ),
@@ -373,7 +412,7 @@ class _R39ResultRow extends StatelessWidget {
             textAlign: TextAlign.end,
           );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final wideText =
@@ -390,13 +429,13 @@ class _R39ResultRow extends StatelessWidget {
             children: [
               if (!wideText)
                 Expanded(
-                  flex: 53,
+                  flex: 50,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: left,
                   ),
                 ),
-              Expanded(flex: 21, child: middle),
+              Expanded(flex: 24, child: middle),
               Expanded(flex: 26, child: right),
             ],
           );
@@ -427,22 +466,16 @@ class _R39ResultRow extends StatelessWidget {
                   Text(hint, style: secondary, textAlign: TextAlign.end),
                 ),
               ],
-              if (extra.isNotEmpty) Text(extra, style: secondary),
+              if (evidence.length > 12) Text(evidence, style: secondary),
+              if (showMedian)
+                Text(
+                  '${zh ? '中位延迟' : 'Median'} ${health.medianDelay} ms',
+                  style: secondary,
+                ),
             ],
           );
         },
       ),
     );
-  }
-
-  Color _readable(Color accent, SurgeTheme surge) {
-    final base = surge.background.computeLuminance() + .05;
-    for (var i = 0; i < 10; i++) {
-      final ink = Color.lerp(accent, surge.textPrimary, i / 10)!;
-      final value =
-          Color.alphaBlend(ink, surge.background).computeLuminance() + .05;
-      if (value / base >= 4.5 || base / value >= 4.5) return ink;
-    }
-    return surge.textPrimary;
   }
 }

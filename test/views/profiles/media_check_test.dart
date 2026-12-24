@@ -5,6 +5,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/surge_typography.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/profiles/media_check.dart';
@@ -16,6 +17,46 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('service verdicts and HTTPS success counts use the card palette', () {
+    for (final surge in [
+      for (final spec in StaticThemeSpec.values)
+        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+      for (final brightness in Brightness.values)
+        SurgeTheme.fromColorScheme(
+          ColorScheme.fromSeed(
+            seedColor: Colors.orange,
+            brightness: brightness,
+          ),
+        ),
+    ]) {
+      final palette = surge.semantic.palette;
+      Color gpt(String status) =>
+          MediaCheckItem(status: status).statusColor(surge);
+      Color youtube(String status) =>
+          MediaCheckItem(status: status).youtubeColor(surge);
+      Color https(int count) => MediaHTTPSResult(
+        delay: count == 0 ? -1 : 90,
+        success: count,
+        total: 3,
+      ).statusColor(surge);
+
+      expect(gpt('clean'), palette.latencyGood);
+      expect(gpt('blocked'), palette.latencyFailed);
+      expect(youtube('available'), palette.latencyGood);
+      expect(youtube('cn_inferred'), palette.latencySlow);
+      expect(youtube('cn_confirmed'), palette.latencySlow);
+      expect(youtube('unavailable'), palette.latencyFailed);
+      for (final service in [gpt, youtube]) {
+        expect(service('timeout'), palette.latencyFailed);
+        expect(service('unknown'), palette.latencySlow);
+        expect(service('skipped'), palette.idle);
+      }
+      expect(https(3), palette.latencyGood);
+      expect(https(2), palette.latencySlow);
+      expect(https(0), palette.latencyFailed);
+    }
+  });
+
   group('MediaCheckCache', () {
     test('health-only samples keep full unlock result and update HTTPS', () {
       final now = DateTime.now().millisecondsSinceEpoch;

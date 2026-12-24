@@ -6,6 +6,7 @@ import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
+import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/views/profiles/media_check.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -92,6 +93,8 @@ Future<void> _mount(
   List<String> names = _names,
   MediaCheckCache cache = const MediaCheckCache(entries: {}),
   bool dark = false,
+  SurgeColorFamily family = SurgeColorFamily.grayBlack,
+  MediaCheckConfigLoader? loader,
   double scale = 1,
   double width = 384,
 }) async {
@@ -109,20 +112,24 @@ Future<void> _mount(
   await tester.binding.setSurfaceSize(Size(width, 854));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final text = buildSlclashTextTheme();
-  final spec = dark
-      ? StaticThemeSpec.grayBlackDark
-      : StaticThemeSpec.grayBlackLight;
+  final brightness = dark ? Brightness.dark : Brightness.light;
+  final spec = StaticThemeSpec.values
+      .where((s) => s.colors.family == family && s.brightness == brightness)
+      .singleOrNull;
+  final scheme =
+      spec?.colorScheme ??
+      ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness);
+  final surge = spec == null
+      ? SurgeTheme.fromColorScheme(scheme)
+      : SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: globalState.container,
       child: MaterialApp(
         theme: ThemeData(
-          colorScheme: spec.colorScheme,
+          colorScheme: scheme,
           textTheme: text,
-          extensions: [
-            SurgeTypography.fromTextTheme(text),
-            SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
-          ],
+          extensions: [SurgeTypography.fromTextTheme(text), surge],
         ),
         localizationsDelegates: const [
           AppLocalizations.delegate,
@@ -140,11 +147,13 @@ Future<void> _mount(
               profiles: const [_profile],
               initialProfile: _profile,
               renewal: true,
-              configLoader: (_) async => {
-                'proxies': [
-                  for (final name in names) {'name': name, 'type': 'Vless'},
-                ],
-              },
+              configLoader:
+                  loader ??
+                  (_) async => {
+                    'proxies': [
+                      for (final name in names) {'name': name, 'type': 'Vless'},
+                    ],
+                  },
             ),
           ),
         ),
@@ -155,11 +164,76 @@ Future<void> _mount(
 }
 
 void main() {
+  for (final family in SurgeColorFamily.values) {
+    for (final dark in [false, true]) {
+      testWidgets('result card ink and mode changes on $family dark=$dark', (
+        tester,
+      ) async {
+        final names = _names.take(4).toList();
+        await _mount(
+          tester,
+          names: names,
+          cache: _cache(names),
+          family: family,
+          dark: dark,
+        );
+        final rows = find.byType(SurgeSelectableRow);
+        final surge = SurgeTheme.of(tester.element(rows.first));
+        expect(surge.family, family);
+        expect(tester.getRect(rows.first).left, 16);
+        expect(tester.getRect(rows.first).right, 368);
+        final cards = tester.widgetList<SurgeSelectableRow>(rows).toList();
+        expect(cards.map((row) => row.position), [
+          SurgeSelectableRowPosition.first,
+          SurgeSelectableRowPosition.middle,
+          SurgeSelectableRowPosition.middle,
+          SurgeSelectableRowPosition.last,
+        ]);
+        expect(cards.map((row) => row.showDivider), [true, true, true, false]);
+        void checkInk(TextStyle style) {
+          final ink = Color.alphaBlend(style.color!, surge.card);
+          final ratio =
+              (ink.computeLuminance() + .05) /
+              (surge.card.computeLuminance() + .05);
+          expect(ratio >= 4.5 || 1 / ratio >= 4.5, isTrue);
+          expect(style.fontFeatures, SlclashTypeScale.tabularFigures);
+        }
+
+        for (final label in ['已识别', '超时']) {
+          checkInk(tester.widget<Text>(find.text(label).first).style!);
+        }
+        await tester.tap(find.byKey(const ValueKey('media-mode-youtube')));
+        await tester.pumpAndSettle();
+        checkInk(tester.widget<Text>(find.text('疑似送中').first).style!);
+        await tester.tap(find.byKey(const ValueKey('media-mode-health')));
+        await tester.pumpAndSettle();
+        checkInk(tester.widget<Text>(find.text('100%').first).style!);
+        final latency = tester.widget<Text>(
+          find.byWidgetPredicate(
+            (w) => w is Text && w.textSpan?.toPlainText() == '82 ms',
+          ),
+        );
+        checkInk(latency.style!);
+        final unit = (latency.textSpan! as TextSpan).children!.single.style!;
+        expect(unit.fontSize, lessThan(latency.style!.fontSize!));
+        expect(unit.color, surge.readableInk(surge.textSecondary, surge.card));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('empty mode hints match the available action', (tester) async {
     await _mount(tester);
     expect(find.text('尚未检测 GPT'), findsOneWidget);
     expect(find.text('已识别地区'), findsOneWidget);
-    expect(find.byType(SurgeCard), findsOneWidget);
+    expect(find.textContaining('点「开始」'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('尚未检测 GPT'),
+        matching: find.byType(SurgeCard),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('YouTube').first);
     await tester.pumpAndSettle();
     expect(find.text('尚未检测 YouTube'), findsOneWidget);
@@ -172,7 +246,7 @@ void main() {
   testWidgets('missing targets do not suggest starting', (tester) async {
     await _mount(tester, names: const []);
     expect(find.text('没有可检测节点'), findsOneWidget);
-    expect(find.textContaining('点「启动」'), findsNothing);
+    expect(find.textContaining('点「开始」'), findsNothing);
   });
 
   testWidgets('unmatched results differ from an unchecked mode', (
@@ -180,8 +254,37 @@ void main() {
   ) async {
     await _mount(tester, cache: _cache(_names, skipped: true));
     expect(find.text('暂无GPT结果'), findsOneWidget);
-    expect(find.textContaining('点「启动」'), findsNothing);
+    expect(find.textContaining('点「开始」'), findsNothing);
     expect(find.byType(CompactProxyName), findsNothing);
+  });
+
+  testWidgets('failure stays in a card and retries without a probe', (
+    tester,
+  ) async {
+    var loads = 0;
+    await _mount(
+      tester,
+      loader: (_) async {
+        if (++loads == 1) throw StateError('test');
+        return {
+          'proxies': [
+            {'name': '节点 01', 'type': 'Vless'},
+          ],
+        };
+      },
+    );
+    final card = find.ancestor(
+      of: find.text('节点读取失败'),
+      matching: find.byType(SurgeCard),
+    );
+    expect(card, findsOneWidget);
+    expect(find.text('没有可检测节点'), findsNothing);
+    await tester.tap(
+      find.descendant(of: card, matching: find.byType(TextButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(loads, 2);
+    expect(find.text('尚未检测 GPT'), findsOneWidget);
   });
 
   testWidgets('mode cache clear leaves YouTube evidence and health history', (
@@ -242,7 +345,12 @@ void main() {
     expect(find.textContaining('HK'), findsNothing);
     expect(find.text('新加坡'), findsOneWidget);
     final axis = tester.getCenter(find.text('SG')).dx;
-    expect(axis, closeTo(16 + (384 - 32) * .635, 1));
+    final card = tester.widget<SurgeSelectableRow>(
+      find.byType(SurgeSelectableRow),
+    );
+    expect(card.position, SurgeSelectableRowPosition.single);
+    expect(card.showDivider, isFalse);
+    expect(axis, closeTo(32 + (384 - 64) * .62, 1));
     expect(tester.getCenter(find.text('新加坡')).dx, closeTo(axis, 1));
     await tester.tap(find.byKey(const ValueKey('media-mode-youtube')));
     await tester.pumpAndSettle();

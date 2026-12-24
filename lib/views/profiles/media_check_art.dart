@@ -16,7 +16,7 @@ class _R39EmptySignal extends StatelessWidget {
           size: const Size(146, 92),
           painter: _SignalGlobe(
             ink: surge.textPrimary,
-            paper: surge.background,
+            paper: surge.card,
             accent: filter.color(surge),
             filter: filter,
             dark: Theme.of(context).brightness == Brightness.dark,

@@ -8,6 +8,8 @@ import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
+import 'package:fl_clash/theme/typography/type_scale.dart';
+import 'package:fl_clash/views/config/config_dialogs.dart';
 import 'package:fl_clash/views/profiles/media_check.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -144,12 +146,22 @@ void main() {
     expect(await read(cancel: true), isEmpty);
     expect(profileReads, 2);
   });
-  for (final spec in [
-    StaticThemeSpec.grayBlackLight,
-    StaticThemeSpec.grayBlackDark,
-  ]) {
+  final themes = [
+    for (final spec in StaticThemeSpec.values)
+      (
+        spec.colorScheme,
+        SurgeTheme.fromColors(spec.colors, stateColors: spec.stateColors),
+      ),
+    for (final brightness in Brightness.values)
+      (
+        ColorScheme.fromSeed(seedColor: Colors.teal, brightness: brightness),
+        null,
+      ),
+  ];
+  for (final (scheme, theme) in themes) {
+    final surge = theme ?? SurgeTheme.fromColorScheme(scheme);
     testWidgets(
-      'mode isolation, coverage, cancellation and large type ${spec.brightness}',
+      'mode isolation, coverage, cancellation and large type ${surge.family} ${scheme.brightness}',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final prefs = await SharedPreferences.getInstance();
@@ -168,7 +180,7 @@ void main() {
           label: 'Daily',
           autoUpdateDuration: Duration.zero,
         );
-        final pending = Completer<String>();
+        var pending = Completer<String>();
         final requests = <String>[];
         var loads = 0;
         final text = buildSlclashTextTheme();
@@ -198,15 +210,9 @@ void main() {
             ],
             supportedLocales: AppLocalizations.delegate.supportedLocales,
             theme: ThemeData(
-              colorScheme: spec.colorScheme,
+              colorScheme: scheme,
               textTheme: text,
-              extensions: [
-                SurgeTheme.fromColors(
-                  spec.colors,
-                  stateColors: spec.stateColors,
-                ),
-                SurgeTypography.fromTextTheme(text),
-              ],
+              extensions: [surge, SurgeTypography.fromTextTheme(text)],
             ),
             home: Builder(
               builder: (context) => MediaQuery(
@@ -254,6 +260,9 @@ void main() {
         await tester.pumpWidget(host());
         await tester.pumpAndSettle();
         final run = find.byKey(const Key('media-check-run-button'));
+        final capsule = find.byKey(const Key('media-action-capsule'));
+        ShapeDecoration actionDecoration() =>
+            tester.widget<Container>(capsule).decoration! as ShapeDecoration;
         Finder mode(String id) => find.byKey(ValueKey('media-mode-$id'));
         final progress = find.byKey(const Key('media-check-progress'));
         final slider = find.byType(Slider);
@@ -265,6 +274,7 @@ void main() {
         expect(tester.getSize(interval).height, greaterThanOrEqualTo(44));
 
         expect(find.text('Could not read nodes'), findsOneWidget);
+        expect(tester.widget<SurgePressable>(run).enabled, isFalse);
         expect(requests, isEmpty);
         await tester.tap(find.text('Reload'));
         await tester.pumpAndSettle();
@@ -274,6 +284,24 @@ void main() {
         expect(find.text('Region found'), findsOneWidget);
         expect(progress, findsNothing);
         expect(tester.getSize(run).height, greaterThanOrEqualTo(48));
+        expect(tester.getSize(capsule).height, inInclusiveRange(26, 28));
+        expect(tester.getSize(capsule).width, greaterThanOrEqualTo(76));
+        expect(actionDecoration().color, surge.semantic.palette.start);
+        expect(actionDecoration().shape, isA<StadiumBorder>());
+        expect(actionDecoration().shadows, isNull);
+        expect(actionDecoration().gradient, isNull);
+        expect(
+          tester.getCenter(capsule).dy,
+          closeTo(tester.getCenter(find.text('Daily')).dy, .5),
+        );
+        final metric = find.descendant(
+          of: mode('gpt'),
+          matching: find.text('1'),
+        );
+        expect(
+          tester.widget<Text>(metric).style!.fontFeatures,
+          SlclashTypeScale.tabularFigures,
+        );
         expect(tester.getSize(mode('youtube')), tester.getSize(mode('gpt')));
         expect(toggle, findsOneWidget);
         expect(tester.widget<SurgeSwitch>(toggle).glass, isTrue);
@@ -282,7 +310,10 @@ void main() {
           tester.getTopLeft(toggle).dx - tester.getTopRight(interval).dx,
           greaterThanOrEqualTo(12),
         );
-        final card = find.byType(SurgeCard);
+        final card = find.ancestor(
+          of: slider,
+          matching: find.byType(SurgeCard),
+        );
         expect(card, findsOneWidget);
         expect(tester.widget<SurgeCard>(card).shadow, isTrue);
         expect(find.descendant(of: card, matching: slider), findsOneWidget);
@@ -336,6 +367,10 @@ void main() {
         expect(find.text('Checking'), findsNWidgets(2));
         expect(tester.widget<LinearProgressIndicator>(progress).value, 0);
         expect(tester.widget<Slider>(slider).onChanged, isNull);
+        expect(actionDecoration().color, surge.semantic.palette.stop);
+        await tester.tap(find.text('Daily'));
+        await tester.pump();
+        expect(find.byType(ConfigOptionDialog<int>), findsNothing);
         expect(tester.widget<SurgePressable>(interval).onTap, isNull);
         expect(
           tester.widget<SurgeSwitch>(find.byType(SurgeSwitch)).onChanged,
@@ -356,15 +391,30 @@ void main() {
         await tester.pumpWidget(host(large: true));
         await tester.pumpAndSettle();
         expect(find.text('健康'), findsOneWidget);
-        expect(find.text('间隔 2 小时'), findsOneWidget);
+        expect(find.text('每 2 小时'), findsOneWidget);
+        expect(find.text('开始'), findsOneWidget);
         expect(tester.widget<Slider>(slider).onChanged, isNotNull);
         await tester.tap(find.text('Daily'));
         await tester.pumpAndSettle();
+        final dialog = find.byType(ConfigOptionDialog<int>);
+        expect(
+          tester.widget<ConfigOptionDialog<int>>(dialog).selected,
+          profile.id,
+        );
         await tester.tap(find.text('Second'));
         await tester.pumpAndSettle();
         expect(find.text('Second'), findsOneWidget);
         expect(loads, 3);
         expect(requests, hasLength(2));
+        pending = Completer<String>();
+        await tester.tap(run);
+        await tester.pump();
+        expect(find.text('停止'), findsOneWidget);
+        await tester.tap(run);
+        await tester.pumpAndSettle();
+        pending.complete('');
+        await tester.pumpAndSettle();
+        expect(find.text('开始'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

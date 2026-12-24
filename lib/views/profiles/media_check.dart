@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
@@ -9,6 +10,7 @@ import 'package:fl_clash/services/providers/manual_media_target.dart';
 import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:fl_clash/services/providers/provider_readiness_service.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/typography/type_scale.dart';
 import 'package:fl_clash/views/proxies/card.dart' show CompactProxyName;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -17,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../config/config_dialogs.dart';
 import 'media_check_region.dart';
 
 part 'media_check_art.dart';
@@ -161,29 +164,36 @@ Future<List<Proxy>> loadMediaCheckNodes({
 
 extension MediaCheckItemColors on MediaCheckItem {
   Color statusColor(SurgeTheme surge) {
+    final palette = surge.semantic.palette;
     return switch (status) {
-      'clean' => surge.green,
-      'unsupported' || 'blocked' || 'disallowed_isp' => surge.red,
-      'failed' || 'timeout' || 'unknown' => surge.orange,
-      _ => surge.inactive,
+      'clean' => palette.latencyGood,
+      'unsupported' ||
+      'blocked' ||
+      'disallowed_isp' ||
+      'failed' ||
+      'timeout' => palette.latencyFailed,
+      'unknown' => palette.latencySlow,
+      _ => palette.idle,
     };
   }
 
   Color youtubeColor(SurgeTheme surge) {
+    final palette = surge.semantic.palette;
     return switch (status) {
-      'cn_confirmed' || 'cn_inferred' || 'unavailable' => surge.orange,
-      'available' => surge.green,
-      'failed' || 'timeout' || 'unknown' => surge.orange,
-      _ => surge.inactive,
+      'available' => palette.latencyGood,
+      'cn_confirmed' || 'cn_inferred' || 'unknown' => palette.latencySlow,
+      'unavailable' || 'failed' || 'timeout' => palette.latencyFailed,
+      _ => palette.idle,
     };
   }
 }
 
 extension MediaHTTPSResultColors on MediaHTTPSResult {
   Color statusColor(SurgeTheme surge) {
-    if (isGreen) return surge.green;
-    if (success > 0) return surge.orange;
-    return surge.red;
+    final palette = surge.semantic.palette;
+    if (isGreen) return palette.latencyGood;
+    if (success > 0) return palette.latencySlow;
+    return palette.latencyFailed;
   }
 }
 
@@ -825,7 +835,6 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
           : l10n.noFilteredResults(_filter.label(context));
       return widget.renewal
           ? _R39EmptyResultCard(
-              title: title,
               message: message,
               filter: _filter,
               hasTargets: _targets.isNotEmpty,
@@ -922,26 +931,9 @@ class _ProfileMediaCheckViewState extends ConsumerState<ProfileMediaCheckView> {
               if (_loading)
                 const SliverToBoxAdapter(child: loading)
               else if (_loadFailed)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            Localizations.localeOf(context).languageCode == 'zh'
-                                ? '节点读取失败'
-                                : 'Could not read nodes',
-                            style: context.typography.itemLabel,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _loadTargets,
-                          child: Text(context.appLocalizations.reload),
-                        ),
-                      ],
-                    ),
-                  ),
+                _R39EmptyResultCard.failure(
+                  filter: _filter,
+                  onRetry: _loadTargets,
                 )
               else
                 results(),
@@ -2002,10 +1994,11 @@ enum _MediaCheckFilter {
   }
 
   Color color(SurgeTheme surge) {
+    final palette = surge.semantic.palette;
     return switch (this) {
-      _MediaCheckFilter.chatGPT => surge.purple,
-      _MediaCheckFilter.youTubeCN => surge.orange,
-      _MediaCheckFilter.green => surge.green,
+      _MediaCheckFilter.chatGPT => palette.loadBalance,
+      _MediaCheckFilter.youTubeCN => palette.latencySlow,
+      _MediaCheckFilter.green => palette.latencyGood,
     };
   }
 }
