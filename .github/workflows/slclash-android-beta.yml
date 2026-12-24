@@ -323,7 +323,6 @@ jobs:
             --build-name "${{ steps.vars.outputs.version_name }}" \
             --build-number "${{ steps.vars.outputs.build_number }}" \
             --dart-define=APP_ENV=beta \
-            --dart-define-from-file=tool/ui_profile.json \
             --dart-define=CORE_SHA256="${{ steps.core.outputs.core_sha256 }}" \
             --dart-define=MIHOMO_VERSION="${{ steps.core.outputs.mihomo_version }}" \
             --dart-define=MIHOMO_COMMIT="${{ steps.core.outputs.mihomo_commit }}" \

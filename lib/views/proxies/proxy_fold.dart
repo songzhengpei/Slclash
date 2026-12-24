@@ -44,23 +44,3 @@ class ProxyFoldMotion {
 
   void dispose() => clock.dispose();
 }
-
-/// The sliver supplies the revealed extent. Keep the node's own layout intact.
-class ProxyFoldRow extends StatelessWidget {
-  const ProxyFoldRow({super.key, required this.height, required this.child});
-
-  final double height;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AbsorbPointer(
-    child: ClipRect(
-      child: OverflowBox(
-        alignment: Alignment.topCenter,
-        minHeight: height,
-        maxHeight: height,
-        child: child,
-      ),
-    ),
-  );
-}

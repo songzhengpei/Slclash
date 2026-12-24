@@ -244,7 +244,7 @@ class _PreviewWindowState extends State<_PreviewWindow> {
               ),
             ),
             const SizedBox(width: 8),
-            _ProfileProxyTestAllButton(proxies: nodes, refined: true),
+            _ProfileProxyTestAllButton(proxies: nodes),
           ],
         ),
         SizedBox(
@@ -288,7 +288,6 @@ class _PreviewWindowState extends State<_PreviewWindow> {
                                 CompactProxyName(
                                   name: proxy.name,
                                   style: title,
-                                  refined: true,
                                 ),
                                 const SizedBox(height: 2),
                                 Text(

@@ -1,11 +1,8 @@
-import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter/material.dart';
-
-import 'profile_form.dart' show useR38;
 
 Future<bool> _ensurePreviewCore() =>
     globalState.container.read(coreActionProvider.notifier).ensureCoreReady();
@@ -26,14 +23,13 @@ Future<String> _generateYaml(int id) async {
 
 class PreviewProfileView extends StatefulWidget {
   final Profile profile;
-  final bool previewStyle;
   final Future<bool> Function() ensureCoreReady;
   final Future<String> Function(int) generateYaml;
 
   const PreviewProfileView({
     super.key,
     required this.profile,
-    this.previewStyle = useR38,
+
     this.ensureCoreReady = _ensurePreviewCore,
     this.generateYaml = _generateYaml,
   });
@@ -69,7 +65,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
   @override
   void didUpdateWidget(PreviewProfileView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.previewStyle && oldWidget.profile.id != widget.profile.id) {
+    if (oldWidget.profile.id != widget.profile.id) {
       _failed = false;
       contentNotifier.value = null;
       _generate();
@@ -81,18 +77,8 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      if (widget.previewStyle) {
-        await _generate();
-        return;
-      }
-      final configMap = await globalState.container
-          .read(setupActionProvider.notifier)
-          .getProfileWithId(widget.profile.id);
-      final content = await encodeYamlTask(configMap);
-      if (!mounted) {
-        return;
-      }
-      contentNotifier.value = content;
+      await _generate();
+      return;
     });
   }
 
@@ -109,25 +95,18 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
       builder: (_, content, _) {
         final title = widget.profile.realLabel;
 
-        if (widget.previewStyle) {
-          return EditorPage(
-            key: ValueKey((widget.profile.id, content != null)),
-            profilePreview: true,
-            title: title,
-            content: content,
-            onPreviewRetry: _failed || content == ''
-                ? () {
-                    setState(() => _failed = false);
-                    contentNotifier.value = null;
-                    _generate();
-                  }
-                : null,
-          );
-        }
         return EditorPage(
-          key: const Key('content'),
+          key: ValueKey((widget.profile.id, content != null)),
+          profilePreview: true,
           title: title,
           content: content,
+          onPreviewRetry: _failed || content == ''
+              ? () {
+                  setState(() => _failed = false);
+                  contentNotifier.value = null;
+                  _generate();
+                }
+              : null,
         );
       },
     );

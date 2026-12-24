@@ -1,1 +1,1 @@
-core/patches/**/*.patch -whitespace
+core/patches/**/*.patch -whitespace -text

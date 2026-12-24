@@ -69,10 +69,7 @@ void main() {
   testWidgets(
     'single Android settings card retains five independent switches',
     (tester) async {
-      final c = await _mount(
-        tester,
-        page: const ApplicationSettingView(renewal: true),
-      );
+      final c = await _mount(tester, page: const ApplicationSettingView());
       final groups = find.byType(SurgeListSurface);
       expect(groups, findsOneWidget);
       expect(find.text('启动与显示'), findsNothing);
@@ -119,7 +116,7 @@ void main() {
   ) async {
     await _mount(
       tester,
-      page: const ApplicationSettingView(renewal: true),
+      page: const ApplicationSettingView(),
       width: 320,
       scale: 1.8,
       dark: true,
@@ -153,9 +150,8 @@ void main() {
     await action.handleBackOrExit();
     expect(calls, ['moveTaskToBack']);
   });
-  testWidgets('debug keeps the original layout by default', (tester) async {
-    expect(const ApplicationSettingView().renewal, isFalse);
+  testWidgets('settings use grouped surfaces by default', (tester) async {
     await _mount(tester, page: const ApplicationSettingView());
-    expect(find.byType(SurgeListSurface), findsNothing);
+    expect(find.byType(SurgeListSurface), findsWidgets);
   });
 }

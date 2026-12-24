@@ -11,8 +11,11 @@
 
 ## 运行配置
 
+- 常用布尔设置直接切换，选项和输入使用短表单。高级字段集中到生效 YAML 预览与按订阅覆写，避免为整个内核生成通用表单。Android 不消费的桌面端口和控制管道留在原文，不提供无效开关。涉及认证的配置只在所属订阅处理。
+- 页面、恢复和 MCP 都可提交编辑。[偏好监听](../lib/providers/settings_apply.dart)将变化交给应用队列。订阅切换与运行设置共享 [RuntimeConfigCommitOwner](../lib/services/mihomo_config/runtime_config_commit.dart) 的代次和提交租约，确保最后检查与写入串行。拆分业务动作时必须共享同一个提交所有者。
+
 - [ConfigPipeline](../lib/services/mihomo_config/config_pipeline.dart) 以[同一份订阅快照](../lib/services/mihomo_config/source_config.dart)的原文和 Mihomo 归一化结果为底，保留原文独有的字段。`proxies`、`proxy-groups`、`listeners` 中的对象按 `name` 合并。合成和预览均不改写订阅原文。
-- 按订阅设置[应用附加规则、自定义策略组与规则或脚本](../lib/providers/action.dart)，再补齐移动端所需的 DNS、端口等缺项。随后依次应用 [ConfigOverrides](../lib/services/mihomo_config/config_overrides.dart) 的全局覆写和当前订阅覆写，最后处理端口避让、追加系统 DNS 和应用托管字段。
+- 按订阅设置[应用附加规则、自定义策略组与规则或脚本](../lib/providers/actions/setup_action.dart)，再补齐移动端所需的 DNS、端口等缺项。随后依次应用 [ConfigOverrides](../lib/services/mihomo_config/config_overrides.dart) 的全局覆写和当前订阅覆写，最后处理端口避让、追加系统 DNS 和应用托管字段。
 - 旧版 `PatchClashConfig` 只提供本机 `tun` 参数。缺项按固定默认值补齐，不继承旧局域网开关、DNS 地址或端口。`tcp-concurrent` 与 `unified-delay` 默认关闭，`log-level` 为 `info`，`find-process-mode` 为 `strict`，这四项沿用内核默认值。缺少 `dns.enhanced-mode` 时客户端补入 `fake-ip` 并标注「自动补全」。
 - `ConfigOverrides.global` 只接受白名单内的非敏感设置。`ConfigOverrides.profiles[scopeKey]` 按订阅 ID 和来源标记隔离，先应用结构化 `fields`，再合并高级覆写 `yamlPatch`。同网址刷新保留覆写，更换来源后不沿用旧覆写。
 - 设置页修改或恢复受高级覆写控制的字段时，[确认后移除冲突路径](../lib/views/config/config_override_actions.dart)并一次提交。保留其他键和注释。无法安全处理 YAML 别名时中止，交由用户在高级覆写中编辑。

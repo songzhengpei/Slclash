@@ -36,14 +36,6 @@ Widget _host(StaticThemeSpec spec, Widget body) {
 }
 
 void main() {
-  setUp(() {
-    debugRenewProfiles = true;
-    debugRenewProfileMenus = true;
-    addTearDown(() {
-      debugRenewProfiles = null;
-      debugRenewProfileMenus = null;
-    });
-  });
   for (final spec in [
     StaticThemeSpec.grayBlackLight,
     StaticThemeSpec.grayBlackDark,
@@ -71,7 +63,8 @@ void main() {
         ]) {
           expect(tester.getSize(find.byIcon(icon)), const Size.square(18));
         }
-        expect(find.text('0'), findsOneWidget);
+        expect(find.text('0'), findsNothing);
+        expect(find.text(AppLocalizations.current.profileSort), findsNothing);
         expect(find.byType(ReorderableDragStartListener), findsNothing);
         expect(find.byIcon(SurgeIcons.confirm), findsNothing);
       });
@@ -85,7 +78,6 @@ void main() {
             spec,
             SheetGlassScope(
               child: ProfilesManageSheet(
-                renewEmpty: true,
                 profiles: [_profile(1, file: true), _profile(2)],
                 currentProfileId: 1,
                 onReordered: (list) => result = list.map((p) => p.id).toList(),

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/app.dart';
@@ -305,10 +304,10 @@ class _IconEditViewState extends ConsumerState<IconEditView>
                   Expanded(
                     child: NullStatus(
                       compact: true,
-                      emptyIcon: useR54 ? SurgeIcons.photoLibrary : null,
-                      label: useR54
-                          ? appLocalizations.nullTip(appLocalizations.iconRecords)
-                          : appLocalizations.noRecords,
+                      emptyIcon: SurgeIcons.photoLibrary,
+                      label: appLocalizations.nullTip(
+                        appLocalizations.iconRecords,
+                      ),
                     ),
                   ),
                 const SizedBox(height: 20),

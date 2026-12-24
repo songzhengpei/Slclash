@@ -1,43 +1,6 @@
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-enum DashboardSurfaceVariant { control, matte }
-
-const String _rawDashboardSurface = String.fromEnvironment(
-  'SL_DASHBOARD_SURFACE',
-);
-
-/// Test-only override for exercising surface variants inside `flutter test`,
-/// where [uiRenewalEnabled] is false. Ignored in profile and release builds.
-@visibleForTesting
-DashboardSurfaceVariant? debugDashboardSurfaceVariantOverride;
-
-/// Resolves the active dashboard surface variant from dart-define and build
-/// mode. Only the approved matte finish is enabled by the build parameter.
-DashboardSurfaceVariant resolveDashboardSurfaceVariant({
-  String rawValue = _rawDashboardSurface,
-  bool isProfileMode = uiRenewalEnabled,
-}) {
-  if (!isProfileMode) {
-    return DashboardSurfaceVariant.control;
-  }
-  return switch (rawValue.trim()) {
-    'matte' => DashboardSurfaceVariant.matte,
-    _ => DashboardSurfaceVariant.control,
-  };
-}
-
-DashboardSurfaceVariant currentDashboardSurfaceVariant() {
-  if (kDebugMode && debugDashboardSurfaceVariantOverride != null) {
-    return debugDashboardSurfaceVariantOverride!;
-  }
-  return resolveDashboardSurfaceVariant();
-}
-
-/// Page-local surface decoration helpers shared only by DashboardView,
-/// SurgeDashboardHero, and SurgeNetworkOverviewCard.
 class DashboardSurface {
   const DashboardSurface._();
 
@@ -60,30 +23,6 @@ class DashboardSurface {
   static const Offset _contactShadowOffset = Offset(0, 1.5);
 
   static BoxDecoration cardDecoration({
-    required SurgeTheme surge,
-    required Brightness brightness,
-    required BorderRadiusGeometry borderRadius,
-    DashboardSurfaceVariant? variant,
-  }) {
-    final resolved = variant ?? currentDashboardSurfaceVariant();
-    if (resolved == DashboardSurfaceVariant.control) {
-      return BoxDecoration(
-        color: surge.card,
-        borderRadius: borderRadius,
-        border: Border.all(
-          color: surge.separator,
-          width: surge.spacing.hairline,
-        ),
-      );
-    }
-    return _matteCardDecoration(
-      surge: surge,
-      brightness: brightness,
-      borderRadius: borderRadius,
-    );
-  }
-
-  static BoxDecoration _matteCardDecoration({
     required SurgeTheme surge,
     required Brightness brightness,
     required BorderRadiusGeometry borderRadius,

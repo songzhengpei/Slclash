@@ -65,7 +65,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 | 工具 | 类型 | 用法 |
 | --- | --- | --- |
 | `run_full_checkup` | 只读 | 汇总 VPN 回执、配置、体检、智能暂停和运行状态。显式传 `probeNetwork: true` 才进行网络探测。 |
-| `get_health_checkup` | 只读 | 读取运行体检 V4 的覆盖情况、分项和解读规则。 |
+| `get_health_checkup` | 只读 | 读取运行体检的覆盖情况、分项和解读规则。 |
 | `get_effective_config` | 只读 | 按 `section` 查看生效配置、来源、约束及规则顺序。 |
 | `get_connections` | 只读 | 按目标、规则或进程过滤活跃连接。 |
 | `get_logs` | 只读 | 按关键词和最低级别查内核日志，最新在前。服务运行时最多缓存 500 条，与手机日志页共享日志流。 |
@@ -105,13 +105,22 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 提交后等待确认超过 12 秒时，返回 `phase: "timeout"`、`confirmed: false`、`unconfirmed: true` 和 `mayStillApply: true`。改动仍可能稍后生效，请先用 `run_full_checkup` 核对队列状态和实际配置，不要盲目重试。
 
-## 隐私与运行体检 V4
+## 隐私与运行体检
+
+运行体检使用当前 V5 账本。旧模板中的 V4 字样不决定读取格式。工具直接复用 [DiagnosticReport](../lib/services/diagnostics/report.dart)，响应中的 `version` 是应用版本。构建支持但本次读取失败时，`available: true`、`enabled: null`、`status: "unavailable"`，不能据此判定用户关闭了记录。
 
 - 排障默认可见域名、IP、包名、规则、代理链、DNS、嗅探配置、智能暂停轨迹和日志。日志可能含敏感数据。热操控可直接执行，只向可信客户端开放权限。
 - 配置与 Diff 默认隐藏认证密码、`secret`、节点密码、UUID、私钥、PSK、Token、混淆密码及 Provider URL 中可识别的凭据参数。仅在确有需要时向支持的工具传 `includeSecrets: true`（全面体检、生效配置、覆写预检）。
 - MCP 禁止改写 `authentication`、`secret` 和订阅原文。持久化配置覆写通过 `ConfigOverrides` 与 `SettingsApplyQueue` 提交。MCP 开关、地址相关选项、端口和密钥仅存本机，不进入统一备份。
 - Beta 和常规 Profile 可在「工具 → 日志 → 更多 → 运行体检」打开本地记录。查询 `hours` 可选 24 或 168。先看 `coverage` 与 `interpretationRules`，缺样本不能判定正常，阶段计数不能相加当作故障次数。
 - 本地记录关闭时返回 `disabled`。正式版不支持运行体检，返回 `available: false` 和 `status: "unavailable"`，其余 MCP 工具仍可用。详见[体检口径](beta-diagnostics.md)。
+
+## 开发约束
+
+- [服务入口](../lib/services/agent/agent_service.dart)串行启停。工具名必须唯一，登记参数、只读及副作用标记、超时和错误行为。服务使用 JSON 响应，限制请求体 256 KiB。配置密钥后必须精确校验 Bearer，失败返回 401。局域网免密仅限本次启用，冷启动复位；免密局域网不得导出凭据。
+- 日志页和 MCP 各持独立租约，最后一个持有者退出才停止收集。保留 500 条内存窗口。查询连接、日志或体检不自动触发批量媒体探测。
+- 覆写从同一份订阅快照合成、预检并展示差异，提交前再次比对原文和来源。底层配置校验与应用队列复用应用路径，禁止通过 external-controller 旁路写入。撤销也要复核基底。只读错误和未确认写入应分别处理。
+- [协议测试](../test/services/agent/mcp_http_server_test.dart)和[语义测试](../test/services/agent/agent_semantics_test.dart)分别验证连接和事务，伴生桥测试不能替代手机端协议验证。
 
 ## 开发者 ADB 伴生桥
 

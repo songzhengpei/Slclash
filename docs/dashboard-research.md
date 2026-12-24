@@ -28,7 +28,7 @@
 
 | 信息 | 来源、口径与成本 |
 | --- | --- |
-| 接入类型、代理状态、时长 | 复用 [Android 网络变化](../lib/manager/connectivity_manager.dart)与[会话同步](../lib/providers/action.dart)。Wi-Fi、移动网络等是接入类型。只有 VPN 标记时不猜底层网络。内核可预载，启停和智能暂停由[原生会话](architecture.md)确认。 |
+| 接入类型、代理状态、时长 | 复用 [Android 网络变化](../lib/manager/connectivity_manager.dart)与[会话同步](../lib/providers/actions/setup_action.dart)。Wi-Fi、移动网络等是接入类型。只有 VPN 标记时不猜底层网络。内核可预载，启停和智能暂停由[原生会话](architecture.md)确认。 |
 | 速率、累计、峰值 | [`/traffic`][server] 每秒推送 `up/down` 和 `upTotal/downTotal`。已有 `getTrafficSnapshot` 同时返回速率和 `totalUp/totalDown`，保留「仅统计代理 / 含直连流量」。[曲线历史](../lib/services/overview_traffic_history.dart)最多收 60 个有效前台样本。上下行各取可见样本最大值，称「图内峰值」，不保证覆盖连续一分钟。 |
 | 订阅剩余、到期日 | 当前[配置](../lib/models/profile.dart)保存下载响应的 `subscription-userinfo`。有总量时按总量减上传和下载，剩余最低为零。到期独立判断。缺失不显示为用尽或永久。反映上次同步，不额外刷新。[代理集][provider] 也可能自带额度，不能与主订阅相加。 |
 | 三站延迟、节点与策略 | 复用[现有三站检测](../lib/views/dashboard/widgets/network_overview_card.dart)的路径、时效、前台与会话校验。[`/proxies`、`/group`][api] 可查策略及已有记录，主动测延迟与 Provider 健康检查会发请求，不能替代三站。节点统计若扩展，使用 [getRuntimeLeafProxies](../lib/core/controller.dart) 并核实当前订阅归属。 |
@@ -58,7 +58,7 @@
 
 - [会话行](../lib/views/dashboard/widgets/surge_dashboard_hero.dart)仅展示原生确认的状态。等待期间由右上角按钮反馈进度。
 - [订阅信息](../lib/views/dashboard/dashboard_modules_rows.dart)读取当前配置。有总量显示剩余，只有正用量显示已用，其余按可用性展示最近更新。有效到期日优先，缺失时展示设置的自动更新间隔、手动更新或本地文件。更新间隔表示配置值，不推断下次成功同步时间。
-- [统计范围](../lib/providers/action.dart)跟随最后一次有效累计。还没有累计样本时按当前设置显示。切换范围立即清除速率、曲线历史和峰值，旧请求失效。暂停期间原累计和范围成对保留，等新范围的有效累计到达再替换。停止不额外读取内核。切换流量范围不重启独立的连接和内存采样。
+- [统计范围](../lib/providers/actions/setup_action.dart)跟随最后一次有效累计。还没有累计样本时按当前设置显示。切换范围立即清除速率、曲线历史和峰值，旧请求失效。暂停期间原累计和范围成对保留，等新范围的有效累计到达再替换。停止不额外读取内核。切换流量范围不重启独立的连接和内存采样。
 - [峰值](../lib/views/dashboard/widgets/overview_traffic_chart.dart)和曲线共用最近最多 37 个可见样本。上下行分别取最大值，暂停、断开或无样本时不沿用旧峰值。
 - 偏好未读完或未选三站时，[下卡](../lib/views/dashboard/widgets/network_overview_card.dart)不挂载三站检测。点按任一站触发三站整组重测，长按进入编辑。统计组件在编辑时保留已绘制的读数快照，避免数据源释放后高度突然改变。
 

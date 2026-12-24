@@ -69,7 +69,6 @@ void main() {
             width: 270,
             height: 180,
             child: ProxiesEmptyState(
-              renewed: true,
               kind: kind,
               label: kind.name,
               description:
@@ -109,8 +108,6 @@ void main() {
           width: 352,
           height: 74,
           child: ListHeader(
-            renewed: true,
-            enterAnimated: false,
             group: const Group(name: 'Test', type: GroupType.Selector),
             isExpand: false,
             onChange: (_) => fail('empty fold'),
@@ -134,7 +131,6 @@ void main() {
   ) async {
     Widget sheet(List<Proxy> nodes) => host(
       DashboardNodeSelectionSheet(
-        renewed: true,
         group: Group(type: GroupType.Selector, name: 'Test', all: nodes),
         currentProxyName: 'Alpha',
       ),

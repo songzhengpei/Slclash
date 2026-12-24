@@ -27,13 +27,7 @@ class TUNButton extends StatelessWidget {
                 builder: (context) {
                   return AdaptiveSheetScaffold(
                     body: generateListView(
-                      generateSection(
-                        items: [
-                          if (system.isDesktop) const _TunSwitch(),
-                          if (system.isMacOS) const _SystemDnsSwitch(),
-                          const _TunStackChoice(),
-                        ],
-                      ),
+                      generateSection(items: [const _TunStackChoice()]),
                     ),
                     title: appLocalizations.tun,
                     appBarActions: const [],
@@ -187,12 +181,7 @@ class _QuickOptionCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              SlIcon(
-                icon,
-                color: useR49 ? surge.textPrimary : surge.primary,
-                size: 20,
-                duotone: true,
-              ),
+              SlIcon(icon, color: surge.textPrimary, size: 20, duotone: true),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -251,31 +240,6 @@ class _VpnSwitch extends ConsumerWidget {
   }
 }
 
-class _TunSwitch extends ConsumerWidget {
-  const _TunSwitch();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final enable = ref.watch(
-      patchClashConfigProvider.select((state) => state.tun.enable),
-    );
-
-    return ListItem.switchItem(
-      title: Text(appLocalizations.tun),
-      subtitle: Text(appLocalizations.tunDesc),
-      delegate: SwitchDelegate(
-        value: enable,
-        onChanged: (value) async {
-          ref
-              .read(patchClashConfigProvider.notifier)
-              .update((state) => state.copyWith.tun(enable: value));
-        },
-      ),
-    );
-  }
-}
-
 class _VpnProxySwitch extends ConsumerWidget {
   const _VpnProxySwitch();
 
@@ -319,29 +283,6 @@ class _SystemProxySwitch extends ConsumerWidget {
           ref
               .read(networkSettingProvider.notifier)
               .update((state) => state.copyWith(systemProxy: value));
-        },
-      ),
-    );
-  }
-}
-
-class _SystemDnsSwitch extends ConsumerWidget {
-  const _SystemDnsSwitch();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final appLocalizations = context.appLocalizations;
-    final autoSetSystemDns = ref.watch(
-      networkSettingProvider.select((state) => state.autoSetSystemDns),
-    );
-    return ListItem.switchItem(
-      title: Text(appLocalizations.autoSetSystemDns),
-      delegate: SwitchDelegate(
-        value: autoSetSystemDns,
-        onChanged: (bool value) async {
-          ref
-              .read(networkSettingProvider.notifier)
-              .update((state) => state.copyWith(autoSetSystemDns: value));
         },
       ),
     );

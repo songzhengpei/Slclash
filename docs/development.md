@@ -34,11 +34,14 @@ Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调�
 
 默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
 
+Debug、Profile、Beta 和正式版共用定版界面。用 `flutter build apk --profile --target-platform android-arm64` 构建实机对照包，覆盖前核对签名、版本码和 VPN 状态。参见[界面交付与评审](ui-renewal.md)。[运行体检](beta-diagnostics.md)仅向标准 Profile 和满足包名、签名与渠道条件的 Beta 开放。调试签名的本地 release 不能验证正式覆盖安装。
+
 ## 检查
 
 ```powershell
 flutter analyze --no-fatal-infos lib test
 flutter test test/views/profiles/media_check_test.dart
+flutter test test/build_channel_contract_test.dart test/services/diagnostics/beta_diagnostics_test.dart
 ```
 
 - 改动生成模型、Provider 或数据库 schema 时，先执行 `flutter pub get`，再执行 `dart run build_runner build --delete-conflicting-outputs`。
@@ -83,13 +86,13 @@ gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
 
 ### Beta 覆盖安装核验
 
-Beta 使用 Flutter 3.44.1 构建带定版界面的 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，避免提示更新到较早的正式版。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
+Beta 使用 Flutter 3.44.1 和 `--dart-define=APP_ENV=beta` 构建 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，避免提示更新到较早的正式版。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
 
 需要从指定正式版升级时，用 `adb shell pm path com.slclash.app` 定位已安装的 base.apk，拉取后用 `apksigner verify --print-certs` 和 `aapt2 dump badging` 读取签名证书 SHA-256 与版本码。将两者分别作为 `-f expected_cert_sha256=...` 和 `-f installed_version_code=...` 追加到上面的 Beta 命令。CI 要求签名匹配且新版本码更高，检查通过并上传构建产物后才创建新标签。已存在的标签不会被改写。发布后下载附件，复核签名、包名、版本码与架构。
 
 ### 正式版核验与重试
 
-正式版工作流与 Beta 共用 Flutter 3.44.1 和 [界面参数](../tool/ui_profile.json)，传入独立的 `APP_ENV=stable`。签名、版本、内核构建和更新通道各自核验。正式版只接受当前 `main` 的提交。手动触发时可通过 `changelog` 提供更新日志，条目用换行或 `|` 分隔。工作流会先将日志变更提交到 `main`，再锁定最终提交做回归、构建和成品核验，全部通过才创建缺失的标签。
+正式版使用 Flutter 3.44.1 和 `--dart-define=APP_ENV=stable`。两条发布工作流都要传入实际内核摘要 `CORE_SHA256`、`MIHOMO_VERSION`、`MIHOMO_COMMIT`、`MIHOMO_RELEASE_DATE` 和 `CORE_BUILD_TIME`。签名、版本、内核构建和更新通道各自核验。正式版只接受当前 `main` 的提交。手动触发时可通过 `changelog` 提供更新日志，条目用换行或 `|` 分隔。工作流会先将日志变更提交到 `main`，再锁定最终提交做回归、构建和成品核验，全部通过才创建缺失的标签。
 
 - 已提交日志后构建失败，从当前 `main` 重新发起一次手动运行，保留原版本号，不必重复填写已提交的日志。旧运行绑定的是写入日志前的提交。
 - 仅当原标签仍指向当前 `main` 的同一提交且没有对应 Release 时，才允许用原标签重试。工作流不移动已有标签，也不覆盖已发布版本。若旧标签与当前 `main` 不同，旧运行会被拦截，请核对变更后使用新版本号。

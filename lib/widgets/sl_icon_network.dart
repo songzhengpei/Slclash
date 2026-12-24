@@ -1,17 +1,5 @@
 part of 'sl_icon.dart';
 
-@visibleForTesting
-bool? debugNetworkDetectionRenewal;
-
-bool get networkDetectionRenewal {
-  var enabled = useR53;
-  assert(() {
-    enabled = debugNetworkDetectionRenewal ?? enabled;
-    return true;
-  }());
-  return enabled;
-}
-
 bool _paintNetwork(
   Canvas canvas,
   IconData icon,
@@ -230,7 +218,7 @@ bool _paintNetwork(
       canvas.drawOval(const Rect.fromLTRB(8, 2.75, 16, 21.25), pen);
       line(3, 12, 21, 12, blue);
     case SurgeIcons.networkCheck:
-      if (networkDetectionRenewal) {
+      {
         circle(12, 12, 9.25);
         pen.strokeWidth = 1.55;
         canvas.drawOval(const Rect.fromLTRB(8, 2.75, 16, 21.25), pen);
@@ -247,20 +235,7 @@ bool _paintNetwork(
         );
         return true;
       }
-      path(
-        Path()
-          ..moveTo(2, 7.75)
-          ..quadraticBezierTo(12, -.5, 22, 7.75)
-          ..moveTo(5, 11.5)
-          ..quadraticBezierTo(12, 5.5, 19, 11.5),
-      );
-      path(
-        Path()
-          ..moveTo(8.5, 17)
-          ..lineTo(11, 19.5)
-          ..lineTo(16, 14),
-        teal,
-      );
+
     case SurgeIcons.networkPing:
       path(
         Path()

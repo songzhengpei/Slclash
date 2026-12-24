@@ -25,7 +25,6 @@ class _ProfilePreviewEditor extends StatelessWidget {
     required this.title,
     required this.content,
     required this.retry,
-    required this.statusRenewal,
     required this.controller,
     required this.editor,
   });
@@ -33,7 +32,6 @@ class _ProfilePreviewEditor extends StatelessWidget {
   final String title;
   final String? content;
   final VoidCallback? retry;
-  final bool statusRenewal;
   final CodeFindController controller;
   final Widget editor;
 
@@ -253,38 +251,19 @@ class _ProfilePreviewEditor extends StatelessWidget {
         color: surge.textSecondary,
       ),
     );
-    if (statusRenewal) {
-      return NullStatus(
-        renewed: true,
-        label: label,
-        symbol: retry == null ? progress : null,
-        emptyIcon: content == null
-            ? SurgeIcons.errorOutline
-            : SurgeIcons.profileFile,
-        action: retry == null
-            ? null
-            : EmptyStatusAction(
-                label: retryLabel,
-                icon: SurgeIcons.refresh,
-                onPressed: retry!,
-              ),
-      );
-    }
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (retry == null) ...[progress, const SizedBox(height: 12)],
-          Text(
-            label,
-            style: context.typography.itemLabel.copyWith(
-              color: surge.textSecondary,
+    return NullStatus(
+      label: label,
+      symbol: retry == null ? progress : null,
+      emptyIcon: content == null
+          ? SurgeIcons.errorOutline
+          : SurgeIcons.profileFile,
+      action: retry == null
+          ? null
+          : EmptyStatusAction(
+              label: retryLabel,
+              icon: SurgeIcons.refresh,
+              onPressed: retry!,
             ),
-          ),
-          if (retry != null)
-            TextButton(onPressed: retry, child: Text(retryLabel)),
-        ],
-      ),
     );
   }
 }

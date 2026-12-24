@@ -221,7 +221,6 @@ void main() {
                 ).copyWith(textScaler: TextScaler.linear(large ? 2 : 1)),
                 child: ProfileMediaCheckView(
                   testCacheStore: store,
-                  renewal: true,
                   profiles: const [
                     profile,
                     Profile(

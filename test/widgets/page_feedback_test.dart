@@ -172,11 +172,7 @@ void main() {
     }
   });
   const page = MaterialApp(
-    home: InitErrorScreen(
-      renewal: true,
-      error: 'private sample',
-      stack: StackTrace.empty,
-    ),
+    home: InitErrorScreen(error: 'private sample', stack: StackTrace.empty),
   );
   testWidgets(
     'waits for clipboard, coalesces taps and keeps failures private',

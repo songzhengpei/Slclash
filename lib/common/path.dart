@@ -51,23 +51,6 @@ class AppPath {
     return _instance!;
   }
 
-  String get executableExtension {
-    return system.isWindows ? '.exe' : '';
-  }
-
-  String get executableDirPath {
-    final currentExecutablePath = Platform.resolvedExecutable;
-    return dirname(currentExecutablePath);
-  }
-
-  String get corePath {
-    return join(executableDirPath, 'FlClashCore$executableExtension');
-  }
-
-  String get helperPath {
-    return join(executableDirPath, '$appHelperService$executableExtension');
-  }
-
   Future<String> get downloadDirPath async {
     final directory = await downloadDir.future;
     return directory.path;

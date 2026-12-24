@@ -148,8 +148,8 @@ Future<ProviderContainer> _mount(
   return container;
 }
 
-const _group = AddOrEditProxyGroupNestedSheet(renewal: true);
-const _rule = AddOrEditRuleNestedSheet(renewal: true);
+const _group = AddOrEditProxyGroupNestedSheet();
+const _rule = AddOrEditRuleNestedSheet();
 Future<void> _tap(WidgetTester tester, String label) async {
   final item = find.text(label).first;
   await tester.ensureVisible(item);
@@ -175,7 +175,6 @@ void main() {
       await _mount(
         tester,
         const AddOrEditRuleDialog(
-          renewal: true,
           rule: Rule(
             id: 99,
             ruleAction: RuleAction.DOMAIN,
@@ -233,7 +232,7 @@ void main() {
     Rule? submitted;
     await _mount(
       tester,
-      const AddOrEditRuleDialog(renewal: true),
+      const AddOrEditRuleDialog(),
       onSubmitted: (rule) => submitted = rule,
     );
     final l = tester.element(find.byType(AddOrEditRuleDialog)).appLocalizations;
@@ -248,19 +247,16 @@ void main() {
     expect(submitted?.ruleTarget, '代理组');
   });
 
-  for (final (renew, selected, expected) in [
-    (true, <String>[], ['DIRECT', 'REJECT']),
-    (true, ['DIRECT'], ['REJECT']),
-    (true, ['REJECT'], ['DIRECT']),
-    (true, ['DIRECT', 'REJECT'], <String>[]),
-    (false, <String>[], <String>[]),
+  for (final (selected, expected) in [
+    (<String>[], ['DIRECT', 'REJECT']),
+    (['DIRECT'], ['REJECT']),
+    (['REJECT'], ['DIRECT']),
+    (['DIRECT', 'REJECT'], <String>[]),
   ]) {
-    _case('base targets only, renewal=$renew selected=$selected', (
-      tester,
-    ) async {
+    _case('base targets only, selected=$selected', (tester) async {
       final container = await _mount(
         tester,
-        AddProxiesView(renewEmpty: renew),
+        const AddProxiesView(),
         groups: const [],
         selectedProxies: selected,
       );
@@ -379,7 +375,6 @@ void main() {
     await _mount(
       tester,
       const AddOrEditRuleDialog(
-        renewal: true,
         rule: Rule(
           id: 2,
           ruleAction: RuleAction.IP_CIDR,

@@ -12,8 +12,7 @@ const radius = BorderRadius.vertical(top: Radius.circular(16));
 const key = ValueKey('sample');
 
 Future<void> pumpHeader(
-  WidgetTester tester,
-  HeaderMaterial mode, {
+  WidgetTester tester, {
   bool dark = false,
   double reveal = 1,
   Widget child = const SizedBox.expand(),
@@ -33,7 +32,6 @@ Future<void> pumpHeader(
                 card: dark ? Colors.black : Colors.white,
                 background: const Color(0xff285060),
                 radius: radius,
-                material: mode,
                 reveal: reveal,
                 child: child,
               ),
@@ -65,8 +63,7 @@ void main() {
     expect(at(1200), (index: 2, push: 0.0, reveal: 1.0));
   });
 
-  test('04 keeps its baseline blur and luma-preserving color matrix', () {
-    expect(SurgeGlass.enabled, isFalse);
+  test('header keeps its baseline blur and luma-preserving color matrix', () {
     const red = .2126 * .12;
     const green = .7152 * .12;
     const blue = .0722 * .12;
@@ -85,31 +82,25 @@ void main() {
     expect(SurgeGlass.shieldOpacity, .75);
     expect(SurgeGlass.tint(false), .44);
     expect(SurgeGlass.tint(true), .52);
-    expect(HeaderMaterial.clear.filter, same(SurgeGlass.filter));
-    expect(HeaderMaterial.values.where((mode) => mode.protectsActions), [
-      HeaderMaterial.clear,
-    ]);
   });
 
   for (final dark in [false, true]) {
     testWidgets('one clipped background only, dark=$dark', (tester) async {
-      for (final mode in HeaderMaterial.values) {
-        await pumpHeader(tester, mode, dark: dark, reveal: 0);
-        expect(find.byType(BackdropFilter), findsNothing);
-        await pumpHeader(tester, mode, dark: dark);
-        final filter = find.byType(BackdropFilter);
-        expect(filter, findsOneWidget);
-        expect(tester.widget<BackdropFilter>(filter).filter, same(mode.filter));
-        expect(tester.getSize(filter), const Size(352, 74));
-        final clip = find.ancestor(
-          of: filter,
-          matching: find.byType(ClipRRect),
-        );
-        expect(tester.widget<ClipRRect>(clip).borderRadius, radius);
-        final tint = tester.widget<BackdropFilter>(filter).child! as ColoredBox;
-        final expected = dark ? .52 : .44;
-        expect(tint.color.a, closeTo(expected, 1e-9));
-      }
+      await pumpHeader(tester, dark: dark, reveal: 0);
+      expect(find.byType(BackdropFilter), findsNothing);
+      await pumpHeader(tester, dark: dark);
+      final filter = find.byType(BackdropFilter);
+      expect(filter, findsOneWidget);
+      expect(
+        tester.widget<BackdropFilter>(filter).filter,
+        same(SurgeGlass.filter),
+      );
+      expect(tester.getSize(filter), const Size(352, 74));
+      final clip = find.ancestor(of: filter, matching: find.byType(ClipRRect));
+      expect(tester.widget<ClipRRect>(clip).borderRadius, radius);
+      final tint = tester.widget<BackdropFilter>(filter).child! as ColoredBox;
+      final expected = dark ? .52 : .44;
+      expect(tint.color.a, closeTo(expected, 1e-9));
     });
   }
 
@@ -117,7 +108,7 @@ void main() {
     tester,
   ) async {
     Future<Color> sample(double reveal, int x, int y) async {
-      await pumpHeader(tester, HeaderMaterial.clear, reveal: reveal);
+      await pumpHeader(tester, reveal: reveal);
       final boundary = tester.renderObject<RenderRepaintBoundary>(
         find.byKey(key),
       );
@@ -165,7 +156,7 @@ void main() {
         ),
       ),
     );
-    await pumpHeader(tester, HeaderMaterial.clear, child: content());
+    await pumpHeader(tester, child: content());
     await tester.pump(const Duration(milliseconds: 700));
     final label = find.byType(ScrollingProxyLabel);
     final original = tester.state(label);
@@ -174,12 +165,7 @@ void main() {
       tester.getCenter(find.byKey(key)) + const Offset(120, 0),
     );
     for (final reveal in [0.0, .5, 1.0]) {
-      await pumpHeader(
-        tester,
-        HeaderMaterial.clear,
-        reveal: reveal,
-        child: content(),
-      );
+      await pumpHeader(tester, reveal: reveal, child: content());
       expect(tester.state(label), same(original));
       expect(coordinator.hasActivePlayback, isTrue);
       expect(
@@ -212,7 +198,6 @@ void main() {
                   children: [
                     HeaderActionShield(
                       card: Colors.white,
-                      enabled: true,
                       height: SoftOsMetrics.of(context).value(34),
                       child: SoftOsControlDock(
                         height: 34,

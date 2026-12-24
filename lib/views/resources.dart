@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/views/activity.dart';
+
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
@@ -107,14 +106,11 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
   void _showAutoUpdateSheet() {
     showSheet(
       context: context,
-      props: const SheetProps(
-        isScrollControlled: true,
-        materialPreview: useR45,
-      ),
+      props: const SheetProps(isScrollControlled: true, materialPreview: true),
       builder: (_) {
         return AdaptiveSheetScaffold(
           title: context.appLocalizations.resourceAutoUpdate,
-          materialPreview: useR45,
+          materialPreview: true,
           appBarActions: const [],
           body: ResourceSchedulePicker(
             value: _autoUpdateMode,
@@ -253,149 +249,26 @@ class _ResourceItemCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final surge = SurgeTheme.of(context);
     final url = ref.watch(
       patchClashConfigProvider.select(
         (state) => state.geoXUrl.toJson()[item.key],
       ),
     );
     if (url == null) return const SizedBox();
-    if (useR45) {
-      return FutureBuilder<FileInfo>(
-        future: _getGeoFileLastModified(item.fileName),
-        builder: (_, snapshot) => ResourceDataRow(
-          label: item.label,
-          description:
-              snapshot.data?.getDesc(context) ??
-              (snapshot.hasError
-                  ? context.appLocalizations.noData
-                  : context.appLocalizations.reading),
-          updating: updating,
-          showDivider: showDivider,
-          onEdit: () => _updateUrl(context, ref, url),
-          onUpdate: onUpdate,
-        ),
-      );
-    }
-
-    return Stack(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 58),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: useR49
-                      ? null
-                      : BoxDecoration(
-                          color: surge.textSecondary.withValues(alpha: 0.055),
-                          borderRadius: BorderRadius.circular(
-                            surge.radii.menuRow,
-                          ),
-                          border: Border.all(
-                            color: surge.separator.withValues(alpha: 0.38),
-                            width: surge.spacing.hairline,
-                          ),
-                        ),
-                  child: SlIcon(
-                    item.icon,
-                    size: useR49 ? 21 : 17,
-                    color: surge.textPrimary.withValues(alpha: 0.72),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.typography.rowTitle.copyWith(
-                                    color: surge.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                FutureBuilder<FileInfo>(
-                                  future: _getGeoFileLastModified(
-                                    item.fileName,
-                                  ),
-                                  builder: (_, snapshot) {
-                                    final text =
-                                        snapshot.data?.getDesc(context) ??
-                                        context.appLocalizations.reading;
-                                    return Text(
-                                      text,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: context.typography.supporting
-                                          .copyWith(color: surge.textSecondary),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SoftOsControlDock(
-                            height: 34,
-                            tapHeight: 44,
-                            children: [
-                              SoftOsDockButton(
-                                tooltip: context.appLocalizations.edit,
-                                icon: SurgeIcons.edit,
-                                onTap: () => _updateUrl(context, ref, url),
-                              ),
-                              const SoftOsDockDivider(height: 15),
-                              SoftOsDockButton(
-                                tooltip: context.appLocalizations.sync,
-                                icon: SurgeIcons.sync,
-                                loading: updating,
-                                onTap: onUpdate,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        url,
-                        style: context.typography.supporting.copyWith(
-                          color: surge.textSecondary.withValues(alpha: 0.82),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (showDivider)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 0,
-            child: Divider(
-              height: 0,
-              thickness: surge.spacing.hairline,
-              color: surge.separator.withValues(alpha: 0.56),
-            ),
-          ),
-      ],
+    return FutureBuilder<FileInfo>(
+      future: _getGeoFileLastModified(item.fileName),
+      builder: (_, snapshot) => ResourceDataRow(
+        label: item.label,
+        description:
+            snapshot.data?.getDesc(context) ??
+            (snapshot.hasError
+                ? context.appLocalizations.noData
+                : context.appLocalizations.reading),
+        updating: updating,
+        showDivider: showDivider,
+        onEdit: () => _updateUrl(context, ref, url),
+        onUpdate: onUpdate,
+      ),
     );
   }
 }

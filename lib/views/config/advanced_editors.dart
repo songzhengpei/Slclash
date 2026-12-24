@@ -1,6 +1,7 @@
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/widgets/dialog.dart';
-import 'package:fl_clash/widgets/input.dart' show SurgeField, surgeInputDecoration;
+import 'package:fl_clash/widgets/input.dart'
+    show SurgeField, surgeInputDecoration;
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter/material.dart';
 
@@ -59,7 +60,9 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
   void save() {
     final value = input.text.trim();
     final message = switch (widget.kind) {
-      AdvancedInput.interval when !RegExp(r'^\d+$').hasMatch(value) || (int.tryParse(value) ?? 3601) > 3600 =>
+      AdvancedInput.interval
+          when !RegExp(r'^\d+$').hasMatch(value) ||
+              (int.tryParse(value) ?? 3601) > 3600 =>
         t('请输入 0–3600 之间的整数', 'Enter a whole number from 0 to 3600'),
       AdvancedInput.agent when !isSafeGlobalUa(value) => t(
         '请填写单行文本，不含账号或密钥',
@@ -131,10 +134,12 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
                   : TextInputType.url,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => save(),
-              onChanged: error == null ? null : (_) => setState(() => error = null),
+              onChanged: error == null
+                  ? null
+                  : (_) => setState(() => error = null),
               decoration: surgeInputDecoration(
                 context,
-                dialogGlass: useR50,
+                dialogGlass: true,
               ).copyWith(errorText: error, errorMaxLines: 4),
             ),
           ),

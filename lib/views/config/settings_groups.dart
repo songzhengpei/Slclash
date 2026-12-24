@@ -1,11 +1,8 @@
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
 
 part 'settings_icons.dart';
-
-const bool useR43 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R43');
 
 class SettingsGroups extends StatelessWidget {
   const SettingsGroups({super.key, required this.groups, required this.titles})

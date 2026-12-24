@@ -5,34 +5,22 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/text.dart';
 import 'package:flutter/material.dart';
 
-import 'proxy_polish.dart';
-
 class ProxyGroupTitle extends StatelessWidget {
-  const ProxyGroupTitle({
-    super.key,
-    required this.name,
-    required this.type,
-    this.dense = proxyDensityEnabled,
-    this.refined = proxyRefinementEnabled,
-  });
+  const ProxyGroupTitle({super.key, required this.name, required this.type});
 
   final String name;
   final GroupType type;
-  final bool dense;
-  final bool refined;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final palette = surge.semantic.palette;
-    final (label, ink) = switch (type) {
-      GroupType.Selector => (zh ? '手动' : 'Manual', palette.selector),
-      GroupType.URLTest => (zh ? '自动' : 'Auto', palette.urlTest),
-      GroupType.Fallback => (zh ? '故障转移' : 'Fallback', palette.fallback),
-      GroupType.LoadBalance => (zh ? '负载均衡' : 'Balance', palette.loadBalance),
-      GroupType.Relay => (zh ? '链式' : 'Relay', palette.relay),
+    final ink = switch (type) {
+      GroupType.Selector => palette.selector,
+      GroupType.URLTest => palette.urlTest,
+      GroupType.Fallback => palette.fallback,
+      GroupType.LoadBalance => palette.loadBalance,
+      GroupType.Relay => palette.relay,
     };
     final title = EmojiText(
       name,
@@ -42,89 +30,37 @@ class ProxyGroupTitle extends StatelessWidget {
         color: surge.textPrimary,
       ),
     );
-    if (dense) {
-      final color = refined
-          ? ink
-          : surge.readableInk(Color.lerp(ink, surge.card, .12)!, surge.card);
-      final style = context.typography.navigationLabel.copyWith(color: color);
-      return Semantics(
-        excludeSemantics: true,
-        label: '$name, ${type.name}',
-        child: Padding(
-          padding: const EdgeInsetsDirectional.only(end: 8),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final em = MediaQuery.textScalerOf(
-                context,
-              ).scale(style.fontSize!);
-              if (constraints.maxWidth < 36 + em * type.name.length) {
-                final painter = TextPainter(
-                  text: TextSpan(text: type.name, style: style),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout();
-                final fits = constraints.maxWidth >= 36 + painter.width;
-                painter.dispose();
-                if (!fits) return title;
-              }
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Flexible(child: title),
-                  const SizedBox(width: 8),
-                  // Match the visible bottom of the heavier group title.
-                  // The small label otherwise paints 1–2 px below it at 450 dpi.
-                  Transform.translate(
-                    offset: refined ? Offset(0, -em * .06) : Offset.zero,
-                    child: Text(type.name, maxLines: 1, style: style),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      );
-    }
-    final fill = Color.alphaBlend(
-      ink.withValues(alpha: dark ? .12 : .085),
-      surge.card,
-    );
-    final style = context.typography.badgeLabel.copyWith(
-      color: surge.readableInk(ink, fill),
-    );
+    final style = context.typography.navigationLabel.copyWith(color: ink);
     return Semantics(
       excludeSemantics: true,
-      label: '$name, $label, ${type.name}',
+      label: '$name, ${type.name}',
       child: Padding(
         padding: const EdgeInsetsDirectional.only(end: 8),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final em = MediaQuery.textScalerOf(context).scale(style.fontSize!);
-            // Never truncate a type into an ambiguous fragment.
-            if (constraints.maxWidth < 48 + em * label.length) return title;
+            if (constraints.maxWidth < 36 + em * type.name.length) {
+              final painter = TextPainter(
+                text: TextSpan(text: type.name, style: style),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout();
+              final fits = constraints.maxWidth >= 36 + painter.width;
+              painter.dispose();
+              if (!fits) return title;
+            }
             return Row(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
                 Flexible(child: title),
-                const SizedBox(width: 5),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 1),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: fill,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      child: Text(label, maxLines: 1, style: style),
-                    ),
-                  ),
+                const SizedBox(width: 8),
+                // Match the visible bottom of the heavier group title.
+                // The small label otherwise paints 1–2 px below it at 450 dpi.
+                Transform.translate(
+                  offset: Offset(0, -em * .06),
+                  child: Text(type.name, maxLines: 1, style: style),
                 ),
               ],
             );

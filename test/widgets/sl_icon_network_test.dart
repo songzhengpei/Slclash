@@ -76,7 +76,7 @@ void main() {
                             child: Center(
                               child: SlIcon(
                                 icon,
-                                renewal: true,
+
                                 size: 24,
                                 color: dark ? Colors.white : Colors.black,
                                 duotone: !_navigation.contains(icon),

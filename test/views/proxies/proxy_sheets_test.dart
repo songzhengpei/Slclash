@@ -53,7 +53,6 @@ Widget _sheet(Widget child) => Align(
   alignment: Alignment.bottomCenter,
   child: SheetSurface(
     finish: SheetFinish.layered,
-    glass04: true,
     color: _spec.colors.card,
     header: const SizedBox(height: 76),
     body: child,
@@ -68,7 +67,7 @@ void main() {
       var providers = 0;
       Widget toolbar(bool available) => _host(
         Center(
-          child: ProxyToolbar.sheets(
+          child: ProxyToolbar(
             onSettings: () => settings++,
             onProviders: available ? () => providers++ : null,
           ),
@@ -92,7 +91,7 @@ void main() {
       expect((providers, settings), (1, 1));
       await tester.longPress(right);
       await tester.pumpAndSettle();
-      expect(find.text('04 轻透磨砂'), findsNothing);
+      expect(find.text('设置'), findsOneWidget);
       expect((providers, settings), (1, 1));
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();

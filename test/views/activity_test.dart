@@ -9,7 +9,6 @@ import 'package:fl_clash/views/logs.dart';
 import 'package:fl_clash/views/resources.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
-import 'package:fl_clash/widgets/widgets.dart';
 import 'package:fl_clash/widgets/sheet_surface.dart';
 import 'package:fl_clash/widgets/surge/surge_sheet_finish.dart';
 import 'package:flutter/material.dart';
@@ -124,7 +123,7 @@ void main() {
           height: 500,
           child: SheetSurface(
             finish: SheetFinish.layered,
-            glass04: true,
+
             color: Colors.white,
             header: const SizedBox.shrink(),
             body: ResourceSchedulePicker(

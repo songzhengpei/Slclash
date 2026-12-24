@@ -71,7 +71,7 @@ class PortsEditors {
                 textInputAction: TextInputAction.done,
                 decoration: surgeInputDecoration(
                   dialog,
-                  dialogGlass: useR50,
+                  dialogGlass: true,
                 ).copyWith(errorMaxLines: 3),
                 onChanged: (value) => input = value,
                 validator: error,
@@ -173,7 +173,7 @@ class PortsEditors {
                       enableSuggestions: false,
                       decoration: surgeInputDecoration(
                         dialog,
-                        dialogGlass: useR50,
+                        dialogGlass: true,
                       ).copyWith(errorMaxLines: 3),
                       onChanged: (value) => username = value,
                       validator: (_) {
@@ -204,7 +204,7 @@ class PortsEditors {
                       onFieldSubmitted: (_) => add(),
                       decoration: surgeInputDecoration(
                         dialog,
-                        dialogGlass: useR50,
+                        dialogGlass: true,
                         suffixIcon: IconButton(
                           tooltip: hidden
                               ? _t('显示密码', 'Show password')

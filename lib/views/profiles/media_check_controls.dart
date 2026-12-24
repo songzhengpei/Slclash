@@ -1,6 +1,6 @@
 part of 'media_check.dart';
 
-extension _R39Controls on _MediaCheckControlCard {
+extension _MediaControls on _MediaCheckControlCard {
   AppBar _appBar(BuildContext context, String title) {
     final back = CommonScaffoldBackActionProvider.of(context)?.backAction;
     return AppBar(

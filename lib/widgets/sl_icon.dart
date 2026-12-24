@@ -2,14 +2,11 @@ import 'dart:math' as math;
 import 'dart:ui' show PictureRecorder;
 
 import 'package:fl_clash/common/icons.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
-import 'package:flutter/foundation.dart';
+
 import 'package:flutter/material.dart';
 
 part 'sl_icon_network.dart';
 part 'sl_icon_detail.dart';
-
-const useR49 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R49');
 
 typedef _Glyph = bool Function(Canvas, IconData, Color, Color?, Brightness);
 
@@ -30,10 +27,8 @@ class SlIcon extends Icon {
     super.blendMode,
     super.fontWeight,
     this.duotone,
-    this.renewal = useR49,
   });
   final bool? duotone;
-  final bool renewal;
 
   // Resolve a glyph once, using the actual painters as the source of truth.
   // No display lists, theme data or raster images are retained.
@@ -57,7 +52,7 @@ class SlIcon extends Icon {
   @override
   Widget build(BuildContext context) {
     final glyph = icon;
-    if (!renewal || (kReleaseMode && !useR49) || glyph == null) {
+    if (glyph == null) {
       return super.build(context);
     }
     final draw = _resolve(glyph);

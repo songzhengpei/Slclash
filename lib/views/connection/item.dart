@@ -5,7 +5,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/views/activity.dart';
+
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -35,14 +35,6 @@ class TrackerInfoItem extends ConsumerWidget {
     return await app?.getPackageIcon(connection.metadata.process);
   }
 
-  String _getSourceText(BuildContext context, TrackerInfo trackerInfo) {
-    final progress = trackerInfo.progressText.isNotEmpty
-        ? '${trackerInfo.progressText} · '
-        : '';
-    final traffic = Traffic(up: trackerInfo.upload, down: trackerInfo.download);
-    return '${trackerInfo.start.getLastUpdateTimeDesc(context)} · $progress${traffic.desc}';
-  }
-
   @override
   Widget build(BuildContext context, ref) {
     final surge = SurgeTheme.of(context);
@@ -70,104 +62,20 @@ class TrackerInfoItem extends ConsumerWidget {
           },
         );
       },
-      child: useR45
-          ? ActivityTrackerRow(
-              info: trackerInfo,
-              processIcon: showProcessIcon && process.isNotEmpty
-                  ? _TrackerProcessIcon(
-                      trackerInfo: trackerInfo,
-                      onTap: onClickKeyword == null
-                          ? null
-                          : () => onClickKeyword!(process),
-                    )
-                  : null,
-              trailing: trailing,
-              onKeyword: onClickKeyword,
-              showDivider: showDivider,
-            )
-          : Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 58),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (showProcessIcon && process.isNotEmpty)
-                              _TrackerProcessIcon(
-                                trackerInfo: trackerInfo,
-                                onTap: onClickKeyword == null
-                                    ? null
-                                    : () => onClickKeyword!(process),
-                              ),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    trackerInfo.desc,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.typography.rowTitle.copyWith(
-                                      color: surge.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    _getSourceText(context, trackerInfo),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.typography.techLabel
-                                        .copyWith(color: surge.textSecondary),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (trailing != null) ...[
-                              const SizedBox(width: 6),
-                              trailing!,
-                            ],
-                          ],
-                        ),
-                        if (trackerInfo.chains.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            height: 28,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              padding: EdgeInsets.zero,
-                              itemCount: trackerInfo.chains.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 6),
-                              itemBuilder: (_, index) {
-                                final chain = trackerInfo.chains[index];
-                                return _TrackerChainPill(
-                                  label: chain,
-                                  onTap: onClickKeyword == null
-                                      ? null
-                                      : () => onClickKeyword!(chain),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                if (showDivider)
-                  const Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 0,
-                    child: SoftOsListDivider(),
-                  ),
-              ],
-            ),
+      child: ActivityTrackerRow(
+        info: trackerInfo,
+        processIcon: showProcessIcon && process.isNotEmpty
+            ? _TrackerProcessIcon(
+                trackerInfo: trackerInfo,
+                onTap: onClickKeyword == null
+                    ? null
+                    : () => onClickKeyword!(process),
+              )
+            : null,
+        trailing: trailing,
+        onKeyword: onClickKeyword,
+        showDivider: showDivider,
+      ),
     );
   }
 }
@@ -232,47 +140,6 @@ class _TrackerProcessIcon extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _TrackerChainPill extends StatelessWidget {
-  const _TrackerChainPill({required this.label, this.onTap});
-
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(surge.radii.smallCard),
-        child: Ink(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: surge.textSecondary.withValues(alpha: 0.055),
-            borderRadius: BorderRadius.circular(surge.radii.smallCard),
-            border: Border.all(
-              color: surge.separator.withValues(alpha: 0.35),
-              width: surge.spacing.hairline,
-            ),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.typography.techLabel.copyWith(
-                color: surge.textPrimary.withValues(alpha: 0.72),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

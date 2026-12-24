@@ -71,10 +71,9 @@ void main() {
     expect(history.value, isEmpty);
   });
 
-  testWidgets('without renewal the card retains its two original charts', (
+  testWidgets('traffic tile uses a single chart with both series', (
     tester,
   ) async {
-    expect(overviewChartEnabled, isFalse);
     final layout = DashboardResponsiveLayout.fromViewport(
       viewportWidth: 384,
       viewportHeight: DashboardResponsiveLayout.referenceViewportHeight,
@@ -100,23 +99,23 @@ void main() {
           home: Scaffold(
             body: SizedBox(
               width: layout.viewportWidth,
-              child: SurgeNetworkOverviewCard(layout: layout),
+              child: OverviewTrafficBlock(layout: layout, sample: true),
             ),
           ),
         ),
       ),
     );
     await tester.pump();
-    final charts = find.byType(LineChart);
-    expect(charts, findsNWidgets(2));
-    expect(find.byType(OverviewTrafficChart), findsNothing);
-    expect(tester.getRect(charts.first), tester.getRect(charts.last));
-    expect(
-      tester.getSize(charts.first).height,
-      NetworkOverviewCardLayoutCalculator.chartHeightFor(layout),
+    expect(find.byType(LineChart), findsNothing);
+    expect(find.byType(OverviewTrafficChart), findsOneWidget);
+    final chart = tester.widget<OverviewTrafficChart>(
+      find.byType(OverviewTrafficChart),
     );
-    await tester.longPressAt(tester.getCenter(charts.last));
-    await tester.pumpAndSettle();
-    expect(find.byType(SimpleDialog), findsNothing);
+    expect(
+      chart.samples.any((point) => point.up > 0 && point.down > 0),
+      isTrue,
+    );
+    expect(chart.uploadColor, isNot(chart.downloadColor));
+    expect(tester.takeException(), isNull);
   });
 }

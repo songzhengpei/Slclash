@@ -156,9 +156,11 @@ void main() {
             .label,
         PageLabel.requests,
       );
-      await _search(tester, 'nonexistent');
-      _expectGroups({});
-      expect(find.text('没有匹配的工具'), findsOneWidget);
+      for (final key in ['热键', 'hotkey', 'nonexistent']) {
+        await _search(tester, key);
+        _expectGroups({});
+        expect(find.text('没有匹配的工具'), findsOneWidget);
+      }
       await tester.tap(find.byTooltip('取消'));
       await tester.pumpAndSettle();
       _expectGroups(_groups.toSet());

@@ -89,7 +89,6 @@ Future<void> mount(
 }
 
 Widget menu(VoidCallback onTap) => CommonPopupMenu(
-  renewal: true,
   items: [
     PopupMenuItemData(label: '编辑', icon: SurgeIcons.edit, onPressed: onTap),
     PopupMenuItemData(label: '复制', icon: SurgeIcons.copy, onPressed: onTap),
@@ -114,7 +113,6 @@ Widget menu(VoidCallback onTap) => CommonPopupMenu(
   ],
 );
 const language = OptionsDialog<String>(
-  renewal: true,
   title: '语言',
   options: ['跟随系统', '简体中文', 'English'],
   value: '简体中文',
@@ -122,7 +120,6 @@ const language = OptionsDialog<String>(
 );
 String identity(String value) => value;
 const form = AddDialog(
-  renewal: true,
   title: '添加映射',
   keyField: Field(label: '域名', value: 'example.org'),
   valueField: Field(label: '地址', value: ''),

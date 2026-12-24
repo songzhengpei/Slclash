@@ -474,8 +474,7 @@ void main() {
           session: HeroSession.idle,
           profileLabel: '订阅',
           mode: Mode.rule,
-          dynamicColor: false,
-          fill: const AlwaysStoppedAnimation(1),
+
           onChangeMode: (_) {},
           onAction: () => starts++,
         ),
@@ -524,8 +523,7 @@ void main() {
               session: phase,
               profileLabel: '跨区域订阅 · 长期套餐 02',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -597,6 +595,103 @@ void main() {
     },
   );
 
+  testWidgets(
+    'HeroModeSegmentedControl keeps the solid mode thumb centered without SurgeSelectionLens or BackdropFilter',
+    (tester) async {
+      final textTheme = buildSlclashTextTheme();
+      for (final spec in [
+        StaticThemeSpec.grayBlackLight,
+        StaticThemeSpec.grayBlackDark,
+      ]) {
+        for (final direction in [TextDirection.ltr, TextDirection.rtl]) {
+          var selected = Mode.rule;
+          final taps = <Mode>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(
+                colorScheme: spec.colorScheme,
+                textTheme: textTheme,
+                extensions: [
+                  SurgeTheme.fromColors(
+                    spec.colors,
+                    stateColors: spec.stateColors,
+                  ),
+                  SurgeTypography.fromTextTheme(textTheme),
+                ],
+              ),
+              home: Directionality(
+                textDirection: direction,
+                child: Center(
+                  child: SizedBox(
+                    width: 306,
+                    child: StatefulBuilder(
+                      builder: (context, setState) => HeroModeSegmentedControl(
+                        value: selected,
+                        items: const [
+                          SurgeSegmentedItem(value: Mode.rule, label: 'Rule'),
+                          SurgeSegmentedItem(
+                            value: Mode.direct,
+                            label: 'Direct',
+                          ),
+                          SurgeSegmentedItem(
+                            value: Mode.global,
+                            label: 'Global',
+                          ),
+                        ],
+                        onChanged: (mode) {
+                          setState(() => selected = mode);
+                          taps.add(mode);
+                        },
+                        hitHeight: 44,
+                        trackHeight: 36,
+                        outerRadius: 13,
+                        thumbRadius: 10,
+                        padding: const EdgeInsets.all(3),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final control = find.byType(HeroModeSegmentedControl);
+          final thumb = find
+              .descendant(of: control, matching: find.byType(DecoratedBox))
+              .last;
+          expect(find.byType(SurgeSelectionLens), findsNothing);
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.getSize(control), const Size(306, 44));
+          expect(tester.getSize(thumb), const Size(100, 30));
+
+          await tester.tap(find.text('Global'));
+          await tester.pumpAndSettle();
+          expect(taps, [Mode.global]);
+          expect(
+            tester.getCenter(thumb).dx,
+            closeTo(tester.getCenter(find.text('Global')).dx, 0.5),
+          );
+          expect(
+            tester.getCenter(thumb).dy,
+            closeTo(tester.getCenter(find.text('Global')).dy, 0.5),
+          );
+
+          final thumbBox =
+              tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
+          expect(
+            thumbBox.color,
+            spec.brightness == Brightness.dark
+                ? const Color(0xFF3B3C3F)
+                : Colors.white,
+          );
+          expect(thumbBox.boxShadow, isNull);
+          expect(thumbBox.gradient, isNull);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
   testWidgets('all sessions keep the same dock geometry', (tester) async {
     for (final (width, scale) in [(384.0, 1.0), (320.0, 2.0)]) {
       final metrics = DashboardResponsiveLayout.fromViewport(
@@ -613,8 +708,7 @@ void main() {
               session: session,
               profileLabel: '订阅',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -760,8 +854,7 @@ void main() {
               profileLabel:
                   'Example multi-region subscription with a long name',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -777,7 +870,7 @@ void main() {
         expect(find.text('Rule Mode'), findsNothing);
         expect(status.left, closeTo(strip.left + 34, .1));
         expect(status.right, lessThanOrEqualTo(strip.right - 35.5));
-        expect(large.controlHeight, greaterThanOrEqualTo(20 * scale));
+        expect(large.controlRowHeight, greaterThanOrEqualTo(20 * scale));
       }
     }
   });
@@ -807,8 +900,7 @@ void main() {
                 session: session,
                 profileLabel: '跨区域长名称订阅 · 新加坡与香港中转及自动切换 07',
                 mode: mode,
-                dynamicColor: false,
-                fill: const AlwaysStoppedAnimation(1),
+
                 onChangeMode: (_) {},
                 onAction: () {},
               ),
@@ -845,8 +937,7 @@ void main() {
             session: HeroSession.idle,
             profileLabel: 'Example',
             mode: Mode.global,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(0),
+
             onChangeMode: (_) {},
             onAction: () {},
           ),
@@ -888,8 +979,7 @@ void main() {
               session: session,
               profileLabel: 'Example',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () {},
             ),
@@ -913,7 +1003,7 @@ void main() {
             reason: '$session must not surface "$absent"',
           );
         }
-        expect(find.byType(HeroActiveFill), findsNothing);
+
         final height = tester.getSize(find.byType(HeroSessionPanel)).height;
         panelHeight ??= height;
         expect(height, closeTo(panelHeight, .1));
@@ -945,8 +1035,7 @@ void main() {
               session: phase,
               profileLabel: name,
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: (_) {},
               onAction: () => taps++,
             ),
@@ -1030,8 +1119,7 @@ void main() {
               session: session,
               profileLabel: '示例订阅',
               mode: Mode.rule,
-              dynamicColor: false,
-              fill: const AlwaysStoppedAnimation(1),
+
               onChangeMode: modeTaps.add,
               onAction: () {},
             ),
@@ -1123,8 +1211,7 @@ void main() {
             session: HeroSession.active,
             profileLabel: profileName,
             mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
+
             onChangeMode: (_) {},
             onAction: () {},
           ),
@@ -1151,51 +1238,4 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
-
-  testWidgets('legacy panel preserves the settled pill during core attach', (
-    tester,
-  ) async {
-    final sheen = AnimationController(vsync: tester);
-    addTearDown(sheen.dispose);
-    for (final (active, paused, status) in [
-      (false, false, '已断开'),
-      (true, false, '已连接'),
-      (false, true, '已智能暂停'),
-    ]) {
-      await tester.pumpWidget(
-        host(
-          HeroSessionPanel(
-            layout: layout,
-            session: null,
-            profileLabel: 'Example',
-            mode: Mode.rule,
-            dynamicColor: false,
-            fill: const AlwaysStoppedAnimation(1),
-            onChangeMode: (_) {},
-            onAction: () {},
-            legacy: (
-              core: CoreStatus.connecting,
-              active: active,
-              paused: paused,
-              resuming: false,
-              connecting: !paused,
-              failed: false,
-              loading: true,
-              button: '启动中',
-              sheen: sheen,
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text(status), findsOneWidget);
-      final arrow = find.byIcon(SurgeIcons.expand).first;
-      final surge = SurgeTheme.of(tester.element(arrow));
-      expect(
-        tester.widget<Icon>(arrow).color,
-        paused ? surge.orange : surge.semantic.connected,
-      );
-      expect(find.byType(HeroIdentityMark), findsNothing);
-    }
-  });
 }

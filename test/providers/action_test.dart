@@ -137,7 +137,7 @@ void main() {
     });
 
     test('production schedules preheat only after setup commit returns', () {
-      final source = File('lib/providers/action.dart').readAsStringSync();
+      final source = File('lib/providers/actions/setup_action.dart').readAsStringSync();
       final start = source.indexOf(
         'Future<SetupConfigOutcome> _applyProfileOutcome',
       );

@@ -99,7 +99,8 @@ class ProxiesSetting extends ConsumerWidget {
                 for (final item in ProxiesSortType.values)
                   _Choice(
                     label: _sortLabel(context, item),
-                    icon: (ink) => SlIcon(_sortIcon(item), size: 18, color: ink),
+                    icon: (ink) =>
+                        SlIcon(_sortIcon(item), size: 18, color: ink),
                     selected: state.sortType == item,
                     onTap: () => ref
                         .read(proxiesStyleSettingProvider.notifier)
@@ -406,7 +407,6 @@ class _SettingOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final foreground = selected ? surge.textPrimary : surge.textSecondary;
-    final selectedFill = surge.selectedFill;
 
     return Material(
       color: Colors.transparent,
@@ -416,13 +416,9 @@ class _SettingOption extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
             children: [
-              Container(
+              SizedBox(
                 width: 30,
                 height: 30,
-                decoration: useR49 ? null : BoxDecoration(
-                  color: selected ? selectedFill : surge.fill,
-                  borderRadius: BorderRadius.circular(surge.radii.input),
-                ),
                 child: SlIcon(icon, size: 17, color: foreground),
               ),
               const SizedBox(width: 12),

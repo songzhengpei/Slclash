@@ -29,6 +29,11 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Verify repository map, patch inventory and retired UI inputs
+        run: |
+          python3 scripts/check_repo_health.py
+          python3 -m unittest discover -s scripts -p 'test_repo_health.py'
+
       - name: Detect sensitive changes
         id: sensitive
         uses: dorny/paths-filter@v3
@@ -44,6 +49,7 @@ jobs:
               - 'lib/enum/enum.dart'
               - 'lib/core/**'
               - 'lib/providers/action.dart'
+              - 'lib/providers/actions/**'
               - 'lib/common/task.dart'
               - 'lib/models/clash_config.dart'
               - 'lib/models/profile.dart'

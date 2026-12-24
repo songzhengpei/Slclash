@@ -144,7 +144,7 @@ final class RequestsProvider
   }
 }
 
-String _$requestsHash() => r'811ac4f4bd62278373c31efd9b8ef8da0d13b03a';
+String _$requestsHash() => r'be8c8ef1b9724b45231cb945b74c85f518d69e72';
 
 abstract class _$Requests extends $Notifier<FixedList<TrackerInfo>> {
   FixedList<TrackerInfo> build();

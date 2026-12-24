@@ -34,7 +34,6 @@ hosts:
   local.example: 127.0.0.1''';
 
 Widget _list() => const ListInputPage(
-  renewal: true,
   title: '域名列表',
   items: [
     'localhost',
@@ -47,7 +46,6 @@ Widget _list() => const ListInputPage(
   titleBuilder: Text.new,
 );
 Widget _map() => MapInputPage(
-  renewal: true,
   title: 'Hosts',
   map: const {
     'local.example': '127.0.0.1',
@@ -79,7 +77,6 @@ Widget _scan(VoidCallback onPick, VoidCallback onTorch) => ScanViewfinder(
   onPick: onPick,
 );
 Widget _error() => InitErrorScreen(
-  renewal: true,
   error: 'FormatException: Invalid configuration',
   stack: StackTrace.fromString(
     '#0      Settings.load (settings.dart:31)\n#1      App.initialize (app.dart:23)\n#2      main (main.dart:12)',
@@ -131,13 +128,58 @@ Future<void> _mount(
 }
 
 void main() {
+  for (final isMap in [false, true]) {
+    testWidgets(
+      'back clears selection then returns ordered ${isMap ? "map" : "list"}',
+      (tester) async {
+        await _mount(tester, isMap ? _map() : _list());
+        final route = ModalRoute.of(
+          tester.element(find.byKey(const Key('page'))),
+        )!;
+        tester
+            .widget<ReorderableListView>(find.byType(ReorderableListView))
+            .onReorderItem!(0, 2);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(SurgeSelectIndicator).first);
+        await tester.pumpAndSettle();
+        expect(find.byIcon(SurgeIcons.delete), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(route.isCurrent, isTrue);
+        expect(find.byIcon(SurgeIcons.delete), findsNothing);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(route.isActive, isFalse);
+        final result = await route.popped;
+        if (isMap) {
+          final entries = result as Map<String, String>;
+          expect(entries.keys, [
+            'api.example.org',
+            'images.example.net',
+            'local.example',
+            'cdn.example.org',
+          ]);
+          expect(entries, (_map() as MapInputPage).map);
+        } else {
+          expect(result, [
+            '*.example.org',
+            'services.example.net',
+            'localhost',
+            '*.local',
+            'updates.example.org',
+            '*.example.com',
+          ]);
+        }
+      },
+    );
+  }
+
   testWidgets('empty map keeps one add action and no secondary action', (
     tester,
   ) async {
     await _mount(
       tester,
       MapInputPage(
-        renewal: true,
         title: 'Hosts',
         map: const {},
         titleBuilder: (v) => Text(v.key),
@@ -148,6 +190,43 @@ void main() {
     expect(status.action, isNull);
     expect(find.byIcon(SurgeIcons.add), findsOneWidget);
   });
+
+  for (final (name, page, first, second) in [
+    ('list', _list, 'localhost', '*.example.org'),
+    ('map', _map, 'local.example', 'api.example.org'),
+  ]) {
+    testWidgets(
+      '$name reset cancels without losing edits and restores order on confirmation',
+      (tester) async {
+        await _mount(tester, page());
+        final labels = AppLocalizations.current;
+        final reset = find.byIcon(SurgeIcons.replay);
+        expect(reset, findsNothing);
+        tester
+            .widget<ReorderableListView>(find.byType(ReorderableListView))
+            .onReorderItem!(0, 1);
+        await tester.pumpAndSettle();
+        double top(String value) => tester.getTopLeft(find.text(value)).dy;
+        expect(top(first), greaterThan(top(second)));
+        await tester.tap(reset);
+        await tester.pumpAndSettle();
+        expect(find.text(labels.resetPageChangesTip), findsOneWidget);
+        await tester.tap(find.text(labels.cancel));
+        await tester.pumpAndSettle();
+        expect(top(first), greaterThan(top(second)));
+        await tester.tap(reset);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(labels.reset));
+        await tester.pumpAndSettle();
+        expect(top(first), lessThan(top(second)));
+        expect(reset, findsNothing);
+        if (name == 'map') {
+          expect(find.text('127.0.0.1'), findsOneWidget);
+          expect(find.text('192.0.2.120'), findsOneWidget);
+        }
+      },
+    );
+  }
 
   testWidgets('list: reorder, select all and delete', (tester) async {
     await _mount(tester, _list());
@@ -204,7 +283,6 @@ void main() {
       await _mount(
         tester,
         EditorPage(
-          renewal: true,
           title: '示例配置',
           content: _yaml,
           onSave: (_, title, body) => saved = body,

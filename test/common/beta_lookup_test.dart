@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' show Locale;
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fl_clash/common/exit_lookup_plan.dart';
 import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/l10n/l10n.dart';
@@ -18,7 +19,8 @@ import 'package:riverpod/riverpod.dart';
 class _LookupAdapter implements HttpClientAdapter {
   final hosts = <String>[];
   final calls = <Completer<ResponseBody>>[];
-  var _dispatched = Completer<void>();
+  // Create the first dispatch signal in the lookup's timer zone, not setUp.
+  late var _dispatched = Completer<void>();
 
   Future<void> waitForCalls(int count) async {
     while (calls.length < count) {
@@ -76,6 +78,20 @@ class _SubscriptionClient extends Fake implements HttpClient {
     dispatched.complete(url);
     return response.future;
   }
+}
+
+// Drive Dio dispatch, the 160 ms metadata window and the 300 ms fallback
+// on one clock. CPU contention must not dispatch the second wave before a
+// scripted first-wave reply. A stalled script must still fail the test.
+void _lookupTest(String name, Future<void> Function() script) {
+  test(name, () {
+    fakeAsync((clock) {
+      var completed = false;
+      unawaited(script().then<void>((_) => completed = true));
+      clock.elapse(const Duration(seconds: 1));
+      expect(completed, isTrue, reason: 'Lookup script did not complete');
+    });
+  });
 }
 
 void main() {
@@ -233,7 +249,7 @@ void main() {
     },
   );
 
-  test(
+  _lookupTest(
     'exit metadata stays on the winning address without extra queries',
     () async {
       final pending = api.checkIp();
@@ -305,7 +321,7 @@ void main() {
     expect(info.asn, 'AS135600');
   });
 
-  test('same address requires matching country to supply missing city', () async {
+  _lookupTest('same address requires matching country to supply missing city', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
     adapter.reply(0);
@@ -320,7 +336,7 @@ void main() {
     expect(adapter.calls, hasLength(2));
   });
 
-  test('same address and country supply city in the initial lookup', () async {
+  _lookupTest('same address and country supply city in the initial lookup', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
     adapter.reply(0);
@@ -358,7 +374,26 @@ void main() {
     expect(plan.order().first, 1);
   });
 
-  test('fast reply cancels the second wave and preserves organization', () async {
+  test('unanswered first wave dispatches four more sources at 300 ms', () {
+    fakeAsync((clock) {
+      final token = CancelToken();
+      var cancelled = false;
+      unawaited(
+        api.checkIp(cancelToken: token).then<void>((result) {
+          cancelled = result.isError;
+        }),
+      );
+      clock.elapse(const Duration(milliseconds: 299));
+      expect(adapter.calls, hasLength(2));
+      clock.elapse(const Duration(milliseconds: 1));
+      expect(adapter.calls, hasLength(6));
+      token.cancel();
+      clock.elapse(Duration.zero);
+      expect(cancelled, isTrue);
+    });
+  });
+
+  _lookupTest('fast reply cancels the second wave and preserves organization', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
     expect(adapter.hosts, ['api.myip.com', 'ipinfo.io']);
@@ -369,7 +404,7 @@ void main() {
     expect(events, [DiagnosticEvent.ipWinner6, DiagnosticEvent.ipSuccess]);
   });
 
-  test('metadata throttling changes priority without changing a successful lookup', () async {
+  _lookupTest('metadata throttling changes priority without changing a successful lookup', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
     adapter.reply(0);
@@ -385,7 +420,7 @@ void main() {
     await next;
   });
 
-  test('late throttling after cancellation does not demote live endpoints', () async {
+  _lookupTest('late throttling after cancellation does not demote live endpoints', () async {
     final token = CancelToken();
     final pending = api.checkIp(cancelToken: token);
     await adapter.waitForCalls(2);
@@ -401,7 +436,7 @@ void main() {
     await next;
   });
 
-  test('rate limit advances fallback and demotes only that endpoint', () async {
+  _lookupTest('rate limit advances fallback and demotes only that endpoint', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
     adapter.calls[0].complete(ResponseBody.fromString('', 429));

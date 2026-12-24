@@ -3,11 +3,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/views/tools_shortcuts.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
-import 'package:fl_clash/widgets/widgets.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
-
-const useR45 = uiRenewalEnabled && bool.fromEnvironment('SLCLASH_R45');
 
 class ActivityEmpty extends StatelessWidget {
   const ActivityEmpty({
@@ -91,9 +87,7 @@ class FollowActivityButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               SlIcon(
-                following
-                    ? SurgeIcons.pause
-                    : SurgeIcons.verticalAlignBottom,
+                following ? SurgeIcons.pause : SurgeIcons.verticalAlignBottom,
                 size: 18,
                 color: surge.textPrimary,
               ),

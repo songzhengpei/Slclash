@@ -1,8 +1,4 @@
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:flutter/material.dart';
-
-const bool heroIdentityEnabled =
-    uiRenewalEnabled && bool.fromEnvironment('SL_HERO_IDENTITY');
 
 enum HeroLinkState { idle, changing, active, paused, failed }
 

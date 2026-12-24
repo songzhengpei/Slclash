@@ -1,7 +1,7 @@
 part of 'media_check.dart';
 
-class _R39ResultHeading extends StatelessWidget {
-  const _R39ResultHeading({
+class _MediaResultHeading extends StatelessWidget {
+  const _MediaResultHeading({
     required this.filter,
     this.lastCachedAt,
     this.onClear,
@@ -92,8 +92,8 @@ class _R39ResultHeading extends StatelessWidget {
   }
 }
 
-class _R39EmptyResultCard extends StatelessWidget {
-  const _R39EmptyResultCard({
+class _MediaEmptyResultCard extends StatelessWidget {
+  const _MediaEmptyResultCard({
     required this.message,
     required this.filter,
     required this.hasTargets,
@@ -103,7 +103,7 @@ class _R39EmptyResultCard extends StatelessWidget {
     this.onClear,
   }) : onRetry = null;
 
-  const _R39EmptyResultCard.failure({
+  const _MediaEmptyResultCard.failure({
     required this.filter,
     required VoidCallback this.onRetry,
   }) : message = '',
@@ -159,7 +159,7 @@ class _R39EmptyResultCard extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     return SliverMainAxisGroup(
       slivers: [
-        _R39ResultHeading(
+        _MediaResultHeading(
           filter: filter,
           lastCachedAt: lastCachedAt,
           onClear: onClear,
@@ -190,7 +190,7 @@ class _R39EmptyResultCard extends StatelessWidget {
                     child: SizedBox(
                       width: 150,
                       height: 94,
-                      child: _R39EmptySignal(filter: filter),
+                      child: _MediaEmptySignal(filter: filter),
                     ),
                   ),
                 const SizedBox(height: 16),
@@ -225,8 +225,8 @@ class _R39EmptyResultCard extends StatelessWidget {
   }
 }
 
-class _R39ResultList extends StatelessWidget {
-  const _R39ResultList({
+class _MediaResultList extends StatelessWidget {
+  const _MediaResultList({
     required this.rows,
     required this.filter,
     required this.cached,
@@ -244,7 +244,7 @@ class _R39ResultList extends StatelessWidget {
   Widget build(BuildContext context) {
     return SliverMainAxisGroup(
       slivers: [
-        _R39ResultHeading(
+        _MediaResultHeading(
           filter: filter,
           lastCachedAt: lastCachedAt,
           onClear: cached ? onClear : null,
@@ -265,7 +265,7 @@ class _R39ResultList extends StatelessWidget {
                   (false, true) => SurgeSelectableRowPosition.last,
                   (false, false) => SurgeSelectableRowPosition.middle,
                 },
-                child: _R39ResultRow(row: rows[index], filter: filter),
+                child: _MediaResultRow(row: rows[index], filter: filter),
               );
             },
           ),
@@ -275,8 +275,8 @@ class _R39ResultList extends StatelessWidget {
   }
 }
 
-class _R39ResultRow extends StatelessWidget {
-  const _R39ResultRow({required this.row, required this.filter});
+class _MediaResultRow extends StatelessWidget {
+  const _MediaResultRow({required this.row, required this.filter});
 
   final _MediaCheckRow row;
   final _MediaCheckFilter filter;
@@ -384,7 +384,6 @@ class _R39ResultRow extends StatelessWidget {
           color: surge.textPrimary,
           fontFeatures: SlclashTypeScale.tabularFigures,
         ),
-        refined: true,
       ),
     );
     final valueStyle = emphasis.copyWith(

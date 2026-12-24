@@ -53,7 +53,7 @@ Widget _preview(
 }) => _host(
   PreviewProfileView(
     profile: _profile,
-    previewStyle: true,
+
     ensureCoreReady: ready ?? () async => true,
     generateYaml: generate,
   ),
@@ -138,7 +138,7 @@ void main() {
             EditorPage(
               title: 'Example',
               profilePreview: true,
-              previewStatusRenewal: true,
+
               content: content,
               onPreviewRetry: loading ? null : () => calls++,
             ),
@@ -255,6 +255,6 @@ void main() {
     expect(tester.widget<CodeEditor>(find.byType(CodeEditor)).readOnly, false);
     expect(find.byIcon(SurgeIcons.save), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
-    expect(find.byIcon(SurgeIcons.search), findsNothing);
+    expect(find.byIcon(SurgeIcons.search), findsOneWidget);
   });
 }

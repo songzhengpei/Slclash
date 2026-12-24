@@ -60,10 +60,8 @@ void main() {
     testWidgets(
       'profile list preserves selection, quota and action size ${spec.colorScheme.brightness}',
       (tester) async {
-        debugRenewProfiles = true;
         globalState.container = ProviderContainer();
         addTearDown(globalState.container.dispose);
-        addTearDown(() => debugRenewProfiles = null);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await tester.binding.setSurfaceSize(const Size(384, 854));
         await tester.pumpWidget(_host(spec, 1));

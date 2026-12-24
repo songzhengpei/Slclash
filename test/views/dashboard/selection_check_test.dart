@@ -53,17 +53,16 @@ void main() {
       'selection follows the name and keeps right alignment for $type and $delay',
       (tester) async {
         var taps = 0;
-        Widget row(String name, bool selected, {bool renewal = true}) =>
-            DashboardSelectionRow(
-              name: name,
-              type: type,
-              delay: delay,
-              selected: selected,
-              renewal: renewal,
-              onTap: () {
-                taps++;
-              },
-            );
+        Widget row(String name, bool selected) => DashboardSelectionRow(
+          name: name,
+          type: type,
+          delay: delay,
+          selected: selected,
+
+          onTap: () {
+            taps++;
+          },
+        );
         await tester.pumpWidget(
           _host(child: Column(children: [row('HK', true), row('JP', false)])),
         );
@@ -98,9 +97,8 @@ void main() {
         await tester.tap(find.text('JP'));
         await tester.pumpAndSettle();
         expect(taps, 1);
-        await tester.pumpWidget(_host(child: row('HK', true, renewal: false)));
-        expect(find.byIcon(SurgeIcons.success), findsOneWidget);
-        expect(find.byType(SelectionCheck), findsNothing);
+        await tester.pumpWidget(_host(child: row('HK', true)));
+        expect(find.byType(SelectionCheck), findsOneWidget);
         await tester.pumpWidget(
           _host(
             child: row('Long name ' * 12, true),

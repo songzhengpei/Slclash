@@ -20,7 +20,6 @@ import '../services/backup/backup_restore_preview_test.dart'
 
 const _size = Size(384, 803);
 const _dav = WebDAVFormDialog(
-  renewal: true,
   dav: DAVProps(
     uri: 'https://example.org/dav/',
     user: 'sample',
@@ -28,7 +27,6 @@ const _dav = WebDAVFormDialog(
   ),
 );
 WebDAVFileDialog _files() => WebDAVFileDialog(
-  renewal: true,
   files: List.generate(
     25,
     (i) => DAVFileEntry(
@@ -60,11 +58,7 @@ void main() {
   testWidgets('compact WebDAV form scrolls to validation errors', (
     tester,
   ) async {
-    await _mount(
-      tester,
-      const WebDAVFormDialog(renewal: true),
-      size: const Size(320, 254),
-    );
+    await _mount(tester, const WebDAVFormDialog(), size: const Size(320, 254));
     await tester.ensureVisible(find.text('保存'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));

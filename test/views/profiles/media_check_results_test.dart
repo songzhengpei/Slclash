@@ -146,7 +146,6 @@ Future<void> _mount(
               testCacheStore: store,
               profiles: const [_profile],
               initialProfile: _profile,
-              renewal: true,
               configLoader:
                   loader ??
                   (_) async => {

@@ -24,7 +24,6 @@ import 'config/ports_page.dart';
 import 'config/profile_overwrite_page.dart';
 import 'config/traffic_rules_page.dart';
 import 'developer.dart';
-import 'hotkey.dart';
 import 'mcp_settings.dart';
 import 'theme.dart';
 import 'tools_icons.dart';
@@ -100,7 +99,6 @@ const _keywords = <ToolGlyph, List<String>>{
   ToolGlyph.theme: ['主题', '外观', '深色模式', '色彩', '图标', 'theme'],
   ToolGlyph.language: ['语言', 'language'],
   ToolGlyph.backup: ['备份与恢复', '还原', 'webdav', 'backup', 'restore'],
-  ToolGlyph.keyboard: ['热键', 'hotkey'],
   ToolGlyph.developer: ['开发者选项', 'developer'],
   ToolGlyph.about: ['关于', '版本', 'about'],
 };
@@ -143,7 +141,7 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     final selected = await globalState.showCommonDialog<String>(
       context: context,
       child: OptionsDialog<String>(
-        renewal: false,
+        grouped: false,
         title: context.appLocalizations.language,
         value: current ?? '',
         options: [
@@ -155,9 +153,9 @@ class _ToolViewState extends ConsumerState<ToolsView> {
       ),
     );
     if (!mounted || selected == null || selected == (current ?? '')) return;
-    ref.read(appSettingProvider.notifier).update(
-      (s) => s.copyWith(locale: selected.isEmpty ? null : selected),
-    );
+    ref
+        .read(appSettingProvider.notifier)
+        .update((s) => s.copyWith(locale: selected.isEmpty ? null : selected));
   }
 
   String _localeLabel(String? locale) {
@@ -329,13 +327,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         copy('排障控制', 'Diagnostics'),
         open(const McpSettingsPage()),
       ),
-      if (system.isDesktop)
-        ToolEntry(
-          ToolGlyph.keyboard,
-          labels.hotkeyManagement,
-          null,
-          open(const HotKeyView()),
-        ),
       if (developer)
         ToolEntry(
           ToolGlyph.developer,
@@ -424,7 +415,6 @@ class _ToolViewState extends ConsumerState<ToolsView> {
         ),
         body: groups.isEmpty
             ? NullStatus(
-                renewed: true,
                 emptyIcon: SurgeIcons.search,
                 label: copy('没有匹配的工具', 'No matching tools'),
                 description: copy(

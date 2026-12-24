@@ -4,8 +4,6 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/pages/home.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape.dart';
-import 'package:fl_clash/widgets/surge/surge_nav_shape_scope.dart';
 import 'package:fl_clash/widgets/surge/surge_nav_timing.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,10 +48,7 @@ void main() {
     }
   });
 
-  Future<ProviderContainer> pumpHome(
-    WidgetTester tester, {
-    ValueNotifier<NavShape>? shape,
-  }) async {
+  Future<ProviderContainer> pumpHome(WidgetTester tester) async {
     final pages = [
       for (final label in [
         PageLabel.dashboard,
@@ -88,13 +83,7 @@ void main() {
               SurgeTypography.fromTextTheme(ThemeData.light().textTheme),
             ],
           ),
-          home: shape == null
-              ? const HomePage()
-              : ValueListenableBuilder(
-                  valueListenable: shape,
-                  builder: (_, value, _) =>
-                      NavShapeScope(shape: value, child: const HomePage()),
-                ),
+          home: const HomePage(),
         ),
       ),
     );
@@ -104,9 +93,7 @@ void main() {
   testWidgets(
     'base follows each frame across tabs and reverses from the current page',
     (tester) async {
-      final shape = ValueNotifier(NavShape.base);
-      addTearDown(shape.dispose);
-      final container = await pumpHome(tester, shape: shape);
+      final container = await pumpHome(tester);
       final select = container.read(currentPageLabelProvider.notifier).toPage;
       final controller = tester
           .widget<PageView>(find.byType(PageView))
@@ -152,12 +139,10 @@ void main() {
     },
   );
 
-  testWidgets('switching shape and disabling motion clear base progress', (
+  testWidgets('page completion and reduced motion clear base progress', (
     tester,
   ) async {
-    final shape = ValueNotifier(NavShape.base);
-    addTearDown(shape.dispose);
-    final container = await pumpHome(tester, shape: shape);
+    final container = await pumpHome(tester);
     final select = container.read(currentPageLabelProvider.notifier).toPage;
     final controller = tester
         .widget<PageView>(find.byType(PageView))
@@ -169,19 +154,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect(progress.value, isNotNull);
-    shape.value = NavShape.original;
     await tester.pumpAndSettle();
     expect(progress.value, isNull);
     expect(controller.page, 2);
-    select(PageLabel.proxies);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(progress.value, isNull);
-    expect(controller.page, inExclusiveRange(1, 2));
-    await tester.pumpAndSettle();
-
-    shape.value = NavShape.base;
-    await tester.pumpAndSettle();
     select(PageLabel.tools);
     await tester.pump();
     expect(progress.value, isNotNull);

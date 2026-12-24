@@ -51,32 +51,25 @@ void main() {
   });
 
   group('Editor app bar reactive behavior', () {
-    testWidgets('save button disabled when content unchanged', (
-      tester,
-    ) async {
+    testWidgets('save button disabled when content unchanged', (tester) async {
       await tester.pumpWidget(
-        _editorApp(
-          title: 'Test',
-          content: 'hello',
-          onSave: (_, _, _) {},
-        ),
+        _editorApp(title: 'Test', content: 'hello', onSave: (_, _, _) {}),
       );
       await tester.pumpAndSettle();
 
       // Verify save button exists and is disabled (onPressed is null)
-      final saveButton = find.widgetWithIcon(SlAppBarIconButton, SurgeIcons.save);
+      final saveButton = find.widgetWithIcon(
+        SoftOsActionDockButton,
+        SurgeIcons.save,
+      );
       expect(saveButton, findsOneWidget);
-      final saveAction = tester.widget<SlAppBarIconButton>(saveButton);
+      final saveAction = tester.widget<SoftOsActionDockButton>(saveButton);
       expect(saveAction.onPressed, isNull);
     });
 
     testWidgets('save button hidden in read-only mode', (tester) async {
       await tester.pumpWidget(
-        _editorApp(
-          title: 'Test',
-          content: 'hello',
-          onSave: null,
-        ),
+        _editorApp(title: 'Test', content: 'hello', onSave: null),
       );
       await tester.pumpAndSettle();
 
@@ -86,11 +79,7 @@ void main() {
 
     testWidgets('overflow menu button exists and is tappable', (tester) async {
       await tester.pumpWidget(
-        _editorApp(
-          title: 'Test',
-          content: 'hello',
-          onSave: (_, _, _) {},
-        ),
+        _editorApp(title: 'Test', content: 'hello', onSave: (_, _, _) {}),
       );
       await tester.pumpAndSettle();
 
@@ -103,11 +92,7 @@ void main() {
 
     testWidgets('title TextField is rendered', (tester) async {
       await tester.pumpWidget(
-        _editorApp(
-          title: 'Test Title',
-          content: 'hello',
-          onSave: (_, _, _) {},
-        ),
+        _editorApp(title: 'Test Title', content: 'hello', onSave: (_, _, _) {}),
       );
       await tester.pumpAndSettle();
 
@@ -127,9 +112,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // Initially save should be disabled
-      final saveButton = find.widgetWithIcon(SlAppBarIconButton, SurgeIcons.save);
+      final saveButton = find.widgetWithIcon(
+        SoftOsActionDockButton,
+        SurgeIcons.save,
+      );
       expect(saveButton, findsOneWidget);
-      final initialSaveAction = tester.widget<SlAppBarIconButton>(saveButton);
+      final initialSaveAction = tester.widget<SoftOsActionDockButton>(
+        saveButton,
+      );
       expect(initialSaveAction.onPressed, isNull);
 
       // Edit title
@@ -142,7 +132,9 @@ void main() {
       expect(find.text('Modified'), findsOneWidget);
 
       // Save button should now be enabled
-      final updatedSaveAction = tester.widget<SlAppBarIconButton>(saveButton);
+      final updatedSaveAction = tester.widget<SoftOsActionDockButton>(
+        saveButton,
+      );
       expect(updatedSaveAction.onPressed, isNotNull);
     });
 
@@ -191,8 +183,13 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify save button is now enabled
-      final saveButton = find.widgetWithIcon(SlAppBarIconButton, SurgeIcons.save);
-      final updatedSaveAction = tester.widget<SlAppBarIconButton>(saveButton);
+      final saveButton = find.widgetWithIcon(
+        SoftOsActionDockButton,
+        SurgeIcons.save,
+      );
+      final updatedSaveAction = tester.widget<SoftOsActionDockButton>(
+        saveButton,
+      );
       expect(updatedSaveAction.onPressed, isNotNull);
 
       // Tap save button

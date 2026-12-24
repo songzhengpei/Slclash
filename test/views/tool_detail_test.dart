@@ -140,92 +140,87 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final renewal in [true, false]) {
-      testWidgets('preview and dismiss, renewal=$renewal', (tester) async {
-        await _mount(tester, ThemeView(renewal: renewal));
-        await tap(tester, find.text('应用图标'));
-        expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
-        final original = find.descendant(
+    testWidgets('preview icon and dismiss without saving', (tester) async {
+      await _mount(tester, const ThemeView());
+      await tap(tester, find.text('应用图标'));
+      expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
+      final original = find.descendant(
+        of: option('default'),
+        matching: find.byType(Image),
+      );
+      expect(
+        tester.widget<Image>(original).image,
+        const AssetImage('assets/images/icon/launcher_default.png'),
+      );
+      expect(tester.getSize(original), const Size.square(69));
+      checkSelection(tester, 'default');
+      expect(
+        tester.getCenter(option('default')).dy,
+        tester.getCenter(option('04a')).dy,
+      );
+      expect(tester.getCenter(option('10c')).dx, tester.getCenter(apply()).dx);
+      expect(
+        find.descendant(
           of: option('default'),
-          matching: find.byType(Image),
-        );
-        expect(
-          tester.widget<Image>(original).image,
-          const AssetImage('assets/images/icon/launcher_default.png'),
-        );
-        expect(tester.getSize(original), const Size.square(69));
-        checkSelection(tester, 'default');
-        expect(
-          tester.getCenter(option('default')).dy,
-          tester.getCenter(option('04a')).dy,
-        );
-        expect(
-          tester.getCenter(option('10c')).dx,
-          tester.getCenter(apply()).dx,
-        );
-        expect(
-          find.descendant(
-            of: option('default'),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is DecoratedBox &&
-                  widget.decoration is BoxDecoration &&
-                  (widget.decoration as BoxDecoration).color ==
-                      SurgeTheme.of(
-                        tester.element(option('default')),
-                      ).selectedFill,
-            ),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).color ==
+                    SurgeTheme.of(
+                      tester.element(option('default')),
+                    ).selectedFill,
           ),
-          findsNothing,
-        );
-        final targets = <Rect>[];
-        for (final color in ['04', '06', '09', '10']) {
-          for (final finish in ['a', 'b', 'c']) {
-            final item = option(color + finish);
-            expect(item, findsOneWidget);
-            final image = find.descendant(
-              of: item,
-              matching: find.byType(SvgPicture),
-            );
-            expect(tester.getSize(image), const Size.square(69));
-            expect(tester.getSize(item).height, greaterThanOrEqualTo(48));
-            final node = tester.getSemantics(item);
-            expect(node.label, isNotEmpty);
-            var transform = Matrix4.identity();
-            for (SemanticsNode? n = node; n != null; n = n.parent) {
-              if (n.transform case final matrix?) {
-                transform = matrix.multiplied(transform);
-              }
+        ),
+        findsNothing,
+      );
+      final targets = <Rect>[];
+      for (final color in ['04', '06', '09', '10']) {
+        for (final finish in ['a', 'b', 'c']) {
+          final item = option(color + finish);
+          expect(item, findsOneWidget);
+          final image = find.descendant(
+            of: item,
+            matching: find.byType(SvgPicture),
+          );
+          expect(tester.getSize(image), const Size.square(69));
+          expect(tester.getSize(item).height, greaterThanOrEqualTo(48));
+          final node = tester.getSemantics(item);
+          expect(node.label, isNotEmpty);
+          var transform = Matrix4.identity();
+          for (SemanticsNode? n = node; n != null; n = n.parent) {
+            if (n.transform case final matrix?) {
+              transform = matrix.multiplied(transform);
             }
-            final bounds = MatrixUtils.transformRect(transform, node.rect);
-            expect(targets.any(bounds.overlaps), isFalse);
-            targets.add(bounds);
-            expect(
-              bounds.center,
-              offsetMoreOrLessEquals(
-                tester.getCenter(item) * tester.view.devicePixelRatio,
-              ),
-            );
           }
+          final bounds = MatrixUtils.transformRect(transform, node.rect);
+          expect(targets.any(bounds.overlaps), isFalse);
+          targets.add(bounds);
+          expect(
+            bounds.center,
+            offsetMoreOrLessEquals(
+              tester.getCenter(item) * tester.view.devicePixelRatio,
+            ),
+          );
         }
-        await tap(tester, option('04b'));
-        checkSelection(tester, '04b');
-        expect(find.text('翡翠 · 柔光玻璃'), findsOneWidget);
-        expect(tester.widget<FilledButton>(apply()).onPressed, isNotNull);
-        await tap(tester, option('default'));
-        expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
-        await tap(tester, option('10c'));
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(writes, isEmpty);
-        expect(find.text('默认蓝紫'), findsOneWidget);
-      });
-    }
+      }
+      await tap(tester, option('04b'));
+      checkSelection(tester, '04b');
+      expect(find.text('翡翠 · 柔光玻璃'), findsOneWidget);
+      expect(tester.widget<FilledButton>(apply()).onPressed, isNotNull);
+      await tap(tester, option('default'));
+      expect(tester.widget<FilledButton>(apply()).onPressed, isNull);
+      await tap(tester, option('10c'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(writes, isEmpty);
+      expect(find.text('默认蓝紫'), findsOneWidget);
+    });
     testWidgets('about uses the native launcher icon without writing it', (
       tester,
     ) async {
       current = '06c';
-      await _mount(tester, const AboutView(renewal: true));
+      await _mount(tester, const AboutView());
       final image = tester.widget<SvgPicture>(find.byType(SvgPicture).first);
       expect(
         (image.bytesLoader as SvgAssetLoader).assetName,
@@ -238,7 +233,7 @@ void main() {
     ) async {
       readFailure = true;
       current = '09c';
-      await _mount(tester, const ThemeView(renewal: true));
+      await _mount(tester, const ThemeView());
       expect(find.text('点按重试'), findsOneWidget);
       readFailure = false;
       await tap(tester, find.text('点按重试'));
@@ -270,7 +265,7 @@ void main() {
       tester,
     ) async {
       current = '04c';
-      await _mount(tester, const ThemeView(renewal: true));
+      await _mount(tester, const ThemeView());
       await tap(tester, find.text('应用图标'));
       await tap(tester, option('09b'));
       onWrite = (_) async => '04c';
@@ -283,7 +278,7 @@ void main() {
       expect(writes, ['09b']);
     });
     testWidgets('large dark text scrolls on narrow viewport', (tester) async {
-      await _mount(tester, const ThemeView(renewal: true), large: true);
+      await _mount(tester, const ThemeView(), large: true);
       await tester.scrollUntilVisible(
         find.text('应用图标'),
         240,
@@ -328,7 +323,7 @@ void main() {
         (tester) async {
           await _mount(
             tester,
-            const ThemeView(renewal: true),
+            const ThemeView(),
             palette: black
                 ? palette.copyWith(background: Colors.black, card: Colors.black)
                 : palette,
@@ -400,7 +395,7 @@ void main() {
   testWidgets('mode, conditional presets and text scale remain live', (
     tester,
   ) async {
-    final container = await _mount(tester, const ThemeView(renewal: true));
+    final container = await _mount(tester, const ThemeView());
     final l = AppLocalizations.current;
     expect(
       tester
@@ -442,7 +437,7 @@ void main() {
   testWidgets('about preserves version and five tap developer entry', (
     tester,
   ) async {
-    final container = await _mount(tester, const AboutView(renewal: true));
+    final container = await _mount(tester, const AboutView());
     expect(find.textContaining('Mihomo v1.2.3'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('更新日志'), findsOneWidget);
@@ -460,7 +455,7 @@ void main() {
   testWidgets('unbound backup groups local actions and restore options', (
     tester,
   ) async {
-    await _mount(tester, const BackupAndRestore(renewal: true));
+    await _mount(tester, const BackupAndRestore());
     expect(find.text('未绑定'), findsOneWidget);
     final l = AppLocalizations.current;
     expect(find.text(l.bind), findsOneWidget);
@@ -476,21 +471,12 @@ void main() {
       findsOneWidget,
     );
   });
-  testWidgets('legacy backup also chooses the strategy only at restore', (
-    tester,
-  ) async {
-    await _mount(tester, const BackupAndRestore(renewal: false));
-    final l = AppLocalizations.current;
-    expect(find.text(l.restoreFromFileDesc), findsOneWidget);
-    expect(find.text(l.factoryReset), findsOneWidget);
-    expect(find.text(l.restoreStrategy), findsNothing);
-  });
   testWidgets(
     'bound WebDAV shows the account without exposing credentials or rename',
     (tester) async {
       await _mount(
         tester,
-        BackupAndRestore(renewal: true, connectionCheck: () async => true),
+        BackupAndRestore(connectionCheck: () async => true),
         bound: true,
       );
       expect(find.text('private-account'), findsOneWidget);
@@ -513,7 +499,6 @@ void main() {
     final container = await _mount(
       tester,
       BackupAndRestore(
-        renewal: true,
         connectionCheck: () {
           final pending = Completer<bool>();
           checks.add(pending);
@@ -555,7 +540,7 @@ void main() {
     final pre = globalState.isPre;
     addTearDown(() => globalState.isPre = pre);
     globalState.isPre = true;
-    final container = await _mount(tester, const DeveloperView(renewal: true));
+    final container = await _mount(tester, const DeveloperView());
     expect(find.text('崩溃测试'), findsOneWidget);
     expect(find.text('清除数据'), findsOneWidget);
     expect(find.text('修剪缓存'), findsOneWidget);
@@ -566,10 +551,10 @@ void main() {
     expect(find.text('崩溃测试'), findsNothing);
   });
   for (final page in const [
-    ThemeView(renewal: true),
-    DeveloperView(renewal: true),
-    BackupAndRestore(renewal: true),
-    AboutView(renewal: true),
+    ThemeView(),
+    DeveloperView(),
+    BackupAndRestore(),
+    AboutView(),
   ]) {
     testWidgets('narrow English layout at double size on ${page.runtimeType}', (
       tester,

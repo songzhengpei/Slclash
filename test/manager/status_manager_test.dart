@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 Future<BuildContext> _host(
   WidgetTester tester, {
-  bool renewal = true,
+
   double width = 384,
   double scale = 1,
   StaticThemeSpec spec = StaticThemeSpec.grayBlackLight,
@@ -42,7 +42,6 @@ Future<BuildContext> _host(
             textScaler: TextScaler.linear(scale),
           ),
           child: StatusManager(
-            renewal: renewal,
             child: Scaffold(
               body: onTap == null
                   ? null
@@ -60,16 +59,16 @@ Future<BuildContext> _host(
 }
 
 void main() {
-  for (final renewal in [true, false]) {
+  for (final largeText in [true, false]) {
     testWidgets(
-      'compact notice stays within toolbar and passes taps, renewal=$renewal',
+      'compact notice stays within toolbar and passes taps, largeText=$largeText',
       (tester) async {
         var taps = 0;
         final context = await _host(
           tester,
-          renewal: renewal,
+
           width: 320,
-          scale: 1.8,
+          scale: largeText ? 1.8 : 1.0,
           onTap: () => taps++,
         );
         const message = '已保存为全局覆写（所有订阅），启动后生效';
@@ -196,15 +195,15 @@ void main() {
     },
   );
 
-  for (final renewal in [true, false]) {
-    testWidgets('action consumes only current message, renewal=$renewal', (
+  for (final largeText in [true, false]) {
+    testWidgets('action consumes only current message, largeText=$largeText', (
       tester,
     ) async {
       final context = await _host(
         tester,
-        renewal: renewal,
-        width: renewal ? 280 : 768,
-        scale: renewal ? 1.6 : 1,
+
+        width: largeText ? 280 : 768,
+        scale: largeText ? 1.6 : 1,
         spec: StaticThemeSpec.grayBlackDark,
       );
       var calls = 0;
@@ -223,11 +222,8 @@ void main() {
         tester.getCenter(find.byType(Dismissible)).dx,
         closeTo(tester.getCenter(find.byType(Scaffold)).dx, .01),
       );
-      expect(find.byType(Card), renewal ? findsNothing : findsOneWidget);
-      expect(
-        find.byType(SurgeFeedback),
-        renewal ? findsOneWidget : findsNothing,
-      );
+      expect(find.byType(Card), findsNothing);
+      expect(find.byType(SurgeFeedback), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('查看设置'));
       await tester.pumpAndSettle();

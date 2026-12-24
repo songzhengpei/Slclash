@@ -23,14 +23,10 @@ class System {
 
   bool get isAndroid => true;
 
-  bool get isLinux => false;
-
   Future<int> get version async {
     final deviceInfo = await DeviceInfoPlugin().androidInfo;
     return deviceInfo.version.sdkInt;
   }
-
-  Future<bool> checkIsAdmin() async => true;
 
   Future<AuthorizeCode> authorizeCore() async => AuthorizeCode.error;
 

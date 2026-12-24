@@ -130,7 +130,7 @@ class SurgeFeedback extends StatelessWidget {
                                 ? SurgeIcons.successOutline
                                 : SurgeIcons.errorOutline,
                             size: 19,
-                            renewal: true,
+
                             color: tone == SurgeFeedbackTone.success
                                 ? surge?.green ??
                                       (dark
@@ -288,29 +288,26 @@ void showPageFeedback(
   ScaffoldMessengerState messenger, {
   required String message,
   required SurgeFeedbackTone tone,
-  required bool renewal,
 }) {
   final duration = Duration(seconds: tone == SurgeFeedbackTone.success ? 2 : 5);
   messenger.removeCurrentSnackBar();
   messenger.showSnackBar(
-    renewal
-        ? SnackBar(
-            duration: duration,
-            elevation: 0,
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.transparent,
-            padding: EdgeInsets.zero,
-            clipBehavior: Clip.none,
-            margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            content: Theme(
-              data: Theme.of(context),
-              child: Center(
-                heightFactor: 1,
-                child: SurgeFeedback(message: message, tone: tone),
-              ),
-            ),
-          )
-        : SnackBar(content: Text(message), duration: duration),
+    SnackBar(
+      duration: duration,
+      elevation: 0,
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: Colors.transparent,
+      padding: EdgeInsets.zero,
+      clipBehavior: Clip.none,
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      content: Theme(
+        data: Theme.of(context),
+        child: Center(
+          heightFactor: 1,
+          child: SurgeFeedback(message: message, tone: tone),
+        ),
+      ),
+    ),
     snackBarAnimationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : null,

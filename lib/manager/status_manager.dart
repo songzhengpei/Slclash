@@ -1,27 +1,19 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/ui_renewal.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/widgets/fade_box.dart';
 import 'package:fl_clash/widgets/surge/surge_feedback.dart';
-import 'package:fl_clash/widgets/theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class StatusManager extends StatefulWidget {
   final Widget child;
 
-  final bool renewal;
-
-  const StatusManager({
-    super.key,
-    required this.child,
-    this.renewal = uiRenewalEnabled,
-  });
+  const StatusManager({super.key, required this.child});
 
   @override
   State<StatusManager> createState() => StatusManagerState();
@@ -90,7 +82,7 @@ class StatusManagerState extends State<StatusManager> {
     }
   }
 
-  Widget _feedback(_Notice notice, [double maxWidth = 500]) {
+  Widget _feedback(_Notice notice) {
     final message = notice.message;
     final action = message.actionState;
     Future<void> onAction() async {
@@ -98,52 +90,14 @@ class StatusManagerState extends State<StatusManager> {
       action!.action();
     }
 
-    if (widget.renewal || notice.compact) {
-      return SurgeFeedback(
-        message: message.text,
-        compact: notice.compact,
-        tone: SurgeFeedbackTone.info,
-        maxLines: 3,
-        action: action == null
-            ? null
-            : TextButton(onPressed: onAction, child: Text(action.actionText)),
-      );
-    }
-
-    return Card(
-      shape: const RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.all(Radius.circular(14)),
-      ),
-      elevation: 10,
-      color: context.colorScheme.surfaceContainerHigh,
-      child: Container(
-        width: min(maxWidth, 500),
-        constraints: const BoxConstraints(minHeight: 54),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Text(
-                message.text,
-                maxLines: 3,
-                style: context.textTheme.labelLarge?.copyWith(
-                  color: context.colorScheme.onSurfaceVariant,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 16),
-            if (action != null)
-              CommonMinFilledButtonTheme(
-                child: FilledButton.tonal(
-                  onPressed: onAction,
-                  child: Text(action.actionText),
-                ),
-              ),
-          ],
-        ),
-      ),
+    return SurgeFeedback(
+      message: message.text,
+      compact: notice.compact,
+      tone: SurgeFeedbackTone.info,
+      maxLines: 3,
+      action: action == null
+          ? null
+          : TextButton(onPressed: onAction, child: Text(action.actionText)),
     );
   }
 
@@ -190,11 +144,11 @@ class StatusManagerState extends State<StatusManager> {
                           ? const SizedBox()
                           : LayoutBuilder(
                               key: Key(notice.tag ?? notice.message.id),
-                              builder: (_, constraints) => Dismissible(
+                              builder: (_, _) => Dismissible(
                                 key: ValueKey(notice.message.id),
                                 onDismissed: (_) =>
                                     _cancelMessage(notice.message.id),
-                                child: _feedback(notice, constraints.maxWidth),
+                                child: _feedback(notice),
                               ),
                             ),
                     ),

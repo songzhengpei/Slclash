@@ -1,5 +1,7 @@
 # SlClash 文档
 
+先看[任务与测试地图](repo-map.md)。修改前核对业务入口、状态归属与回归范围。
+
 - [开发与发布](development.md) · 环境、Android 构建、自动检查、Beta 和正式版发布。
 - [界面交付与评审](ui-renewal.md) · Android 界面基准、材质实现、施工边界及实机复核。
 - [仪表盘调研与数据口径](dashboard-research.md) · Mihomo 接口、同类首页、D02 组件编排、布局迁移和采样边界。

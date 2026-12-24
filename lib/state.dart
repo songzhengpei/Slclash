@@ -31,7 +31,9 @@ import 'services/profile_source_commit.dart';
 // A committed deletion can precede the preference write. Preserve explicit
 // non-selection and use the same database ordering as a live deletion.
 int? resolveStartupProfileId(int? selected, List<Profile> profiles) {
-  if (selected == null || profiles.getProfile(selected) != null) return selected;
+  if (selected == null || profiles.getProfile(selected) != null) {
+    return selected;
+  }
   return profiles.firstOrNull?.id;
 }
 
@@ -237,47 +239,13 @@ class GlobalState {
       child: Builder(
         builder: (context) {
           final appLocalizations = context.appLocalizations;
-          if (useR50) {
-            return MessageDialog(
-              wide: wide,
-              title: title ?? appLocalizations.tip,
-              message: message,
-              confirm: confirmText ?? appLocalizations.confirm,
-              cancel: cancelable
-                  ? (cancelText ?? appLocalizations.cancel)
-                  : null,
-              danger: danger,
-            );
-          }
-          return CommonDialog(
+          return MessageDialog(
+            wide: wide,
             title: title ?? appLocalizations.tip,
-            actions: [
-              if (cancelable)
-                TextButton(
-                  onPressed: () {
-                    Navigator.of(context).pop(false);
-                  },
-                  child: Text(cancelText ?? appLocalizations.cancel),
-                ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop(true);
-                },
-                child: Text(confirmText ?? appLocalizations.confirm),
-              ),
-            ],
-            child: Container(
-              width: 300,
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: SingleChildScrollView(
-                child: SelectableText.rich(
-                  TextSpan(
-                    style: Theme.of(context).textTheme.labelLarge,
-                    children: [message],
-                  ),
-                ),
-              ),
-            ),
+            message: message,
+            confirm: confirmText ?? appLocalizations.confirm,
+            cancel: cancelable ? (cancelText ?? appLocalizations.cancel) : null,
+            danger: danger,
           );
         },
       ),
@@ -331,7 +299,7 @@ class GlobalState {
     bool filter = true,
   }) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    final glass = useR50 && filter;
+    final glass = filter;
     final host = context ?? globalState.navigatorKey.currentContext!;
     final result = await showModal<T>(
       useRootNavigator: false,
@@ -390,7 +358,7 @@ class GlobalState {
                   decoration:
                       surgeInputDecoration(
                         context,
-                        dialogGlass: useR50,
+                        dialogGlass: true,
                         hintText: appLocalizations.externalLink,
                         contentPadding: const EdgeInsets.fromLTRB(
                           16,
@@ -477,7 +445,6 @@ class GlobalState {
     };
     container.read(profilesActionProvider.notifier).autoUpdateProfiles();
     container.read(commonActionProvider.notifier).autoCheckUpdate();
-    autoLaunch?.updateStatus(container.read(appSettingProvider).autoLaunch);
     await _handleFailedPreference();
     if (!await handleDisclaimer()) return;
     // Hydrate proxy groups snapshot before core init for instant first paint
@@ -497,7 +464,7 @@ class GlobalState {
     final res = await showMessage(
       title: currentAppLocalizations.tip,
       danger: true,
-      confirmText: useR50 ? currentAppLocalizations.reset : null,
+      confirmText: currentAppLocalizations.reset,
       message: TextSpan(text: currentAppLocalizations.cacheCorrupt),
     );
     if (res == true) {

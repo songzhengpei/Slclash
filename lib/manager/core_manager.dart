@@ -8,6 +8,7 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/views/connection/requests.dart';
 import 'package:fl_clash/views/logs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,8 +27,10 @@ bool shouldCollectCoreLogs({
 bool shouldCollectCoreRequests({
   required bool appForeground,
   required PageLabel currentPageLabel,
+  bool requestsViewActive = false,
 }) {
-  return appForeground && currentPageLabel == PageLabel.requests;
+  return appForeground &&
+      (currentPageLabel == PageLabel.requests || requestsViewActive);
 }
 
 class CoreManager extends ConsumerStatefulWidget {
@@ -52,18 +55,19 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     logsViewActive: LogsView.activeCount.value > 0,
   );
 
-  void _syncCoreEventControls() {
-    final shouldCollectRequests = shouldCollectCoreRequests(
-      appForeground: ref.read(appForegroundProvider),
-      currentPageLabel: ref.read(currentPageLabelProvider),
-    );
+  bool get _collectRequests => shouldCollectCoreRequests(
+    appForeground: ref.read(appForegroundProvider),
+    currentPageLabel: ref.read(currentPageLabelProvider),
+    requestsViewActive: RequestsView.activeCount.value > 0,
+  );
 
+  void _syncCoreEventControls() {
     if (_collectLogs) {
       CoreEventTypeLease.acquire(CoreEventType.log, this);
     } else {
       CoreEventTypeLease.release(CoreEventType.log, this);
     }
-    if (shouldCollectRequests) {
+    if (_collectRequests) {
       CoreEventTypeLease.acquire(CoreEventType.request, this);
     } else {
       CoreEventTypeLease.release(CoreEventType.request, this);
@@ -75,6 +79,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     super.initState();
     coreEventManager.addListener(this);
     LogsView.activeCount.addListener(_syncCoreEventControls);
+    RequestsView.activeCount.addListener(_syncCoreEventControls);
     ref.listenManual(currentProfileIdProvider, (prev, next) {
       if (prev == next) return;
       unawaited(ref.read(proxiesActionProvider.notifier)
@@ -103,6 +108,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
   @override
   Future<void> dispose() async {
     LogsView.activeCount.removeListener(_syncCoreEventControls);
+    RequestsView.activeCount.removeListener(_syncCoreEventControls);
     CoreEventTypeLease.release(CoreEventType.log, this);
     CoreEventTypeLease.release(CoreEventType.request, this);
     coreEventManager.removeListener(this);
@@ -152,12 +158,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   void onRequests(List<TrackerInfo> trackerInfos) {
-    if (!shouldCollectCoreRequests(
-      appForeground: ref.read(appForegroundProvider),
-      currentPageLabel: ref.read(currentPageLabelProvider),
-    )) {
-      return;
-    }
+    if (!_collectRequests) return;
     ref.read(requestsProvider.notifier).addRequests(trackerInfos);
   }
 

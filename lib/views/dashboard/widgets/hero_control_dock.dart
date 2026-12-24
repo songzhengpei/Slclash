@@ -380,7 +380,7 @@ class _HeroSelectorRow extends StatelessWidget {
                         name: value,
                         style: labelStyle,
                         inline: true,
-                        refined: true,
+
                         trailingControl: true,
                       ),
                     ),

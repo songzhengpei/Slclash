@@ -55,9 +55,7 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
         title: appLocalizations.networkDetection,
         subtitle: appLocalizations.network,
         icon: SurgeIcons.networkCheck,
-        iconColor: useR49
-            ? (isStart ? null : surge.textSecondary)
-            : (isStart ? surge.primary : surge.inactive),
+        iconColor: isStart ? null : surge.textSecondary,
         height: getWidgetHeight(1),
         trailing: SizedBox.square(
           dimension: 28,

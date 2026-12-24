@@ -5,6 +5,7 @@ import 'package:fl_clash/views/proxies/proxy_pair_row.dart';
 import 'package:fl_clash/views/proxies/proxy_section.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -138,9 +139,89 @@ void main() {
     },
   );
 
-  for (final nodes in [3, 10001]) {
+  testWidgets(
+    'partial, collapsed and clamped sections preserve header offsets',
+    (tester) async {
+      final motion = ProxyFoldMotion(tester);
+      addTearDown(motion.dispose);
+      // The closing section starts five full rows and 1.5 dp into the sixth.
+      // The other group's contents have shrunk since the fold began.
+      motion.toggle(
+        group: 'partial',
+        opening: false,
+        extent: 301.5,
+        reduced: false,
+      );
+      motion.toggle(
+        group: 'shrunk',
+        opening: false,
+        extent: 600,
+        reduced: false,
+      );
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      ProxySection header(int index) => ProxySection(
+        itemExtent: 72,
+        count: 1,
+        semanticOffset: index,
+        builder: (_, _) => SizedBox(key: ValueKey('header-$index')),
+      );
+      ProxySection rows(String name, int count, int offset) => ProxySection(
+        key: ValueKey(name),
+        itemExtent: 60,
+        count: count,
+        semanticOffset: offset,
+        group: name,
+        expanded: false,
+        fold: motion,
+        builder: (_, i) => SizedBox(key: ValueKey('$name-$i')),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CustomScrollView(
+            controller: controller,
+            slivers: [
+              header(0),
+              rows('partial', 10000, 1),
+              header(1),
+              rows('collapsed', 3, 2),
+              header(2),
+              rows('shrunk', 5, 3),
+              header(3),
+            ],
+          ),
+        ),
+      );
+      double top(int i) =>
+          tester.getTopLeft(find.byKey(ValueKey('header-$i'))).dy;
+      expect(top(0), 0);
+      expect(top(1), 373.5);
+      expect(top(2), 445.5);
+      expect(find.byKey(const ValueKey('collapsed-0')), findsNothing);
+      final partial = tester.renderObject<RenderSliver>(
+        find.byKey(const ValueKey('partial')),
+      );
+      expect(partial.geometry!.paintExtent, 301.5);
+      expect(partial.geometry!.hitTestExtent, 0);
+      final last = find.byKey(const ValueKey('partial-5'));
+      expect(tester.getSize(last).height, 60);
+      expect(top(1) - tester.getTopLeft(last).dy, 1.5);
+      controller.jumpTo(250);
+      await tester.pump();
+      expect(top(3) + controller.offset, 817.5);
+      expect(find.byKey(const ValueKey('shrunk-4')), findsOneWidget);
+      expect(find.byKey(const ValueKey('shrunk-5')), findsNothing);
+      motion.finish();
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(top(3), 216);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final (nodes, columns) in [(3, 1), (10000, 1), (3, 2), (10001, 2)]) {
     testWidgets(
-      'section clips $nodes nodes without rebuilding adjacent headers',
+      'section clips $nodes nodes without rebuilding headers (columns=$columns)',
       (tester) async {
         final motion = ProxyFoldMotion(tester);
         addTearDown(motion.dispose);
@@ -149,7 +230,7 @@ void main() {
         int taps = 0;
         int headerBuilds = 0;
         final built = <int>[];
-        final count = proxyRowCount(nodes, 2);
+        final count = proxyRowCount(nodes, columns);
         final extent = (count * 60.0).clamp(0.0, 328.0);
         Widget sections(bool expanded) => MaterialApp(
           home: Align(
@@ -167,7 +248,7 @@ void main() {
                   ),
                   ProxySection(
                     itemExtent: 60,
-                    revision: (nodes, 2),
+                    revision: (nodes, columns),
                     count: count,
                     semanticOffset: 1,
                     expanded: expanded,
@@ -228,10 +309,16 @@ void main() {
         await tester.tapAt(const Offset(400, 90));
         expect(taps, 1);
         if (nodes > 100) {
-          controller.jumpTo(72 + 60 * 4998);
+          controller.jumpTo(72 + 60.0 * (count - 3));
           await tester.pumpAndSettle();
-          expect(find.byKey(const ValueKey(5000)), findsOneWidget);
+          final last = find.byKey(ValueKey(count - 1));
+          expect(tester.getTopLeft(last).dy, 120);
+          expect(find.byKey(ValueKey(count)), findsNothing);
           expect(tester.getTopLeft(next).dy, 180);
+          expect(
+            tester.getTopLeft(find.byKey(const ValueKey('next-1'))).dy,
+            252,
+          );
           controller.jumpTo(0);
           await tester.pumpAndSettle();
         }
