@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/dns"
 	anytlsSession "github.com/metacubex/mihomo/transport/anytls/session"
 )
@@ -29,6 +30,13 @@ func handleUpdateDns(value *string, networkChanged bool) {
 		dialer.AdvanceNetworkGeneration()
 		anytlsSession.InvalidateOutboundSessions()
 	} else if value != nil {
-		dns.FlushCacheWithDefaultResolver()
+		// Finish clearing old answers before acknowledging the DNS change.
+		// DefaultResolver is Mihomo's Resolvers (main, proxy and direct).
+		for _, r := range []resolver.Resolver{resolver.DefaultResolver, resolver.SystemResolver} {
+			if r != nil {
+				r.ClearCache()
+			}
+		}
+		resolver.ResetConnection()
 	}
 }

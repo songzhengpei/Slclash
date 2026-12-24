@@ -203,8 +203,8 @@ class NetworkEditors {
             stack.name,
             switch (stack) {
               TunStack.mixed => _t(
-                '兼顾性能与兼容性，推荐使用',
-                'Recommended balance of speed and compatibility',
+                '兼顾性能与兼容性',
+                'Balance speed and compatibility',
               ),
               TunStack.system => _t(
                 '使用系统协议栈，性能较高',
@@ -215,8 +215,8 @@ class NetworkEditors {
                 'User-space stack for compatibility',
               ),
               TunStack.mips => _t(
-                '使用 Mihomo 的 MIPS 协议栈',
-                'Use the Mihomo MIPS stack',
+                '默认协议栈，与 Mihomo 保持一致',
+                'Default stack, matching Mihomo',
               ),
             },
             stack,

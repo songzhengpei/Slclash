@@ -1706,10 +1706,10 @@ index d34f64ce..476ea0a8 100644
  }
  
 diff --git a/transport/xhttp/reuse.go b/transport/xhttp/reuse.go
-index 624ea727..5151ee35 100644
+index db1a5495..30c14bc8 100644
 --- a/transport/xhttp/reuse.go
 +++ b/transport/xhttp/reuse.go
-@@ -6,12 +6,14 @@ import (
+@@ -6,6 +6,7 @@ import (
  	"time"
  
  	"github.com/metacubex/mihomo/common/httputils"
@@ -1717,114 +1717,33 @@ index 624ea727..5151ee35 100644
  
  	"github.com/metacubex/http"
  )
- 
- type reuseEntry struct {
- 	transport http.RoundTripper
-+	epoch     uint64
- 
- 	openUsage     atomic.Int32
- 	leftRequests  atomic.Int32
-@@ -100,13 +102,13 @@ func (m *ReuseManager) Close() error {
- 	return nil
+@@ -61,6 +62,7 @@ type ReuseManager struct {
+ 	maker            TransportMaker
+ 	mu               sync.Mutex
+ 	entries          []*reuseEntry
++	epoch            uint64
  }
  
--func (m *ReuseManager) cleanupLocked(now time.Time) {
-+func (m *ReuseManager) cleanupLocked(now time.Time, epoch uint64) (currentCount int) {
- 	kept := m.entries[:0]
- 	for _, entry := range m.entries {
- 		if entry.isClosed() {
- 			continue
- 		}
--		if entry.leftRequests.Load() <= 0 && entry.openUsage.Load() == 0 {
-+		if entry.openUsage.Load() == 0 && (entry.epoch != epoch || entry.leftRequests.Load() <= 0) {
- 			entry.close()
- 			continue
- 		}
-@@ -115,8 +117,15 @@ func (m *ReuseManager) cleanupLocked(now time.Time) {
- 			continue
- 		}
- 		kept = append(kept, entry)
-+		if entry.epoch == epoch {
-+			currentCount++
-+		}
-+	}
-+	for i := len(kept); i < len(m.entries); i++ {
-+		m.entries[i] = nil
- 	}
- 	m.entries = kept
-+	return currentCount
- }
- 
- func (entry *reuseEntry) release() {
-@@ -131,7 +140,7 @@ func (entry *reuseEntry) release() {
- 
- 	if remaining == 0 {
- 		now := time.Now()
--		if entry.leftRequests.Load() <= 0 ||
-+		if entry.epoch != networkpath.Current() || entry.leftRequests.Load() <= 0 ||
- 			(entry.maxReuseTimes > 0 && entry.reuseCount.Load() >= entry.maxReuseTimes) ||
- 			(!entry.unreusableAt.IsZero() && now.After(entry.unreusableAt)) {
- 			entry.close()
-@@ -139,10 +148,10 @@ func (entry *reuseEntry) release() {
- 	}
- }
- 
--func (m *ReuseManager) pickLocked() *reuseEntry {
-+func (m *ReuseManager) pickLocked(epoch uint64) *reuseEntry {
- 	var best *reuseEntry
- 	for _, entry := range m.entries {
--		if entry.isClosed() {
-+		if entry.epoch != epoch || entry.isClosed() {
- 			continue
- 		}
- 		if entry.leftRequests.Load() <= 0 {
-@@ -161,18 +170,18 @@ func (m *ReuseManager) pickLocked() *reuseEntry {
- 	return best
- }
- 
--func (m *ReuseManager) shouldCreateLocked() bool {
--	if len(m.entries) == 0 {
-+func (m *ReuseManager) shouldCreateLocked(currentCount int) bool {
-+	if currentCount == 0 {
- 		return true
- 	}
- 	if m.maxConnections > 0 {
--		return len(m.entries) < m.maxConnections
-+		return currentCount < m.maxConnections
- 	}
- 	return false
- }
- 
--func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time) *reuseEntry {
--	entry := &reuseEntry{transport: transport}
-+func (m *ReuseManager) newEntryLocked(transport http.RoundTripper, now time.Time, epoch uint64) *reuseEntry {
-+	entry := &reuseEntry{transport: transport, epoch: epoch}
- 
- 	if m.hMaxRequestTimes.Max > 0 {
- 		entry.leftRequests.Store(int32(m.hMaxRequestTimes.Rand()))
-@@ -196,17 +205,18 @@ func (m *ReuseManager) GetTransport() http.RoundTripper {
+ func NewReuseManager(cfg *ReuseConfig, makeTransport TransportMaker) (*ReuseManager, error) {
+@@ -199,6 +201,18 @@ func (m *ReuseManager) GetTransport() http.RoundTripper {
  	m.mu.Lock()
  	defer m.mu.Unlock()
  
--	m.cleanupLocked(now)
-+	epoch := networkpath.Current()
-+	currentCount := m.cleanupLocked(now, epoch)
++	// Retire the old pool without interrupting active leases. The last
++	// release closes an exhausted entry, just like an upstream request limit.
++	if epoch := networkpath.Current(); epoch != m.epoch {
++		for _, entry := range m.entries {
++			entry.leftRequests.Store(0)
++			if entry.openUsage.Load() == 0 {
++				entry.close()
++			}
++		}
++		m.entries = nil
++		m.epoch = epoch
++	}
+ 	m.cleanupLocked(now)
  
  	var entry *reuseEntry
--	if !m.shouldCreateLocked() {
--		entry = m.pickLocked()
-+	if !m.shouldCreateLocked(currentCount) {
-+		entry = m.pickLocked(epoch)
- 	}
- 	reused := entry != nil
- 
- 	if entry == nil {
- 		transport := m.maker()
--		entry = m.newEntryLocked(transport, now)
-+		entry = m.newEntryLocked(transport, now, epoch)
- 	}
- 
- 	if reused {
 diff --git a/transport/xhttp/reuse_test.go b/transport/xhttp/reuse_test.go
 index eca033c6..106b1012 100644
 --- a/transport/xhttp/reuse_test.go

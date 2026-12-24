@@ -203,7 +203,7 @@ bool _on(WidgetTester tester, String name) =>
     tester.widget<SurgeSwitch>(_switch(name)).value;
 
 void main() {
-  setUpAll(() => globalState.mihomoVersion = '1.19.30');
+  setUpAll(() => globalState.mihomoVersion = 'v1.19.35');
 
   testWidgets('missing IPv6 and optional switches are reversible', (
     tester,
@@ -424,7 +424,8 @@ void main() {
       await _press(tester, 'TUN 协议栈');
       _dialog(tester, 'TUN 协议栈');
       expect(find.byType(ConfigOptionDialog<TunStack>), findsOneWidget);
-      expect(find.text('mips'), findsNothing);
+      expect(c.read(patchClashConfigProvider).tun.stack, TunStack.mips);
+      expect(find.text('默认协议栈，与 Mihomo 保持一致'), findsOneWidget);
       await _press(tester, 'gvisor');
       expect(c.read(patchClashConfigProvider).tun.stack, TunStack.gvisor);
       await _press(tester, '路由模式');

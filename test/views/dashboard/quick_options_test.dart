@@ -81,6 +81,12 @@ void main() {
         !initial.systemProxy,
       );
       expect(container.read(networkSettingProvider), network);
+      // Simulate a saved choice on a pre-Mips build while the sheet is observing it.
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith.tun(stack: TunStack.mixed));
+      await tester.pumpAndSettle();
+      expect(find.text('mixed'), findsOneWidget);
       await tap(find.text(labels.stackMode));
       expect(find.text('mips'), findsNothing);
       await tap(find.text('system').last);

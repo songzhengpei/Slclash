@@ -204,7 +204,7 @@ abstract class SnifferConfig with _$SnifferConfig {
 }
 
 TunStack _tunStackFromJson(String? value) => value == null
-    ? TunStack.mixed
+    ? TunStack.mips
     : TunStack.values.byName(value.toLowerCase());
 
 @freezed
@@ -214,7 +214,7 @@ abstract class Tun with _$Tun {
     @Default(appName) String device,
     @JsonKey(name: 'auto-route') @Default(false) bool autoRoute,
     @JsonKey(fromJson: _tunStackFromJson)
-    @Default(TunStack.mixed)
+    @Default(TunStack.mips)
     TunStack stack,
     @JsonKey(name: 'dns-hijack') @Default(['any:53']) List<String> dnsHijack,
     @JsonKey(name: 'route-address') @Default([]) List<String> routeAddress,

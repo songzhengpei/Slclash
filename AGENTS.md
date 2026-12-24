@@ -12,7 +12,7 @@
 
 ## 验证
 
-- 提交前运行 `python3 scripts/check_repo_health.py`。10 个 Mihomo 补丁的名称、内容和顺序固定。行数超过 500 时按职责复查，禁止为降低行数破坏公开接口或拆散同一事务。
+- 提交前运行 `python3 scripts/check_repo_health.py`。Mihomo 补丁按审查过的名称、哈希和顺序校验。升级时先用官方原版验证，优先采用上游实现和公开接口。只为可复现的缺陷或 Android 必需能力保留最小补丁，上游覆盖后同步精简或移除、更新清单和行为测试。行数超过 500 时按职责复查，禁止为降低行数破坏公开接口或拆散同一事务。
 
 - 环境、构建、检查和发布见 [开发与发布](docs/development.md)。Windows 路径含空格，使用引号或 `Set-Location -LiteralPath`。保留 `.dev-tools/` 缓存。
 - 修改 Freezed、Riverpod 或 Drift 的生成源文件后，依次运行 `flutter pub get`、`dart run build_runner build --delete-conflicting-outputs`、`flutter analyze`。直接修改源文件，生成文件由工具更新。

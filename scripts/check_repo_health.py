@@ -17,9 +17,9 @@ PATCHES = {
     "proxy-only-traffic.patch": "c990484f6689032c4bb49698f64468af0d3b24870a8e7e80dbdeccef1dd58478",
     "vpn-runtime-hooks.patch": "3057012ea9339915ff1b85e49809964e12db7f355636cc292b7f7be89f0100ee",
     "anytls-network-handover.patch": "43103f3db37b392218117aa7af487e0a1cb36eedfc8862cbe962ce968cb580c8",
-    "protocol-network-handover.patch": "5d7a3a5278c0afd575f59776c877436648ff68382dd2cbed4f52865d1f9e2556",
+    "protocol-network-handover.patch": "eb9e85222c1fc44850b4715f60a0e3790eaaab333a47809a3f796e426ddbc185",
     "dial-budget.patch": "e71e587b431774e0f2ae36632960a02604bc11d641e40ad6a13bbd431e9fbbd7",
-    "dns-network-handover.patch": "e8c025371eaee31d5832f842e4c84be4f4a42e06a32ec69d635b5557c0662b25",
+    "dns-network-handover.patch": "90fbffb4d798060684424c767b0dfd24d86095558e89598186c5a76dee49cd0a",
     "mixed-listener-startup.patch": "7684dec59906da412b1a4f2c5ffb18ce01be62e40516c425cb26873ebfd93e01",
     "provider-commit-guard.patch": "4aa5ed01c83c6f1f7b4d60e87a383068f4c7969ac878b20d20915a9a935ded22",
     "https-redirect-guard.patch": "28a2b43339d31cb8d49be7697fcb0438656b736ecdde1f80e99e9e31533bd428",
@@ -57,8 +57,8 @@ def check_patches(root: Path) -> list[str]:
         elif hashlib.sha256(path.read_bytes()).hexdigest() != PATCHES.get(name):
             errors.append(f"Changed patch: {name}")
     order = re.findall(r"""['"]([^'"]+\.patch)['"]""", (root / LOADER).read_text("utf-8"))
-    if len(PATCHES) != 10 or order != list(PATCHES):
-        errors.append(f"Check the ten patch names and loading order in {LOADER}")
+    if not PATCHES or order != list(PATCHES):
+        errors.append(f"Check the reviewed patch names and loading order in {LOADER}")
     return errors
 
 

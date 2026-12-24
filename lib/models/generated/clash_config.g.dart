@@ -165,7 +165,7 @@ _Tun _$TunFromJson(Map<String, dynamic> json) => _Tun(
   device: json['device'] as String? ?? appName,
   autoRoute: json['auto-route'] as bool? ?? false,
   stack: json['stack'] == null
-      ? TunStack.mixed
+      ? TunStack.mips
       : _tunStackFromJson(json['stack'] as String?),
   dnsHijack:
       (json['dns-hijack'] as List<dynamic>?)
