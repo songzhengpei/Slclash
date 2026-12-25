@@ -229,6 +229,7 @@ class AppEnvManager extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (const String.fromEnvironment('APP_ENV') == 'beta') return child;
     if (kDebugMode) {
       if (globalState.isPre) {
         return Banner(
