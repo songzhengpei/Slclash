@@ -48,12 +48,20 @@ class UpdateApkTest {
     }
 
     @Test
-    fun betaSentinelIsNeitherAStableHostNorACandidate() {
+    fun stableCannotInstallBetaAndBetaRequiresExactIncreasingBuildCode() {
         val beta = host.copy(version = "9.9.9", code = 80)
-        val next = apk.copy(version = "10.0.0", code = 81)
+        val next = apk.copy(version = "2.3.1", code = 81)
         assertFalse(acceptsUpdate(host, beta, beta.version))
+        assertFalse(acceptsUpdate(host, beta, beta.version, 80))
         assertFalse(acceptsUpdate(beta, next, next.version))
+        assertTrue(acceptsUpdate(beta, next, next.version, 81))
+        assertTrue(acceptsUpdate(beta, beta.copy(code = 81), beta.version, 81))
+        assertFalse(acceptsUpdate(beta, beta, beta.version, 80))
+        assertFalse(acceptsUpdate(beta, next, next.version, 82))
+        assertFalse(acceptsUpdate(beta, next.copy(signer = "other"), next.version, 81))
+        assertFalse(acceptsUpdate(beta, next, beta.version, 81))
         assertTrue(acceptsUpdate(host, next, next.version))
+        assertFalse(acceptsUpdate(host, next, next.version, 80))
     }
 
     @Test

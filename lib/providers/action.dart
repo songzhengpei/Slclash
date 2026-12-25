@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:fl_clash/services/home_network_config.dart';
 import 'package:fl_clash/services/resources/resource_update_scheduler.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
-import 'package:fl_clash/widgets/settings_apply_status.dart' show showSettingsMessage;
+import 'package:fl_clash/widgets/settings_apply_status.dart' show settingsText, showSettingsMessage;
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken;
 
@@ -51,7 +51,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:yaml/yaml.dart';
 
 part 'generated/action.g.dart';

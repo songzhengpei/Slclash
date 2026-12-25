@@ -23,15 +23,20 @@ internal data class ApkIdentity(
     val signer: String,
 )
 
-// Both the installed application and candidate must belong to the stable channel.
+// Only the signed Beta host can cross channels. Its reserved versionName
+// cannot order releases, so require the exact code advertised by CI.
 // Rotation needs independent confirmation; a historical signer is not sufficient.
-internal fun acceptsUpdate(host: ApkIdentity, apk: ApkIdentity, expected: String): Boolean {
+internal fun acceptsUpdate(
+    host: ApkIdentity, apk: ApkIdentity, expected: String, expectedCode: Long? = null,
+): Boolean {
     if (host.name != RELEASE_PACKAGE || apk.name != host.name ||
         host.signer.isEmpty() || apk.signer != host.signer ||
-        host.version == BETA_VERSION || apk.version == BETA_VERSION ||
+        (expectedCode != null && expectedCode != apk.code) ||
         apk.version != expected || host.code <= 0 || apk.code <= host.code ||
         !releaseVersion.matches(host.version) || !releaseVersion.matches(expected)
     ) return false
+    if (host.version == BETA_VERSION) return expectedCode != null
+    if (apk.version == BETA_VERSION) return false
     val old = host.version.split('.')
     val next = expected.split('.')
     var comparison = 0
@@ -58,7 +63,7 @@ private fun PackageInfo.releaseIdentity(): ApkIdentity? {
 }
 
 @Suppress("DEPRECATION")
-internal fun PackageManager.acceptsRelease(file: File, expected: String): Boolean {
+internal fun PackageManager.acceptsRelease(file: File, expected: String, expectedCode: Long?): Boolean {
     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         PackageManager.GET_SIGNING_CERTIFICATES
     } else {
@@ -66,7 +71,7 @@ internal fun PackageManager.acceptsRelease(file: File, expected: String): Boolea
     }
     val host = getPackageInfo(RELEASE_PACKAGE, flags).releaseIdentity() ?: return false
     val apk = getPackageArchiveInfo(file.path, flags)?.releaseIdentity() ?: return false
-    return acceptsUpdate(host, apk, expected)
+    return acceptsUpdate(host, apk, expected, expectedCode)
 }
 
 private fun File.matchesDigest(expected: String): Boolean {

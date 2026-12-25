@@ -115,7 +115,11 @@ gh workflow run slclash-android-release.yml --ref main -f tag="vX.Y.Z"
 
 ### Beta 覆盖安装核验
 
-Beta 使用 Flutter 3.44.1 和 `--dart-define=APP_ENV=beta` 构建 arm64-v8a release 包，包名为 `com.slclash.app`。版本名固定为 `9.9.9`，避免提示更新到较早的正式版。覆盖安装看 Android 的 `versionCode` 和签名，独立的 Profile 包不参与比较。
+Beta 使用 Flutter 3.44.1 和 `--dart-define=APP_ENV=beta` 构建 arm64-v8a release 包，包名为 `com.slclash.app`，版本名固定为 `9.9.9`。独立的 Profile 和调试包不参与应用内更新。
+
+两条发布工作流在 APK 验证后将成品清单中的 `Android versionCode: 数字` 单独写入发布说明。分 ABI 构建会调整版本码，不能用构建参数或发布时间代替。正式版只检查版本号更高的正式版，兼容旧正式版未标注版本码的发布说明。Beta 分别选出版本码严格高于本机的最新正式版和 Beta，缺少版本码时跳过。两个渠道均可更新时默认选版本码较高的一项。安装正式版后切回正式版更新规则。
+
+[应用内更新](../lib/common/update.dart)从 GitHub 官方 API 或官方发布页取得附件摘要。下载先尝试加速线路，再尝试官方附件地址和可用的官方资产 API。镜像不能决定版本或校验值。[安装前](../android/app/src/main/kotlin/com/follow/clash/plugins/UpdateApk.kt)复核签名、包名、版本名、版本码、架构和摘要，最终由 Android 系统安装器确认。
 
 需要从指定正式版升级时，用 `adb shell pm path com.slclash.app` 定位已安装的 base.apk，拉取后用 `apksigner verify --print-certs` 和 `aapt2 dump badging` 读取签名证书 SHA-256 与版本码。将两者分别作为 `-f expected_cert_sha256=...` 和 `-f installed_version_code=...` 追加到上面的 Beta 命令。CI 要求签名匹配且新版本码更高，检查通过并上传构建产物后才创建新标签。已存在的标签不会被改写。发布后下载附件，复核签名、包名、版本码与架构。
 

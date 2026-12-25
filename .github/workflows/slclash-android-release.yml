@@ -352,6 +352,7 @@ jobs:
       - name: Verify release package, signer, ABI and core contents
         shell: bash
         env:
+          UPDATE_NOTES: ${{ steps.notes.outputs.file }}
           ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
           SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
           PINNED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}

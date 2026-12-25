@@ -82,6 +82,17 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                   color: surge.textSecondary,
                 ),
               ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  SurgeDialogActionButton(
+                    label: currentAppLocalizations.cancel,
+                    onPressed: value == 1
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
             ],
           );
         },
@@ -90,19 +101,27 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
   }
 }
 
-class _UpdateAvailableDialog extends StatelessWidget {
+class _UpdateAvailableDialog extends StatefulWidget {
   const _UpdateAvailableDialog({
-    required this.tagName,
-    required this.submits,
+    required this.choices,
     required this.cancelText,
   });
 
-  final String tagName;
-  final List<String> submits;
+  final List<UpdateCheck> choices;
   final String cancelText;
 
   @override
+  State<_UpdateAvailableDialog> createState() => _UpdateAvailableDialogState();
+}
+
+class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
+  int selected = 0;
+
+  @override
   Widget build(BuildContext context) {
+    final choice = widget.choices[selected];
+    final tagName = choice.tag;
+    final submits = utils.parseReleaseBody(choice.body);
     final surge = SurgeTheme.of(context);
     return CommonDialog(
       title: currentAppLocalizations.discoverNewVersion,
@@ -137,6 +156,18 @@ class _UpdateAvailableDialog extends StatelessWidget {
               ],
             ),
           ),
+          if (widget.choices.length > 1) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SurgeDialogActionButton(
+                  label:
+                      '${settingsText(context, '改选', 'Switch to')} ${widget.choices[1 - selected].tag}',
+                  onPressed: () => setState(() => selected = 1 - selected),
+                ),
+              ],
+            ),
+          ],
           if (submits.isNotEmpty) ...[
             const SizedBox(height: 14),
             ConstrainedBox(
@@ -156,10 +187,10 @@ class _UpdateAvailableDialog extends StatelessWidget {
           ],
           const SizedBox(height: 18),
           SurgeDialogActionRow(
-            cancelLabel: cancelText,
+            cancelLabel: widget.cancelText,
             submitLabel: currentAppLocalizations.download,
-            onCancel: () => Navigator.of(context).pop(false),
-            onSubmit: () => Navigator.of(context).pop(true),
+            onCancel: () => Navigator.of(context).pop(-1),
+            onSubmit: () => Navigator.of(context).pop(selected),
           ),
         ],
       ),

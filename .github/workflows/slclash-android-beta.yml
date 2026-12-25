@@ -176,6 +176,9 @@ jobs:
       - name: Enforce typography source contract
         run: flutter test test/theme/typography/typography_source_contract_test.dart
 
+      - name: Verify Beta and stable update selection
+        run: flutter test --dart-define=APP_ENV=beta test/build_channel_contract_test.dart test/common/update_test.dart
+
       - name: Verify Mihomo runtime config regression baseline
         run: |
           flutter test test/mihomo/runtime_config_regression_test.dart
@@ -348,6 +351,7 @@ jobs:
       - name: Verify APK manifest, signature and 16 KB alignment
         shell: bash
         env:
+          UPDATE_NOTES: ${{ steps.notes.outputs.file }}
           APK_NAME: ${{ steps.vars.outputs.apk_name }}
           SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
           EXPECTED_CERT_SHA256: ${{ inputs.expected_cert_sha256 }}
@@ -371,6 +375,7 @@ jobs:
           row = next(line for line in badging.splitlines() if line.startswith("package:"))
           fields = dict(re.findall(r"(\w+)='([^']*)'", row))
           require(fields.get("name") == "com.slclash.app", "Unexpected beta package")
+          require(fields.get("versionName") == "9.9.9", "Unexpected beta version")
           code = int(fields["versionCode"])
           pubspec = Path("pubspec.yaml").read_text(encoding="utf-8")
           baseline = int(re.search(r"^version: .*\+(\d+)\s*$", pubspec, re.MULTILINE)[1])
@@ -380,6 +385,8 @@ jobs:
               require(re.fullmatch(r"[0-9]+", installed), "Invalid installed versionCode")
               require(code > int(installed), "Beta versionCode must exceed installed versionCode")
           packaged_digest(apk)
+          with Path(os.environ["UPDATE_NOTES"]).open("a", encoding="utf-8") as notes:
+              notes.write(f"\nAndroid versionCode: {code}\n")
           print(f"Verified signed beta com.slclash.app (versionCode {code}) and 16 KB ELF/ZIP alignment")
           PY
 

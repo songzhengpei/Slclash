@@ -35,7 +35,9 @@ Map<String, dynamic> _metadata() => {
 class _Wire implements HttpClientAdapter {
   Map<String, dynamic> metadata = _metadata();
   int official = 200;
-  int mirror = 200;
+  List<Map<String, dynamic>>? releases;
+  String? page;
+  String? fragment;
   final requests = <RequestOptions>[];
   Future<String> Function(String)? transfer;
   late final updates = AndroidUpdates(
@@ -51,10 +53,23 @@ class _Wire implements HttpClientAdapter {
   ) async {
     requests.add(options);
     final url = options.uri.toString();
-    if (url.endsWith(githubUpdateApiUrl)) {
+    if (url.contains('releases?per_page=')) {
+      return ResponseBody.fromString(
+        jsonEncode(releases),
+        official,
+        headers: {
+          'content-type': ['application/json'],
+        },
+      );
+    }
+    if (url.endsWith('/releases') || url.contains('/expanded_assets/')) {
+      final text = url.endsWith('/releases') ? page : fragment;
+      return ResponseBody.fromString(text ?? '', text == null ? 503 : 200);
+    }
+    if (url == githubUpdateApiUrl) {
       return ResponseBody.fromString(
         jsonEncode(metadata),
-        url == githubUpdateApiUrl ? official : mirror,
+        official,
         headers: {
           'content-type': ['application/json'],
         },
@@ -173,19 +188,138 @@ void main() {
       for (final status in [302, 503]) {
         final wire = _Wire()..official = status;
         final hinted = await wire.updates.check('1.0.0');
-        expect(hinted.status, UpdateStatus.manual);
+        expect(hinted.status, UpdateStatus.failed);
         expect(hinted.body, isNull);
         expect(hinted.apk, isNull);
         expect(wire.requests.length, 2);
         expect((await wire.updates.check('3.0.0')).status, UpdateStatus.failed);
-        wire.mirror = 503;
+        expect(
+          wire.requests.every((r) => r.uri.host.endsWith('github.com')),
+          isTrue,
+        );
         expect((await wire.updates.check('1.0.0')).status, UpdateStatus.failed);
       }
     },
   );
 
   test(
-    'beta hosts and reserved beta candidates cannot initiate an update',
+    'rate limit uses the official page and the digest on the exact APK row',
+    () async {
+      const root = 'https://github.com/songzhengpei/Slclash/releases';
+      const path = '/songzhengpei/Slclash/releases';
+      final wire = _Wire()
+        ..official = 403
+        ..page =
+            '''<section id="release-$_tag">
+        <a href="$path/tag/$_tag">Release</a>
+        <div data-test-selector="body-content"><p>Android versionCode: 43</p></div>
+        <include-fragment src="$root/expanded_assets/$_tag"></include-fragment>
+      </section>'''
+        ..fragment = '''<li><a href="$path/download/$_tag/$_name">APK</a>
+        <span>${_asset()['digest']}</span></li>''';
+      final result = await wire.updates.check('2.2.0');
+      expect(result.apk?.versionCode, 43);
+      expect(
+        result.apk?.sha256,
+        sha256.convert(utf8.encode('valid')).toString(),
+      );
+      wire.fragment = wire.fragment!.replaceFirst('<span>', '</li><li><span>');
+      expect((await wire.updates.check('2.2.0')).apk, isNull);
+      wire.page = wire.page!.replaceFirst(
+        'Release</a>',
+        'Release</a><span>Pre-release</span>',
+      );
+      expect((await wire.updates.check('2.2.0')).apk, isNull);
+    },
+  );
+
+  test(
+    'Beta offers both channels by exact code and can install either',
+    () async {
+      Map<String, dynamic> release(String tag, int code, bool beta) => {
+        ..._metadata(),
+        'tag_name': tag,
+        'html_url': '$_base/tag/$tag',
+        'body': 'Notes\r\nAndroid versionCode: $code\r\n',
+        'prerelease': beta,
+        'assets': [
+          {
+            ..._asset(),
+            'name': _name.replaceAll(_tag, tag),
+            'browser_download_url': _url.replaceAll(_tag, tag),
+          },
+        ],
+      };
+      const tag = '2026.12.25-beta';
+      final wire = _Wire()
+        ..releases = [
+          release('2026.12.24-beta', 101, true),
+          release(_tag, 104, false),
+          release(tag, 103, true),
+          release('2026.12.26-beta', 110, false),
+          release('v2.3.5', 120, true),
+          {...release('v2.3.6', 121, false), 'draft': true},
+          release('2026.12.27-beta', 99, true),
+        ]
+        ..transfer = (_) async => 'valid';
+      AndroidUpdates beta(int code) => AndroidUpdates(
+        stable: false,
+        installedCode: code,
+        client: Dio()..httpClientAdapter = wire,
+      );
+      final updates = beta(100);
+      final result = await updates.check('9.9.9');
+      expect(result.tag, _tag);
+      expect(result.apk?.versionCode, 104);
+      expect(result.alternative?.tag, tag);
+      expect(result.alternative?.apk?.versionName, '9.9.9');
+      final cache = await Directory.systemTemp.createTemp('sl-update');
+      addTearDown(() => cache.delete(recursive: true));
+      for (final choice in [result, result.alternative!]) {
+        expect(
+          await updates.install(
+            apk: choice.apk!,
+            cache: cache,
+            cancel: CancelToken(),
+            launch: (_, apk) async => UpdateInstallOutcome.launched,
+          ),
+          UpdateInstallOutcome.launched,
+        );
+      }
+      expect((await beta(103).check('9.9.9')).alternative, isNull);
+      expect((await beta(104).check('9.9.9')).status, UpdateStatus.current);
+      wire.releases!.add(release('2026.12.28-beta', 109, true));
+      expect((await beta(103).check('9.9.9')).tag, '2026.12.28-beta');
+      expect(
+        await wire.updates.install(
+          apk: result.alternative!.apk!,
+          cache: cache,
+          cancel: CancelToken(),
+          launch: (_, _) async => fail('stable must reject beta'),
+        ),
+        UpdateInstallOutcome.rejected,
+      );
+    },
+  );
+
+  test(
+    'stable requires increasing semantic version and installed code',
+    () async {
+      final wire = _Wire()..metadata['body'] = 'Android versionCode: 39';
+      final updates = AndroidUpdates(
+        stable: true,
+        installedCode: 40,
+        client: Dio()..httpClientAdapter = wire,
+      );
+      expect((await updates.check('2.0.0')).status, UpdateStatus.current);
+      wire.metadata['body'] = 'Android versionCode: 41';
+      expect((await updates.check('2.0.0')).apk?.versionCode, 41);
+      expect((await updates.check('2.3.4')).status, UpdateStatus.current);
+    },
+  );
+
+  test(
+    'invalid hosts and reserved stable tags cannot initiate an update',
     () async {
       final wire = _Wire();
       final beta = AndroidUpdates(

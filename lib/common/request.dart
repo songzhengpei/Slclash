@@ -86,7 +86,14 @@ class Request {
     return MemoryImage(data);
   }
 
-  late final updates = AndroidUpdates(stable: !globalState.isPre);
+  bool get supportsUpdates =>
+      globalState.packageInfo.packageName == packageName &&
+      const {'stable', 'beta'}.contains(const String.fromEnvironment('APP_ENV'));
+
+  late final updates = AndroidUpdates(
+    stable: const String.fromEnvironment('APP_ENV') == 'stable',
+    installedCode: int.tryParse(globalState.packageInfo.buildNumber),
+  );
 
   Future<UpdateCheck> checkForUpdate() async {
     final result = await updates.check(globalState.packageInfo.version);

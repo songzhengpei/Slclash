@@ -158,6 +158,9 @@ def main():
     print("- Verified 16 KB ELF and ZIP alignment for all arm64 libraries")
     print(f"- APK SHA-256: {digest(apk)}")
     print(backup_summary(current / "aapt2", apk))
+    if env.get("UPDATE_NOTES"):
+        with Path(env["UPDATE_NOTES"]).open("a", encoding="utf-8") as notes:
+            notes.write(f"\nAndroid versionCode: {code}\n")
 
 
 if __name__ == "__main__":

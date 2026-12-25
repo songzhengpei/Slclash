@@ -97,6 +97,9 @@ class App {
         false;
   }
 
+  Future<bool> prepareUpdateInstall() async =>
+      await methodChannel.invokeMethod<bool>('prepareUpdateInstall') ?? false;
+
   Future<UpdateInstallOutcome> installApk(
     String path,
     AndroidUpdateApk apk,
@@ -105,6 +108,7 @@ class App {
       'path': path,
       'sha256': apk.sha256,
       'versionName': apk.versionName,
+      if (apk.versionCode != null) 'versionCode': apk.versionCode,
     });
     return switch (outcome) {
       'launched' => UpdateInstallOutcome.launched,

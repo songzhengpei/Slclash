@@ -61,6 +61,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     companion object {
         const val VPN_PERMISSION_REQUEST_CODE = 1001
         const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1002
+        private const val INSTALL_PERMISSION_REQUEST_CODE = 1003
         private val launcherLock = Mutex()
         private val launcherIcons by lazy { LauncherIcons.forApp(GlobalState.application) }
         private var shortcutLabel: String? = null
@@ -73,6 +74,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
 
     private lateinit var scope: CoroutineScope
     private val pendingInstall = PendingInstall()
+    private var installPermission: Result? = null
 
     private var pendingVpnConsent: CompletableDeferred<Boolean>? = null
 
@@ -212,6 +214,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 result.success(isActiveNetworkCellular())
             }
 
+            "prepareUpdateInstall" -> prepareUpdateInstall(result)
             "installApk" -> {
                 installApk(call.arguments as? Map<*, *>, result)
             }
@@ -342,6 +345,34 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
     }
 
+    private fun prepareUpdateInstall(result: Result) {
+        val activity = activityRef?.get()
+        if (activity == null || activity.packageName != "com.slclash.app" || installPermission != null) {
+            result.success(false)
+            return
+        }
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.packageManager.canRequestPackageInstalls()) {
+                result.success(true)
+                return
+            }
+            installPermission = result
+            activity.startActivityForResult(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${activity.packageName}".toUri()),
+                INSTALL_PERMISSION_REQUEST_CODE,
+            )
+        } catch (_: Exception) {
+            installPermission = null
+            result.success(false)
+        }
+    }
+
+    private fun finishInstallPermission(allowed: Boolean) {
+        val reply = installPermission
+        installPermission = null
+        reply?.success(allowed)
+    }
+
     private fun installApk(args: Map<*, *>?, result: Result) {
         val app = GlobalState.application
         val owner = activityRef
@@ -361,7 +392,9 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                     args["path"] as? String,
                     args["sha256"] as? String,
                     args["versionName"] as? String,
-                    app.packageManager::acceptsRelease,
+                    { file, version ->
+                        app.packageManager.acceptsRelease(file, version, (args["versionCode"] as? Number)?.toLong())
+                    },
                 )
             } catch (_: Exception) {
                 null
@@ -632,6 +665,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        finishInstallPermission(false)
         pendingVpnConsent?.complete(false)
         pendingInstall.cancel()
         diagnostics?.setMethodCallHandler(null)
@@ -655,12 +689,20 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromActivity() {
+        finishInstallPermission(false)
         pendingVpnConsent?.complete(false)
         channel.invokeMethod("exit", null)
         activityRef = null
     }
 
     private fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == INSTALL_PERMISSION_REQUEST_CODE) {
+            finishInstallPermission(runCatching {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    GlobalState.application.packageManager.canRequestPackageInstalls()
+            }.getOrDefault(false))
+            return true
+        }
         if (requestCode == VPN_PERMISSION_REQUEST_CODE) {
             pendingVpnConsent?.complete(resultCode == FlutterActivity.RESULT_OK)
         }

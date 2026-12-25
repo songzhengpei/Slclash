@@ -18,7 +18,8 @@ class CommonAction extends _$CommonAction {
   }
 
   void updateMode() {
-    final next = (ref.read(effectiveModeProvider).index + 1) % Mode.values.length;
+    final next =
+        (ref.read(effectiveModeProvider).index + 1) % Mode.values.length;
     ref.read(setupActionProvider.notifier).changeMode(Mode.values[next]);
   }
 
@@ -44,18 +45,21 @@ class CommonAction extends _$CommonAction {
     if (snapshot == null ||
         !ref.mounted ||
         generation != overviewTrafficHistory.generation ||
-        ref.read(appSettingProvider).onlyStatisticsProxy != onlyStatisticsProxy) {
+        ref.read(appSettingProvider).onlyStatisticsProxy !=
+            onlyStatisticsProxy) {
       return;
     }
     ref.read(trafficsProvider.notifier).addTraffic(snapshot.traffic);
-    ref.read(overviewTotalScopeProvider.notifier).publish(
-      snapshot.totalTraffic,
-      onlyProxy: onlyStatisticsProxy,
-    );
+    ref
+        .read(overviewTotalScopeProvider.notifier)
+        .publish(snapshot.totalTraffic, onlyProxy: onlyStatisticsProxy);
   }
 
   Future<void> autoCheckUpdate() async {
-    if (globalState.isPre || !ref.read(appSettingProvider).autoCheckUpdate) return;
+    if (!request.supportsUpdates ||
+        !ref.read(appSettingProvider).autoCheckUpdate) {
+      return;
+    }
     final res = await request.checkForUpdate();
     await checkUpdateResultHandle(data: res);
   }
@@ -70,44 +74,100 @@ class CommonAction extends _$CommonAction {
     _showingUpdate = true;
     try {
       final status = data?.status ?? UpdateStatus.failed;
-      if (status == UpdateStatus.manual && !isUser) return;
-      if (globalState.isPre || (status == UpdateStatus.manual && data!.tag.isEmpty)) {
-        if (isUser) await launchUrl(Uri.parse(officialReleasesPage));
+      final context = globalState.navigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      String t(String zh, String en) => settingsText(context, zh, en);
+      if (!request.supportsUpdates || data == null || data.apk == null) {
+        if (!isUser) return;
+        final message = !request.supportsUpdates
+            ? t(
+                '仅正式版和 Beta 版支持应用内升级。',
+                'In-app updates require a release or Beta build.',
+              )
+            : switch (status) {
+                UpdateStatus.current =>
+                  currentAppLocalizations.checkUpdateError,
+                UpdateStatus.manual => t(
+                  '未获取到可验证的安装包，请稍后重新检查。',
+                  'No verified package is available. Check again later.',
+                ),
+                _ => currentAppLocalizations.networkException,
+              };
+        await globalState.showCommonDialog<void>(
+          child: _UpdateStatusDialog(
+            title: currentAppLocalizations.checkUpdate,
+            message: message,
+            icon: status == UpdateStatus.current
+                ? SurgeIcons.verified
+                : SurgeIcons.newRelease,
+          ),
+        );
         return;
       }
-      if (data == null ||
-          status == UpdateStatus.current ||
-          status == UpdateStatus.failed) {
-        if (isUser) {
-          await globalState.showCommonDialog<void>(
-            child: _UpdateStatusDialog(
-              title: currentAppLocalizations.checkUpdate,
-              message: status == UpdateStatus.current
-                  ? currentAppLocalizations.checkUpdateError
-                  : currentAppLocalizations.networkException,
-              icon: SurgeIcons.verified,
-            ),
-          );
-        }
-        return;
-      }
-      final res = await globalState.showCommonDialog<bool>(
+      final choices = [data, ?data.alternative];
+      final choice = await globalState.showCommonDialog<int>(
         child: _UpdateAvailableDialog(
-          tagName: data.tag,
-          submits: utils.parseReleaseBody(data.body),
+          choices: choices,
           cancelText: isUser
               ? currentAppLocalizations.cancel
               : currentAppLocalizations.noLongerRemind,
         ),
       );
-      if (res == true) {
-        final apk = data.apk;
-        if (apk == null) {
-          await launchUrl(Uri.parse(officialReleasesPage));
+      if (choice != null && choice >= 0) {
+        if (!context.mounted) return;
+        final ready =
+            await app?.prepareUpdateInstall().catchError((_) => false) ?? false;
+        if (!ready) {
+          globalState.showNotifier(
+            currentAppLocalizations.allowUnknownAppInstall,
+          );
           return;
         }
-        await _downloadAndInstallUpdate(apk);
-      } else if (!isUser && res == false) {
+        final apk = choices[choice].apk!;
+        while (context.mounted) {
+          final outcome = await _downloadAndInstallUpdate(apk);
+          if (!context.mounted) return;
+          switch (outcome) {
+            case UpdateInstallOutcome.launched:
+            case UpdateInstallOutcome.cancelled:
+              return;
+            case UpdateInstallOutcome.permissionRequired:
+              globalState.showNotifier(
+                currentAppLocalizations.allowUnknownAppInstall,
+              );
+              return;
+            case UpdateInstallOutcome.failed:
+              final retry = await globalState.showMessage(
+                title: currentAppLocalizations.downloadUpdate,
+                message: TextSpan(
+                  text: t(
+                    '下载或校验失败。请检查网络后重试。',
+                    'Download or verification failed. Check your connection and retry.',
+                  ),
+                ),
+                confirmText: t('重试', 'Retry'),
+              );
+              if (retry != true) return;
+            case UpdateInstallOutcome.rejected:
+              globalState.showNotifier(
+                t(
+                  '安装包校验未通过，已停止更新。',
+                  'Package verification failed. Update stopped.',
+                ),
+              );
+              return;
+            case UpdateInstallOutcome.unavailable:
+            case UpdateInstallOutcome.busy:
+              globalState.showNotifier(
+                t(
+                  '暂时无法确认安装状态，请检查系统安装界面。',
+                  'Installation status is unknown. Check the system installer.',
+                ),
+              );
+              return;
+          }
+        }
+      } else if (!isUser && choice == -1) {
         ref
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(autoCheckUpdate: false));
@@ -117,30 +177,38 @@ class CommonAction extends _$CommonAction {
     }
   }
 
-  Future<void> _downloadAndInstallUpdate(AndroidUpdateApk apk) async {
+  Future<UpdateInstallOutcome> _downloadAndInstallUpdate(
+    AndroidUpdateApk apk,
+  ) async {
     final context = globalState.navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
+    if (context == null || !context.mounted) {
+      return UpdateInstallOutcome.unavailable;
+    }
     final progress = ValueNotifier<double?>(0);
     final cancel = CancelToken();
     ModalRoute<void>? progressRoute;
     var finished = false;
-    final dialog = globalState.showCommonDialog<void>(
-      context: context,
-      dismissible: false,
-      child: Builder(
-        builder: (context) {
-          progressRoute = ModalRoute.of<void>(context);
-          return _UpdateDownloadProgressDialog(progress: progress);
-        },
-      ),
-    ).whenComplete(() {
-      if (!finished) cancel.cancel();
-    });
+    final dialog = globalState
+        .showCommonDialog<void>(
+          context: context,
+          dismissible: false,
+          child: Builder(
+            builder: (context) {
+              progressRoute = ModalRoute.of<void>(context);
+              return _UpdateDownloadProgressDialog(progress: progress);
+            },
+          ),
+        )
+        .whenComplete(() {
+          if (!finished) cancel.cancel();
+        });
     UpdateInstallOutcome outcome;
     try {
       outcome = await request.updates.install(
         apk: apk,
-        cache: await appPath.cacheDir.future.timeout(const Duration(seconds: 10)),
+        cache: await appPath.cacheDir.future.timeout(
+          const Duration(seconds: 10),
+        ),
         cancel: cancel,
         onReceiveProgress: (received, total) {
           if (cancel.isCancelled || finished) return;
@@ -168,18 +236,6 @@ class CommonAction extends _$CommonAction {
       progress.dispose();
     }
     commonPrint.log('update-install:${outcome.name}', logLevel: LogLevel.info);
-    switch (outcome) {
-      case UpdateInstallOutcome.launched:
-      case UpdateInstallOutcome.cancelled:
-      case UpdateInstallOutcome.busy:
-        return;
-      case UpdateInstallOutcome.permissionRequired:
-        globalState.showNotifier(currentAppLocalizations.allowUnknownAppInstall);
-      case UpdateInstallOutcome.unavailable:
-        return;
-      case UpdateInstallOutcome.rejected:
-      case UpdateInstallOutcome.failed:
-        await launchUrl(Uri.parse(officialReleasesPage));
-    }
+    return outcome;
   }
 }
