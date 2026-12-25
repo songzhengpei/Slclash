@@ -12,6 +12,16 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.3.1',
+    date: '2026-12-25',
+    changes: [
+      '修复订阅原地更新删除历史已选节点后激活失败的问题，自动回退到默认或首项并保留其他分组选择。',
+      '家庭网络支持绑定家庭 Wi-Fi，优先直连已选的本地目标。',
+      '恢复应用内下载更新，支持 Beta 与正式版升级。',
+      '修复手动恢复代理前未重新确认 VPN 权限与会话状态的问题。',
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.3.0',
     date: '2026-12-24',
     changes: [
