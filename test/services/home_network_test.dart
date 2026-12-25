@@ -14,6 +14,19 @@ void main() {
     probePort: 8443,
   );
   final enabled = config.copyWith(enabled: true);
+  test('Wi-Fi stays device-local and is not a second target list', () {
+    const wifi = (ssid: 'Home', gateway: '192.168.50.1', prefix: 24);
+    final data = enabled.copyWith(homeWifi: wifi).toJson();
+    final restored = HomeNetworkConfig.fromJson(data);
+    expect(restored.homeWifi, wifi);
+    expect(restored.copyWith(allowSubnets: false).homeWifi, wifi);
+    expect(restored.copyWith(clearWifi: true).toJson(), enabled.toJson());
+    expect(HomeNetworkConfig.fromJson(enabled.toJson()).homeWifi, isNull);
+    expect(
+      bindHomeNetwork('x', scope, data),
+      bindHomeNetwork('x', scope, enabled.toJson()),
+    );
+  });
   const yaml = 'mode: "rule"\nipv6: false\nmixed-port: 7891\n';
   final saved = {
     ...enabled.toJson(),

@@ -22,6 +22,12 @@ func init() {
 	})
 }
 
+func bindHome(callback unsafe.Pointer, fd int, key string) bool {
+	s := C.CString(key)
+	defer C.free(unsafe.Pointer(s))
+	return C.bind_home(callback, C.int(fd), s) != 0
+}
+
 func protect(callback unsafe.Pointer, fd int) bool {
 	return C.protect(callback, C.int(fd)) != 0
 }

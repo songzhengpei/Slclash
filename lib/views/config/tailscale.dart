@@ -51,6 +51,15 @@ String _failure(BuildContext context, String? code) {
     'paused' => t('智能暂停中，请先手动恢复代理', 'Resume the paused proxy first'),
     'running' => t('请先启动代理', 'Start the proxy first'),
     'mode' => t('请先切换到规则模式', 'Switch to Rule mode first'),
+    'wifiPermission' => t(
+      '请允许精确位置权限以读取 Wi-Fi 名称',
+      'Allow precise location to read the Wi-Fi name',
+    ),
+    'wifi' => t(
+      '请连接家庭 Wi-Fi 并开启定位',
+      'Connect to home Wi-Fi and enable location',
+    ),
+    'wifiChanged' => t('网络已变化，请重新绑定', 'Network changed. Bind again'),
     'busy' => t('操作进行中，请稍后重试', 'Busy. Try again later'),
     _ => t('操作失败，请重试', 'Could not apply changes. Try again'),
   };
@@ -244,7 +253,7 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
     }
     return CommonScaffold(
       title: 'Tailscale',
-      isLoading: _busy,
+      isLoading: _busy && _visible,
       backgroundColor: SurgeTheme.of(context).background,
       body: data == null
           ? Center(
@@ -358,6 +367,10 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
             onTap: () =>
                 editors.targets(config.allowSubnets ? data.routes : const []),
           ),
+          if (config.allowSubnets)
+            ...editors.wifiTiles(
+              () => _run(() => editors.bindWifi(_service, data.revision)),
+            ),
         ]),
         ConfigSection(t('高级设置', 'Advanced'), [
           ConfigSelectTile(

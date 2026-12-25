@@ -73,6 +73,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private var diagnostics: MethodChannel? = null
 
     private lateinit var scope: CoroutineScope
+    private val homeWifi = HomeWifiRequest()
     private val pendingInstall = PendingInstall()
     private var installPermission: Result? = null
 
@@ -214,6 +215,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 result.success(isActiveNetworkCellular())
             }
 
+            "homeWifi" -> homeWifi.read(activityRef?.get(), call.arguments == true, result)
             "prepareUpdateInstall" -> prepareUpdateInstall(result)
             "installApk" -> {
                 installApk(call.arguments as? Map<*, *>, result)
@@ -665,6 +667,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        homeWifi.finish(null)
         finishInstallPermission(false)
         pendingVpnConsent?.complete(false)
         pendingInstall.cancel()
@@ -689,6 +692,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromActivity() {
+        homeWifi.finish(null)
         finishInstallPermission(false)
         pendingVpnConsent?.complete(false)
         channel.invokeMethod("exit", null)
@@ -712,9 +716,12 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private fun onRequestPermissionsResultListener(
         requestCode: Int, permissions: Array<String>, grantResults: IntArray
     ): Boolean {
-        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
-            isBlockNotification = true
+        if (requestCode == HomeWifiRequest.CODE) {
+            homeWifi.finish(activityRef?.get())
+            return true
         }
+        if (requestCode != NOTIFICATION_PERMISSION_REQUEST_CODE) return false
+        isBlockNotification = true
         invokeRequestNotificationCallback()
         return true
     }

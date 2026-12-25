@@ -46,6 +46,7 @@ type homeSettings struct {
 	Scopes       []string
 	AllProfiles  bool
 	AllowSubnets *bool
+	HomeWifi     *homeWifi
 }
 
 func (s homeSettings) activeTargets() []string {

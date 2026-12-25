@@ -244,6 +244,9 @@ func (h *homeAdapter) startWith(enroll bool, create homeConstructor) string {
 		return h.status
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if h.subnets {
+		ts = s.HomeWifi.wrap(ts)
+	}
 	live := &homeSession{proxy: ts, ctx: ctx, inspect: inspect, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
 	h.live = live
 	h.status = "connecting"

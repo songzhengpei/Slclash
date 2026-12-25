@@ -28,6 +28,15 @@ class _Network extends Fake implements HomeNetworkService {
   String status = 'off';
   int reads = 0, saves = 0, retries = 0, removed = 0;
   int logins = 0;
+  HomeWifi wifi = (ssid: '家庭 Wi-Fi 5G', gateway: '192.168.12.1', prefix: 24);
+  final requests = <bool>[];
+
+  @override
+  Future<HomeWifi> currentWifi({required bool requestPermission}) async {
+    requests.add(requestPermission);
+    return wifi;
+  }
+
   List<String> routes = const [];
   Map<String, String> profiles = {'current': '日常订阅', 'other': '周末线路'};
 
@@ -155,6 +164,40 @@ Future<void> _press(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('binding is explicit and never changes targets', (tester) async {
+    final service = _Network();
+    await _mount(tester, service, narrow: true, dark: true);
+    expect(service.requests, isEmpty);
+    await _press(tester, '家庭网络本地优先');
+    expect(find.text('绑定家庭 Wi-Fi'), findsOneWidget);
+    expect(find.text('192.168.12.1'), findsOneWidget);
+    expect(find.text('192.168.12.0/24'), findsNothing);
+    await _press(tester, '取消');
+    expect(service.saves, 0);
+    await _press(tester, '家庭网络本地优先');
+    await _press(tester, '绑定');
+    expect(service.requests, [true, true, false]);
+    final original = service.wifi;
+    expect(service.config.homeWifi, original);
+    expect(find.text(original.ssid), findsOneWidget);
+    service.wifi = (ssid: '新的家庭网络', gateway: '192.168.12.254', prefix: 24);
+    await _press(tester, '家庭 Wi-Fi');
+    expect(find.text('新的家庭网络'), findsOneWidget);
+    service.wifi = original;
+    await _press(tester, '重新绑定');
+    expect(service.saves, 1);
+    expect(service.config.homeWifi, original);
+    await tester.pump(const Duration(seconds: 3));
+    service.wifi = (ssid: '新网络', gateway: '192.168.12.254', prefix: 24);
+    await _press(tester, '家庭 Wi-Fi');
+    await _press(tester, '重新绑定');
+    expect(service.config.homeWifi, service.wifi);
+    await _press(tester, '家庭网络本地优先');
+    expect(service.config.homeWifi, isNull);
+    expect(service.config.targets, _config.targets);
+    expect(service.saves, 3);
+  });
+
   test('discovery waits for login and respects manual choices', () async {
     final service = _Network()
       ..identity = true
@@ -213,7 +256,7 @@ void main() {
       );
       expect(find.text('等待代理'), findsOneWidget);
       await _press(tester, 'Tailscale');
-      expect(find.byType(SurgeSwitch), findsNWidgets(2));
+      expect(find.byType(SurgeSwitch), findsNWidgets(3));
       final reads = service.reads;
       service.status = 'failed';
       await tester.pump(const Duration(seconds: 6));

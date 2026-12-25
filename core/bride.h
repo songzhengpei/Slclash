@@ -15,6 +15,10 @@ extern void (*release_object_func)(void *obj);
 
 extern void (*free_string_func)(char *data);
 
+#define SLCLASH_HOME_WIFI 1
+extern int (*bind_home_func)(void *tun_interface, int fd, const char *key);
+extern int bind_home(void *tun_interface, int fd, const char *key);
+
 extern int (*protect_func)(void *tun_interface, int fd);
 
 extern char* (*resolve_process_func)(void *tun_interface, int protocol, const char *source, const char *target, int uid);
