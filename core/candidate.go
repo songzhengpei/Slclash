@@ -84,7 +84,7 @@ func applyCandidateLocked(req candidateRequest) candidateResult {
 	err = installDocumentLocked(next, groups, params, req.ExpectedSHA256)
 	if err == nil {
 		stage = "dependencies"
-		degraded, err = checkDependencies(next, groups, next.General.Mode, params.SelectedMap)
+		degraded, err = checkDependencies(next, groups, next.General.Mode)
 	}
 	if err == nil {
 		selectionTemporaryOnly = degraded
@@ -111,7 +111,7 @@ func restoreDocumentLocked(digest string, params *SetupParams) bool {
 	}
 	// A rollback cannot certify the old generation if its providers now
 	// resolve only to an empty fallback. Leave recovery to the native owner.
-	if degraded, err := checkDependencies(old, groups, old.General.Mode, params.SelectedMap); err != nil || degraded {
+	if degraded, err := checkDependencies(old, groups, old.General.Mode); err != nil || degraded {
 		activeConfigSHA = ""
 		return false
 	}
@@ -209,7 +209,7 @@ func applyHotCandidateLocked(req candidateRequest, buf []byte) candidateResult {
 	if params.Mode != nil {
 		mode = *params.Mode
 	}
-	degraded, err := checkDependencies(currentConfig, currentGroups, mode, nil)
+	degraded, err := checkDependencies(currentConfig, currentGroups, mode)
 	if err != nil {
 		return candidateResult{Stage: "dependencies", Message: err.Error(), Rollback: "none"}
 	}

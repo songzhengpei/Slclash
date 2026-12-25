@@ -384,6 +384,48 @@ class ProxiesAction extends _$ProxiesAction {
     return groups;
   }
 
+  Future<void> _pruneStaleSelections(
+    RuntimeProfileIdentity identity,
+    List<Group> groups,
+  ) async {
+    if (ref.read(runtimeSelectionsProvider) != null ||
+        !isRuntimeIdentityActive(identity) ||
+        !_isSnapshotWritableGroups(groups)) {
+      return;
+    }
+    final current = _findProfileById(identity.profileId);
+    if (current == null ||
+        pruneStaleSelectedMap(current.selectedMap, groups) == null) {
+      return;
+    }
+    try {
+      final owner = await _ownerFor(identity.profileId);
+      if (owner == null || !isRuntimeIdentityActive(identity)) return;
+      final removed = await pruneConfirmedSelections(
+        db: database,
+        home: await appPath.homeDirPath,
+        profileId: identity.profileId,
+        owner: owner,
+        groups: groups,
+        publish: (selected) => ref
+            .read(profilesProvider.notifier)
+            .applyCommittedSelection(identity.profileId, selected),
+      );
+      if (removed.isNotEmpty) {
+        commonPrint.log(
+          'selected-map:pruned profileId=${identity.profileId} '
+          'removed=${removed.join(',')}',
+          logLevel: LogLevel.warning,
+        );
+      }
+    } catch (_) {
+      commonPrint.log(
+        'selected-map:prune-unavailable profileId=${identity.profileId}',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+
   Future<void> _commitReady(
     RuntimeProfileIdentity? identity,
     List<ExternalProvider> providers,
@@ -400,6 +442,8 @@ class ProxiesAction extends _$ProxiesAction {
     ref.read(groupsOwnerProfileIdProvider.notifier).set(profileId);
     ref.read(lastGroupsRefreshAtProvider.notifier).update();
     ref.read(proxyGroupsSnapshotProvider.notifier).fresh();
+    await _pruneStaleSelections(identity, groups);
+    if (!isRuntimeIdentityActive(identity)) return;
     final profile = _findProfileById(profileId);
     if (profile != null && ref.read(runtimeSelectionsProvider) == null) {
       await _putProxyGroupsSnapshot(profile: profile, groups: groups);
@@ -1008,6 +1052,8 @@ class ProxiesAction extends _$ProxiesAction {
         ref.read(lastGroupsRefreshAtProvider.notifier).update();
         ref.read(groupsOwnerProfileIdProvider.notifier).set(profileId);
         ref.read(proxyGroupsSnapshotProvider.notifier).fresh();
+        await _pruneStaleSelections(identity, groups);
+        if (!targetIsCurrent()) return;
         _syncComputedSelectedMap(groups);
         ProxyTrace.noteGroupsConsistent(groups);
         return;
@@ -1018,9 +1064,13 @@ class ProxiesAction extends _$ProxiesAction {
       ref.read(proxyGroupsSnapshotProvider.notifier).fresh();
       ref.read(lastGroupsRefreshAtProvider.notifier).update();
 
+      await _pruneStaleSelections(identity, groups);
+      if (!targetIsCurrent()) return;
+
       // A degraded document must not replace the complete profile's cache.
+      final latestTarget = _findProfileById(profileId) ?? targetProfile;
       if (ref.read(runtimeSelectionsProvider) == null) {
-        await _putProxyGroupsSnapshot(profile: targetProfile, groups: groups);
+        await _putProxyGroupsSnapshot(profile: latestTarget, groups: groups);
       }
 
       if (!targetIsCurrent()) return;

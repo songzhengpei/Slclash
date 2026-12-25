@@ -890,7 +890,7 @@ func handleQuickSetup(initParams, setupParams string) string {
 	if err := applyConfigLocked(params); err != nil {
 		return err.Error()
 	}
-	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode, params.SelectedMap)
+	degraded, err := checkDependencies(currentConfig, currentGroups, currentConfig.General.Mode)
 	if err != nil {
 		activeConfigSHA = ""
 		return err.Error()

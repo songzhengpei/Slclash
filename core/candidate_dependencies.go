@@ -46,7 +46,7 @@ func (groups groupManifest) usesEmptyFallback(group outboundgroup.ProxyGroup, me
 // providers, start a traffic probe, or assume every configured source is used.
 // The boolean marks a usable but degraded route. It must not displace the
 // last complete generation, even after repeated successful applications.
-func checkDependencies(cfg *config.Config, groups groupManifest, mode tunnel.TunnelMode, chosen map[string]string) (bool, error) {
+func checkDependencies(cfg *config.Config, groups groupManifest, mode tunnel.TunnelMode) (bool, error) {
 	degraded := false
 	switch mode {
 	case tunnel.Direct:
@@ -77,17 +77,6 @@ func checkDependencies(cfg *config.Config, groups groupManifest, mode tunnel.Tun
 			}
 			if groups.usesEmptyFallback(group, members) {
 				degraded = true
-			} else if selected := chosen[p.Name()]; selected != "" && p.Type() == C.Selector {
-				present := false
-				for _, member := range members {
-					if member.Name() == selected {
-						present = true
-						break
-					}
-				}
-				if !present {
-					return fmt.Errorf("selected member unavailable in %q", p.Name())
-				}
 			}
 			if p.Type() == C.LoadBalance {
 				// The chosen branch depends on the future flow. Check each possible

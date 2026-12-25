@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fl_clash/database/database.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
 import 'package:path/path.dart' as p;
@@ -305,6 +307,157 @@ void main() {
       expect(await target.readAsString(), 'B');
       expect(await captureProfileOwner(home.path, 1), owner);
     });
+
+    test(
+      'prunes only stale selectedMap entries after confirmed non-empty groups',
+      () async {
+        const seeded = {
+          'Edge 01': '低倍率',
+          'Edge 02': '⚡ E02 · 自动去广告',
+          'Edge 03': '新加坡',
+          'DeletedGroup': '旧节点',
+          'ResetDefault': '',
+          'UnresolvedGroup': '节点A',
+        };
+        await db.update(db.profiles).write(
+          const ProfilesCompanion(selectedMap: Value(seeded)),
+        );
+        final runtimeGroups = [
+          const Group(
+            type: GroupType.Selector,
+            name: 'Edge 01',
+            all: [
+              Proxy(name: '⚡ E01 · 自动主力', type: 'Fallback'),
+              Proxy(name: '香港', type: 'Shadowsocks'),
+            ],
+          ),
+          const Group(
+            type: GroupType.Selector,
+            name: 'Edge 02',
+            all: [
+              Proxy(name: '⚡ E02 · 自动去广告', type: 'Fallback'),
+              Proxy(name: '新加坡', type: 'Shadowsocks'),
+            ],
+          ),
+          const Group(
+            type: GroupType.Fallback,
+            name: '⚡ E02 · 自动去广告',
+            hidden: true,
+            all: [Proxy(name: '新加坡', type: 'Shadowsocks')],
+          ),
+          const Group(
+            type: GroupType.Selector,
+            name: 'Edge 03',
+            all: [Proxy(name: '新加坡', type: 'Shadowsocks')],
+          ),
+          const Group(
+            type: GroupType.Selector,
+            name: 'ResetDefault',
+            all: [Proxy(name: 'DIRECT', type: 'Direct')],
+          ),
+          const Group(
+            type: GroupType.Selector,
+            name: 'UnresolvedGroup',
+            all: [Proxy(name: 'COMPATIBLE', type: 'Direct')],
+          ),
+        ];
+
+        // Empty runtime groups (e.g. failed activation) must never prune.
+        Map<String, String>? published;
+        expect(
+          await pruneConfirmedSelections(
+            db: db,
+            home: home.path,
+            profileId: 1,
+            owner: owner,
+            groups: const [],
+            publish: (value) => published = value,
+          ),
+          isEmpty,
+        );
+        expect(published, isNull);
+        expect((await db.profilesDao.query().getSingle()).selectedMap, seeded);
+
+        // Confirmed non-empty groups prune only deleted groups and missing
+        // members while keeping valid selections, hidden subgroup choices,
+        // explicit default resets, and COMPATIBLE-only unresolved groups.
+        final removed = await pruneConfirmedSelections(
+          db: db,
+          home: home.path,
+          profileId: 1,
+          owner: owner,
+          groups: runtimeGroups,
+          publish: (value) => published = value,
+        );
+        expect(removed, unorderedEquals(['Edge 01', 'DeletedGroup']));
+        const expected = {
+          'Edge 02': '⚡ E02 · 自动去广告',
+          'Edge 03': '新加坡',
+          'ResetDefault': '',
+          'UnresolvedGroup': '节点A',
+        };
+        expect(published, expected);
+        expect((await db.profilesDao.query().getSingle()).selectedMap, expected);
+      },
+    );
+
+    test(
+      'failed DB write or retired owner cannot mutate persisted selectedMap',
+      () async {
+        const seeded = {'Edge 01': '低倍率', 'Edge 03': '新加坡'};
+        await db.update(db.profiles).write(
+          const ProfilesCompanion(selectedMap: Value(seeded)),
+        );
+        const groups = [
+          Group(
+            type: GroupType.Selector,
+            name: 'Edge 01',
+            all: [Proxy(name: '⚡ E01 · 自动主力', type: 'Fallback')],
+          ),
+          Group(
+            type: GroupType.Selector,
+            name: 'Edge 03',
+            all: [Proxy(name: '新加坡', type: 'Shadowsocks')],
+          ),
+        ];
+
+        await db.customStatement(
+          'CREATE TRIGGER reject_prune AFTER UPDATE ON profiles '
+          "BEGIN SELECT RAISE(ABORT, 'prune refused'); END",
+        );
+        var published = false;
+        await expectLater(
+          pruneConfirmedSelections(
+            db: db,
+            home: home.path,
+            profileId: 1,
+            owner: owner,
+            groups: groups,
+            publish: (_) => published = true,
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(published, isFalse);
+        expect((await db.profilesDao.query().getSingle()).selectedMap, seeded);
+
+        await db.customStatement('DROP TRIGGER reject_prune');
+        await invalidateProfileOwner(home.path, 1);
+        await captureProfileOwner(home.path, 1);
+        expect(
+          await pruneConfirmedSelections(
+            db: db,
+            home: home.path,
+            profileId: 1,
+            owner: owner,
+            groups: groups,
+            publish: (_) => published = true,
+          ),
+          isEmpty,
+        );
+        expect(published, isFalse);
+        expect((await db.profilesDao.query().getSingle()).selectedMap, seeded);
+      },
+    );
   });
 
   group('ProfileSourceMutationOwner', () {

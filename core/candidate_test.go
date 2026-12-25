@@ -64,6 +64,24 @@ func TestCandidateRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		run("cold")
+		writeCandidateFixture(t, home, "config.yaml",
+			"mode: rule\nmixed-port: 0\n"+
+				"proxy-providers:\n"+
+				"  flower:\n"+
+				"    type: inline\n"+
+				"    payload:\n"+
+				"      - {name: hk-1, type: socks5, server: 192.0.2.4, port: 1080}\n"+
+				"proxy-groups:\n"+
+				"  - {name: route, type: select, default-selected: REJECT, proxies: [DIRECT, REJECT]}\n"+
+				"  - {name: keep, type: select, proxies: [DIRECT, REJECT]}\n"+
+				"  - {name: 'Edge 01', type: select, proxies: ['⚡ E01 · 自动主力', DIRECT]}\n"+
+				"  - {name: '⚡ E01 · 自动主力', type: fallback, hidden: true, proxies: ['leaf-hk']}\n"+
+				"  - {name: 'leaf-hk', type: url-test, hidden: true, use: [flower], filter: '^hk-'}\n"+
+				"rules:\n"+
+				"  - DOMAIN,keep.test,keep\n"+
+				"  - DOMAIN,edge.test,Edge 01\n"+
+				"  - MATCH,route\n")
+		run("stale-cold")
 		return
 	}
 	home, err := os.Getwd()
@@ -120,6 +138,8 @@ func TestCandidateRecovery(t *testing.T) {
 	setup := candidateSetup
 	if scenario == "warm" || scenario == "cold" {
 		setup = `{"selected-map":{"online":"saved"}}`
+	} else if scenario == "stale-cold" {
+		setup = `{"selected-map":{"route":"missing","keep":"REJECT","Edge 01":"低倍率"}}`
 	}
 	msg := handleQuickSetup(string(initData), setup)
 	if scenario == "cold" {
@@ -130,6 +150,13 @@ func TestCandidateRecovery(t *testing.T) {
 	}
 	if msg != "" {
 		t.Fatal(msg)
+	}
+	if scenario == "stale-cold" {
+		choices := liveChoices(currentConfig)
+		if choices["route"] != "REJECT" || choices["keep"] != "REJECT" || choices["Edge 01"] != "⚡ E01 · 自动主力" {
+			t.Fatalf("cold stale selection fallback mismatch: %v", choices)
+		}
+		return
 	}
 	if scenario == "warm" {
 		if liveChoices(currentConfig)["online"] != "saved" {
@@ -234,11 +261,6 @@ func TestCandidateRecovery(t *testing.T) {
 		apply(request(doc, ""), "dependencies", "restored")
 		assertBaseline()
 	}
-	req = request(candidateBaseline, "")
-	req.SetupData = `{"selected-map":{"route":"missing"}}`
-	apply(req, "dependencies", "restored")
-	assertBaseline()
-
 	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -249,5 +271,75 @@ func TestCandidateRecovery(t *testing.T) {
 	for _, delta := range []string{"", fmt.Sprintf(`{"mixed-port":%d}`, port)} {
 		apply(request(conflict, delta), "listeners", "restored")
 		assertBaseline()
+	}
+
+	// Fallback after stale selection still validates downstream dependencies:
+	// if the fallback target resolves only to COMPATIBLE, reject and restore.
+	const brokenFallbackTarget = "mode: rule\nmixed-port: 0\n" +
+		candidateSource +
+		"proxy-groups:\n" +
+		"  - {name: route, type: select, proxies: [broken-auto, DIRECT]}\n" +
+		"  - {name: broken-auto, type: fallback, hidden: true, use: [primary]}\n" +
+		"rules:\n" +
+		"  - MATCH,route\n"
+	req = request(brokenFallbackTarget, "")
+	req.SetupData = `{"selected-map":{"route":"missing"}}`
+	apply(req, "dependencies", "restored")
+	assertBaseline()
+
+	// Stale selection on an existing group falls back smoothly to the first
+	// member without aborting activation.
+	req = request(candidateBaseline, "")
+	req.SetupData = `{"selected-map":{"route":"missing"}}`
+	apply(req, "applied", "none")
+	if got := liveChoices(currentConfig)["route"]; got != "DIRECT" {
+		t.Fatalf("stale selection did not fall back to first member: got %q", got)
+	}
+
+	// Stale selection with default-selected falls back to default-selected
+	// while valid selections on other groups remain untouched.
+	const defaultAndKeep = "mode: rule\nmixed-port: 0\n" +
+		"proxy-groups:\n" +
+		"  - {name: route, type: select, default-selected: REJECT, proxies: [DIRECT, REJECT]}\n" +
+		"  - {name: keep, type: select, proxies: [DIRECT, REJECT]}\n" +
+		"rules:\n" +
+		"  - DOMAIN,keep.test,keep\n" +
+		"  - MATCH,route\n"
+	req = request(defaultAndKeep, "")
+	req.SetupData = `{"selected-map":{"route":"missing","keep":"REJECT"}}`
+	apply(req, "applied", "none")
+	if choices := liveChoices(currentConfig); choices["route"] != "REJECT" || choices["keep"] != "REJECT" {
+		t.Fatalf("default-selected fallback or sibling preservation failed: %v", choices)
+	}
+
+	// Hidden fallback/url-test subgroups remain valid selectable members of a
+	// parent select group both on fallback and when explicitly selected.
+	const hiddenHierarchy = "mode: rule\nmixed-port: 0\n" +
+		"proxy-providers:\n" +
+		"  flower:\n" +
+		"    type: inline\n" +
+		"    payload:\n" +
+		"      - {name: hk-1, type: socks5, server: 192.0.2.4, port: 1080}\n" +
+		"proxy-groups:\n" +
+		"  - {name: 'Edge 01', type: select, proxies: ['⚡ E01 · 自动主力', DIRECT]}\n" +
+		"  - {name: 'Edge 03', type: select, proxies: [DIRECT, REJECT]}\n" +
+		"  - {name: '⚡ E01 · 自动主力', type: fallback, hidden: true, proxies: ['leaf-hk']}\n" +
+		"  - {name: 'leaf-hk', type: url-test, hidden: true, use: [flower], filter: '^hk-'}\n" +
+		"rules:\n" +
+		"  - DOMAIN,e03.test,Edge 03\n" +
+		"  - MATCH,Edge 01\n"
+	for _, setupData := range []string{
+		`{"selected-map":{"Edge 01":"低倍率","Edge 03":"REJECT"}}`,
+		`{"selected-map":{"Edge 01":"⚡ E01 · 自动主力","Edge 03":"REJECT"}}`,
+	} {
+		req = request(hiddenHierarchy, "")
+		req.SetupData = setupData
+		apply(req, "applied", "none")
+		if choices := liveChoices(currentConfig); choices["Edge 01"] != "⚡ E01 · 自动主力" || choices["Edge 03"] != "REJECT" {
+			t.Fatalf("hidden subgroup activation failed for %s: %v", setupData, choices)
+		}
+		if data := handleGetProxies(); data.Proxies["Edge 01"] == nil || data.Proxies["⚡ E01 · 自动主力"] == nil {
+			t.Fatalf("hidden subgroup missing from runtime proxies map")
+		}
 	}
 }

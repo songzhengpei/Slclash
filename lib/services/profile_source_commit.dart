@@ -219,6 +219,85 @@ Future<void> commitConfirmedSelections({
   if (merged != null) publish(merged);
 });
 
+/// Returns a copy of [selectedMap] with stale group keys and stale member
+/// selections removed against confirmed non-empty runtime [groups].
+///
+/// Returns null when [groups] is empty or no entries need pruning. Valid
+/// selections (including empty-string explicit default resets and hidden
+/// subgroup members present in a parent group's member list) are preserved.
+Map<String, String>? pruneStaleSelectedMap(
+  Map<String, String> selectedMap,
+  List<Group> groups,
+) {
+  if (selectedMap.isEmpty || groups.isEmpty) return null;
+  final membersByGroup = <String, Set<String>>{
+    for (final group in groups)
+      group.name: group.all.map((proxy) => proxy.name).toSet(),
+  };
+  final pruned = <String, String>{};
+  var changed = false;
+  for (final entry in selectedMap.entries) {
+    final members = membersByGroup[entry.key];
+    if (members == null) {
+      changed = true;
+      continue;
+    }
+    if (members.isEmpty ||
+        (members.length == 1 && members.contains('COMPATIBLE'))) {
+      pruned[entry.key] = entry.value;
+      continue;
+    }
+    if (entry.value.isNotEmpty && !members.contains(entry.value)) {
+      changed = true;
+      continue;
+    }
+    pruned[entry.key] = entry.value;
+  }
+  return changed ? pruned : null;
+}
+
+/// Conservatively removes stale entries from the persisted [selectedMap] after
+/// a runtime configuration has been confirmed active with non-empty [groups].
+/// Returns the removed group keys when the row was updated, or empty otherwise.
+Future<List<String>> pruneConfirmedSelections({
+  required Database db,
+  required String home,
+  required int profileId,
+  required String owner,
+  required List<Group> groups,
+  required void Function(Map<String, String>) publish,
+}) {
+  if (groups.isEmpty) return Future.value(const []);
+  return profileSourceMutationOwner.readCommitted(profileId, () async {
+    await requireSettledProfileSource(home, profileId);
+    final marker = profileOwnerFile(home, profileId);
+    if (!await marker.exists() || await marker.readAsString() != owner) {
+      return const <String>[];
+    }
+    List<String> removed = const [];
+    final pruned = await db.transaction(() async {
+      final row = await (db.select(
+        db.profiles,
+      )..where((item) => item.id.equals(profileId))).getSingleOrNull();
+      if (row == null) return null;
+      final selected = row.toProfile().selectedMap;
+      final updated = pruneStaleSelectedMap(selected, groups);
+      if (updated == null) return null;
+      removed = selected.keys
+          .where((key) => !updated.containsKey(key))
+          .toList(growable: false);
+      final changed =
+          await (db.update(db.profiles)
+                ..where((item) => item.id.equals(profileId)))
+              .write(ProfilesCompanion(selectedMap: Value(updated)));
+      if (changed != 1) throw const ProfileSourceMutationSuperseded();
+      return updated;
+    });
+    if (pruned != null) publish(pruned);
+    return removed;
+  });
+}
+
 /// Only publish the metadata actually edited. A delayed write must never
 /// upsert a deleted row, change a URL, or rewind the source timestamp/quota.
 Future<void> writeProfileMetadata(

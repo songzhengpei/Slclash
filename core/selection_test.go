@@ -208,10 +208,11 @@ rules:
 		if err := os.Remove(filepath.Join(home, "primary.yaml")); err != nil {
 			t.Fatal(err)
 		}
-		writeCandidateFixture(t, home, name, candidateBaseline)
+		broken := candidateSource + candidateGroup
+		writeCandidateFixture(t, home, name, broken)
 		raw := handleApplyCandidate(encode(candidateRequest{
-			StagedName: name, ExpectedSHA256: documentSHA([]byte(candidateBaseline)),
-			SetupData: `{"selected-map":{"route":"missing"}}`,
+			StagedName: name, ExpectedSHA256: documentSHA([]byte(broken)),
+			SetupData: "{}",
 		}))
 		var result candidateResult
 		if json.Unmarshal([]byte(raw), &result) != nil || result.Stage != "dependencies" ||

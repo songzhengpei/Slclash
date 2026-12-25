@@ -128,6 +128,18 @@ func stopListeners() {
 	listener.Cleanup()
 }
 
+func hasGroupMember(members []constant.Proxy, name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, member := range members {
+		if member != nil && member.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 func patchSelectGroup(mapping map[string]string) {
 	for name, proxy := range tunnel.Proxies() {
 		outbound, ok := proxy.(*adapter.Proxy)
@@ -145,11 +157,34 @@ func patchSelectGroup(mapping map[string]string) {
 			continue
 		}
 
-		if _, isSelector := selector.(*outboundgroup.Selector); isSelector && selected == "" {
-			// An empty confirmed choice means follow the current document,
-			// including a default that is still waiting on its provider.
-			selected = currentGroups.selectorDefaults[name]
+		_, isSelector := selector.(*outboundgroup.Selector)
+		if selected == "" {
+			if isSelector {
+				// An empty confirmed choice means follow the current document,
+				// including a default that is still waiting on its provider.
+				selected = currentGroups.selectorDefaults[name]
+			}
+			selector.ForceSet(selected)
+			continue
 		}
+
+		if group, ok := outbound.ProxyAdapter.(outboundgroup.ProxyGroup); ok {
+			members := group.Proxies()
+			if !hasGroupMember(members, selected) {
+				log.Warnln("selected member %q unavailable in %q, falling back to default", selected, name)
+				if isSelector {
+					if def := currentGroups.selectorDefaults[name]; hasGroupMember(members, def) {
+						selector.ForceSet(def)
+					} else {
+						selector.ForceSet("")
+					}
+				} else {
+					selector.ForceSet("")
+				}
+				continue
+			}
+		}
+
 		selector.ForceSet(selected)
 	}
 }
