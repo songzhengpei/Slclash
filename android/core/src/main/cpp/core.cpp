@@ -114,6 +114,20 @@ Java_com_follow_clash_core_Core_quickSetup(JNIEnv *env, jobject thiz, jstring in
 }
 
 
+#ifdef SLCLASH_HOME_WIFI
+static jmethodID m_bind_home;
+
+static int bind_home_impl(void *cb, int fd, const char *key) {
+    if (!cb || !key || !m_bind_home) return 0;
+    ATTACH_JNI();
+    const auto value = new_string(key);
+    if (jni_catch_exception(env) || !value) return 0;
+    const auto bound = env->CallBooleanMethod(static_cast<jobject>(cb), m_bind_home, fd, value);
+    env->DeleteLocalRef(value);
+    return !jni_catch_exception(env) && bound == JNI_TRUE;
+}
+#endif
+
 static jmethodID m_tun_interface_protect;
 static jmethodID m_tun_interface_resolve_process;
 static jmethodID m_invoke_interface_result;
@@ -263,6 +277,11 @@ JNI_OnLoad(JavaVM *vm, void *) {
     }
 
 
+#ifdef SLCLASH_HOME_WIFI
+    m_bind_home = find_method(c_tun_interface, "bindHome", "(ILjava/lang/String;)Z");
+    if (jni_catch_exception(env) || !m_bind_home) return JNI_ERR;
+    bind_home_func = &bind_home_impl;
+#endif
     protect_func = &call_tun_interface_protect_impl;
     resolve_process_func = &call_tun_interface_resolve_process_impl;
     result_func = &call_invoke_interface_result_impl;

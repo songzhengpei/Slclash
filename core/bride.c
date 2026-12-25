@@ -16,6 +16,12 @@ void (*release_object_func)(void *obj);
 
 void (*free_string_func)(char *data);
 
+int (*bind_home_func)(void *tun_interface, int fd, const char *key);
+
+int bind_home(void *tun_interface, int fd, const char *key) {
+    return bind_home_func != NULL && bind_home_func(tun_interface, fd, key);
+}
+
 int (*protect_func)(void *tun_interface, int fd);
 
 char* (*resolve_process_func)(void *tun_interface,int protocol, const char *source, const char *target, int uid);

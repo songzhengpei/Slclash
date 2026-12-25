@@ -337,6 +337,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         val started = Core.startTun(
             fd,
             protectSocket = this::protect,
+            bindHomeSocket = { socket, key -> protect(socket) && HomeWifi.bind(this, socket, key) },
             resolverProcess = this::resolverProcess,
             plan.stack,
             plan.address,

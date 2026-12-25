@@ -71,10 +71,31 @@ bool validHomeProbe(String host, int port, List<String> targets) =>
       (t) => t.toLowerCase() == host.toLowerCase() || _inside(host, t),
     );
 
+typedef HomeWifi = ({String ssid, String gateway, int prefix});
+
+HomeWifi? homeWifiFromJson(Object? value) {
+  if (value
+      case {
+        'ssid': final String ssid,
+        'gateway': final String gateway,
+        'prefix': final int prefix,
+      }
+      when ssid.trim().isNotEmpty &&
+          !gateway.contains('/') &&
+          validHomeTarget(gateway) &&
+          homeSubnet(gateway) &&
+          prefix >= 8 &&
+          prefix <= 30) {
+    return (ssid: ssid, gateway: gateway, prefix: prefix);
+  }
+  return null;
+}
+
 class HomeNetworkConfig {
   const HomeNetworkConfig({
     this.enabled = false,
     this.allowSubnets = true,
+    this.homeWifi,
     this.hostname = 'SlClash',
     this.targets = const [],
     this.probeHost = '',
@@ -101,6 +122,7 @@ class HomeNetworkConfig {
       allowSubnets ? targets : targets.where((s) => !homeSubnet(s)).toList();
   bool get probeEnabled =>
       probeHost.isNotEmpty && (allowSubnets || !homeSubnet(probeHost));
+  final HomeWifi? homeWifi;
   final String hostname, probeHost;
   final List<String> targets, scopes;
   final int probePort;
@@ -108,6 +130,8 @@ class HomeNetworkConfig {
   HomeNetworkConfig copyWith({
     bool? enabled,
     bool? allowSubnets,
+    HomeWifi? homeWifi,
+    bool clearWifi = false,
     String? hostname,
     List<String>? targets,
     String? probeHost,
@@ -118,6 +142,7 @@ class HomeNetworkConfig {
   }) => HomeNetworkConfig(
     enabled: enabled ?? this.enabled,
     allowSubnets: allowSubnets ?? this.allowSubnets,
+    homeWifi: clearWifi ? null : homeWifi ?? this.homeWifi,
     hostname: hostname ?? this.hostname,
     targets: targets ?? this.targets,
     probeHost: probeHost ?? this.probeHost,
@@ -130,6 +155,12 @@ class HomeNetworkConfig {
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     'allowSubnets': allowSubnets,
+    if (homeWifi case final wifi?)
+      'homeWifi': {
+        'ssid': wifi.ssid,
+        'gateway': wifi.gateway,
+        'prefix': wifi.prefix,
+      },
     'hostname': hostname,
     'targets': targets,
     'probeHost': probeHost,
@@ -143,6 +174,7 @@ class HomeNetworkConfig {
       HomeNetworkConfig(
         enabled: m['enabled'] as bool,
         allowSubnets: m['allowSubnets'] as bool? ?? true,
+        homeWifi: homeWifiFromJson(m['homeWifi']),
         hostname: m['hostname'] as String,
         targets: List<String>.from(m['targets'] as List),
         probeHost: m['probeHost'] as String,

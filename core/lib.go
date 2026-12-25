@@ -127,6 +127,14 @@ func (th *TunHandler) initHook() {
 		}
 		return th.handleProtect(conn, protect)
 	})
+	homeSocketHook.Store(homeSocketBinder(func(conn syscall.RawConn, key string) error {
+		if platform.ShouldBlockConnection() {
+			return errBlocked
+		}
+		return th.handleProtect(conn, func(cb unsafe.Pointer, fd int) bool {
+			return bindHome(cb, fd, key)
+		})
+	}))
 	process.SetRuntimePackageNameResolver(func(metadata *constant.Metadata) (string, error) {
 		src, dst := metadata.RawSrcAddr, metadata.RawDstAddr
 		if src == nil || dst == nil {
@@ -162,6 +170,7 @@ func handleStopTun() {
 
 func clearTunHooks() {
 	tunCloseTrace("remove_hooks", "begin")
+	homeSocketHook.Store(homeSocketBinder(nil))
 	dialer.SetRuntimeSocketHook(nil)
 	process.SetRuntimePackageNameResolver(nil)
 	tunCloseTrace("remove_hooks", "complete")

@@ -44,6 +44,70 @@ class _Editors {
     );
   }
 
+  List<Widget> wifiTiles(VoidCallback bind) => [
+    ConfigSwitchTile(
+      title: t('家庭网络本地优先', 'Prefer local Wi-Fi'),
+      value: config.homeWifi != null,
+      onChanged: (value) =>
+          value ? bind() : save(config.copyWith(clearWifi: true)),
+    ),
+    if (config.homeWifi case final wifi?)
+      ConfigSelectTile(
+        title: t('家庭 Wi-Fi', 'Home Wi-Fi'),
+        value: wifi.ssid,
+        onTap: bind,
+      ),
+  ];
+
+  Future<void> bindWifi(HomeNetworkService service, String? revision) async {
+    final wifi = await service.currentWifi(requestPermission: true);
+    if (!context.mounted) return;
+    final rebind = config.homeWifi != null;
+    final confirmed = await globalState.showCommonDialog<bool>(
+      context: context,
+      child: Builder(
+        builder: (dialog) {
+          Widget field(String label, String value) => SurgeField(
+            label: label,
+            child: InputDecorator(
+              decoration: surgeInputDecoration(dialog, dialogGlass: true),
+              child: Text(value, style: dialog.typography.rowTitle),
+            ),
+          );
+          return CommonDialog(
+            title: rebind
+                ? t('重新绑定家庭 Wi-Fi', 'Rebind home Wi-Fi')
+                : t('绑定家庭 Wi-Fi', 'Bind home Wi-Fi'),
+            wide: true,
+            actions: configDialogActions(
+              dialog,
+              confirm: rebind ? t('重新绑定', 'Rebind') : t('绑定', 'Bind'),
+              onSave: () => Navigator.pop(dialog, true),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                field(t('当前 Wi-Fi', 'Current Wi-Fi'), wifi.ssid),
+                field(t('默认网关', 'Gateway'), wifi.gateway),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final current = await service.currentWifi(requestPermission: false);
+    if (!context.mounted) return;
+    if (current != wifi) throw const HomeNetworkException('wifiChanged');
+    if (wifi == config.homeWifi) return;
+    await service.save(
+      config.copyWith(homeWifi: wifi),
+      expectedRevision: revision,
+    );
+  }
+
   void hostname() {
     var name = config.hostname;
     _show(

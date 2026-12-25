@@ -6,8 +6,10 @@ import 'dart:math';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -69,6 +71,7 @@ class HomeNetworkException implements Exception {
 
 abstract interface class HomeNetworkService {
   Future<HomeNetworkSnapshot> read();
+  Future<HomeWifi> currentWifi({required bool requestPermission});
   Future<void> save(HomeNetworkConfig config, {String? expectedRevision});
   Future<void> login(HomeNetworkConfig config, bool Function() visible);
   Future<void> retry();
@@ -156,6 +159,20 @@ Future<void> openHomeLogin(
 }
 
 class _DeviceHome implements HomeNetworkService {
+  @override
+  Future<HomeWifi> currentWifi({required bool requestPermission}) async {
+    try {
+      final data = await app?.methodChannel.invokeMapMethod<String, dynamic>(
+        'homeWifi',
+        requestPermission,
+      );
+      return homeWifiFromJson(data) ??
+          (throw const HomeNetworkException('wifi'));
+    } on PlatformException catch (error) {
+      throw HomeNetworkException(error.code);
+    }
+  }
+
   _DeviceHome(this.ref);
   final Ref ref;
   static bool _writing = false;
