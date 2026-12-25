@@ -378,8 +378,9 @@ class Service {
     return await methodChannel.invokeMethod<bool>('smartStop') ?? false;
   }
 
-  Future<bool> smartResume() async {
-    return await methodChannel.invokeMethod<bool>('smartResume') ?? false;
+  Future<bool> smartResume({bool manual = false}) async {
+    return await methodChannel.invokeMethod<bool>('smartResume', manual) ??
+        false;
   }
 
   Future<void> setSmartStopped(bool value) async {

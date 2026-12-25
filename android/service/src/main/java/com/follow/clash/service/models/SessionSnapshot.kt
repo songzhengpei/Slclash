@@ -42,6 +42,10 @@ fun SessionSnapshot.notificationStopData(): String? =
         "slclash-stop://session/$sessionId/$startedAt"
     } else null
 
+fun SessionSnapshot.canResumeSession(id: Long, start: Long): Boolean =
+    id > 0L && sessionId == id && startedAt == start &&
+        (state == SessionState.PAUSED || state == SessionState.RUNNING)
+
 object SessionTransitions {
     fun starting(sessionId: Long, startedAt: Long) = SessionSnapshot(
         sessionId = sessionId,

@@ -41,6 +41,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.Result
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +74,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private lateinit var scope: CoroutineScope
     private val pendingInstall = PendingInstall()
 
-    private var vpnPrepareCallback: (suspend (Boolean) -> Unit)? = null
+    private var pendingVpnConsent: CompletableDeferred<Boolean>? = null
 
     private var requestNotificationCallback: (() -> Unit)? = null
 
@@ -473,32 +474,19 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         requestNotificationCallback = null
     }
 
-    fun prepare(needPrepare: Boolean, callBack: (suspend (Boolean) -> Unit)) {
-        vpnPrepareCallback = callBack
-        if (!needPrepare) {
-            invokeVpnPrepareCallback(true)
-            return
-        }
-        val intent = VpnService.prepare(GlobalState.application)
-        if (intent != null) {
-            activityRef?.get()?.startActivityForResult(intent, VPN_PERMISSION_REQUEST_CODE)
-                ?: invokeVpnPrepareCallback(false)
-            return
-        }
-        invokeVpnPrepareCallback(true)
-    }
-
-    fun invokeVpnPrepareCallback(success: Boolean = true) {
-        GlobalState.launch {
-            vpnPrepareCallback?.invoke(success)
-            vpnPrepareCallback = null
-        }
-    }
-
     suspend fun prepareVpnAwait(needPrepare: Boolean): Boolean =
-        suspendCancellableCoroutine { cont ->
-            prepare(needPrepare) { success ->
-                if (cont.isActive) cont.resume(success)
+        withContext(Dispatchers.Main.immediate) {
+            if (!needPrepare) return@withContext true
+            if (pendingVpnConsent != null) return@withContext false
+            val intent = VpnService.prepare(GlobalState.application) ?: return@withContext true
+            val activity = activityRef?.get() ?: return@withContext false
+            val consent = CompletableDeferred<Boolean>()
+            pendingVpnConsent = consent
+            try {
+                activity.startActivityForResult(intent, VPN_PERMISSION_REQUEST_CODE)
+                consent.await()
+            } finally {
+                pendingVpnConsent = null
             }
         }
 
@@ -644,6 +632,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        pendingVpnConsent?.complete(false)
         pendingInstall.cancel()
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
@@ -662,17 +651,18 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
-        activityRef = WeakReference(binding.activity)
+        onAttachedToActivity(binding)
     }
 
     override fun onDetachedFromActivity() {
+        pendingVpnConsent?.complete(false)
         channel.invokeMethod("exit", null)
         activityRef = null
     }
 
     private fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode == VPN_PERMISSION_REQUEST_CODE) {
-            invokeVpnPrepareCallback(resultCode == FlutterActivity.RESULT_OK)
+            pendingVpnConsent?.complete(resultCode == FlutterActivity.RESULT_OK)
         }
         return true
     }

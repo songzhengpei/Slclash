@@ -27,6 +27,19 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  test('only an explicit manual resume requests VPN preparation', () async {
+    final calls = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'smartResume');
+          calls.add(call.arguments);
+          return false;
+        });
+    expect(await service.smartResume(), isFalse);
+    expect(await service.smartResume(manual: true), isFalse);
+    expect(calls, [false, true]);
+  });
+
   group('core invocation deadline', () {
     const action = Action(
       id: 'action',

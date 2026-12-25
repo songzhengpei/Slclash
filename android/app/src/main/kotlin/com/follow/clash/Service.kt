@@ -234,10 +234,10 @@ object Service {
         }.getOrNull() ?: 0L
     }
 
-    suspend fun smartResume(): Long {
+    suspend fun smartResume(target: SessionSnapshot): Long {
         return delegate.useService {
             awaitIResultInterface { callback ->
-                it.smartResume(callback)
+                it.smartResume(target.sessionId, target.startedAt, callback)
             }
         }.getOrNull() ?: 0L
     }

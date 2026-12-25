@@ -132,7 +132,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
 
         "smartResume" -> {
-            handleSmartResume(result)
+            handleSmartResume(result, manual = call.arguments == true)
         }
 
         "setSmartStopped" -> {
@@ -327,11 +327,18 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
     }
 
-    private fun handleSmartResume(result: MethodChannel.Result) {
+    private fun handleSmartResume(result: MethodChannel.Result, manual: Boolean) {
+        val epoch = State.currentStopEpoch
         launch {
-            val res = Service.smartResume()
-            State.handleSyncState()
-            result.success(res > 0L)
+            if (manual) {
+                result.success(State.handleManualResume(epoch))
+            } else {
+                // Non-interactive commands must not displace another VPN.
+                val target = State.handleSyncState()
+                val resumed = target != null && Service.smartResume(target) > 0L
+                State.handleSyncState()
+                result.success(resumed)
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.SessionTransitions
+import com.follow.clash.service.models.canResumeSession
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.VpnOptions
@@ -2432,8 +2433,10 @@ class RemoteService : Service(), CoroutineScope {
             }
         }
 
-        override fun smartResume(result: IResultInterface) {
-            if (restoring()) return result.onResult(0)
+        override fun smartResume(sessionId: Long, startedAt: Long, result: IResultInterface) {
+            if (restoring() || !State.snapshot.canResumeSession(sessionId, startedAt)) {
+                return result.onResult(0)
+            }
             val intent = lifecycle.smartRequest() ?: return result.onResult(0)
             resetAllPolicyRetries()
             Phase4Mark.emit(
@@ -2450,6 +2453,9 @@ class RemoteService : Service(), CoroutineScope {
                     // Only a physically operational RUNNING session is
                     // idempotent. A stale snapshot must not confirm resume.
                     val current = State.snapshot
+                    if (!current.canResumeSession(sessionId, startedAt)) {
+                        return@withLock result.onResult(0)
+                    }
                     if (current.state != SessionState.PAUSED) {
                         val operational = if (current.state == SessionState.RUNNING) {
                             delegate?.useService { it.isOperational() }?.getOrNull() == true

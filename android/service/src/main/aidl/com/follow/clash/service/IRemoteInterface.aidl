@@ -21,7 +21,7 @@ interface IRemoteInterface {
     long getRunTime();
     SessionSnapshot getSessionSnapshot();
     void smartStop(in IResultInterface result);
-    void smartResume(in IResultInterface result);
+    void smartResume(long sessionId, long startedAt, in IResultInterface result);
     void setSmartStopped(boolean value);
     boolean isSmartStopped();
     void updateSmartPauseConfig(boolean enabled, in List<String> trustedNetworks, boolean closeConnections, in List<String> triggerApplications);

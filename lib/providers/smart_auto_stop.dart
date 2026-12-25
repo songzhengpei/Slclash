@@ -366,9 +366,9 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
     await _smartStop();
   }
 
-  /// Resume VPN via native smartResume (resume TUN only, no service restart),
-  /// falling back to full stop/start if native call fails.
-  Future<void> _smartResume() async {
+  /// Only a user action can request Android VPN preparation. Never turn a
+  /// failed Android resume into a start of a different session.
+  Future<void> _smartResume({bool manual = false}) async {
     StartupTrace.mark(
       'vpn_action_requested',
       extras: {'action': 'smart_resume', 'source': 'smart_auto_stop'},
@@ -377,7 +377,7 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
     final s = service;
     if (system.isAndroid) {
       try {
-        await s?.smartResume();
+        await s?.smartResume(manual: manual);
       } finally {
         await setupAction.reconcileNativeSession();
       }
@@ -474,7 +474,7 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
     _debounceTimer?.cancel();
 
     try {
-      await _smartResume();
+      await _smartResume(manual: true);
 
       // Only set override if proxy actually started.
       if (ref.read(isStartProvider)) {

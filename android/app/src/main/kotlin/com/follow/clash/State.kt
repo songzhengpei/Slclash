@@ -184,9 +184,46 @@ object State {
             tilePlugin?.handleSmartResume()
             return
         }
-        Service.bind()
-        Service.smartResume()
-        handleSyncState()
+        handleManualResume(currentStopEpoch)
+    }
+
+    suspend fun handleManualResume(expectedEpoch: Long): Boolean {
+        runLock.withLock {
+            if (currentStopEpoch != expectedEpoch) return false
+            if (pendingStartEpoch != null) {
+                GlobalState.application.showToast(ManualResumeResult.BUSY.notice())
+                return false
+            }
+            pendingStartEpoch = expectedEpoch
+        }
+        val outcome = try {
+            resumeExistingSession(
+                current = { currentStopEpoch == expectedEpoch },
+                snapshot = ::handleSyncState,
+                prepare = {
+                    Phase4Mark.emit("vpn_permission_begin", mapOf("permission" to "vpn"))
+                    val granted = appPlugin?.prepareVpnAwait(true)
+                        ?: (VpnService.prepare(GlobalState.application) == null)
+                    Phase4Mark.emit(
+                        "vpn_permission_result", mapOf("permission" to "vpn", "granted" to granted),
+                    )
+                    granted
+                },
+                resume = { target ->
+                    runLock.withLock {
+                        permissionIntentIsCurrent(expectedEpoch, pendingStartEpoch, currentStopEpoch) &&
+                            Service.smartResume(target) > 0L
+                    }
+                },
+            )
+        } finally {
+            runLock.withLock {
+                if (pendingStartEpoch == expectedEpoch) pendingStartEpoch = null
+            }
+        }
+        if (expectedEpoch != currentStopEpoch) return false
+        outcome.notice()?.let { GlobalState.application.showToast(it) }
+        return outcome == ManualResumeResult.RESUMED
     }
 
     suspend fun handleSyncState(): SessionSnapshot? {
