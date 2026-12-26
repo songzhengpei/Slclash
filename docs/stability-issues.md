@@ -1,6 +1,6 @@
 # SlClash 稳定性与基本功能排查记录
 
-本文档用于集中跟踪 `fix/vpn-stability` 分支上排查出的稳定性问题与基本功能缺陷，记录问题现象、代码定位、四维来源归属、自动化复现状态、实机必测项与后续修复方向。
+本文档集中跟踪 `fix/vpn-stability` 分支上批次 1 ~ 4 的基础功能排查（`STAB-001`~`STAB-025`）；批次 5 ~ 9 的进阶链路、原生服务与 Go 内核排查见 [stability-issues-deep.md](stability-issues-deep.md)。
 
 ---
 
