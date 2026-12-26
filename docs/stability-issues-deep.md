@@ -21,6 +21,10 @@
 | [STAB-036](#stab-036-SmartAutoStopManager-在-Android-网络切换时无防抖无并发锁无异常兜底) | 批次 7 | `Connectivity` 流无 `onError`，Android 每次网络事件直接 `unawaited(reevaluateNow())`，无防抖/无并发锁/无 `try/catch` | 中-高 | 否 / ➖ 不适用 / 否 / **本仓新增（智能暂停）** | 已写测试复现，待修复 |
 | [STAB-037](#stab-037-RulesDaoputProfileDisabledRule-误用-added-场景且覆盖恢复遗漏空集与快照清理) | 批次 7 | `putProfileDisabledRule` 误传 `RuleScene.added`；`Database.restore` 全空跳过覆盖；`restoreProfilesOnly` 空 links 丢 rules 且不删快照 | 中 | 部分（`rules.dart` 与 `restore` 继承 `51e24ef`） / **是**（`main` 移除该接口并重写恢复） / 否 / `restoreProfilesOnly` 为本仓新增 | 已写测试复现，待修复 |
 | [STAB-038](#stab-038-PreferencesgetConfig-缺反序列化容错且初始化失败后永久锁死为-null) | 批次 7 | `getConfig()` 调用 `Config.fromJson` 无 `try/catch`，字段损坏直抛异常；`_internal()` 异常永久完成 `Completer(null)` 永不重试 | 中 | 是（`51e24ef:preferences.dart` L11-80） / **是**（`main` 重写） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-039](#stab-039-Android-Q-进程识别因-createUnresolved-地址恒空全线失效且空包列表崩溃) | 批次 8 | `Core.parseInetSocketAddress` 返回 `createUnresolved`（`.address` 恒为 `null`），`VpnService` 要求地址非空才查 `getConnectionOwnerUid`，Android 10+ 进程规则 100% 失效；`getPackagesForUid?.first()` 空数组崩溃 | **高** | 否（`51e24ef`/`main` 均用 `InetAddress.getByName` 与 `firstOrNull`） / ➖ 上游正常 / 否 / **本仓重构引入** | 已写测试复现，待修复 |
+| [STAB-040](#stab-040-AppPlugin-吞掉未知-ActivityResult通知权限挂起无释放且应用列表永久无锁缓存) | 批次 8 | `onActivityResult` 对未知 `requestCode` 无条件 `return true` 吞掉其它插件回调；Activity 卸载不释放通知权限等待导致 VPN 启动锁死；`packages` 永不刷新且并发无锁 | **高** | 部分（`packages` 缓存继承 `51e24ef`） / ➖ 回调吞没为本仓引入 / 否 / **本仓新增权限逻辑引入** | 已写测试复现，待修复 |
+| [STAB-041](#stab-041-双进程解绑与插件协程生命周期隐患无防护-unbindService与-Scope-泄漏) | 批次 8 | `Ext.bindServiceFlow` 主线程 `unbindService` 无 `runCatching`；`ServicePlugin` 脱离引擎不取消 `CoroutineScope` 且 `handleSyncState` 强解包无兜底；`TempActivity` 泄漏协程域 | 中-高 | 部分（`unbindService` 继承 `51e24ef`） / ➖ `ServicePlugin` 上游正常 `cancel` / 否 / **本仓删掉 `cancel()` 并引入 `TempActivity`** | 已写测试复现，待修复 |
+| [STAB-042](#stab-042-SuspendModule-漏监听-Doze-广播且-TileService-后台非原子访问-qsTile) | 批次 8 | `SuspendModule` 仅监听亮/灭屏未监听 `ACTION_DEVICE_IDLE_MODE_CHANGED`，进入 Doze 时无法挂起内核；`TileService` 在 `Dispatchers.Default` 非原子读写 `qsTile` | 中 | 否（`51e24ef` 有 Doze 监听且用 `qsTile?.apply`） / ➖ 上游正常 / 否 / **本仓改造引入** | 已写测试复现，待修复 |
 
 ---
 
@@ -172,5 +176,57 @@
 2. **智能暂停前台应用触发**：开启使用情况访问权限并配置触发应用，切换至目标应用与返回桌面，核对暂停/恢复与手动覆盖逻辑。
 3. **后台健康观测与缓存过期**：开启定时健康观测，切换省电模式/蜂窝网/熄屏验证并发自动降档；对比长期未测旧节点的「稳定低延迟」标记是否随 7 天窗口过期。
 4. **多格式备份恢复与跨格式校验**：分别导出并覆盖恢复传统备份、仅订阅备份与 Worker 统一胶囊备份，核对代理组快照、选中状态与设置一致性。
+
+---
+
+## 批次 8：Android 原生双进程与 VPN 桥接层排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：主进程桥接与状态机（[Service.kt](../android/app/src/main/kotlin/com/follow/clash/Service.kt)、[State.kt](../android/app/src/main/kotlin/com/follow/clash/State.kt)、[ServicePlugin.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/ServicePlugin.kt)、[AppPlugin.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/AppPlugin.kt)、[TilePlugin.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/TilePlugin.kt)、[CoreInvocation.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/CoreInvocation.kt)、[TileService.kt](../android/app/src/main/kotlin/com/follow/clash/TileService.kt)、[TempActivity.kt](../android/app/src/main/kotlin/com/follow/clash/TempActivity.kt)、[BroadcastReceiver.kt](../android/app/src/main/kotlin/com/follow/clash/BroadcastReceiver.kt)）、公共绑定工具（[common/Service.kt](../android/common/src/main/java/com/follow/clash/common/Service.kt)、[common/Ext.kt](../android/common/src/main/java/com/follow/clash/common/Ext.kt)）、JNI 桥接（[Core.kt](../android/core/src/main/java/com/follow/clash/core/Core.kt)）与 `:remote` 服务（[VpnService.kt](../android/service/src/main/java/com/follow/clash/service/VpnService.kt)、[RemoteService.kt](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt)、[ForegroundAppObserver.kt](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt)、[VpnProcessRecovery.kt](../android/service/src/main/java/com/follow/clash/service/VpnProcessRecovery.kt)、[NotificationModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt)、[SuspendModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/SuspendModule.kt)、[ModuleLoader.kt](../android/service/src/main/java/com/follow/clash/service/modules/ModuleLoader.kt)）。
+- **说明**：分应用代理间歇断连已专题记录于 [stability-issues.md#STAB-001](stability-issues.md#stab-001-分应用代理模式运行一段时间后网络断连重启清后台后恢复)，本批次聚焦其余独立缺陷。
+- **自动化验证**：
+  - 既有套件：`test/plugins/`（**35 项通过**）；
+  - 新增批次 8 审计测试：[test/batch8_android_native_bridge_audit_test.dart](../test/batch8_android_native_bridge_audit_test.dart)（**7 项通过**，含 JVM 实测 `InetSocketAddress.createUnresolved(...).getAddress() == null` 与 `STAB-039`~`STAB-042` 复现）。
+- **确认主链路正常的部分**：`CoreInvocation` 单终端超时/断连原子收口、`ServiceDelegate` `BindAttemptOwnership` 代际防串台、`VpnService` `systemProxy` 挂载与多用户回退、`ForegroundAppObserver` 锁屏冻结与时间回拨重置、`ModuleLoader` 重载实例化隔离。
+
+### STAB-039: Android Q+ 进程识别因 `createUnresolved` 地址恒空全线失效，且空包列表崩溃
+
+- **代码定位**：[android/core/src/main/java/com/follow/clash/core/Core.kt](../android/core/src/main/java/com/follow/clash/core/Core.kt#L22-L41)、[android/service/src/main/java/com/follow/clash/service/VpnService.kt](../android/service/src/main/java/com/follow/clash/service/VpnService.kt#L240-L273)、[core/lib.go](../core/lib.go#L105-L115)
+- **现象与复现**：`Core.parseInetSocketAddress()` 统一返回 `InetSocketAddress.createUnresolved(host, port)`，按 Java 标准库语义其 `.address` **恒为 `null`**。而 `VpnService.resolverProcess()` 要求 `source.address != null && target.address != null` 才调用 `connectivity.getConnectionOwnerUid()`，同时 Go 侧在 API >= 29 恒传 `uid = -1`，导致 Android 10–16 上 `getConnectionOwnerUid` 成为**永久不可达死代码**，所有 `PROCESS-NAME`/`PROCESS-PATH` 规则与连接进程归属 100% 失效。另 `getPackageNameForUid()` 调用 `getPackagesForUid(uid)?.first()`，遇到空数组会抛 `NoSuchElementException`。
+- **自动化复现**：[batch8_android_native_bridge_audit_test.dart](../test/batch8_android_native_bridge_audit_test.dart) 中 `STAB-039` 已通过 `javac`/`java` 实测并校验三端链路。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef` 与 `main` 均用 `InetSocketAddress(InetAddress.getByName(host), port)` 与 `?.firstOrNull()`）｜上游已修 **➖ 上游正常**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓重写地址解析与空安全检查引入）**。
+
+### STAB-040: `AppPlugin` 吞掉未知 `ActivityResult`、通知权限挂起无释放且应用列表永久无锁缓存
+
+- **代码定位**：[android/app/src/main/kotlin/com/follow/clash/plugins/AppPlugin.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/AppPlugin.kt#L84)（及 L475-491、L528-559、L669-714）
+- **现象与复现**：
+  1. `onActivityResult()` 末尾无条件 `return true`（L713），即使 `requestCode` 既非 VPN 授权也非安装权限；按 Flutter 插件链机制，排在 `AppPlugin` 之后的插件（如 `file_picker`、`image_picker`）收不到结果将永久挂起。
+  2. `onDetachedFromActivity()` / `onDetachedFromEngine()` 释放了 `pendingVpnConsent` 与 `installPermission`，却漏掉 `invokeRequestNotificationCallback()`；若通知权限弹窗期间 Activity 重建/销毁，`State.handleStartService()` 会永久挂起并锁死 `pendingStartEpoch`。
+  3. `packages` 列表整个引擎生命周期永不刷新且在 `Dispatchers.Default` 并发无锁读写。
+- **自动化复现**：[batch8_android_native_bridge_audit_test.dart](../test/batch8_android_native_bridge_audit_test.dart) 中 `STAB-040` 已复现。
+- **四维来源归属**：继承 FlClash **部分**（`packages` 永久缓存继承 `51e24ef`）｜上游已修 **➖ `onActivityResult` 吞没与通知协程挂死为本仓引入**（`51e24ef` L317 正确 `return false`）｜继承 Mihomo **否**｜SlClash 引入 **是（本仓新增安装权限分支与挂起封装引入）**。
+
+### STAB-041: 双进程解绑与插件协程生命周期隐患（无防护 `unbindService` 与 `Scope` 泄漏）
+
+- **代码定位**：[android/common/src/main/java/com/follow/clash/common/Ext.kt](../android/common/src/main/java/com/follow/clash/common/Ext.kt#L189-L194)、[android/app/src/main/kotlin/com/follow/clash/plugins/ServicePlugin.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/ServicePlugin.kt#L32-L58)（及 L231-238）、[android/app/src/main/kotlin/com/follow/clash/TempActivity.kt](../android/app/src/main/kotlin/com/follow/clash/TempActivity.kt#L14-L64)
+- **现象与复现**：`Ext.bindServiceFlow()` 的 `awaitClose` 在主线程直接调用 `unbindService(connection)` 无 `runCatching`，连接已失效时会抛出 `IllegalArgumentException: Service not registered` 直接崩主进程；`ServicePlugin.onDetachedFromEngine()` 未取消自身 `CoroutineScope` 且 `handleSyncState()` 强解包 `call.arguments<String>()!!` 并在协程内缺异常兜底回复；`TempActivity` 每次快捷磁贴/通知动作均创建未取消的 `SupervisorJob` 作用域。
+- **自动化复现**：[batch8_android_native_bridge_audit_test.dart](../test/batch8_android_native_bridge_audit_test.dart) 中 `STAB-041` 已复现。
+- **四维来源归属**：继承 FlClash **部分**（`Ext.kt` `unbindService` 继承 `51e24ef`）｜上游已修 **➖ `ServicePlugin` 脱离引擎 `scope.cancel()` 在 `51e24ef` 与 `main` 均存在**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓改为委托作用域丢了 `cancel()` 并新增 `TempActivity`）**。
+
+### STAB-042: `SuspendModule` 漏监听 Doze 广播，且 `TileService` 后台非原子访问 `qsTile`
+
+- **代码定位**：[android/service/src/main/java/com/follow/clash/service/modules/SuspendModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/SuspendModule.kt#L38-L65)、[android/app/src/main/kotlin/com/follow/clash/TileService.kt](../android/app/src/main/kotlin/com/follow/clash/TileService.kt#L20-L51)
+- **现象与复现**：`SuspendModule` 仅注册了 `ACTION_SCREEN_ON`/`ACTION_SCREEN_OFF`，未监听 `PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED`；息屏瞬间 `isDeviceIdleMode` 必为 `false`，后续系统进入 Doze 时永远不会收到事件，导致 `Core.suspended(true)` 基本不会触发。另 `TileService` 在 `Dispatchers.Default` 线程非原子执行 `if (qsTile != null) { qsTile.state = ...; qsTile.updateTile() }`，下拉面板收起瞬间存在 NPE 与线程安全风险。
+- **自动化复现**：[batch8_android_native_bridge_audit_test.dart](../test/batch8_android_native_bridge_audit_test.dart) 中 `STAB-042` 已复现。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef:SuspendModule.kt` L33 监听了 `ACTION_DEVICE_IDLE_MODE_CHANGED`，`51e24ef`/`main` `TileService.kt` 均用 `qsTile?.apply`）｜上游已修 **➖ 上游正常**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓改造引入）**。
+
+### 批次 8 实机必测清单（Android 真机）
+
+1. **进程规则命中验证**：添加 `PROCESS-NAME,com.android.chrome,REJECT`（或直连/指定组），在 Android 10+ 真机用 Chrome 访问页面并查看「连接」页的进程名列，确认当前是否完全为空。
+2. **文件/相册回调不被吞没**：冷启动后先触发任意插件文件选择或相册扫码，再触发 VPN 授权弹窗与取消，验证所有 `ActivityResult` 均正常返回不卡死。
+3. **通知权限弹窗旋转/返回**：Android 13+ 首次点启动弹出通知权限框时按 Home 或旋转屏幕再切回，验证后续点启动是否被 `pendingStartEpoch` 永久锁死。
+4. **通知栏与快捷磁贴反复切换**：连点 Quick Settings 磁贴开关 10 次、划掉通知栏并测试停止按钮，验证无 `Service not registered` 或 `TileService` 崩溃。
+
 
 
