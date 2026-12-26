@@ -17,6 +17,10 @@
 | [STAB-032](#stab-032-配置合成管道缺少异常-YAML-类型防护导致抛出原始-TypeErrorNoSuchMethodError) | 批次 6 | `synthesizeEffectiveConfig` 与 `_makeRealProfileTask` 对 `dns`/`nameserver`/`proxy-providers`/`sniffer`/`listeners`/`rules` 多处未校验直接强转或下标索引 | **高** | 部分（`rules` 强转继承 `51e24ef:task.dart` L224） / **是**（`main` 重构） / 否 / **管道主体为本仓新增** | 已写测试复现，待修复 |
 | [STAB-033](#stab-033-批量更新订阅无单条错误隔离且并发更新-finally-误清活跃加载态) | 批次 6 | `updateProfiles()` 串行无 `try/catch`，首条失败即中断后续全部订阅；`updateProfile()` `finally` 无条件清 `isUpdatingProvider` 覆盖并发更新加载态 | 中-高 | 是（`51e24ef:action.dart` L885-911） / **是**（`main` `profiles.dart` L138 补 `catchError`） / 否 / 否 | 已写测试复现，待修复 |
 | [STAB-034](#stab-034-标准覆写规则-MATCH-占位符在无-MATCH-兜底订阅中落盘为无效目标) | 批次 6 | 订阅不含 `MATCH` 规则时，`addedRules` 中目标为 `MATCH` 的占位规则无法替换，原样落盘 `...,MATCH` 导致内核校验拒载 | 中 | 是（`51e24ef:task.dart` L227-261） / **是**（`main` 重构规则合成） / 否（内核拒绝未知目标属预期） / 否 | 已写测试复现，待修复 |
+| [STAB-035](#stab-035-MediaCheckCachepurgeExpired-永不清理过期健康样本且历史评分无-TTL-截断) | 批次 7 | `purgeExpired()` 仅在 `samples.isEmpty` 时删条目且不裁剪过期样本，超过 7 天 TTL 的旧节点永久滞留并持续计为「历史稳定低延迟」 | 中-高 | 否 / ➖ 不适用 / 否 / **本仓新增（媒体健康缓存）** | 已写测试复现，待修复 |
+| [STAB-036](#stab-036-SmartAutoStopManager-在-Android-网络切换时无防抖无并发锁无异常兜底) | 批次 7 | `Connectivity` 流无 `onError`，Android 每次网络事件直接 `unawaited(reevaluateNow())`，无防抖/无并发锁/无 `try/catch` | 中-高 | 否 / ➖ 不适用 / 否 / **本仓新增（智能暂停）** | 已写测试复现，待修复 |
+| [STAB-037](#stab-037-RulesDaoputProfileDisabledRule-误用-added-场景且覆盖恢复遗漏空集与快照清理) | 批次 7 | `putProfileDisabledRule` 误传 `RuleScene.added`；`Database.restore` 全空跳过覆盖；`restoreProfilesOnly` 空 links 丢 rules 且不删快照 | 中 | 部分（`rules.dart` 与 `restore` 继承 `51e24ef`） / **是**（`main` 移除该接口并重写恢复） / 否 / `restoreProfilesOnly` 为本仓新增 | 已写测试复现，待修复 |
+| [STAB-038](#stab-038-PreferencesgetConfig-缺反序列化容错且初始化失败后永久锁死为-null) | 批次 7 | `getConfig()` 调用 `Config.fromJson` 无 `try/catch`，字段损坏直抛异常；`_internal()` 异常永久完成 `Completer(null)` 永不重试 | 中 | 是（`51e24ef:preferences.dart` L11-80） / **是**（`main` 重写） / 否 / 否 | 已写测试复现，待修复 |
 
 ---
 
@@ -119,4 +123,54 @@
 2. **多订阅「全部更新」容错**：同时添加 1 个失效 URL 订阅与 1 个正常订阅，点击「全部更新」，核对正常订阅是否被连带中断。
 3. **手搓/极简订阅标准覆写**：导入不含 `MATCH` 规则的订阅并添加默认目标规则，验证应用配置是否报错。
 4. **异常局部 YAML 覆写**：在某订阅的 YAML 补丁中写入 `dns: false` 或空 `proxy-providers` 项，核对错误提示是否可读且不触发未捕获崩溃。
+
+---
+
+## 批次 7：智能暂停、媒体/健康检测与本地数据持久化排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：智能暂停调度与网段匹配（[smart_auto_stop.dart](../lib/providers/smart_auto_stop.dart)、[network_matcher.dart](../lib/common/network_matcher.dart)）、独立定时健康观测与分项缓存（[health_observation.dart](../lib/providers/health_observation.dart)、[media_check_data.dart](../lib/common/media_check_data.dart)、[media_check_store.dart](../lib/common/media_check_store.dart)、[media_health.dart](../lib/common/media_health.dart)、[media_check_source.dart](../lib/common/media_check_source.dart)）、Provider 并发批处理与侧载（[media_probe_batch.dart](../lib/services/providers/media_probe_batch.dart)、[provider_readiness_service.dart](../lib/services/providers/provider_readiness_service.dart)、[provider_side_load.dart](../lib/services/providers/provider_side_load.dart)）、统一备份恢复与本地持久化（[restore_service.dart](../lib/services/backup/restore_service.dart)、[restore_journal.dart](../lib/services/backup/restore_journal.dart)、[unified_backup_service.dart](../lib/services/backup/unified_backup_service.dart)、[safe_zip_reader.dart](../lib/services/backup/safe_zip_reader.dart)、[database.dart](../lib/database/database.dart)、[rules.dart](../lib/database/rules.dart)、[preferences.dart](../lib/common/preferences.dart)）。
+- **自动化验证**：
+  - 既有套件：`smart_auto_stop_test`、`database_test`、`test/services/providers/`、`test/services/backup/`、`test/services/unified_backup_export/`、`health_observation*`（**279 项通过**）；
+  - 新增批次 7 审计测试：[test/batch7_automation_persistence_audit_test.dart](../test/batch7_automation_persistence_audit_test.dart)（**7 项通过**，覆盖基线 + `STAB-035`~`STAB-038` 复现）。
+- **确认主链路正常的部分**：`SafeZipReader` 路径穿越/大小炸弹/符号链接校验、`_RestoreJournal` 两阶段提交与回滚、`MediaProbeBatch` 共享槽位 `_ProbeBudget` 手动优先与租约校验、`MediaCheckCacheStore` 串行队列与 owner 隔离、`HealthObservationScheduler` 省电/移动网络/熄屏并发降档与 watchdog 兜底、`NetworkMatcher` 前导零/CIDR 边界校验。
+
+### STAB-035: `MediaCheckCache.purgeExpired()` 永不清理过期健康样本且历史评分无 TTL 截断
+
+- **代码定位**：[lib/common/media_check_data.dart](../lib/common/media_check_data.dart#L202-L218)、[lib/common/media_health.dart](../lib/common/media_health.dart#L69-L109)
+- **现象与复现**：健康检测缓存 TTL 为 7 天（`cacheTTLHealth`），但 `purgeExpired()` 判断条目可删的条件是 `allExpired && e.samples.isEmpty` 且**不会先剔除超过 7 天的旧样本**。只要节点曾写入过任意一条健康样本，即使已过期 30 天，`e.samples` 始终非空导致条目永不被清理；同时 `MediaHealthStats.fromSamples()` 未做时间窗口截断，过期数十天的旧绿样本仍被评为 `isStableLowLatency == true` 误导选节点。
+- **自动化复现**：[batch7_automation_persistence_audit_test.dart](../test/batch7_automation_persistence_audit_test.dart) 中 `STAB-035` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓新增媒体健康检测缓存）**。
+
+### STAB-036: `SmartAutoStopManager` 在 Android 网络切换时无防抖、无并发锁、无异常兜底
+
+- **代码定位**：[lib/providers/smart_auto_stop.dart](../lib/providers/smart_auto_stop.dart#L208-L248)
+- **现象与复现**：`Connectivity().onConnectivityChanged.listen` 未设置 `onError`；在 Android 分支直接调用 `unawaited(reevaluateNow())`，既不像非 Android 分支那样有 2 秒防抖（`_debouncedCheck`），也没有并发重入锁（`_checking`）或 `try/catch`。Wi-Fi/蜂窝切换瞬间产生多条事件时会并发发出多组 `updateSmartPauseConfig` + `reevaluateSmartPause` + `reconcileNativeSession` Binder 调用，若服务瞬时断开抛 `PlatformException` 将变成未捕获异步异常。
+- **自动化复现**：[batch7_automation_persistence_audit_test.dart](../test/batch7_automation_persistence_audit_test.dart) 中 `STAB-036` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓新增智能暂停模块）**。
+
+### STAB-037: `RulesDao.putProfileDisabledRule()` 误用 `added` 场景，且覆盖恢复遗漏空集与快照清理
+
+- **代码定位**：[lib/database/rules.dart](../lib/database/rules.dart#L157-L159)、[lib/database/database.dart](../lib/database/database.dart#L141-L232)
+- **现象与复现**：
+  1. `putProfileDisabledRule(profileId, rule)` 实际传参为 `scene: RuleScene.added` 而非 `RuleScene.disabled`，写入后无法被 `queryProfileDisabledRules` 查出，反而混入 `queryProfileAddedRules`。
+  2. `Database.restore(..., isOverride: true)` 在全部列表为空时直接跳过 `batch`，旧表数据与快照未被清空；`Database.restoreProfilesOnly(..., isOverride: true)` 在 `rules` 非空但 `links` 为空时静默丢弃规则，且方法本身不清理 `proxyGroupsSnapshots`（仅靠外层 `RestoreService` 单独补删）。
+- **自动化复现**：[batch7_automation_persistence_audit_test.dart](../test/batch7_automation_persistence_audit_test.dart) 中 `STAB-037` 已完整复现三项行为。
+- **四维来源归属**：继承 FlClash **部分**（`rules.dart` L150 拼写错误与 `database.dart` L125 继承 `51e24ef`）｜上游已修 **是**（`main` 移除 `putProfileDisabledRule` 并重写恢复逻辑）｜继承 Mihomo **否**｜SlClash 引入 **部分（`restoreProfilesOnly` 为本仓新增）**。
+
+### STAB-038: `Preferences.getConfig()` 缺反序列化容错，且初始化失败后永久锁死为 `null`
+
+- **代码定位**：[lib/common/preferences.dart](../lib/common/preferences.dart#L17-L26)、[L48-L87](../lib/common/preferences.dart#L48-L87)
+- **现象与复现**：`getConfigMap()` 捕获了 `json.decode` 异常返回 `null`，但 `getConfig()` 调用 `Config.fromJson(configMap)` 未做 `try/catch`；一旦持久化 JSON 存在版本回退的未知枚举或字段类型损坏，会直接抛出 `TypeError`/`FormatException`。此外 `Preferences._internal()` 在 `SharedPreferences.getInstance()` 异常时永久调用 `sharedPreferencesCompleter.complete(null)` 且无重试机制，导致整个进程生命周期内所有配置读写永久失效。
+- **自动化复现**：[batch7_automation_persistence_audit_test.dart](../test/batch7_automation_persistence_audit_test.dart) 中 `STAB-038` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/common/preferences.dart` L11-80 一致）｜上游已修 **是**（`main` 已重写 `preferences.dart`）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### 批次 7 实机必测清单（Android 真机）
+
+1. **智能暂停 Wi-Fi/5G 抖动切换**：开启智能暂停并配置可信网段，连续开关 Wi-Fi 5 次，核对日志无并发重复 `reevaluate` 或未捕获 `PlatformException`，手动「恢复」后不会立即被再次暂停。
+2. **智能暂停前台应用触发**：开启使用情况访问权限并配置触发应用，切换至目标应用与返回桌面，核对暂停/恢复与手动覆盖逻辑。
+3. **后台健康观测与缓存过期**：开启定时健康观测，切换省电模式/蜂窝网/熄屏验证并发自动降档；对比长期未测旧节点的「稳定低延迟」标记是否随 7 天窗口过期。
+4. **多格式备份恢复与跨格式校验**：分别导出并覆盖恢复传统备份、仅订阅备份与 Worker 统一胶囊备份，核对代理组快照、选中状态与设置一致性。
+
 
