@@ -45,6 +45,11 @@
 | [STAB-018](#stab-018-Geo-资源编辑链接缺失恢复默认按钮未裁剪空白且空提交静默无提示) | 批次 3 | `UpdateGeoUrlFormDialog` 传入 `defaultValue` 却未渲染重置按钮；未 `trim()` 导致带空格链接弹原始 `Invalid url`；空提交静默无校验提示 | 中 | **否**（`51e24ef` 用 `InputDialog` 正常） / ➖ 上游正常（`main` 仍用 `InputDialog`） / 否 / **本仓 UI 改版引入** | 已写测试复现，待修复 |
 | [STAB-019](#stab-019-Geo-资源更新期间其余同步入口未禁用点击即弹原始-StateError) | 批次 3 | 任一 Geo 资源更新中，顶栏「全部同步」与其他行同步按钮仍可点，点击即抛未本地化的 `Bad state: Resource update in progress` | 中 | **否**（本仓自研串行更新器） / ➖ 不适用 / 否 / **本仓引入** | 已写测试复现，待修复 |
 | [STAB-020](#stab-020-DNS-设置页与通用配置列表映射弹窗硬编码中文英文环境未本地化) | 批次 3 | `DnsPage`/`DnsEditors` 与 `ConfigListDialog`/`ConfigMapDialog` 全量硬编码中文，英文模式下与同批其他配置页明显割裂 | 低-中 | **否**（本仓重写配置页） / ➖ 不适用 / 否 / **本仓引入** | 已写测试复现，待修复 |
+| [STAB-021](#stab-021-主题页字体缩放滑块未钳位恢复旧版或-FlClash-备份直接崩溃) | 批次 4 | 本仓将 `TextScale` 滑块收窄至 `[0.9, 1.2]`（上游为 `[0.8, 1.4]`）但未对 `scale` 钳位，升级或恢复旧备份打开主题页即触发 `Slider` `AssertionError` 崩溃 | **高** | 部分继承（`51e24ef` 亦未钳位） / **是**（`main` 移除旧 `Slider`） / 否 / **本仓收窄范围放大为必现崩溃** | 已写测试复现，待修复 |
+| [STAB-022](#stab-022-恢复出厂设置与清除数据未取消防抖持久化定时器退出前可能回写配置) | 批次 4 | `StoreAction.handleClear()` 先 `_resetConfigState()` 触发 600ms/1s 防抖保存且未 `debouncer.cancel`，退出耗时时可能把配置与共享状态回写磁盘 | 中-高 | 部分继承（`51e24ef` 未取消防抖） / 否 / 否 / **本仓 `_resetConfigState()` 主动触发防抖放大** | 已写测试复现，待修复 |
+| [STAB-023](#stab-023-WebDAV-表单未裁剪空白且允许纯空格凭据本地恢复选文件缺异常保护) | 批次 4 | `WebDAVFormDialog` 前导空格 URL 报错、尾随空格 URL 与纯空格账密直接入库；本地恢复 `pickerFile` 未包 `safeRun`；连接失败同页不可重试 | 中 | 是（`51e24ef` 一致） / **否**（`main` 仍未 `trim` 与捕获） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-024](#stab-024-开发者清理缓存无加载提示与异常兜底且跨-Isolate-传懒迭代器) | 批次 4 | `DeveloperView._pruneCache` 直接调 `shakingStore()` 无进度/反馈/异常捕获，`shakingStore` 传懒迭代器给 `compute`；`_logsTest` 瞬发 1000 条同秒日志无提示 | 中 | 是（`51e24ef` 一致） / **否**（`main` 仍无提示捕获） / 否 / 否 | 已写测试复现（日志测试），待修复 |
+| [STAB-025](#stab-025-应用图标选择器与新版更新日志硬编码中文且检查更新缺防连点) | 批次 4 | 主题页内 `LauncherIconItem` 全量硬编码中文，更新日志 `v2.2.2`~`v2.3.1` 未本地化；`AboutView._checkUpdate` 慢网连点并发请求 | 低-中 | **否** / ➖ 不适用 / 否 / **本仓新增功能引入** | 已写测试复现（图标本地化），待修复 |
 
 ---
 
@@ -433,5 +438,62 @@
 3. **网络/VPN、DNS、端口与高级覆写**：真机切换 TUN 栈、`route-mode`（绕过私有/自定义）、DNS Fake-IP/Redir-Host 与预设、修改 `mixed-port` 与局域网认证账号、在「配置 YAML」保存高级覆写并在运行中热生效。
 4. **Tailscale 家庭网络**：真机在规则模式下登录 Tailscale、绑定家庭 Wi-Fi（精确位置权限）、配置子网目标与服务探测，验证自动直连与注销。
 5. **Geo 资源更新**：真机点击单条与全部更新 GEOIP/GEOSITE/MMDB/ASN，核对文件时间戳刷新、自动更新周期持久化及自定义镜像 URL 生效。
+
+---
+
+## 批次 4：应用维护与系统集成全量基础功能排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：备份与恢复（`BackupAndRestore` / `WebDAVFormDialog` / `DAVClient` / `BackupRestorePreviewDialog`）、应用设置（`ApplicationSettingView`）、工具页检索与语言切换（`ToolsView`）、主题与桌面图标（`ThemeView` / `LauncherIconItem` / `LauncherIcons.kt`）、关于与版本更新（`AboutView` / `AndroidUpdates` / `UpdateApk.kt` / `AppChangelogDialog`）、MCP 设置（`McpSettingsPage`）、开发者选项与 Beta 诊断（`DeveloperView` / `BetaDiagnosticsView` / `StoreAction`）、Android 系统集成（`TileService.kt` / `TempActivity.kt` / `BroadcastReceiver.kt` / `AndroidManager`）。
+- **自动化验证**：
+  - 既有相关套件：`backup_dialogs_test`、`beta_diagnostics_test`、`mcp_settings_test`、`settings_groups_test`、`tool_detail_test`、`tools_home_test`、`tools_settings_test`、`tools_shortcuts_test`、`update_test`、`changelog_dialog_test`、`static_theme_test`（共 **90 项通过**）；
+  - 新增批次 4 基线与复现测试：[test/views/batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart)（**9 项通过**，覆盖主链路基线 + `STAB-021`~`STAB-025` 自动化复现）。
+- **确认主链路正常的部分**：
+  - `ApplicationSettingView` 全部 5 项开关（`autoRun`、`hidden` 隐藏最近任务、`closeConnections`、`onlyStatisticsProxy`、`autoCheckUpdate`）与后端链路均已正确接通；
+  - `ToolsView` 搜索/语言选择、`McpSettingsPage`（端口/Token 校验与配置复制）、`BetaDiagnosticsView`、`AndroidUpdates` + `UpdateApk.kt`（SHA-256 / ELF arm64 / 签名证书 / versionCode 校验）以及 `TileService.kt` / `TempActivity.kt` / `LauncherIcons.kt`（原子回滚）运行稳健。
+
+### STAB-021: 主题页字体缩放滑块未钳位，恢复旧版或 FlClash 备份直接崩溃
+
+- **代码定位**：[lib/views/theme_colors.dart](../lib/views/theme_colors.dart#L425-L437), [lib/common/constant.dart](../lib/common/constant.dart#L17-L18), [lib/models/config.dart](../lib/models/config.dart#L222-L230)
+- **现象与复现**：上游 FlClash 的 `minTextScale = 0.8`、`maxTextScale = 1.4`；本仓收窄为 `[0.9, 1.2]`，但 `TextScale.fromJson` 与 `Slider(min: minTextScale, max: maxTextScale, value: textScale.scale)` 均未 `.clamp(minTextScale, maxTextScale)`。旧版本升级或导入 FlClash 备份含 `scale = 0.8 / 1.3 / 1.4` 时，一打开「主题」页即触发 Flutter `Slider` `AssertionError` 崩溃。
+- **自动化复现**：[batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart) 中 `STAB-021` 已复现。
+- **四维来源归属**：继承 FlClash **部分继承**（`51e24ef` `Slider` 亦未钳位）｜上游已修 **是**（`main` 重构移除该 `Slider`）｜继承 Mihomo **否**｜SlClash 引入/放大 **是（本仓收窄范围 `[0.9, 1.2]` 放大为必现崩溃）**。
+
+### STAB-022: 恢复出厂设置与清除数据未取消防抖持久化定时器，退出前可能回写配置
+
+- **代码定位**：[lib/providers/actions/store_action.dart](../lib/providers/actions/store_action.dart#L43-L56), [lib/manager/app_manager.dart](../lib/manager/app_manager.dart#L37-L43), [lib/manager/android_manager.dart](../lib/manager/android_manager.dart#L31-L35)
+- **现象与复现**：`StoreAction.handleClear()` 先执行 `_resetConfigState()` 改写所有配置 Provider（触发 `savePreferences` 600 ms 与 `saveSharedFile` 1 s 两个防抖定时器），再清空 `SharedPreferences`、删目录并调用非 `await` 的 `handleExit(false)`（最长等待 3 s 停止代理与销毁内核），全程未调用 `debouncer.cancel(...)`。退出超过 600 ms 时，防抖回调会把配置和共享状态写回刚清空的存储。
+- **自动化复现**：[batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart) 中 `STAB-022` 已验证未取消防抖会触发回写。
+- **四维来源归属**：继承 FlClash **部分继承**（`51e24ef` 未取消防抖）｜上游已修 **否**｜继承 Mihomo **否**｜SlClash 引入/放大 **是（本仓在 `handleClear` 顶部加入 `_resetConfigState()` 主动 100% 触发防抖）**。
+
+### STAB-023: WebDAV 表单未裁剪空白且允许纯空格凭据，本地恢复选文件缺异常保护
+
+- **代码定位**：[lib/views/webdav_dialogs.dart](../lib/views/webdav_dialogs.dart#L205-L213), [L252-L274](../lib/views/webdav_dialogs.dart#L252-L274); [lib/views/backup_and_restore.dart](../lib/views/backup_and_restore.dart#L51-L63), [L101-L126](../lib/views/backup_and_restore.dart#L101-L126), [L180-L185](../lib/views/backup_and_restore.dart#L180-L185)
+- **现象与复现**：`WebDAVFormDialog` 未 `.trim()`：前导空格 URL 报错，尾随空格 URL（`Uri.tryParse` 通过）与纯空格账密（`"   "`）直接入库；`_restoreOnLocal()` 调 `picker.pickerFile` 未包 `safeRun`；`_backupOnWebDAV()` 直接用 `_client!` 未快照本地引用；`_updateDAVClient` 在 `build()` 中反复新建客户端且 `ping()` 失败后同页不可重试。
+- **自动化复现**：[batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart) 中 `STAB-023` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef` 一致）｜上游已修 **否**（`main@3bd22c4:backup_and_restore.dart` L133/L372/L375 仍未 `trim` 与捕获）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-024: 开发者「清理缓存」无加载提示与异常兜底，且跨 Isolate 传懒迭代器
+
+- **代码定位**：[lib/views/developer.dart](../lib/views/developer.dart#L21-L31), [L59-L63](../lib/views/developer.dart#L59-L63); [lib/providers/actions/store_action.dart](../lib/providers/actions/store_action.dart#L8-L29)
+- **现象与复现**：`DeveloperView._pruneCache` 直接调 `shakingStore()`，无 `loadingRun`/`safeRun` 与完成提示，内核未连接或 `deleteFile` 失败将抛未捕获异常；`shakingStore` 传懒加载 `MappedListIterable` 给 `compute`；`_logsTest` 同秒同步灌入 1000 条日志无提示（受 100 条批上限丢弃并触发 `STAB-011` 同秒重复 Key）。
+- **自动化复现**：[batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart) 中 `STAB-024` 已复现日志测试同秒灌入。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef` 一致）｜上游已修 **否**（`main@3bd22c4:developer.dart` L91 仍无提示与捕获）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-025: 「应用图标」选择器与新版更新日志硬编码中文，且检查更新缺防连点
+
+- **代码定位**：[lib/views/launcher_icon.dart](../lib/views/launcher_icon.dart#L12-L19), [L87-L88](../lib/views/launcher_icon.dart#L87-L88), [L235](../lib/views/launcher_icon.dart#L235), [L301](../lib/views/launcher_icon.dart#L301); [lib/common/app_changelog.dart](../lib/common/app_changelog.dart#L13-L100); [lib/views/about.dart](../lib/views/about.dart#L50-L58)
+- **现象与复现**：英文模式下 `ThemeView` 其余项均显示英文，唯独嵌入的 `LauncherIconItem` 及弹窗全量硬编码中文（`'应用图标'`、`'默认蓝紫'`、`'应用所选图标'`）；更新日志 `v2.2.2`~`v2.3.1` 未本地化；`AboutView._checkUpdate` 缺防连点保护，慢网下双击并发发起两次更新检查。
+- **自动化复现**：[batch4_maintenance_system_audit_test.dart](../test/views/batch4_maintenance_system_audit_test.dart) 中 `STAB-025` 已复现英文模式下图标选择器硬编码中文。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓新增图标切换与更新日志遗漏双语化）**。
+
+### 批次 4 实机必测清单（Android 真机）
+
+1. **本地与 WebDAV 备份恢复**：真机导出本地备份、上传 WebDAV、拉取远端列表、通过恢复预览分别测试「合并」与「覆盖」，并核对恢复出厂设置重启后数据彻底清空。
+2. **应用设置与系统集成**：真机验证「打开应用时启动代理」「隐藏最近任务」「快捷开关磁贴（TileService）」启停、「通知栏停止/恢复」及切换桌面图标（`LauncherIcons`）后桌面正常刷新且不丢图标。
+3. **版本更新与 APK 校验**：真机点击「检查更新」，在 Beta/正式版通道下验证新版本弹窗、下载进度、取消下载、未知来源安装权限引导与安装器拉起。
+4. **MCP 服务与运行体检**：真机开启 MCP（本地与局域网模式、设置/清空 Token、复制 JSON），并在 Beta 包中验证运行体检记录、导出摘要与关闭清空。
+
 
 
