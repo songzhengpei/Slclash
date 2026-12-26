@@ -39,6 +39,12 @@
 | [STAB-012](#stab-012-连接页关闭全部未-await-单条关闭缺容错与刷新丢帧且-IP-搜索未裁剪空白) | 批次 2 | 连接页「关闭全部」未 `await closeConnections()` 即刷列表；单条断连缺异常兜底且轮询中会跳过强刷；搜索目标 IP 未 `trim()` | 中 | 主体继承 / 部分重构 / 否 / `force` 强刷受 `_isUpdating` 拦截系本仓引入 | 已写测试复现（IP 搜索），待修复 |
 | [STAB-013](#stab-013-批量测速-batch100-实际全并发测速锁缺-finally-及仪表盘节点弹窗状态静态快照) | 批次 2 | `delayTest` 先 `.map().toList()` 立即全量启动使 `.batch(100)` 失效；分组/弹窗测速缺 `try/finally` 异常永久锁死；仪表盘节点弹窗持静态快照 | 中 | `delayTest` 与 `isLock` 继承 / **是**（`main` 重构测速） / 否（Go `mBatch(50)` 兜底） / 仪表盘节点弹窗快照系本仓引入 | 已写测试复现，待修复 |
 | [STAB-014](#stab-014-代理列表偏移跨源索引风险仪表盘选择器静态快照与出口卡片英文环境显示中文) | 批次 2 | 代理页 `_getGroupOffset` 跨源索引无越界保护；仪表盘订阅/代理组弹窗持静态快照；出口卡片 `exitCountryName` 在英文界面仍显示中文 | 低-中 | `_getGroupOffset` 继承 / **是**（`main` 移除 `_headerOffset`） / 否 / 仪表盘弹窗与出口卡片系本仓引入 | 已写测试复现（出口卡片），待修复 |
+| [STAB-015](#stab-015-分应用代理搜索区分大小写且未去空白首字母大写搜不到任何应用) | 批次 3 | 分应用访问控制搜索用 `label.toLowerCase().contains(query)` 而未对 `query` 转小写或 `trim()`，安卓键盘默认首字母大写搜不到任何应用 | **高** | 是 / **是**（`main` 改用 `SearchQuery.whereMatches`） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-016](#stab-016-分应用剪贴板导入未清洗回车与空行污染列表并触发异常隐藏计数) | 批次 3 | 剪贴板导入直接 `split('\n')` 未去 `\r`/空白/空行，污染已选列表并抬高「隐藏已选」计数；导出未 `await` 且无反馈 | 中-高 | 是 / **是**（`main` 新增 `_parsePackageNames` 校验） / 否 / 本仓 `preserveAccessSelection` 放大（不再保存时裁切） | 已写测试复现，待修复 |
+| [STAB-017](#stab-017-分应用关闭态下全选悬浮按钮仍可点击改写列表且智能选择缺释放保护) | 批次 3 | 关闭分应用开关时列表虽置灰，但底部「全选」按钮仍可点并改写列表；`_intelligentSelected` 缺 `mounted` 检查且返回空时覆写原列表 | 中 | 是 / **是**（`main` 按 `enable` 门控并补 `mounted` 与隐藏保留） / 否 / 否 | 已写测试复现（关闭态全选），待修复 |
+| [STAB-018](#stab-018-Geo-资源编辑链接缺失恢复默认按钮未裁剪空白且空提交静默无提示) | 批次 3 | `UpdateGeoUrlFormDialog` 传入 `defaultValue` 却未渲染重置按钮；未 `trim()` 导致带空格链接弹原始 `Invalid url`；空提交静默无校验提示 | 中 | **否**（`51e24ef` 用 `InputDialog` 正常） / ➖ 上游正常（`main` 仍用 `InputDialog`） / 否 / **本仓 UI 改版引入** | 已写测试复现，待修复 |
+| [STAB-019](#stab-019-Geo-资源更新期间其余同步入口未禁用点击即弹原始-StateError) | 批次 3 | 任一 Geo 资源更新中，顶栏「全部同步」与其他行同步按钮仍可点，点击即抛未本地化的 `Bad state: Resource update in progress` | 中 | **否**（本仓自研串行更新器） / ➖ 不适用 / 否 / **本仓引入** | 已写测试复现，待修复 |
+| [STAB-020](#stab-020-DNS-设置页与通用配置列表映射弹窗硬编码中文英文环境未本地化) | 批次 3 | `DnsPage`/`DnsEditors` 与 `ConfigListDialog`/`ConfigMapDialog` 全量硬编码中文，英文模式下与同批其他配置页明显割裂 | 低-中 | **否**（本仓重写配置页） / ➖ 不适用 / 否 / **本仓引入** | 已写测试复现，待修复 |
 
 ---
 
@@ -364,4 +370,68 @@
 3. **Providers 在线更新与本地侧载**：真机在含 HTTP 代理集与规则集的订阅中测试单条更新、全部同步与本地文件侧载，确认更新后代理页节点刷新。
 4. **连接 / 请求 / 日志实时观测**：开启代理访问网页，核对连接列表实时更新、单条断连与关闭全部、请求页跟随最新/暂停跟随、日志页搜索/导出日志文件至下载目录。
 5. **媒体与健康检测**：真机分别跑 GPT、YouTube、健康检测，验证切项与进页不自动开跑、取消即时停止、结果缓存独立。
+
+---
+
+## 批次 3：工具箱网络与规则设置全量基础功能排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：分应用访问控制（`AccessView` / `AccessControlPanel`）、智能暂停触发应用（`SmartPauseApplicationsPage`）、网络与 VPN（`NetworkPage` / `NetworkEditors`）、DNS（`DnsPage` / `DnsEditors`）、端口与局域网（`PortsPage` / `PortsEditors`）、高级设置与 YAML 工作室（`AdvancedPage` / `YamlStudioPage` / `ConfigScopePage`）、流量与规则（`TrafficRulesPage`）、家庭网络 Tailscale（`TailscaleSettings`）、Geo 资源管理（`ResourcesView` / `ResourceUpdatePlan` / `ResourceUpdateScheduler`）。
+- **自动化验证**：
+  - 既有相关套件：`network_page_test`、`dns_page_test`、`ports_page_test`、`advanced_page_test`、`config_scope_page_test`、`traffic_rules_page_test`、`tailscale_test`、`smart_pause_applications_test`、`yaml_studio_page_test`、`yaml_override_actions_test`、`yaml_patch_conflict_test`、`advanced_renewal_test`、`resource_update_plan_test`、`resource_binding_test`、`resource_scheduler_test`、`settings_contract_test`、`settings_edit_scope_test`、`settings_ui_test`（共 **181 项通过**）；
+  - 新增批次 3 基线与复现测试：[test/views/batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart)（**11 项通过**，覆盖主链路基线 + `STAB-015`~`STAB-020` 自动化复现）。
+- **确认主链路正常的部分**：
+  - `NetworkPage`（VPN/TUN、允许绕过、系统代理、智能暂停、嗅探、路由模式 `RouteMode` 中英文展示）、`PortsPage`（mixed-port 冲突校验、局域网认证账号掩码与校验）、`AdvancedPage`、`TrafficRulesPage`（模式切换、有效规则搜索与复制、规则集只读脱敏）、`TailscaleSettings`（轮询/防重入/目标网段与检测服务校验）、`YamlStudioPage`（差异对比、凭据脱敏还原、冲突提示）、`SmartPauseApplicationsPage`（不区分大小写搜索、权限刷新、重试加载）及 `ResourceUpdateScheduler`（单会话延迟调度与退避）。
+
+### STAB-015: 分应用代理搜索区分大小写且未去空白，首字母大写搜不到任何应用
+
+- **代码定位**：[lib/views/access.dart](../lib/views/access.dart#L313-L318)
+- **现象与复现**：过滤条件写作 `package.label.toLowerCase().contains(query) || package.packageName.contains(query)`，`query` 既未 `.toLowerCase()` 也未 `.trim()`。安卓输入法默认首字母大写（如输入 `Chrome`、`WeChat`、`YouTube`）或联想带尾随空格（`chrome `）时，对小写 `label` 的匹配恒为 `false`，直接返回空列表 `ApplicationsEmpty`。（对比本仓 `SmartPauseApplicationsPage` 已正确 `toLowerCase()`。）
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-015` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/views/access.dart` L404-405）｜上游已修 **是**（`main@3bd22c4:lib/views/access.dart` L369/L381 改用 `SearchQuery.whereMatches`）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-016: 分应用剪贴板导入未清洗回车与空行，污染列表并触发异常隐藏计数
+
+- **代码定位**：[lib/views/access.dart](../lib/views/access.dart#L200-L219)
+- **现象与复现**：`_importFormClipboard` 直接 `text.split('\n')` 写入列表，未去除 `\r`、首尾空格、空行与非法包名，且 `await Clipboard.getData` 后缺 `mounted` 检查。导入含 `\r\n` 或末尾换行的清单（如 `com.android.chrome\r\ncom.tencent.mm\r\n`）会写入 `["com.android.chrome\r", "com.tencent.mm\r", ""]`，全部无法匹配已装应用，同时在顶栏显示「已保留 3 个未显示的已选应用」。此外 `_exportToClipboard` 未 `await Clipboard.setData` 且无导出成功提示。
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-016` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/views/access.dart` L236-243）｜上游已修 **是**（`main@3bd22c4:lib/views/access.dart` L466-473 新增 `_parsePackageNames` 正则清洗）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大**（本仓 `preserveAccessSelection` 保留所有未显示条目，非法项不会再在保存时被裁切）。
+
+### STAB-017: 分应用关闭态下「全选」悬浮按钮仍可点击改写列表，且智能选择缺释放保护
+
+- **代码定位**：[lib/views/access.dart](../lib/views/access.dart#L113-L137), [L370-L386](../lib/views/access.dart#L370-L386)
+- **现象与复现**：分应用总开关关闭时，应用列表被 `DisabledMask` 置灰拦截，但 `floatingActionButton: _buildSelectedAllButton(...)` 位于 `DisabledMask` 外且未判断 `accessControl.enable`，点击仍会全选/清空列表并触发脏状态。另 `_intelligentSelected` 在 `await getChinaPackageNames()` 后未校验 `mounted`，且接口返回空时仍会全量覆写 `acceptList` 并清空 `rejectList`。
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-017` 已复现关闭态全选改写。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/views/access.dart` L434-437 / L87-109）｜上游已修 **是**（`main@3bd22c4:lib/views/access.dart` L392-404 按 `enable` 隐藏全选，L139-163 补 `mounted` 与隐藏项保留）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-018: Geo 资源编辑链接缺失「恢复默认」按钮、未裁剪空白且空提交静默无提示
+
+- **代码定位**：[lib/views/resources.dart](../lib/views/resources.dart#L218-L240), [L276-L348](../lib/views/resources.dart#L276-L348)
+- **现象与复现**：`UpdateGeoUrlFormDialog` 接收了 `defaultValue: defaultMap[item.key]` 却从未渲染重置按钮，用户改错镜像后无法在弹窗恢复默认；`_handleUpdate()` 未 `.trim()`，粘贴带首尾空格的合法 URL 会触发原始英文弹窗 `'Invalid url'`；清空后点提交仅 `if (url.isEmpty) return;`，静默无任何校验提示。
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-018` 已复现。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef:lib/views/resources.dart` L257-272 使用 `InputDialog(resetValue: defaultValue, validator: ...)`，功能完整）｜上游已修 **➖ 上游正常**（`main@3bd22c4` L671-686 仍用 `InputDialog`）｜继承 Mihomo **否**｜SlClash 引入 **是**（UI 改版重写弹窗时遗漏重置与表单校验）。
+
+### STAB-019: Geo 资源更新期间其余同步入口未禁用，点击即弹原始 `StateError`
+
+- **代码定位**：[lib/views/resources.dart](../lib/views/resources.dart#L144-L176), [lib/services/resources/resource_update_plan.dart](../lib/services/resources/resource_update_plan.dart#L159-L162)
+- **现象与复现**：`ResourceUpdatePlan.run()` 强制单并发，手动重入抛 `StateError('Resource update in progress')`。但 `ResourcesView` 仅对当前更新行传 `updating: true`，顶栏 `ResourceToolbar` 的全部同步按钮与其余 3 行同步按钮仍可点；用户点击即由 `globalState.safeRun(..., silence: false)` 弹出未本地化的原始异常提示。
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-019` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是**（本仓自研串行更新器与 UI 禁用态未联动）。
+
+### STAB-020: DNS 设置页与通用配置列表/映射弹窗硬编码中文，英文环境未本地化
+
+- **代码定位**：[lib/views/config/dns_page.dart](../lib/views/config/dns_page.dart), [dns_editors.dart](../lib/views/config/dns_editors.dart), [config_list_dialog.dart](../lib/views/config/config_list_dialog.dart), [config_map_dialog.dart](../lib/views/config/config_map_dialog.dart)
+- **现象与复现**：同批 `NetworkPage`、`PortsPage`、`AdvancedPage`、`TrafficRulesPage`、`TailscaleSettings` 均已通过 `settingsText(context, zh, en)` 支持中英文，但 `DnsPage`/`DnsEditors` 全量硬编码简体中文（如 `'追加系统 DNS'`、`'启用 DNS'`、`'解析模式'`、`'默认 DNS'`、`'请检查服务器地址'`），且 `ConfigListDialog`/`ConfigMapDialog`/`ConfigSourceBadge` 校验与徽标也硬编码中文，英文模式下出现中英割裂。
+- **自动化复现**：[batch3_network_config_audit_test.dart](../test/views/batch3_network_config_audit_test.dart) 中 `STAB-020` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是**（本仓配置页重构遗漏双语化）。
+
+### 批次 3 实机必测清单（Android 真机）
+
+1. **分应用访问控制**：真机打开分应用页，测试白/黑名单切换、开关关闭/开启、搜索中文与首字母大写英文应用、智能选择、剪贴板导出/导入、退出保存提醒及 VPN 重建后分流生效。
+2. **智能暂停触发应用与可信网络**：真机授权「使用情况访问权限」，勾选触发应用与添加家庭局域网 CIDR，验证切入目标应用暂停、离开 30 秒恢复及手动恢复保护。
+3. **网络/VPN、DNS、端口与高级覆写**：真机切换 TUN 栈、`route-mode`（绕过私有/自定义）、DNS Fake-IP/Redir-Host 与预设、修改 `mixed-port` 与局域网认证账号、在「配置 YAML」保存高级覆写并在运行中热生效。
+4. **Tailscale 家庭网络**：真机在规则模式下登录 Tailscale、绑定家庭 Wi-Fi（精确位置权限）、配置子网目标与服务探测，验证自动直连与注销。
+5. **Geo 资源更新**：真机点击单条与全部更新 GEOIP/GEOSITE/MMDB/ASN，核对文件时间戳刷新、自动更新周期持久化及自定义镜像 URL 生效。
+
 
