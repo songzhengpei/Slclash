@@ -34,6 +34,11 @@
 | [STAB-007](#stab-007-编辑器外部导入无容错且选区菜单在-build-期同步移除-Overlay) | 批次 1 | 编辑器从 URL/文件导入无异常与编码兜底；选区工具栏在 `build` 期同步 `OverlayEntry.remove()` | 中 | 是 / **是**（`main` 替换编辑器框架） / 否 / 否 | 已代码确认，待修复 |
 | [STAB-008](#stab-008-自定义覆写图标页与成员增删存在流异常释放后写入及快返丢修改) | 批次 1 | 组图标预览流无 `onError`、防抖回调缺 `mounted` 检查、系统返回丢弃输入；成员增删快速返回丢失 | 中 | 是 / **是**（`main` 重写 `icon.dart` 等） / 否 / 否 | 已代码确认，待修复 |
 | [STAB-009](#stab-009-订阅导入导出边界URL-输入框拒绝-clash-链接导出缺-yaml-后缀且未净化文件名) | 批次 1 | URL 导入框拒绝 `clash://install-config` 链接；导出缺 `.yaml` 与文件名净化；`Picker.pickerFile` 用 `.first` | 低-中 | 导出与 URL 框继承 / 部分（`main` 的 `picker` 与 `add.dart` 已改） / 否 / `pickerFile` 的 `.first` 系本仓引入 | 已写测试复现（`clash://`），待修复 |
+| [STAB-010](#stab-010-代理集与规则集更新未传-showLoading-导致无加载态不锁按钮且-updatingKey-跨类型冲突) | 批次 2 | 更新代理集/规则集未传 `showLoading: true`，加载动画永远不转且允许重复并发点击；`updatingKey` 跨 Proxy/Rule 冲突；仅 File 时仍显同步按钮 | **高** | 是 / **是**（`main` 已传 `showLoading: true`） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-011](#stab-011-日志同秒条目-Key-重复且正式版多选日志级别筛选恒为空) | 批次 2 | `LogItem` 用秒级 `Key(log.dateTime)` 导致同秒多条日志 Key 重复；非 Beta 正式版多选 2 个日志级别筛选必返回空列表 | **高** | 是 / **是**（`main` 移除 `Key(log.dateTime)` 并重构筛选） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-012](#stab-012-连接页关闭全部未-await-单条关闭缺容错与刷新丢帧且-IP-搜索未裁剪空白) | 批次 2 | 连接页「关闭全部」未 `await closeConnections()` 即刷列表；单条断连缺异常兜底且轮询中会跳过强刷；搜索目标 IP 未 `trim()` | 中 | 主体继承 / 部分重构 / 否 / `force` 强刷受 `_isUpdating` 拦截系本仓引入 | 已写测试复现（IP 搜索），待修复 |
+| [STAB-013](#stab-013-批量测速-batch100-实际全并发测速锁缺-finally-及仪表盘节点弹窗状态静态快照) | 批次 2 | `delayTest` 先 `.map().toList()` 立即全量启动使 `.batch(100)` 失效；分组/弹窗测速缺 `try/finally` 异常永久锁死；仪表盘节点弹窗持静态快照 | 中 | `delayTest` 与 `isLock` 继承 / **是**（`main` 重构测速） / 否（Go `mBatch(50)` 兜底） / 仪表盘节点弹窗快照系本仓引入 | 已写测试复现，待修复 |
+| [STAB-014](#stab-014-代理列表偏移跨源索引风险仪表盘选择器静态快照与出口卡片英文环境显示中文) | 批次 2 | 代理页 `_getGroupOffset` 跨源索引无越界保护；仪表盘订阅/代理组弹窗持静态快照；出口卡片 `exitCountryName` 在英文界面仍显示中文 | 低-中 | `_getGroupOffset` 继承 / **是**（`main` 移除 `_headerOffset`） / 否 / 仪表盘弹窗与出口卡片系本仓引入 | 已写测试复现（出口卡片），待修复 |
 
 ---
 
@@ -239,3 +244,124 @@
 3. **本地文件导入与导出**：通过 Android SAF 选择 `.yaml`/`.yml`/大文件导入；对名称含中文、空格或 `/` 的订阅执行「导出文件」，确认文件管理器中文件名与扩展名正常且内容完整。
 4. **订阅编辑与在线更新**：真机上修改有效 URL、修改为无效/断网 URL 观察错误提示与列表状态；点击「手动更新全部」与单条更新确认无并发卡死。
 5. **自定义覆写与脚本覆写端到端生效**：真机启用脚本覆写（验证 QuickJS 执行）与自定义覆写（新增代理组/规则后点「预览」与实际启动 VPN），核实代理页节点组确实按覆写生效。
+
+---
+
+## 批次 2：主控、代理与活动观测全量基础功能排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：仪表盘（Hero 启停/智能暂停/模式切换/顶部订阅与代理组/节点弹窗、Bento 模块展示与编辑、流量详情、出口与延迟探测）、代理页（分组展开/折叠/吸顶、单/双列切换、节点切换与 `unfix`、单节点与整组测速、恢复订阅默认、媒体/健康检测）、代理集与规则集（Providers 更新与侧载）、活动观测（连接列表与断连、请求记录、日志筛选与导出）。
+- **自动化验证**：
+  - 既有相关套件：`test/views/activity_test.dart`、`test/views/logs_test.dart`、`test/views/requests_test.dart`、`test/views/connection/`、`test/views/proxies/`、`test/views/dashboard/`（共 **301 项通过**）；
+  - 新增批次 2 基线与复现测试：[test/views/batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart)（覆盖主链路基线 + `STAB-010`~`STAB-014` 自动化复现）。
+- **确认主链路正常的部分**：
+  - 仪表盘 Hero 会话状态机（`HeroSession.resolve` / `HeroStartAttempt`）、模式防回跳保护（`HeroModeSegmentedControl`）与 Bento 编辑/撤销/保存流转；
+  - 代理页分组切换、单/双列布局、媒体检测并发上限与取消/缓存隔离；
+  - 连接/请求页前后台与挂起态轮询启停门控（`shouldRefreshConnectionsView` / `RequestsView._syncSampling`）；
+  - 请求页去重追加与自动跟随底部开关（`FollowActivityButton`）。
+
+---
+
+### STAB-010: 代理集与规则集更新未传 `showLoading`，导致无加载态、不锁按钮且 `updatingKey` 跨类型冲突
+
+- **代码定位**：
+  - [lib/views/proxies/providers.dart](../lib/views/proxies/providers.dart#L51-L58), [L138-L181](../lib/views/proxies/providers.dart#L138-L181), [L300-L375](../lib/views/proxies/providers.dart#L300-L375)
+  - [lib/providers/actions/proxies_action.dart](../lib/providers/actions/proxies_action.dart#L1344-L1377)
+  - [lib/models/core.dart](../lib/models/core.dart#L176-L178)
+- **现象与复现**：
+  1. **更新按钮无加载态且不防重入**：`ProxiesAction.updateProvider` 默认 `bool showLoading = false`，但单条更新（`ProviderItem._handleUpdateProvider`）与全部更新（`refreshAllProviders`）**均未传入 `showLoading: true`**；而 `_ProviderActionDock` 依赖 `isUpdatingProvider(updatingKey)` 控制旋转动画与按钮禁用（`enabled: !loading`）。用户点击更新后界面毫无反馈，且可反复点击触发并发重复更新。
+  2. **`updatingKey` 跨类型冲突**：`ExternalProvider.updatingKey` 仅拼接 `'provider_$name'` 未包含 `type`；当配置同时存在同名的 `Proxy` 与 `Rule` Provider（Mihomo 合法配置）时，加载态会互相覆盖。
+  3. **仅本地文件 Provider 时仍显示同步全部按钮**：所有 Provider 均为 `vehicleType == 'File'` 时，顶栏仍显示 Sync 按钮，点击后静默无反应；另 `_handleSideLoadProvider` 使用默认 `safeRun(silence: true)`（仅轻提示），与在线更新的弹窗提示不一致。
+- **自动化复现**：[batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart) 中 `STAB-010` 已复现 `updatingKey` 冲突与纯 `File` 列表仍展示同步按钮。
+- **四维来源归属**：
+  - 继承上游 FlClash：**是**（`51e24ef:providers.dart` 未传 `showLoading: true`，`updatingKey` 同样为 `'provider_$name'`）
+  - 上游 FlClash 是否已修：**是（`showLoading` 已修）**（`main@3bd22c4:lib/views/proxies/providers.dart` L44/L153/L420 均已改为 `showLoading: true`；`updatingKey` 上游仍未区分 `type`）
+  - 继承 Mihomo 内核：**否**
+  - 本仓 SlClash 引入：**否**
+
+---
+
+### STAB-011: 日志同秒条目 `Key` 重复，且正式版多选日志级别筛选恒为空
+
+- **代码定位**：
+  - [lib/views/logs.dart](../lib/views/logs.dart#L190-L205)（`LogItem(key: Key(log.dateTime), ...)`）
+  - [lib/common/datetime.dart](../lib/common/datetime.dart#L41-L43)（`showFull` 仅精确到秒）
+  - [lib/models/common.dart](../lib/models/common.dart#L136-L138), [L174-L184](../lib/models/common.dart#L174-L184)（`LogsStateExt.list`）
+- **现象与复现**：
+  1. **同秒日志产生重复 Widget `Key`**：`Log.dateTime` 通过 `DateTime.now().showFull` 截断为秒级字符串（`YYYY-MM-DD HH:mm:ss`），`LogsView` 直接将其作为 `SuperListView.builder` 子项的 `Key(log.dateTime)`；启动或高流量期同一秒内产生多条日志时，列表同级节点出现重复 Key，引发 Flutter 框架键冲突与复用异常。
+  2. **非 Beta 正式版多选级别筛选恒为空**：在正式版（`BetaDiagnostics.available == false`）中，点击日志级别标签会追加到 `keywords`；`LogsStateExt.list` 使用 `{logLevelName}.containsAll(keywords)`，单元素集合不可能同时包含两个级别（如 `['info', 'warning']`），导致多选后日志列表必然全空；且 `query` 未 `trim()`。
+- **自动化复现**：[batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart) 中 `STAB-011a` 与 `STAB-011b` 已稳定复现。
+- **四维来源归属**：
+  - 继承上游 FlClash：**是**（`51e24ef:lib/views/logs.dart` L146 与 `lib/models/common.dart` L180 完全一致）
+  - 上游 FlClash 是否已修：**是**（`main@3bd22c4:lib/views/logs.dart` 已移除 `Key(log.dateTime)`，并重构了日志过滤逻辑）
+  - 继承 Mihomo 内核：**否**
+  - 本仓 SlClash 引入：**否**
+
+---
+
+### STAB-012: 连接页「关闭全部」未 `await`、单条断连缺容错与强刷受阻，且 IP 搜索未裁剪空白
+
+- **代码定位**：
+  - [lib/views/connection/connections.dart](../lib/views/connection/connections.dart#L60-L63), [L160-L186](../lib/views/connection/connections.dart#L160-L186)
+  - [lib/models/common.dart](../lib/models/common.dart#L196-L217)（`TrackerInfosStateExt.list`）
+- **现象与复现**：
+  1. 点击连接页菜单「全部关闭」时，`coreController.closeConnections();` 未加 `await` 即调用 `await _updateConnections(force: true)`，导致在 `:remote` 尚未关完连接前就拉回旧快照，且关闭异常未捕获。
+  2. 单条断连 `_handleBlockConnection(id)` 未包裹 `try/catch`；且当 1 秒轮询恰好在途（`_isUpdating == true`）时，`_updateConnections(force: true)` 直接被 `if (_isUpdating) return;` 拦截，丢失强制刷新。
+  3. `TrackerInfosStateExt.list` 中 `destinationIPText.contains(lowQuery)` 错用未 `trim()` 的 `lowQuery`（其余字段均用 `lowerQuery`），手机输入法搜索 IP 末尾带空格（如 `'1.1.1.1 '`）时无法匹配。
+- **自动化复现**：[batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart) 中 `STAB-012` 已复现 IP 尾随空格搜索失效。
+- **四维来源归属**：
+  - 继承上游 FlClash：**主体继承**（未 `await closeConnections()` 与 `destinationIPText.contains(lowQuery)` 均继承自 `51e24ef`）
+  - 上游 FlClash 是否已修：**是（`main@3bd22c4` 已重构连接与筛选模型）**
+  - 继承 Mihomo 内核：**否**
+  - 本仓 SlClash 引入：**`_isUpdating` 拦截 `force: true` 强刷系本仓连接页轮询改造引入**
+
+---
+
+### STAB-013: 批量测速 `.batch(100)` 实际全并发、测速锁缺 `try/finally` 及仪表盘节点弹窗状态静态快照
+
+- **代码定位**：
+  - [lib/views/proxies/common.dart](../lib/views/proxies/common.dart#L172-L211)（`delayTest`）
+  - [lib/views/proxies/proxy_list_header.dart](../lib/views/proxies/proxy_list_header.dart#L45-L50)（`_ListHeaderState._delayTest`）
+  - [lib/views/dashboard/widgets/hero_node_sheet.dart](../lib/views/dashboard/widgets/hero_node_sheet.dart#L33-L38), [L59-L69](../lib/views/dashboard/widgets/hero_node_sheet.dart#L59-L69), [L196-L209](../lib/views/dashboard/widgets/hero_node_sheet.dart#L196-L209)
+  - [lib/views/proxies/proxy_delay_pill.dart](../lib/views/proxies/proxy_delay_pill.dart#L79), [L135](../lib/views/proxies/proxy_delay_pill.dart#L135)
+- **现象与复现**：
+  1. **`.batch(100)` 形同虚设**：`delayTest` 先执行 `proxies.map<Future>((proxy) async { await proxyDelayTest(...); }).toList()` 再调用 `.batch(100)`。Dart 中 `async` 闭包在 `.map().toList()` 时即刻启动全部 Future，大节点订阅（如 300 节点）会瞬间发出 300 次 `setDelay(0)` 状态更新与 300 次 Binder IPC（仅靠 Go 侧 `mBatch(50)` 队列兜底）。
+  2. **异常永久锁死**：代理组头 `_ListHeaderState._delayTest` 与仪表盘节点弹窗 `_DashboardNodeSelectionSheetState._delayTest` 均未包 `try/finally`，一旦 `delayTest` 抛错，`isLock` / `_isDelayTesting` 永不复位；此外吸顶头与列表头未共享 `isLock`，单节点 `ProxyDelayPill` 在 `delay == 0` 加载中仍可重复点击。
+  3. **仪表盘节点弹窗持静态快照**：`DashboardNodeSelectionSheet` 将 `group` 与 `currentProxyName` 作为构造参数静态传入，测速后自动测速组切换或后台变更不会实时更新弹窗内的高亮选中项与列表。
+- **自动化复现**：[batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart) 中 `STAB-013` 已验证弹窗静态选中状态。
+- **四维来源归属**：
+  - 继承上游 FlClash：**部分继承**（`delayTest` 的 `.map().toList()` + `.batch(100)` 与 `ListHeader.isLock` 缺 `finally` 均继承自 `51e24ef`）
+  - 上游 FlClash 是否已修：**是**（`main@3bd22c4` 已移除旧 `delayTest` / `isLock` 实现）
+  - 继承 Mihomo 内核：**否**（Go 包装层 `core/common.go` 使用 `mBatch(50)` 做了最终并发上限）
+  - 本仓 SlClash 引入：**仪表盘节点弹窗静态快照与缺 `finally` 系本仓新增仪表盘弹窗时引入**
+
+---
+
+### STAB-014: 代理列表偏移跨源索引风险、仪表盘选择器静态快照与出口卡片英文环境显示中文
+
+- **代码定位**：
+  - [lib/views/proxies/list.dart](../lib/views/proxies/list.dart#L312-L345), [L463-L473](../lib/views/proxies/list.dart#L463-L473)（`_getGroupOffset` / `_handleChange`）
+  - [lib/views/dashboard/widgets/hero_selectors.dart](../lib/views/dashboard/widgets/hero_selectors.dart#L80-L129), [L184-L230](../lib/views/dashboard/widgets/hero_selectors.dart#L184-L230)
+  - [lib/views/dashboard/widgets/exit_tile.dart](../lib/views/dashboard/widgets/exit_tile.dart#L108-L109) & [exit_labels.dart](../lib/views/dashboard/widgets/exit_labels.dart#L282-L285)
+- **现象与复现**：
+  1. `ProxiesListView._getGroupOffset()` 在 `getCurrentGroups()` 中查下标，却直接用该下标访问基于 `_sectionState.groups` 计算的 `_headerOffset[index]` 且无越界保护；分组切换或刷新瞬间存在 `RangeError` 风险。
+  2. 仪表盘顶部的订阅选择弹窗与代理组选择弹窗均直接传入打开瞬间的静态 `profiles` / `groups` 列表，弹窗打开期间若发生自动刷新、删除或模式切换不会刷新列表。
+  3. 仪表盘出口卡片（`_ExitTile`）调用 `exitCountryName(countryCode)` 始终返回简体中文国家名（如 `'新加坡'`、`'美国'`），在英文界面下出现中英混杂。
+- **自动化复现**：[batch2_dashboard_proxies_activity_audit_test.dart](../test/views/batch2_dashboard_proxies_activity_audit_test.dart) 中 `STAB-014` 已复现 `exitCountryName` 忽略语言环境。
+- **四维来源归属**：
+  - 继承上游 FlClash：**`_getGroupOffset` 继承自 `51e24ef:lib/views/proxies/list.dart` L204**
+  - 上游 FlClash 是否已修：**是（`main@3bd22c4` 已移除 `_headerOffset` 数组索引）**
+  - 继承 Mihomo 内核：**否**
+  - 本仓 SlClash 引入：**仪表盘选择器静态快照与出口卡片中文硬编码系本仓 Bento 仪表盘改造引入**
+
+---
+
+### 批次 2 实机必测清单（Android 真机）
+
+1. **仪表盘核心闭环**：真机点击启停 VPN、切换 Rule/Direct/Global 模式、切换顶部订阅与代理组/节点、测试出口 IP 与延迟探测刷新及 Bento 布局拖拽保存。
+2. **代理页与大订阅测速**：含 100+ 节点的真实订阅展开分组、点击单节点测速与整组测速（含吸顶状态点击）、切换单/双列与排序（默认/延迟/名称）、`URLTest`/`Fallback` 固定节点后再次点击取消固定（`unfix`）及「恢复订阅默认」。
+3. **Providers 在线更新与本地侧载**：真机在含 HTTP 代理集与规则集的订阅中测试单条更新、全部同步与本地文件侧载，确认更新后代理页节点刷新。
+4. **连接 / 请求 / 日志实时观测**：开启代理访问网页，核对连接列表实时更新、单条断连与关闭全部、请求页跟随最新/暂停跟随、日志页搜索/导出日志文件至下载目录。
+5. **媒体与健康检测**：真机分别跑 GPT、YouTube、健康检测，验证切项与进页不自动开跑、取消即时停止、结果缓存独立。
+
