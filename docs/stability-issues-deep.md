@@ -25,6 +25,10 @@
 | [STAB-040](#stab-040-AppPlugin-吞掉未知-ActivityResult通知权限挂起无释放且应用列表永久无锁缓存) | 批次 8 | `onActivityResult` 对未知 `requestCode` 无条件 `return true` 吞掉其它插件回调；Activity 卸载不释放通知权限等待导致 VPN 启动锁死；`packages` 永不刷新且并发无锁 | **高** | 部分（`packages` 缓存继承 `51e24ef`） / ➖ 回调吞没为本仓引入 / 否 / **本仓新增权限逻辑引入** | 已写测试复现，待修复 |
 | [STAB-041](#stab-041-双进程解绑与插件协程生命周期隐患无防护-unbindService与-Scope-泄漏) | 批次 8 | `Ext.bindServiceFlow` 主线程 `unbindService` 无 `runCatching`；`ServicePlugin` 脱离引擎不取消 `CoroutineScope` 且 `handleSyncState` 强解包无兜底；`TempActivity` 泄漏协程域 | 中-高 | 部分（`unbindService` 继承 `51e24ef`） / ➖ `ServicePlugin` 上游正常 `cancel` / 否 / **本仓删掉 `cancel()` 并引入 `TempActivity`** | 已写测试复现，待修复 |
 | [STAB-042](#stab-042-SuspendModule-漏监听-Doze-广播且-TileService-后台非原子访问-qsTile) | 批次 8 | `SuspendModule` 仅监听亮/灭屏未监听 `ACTION_DEVICE_IDLE_MODE_CHANGED`，进入 Doze 时无法挂起内核；`TileService` 在 `Dispatchers.Default` 非原子读写 `qsTile` | 中 | 否（`51e24ef` 有 Doze 监听且用 `qsTile?.apply`） / ➖ 上游正常 / 否 / **本仓改造引入** | 已写测试复现，待修复 |
+| [STAB-043](#stab-043-Go-异步-goroutine-与-updateConfigLocked-缺-recover-与空指针强转防护) | 批次 9 | `handleChangeProxy`、`quickSetup`、`handleGetCountryCode` 派生 goroutine 无 `recover()`，且 `*params.GroupName`/`*params.ProxyName`/`group.(*adapter.Proxy)`/`currentConfig.General` 无判空，可击穿 `:remote` 进程 | **高** | 是（`51e24ef:core/hub.go`、`common.go`、`lib.go`） / **是**（`main` 重写内核架构） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-044](#stab-044-handleStartLog-与-handleStopLog-无锁读写全局-logSubscriber-存在数据竞争与重复关闭崩溃) | 批次 9 | 全局 `logSubscriber` 在并发 `invokeAction` 协程间无互斥锁读写，快速切换日志页/前后台可触发数据竞争与重复 `log.UnSubscribe` 崩溃 | **高** | 是（`51e24ef:core/hub.go` L35,L412-436） / **是**（`main` 重写内核架构） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-045](#stab-045-handleMaterializeProfileSnapshot-调用完整-configParse-却从不关闭-Providers-持续泄漏后台协程) | 批次 9 | 离线快照直接调用 `config.Parse(buf)` 却从不 `Close()` `cfg.Providers`/`cfg.RuleProviders`，也不隔离 `tailscale`/`easytier`/`rematch`，持续泄漏后台拉取/测活协程 | **高** | 否 / ➖ 不适用 / 否（`config.Parse` 启动 Provider 属内核常态） / **本仓新增离线快照引入** | 已写测试复现，待修复 |
+| [STAB-046](#stab-046-handleGetProxies-与-handleAsyncTestDelay-缺空-Provider-防护与零超时兜底及补丁维护面提示) | 批次 9 | `handleGetProxies`/`handleAsyncTestDelay` 遍历 `providers` 漏判 `p == nil`，延迟测试无 `Timeout <= 0` 兜底与 `recover()`；11 补丁中 `protocol-network-handover.patch`（69 KB）升级面最宽 | 中 | 部分（`handleAsyncTestDelay` 继承 `51e24ef`） / **是**（`main` 重写） / 否 / `handleGetProxies` Provider 遍历与 11 补丁为本仓新增 | 已写测试复现，待修复 |
 
 ---
 
@@ -227,6 +231,60 @@
 2. **文件/相册回调不被吞没**：冷启动后先触发任意插件文件选择或相册扫码，再触发 VPN 授权弹窗与取消，验证所有 `ActivityResult` 均正常返回不卡死。
 3. **通知权限弹窗旋转/返回**：Android 13+ 首次点启动弹出通知权限框时按 Home 或旋转屏幕再切回，验证后续点启动是否被 `pendingStartEpoch` 永久锁死。
 4. **通知栏与快捷磁贴反复切换**：连点 Quick Settings 磁贴开关 10 次、划掉通知栏并测试停止按钮，验证无 `Service not registered` 或 `TileService` 崩溃。
+
+---
+
+## 批次 9：Go 内核包装层与 11 个 Mihomo 补丁排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：Go 包装层与 CGO 桥接（[core/hub.go](../core/hub.go)、[core/action.go](../core/action.go)、[core/action_callback.go](../core/action_callback.go)、[core/common.go](../core/common.go)、[core/lib.go](../core/lib.go)、[core/bride.go](../core/bride.go)、[core/dns_handover.go](../core/dns_handover.go)、[core/media_check.go](../core/media_check.go)、[core/media_batch.go](../core/media_batch.go)、[core/media_offline.go](../core/media_offline.go)、[core/proxy_select.go](../core/proxy_select.go)、[core/platform/procfs.go](../core/platform/procfs.go)、[core/tun/tun.go](../core/tun/tun.go)）、JNI 桥接（[android/core/src/main/cpp/core.cpp](../android/core/src/main/cpp/core.cpp)）与全部 11 个 Mihomo 补丁（[core/patches/mihomo/README.md](../core/patches/mihomo/README.md)、[mihomo_patcher.dart](../plugins/setup/buildkit/build_tool/lib/src/mihomo_patcher.dart)）。
+- **自动化验证**：
+  - 注：当前容器环境未检出 `core/Clash.Meta` 子模块，故 `go test ./...` 无法编译依赖 `github.com/metacubex/mihomo` 的包；仓库级补丁清单、哈希与顺序已通过 `scripts/check_repo_health.py` 校验（`PASS: 11 patches`）；
+  - 新增批次 9 审计测试：[test/batch9_go_core_patches_audit_test.dart](../test/batch9_go_core_patches_audit_test.dart)（**7 项通过**，覆盖 11 补丁对齐校验 + 基线 + `STAB-043`~`STAB-046` 复现）。
+- **确认主链路正常的部分**：
+  - C++ JNI（[core.cpp](../android/core/src/main/cpp/core.cpp)）对 `getTraffic*` 返回的 `C.CString` 均正确 `free_string`，局部引用与全局引用释放完整；
+  - `action_callback.go` 以 `sync.Once` + 190s 兜底保证单次回调与 JNI 引用释放；`media_batch.go` / `media_offline.go` 正确隔离离线探测、限制并发（`mediaWorkerLimit = 10`）并主动 `Close()` 内联 Provider；
+  - 11 个 Mihomo 补丁均附独立 Go 单测与明确退出条件，其中 `vpn-runtime-hooks.patch`、`dns-network-handover.patch`（按 `NetworkGeneration` 惰性失效缓存、singleflight 及 DoH/DoT/DoQ 连接）、`mixed-listener-startup.patch` 与 `https-redirect-guard.patch` 边界处理扎实。
+
+### STAB-043: Go 异步 goroutine 与 `updateConfigLocked` 缺 `recover()` 与空指针/强转防护
+
+- **代码定位**：[core/hub.go](../core/hub.go#L260-L299)（及 L638-649）、[core/lib.go](../core/lib.go#L270-L279)、[core/common.go](../core/common.go#L219-L221)
+- **现象与复现**：`handleAction()` 虽有顶层 `defer recover()`，但 `handleChangeProxy()`、`handleGetCountryCode()` 与 CGO 导出 `quickSetup()` 均派生独立 `go func()` 且**未加 `defer recover()`**。其中 `handleChangeProxy()` 未判空直接解引用 `*params.GroupName` / `*params.ProxyName` 并无检查强转 `group.(*adapter.Proxy)`；`updateConfigLocked()` 未判 `currentConfig == nil` 直接读取 `currentConfig.General`；`handleGetCountryCode()` 未判 `net.ParseIP(ip) == nil`。任一异常调用均可引发未捕获 Go panic 直接击穿 `:remote` VPN 进程。
+- **自动化复现**：[batch9_go_core_patches_audit_test.dart](../test/batch9_go_core_patches_audit_test.dart) 中 `STAB-043` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:core/hub.go`、`common.go`、`lib.go` 一致）｜上游已修 **是**（`main` 已整体重写内核架构）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-044: `handleStartLog` 与 `handleStopLog` 无锁读写全局 `logSubscriber`，存在数据竞争与重复关闭崩溃
+
+- **代码定位**：[core/hub.go](../core/hub.go#L38)、[L586-L636](../core/hub.go#L586-L636)（对比 [core/lib.go](../core/lib.go#L30-L31) `eventListenerLock`）
+- **现象与复现**：`invokeAction` 每次调用都在新 goroutine 中分发。`handleStartLog()` 与 `handleStopLog()` 对包级变量 `logSubscriber` 的判空、反订阅（`log.UnSubscribe`）与赋值**完全无互斥锁保护**。高频切换日志页或前后台状态切换时易触发 Go 数据竞争，并对同一订阅 channel 执行两次 `log.UnSubscribe` 导致关闭已关闭 channel 崩溃。
+- **自动化复现**：[batch9_go_core_patches_audit_test.dart](../test/batch9_go_core_patches_audit_test.dart) 中 `STAB-044` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:core/hub.go` L35, L412-436 一致）｜上游已修 **是**（`main` 已整体重写内核架构）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-045: `handleMaterializeProfileSnapshot` 调用完整 `config.Parse` 却从不关闭 `Providers`，持续泄漏后台协程
+
+- **代码定位**：[core/hub.go](../core/hub.go#L754-L838)（对比 [core/media_offline.go](../core/media_offline.go#L200-L222)）
+- **现象与复现**：`media_offline.go` 在离线解析时特意剔除 `health-check`、`defer Close()` 并通过 `isolatedMediaAdapter` 拦截会注册全局 DNS 客户端的 `tailscale`/`easytier`/`rematch`。而 `handleMaterializeProfileSnapshot()` 直接调用完整 `config.Parse(buf)` 解析离线配置以读取代理组快照，返回后**从未关闭 `cfg.Providers` 与 `cfg.RuleProviders`**，导致每次快照物化都在 `:remote` 进程中永久泄漏 Mihomo 定时拉取与健康检查后台 goroutine 及定时器。
+- **自动化复现**：[batch9_go_core_patches_audit_test.dart](../test/batch9_go_core_patches_audit_test.dart) 中 `STAB-045` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**（`config.Parse` 启动 Provider 属标准行为，调用方需负责清理）｜SlClash 引入 **是（本仓新增离线快照接口引入）**。
+
+### STAB-046: `handleGetProxies` / `handleAsyncTestDelay` 缺空 Provider 防护与零超时兜底（附 11 补丁维护面审计）
+
+- **代码定位**：[core/hub.go](../core/hub.go#L161-L168)、[L360-L423](../core/hub.go#L360-L423)、[core/patches/mihomo/](../core/patches/mihomo/README.md)
+- **现象与复现**：
+  1. `handleGetProxies()`（L162）与 `handleAsyncTestDelay()`（L381）遍历 `tunnel.Providers()` 时均漏判 `if p == nil`，与同文件 `proxiesCacheSourcesChanged`（L227）及 `media_batch.go`（L206）不一致。
+  2. `handleAsyncTestDelay()` 的 `mBatch.Go` 回调缺 `recover()`，且 `time.Duration(params.Timeout)` 未处理 `Timeout <= 0`（传入 0 会立即超时返回 `-1`）。
+  3. 11 个补丁中 `protocol-network-handover.patch`（69 KB，横跨 14+ 协议）与 `provider-commit-guard.patch`（21 KB）升级冲突面最广，后续升级 Mihomo 时需严格按 [docs/mihomo-upgrade.md](mihomo-upgrade.md) 逐项复核能否随上游退场。
+- **自动化复现**：[batch9_go_core_patches_audit_test.dart](../test/batch9_go_core_patches_audit_test.dart) 中 `STAB-046` 已复现。
+- **四维来源归属**：继承 FlClash **部分**（`handleAsyncTestDelay` 继承 `51e24ef`）｜上游已修 **是**（`main` 重写内核）｜继承 Mihomo **否**｜SlClash 引入 **部分（`handleGetProxies` Provider 遍历与 11 补丁为本仓新增）**。
+
+### 批次 9 实机与集成必测清单（Android 真机 / 带子模块环境）
+
+1. **带 Mihomo 子模块全量 `go test`**：在检出并打好 11 个补丁的 `core/Clash.Meta` 环境中运行 `scripts/validate_mihomo_core.sh` 与 `go test -race ./...`，重点抓 `handleStartLog`/`handleStopLog` 并发竞态。
+2. **日志页高频进出压测**：在真机连续 20 次快速切换日志页与前后台，观察 `:remote` 进程是否出现 panic 或日志流断联。
+3. **含 Provider 订阅反复快照物化**：在未启动 VPN 时反复预览/切换含 `proxy-providers` 的订阅 10 次，通过 `adb shell` / `getMemory` 观测 `:remote` 内存与 goroutine 数量是否持续增长。
+4. **热更新与切节点异常边界**：验证配置未就绪时触发热设置更新、空字段切换节点时 `:remote` 进程不崩溃并能正常返回错误。
+
 
 
 
