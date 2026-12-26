@@ -13,6 +13,10 @@
 | [STAB-028](#stab-028-启动初始化在免责声明同意前抢跑联网且拒接后仍标-isAttach-为真) | 批次 5 | `_initApp()` 在 `handleDisclaimer()` 前先触发订阅自动更新与版本检查；免责声明返回 `false` 时 `attach()` 仍设 `isAttach = true` | 中-高 | 是（`51e24ef:state.dart` L316-325） / **是**（`main` 重构启动序） / 否 / 本仓 `attach()` 记账放大 | 已写测试复现，待修复 |
 | [STAB-029](#stab-029-BackBlock-用单一布尔值嵌套-SystemBackBlock-卸载其一即提前解锁返回) | 批次 5 | `BackBlock` 非引用计数，嵌套 `SystemBackBlock` 卸载内层即把 `backBlockProvider` 置 `false`；`dispose` 帧回调无容器存活检查 | 中 | 是（`51e24ef`） / **是**（`main` 移除 `SystemBackBlock`） / 否 / 否 | 已写测试复现，待修复 |
 | [STAB-030](#stab-030-订阅-20-分钟定时更新缺异常兜底与-mounted-检查) | 批次 5 | `Application._autoUpdateProfilesTask` 单次异常即永久断链；`dispose` 后异步完成仍续期泄露新定时器 | 中 | 是（`51e24ef:application.dart` L85-90） / 部分（`main` 补了 `mounted` 检查） / 否 / 否 | 已代码确认，待修复 |
+| [STAB-031](#stab-031-JS-覆写引擎每次执行泄漏-QuickJS-原生运行时且缺少返回值类型保护) | 批次 6 | `handleEvaluate` 每次创建 `getJavascriptRuntime()` 从不 `dispose()`，反复应用/刷新配置持续泄漏原生内存；非 `Map` 返回值直抛 `TypeError` | **高** | 是（`51e24ef:javascript.dart` 完全一致） / **是**（`main` 移除该文件） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-032](#stab-032-配置合成管道缺少异常-YAML-类型防护导致抛出原始-TypeErrorNoSuchMethodError) | 批次 6 | `synthesizeEffectiveConfig` 与 `_makeRealProfileTask` 对 `dns`/`nameserver`/`proxy-providers`/`sniffer`/`listeners`/`rules` 多处未校验直接强转或下标索引 | **高** | 部分（`rules` 强转继承 `51e24ef:task.dart` L224） / **是**（`main` 重构） / 否 / **管道主体为本仓新增** | 已写测试复现，待修复 |
+| [STAB-033](#stab-033-批量更新订阅无单条错误隔离且并发更新-finally-误清活跃加载态) | 批次 6 | `updateProfiles()` 串行无 `try/catch`，首条失败即中断后续全部订阅；`updateProfile()` `finally` 无条件清 `isUpdatingProvider` 覆盖并发更新加载态 | 中-高 | 是（`51e24ef:action.dart` L885-911） / **是**（`main` `profiles.dart` L138 补 `catchError`） / 否 / 否 | 已写测试复现，待修复 |
+| [STAB-034](#stab-034-标准覆写规则-MATCH-占位符在无-MATCH-兜底订阅中落盘为无效目标) | 批次 6 | 订阅不含 `MATCH` 规则时，`addedRules` 中目标为 `MATCH` 的占位规则无法替换，原样落盘 `...,MATCH` 导致内核校验拒载 | 中 | 是（`51e24ef:task.dart` L227-261） / **是**（`main` 重构规则合成） / 否（内核拒绝未知目标属预期） / 否 | 已写测试复现，待修复 |
 
 ---
 
@@ -66,3 +70,53 @@
 2. **暗色模式系统栏**：切换深色模式，检查首页与二级页顶部状态栏（时间/电量/信号）与底部导航栏图标是否清晰可见。
 3. **首次启动与前后台恢复**：清除数据首次打开，核对免责声明同意前无弹窗抢跑；开启 VPN 后杀 UI 进程或切后台 5 分钟返回，核对 UI 与 `:remote` 会话自动对齐。
 4. **扫码页权限与相册**：拒绝相机权限后用「从相册选择」扫订阅二维码；授权相机后切后台再返回验证相机正常恢复。
+
+---
+
+## 批次 6：配置合成、订阅刷新与覆写引擎排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：配置合成与差异引擎（[config_pipeline.dart](../lib/services/mihomo_config/config_pipeline.dart)、[config_overrides.dart](../lib/services/mihomo_config/config_overrides.dart)、[effective_config.dart](../lib/services/mihomo_config/effective_config.dart)、[runtime_config_patch.dart](../lib/services/mihomo_config/runtime_config_patch.dart)、[source_config.dart](../lib/services/mihomo_config/source_config.dart)、[structural_config_diff.dart](../lib/services/mihomo_config/structural_config_diff.dart)）、规则/代理组与覆写执行（[task.dart](../lib/common/task.dart)、[javascript.dart](../lib/common/javascript.dart)、[setup_action.dart](../lib/providers/actions/setup_action.dart)）、订阅原子提交与并发栅栏（[profiles_action.dart](../lib/providers/actions/profiles_action.dart)、[profile_source_commit.dart](../lib/services/profile_source_commit.dart)、[profile_source_journal.dart](../lib/services/profile_source_journal.dart)、[profile_source_mutation.dart](../lib/services/profile_source_mutation.dart)）、运行时设置提交契约（[settings_commit.dart](../lib/services/settings/settings_commit.dart)、[settings_contract.dart](../lib/services/settings/settings_contract.dart)、[settings_apply_queue.dart](../lib/services/settings/settings_apply_queue.dart)）。
+- **自动化验证**：
+  - 既有套件：`test/mihomo/`、`test/settings/`、`profile_source_mutation_test`、`profile_source_core_readiness_test`（**301 项通过**，3 项 skip）；
+  - 新增批次 6 审计测试：[test/batch6_config_overwrite_audit_test.dart](../test/batch6_config_overwrite_audit_test.dart)（**7 项通过**，覆盖合成基线 + `STAB-031`~`STAB-034` 复现）。
+- **确认主链路正常的部分**：`ProfileSourceMutationOwner` 按订阅 ID 隔离串行与代际取代、`_ProfileSourceJournal` 两阶段 WAL 落盘与崩溃恢复、`source_config` 单快照源码保留合并、`settingsApplyKind` / `hotSettingsDelta` 热更新判定与回滚契约。
+
+### STAB-031: JS 覆写引擎每次执行泄漏 QuickJS 原生运行时且缺少返回值类型保护
+
+- **代码定位**：[lib/common/javascript.dart](../lib/common/javascript.dart#L6-L27)（调用点 [lib/providers/actions/setup_action.dart](../lib/providers/actions/setup_action.dart#L1117-L1137)）
+- **现象与复现**：`handleEvaluate()` 每次调用均通过 `getJavascriptRuntime()` 新建一个 QuickJS 原生 FFI 运行时，但成功与异常路径**均未调用 `runtime.dispose()`**，启用脚本覆写后每次应用配置、预览、修改设置或定时刷新订阅都会永久泄漏原生堆内存。此外，当用户脚本的 `main(config)` 未返回 `Map`（如漏写 `return config` 返回 `undefined`/`null` 或返回非对象）时，直接执行 `Map<String, dynamic>.from(res.rawResult)` 抛出 `TypeError` 而非安全回退或给出清晰错误。
+- **自动化复现**：[batch6_config_overwrite_audit_test.dart](../test/batch6_config_overwrite_audit_test.dart) 中 `STAB-031` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/common/javascript.dart` 完全一致）｜上游已修 **是**（`main` 已移除该文件）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-032: 配置合成管道缺少异常 YAML 类型防护，导致抛出原始 `TypeError`/`NoSuchMethodError`
+
+- **代码定位**：[lib/services/mihomo_config/config_pipeline.dart](../lib/services/mihomo_config/config_pipeline.dart#L102)（及 L119、L131、L199-L206、L235、L261-L267、L299-L303）、[lib/common/task.dart](../lib/common/task.dart#L114)
+- **现象与复现**：`synthesizeEffectiveConfig` 预期对非法配置抛出 `FormatException`，但对以下字段缺少类型守卫，直接强转或动态下标索引导致原始运行时异常（`TypeError` / `NoSuchMethodError`）：`dns: false`（标量）、`dns.nameserver: "223.5.5.5"`（字符串而非列表）、`proxy-providers: { sub1: null }`（空键值）、`sniffer.sniff.HTTP: null`、`listeners: ["bad"]`（`mixed-port: 0` 自动选端口时）以及 `_makeRealProfileTask` 中 `rawConfig['rules']` 含非字符串元素（如 `[12345]`）。手搓订阅或局部 `yamlPatch` 书写失误时极易触发。
+- **自动化复现**：[batch6_config_overwrite_audit_test.dart](../test/batch6_config_overwrite_audit_test.dart) 中 `STAB-032` 6 组用例全部复现。
+- **四维来源归属**：继承 FlClash **部分**（`task.dart` L114 `List<String>.from(rawConfig['rules'])` 继承 `51e24ef:task.dart` L224）｜上游已修 **是**（`main` 已重构）｜继承 Mihomo **否**｜SlClash 引入 **是（`config_pipeline.dart` 主体为本仓新增）**。
+
+### STAB-033: 批量更新订阅无单条错误隔离，且并发更新 `finally` 误清活跃加载态
+
+- **代码定位**：[lib/providers/actions/profiles_action.dart](../lib/providers/actions/profiles_action.dart#L139-L144)、[L166-L168](../lib/providers/actions/profiles_action.dart#L166-L168)、[L255-L258](../lib/providers/actions/profiles_action.dart#L255-L258)
+- **现象与复现**：
+  1. `updateProfiles()`（「全部更新」）顺序遍历全部远程订阅且**无单条 `try/catch`**（对比 `autoUpdateProfiles()` 有逐条容错）；只要前序任意一条订阅失效/超时/500，后续订阅全部被跳过不会更新。
+  2. `updateProfile()` 的 `finally` 无条件将 `isUpdatingProvider(profile.updatingKey)` 设为 `false`，未判断是否 `showLoading == true` 以及当前 `token` 是否仍为最新；当较早的慢请求被取代或静默更新（`showLoading: false`）结束时，会提前关掉当前活跃手动更新的加载状态。
+- **自动化复现**：[batch6_config_overwrite_audit_test.dart](../test/batch6_config_overwrite_audit_test.dart) 中 `STAB-033` 已通过本地环回 HTTP 服务完整复现两项问题。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/providers/action.dart` L885-911 一致）｜上游已修 **是**（`main:lib/providers/actions/profiles.dart` L138 已加 `catchError` 隔离单条失败）｜继承 Mihomo **否**｜SlClash 引入 **否**。
+
+### STAB-034: 标准覆写规则 `MATCH` 占位符在无 `MATCH` 兜底订阅中落盘为无效目标
+
+- **代码定位**：[lib/common/task.dart](../lib/common/task.dart#L116-L152)
+- **现象与复现**：标准覆写模式允许新增规则以 `MATCH` 作为目标占位符，意图替换为订阅末尾 `MATCH,<target>` 的实际出站组。当订阅本身不含 `MATCH` 规则（例如极简节点订阅、仅含规则集或手搓无兜底规则的配置）时，`replacementTarget` 为 `null`，代码直接把 `DOMAIN,xxx,MATCH` 原样写入 `rules`。Mihomo 内核不认 `MATCH` 为合法代理名（仅认 `DIRECT`/`REJECT`/`PASS` 等），配置应用会因 `proxy [MATCH] not found` 失败。
+- **自动化复现**：[batch6_config_overwrite_audit_test.dart](../test/batch6_config_overwrite_audit_test.dart) 中 `STAB-034` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:lib/common/task.dart` L227-261 一致）｜上游已修 **是**（`main` 重构规则覆写模型）｜继承 Mihomo **否**（内核拒绝不存在的代理目标属正常语义）｜SlClash 引入 **否**。
+
+### 批次 6 实机必测清单（Android 真机）
+
+1. **JS 脚本覆写稳定性**：配置含脚本覆写的订阅，连续切换/修改设置 20 次并观察内存占用；测试脚本漏写 `return config` 时的错误提示与回退表现。
+2. **多订阅「全部更新」容错**：同时添加 1 个失效 URL 订阅与 1 个正常订阅，点击「全部更新」，核对正常订阅是否被连带中断。
+3. **手搓/极简订阅标准覆写**：导入不含 `MATCH` 规则的订阅并添加默认目标规则，验证应用配置是否报错。
+4. **异常局部 YAML 覆写**：在某订阅的 YAML 补丁中写入 `dns: false` 或空 `proxy-providers` 项，核对错误提示是否可读且不触发未捕获崩溃。
+
