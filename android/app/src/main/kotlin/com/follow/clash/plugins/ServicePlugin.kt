@@ -59,53 +59,56 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         cancel()
     }
 
-    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) = when (call.method) {
-        "init" -> handleInit(result)
-        "shutdown" -> handleShutdown(result)
-        "invokeAction" -> handleInvokeAction(call, result)
-        "getRunTime" -> handleGetRunTime(result)
-        "getSmartPauseDiagnostics" -> {
-            launch { result.success(SmartPauseController.getDiagnostics()) }
-            Unit
+    override fun onMethodCall(call: MethodCall, rawResult: MethodChannel.Result) {
+        val result = MainThreadResult(rawResult)
+        when (call.method) {
+            "init" -> handleInit(result)
+            "shutdown" -> handleShutdown(result)
+            "invokeAction" -> handleInvokeAction(call, result)
+            "getRunTime" -> handleGetRunTime(result)
+            "getSmartPauseDiagnostics" -> {
+                launch { result.success(SmartPauseController.getDiagnostics()) }
+                Unit
+            }
+            "getSessionSnapshot" -> handleGetSessionSnapshot(result)
+            "syncState" -> handleSyncState(call, result)
+            "stopEpoch" -> result.success(VpnController.stopEpoch.get())
+            "start" -> handleStart(
+                result,
+                (call.arguments as? Number)?.toLong() ?: VpnController.stopEpoch.get(),
+            )
+            "freshSettingsFence" -> {
+                launch { result.success(SettingsCoordinator.freshSettingsFence(context = applicationContext)) }
+                Unit
+            }
+            "conditionalSettingsWrite" -> handleConditionalSettingsWrite(call, result)
+            "clearTaskRemovalStop" -> result.success(true)
+            "stop" -> handleStop(result)
+            "getLocalIpAddresses" -> handleGetLocalIpAddresses(result)
+            "smartStop" -> handleSmartStop(result)
+            "smartResume" -> handleSmartResume(result, manual = call.arguments == true)
+            "setSmartStopped" -> handleSetSmartStopped(call, result)
+            "isSmartStopped" -> handleIsSmartStopped(result)
+            "updateSmartPauseConfig" -> handleUpdateSmartPauseConfig(call, result)
+            "reevaluateSmartPause" -> handleReevaluateSmartPause(result)
+            "hasUsageAccess" -> result.success(UsageAccess.granted(applicationContext))
+            "openUsageAccessSettings" -> {
+                val opened = runCatching {
+                    val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                        .setData(Uri.parse("package:${applicationContext.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { applicationContext.startActivity(intent) }.getOrElse {
+                        applicationContext.startActivity(
+                            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    true
+                }.getOrDefault(false)
+                result.success(opened)
+            }
+            else -> result.notImplemented()
         }
-        "getSessionSnapshot" -> handleGetSessionSnapshot(result)
-        "syncState" -> handleSyncState(call, result)
-        "stopEpoch" -> result.success(VpnController.stopEpoch.get())
-        "start" -> handleStart(
-            result,
-            (call.arguments as? Number)?.toLong() ?: VpnController.stopEpoch.get(),
-        )
-        "freshSettingsFence" -> {
-            launch { result.success(SettingsCoordinator.freshSettingsFence(context = applicationContext)) }
-            Unit
-        }
-        "conditionalSettingsWrite" -> handleConditionalSettingsWrite(call, result)
-        "clearTaskRemovalStop" -> result.success(true)
-        "stop" -> handleStop(result)
-        "getLocalIpAddresses" -> handleGetLocalIpAddresses(result)
-        "smartStop" -> handleSmartStop(result)
-        "smartResume" -> handleSmartResume(result, manual = call.arguments == true)
-        "setSmartStopped" -> handleSetSmartStopped(call, result)
-        "isSmartStopped" -> handleIsSmartStopped(result)
-        "updateSmartPauseConfig" -> handleUpdateSmartPauseConfig(call, result)
-        "reevaluateSmartPause" -> handleReevaluateSmartPause(result)
-        "hasUsageAccess" -> result.success(UsageAccess.granted(applicationContext))
-        "openUsageAccessSettings" -> {
-            val opened = runCatching {
-                val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                    .setData(Uri.parse("package:${applicationContext.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { applicationContext.startActivity(intent) }.getOrElse {
-                    applicationContext.startActivity(
-                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }
-                true
-            }.getOrDefault(false)
-            result.success(opened)
-        }
-        else -> result.notImplemented()
     }
 
     private fun handleInvokeAction(call: MethodCall, result: MethodChannel.Result) {

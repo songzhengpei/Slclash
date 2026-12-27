@@ -8,7 +8,7 @@
 - 策略组、代理选择和检测从内核运行时读取数据。使用 `getRuntimeLeafProxies()` 获取包含 Provider 节点的叶子列表。
 - 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。排查现场记录见[运行体检](beta-diagnostics.md)。
 
-入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [RemoteService](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
+入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [VpnController](../android/service/src/main/java/com/follow/clash/service/VpnController.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
 
 ## 运行配置
 
@@ -69,7 +69,7 @@
 - 启用切换清理时，物理网络切换、公共 Wi-Fi 完成认证、网络重新可用或部分同网络地址变化可触发恢复。恢复先重置 DNS 传输，再关闭已跟踪的业务连接。
 - 观察到出站网络变化后，Android 通知内核重置 DNS 传输并推进网络版本。支持的代理协议和复用传输按版本隔离底层连接，具体范围见 [Mihomo 补丁](../core/patches/mihomo/README.md)。主动关闭已跟踪业务连接仍由切换清理开关控制。
 
-入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
+入口：[网络观察](../android/service/src/main/java/com/follow/clash/service/NetworkObserver.kt) · [前台应用观察](../android/service/src/main/java/com/follow/clash/service/ForegroundAppObserver.kt) · [Go 连接管理](../core/hub.go)
 
 ## 离页与恢复
 
@@ -100,3 +100,4 @@
 - **体验不退化**：保持冷启动、切网恢复、切换订阅和选节点路径短、响应快；禁止用全局阻塞等待、频繁全量重载或“局部异常拒载整体”（如单个空分组阻塞整页加载）换取保守安全。
 - **边界隔离、内部简洁**：超时上限、格式校验和异常捕获收敛在跨进程/跨语言边界（Flutter ↔ Android ↔ Go、外部订阅/网络响应），确保单次异常不锁死全局队列也不击穿事件流；边界内部保持短小直接，不写层层重复判空和无意义兜底。
 - **优先平台与内核原生能力**：能用 Android 系统标准能力（如 `VpnService` 前台生命周期、`registerBestMatchingNetworkCallback`、`ApplicationExitInfo`）或 Mihomo 公开接口解决的，不自造平行追踪机制；同步控制模块边界，避免单文件继续膨胀。
+- **OS 生命周期与跨边界运行时契约**：系统回调必须结合应用特性语义联合审视（如 `excludeFromRecents` 触发 `recent-task-trimmed -> onTaskRemoved` 不等同于用户划掉任务，Doze、`onRevoke` 与网络切换各自独立处理）；Go/Mihomo 边界避免无防护的隐藏接口断言并隔离 CGO panic；Flutter `MethodChannel.Result` 须通过主线程包装器遵守 `@UiThread` 契约并维护 R8/ProGuard keep 规则；单进程内所有后台协程作用域必须配置 `CoroutineExceptionHandler`，防止局部系统/广播异常击穿主进程。

@@ -15,6 +15,7 @@ import com.follow.clash.service.models.VpnOptions
 import com.follow.clash.service.models.canResumeSession
 import com.follow.clash.service.modules.NetworkConnectionRecoveryPolicy
 import com.follow.clash.service.modules.PhysicalNetworkSnapshot
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -58,9 +59,22 @@ internal suspend fun physicalStop(operation: suspend () -> ServiceOperationResul
         )
     }
 
+internal fun shouldStopOnTaskRemoved(excludeFromRecents: Boolean): Boolean = !excludeFromRecents
+
+internal fun parseFlutterHiddenSetting(configJson: String?): Boolean? = runCatching {
+    if (configJson.isNullOrBlank()) return null
+    JsonParser.parseString(configJson).asJsonObject
+        .getAsJsonObject("appSettingProps")
+        ?.get("hidden")
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+        ?.asBoolean
+}.getOrNull()
+
 /** Single Source of Truth for single-process VPN and proxy session lifecycle. */
 object VpnController {
     private const val SERVICE_READY_TIMEOUT_MS = 10_000L
+    private const val TASK_POLICY_PREFERENCES = "vpn_task_policy"
+    private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
 
     val runLock = Mutex()
     val stopEpoch = AtomicLong(0L)
@@ -71,6 +85,7 @@ object VpnController {
 
     @Volatile var options: VpnOptions? = null
     @Volatile var activeService: IBaseService? = null
+    @Volatile private var excludeFromRecents: Boolean? = null
 
     val notificationParamsFlow = MutableStateFlow<NotificationParams?>(NotificationParams())
     val notificationSession = MutableStateFlow(SessionSnapshot.stopped())
@@ -116,6 +131,7 @@ object VpnController {
     fun ensureInitialized(context: Context = GlobalState.application) {
         val app = context.applicationContext
         if (!initialized.compareAndSet(false, true)) return
+        runCatching { isExcludeFromRecents(app) }
         NetworkObserver.ensureStarted(app)
         NetworkObserver.addUnderlyingModeListener { mode ->
             (activeService as? VpnService)?.applyUnderlyingNetworkMode(mode)
@@ -123,6 +139,31 @@ object VpnController {
         NetworkObserver.addPhysicalListener { onPhysicalNetworkHandover(it) }
         SmartPauseController.ensureInitialized(app)
         SettingsCoordinator.ensureInitialized(app)
+    }
+
+    fun setExcludeFromRecents(context: Context, hidden: Boolean) {
+        excludeFromRecents = hidden
+        context.applicationContext
+            .getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_EXCLUDE_FROM_RECENTS, hidden)
+            .apply()
+    }
+
+    fun isExcludeFromRecents(context: Context): Boolean {
+        excludeFromRecents?.let { return it }
+        val app = context.applicationContext
+        val taskPrefs = app.getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
+        val resolved = if (taskPrefs.contains(KEY_EXCLUDE_FROM_RECENTS)) {
+            taskPrefs.getBoolean(KEY_EXCLUDE_FROM_RECENTS, false)
+        } else {
+            val flutterConfig = app
+                .getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getString("flutter.config", null)
+            parseFlutterHiddenSetting(flutterConfig) ?: false
+        }
+        excludeFromRecents = resolved
+        return resolved
     }
 
     private fun onPhysicalNetworkHandover(snapshot: PhysicalNetworkSnapshot) {
@@ -211,6 +252,14 @@ object VpnController {
     fun onTaskRemoved(context: Context) {
         val app = context.applicationContext
         ensureInitialized(app)
+        if (!shouldStopOnTaskRemoved(isExcludeFromRecents(app))) {
+            GlobalState.log("Ignoring onTaskRemoved: excludeFromRecents is enabled")
+            Phase4Mark.emit(
+                "vpn_task_removed",
+                mapOf("phase" to "ignored_exclude_from_recents", "state" to sessionSnapshot.state),
+            )
+            return
+        }
         lifecycle.invalidate()
         SmartPauseController.resetAllRetries()
         Phase4Mark.emit("vpn_task_removed", mapOf("phase" to "stop_requested", "state" to sessionSnapshot.state))

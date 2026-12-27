@@ -28,6 +28,7 @@ import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.QuickAction
 import com.follow.clash.LaunchTheme
+import com.follow.clash.service.VpnController
 import com.follow.clash.service.modules.NotificationModule
 import com.follow.clash.common.quickIntent
 import com.follow.clash.getPackageIconPath
@@ -142,7 +143,8 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
 
     private var isBlockNotification: Boolean = false
 
-    override fun onMethodCall(call: MethodCall, result: Result) {
+    override fun onMethodCall(call: MethodCall, rawResult: Result) {
+        val result = MainThreadResult(rawResult)
         when (call.method) {
             "moveTaskToBack" -> {
                 activityRef?.get()?.moveTaskToBack(true)
@@ -459,6 +461,8 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
 
     @Suppress("DEPRECATION")
     private fun updateExcludeFromRecents(value: Boolean?) {
+        val enabled = value == true
+        VpnController.setExcludeFromRecents(GlobalState.application, enabled)
         val am = getSystemService(GlobalState.application, ActivityManager::class.java)
         val task = am?.appTasks?.firstOrNull {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -467,12 +471,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 it.taskInfo.id == activityRef?.get()?.taskId
             }
         }
-
-        when (value) {
-            true -> task?.setExcludeFromRecents(value)
-            false -> task?.setExcludeFromRecents(value)
-            null -> task?.setExcludeFromRecents(false)
-        }
+        task?.setExcludeFromRecents(enabled)
     }
 
 
@@ -646,7 +645,8 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
     }
 
-    private fun onDiagnosticCall(call: MethodCall, result: Result) {
+    private fun onDiagnosticCall(call: MethodCall, rawResult: Result) {
+        val result = MainThreadResult(rawResult)
         when (call.method) {
             "record" -> {
                 val args = call.arguments as? Map<*, *>
@@ -702,6 +702,11 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         activityRef = WeakReference(binding.activity)
         binding.addActivityResultListener(::onActivityResult)
         binding.addRequestPermissionsResultListener(::onRequestPermissionsResultListener)
+        runCatching {
+            if (VpnController.isExcludeFromRecents(GlobalState.application)) {
+                updateExcludeFromRecents(true)
+            }
+        }
     }
 
     override fun onDetachedFromActivityForConfigChanges() {

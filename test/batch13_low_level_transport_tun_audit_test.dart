@@ -150,6 +150,7 @@ void main() {
         final protectGo = _read('core/protect.go');
         final libGo = _read('core/lib.go');
         final tunGo = _read('core/tun/tun.go');
+        final privateDnsGo = _read('core/tun/private_dns.go');
         final memAndroidGo = _read('core/platform/memory_android.go');
         final memOtherGo = _read('core/platform/memory_other.go');
         final hubGo = _read('core/hub.go');
@@ -200,8 +201,9 @@ void main() {
         expect(stopTun, contains('runLock.Unlock()'));
         expect(stopTun, contains('closedHandler.release()'));
 
-        expect(tunGo, contains('type privateDnsTunnel struct'));
-        expect(tunGo, contains('metadata.DstPort == 853'));
+        expect(tunGo, contains('wrapPrivateDnsTunnel(tunnel.Tunnel, dns)'));
+        expect(privateDnsGo, contains('type privateDnsTunnel struct'));
+        expect(privateDnsGo, contains('metadata.DstPort == 853'));
 
         expect(memAndroidGo, contains('M_PURGE_ALL'));
         expect(memAndroidGo, contains('M_PURGE'));
@@ -248,6 +250,32 @@ void main() {
           expect(finallyBlock, contains('shutdownComplete = true'));
           expect(finallyBlock, contains('if (stopService) stopSelf()'));
         }
+      },
+    );
+
+    test(
+      'privateDnsTunnel satisfies provider/proxydialer/constant Tunnel interfaces and startTUN recovers CGO panics',
+      () {
+        final privateDnsGo = _read('core/tun/private_dns.go');
+        final tunGo = _read('core/tun/tun.go');
+        final libGo = _read('core/lib.go');
+
+        expect(privateDnsGo, contains('provider.Tunnel'));
+        expect(privateDnsGo, contains('proxydialer.Tunnel'));
+        expect(privateDnsGo, contains('_ constant.Tunnel    = (*privateDnsTunnel)(nil)'));
+        expect(privateDnsGo, contains('_ provider.Tunnel    = (*privateDnsTunnel)(nil)'));
+        expect(privateDnsGo, contains('_ proxydialer.Tunnel = (*privateDnsTunnel)(nil)'));
+        expect(
+          tunGo,
+          contains('sing_tun.New(options, wrapPrivateDnsTunnel(tunnel.Tunnel, dns))'),
+        );
+
+        final startTun = _slice(
+          libGo,
+          'func startTUN(',
+          '//export quickSetup',
+        );
+        expect(startTun, contains('defer recoverCgoPanic("startTUN")'));
       },
     );
   });

@@ -26,6 +26,7 @@ import com.follow.clash.service.models.NotificationParams
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.getSpeedTrafficText
 import com.follow.clash.service.models.notificationStopData
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,7 +109,11 @@ class NotificationModule(private val service: Service) : Module() {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            GlobalState.log("NotificationModule error: ${error.message}")
+        },
+    )
     private var job: Job? = null
     private var foregroundStarted = false
     private var lastParams: ExtendedNotificationParams? = null

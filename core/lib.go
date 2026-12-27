@@ -278,8 +278,17 @@ func nextHandle(action *Action, result ActionResult) bool {
 	return false
 }
 
+func recoverCgoPanic(name string) {
+	if r := recover(); r != nil {
+		buf := make([]byte, 4096)
+		n := runtime.Stack(buf, false)
+		logError("panic in %s: %v\n%s", name, r, buf[:n])
+	}
+}
+
 //export invokeAction
 func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
+	defer recoverCgoPanic("invokeAction")
 	params := takeCString(paramsChar)
 	var action = &Action{}
 	err := json.Unmarshal([]byte(params), action)
@@ -298,7 +307,8 @@ func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
 }
 
 //export startTUN
-func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar *C.char) bool {
+func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar *C.char) (ok bool) {
+	defer recoverCgoPanic("startTUN")
 	return handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar))
 }
 
@@ -323,6 +333,7 @@ func quickSetup(callback unsafe.Pointer, initParamsChar *C.char, setupParamsChar
 
 //export setEventListener
 func setEventListener(listener unsafe.Pointer) {
+	defer recoverCgoPanic("setEventListener")
 	eventListenerLock.Lock()
 	defer eventListenerLock.Unlock()
 	if eventListener != nil {
@@ -332,17 +343,20 @@ func setEventListener(listener unsafe.Pointer) {
 }
 
 //export getTotalTraffic
-func getTotalTraffic(onlyStatisticsProxy bool) *C.char {
+func getTotalTraffic(onlyStatisticsProxy bool) (res *C.char) {
+	defer recoverCgoPanic("getTotalTraffic")
 	return C.CString(handleGetTotalTraffic(onlyStatisticsProxy))
 }
 
 //export getTraffic
-func getTraffic(onlyStatisticsProxy bool) *C.char {
+func getTraffic(onlyStatisticsProxy bool) (res *C.char) {
+	defer recoverCgoPanic("getTraffic")
 	return C.CString(handleGetTraffic(onlyStatisticsProxy))
 }
 
 //export getTrafficSnapshot
-func getTrafficSnapshot(onlyStatisticsProxy bool) *C.char {
+func getTrafficSnapshot(onlyStatisticsProxy bool) (res *C.char) {
+	defer recoverCgoPanic("getTrafficSnapshot")
 	return C.CString(handleGetTrafficSnapshot(onlyStatisticsProxy))
 }
 
@@ -359,21 +373,25 @@ func sendMessage(message Message) {
 
 //export stopTun
 func stopTun() {
+	defer recoverCgoPanic("stopTun")
 	handleStopTun()
 }
 
 //export suspend
 func suspend(suspended bool) {
+	defer recoverCgoPanic("suspend")
 	handleSuspend(suspended)
 }
 
 //export forceGC
 func forceGC() {
+	defer recoverCgoPanic("forceGC")
 	handleForceGC()
 }
 
 //export updateDns
 func updateDns(s *C.char, networkChanged bool) {
+	defer recoverCgoPanic("updateDns")
 	if s == nil {
 		handleUpdateDns(nil, networkChanged)
 		return

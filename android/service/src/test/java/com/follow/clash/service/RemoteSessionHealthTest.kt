@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RemoteSessionHealthTest {
@@ -64,5 +65,24 @@ class RemoteSessionHealthTest {
         assertFalse(matchesStopRequest(expected = 0L, current = 0L))
         assertFalse(matchesStopRequest(expected = 7L, current = 8L))
         assertTrue(matchesStopRequest(expected = 7L, current = 7L))
+    }
+
+    @Test
+    fun taskRemovalRespectsExcludeFromRecents() {
+        assertTrue(shouldStopOnTaskRemoved(excludeFromRecents = false))
+        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = true))
+    }
+
+    @Test
+    fun parseFlutterHiddenSettingExtractsBooleanSafely() {
+        assertEquals(true, parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":true}}"""))
+        assertEquals(false, parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":false}}"""))
+        assertNull(parseFlutterHiddenSetting("""{"currentProfileId":1}"""))
+        assertNull(parseFlutterHiddenSetting("""{"appSettingProps":{}}"""))
+        assertNull(parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":"true"}}"""))
+        assertNull(parseFlutterHiddenSetting("{not-json"))
+        assertNull(parseFlutterHiddenSetting(null))
+        assertNull(parseFlutterHiddenSetting(""))
+        assertNull(parseFlutterHiddenSetting("   "))
     }
 }

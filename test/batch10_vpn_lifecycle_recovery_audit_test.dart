@@ -236,5 +236,32 @@ void main() {
       expect(stopBlock, contains("if (_sessionState == 'STOPPING') {\n        return false;\n      }"));
       expect(stopBlock, contains('resumeUiStatsTimerIfNeeded();'));
     });
+
+    test('Issue #41 & MainThreadResult: onTaskRemoved respects excludeFromRecents and plugins reply on main thread', () {
+      final controllerKt = _read('android/service/src/main/java/com/follow/clash/service/VpnController.kt');
+      final ctrlTaskRem = _slice(controllerKt, 'fun onTaskRemoved(', 'internal suspend fun startAndAwaitPhysicalService(');
+      final guardIdx = ctrlTaskRem.indexOf('shouldStopOnTaskRemoved(isExcludeFromRecents(app))');
+      final invalidateIdx = ctrlTaskRem.indexOf('lifecycle.invalidate()');
+      final stopIdx = ctrlTaskRem.indexOf('stopActiveSessionLocked');
+      expect(guardIdx, greaterThanOrEqualTo(0));
+      expect(invalidateIdx, greaterThan(guardIdx));
+      expect(stopIdx, greaterThan(invalidateIdx));
+
+      final appPluginKt = _read('android/app/src/main/kotlin/com/follow/clash/plugins/AppPlugin.kt');
+      final excludeBlock = _slice(appPluginKt, 'private fun updateExcludeFromRecents(', 'private fun getPackages(');
+      expect(excludeBlock, contains('VpnController.setExcludeFromRecents(GlobalState.application, enabled)'));
+      expect(appPluginKt, contains('val result = MainThreadResult(rawResult)'));
+
+      final servicePluginKt = _read('android/app/src/main/kotlin/com/follow/clash/plugins/ServicePlugin.kt');
+      expect(servicePluginKt, contains('val result = MainThreadResult(rawResult)'));
+
+      final mainThreadResultKt = _read('android/app/src/main/kotlin/com/follow/clash/plugins/MainThreadResult.kt');
+      expect(mainThreadResultKt, contains('Looper.getMainLooper()'));
+
+      final notificationKt = _read('android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt');
+      final suspendKt = _read('android/service/src/main/java/com/follow/clash/service/modules/SuspendModule.kt');
+      expect(notificationKt, contains('CoroutineExceptionHandler'));
+      expect(suspendKt, contains('CoroutineExceptionHandler'));
+    });
   });
 }
