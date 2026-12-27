@@ -1,6 +1,6 @@
 # SlClash 稳定性与基本功能排查记录
 
-本文档集中跟踪 `fix/vpn-stability` 分支上批次 1 ~ 4 的基础功能排查（`STAB-001`~`STAB-025`）；批次 5 ~ 9 的进阶链路、原生服务与 Go 内核排查见 [stability-issues-deep.md](stability-issues-deep.md)。
+本文档集中跟踪 `fix/vpn-stability` 分支上批次 1 ~ 4 的基础功能排查（`STAB-001`~`STAB-025`）；批次 5 ~ 9 见 [stability-issues-deep.md](stability-issues-deep.md)，批次 10 ~ 12 核心主链路见 [stability-issues-core-pipeline.md](stability-issues-core-pipeline.md)。
 
 ---
 

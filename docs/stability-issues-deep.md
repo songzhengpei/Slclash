@@ -1,6 +1,6 @@
 # SlClash 进阶链路排查记录（批次 5 ~ 9）
 
-本文档承接 [stability-issues.md](stability-issues.md)（批次 1 ~ 4 界面与基础功能摸底，`STAB-001`~`STAB-025`），记录 `fix/vpn-stability` 分支上跨页面生命周期、配置合成/覆写引擎、后台自动化/持久化、Android 原生双进程服务与 Go 内核包装层的排查结果。遵循相同的**选项 A（先全量摸底不改业务代码）+ 四维来源归属**原则。
+本文档承接 [stability-issues.md](stability-issues.md)（批次 1 ~ 4，`STAB-001`~`STAB-025`），记录 `fix/vpn-stability` 分支上批次 5 ~ 9 的进阶链路、原生服务与 Go 内核排查（`STAB-026`~`STAB-046`）；批次 10 ~ 12 核心主链路排查见 [stability-issues-core-pipeline.md](stability-issues-core-pipeline.md)。遵循相同的**选项 A（先全量摸底不改业务代码）+ 四维来源归属**原则。
 
 ---
 
