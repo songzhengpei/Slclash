@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
-
 class SuspendModule(private val service: Service) : Module() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -31,9 +30,7 @@ class SuspendModule(private val service: Service) : Module() {
     }
 
     val isDeviceIdleMode: Boolean
-        get() {
-            return service.getSystemService<PowerManager>()?.isDeviceIdleMode ?: true
-        }
+        get() = service.getSystemService<PowerManager>()?.isDeviceIdleMode ?: false
 
     private fun onUpdate(isScreenOn: Boolean) {
         val deviceIdle = isDeviceIdleMode
@@ -50,18 +47,23 @@ class SuspendModule(private val service: Service) : Module() {
 
     override suspend fun onInstall() {
         job = scope.launch {
-            val screenFlow = service.receiveBroadcastFlow {
+            val stateFlow = service.receiveBroadcastFlow {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
             }.map { intent ->
-                intent.action == Intent.ACTION_SCREEN_ON
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_ON -> true
+                    Intent.ACTION_SCREEN_OFF -> false
+                    else -> isScreenOn()
+                }
             }.onStart {
                 emit(isScreenOn())
             }
 
-            screenFlow.collect {
-                    onUpdate(it)
-                }
+            stateFlow.collect {
+                onUpdate(it)
+            }
         }
     }
 
@@ -69,5 +71,7 @@ class SuspendModule(private val service: Service) : Module() {
         job?.cancelAndJoin()
         job = null
         scope.cancel()
+        Phase4Mark.emit("core_suspend_requested", mapOf("value" to false))
+        Core.suspended(false)
     }
 }

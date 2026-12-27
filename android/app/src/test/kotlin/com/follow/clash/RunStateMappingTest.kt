@@ -1,10 +1,12 @@
 package com.follow.clash
 
+import com.follow.clash.service.RunState
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.notificationStopData
+import com.follow.clash.service.runStateForSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

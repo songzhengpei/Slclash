@@ -14,15 +14,10 @@ object GlobalState : CoroutineScope by CoroutineScope(Dispatchers.Default) {
     val packageName: String
         get() = application.packageName
 
-    val RECEIVE_BROADCASTS_PERMISSIONS: String
-        get() = "${packageName}.permission.RECEIVE_BROADCASTS"
-
-
     private var _application: Application? = null
 
     val application: Application
         get() = _application!!
-
 
     fun log(text: String) {
         Log.d("[FlClash]", text)

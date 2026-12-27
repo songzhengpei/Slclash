@@ -1,6 +1,5 @@
 package com.follow.clash.service.modules
 
-import com.follow.clash.common.ServiceLabels
 import android.app.NotificationManager
 import android.app.Service
 import android.app.Service.STOP_FOREGROUND_REMOVE
@@ -14,6 +13,7 @@ import com.follow.clash.common.Components
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.common.QuickAction
+import com.follow.clash.common.ServiceLabels
 import com.follow.clash.common.quickIntent
 import com.follow.clash.common.receiveBroadcastFlow
 import com.follow.clash.common.startForeground
@@ -21,9 +21,9 @@ import com.follow.clash.common.tickerFlow
 import com.follow.clash.common.toPendingIntent
 import com.follow.clash.core.Core
 import com.follow.clash.service.R
-import com.follow.clash.service.State
-import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.VpnController
 import com.follow.clash.service.models.NotificationParams
+import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.getSpeedTrafficText
 import com.follow.clash.service.models.notificationStopData
 import kotlinx.coroutines.CoroutineScope
@@ -36,8 +36,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 internal data class NotificationArtwork(val alias: String?, val icon: Int?) {
@@ -81,8 +81,6 @@ class NotificationModule(private val service: Service) : Module() {
             val component = runCatching {
                 pm.getLaunchIntentForPackage(service.packageName)?.component
             }.getOrNull()
-            // Resolve the enabled launcher alias in the app package, including
-            // its adaptive icon. Never attach a second, end-of-row large icon.
             val icon = component?.let {
                 runCatching { pm.getActivityInfo(it, 0).iconResource }.getOrNull()
             }?.takeIf { it != 0 }
@@ -127,9 +125,11 @@ class NotificationModule(private val service: Service) : Module() {
             }
 
             val initial = artwork(service)
-            update((State.notificationParamsFlow.value ?: NotificationParams()).extended(initial, State.snapshot), true)
-            // The VPN runs in another process. Resolve the enabled alias only
-            // at startup and on changes, never on the traffic ticker.
+            update(
+                (VpnController.notificationParamsFlow.value ?: NotificationParams())
+                    .extended(initial, VpnController.sessionSnapshot),
+                true,
+            )
             val images = service.receiveBroadcastFlow {
                 addAction(ICON_CHANGED)
             }.map { artwork(service) }.onStart { emit(initial) }
@@ -137,13 +137,11 @@ class NotificationModule(private val service: Service) : Module() {
             val ticks = tickerFlow(REFRESH_INTERVAL_MILLIS).onEach {
                 Phase4Mark.emit("notification_tick")
             }
-            // Traffic sampling sleeps with the screen. Session transitions
-            // still refresh immediately, including pause while locked.
             val refresh = combine(ticks, screenFlow) { _, screenOn -> screenOn }
-                .filter { it && !State.snapshot.smartPaused }
+                .filter { it && !VpnController.sessionSnapshot.smartPaused }
                 .onStart { emit(true) }
             combine(
-                refresh, State.notificationParamsFlow, images, State.notificationSession,
+                refresh, VpnController.notificationParamsFlow, images, VpnController.notificationSession,
             ) { _, params, image, session ->
                 Phase4Mark.emit("notification_evaluated", mapOf("screen_on" to isScreenOn()))
                 (params ?: NotificationParams()).extended(image, session)
@@ -155,13 +153,8 @@ class NotificationModule(private val service: Service) : Module() {
         }
     }
 
-    private fun isScreenOn(): Boolean {
-        val pm = service.getSystemService<PowerManager>()
-        return when (pm != null) {
-            true -> pm.isInteractive
-            false -> true
-        }
-    }
+    private fun isScreenOn(): Boolean =
+        service.getSystemService<PowerManager>()?.isInteractive ?: true
 
     private val notificationBuilder: NotificationCompat.Builder by lazy {
         val intent = Intent().setComponent(Components.MAIN_ACTIVITY)
@@ -176,12 +169,8 @@ class NotificationModule(private val service: Service) : Module() {
             setOngoing(true)
             setShowWhen(true)
             setOnlyAlertOnce(true)
-//            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-//                setRequestPromotedOngoing(true)
-//            }
         }
     }
-
 
     private fun resolvePriority(forceForeground: Boolean): Int {
         return if (forceForeground) {
@@ -231,6 +220,7 @@ class NotificationModule(private val service: Service) : Module() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             service.stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
+            @Suppress("DEPRECATION")
             service.stopForeground(true)
         }
         scope.cancel()

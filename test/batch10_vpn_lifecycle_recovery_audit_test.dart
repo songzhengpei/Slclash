@@ -3,6 +3,17 @@ import 'dart:io';
 import 'package:fl_clash/providers/action.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+String _read(String relativePath) =>
+    File(relativePath).readAsStringSync().replaceAll('\r\n', '\n');
+
+String _slice(String source, String startMarker, String endMarker) {
+  final start = source.indexOf(startMarker);
+  expect(start, greaterThanOrEqualTo(0), reason: 'Missing marker: $startMarker');
+  final end = source.indexOf(endMarker, start + startMarker.length);
+  expect(end, greaterThan(start), reason: 'Missing end marker: $endMarker');
+  return source.substring(start, end);
+}
+
 void main() {
   group('Batch 10 baseline — VPN lifecycle & session policy contracts', () {
     test('session_policy classifies RUNNING/PAUSED/STOPPED/transitional states accurately', () {
@@ -79,221 +90,150 @@ void main() {
       );
     });
 
-    test('core/candidate.go validates hot scalar whitelist and restores on rollback', () async {
-      final candidateGo = await File('core/candidate.go').readAsString();
+    test('core/candidate.go validates hot scalar whitelist and restores on rollback', () {
+      final candidateGo = _read('core/candidate.go');
       expect(candidateGo, contains('case "mode", "allow-lan", "log-level", "find-process-mode", "tcp-concurrent", "unified-delay", "mixed-port":'));
       expect(candidateGo, contains('restoreDocumentLocked(oldDigest, old)'));
       expect(candidateGo, contains('activeConfigSHA = ""'));
 
-      final depsGo = await File('core/candidate_dependencies.go').readAsString();
+      final depsGo = _read('core/candidate_dependencies.go');
       expect(depsGo, contains('cfg.Proxies["COMPATIBLE"]'));
       expect(depsGo, contains('cyclic route target'));
     });
 
-    test('SettingsGate and RecoveryRevocation enforce generation ownership contracts', () async {
-      final fenceKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/SettingsFence.kt',
-      ).readAsString();
+    test('SettingsGate, ServiceLifecycle, and VpnController enforce generation ownership contracts', () {
+      final fenceKt = _read('android/service/src/main/java/com/follow/clash/service/SettingsFence.kt');
       expect(fenceKt, contains('fun ownsRuntimeRepair('));
       expect(fenceKt, contains('fun replayFence('));
       expect(fenceKt, contains('fun isolateSelectionRuntime()'));
 
-      final revocationKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/RecoveryRevocation.kt',
-      ).readAsString();
-      expect(revocationKt, contains('withTimeoutOrNull(confirmationTimeoutMillis)'));
-      expect(revocationKt, contains('RECOVERY_REVOCATION_PENDING'));
+      final lifecycleKt = _read('android/service/src/main/java/com/follow/clash/service/ServiceLifecycle.kt');
+      expect(lifecycleKt, contains('class LifecycleAccess'));
+      expect(lifecycleKt, contains('fun accept('));
+      expect(lifecycleKt, contains('fun stopping('));
+      expect(lifecycleKt, contains('fun allows('));
+
+      final controllerKt = _read('android/service/src/main/java/com/follow/clash/service/VpnController.kt');
+      expect(controllerKt, contains('fun onVpnRevoked('));
+      expect(controllerKt, contains('suspend fun stopSession('));
+      expect(controllerKt, contains('val isStopBlocked: Boolean'));
     });
   });
 
-  group('Batch 10 defect reproductions (STAB-047 ~ STAB-051)', () {
-    test('STAB-047: quickSetupAwait blocks State.runLock with NonCancellable unbounded suspendCoroutine and watchRuntimeCallback never frees settingsGate.busy', () async {
-      final remoteKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/RemoteService.kt',
-      ).readAsString();
-      final loopKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/CheckpointRecoveryLoop.kt',
-      ).readAsString();
-      final libGo = await File('core/lib.go').readAsString();
+  group('Batch 10 regression guards (STAB-047 ~ STAB-051)', () {
+    test('STAB-047: SettingsCoordinator bounds quickSetup with timeout/finally and core/lib.go guards quickSetup with recover()', () {
+      expect(
+        File('android/service/src/main/java/com/follow/clash/service/RemoteService.kt').existsSync(),
+        isFalse,
+      );
+      expect(
+        File('android/service/src/main/java/com/follow/clash/service/CheckpointRecoveryLoop.kt').existsSync(),
+        isFalse,
+      );
 
-      // 1) quickSetupAwait runs inside NonCancellable with an unbounded suspendCoroutine.
-      final qsStart = remoteKt.indexOf('private suspend fun quickSetupAwait(');
-      final qsEnd = remoteKt.indexOf('private suspend fun cleanupRecoveryAttemptLocked(', qsStart);
-      final qsBlock = remoteKt.substring(qsStart, qsEnd);
+      final coordinatorKt = _read('android/service/src/main/java/com/follow/clash/service/SettingsCoordinator.kt');
+      final updaterKt = _read('android/service/src/main/java/com/follow/clash/service/SettingsRuntimeUpdater.kt');
+      final libGo = _read('core/lib.go');
+
+      final qsBlock = coordinatorKt.substring(coordinatorKt.indexOf('private suspend fun quickSetupAwait('));
       expect(qsBlock, contains('withContext(NonCancellable)'));
       expect(qsBlock, contains('val ticket = settingsGate.begin()'));
-      expect(qsBlock, contains('suspendCoroutine<String?>'));
-      expect(qsBlock, isNot(contains('withTimeout')));
-      expect(qsBlock, isNot(contains('suspendCancellableCoroutine')));
+      expect(qsBlock, contains('CompletableDeferred<String?>()'));
+      expect(qsBlock, contains('withTimeoutOrNull(QUICK_SETUP_TIMEOUT_MS)'));
+      expect(qsBlock, contains('finally {\n            settingsGate.finish(ticket)\n        }'));
 
-      // 2) Both callers invoke quickSetupAwait while holding runLock.
-      final beginRecStart = remoteKt.indexOf('private suspend fun beginRecoveryAttemptLocked(');
-      final beginRecEnd = remoteKt.indexOf('private suspend fun recoverFromCheckpoint(', beginRecStart);
-      expect(
-        remoteKt.substring(beginRecStart, beginRecEnd),
-        contains('quickSetupAwait(checkpoint.setup)'),
-      );
-      expect(loopKt, contains('val outcome = lock.withLock {'));
+      final goQsBlock = _slice(libGo, 'func quickSetup(', '//export setEventListener');
+      expect(goQsBlock, contains('defer releaseObject(callback)'));
+      expect(goQsBlock, contains('recover()'));
 
-      final binderQsStart = remoteKt.indexOf('override fun quickSetup(');
-      final binderQsEnd = remoteKt.indexOf('override fun updateNotificationParams(', binderQsStart);
-      final binderQsBlock = remoteKt.substring(binderQsStart, binderQsEnd);
-      expect(binderQsBlock, contains('runLock.withLock {'));
-      expect(binderQsBlock, contains('quickSetupAwait(payload)'));
-
-      // 3) Go quickSetup launches a bare goroutine without timeout or recover().
-      final goQsStart = libGo.indexOf('func quickSetup(');
-      final goQsEnd = libGo.indexOf('//export setEventListener', goQsStart);
-      final goQsBlock = libGo.substring(goQsStart, goQsEnd);
-      expect(goQsBlock, contains('go func() {'));
-      expect(goQsBlock, isNot(contains('recover()')));
-      expect(goQsBlock, isNot(contains('actionCallbackLimit')));
-
-      // 4) watchRuntimeCallback never releases settingsGate.busy on hung Go callbacks.
-      final watchStart = remoteKt.indexOf('private fun watchRuntimeCallback(');
-      final watchEnd = remoteKt.indexOf('private suspend fun undoRuntimeCommit(', watchStart);
-      final watchBlock = remoteKt.substring(watchStart, watchEnd);
-      expect(watchBlock, contains('if (settingsGate.busy) isolateUnconfirmedRuntime(receipt)'));
-      expect(watchBlock, isNot(contains('settingsGate.finish(')));
+      final watchBlock = _slice(updaterKt, 'private fun watchRuntimeCallback(', 'private suspend fun undoRuntimeCommit(');
+      expect(watchBlock, contains('VpnController.isolateUnconfirmedRuntime(context, receipt)'));
+      expect(watchBlock, contains('reply.complete(null)'));
     });
 
-    test('STAB-048: rollbackStart success path forgets to clear recovery checkpoint and cancel watchdog, causing ghost VPN resurrection after reconfigure/smartResume rollback', () async {
-      final remoteKt = (await File(
-        'android/service/src/main/java/com/follow/clash/service/RemoteService.kt',
-      ).readAsString()).replaceAll('\r\n', '\n');
-
-      final rbStart = remoteKt.indexOf('private suspend fun rollbackStart(');
-      final rbEnd = remoteKt.indexOf('private val settingsInstance =', rbStart);
-      final rbBlock = remoteKt.substring(rbStart, rbEnd);
-
-      // Failure branch clears recovery checkpoint, but success branch skips it entirely.
-      final failureBranchEnd = rbBlock.indexOf('return\n        }');
-      expect(failureBranchEnd, greaterThan(0));
-      final failureBranch = rbBlock.substring(0, failureBranchEnd);
-      final successBranch = rbBlock.substring(failureBranchEnd);
-      expect(failureBranch, contains('clearRecoveryCheckpoint("rollback_cleanup_failed")'));
-      expect(successBranch, contains('applySession(stopped)'));
-      expect(successBranch, isNot(contains('clearRecoveryCheckpoint')));
-      expect(successBranch, isNot(contains('disableRecovery')));
-      expect(successBranch, isNot(contains('VpnRecoveryWatchdog.cancel')));
-
-      // Callers that hold a live checkpoint & armed watchdog before calling rollbackStart:
-      final reconfStart = remoteKt.indexOf('private suspend fun reconfigureSettings(');
-      final reconfEnd = remoteKt.indexOf('private val binder =', reconfStart);
-      final reconfBlock = remoteKt.substring(reconfStart, reconfEnd);
-      expect(reconfBlock, contains('rollbackStart(ServiceErrorCode.INTERNAL_ERROR, restoreError.message)'));
-
-      final smartResumeStart = remoteKt.indexOf('override fun smartResume(');
-      final smartResumeEnd = remoteKt.indexOf('override fun setSmartStopped(', smartResumeStart);
-      final smartResumeBlock = remoteKt.substring(smartResumeStart, smartResumeEnd);
-      expect(smartResumeBlock, contains('rollbackStart(ServiceErrorCode.SERVICE_DISCONNECTED, "RUNNING session is not operational")'));
-    });
-
-    test('STAB-049: VpnRecoveryWatchdog triggerRearmsUsed is process-volatile enabling unbounded exact-alarm loops, and TaskRemovalExitGuard misses REASON_USER_REQUESTED & is bypassed in onAlarm', () async {
-      final watchdogKt = await File(
+    test('STAB-048: single-process cutover removes recovery checkpoint/watchdog and VpnSessionOps.rollbackStart cleans physical session', () {
+      for (final deleted in [
+        'android/service/src/main/java/com/follow/clash/service/VpnRecoveryCheckpoint.kt',
         'android/service/src/main/java/com/follow/clash/service/VpnRecoveryWatchdog.kt',
-      ).readAsString();
-      final manifestXml = await File(
-        'android/service/src/main/AndroidManifest.xml',
-      ).readAsString();
-      final guardKt = await File(
+        'android/service/src/main/java/com/follow/clash/service/VpnProcessRecovery.kt',
         'android/service/src/main/java/com/follow/clash/service/TaskRemovalExitGuard.kt',
-      ).readAsString();
+      ]) {
+        expect(File(deleted).existsSync(), isFalse, reason: '$deleted should be deleted');
+      }
 
-      // 1) Receiver lives in :remote, so process death resets volatile triggerRearmsUsed to 0.
-      expect(manifestXml, contains('android:name=".VpnRecoveryReceiver"'));
-      expect(manifestXml, contains('android:process=":remote"'));
-      expect(watchdogKt, contains('private var triggerRearmsUsed = 0'));
-      expect(watchdogKt, isNot(contains('getSharedPreferences')));
-      expect(watchdogKt, contains('setExactAndAllowWhileIdle('));
-
-      // 2) onAlarm re-arms and starts VpnService without checking TaskRemovalExitGuard or recording failure when request() returns false.
-      final alarmStart = watchdogKt.indexOf('fun onAlarm(context: Context)');
-      final alarmBlock = watchdogKt.substring(alarmStart);
-      expect(alarmBlock, isNot(contains('TaskRemovalExitGuard')));
-      expect(alarmBlock, contains('VpnProcessRecovery.request(app, "watchdog")'));
-
-      // 3) TaskRemovalExitGuard only checks two MIUI/HyperOS description strings and ignores ApplicationExitInfo.REASON_USER_REQUESTED.
-      expect(guardKt, contains('normalized.contains("swipeupclean") || normalized.contains("onekeyclean")'));
-      expect(guardKt, isNot(contains('REASON_USER_REQUESTED')));
-      expect(guardKt, isNot(contains('exit.reason')));
+      final opsKt = _read('android/service/src/main/java/com/follow/clash/service/VpnSessionOps.kt');
+      final rbBlock = _slice(opsKt, 'suspend fun rollbackStart(', 'suspend fun stopActiveSessionLocked(');
+      expect(rbBlock, contains('VpnController.stopPhysicalLocked(context)'));
+      expect(rbBlock, contains('VpnController.detachActiveServiceLocked()'));
+      expect(rbBlock, contains('VpnController.options = null'));
+      expect(rbBlock, contains('VpnController.applySession(context, stopped)'));
     });
 
-    test('STAB-050: VpnService.onRevoke detached path skips delegate/options cleanup and PhysicalCleanup retries; onTaskRemoved races unguarded and RemoteService.requestTaskRemovalStop is cancelled by onDestroy', () async {
-      final vpnKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/VpnService.kt',
-      ).readAsString();
-      final remoteKt = (await File(
-        'android/service/src/main/java/com/follow/clash/service/RemoteService.kt',
-      ).readAsString()).replaceAll('\r\n', '\n');
+    test('STAB-049: services run single-process with START_NOT_STICKY and no watchdog alarm receiver', () {
+      final manifestXml = _read('android/service/src/main/AndroidManifest.xml');
+      expect(manifestXml, isNot(contains('VpnRecoveryReceiver')));
+      expect(manifestXml, isNot(contains('android:process=":remote"')));
 
-      // 1) VpnService.onRevoke detached fallback only sets State.snapshot without clearing delegate/options or resuming cleanup retries.
-      final revokeStart = vpnKt.indexOf('override fun onRevoke()');
-      final revokeEnd = vpnKt.indexOf('private val connectivity by lazy', revokeStart);
-      final revokeBlock = vpnKt.substring(revokeStart, revokeEnd);
-      expect(revokeBlock, contains('if (finishRevocation != null) finishRevocation(snapshot)'));
-      expect(revokeBlock, contains('else State.snapshot = snapshot'));
-      expect(revokeBlock, isNot(contains('State.delegate = null')));
-      expect(revokeBlock, isNot(contains('State.options = null')));
-      expect(revokeBlock, isNot(contains('resumeLocked')));
-
-      // 2) RemoteService.finishVpnRevocation also forgets to clear State.options = null.
-      final finishRevStart = remoteKt.indexOf('private val finishVpnRevocation:');
-      final finishRevEnd = remoteKt.indexOf('private val smartPausePolicy', finishRevStart);
-      final finishRevBlock = remoteKt.substring(finishRevStart, finishRevEnd);
-      expect(finishRevBlock, contains('clearDelegate()'));
-      expect(finishRevBlock, isNot(contains('State.options = null')));
-
-      // 3) VpnService.onTaskRemoved clears recovery without access.invalidate() and launches shutdown() outside State.runLock.
-      final taskRemStart = vpnKt.indexOf('override fun onTaskRemoved(');
-      final taskRemEnd = vpnKt.indexOf('override fun onDestroy()', taskRemStart);
-      final taskRemBlock = vpnKt.substring(taskRemStart, taskRemEnd);
-      expect(taskRemBlock, contains('VpnRecoveryStore(this).clear()'));
-      expect(taskRemBlock, isNot(contains('invalidate()')));
-      expect(taskRemBlock, contains('GlobalState.launch { shutdown("task_removed") }'));
-      expect(taskRemBlock, isNot(contains('State.runLock')));
-
-      // 4) RemoteService.requestTaskRemovalStop uses service-scoped launch instead of GlobalState.launch, so onDestroy cancels it.
-      final reqTaskStart = remoteKt.indexOf('private fun requestTaskRemovalStop()');
-      final reqTaskEnd = remoteKt.indexOf('private fun handleServiceDisconnected(', reqTaskStart);
-      final reqTaskBlock = remoteKt.substring(reqTaskStart, reqTaskEnd);
-      expect(reqTaskBlock, contains('launch {\n            runLock.withLock {'));
-      expect(reqTaskBlock, isNot(contains('GlobalState.launch')));
-      expect(remoteKt, contains('serviceJob.cancel()'));
+      final vpnKt = _read('android/service/src/main/java/com/follow/clash/service/VpnService.kt');
+      final commonKt = _read('android/service/src/main/java/com/follow/clash/service/CommonService.kt');
+      for (final source in [vpnKt, commonKt]) {
+        final startCmd = _slice(source, 'override fun onStartCommand(', 'override fun onTaskRemoved(');
+        expect(startCmd, contains('stopSelfResult(startId)'));
+        expect(startCmd, contains('return START_NOT_STICKY'));
+        expect(source, isNot(contains('setExactAndAllowWhileIdle')));
+      }
     });
 
-    test('STAB-051: SetupAction has no convergence follow-up for STARTING/STOPPING transitional states, and handleStop restarts UI stats timer when native enters STOPPING', () async {
-      // Executable policy proof: both STARTING and STOPPING map to pending (no-op in reconcileNativeSession).
+    test('STAB-050: VpnController serializes onVpnRevoked and onTaskRemoved under runLock with lifecycle invalidation', () {
+      final vpnKt = _read('android/service/src/main/java/com/follow/clash/service/VpnService.kt');
+      final commonKt = _read('android/service/src/main/java/com/follow/clash/service/CommonService.kt');
+      final controllerKt = _read('android/service/src/main/java/com/follow/clash/service/VpnController.kt');
+
+      final vpnRevoke = _slice(vpnKt, 'override fun onRevoke()', 'private val connectivity by lazy');
+      expect(vpnRevoke, contains('tunEstablished = false'));
+      expect(vpnRevoke, contains('establishedReceipt = null'));
+      expect(vpnRevoke, contains('VpnController.onVpnRevoked(this)'));
+
+      final ctrlRevoke = _slice(controllerKt, 'fun onVpnRevoked(', 'fun onTaskRemoved(');
+      expect(ctrlRevoke, contains('lifecycle.stopping()'));
+      expect(ctrlRevoke, contains('runLock.withLock'));
+      expect(ctrlRevoke, contains('service.stop()'));
+      expect(ctrlRevoke, contains('detachActiveServiceLocked()'));
+      expect(ctrlRevoke, contains('options = null'));
+      expect(ctrlRevoke, contains('done.complete(Unit)'));
+
+      final vpnTaskRem = _slice(vpnKt, 'override fun onTaskRemoved(', 'override fun onDestroy()');
+      final commonTaskRem = _slice(commonKt, 'override fun onTaskRemoved(', 'override fun onDestroy()');
+      expect(vpnTaskRem, contains('VpnController.onTaskRemoved(this)'));
+      expect(commonTaskRem, contains('VpnController.onTaskRemoved(this)'));
+
+      final ctrlTaskRem = _slice(controllerKt, 'fun onTaskRemoved(', 'internal suspend fun startAndAwaitPhysicalService(');
+      expect(ctrlTaskRem, contains('lifecycle.invalidate()'));
+      expect(ctrlTaskRem, contains('SmartPauseController.resetAllRetries()'));
+      expect(ctrlTaskRem, contains('GlobalState.launch'));
+      expect(ctrlTaskRem, contains('runLock.withLock'));
+      expect(ctrlTaskRem, contains('VpnSessionOps.stopActiveSessionLocked(app)'));
+    });
+
+    test('STAB-051: SetupAction schedules bounded convergence on STARTING/STOPPING and keeps UI stats timer stopped during STOPPING', () {
       expect(nativeSessionUiStateFor('STARTING'), NativeSessionUiState.pending);
       expect(nativeSessionUiStateFor('STOPPING'), NativeSessionUiState.pending);
 
-      final setupDart = await File(
-        'lib/providers/actions/setup_action.dart',
-      ).readAsString();
+      final setupDart = _read('lib/providers/actions/setup_action.dart');
 
-      // 1) reconcileNativeSession treats pending as a pure no-op without scheduling any follow-up reconcile.
-      final recStart = setupDart.indexOf('Future<void> reconcileNativeSession()');
-      final recEnd = setupDart.indexOf('Future<bool> handleStop()', recStart);
-      final recBlock = setupDart.substring(recStart, recEnd);
-      expect(recBlock, contains('case NativeSessionUiState.pending:\n        break;'));
+      final recBlock = _slice(setupDart, 'Future<void> reconcileNativeSession(', 'Future<bool> handleStop()');
+      expect(recBlock, contains('case NativeSessionUiState.pending:'));
+      expect(recBlock, contains("if (_sessionState == 'STOPPING') {\n          _cancelUiStatsTimer();"));
+      expect(recBlock, contains("if (_sessionState == 'STARTING' || _sessionState == 'STOPPING') {\n          _schedulePendingReconcile("));
+      expect(recBlock, contains("if (_sessionState != 'STOPPING') {\n      reconcileUiStatsTimerIfNeeded();\n    }"));
 
-      // 2) initStatus consumes needInitStatus = false and returns after one reconcile on STARTING/STOPPING.
-      final initStart = setupDart.indexOf('Future<void> initStatus()');
-      final initEnd = setupDart.indexOf('Future<void> updateStatus(', initStart);
-      final initBlock = setupDart.substring(initStart, initEnd);
-      final transIdx = initBlock.indexOf("if (sessionState == 'STARTING' || sessionState == 'STOPPING')");
-      expect(transIdx, greaterThan(0));
-      final transBranch = initBlock.substring(transIdx, initBlock.indexOf('return;', transIdx) + 7);
-      expect(transBranch, contains('globalState.needInitStatus = false;'));
-      expect(transBranch, contains('await reconcileNativeSession();'));
-      expect(transBranch, isNot(contains('initCore(')));
-      expect(transBranch, isNot(contains('Timer')));
+      final initBlock = _slice(setupDart, 'Future<void> initStatus()', 'Future<void> updateStatus(');
+      final transBranch = _slice(initBlock, "if (sessionState == 'STARTING' || sessionState == 'STOPPING')", 'final shouldFullSetup');
+      expect(transBranch, contains('connectCore('));
+      expect(transBranch, contains('await reconcileNativeSession(ensureCoreOnTerminal: true);'));
 
-      // 3) handleStop calls resumeUiStatsTimerIfNeeded() whenever _sessionState != 'STOPPED' (including STOPPING).
-      final stopStart = setupDart.indexOf('Future<bool> handleStop()');
-      final stopEnd = setupDart.indexOf('Future handleSmartStopLocal()', stopStart);
-      final stopBlock = setupDart.substring(stopStart, stopEnd);
-      expect(stopBlock, contains("if (_sessionState != 'STOPPED')"));
+      final stopBlock = _slice(setupDart, 'Future<bool> handleStop()', 'Future handleSmartStopLocal()');
+      expect(stopBlock, contains("if (_sessionState == 'STOPPING') {\n        return false;\n      }"));
       expect(stopBlock, contains('resumeUiStatsTimerIfNeeded();'));
     });
   });

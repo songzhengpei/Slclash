@@ -70,4 +70,19 @@ class CoreListenersTest {
         assertTrue(result.success)
         assertEquals(2, attempts)
     }
+
+    @Test
+    fun stalledCoreCallbackTimesOutInsteadOfDeadlocking() = runBlocking {
+        val gate = Mutex()
+        var nextAcquired = false
+        gate.withLock {
+            val ack = invokeCoreLifecycleAction("stopListener", timeoutMillis = 50L) { _, _ ->
+                // Simulate stalled Go callback
+            }
+            assertFalse(ack.success)
+            assertTrue(ack.message?.contains("timed out") == true)
+        }
+        gate.withLock { nextAcquired = true }
+        assertTrue(nextAcquired)
+    }
 }

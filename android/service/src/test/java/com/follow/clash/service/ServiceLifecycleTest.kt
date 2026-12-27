@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ServiceLifecycleTest {
-    private val access = RecoveryAccess()
+    private val access = LifecycleAccess()
     private val lifecycle = ServiceLifecycle(access)
 
     private fun stop() = synchronized(lifecycle) {

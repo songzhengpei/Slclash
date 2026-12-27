@@ -2,25 +2,25 @@ package com.follow.clash.service
 
 import android.app.Service
 import android.content.Intent
-import android.os.Binder
 import android.os.IBinder
 import com.follow.clash.common.GlobalState
 import com.follow.clash.core.Core
+import com.follow.clash.service.models.ServiceErrorCode
+import com.follow.clash.service.models.ServiceOperationResult
+import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.modules.NotificationModule
 import com.follow.clash.service.modules.SuspendModule
 import com.follow.clash.service.modules.moduleLoader
-import com.follow.clash.service.models.ServiceErrorCode
-import com.follow.clash.service.models.ServiceOperationResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CommonService : Service(), IBaseService, CoroutineScope {
 
@@ -53,6 +53,18 @@ class CommonService : Service(), IBaseService, CoroutineScope {
         handleCreate()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!operational && VpnController.sessionSnapshot.state == SessionState.STOPPED) {
+            stopSelfResult(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        VpnController.onTaskRemoved(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         runBlocking {
             withTimeoutOrNull(2_000L) {
@@ -71,15 +83,7 @@ class CommonService : Service(), IBaseService, CoroutineScope {
         super.onLowMemory()
     }
 
-    private val binder = LocalBinder()
-
-    inner class LocalBinder : Binder() {
-        fun getService(): CommonService = this@CommonService
-    }
-
-    override fun onBind(intent: Intent): IBinder {
-        return binder
-    }
+    override fun onBind(intent: Intent): IBinder? = null
 
     override suspend fun start(): ServiceOperationResult = lifecycleMutex.withLock {
         startupFailure?.let { return it }
@@ -111,18 +115,33 @@ class CommonService : Service(), IBaseService, CoroutineScope {
         lifecycleMutex.withLock {
             if (shutdownComplete) return@withLock ServiceOperationResult.success()
             GlobalState.log("CommonService shutdown: $reason")
-            cleanupLocked(stopService)
-            ServiceOperationResult.success()
+            val listenersStopped = cleanupLocked(stopService)
+            if (listenersStopped) {
+                ServiceOperationResult.success()
+            } else {
+                ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Core listeners did not stop")
+            }
         }
     }
 
-    private suspend fun cleanupLocked(stopService: Boolean, stopListeners: Boolean = true) {
-        operational = false
-        // onDestroy has a main-thread deadline. The remote disconnect handler
-        // cleans listeners under the session lock after checking delegate identity.
-        if (stopListeners) check(setCoreListeners(false)) { "Core listeners did not stop" }
-        loader.unload()
-        shutdownComplete = true
-        if (stopService) stopSelf()
+    private suspend fun cleanupLocked(stopService: Boolean, stopListeners: Boolean = true): Boolean {
+        var listenersStopped = true
+        try {
+            operational = false
+            if (stopListeners) {
+                listenersStopped = runCatching { setCoreListeners(false) }.getOrElse {
+                    GlobalState.log("CommonService setCoreListeners(false) failed: ${it.message}")
+                    false
+                }
+                if (!listenersStopped) GlobalState.log("CommonService core listeners did not stop")
+            }
+        } finally {
+            runCatching { loader.unload() }.onFailure {
+                GlobalState.log("CommonService loader.unload failed: ${it.message}")
+            }
+            shutdownComplete = true
+            if (stopService) stopSelf()
+        }
+        return listenersStopped
     }
 }

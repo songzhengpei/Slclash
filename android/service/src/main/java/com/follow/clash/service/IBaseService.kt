@@ -1,19 +1,17 @@
 package com.follow.clash.service
 
-import com.follow.clash.common.BroadcastAction
 import com.follow.clash.common.GlobalState
-import com.follow.clash.common.sendBroadcast
 import com.follow.clash.service.models.ServiceOperationResult
 
 interface IBaseService {
     fun handleCreate() {
         GlobalState.log("Service create")
-        BroadcastAction.SERVICE_CREATED.sendBroadcast()
+        VpnController.onServiceCreated(this)
     }
 
     fun handleDestroy() {
         GlobalState.log("Service destroy")
-        BroadcastAction.SERVICE_DESTROYED.sendBroadcast()
+        VpnController.onServiceDestroyed(this)
     }
 
     suspend fun start(): ServiceOperationResult
@@ -30,7 +28,5 @@ interface IBaseService {
     /** Returns true only when the runtime resource is confirmed paused. */
     suspend fun smartStop(): Boolean = false
 
-    suspend fun smartResume(): Boolean {
-        return true
-    }
+    suspend fun smartResume(): Boolean = true
 }

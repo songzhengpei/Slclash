@@ -81,7 +81,9 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
 
     private var requestNotificationCallback: (() -> Unit)? = null
 
-    private val packages = mutableListOf<Package>()
+    private val packagesLock = Any()
+    private var cachedPackages: List<Package> = emptyList()
+    private var cachedPackagesAt = 0L
 
     private val skipPrefixList = listOf(
         "com.google",
@@ -174,14 +176,16 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             "getLauncherIcon", "setLauncherIcon", "initShortcuts" -> handleLauncher(call, result)
 
             "getPackages" -> {
+                val refresh = (call.arguments as? Map<*, *>)?.get("refresh") == true
                 scope.launch {
-                    result.success(getPackagesToJson())
+                    result.success(getPackagesToJson(refresh))
                 }
             }
 
             "getChinaPackageNames" -> {
+                val refresh = (call.arguments as? Map<*, *>)?.get("refresh") == true
                 scope.launch {
-                    result.success(getChinaPackageNames())
+                    result.success(getChinaPackageNames(refresh))
                 }
             }
 
@@ -472,41 +476,50 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
 
-    private fun getPackages(): List<Package> {
-        val packageManager = GlobalState.application.packageManager
-        if (packages.isNotEmpty()) return packages
-        packageManager?.getInstalledPackages(PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS)
-            ?.filter {
-                it.packageName != GlobalState.application.packageName && it.packageName != "android"
-            }?.map {
-                Package(
-                    packageName = it.packageName,
-                    label = it.applicationInfo?.loadLabel(packageManager).toString(),
-                    system = (it.applicationInfo?.flags?.and(ApplicationInfo.FLAG_SYSTEM)) != 0,
-                    lastUpdateTime = it.lastUpdateTime,
-                    internet = it.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
-                )
-            }?.let { packages.addAll(it) }
-        return packages
-    }
-
-    private suspend fun getPackagesToJson(): String {
-        return withContext(Dispatchers.Default) {
-            Gson().toJson(getPackages())
+    private fun getPackages(refresh: Boolean = false): List<Package> {
+        synchronized(packagesLock) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!refresh && cachedPackages.isNotEmpty() && now - cachedPackagesAt < 10_000L) {
+                return cachedPackages
+            }
+            val packageManager = GlobalState.application.packageManager ?: return emptyList()
+            val loaded = packageManager.getInstalledPackages(PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS)
+                .filter {
+                    it.packageName != GlobalState.application.packageName && it.packageName != "android"
+                }.map {
+                    Package(
+                        packageName = it.packageName,
+                        label = it.applicationInfo?.loadLabel(packageManager).toString(),
+                        system = (it.applicationInfo?.flags?.and(ApplicationInfo.FLAG_SYSTEM)) != 0,
+                        lastUpdateTime = it.lastUpdateTime,
+                        internet = it.requestedPermissions?.contains(Manifest.permission.INTERNET) == true,
+                    )
+                }
+            cachedPackages = loaded
+            cachedPackagesAt = android.os.SystemClock.elapsedRealtime()
+            return loaded
         }
     }
 
-    private suspend fun getChinaPackageNames(): String {
+    private suspend fun getPackagesToJson(refresh: Boolean = false): String {
+        return withContext(Dispatchers.Default) {
+            Gson().toJson(getPackages(refresh))
+        }
+    }
+
+    private suspend fun getChinaPackageNames(refresh: Boolean = false): String {
         return withContext(Dispatchers.Default) {
             val packages: List<String> =
-                getPackages().map { it.packageName }.filter { isChinaPackage(it) }
+                getPackages(refresh).map { it.packageName }.filter { isChinaPackage(it) }
             Gson().toJson(packages)
         }
     }
 
     fun invokeRequestNotificationCallback() {
-        requestNotificationCallback?.invoke()
-        requestNotificationCallback = null
+        val callback = synchronized(this) {
+            requestNotificationCallback.also { requestNotificationCallback = null }
+        }
+        callback?.invoke()
     }
 
     suspend fun prepareVpnAwait(needPrepare: Boolean): Boolean =
@@ -533,7 +546,10 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
 
     fun requestNotificationsPermission(callBack: () -> Unit) {
-        requestNotificationCallback = callBack
+        synchronized(this) {
+            requestNotificationCallback?.invoke()
+            requestNotificationCallback = callBack
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val permission = ContextCompat.checkSelfPermission(
                 GlobalState.application, Manifest.permission.POST_NOTIFICATIONS
@@ -666,10 +682,15 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
     }
 
-    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    private fun releasePendingActivityRequests() {
         homeWifi.finish(null)
         finishInstallPermission(false)
         pendingVpnConsent?.complete(false)
+        invokeRequestNotificationCallback()
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        releasePendingActivityRequests()
         pendingInstall.cancel()
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
@@ -684,6 +705,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
+        releasePendingActivityRequests()
         activityRef = null
     }
 
@@ -692,9 +714,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onDetachedFromActivity() {
-        homeWifi.finish(null)
-        finishInstallPermission(false)
-        pendingVpnConsent?.complete(false)
+        releasePendingActivityRequests()
         channel.invokeMethod("exit", null)
         activityRef = null
     }
@@ -709,8 +729,9 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
         if (requestCode == VPN_PERMISSION_REQUEST_CODE) {
             pendingVpnConsent?.complete(resultCode == FlutterActivity.RESULT_OK)
+            return true
         }
-        return true
+        return false
     }
 
     private fun onRequestPermissionsResultListener(

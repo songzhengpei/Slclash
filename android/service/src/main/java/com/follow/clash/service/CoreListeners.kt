@@ -6,11 +6,13 @@ import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal const val CORE_LIFECYCLE_TIMEOUT_MS = 10_000L
 
 // The caller holds the session or physical lifecycle mutex. A cancelled caller
 // must not release that mutex while its Go command can still mutate the core.
@@ -44,43 +46,60 @@ internal data class CoreLifecycleAck(
 
 internal suspend fun coreLifecycleAction(
     method: String,
+    timeoutMillis: Long = CORE_LIFECYCLE_TIMEOUT_MS,
     invoke: (String, (String?) -> Unit) -> Unit = { data, callback ->
         Core.invokeAction(data, callback)
     },
-): Boolean = invokeCoreLifecycleAction(method, invoke).success
+): Boolean = invokeCoreLifecycleAction(method, timeoutMillis, invoke).success
 
 internal suspend fun invokeCoreLifecycleAction(
     method: String,
+    timeoutMillis: Long = CORE_LIFECYCLE_TIMEOUT_MS,
     invoke: (String, (String?) -> Unit) -> Unit = { data, callback ->
         Core.invokeAction(data, callback)
     },
 ): CoreLifecycleAck = withContext(NonCancellable) {
-    val confirmed = suspendCoroutine { continuation ->
-        val action = JsonObject().apply {
-            addProperty("id", "native-$method")
-            addProperty("method", method)
-            add("data", com.google.gson.JsonNull.INSTANCE)
-        }.toString()
-        Phase4Mark.emit(
-            "core_listener_action",
-            mapOf("method" to method, "phase" to "dispatch"),
-        )
+    val deferred = CompletableDeferred<CoreLifecycleAck>()
+    val action = JsonObject().apply {
+        addProperty("id", "native-$method")
+        addProperty("method", method)
+        add("data", com.google.gson.JsonNull.INSTANCE)
+    }.toString()
+    Phase4Mark.emit(
+        "core_listener_action",
+        mapOf("method" to method, "phase" to "dispatch"),
+    )
+    try {
         invoke(action) { result ->
             val ack = runCatching {
                 val value = JsonParser.parseString(result).asJsonObject
                 CoreLifecycleAck(
                     success = value.get("code").asInt == 0 && value.get("data").asBoolean,
-                    message = value.get("message")?.asString,
-                    portInUse = value.get("portInUse")?.asBoolean == true,
+                    message = value.get("message")?.takeUnless { it.isJsonNull }?.asString,
+                    portInUse = value.get("portInUse")?.takeUnless { it.isJsonNull }?.asBoolean == true,
                 )
             }.getOrDefault(CoreLifecycleAck(false))
             Phase4Mark.emit(
                 "core_listener_action",
-                mapOf("method" to method, "phase" to "callback", "result" to ack.success, "port_in_use" to ack.portInUse),
+                mapOf(
+                    "method" to method,
+                    "phase" to "callback",
+                    "result" to ack.success,
+                    "port_in_use" to ack.portInUse,
+                ),
             )
-            continuation.resume(ack)
+            deferred.complete(ack)
         }
+    } catch (e: Throwable) {
+        deferred.complete(CoreLifecycleAck(false, e.message))
     }
+    val confirmed = withTimeoutOrNull(timeoutMillis) { deferred.await() }
+        ?: CoreLifecycleAck(false, "Core lifecycle action '$method' timed out").also {
+            Phase4Mark.emit(
+                "core_listener_action",
+                mapOf("method" to method, "phase" to "timeout", "result" to false),
+            )
+        }
     Phase4Mark.emit(
         "core_listener_action",
         mapOf("method" to method, "phase" to "complete", "result" to confirmed.success),

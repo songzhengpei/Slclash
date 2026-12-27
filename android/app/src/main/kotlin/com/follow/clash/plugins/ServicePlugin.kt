@@ -1,147 +1,92 @@
 package com.follow.clash.plugins
 
-import com.follow.clash.Service
-import com.follow.clash.State
-import com.follow.clash.common.Components
-import com.follow.clash.common.GlobalState
-import com.follow.clash.common.RunTimeProbe
-import com.follow.clash.common.Phase4Mark
-import com.follow.clash.models.SharedState
-import com.follow.clash.common.SessionPresence
-import com.follow.clash.service.models.SessionSnapshot
-import com.follow.clash.service.models.SessionState
-import com.follow.clash.service.UsageAccess
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
+import com.follow.clash.SessionCommandHandler
+import com.follow.clash.common.Components
+import com.follow.clash.common.GlobalState
+import com.follow.clash.common.Phase4Mark
+import com.follow.clash.core.Core
+import com.follow.clash.models.SharedState
+import com.follow.clash.service.SettingsCoordinator
+import com.follow.clash.service.SmartPauseController
+import com.follow.clash.service.UsageAccess
+import com.follow.clash.service.VpnController
+import com.follow.clash.service.models.SessionState
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.net.NetworkInterface
-import kotlinx.coroutines.CoroutineStart
 
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
     private lateinit var flutterMethodChannel: MethodChannel
     private lateinit var applicationContext: Context
     private val pendingCoreInvocations = PendingCoreInvocations()
-    @Volatile private var disconnect: ((String) -> Unit)? = null
+    private val semaphore = Semaphore(10)
+    @Volatile private var eventOwner: Any? = null
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = flutterPluginBinding.applicationContext
+        VpnController.ensureInitialized(applicationContext)
         flutterMethodChannel = MethodChannel(
             flutterPluginBinding.binaryMessenger,
-            Components.SERVICE_CHANNEL
+            Components.SERVICE_CHANNEL,
         )
         flutterMethodChannel.setMethodCallHandler(this)
     }
 
     override fun onDetachedFromEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
-        disconnect?.let { owner ->
-            disconnect = null
-            if (Service.onServiceDisconnected === owner) {
-                Service.onServiceDisconnected = null
-                launch { Service.setEventListener(null, null) }
-            }
+        if (eventOwner != null) {
+            eventOwner = null
+            runCatching { Core.callSetEventListener(null) }
         }
         pendingCoreInvocations.failAll()
         flutterMethodChannel.setMethodCallHandler(null)
+        cancel()
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) = when (call.method) {
-        "init" -> {
-            handleInit(result)
-        }
-
-        "shutdown" -> {
-            handleShutdown(result)
-        }
-
-        "invokeAction" -> {
-            handleInvokeAction(call, result)
-        }
-
-        "getRunTime" -> {
-            handleGetRunTime(result)
-        }
-
+        "init" -> handleInit(result)
+        "shutdown" -> handleShutdown(result)
+        "invokeAction" -> handleInvokeAction(call, result)
+        "getRunTime" -> handleGetRunTime(result)
         "getSmartPauseDiagnostics" -> {
-            launch { result.success(Service.getSmartPauseDiagnostics()) }
+            launch { result.success(SmartPauseController.getDiagnostics()) }
             Unit
         }
-
-        "getSessionSnapshot" -> {
-            handleGetSessionSnapshot(result)
-        }
-
-        "syncState" -> {
-            handleSyncState(call, result)
-        }
-
-        "stopEpoch" -> result.success(State.currentStopEpoch)
-        "start" -> {
-            handleStart(result, (call.arguments as? Number)?.toLong() ?: State.currentStopEpoch)
-        }
+        "getSessionSnapshot" -> handleGetSessionSnapshot(result)
+        "syncState" -> handleSyncState(call, result)
+        "stopEpoch" -> result.success(VpnController.stopEpoch.get())
+        "start" -> handleStart(
+            result,
+            (call.arguments as? Number)?.toLong() ?: VpnController.stopEpoch.get(),
+        )
         "freshSettingsFence" -> {
-            launch { result.success(Service.settings("")) }
+            launch { result.success(SettingsCoordinator.freshSettingsFence(context = applicationContext)) }
             Unit
         }
-        "conditionalSettingsWrite" -> {
-            val previous = State.sharedState
-            launch {
-                val outcome = runCatching {
-                    val raw = requireNotNull(call.arguments<String>())
-                    val request = JsonParser.parseString(raw).asJsonObject
-                    if (request.get("operation").asString == "sync") {
-                        val next = Gson().fromJson(request.get("data").asString, SharedState::class.java)
-                        // Synchronous AIDL reply, while the remote still owns
-                        // runLock. Never overwrite an intervening app sync.
-                        Service.settings(raw) { State.commitSharedState(previous, next) }
-                    } else {
-                        Service.settings(raw)
-                    }
-                }.getOrNull()
-                result.success(outcome)
-            }
-            Unit
-        }
-
-        "clearTaskRemovalStop" -> {
-            handleClearTaskRemovalStop(result)
-        }
-
-        "stop" -> {
-            handleStop(result)
-        }
-
-        "getLocalIpAddresses" -> {
-            handleGetLocalIpAddresses(result)
-        }
-
-        "smartStop" -> {
-            handleSmartStop(result)
-        }
-
-        "smartResume" -> {
-            handleSmartResume(result, manual = call.arguments == true)
-        }
-
-        "setSmartStopped" -> {
-            handleSetSmartStopped(call, result)
-        }
-
-        "isSmartStopped" -> {
-            handleIsSmartStopped(result)
-        }
+        "conditionalSettingsWrite" -> handleConditionalSettingsWrite(call, result)
+        "clearTaskRemovalStop" -> result.success(true)
+        "stop" -> handleStop(result)
+        "getLocalIpAddresses" -> handleGetLocalIpAddresses(result)
+        "smartStop" -> handleSmartStop(result)
+        "smartResume" -> handleSmartResume(result, manual = call.arguments == true)
+        "setSmartStopped" -> handleSetSmartStopped(call, result)
+        "isSmartStopped" -> handleIsSmartStopped(result)
         "updateSmartPauseConfig" -> handleUpdateSmartPauseConfig(call, result)
         "reevaluateSmartPause" -> handleReevaluateSmartPause(result)
         "hasUsageAccess" -> result.success(UsageAccess.granted(applicationContext))
@@ -151,25 +96,25 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     .setData(Uri.parse("package:${applicationContext.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { applicationContext.startActivity(intent) }.getOrElse {
-                    applicationContext.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    applicationContext.startActivity(
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
                 }
                 true
             }.getOrDefault(false)
             result.success(opened)
         }
-
-        else -> {
-            result.notImplemented()
-        }
+        else -> result.notImplemented()
     }
 
     private fun handleInvokeAction(call: MethodCall, result: MethodChannel.Result) {
         val data = call.arguments as? String ?: return result.success(null)
-        // Register before the engine can detach, dispatch Binder work off main.
         launch(start = CoroutineStart.UNDISPATCHED) {
             forwardCoreInvocation(
-                invoke = { callback -> Service.invokeAction(data, callback) },
+                invoke = { callback ->
+                    runCatching { SettingsCoordinator.invokeCoreMutation(data, callback) }
+                },
                 complete = result::success,
                 pending = pendingCoreInvocations,
                 timeoutMs = coreDeadlineMillis(data),
@@ -178,112 +123,106 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private fun handleShutdown(result: MethodChannel.Result) {
+        if (eventOwner != null) {
+            eventOwner = null
+            runCatching { Core.callSetEventListener(null) }
+        }
         pendingCoreInvocations.failAll()
-        Service.unbind()
         result.success(true)
     }
 
     private fun handleStart(result: MethodChannel.Result, expectedEpoch: Long) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "start", "source" to "flutter_ui"))
         launch {
-            val success = State.handleStartService(expectedEpoch)
+            val success = SessionCommandHandler.handleStartService(expectedEpoch)
             result.success(success)
-        }
-    }
-
-    private fun handleClearTaskRemovalStop(result: MethodChannel.Result) {
-        launch {
-            Service.bind()
-            result.success(Service.clearTaskRemovalStop())
         }
     }
 
     private fun handleStop(result: MethodChannel.Result) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "stop", "source" to "flutter_ui"))
         launch(start = CoroutineStart.UNDISPATCHED) {
-            result.success(State.stopServiceAndAwait())
+            result.success(SessionCommandHandler.stopServiceAndAwait())
         }
     }
 
-    val semaphore = Semaphore(10)
+    private fun handleConditionalSettingsWrite(call: MethodCall, result: MethodChannel.Result) {
+        val previous = SessionCommandHandler.sharedState
+        launch {
+            val outcome = runCatching {
+                val raw = requireNotNull(call.arguments as? String)
+                val deadline = SystemClock.elapsedRealtime() + 180_000L
+                val request = JsonParser.parseString(raw).asJsonObject
+                if (request.get("operation").asString == "sync") {
+                    val next = checkNotNull(
+                        Gson().fromJson(request.get("data").asString, SharedState::class.java),
+                    )
+                    SettingsCoordinator.submitSettings(
+                        requestJson = raw,
+                        deadlineMs = deadline,
+                        onCommittedSync = { SessionCommandHandler.commitSharedState(previous, next) },
+                        context = applicationContext,
+                    )
+                } else {
+                    SettingsCoordinator.submitSettings(
+                        requestJson = raw,
+                        deadlineMs = deadline,
+                        context = applicationContext,
+                    )
+                }
+            }.getOrNull()
+            result.success(outcome)
+        }
+    }
 
-    private fun owns(owner: (String) -> Unit): Boolean =
-        disconnect === owner && Service.onServiceDisconnected === owner
-
-    private fun handleSendEvent(owner: (String) -> Unit, value: String?) {
+    private fun handleSendEvent(owner: Any, value: String?) {
+        if (eventOwner !== owner) return
         launch(Dispatchers.Main) {
             semaphore.withPermit {
-                if (owns(owner)) flutterMethodChannel.invokeMethod("event", value)
+                if (eventOwner === owner) flutterMethodChannel.invokeMethod("event", value)
             }
-        }
-    }
-
-    private fun onServiceDisconnected(owner: (String) -> Unit, message: String) {
-        if (!owns(owner)) return
-        pendingCoreInvocations.failAll()
-        launch(Dispatchers.Main) {
-            if (!owns(owner)) return@launch
-            launch(Dispatchers.Default) { State.handleSyncState() }
-            flutterMethodChannel.invokeMethod("crash", message)
         }
     }
 
     private fun handleSyncState(call: MethodCall, result: MethodChannel.Result) {
-        val data = call.arguments<String>()!!
-        State.sharedState = Gson().fromJson(data, SharedState::class.java)
-        launch {
-            State.syncState()
-            result.success("")
+        val data = call.arguments as? String
+        if (data.isNullOrEmpty()) {
+            result.success(null)
+            return
         }
+        val outcome = runCatching {
+            val next = checkNotNull(Gson().fromJson(data, SharedState::class.java))
+            SessionCommandHandler.sharedState = next
+            SessionCommandHandler.syncNotificationParams()
+            ""
+        }.getOrNull()
+        result.success(outcome)
     }
 
-
     fun handleInit(result: MethodChannel.Result) {
-        lateinit var owner: (String) -> Unit
-        owner = { message -> onServiceDisconnected(owner, message) }
-        disconnect = owner
-        Service.onServiceDisconnected = owner
-        Service.bind()
+        val owner = Any()
+        eventOwner = owner
         launch {
-            val outcome = Service.setEventListener(owner) { handleSendEvent(owner, it) }
-            result.success(if (!owns(owner)) null else outcome.fold({ "" }, { it.message }))
+            val outcome = runCatching {
+                Core.callSetEventListener { handleSendEvent(owner, it) }
+            }
+            if (eventOwner !== owner) {
+                if (outcome.isSuccess) runCatching { Core.callSetEventListener(null) }
+                result.success(null)
+            } else {
+                result.success(outcome.fold({ "" }, { it.message ?: "Event listener setup failed" }))
+            }
         }
     }
 
     private fun handleGetRunTime(result: MethodChannel.Result) {
-        launch {
-            val app = GlobalState.application
-            val presence = SessionPresence.readValid(
-                app,
-                "${app.packageName}:remote",
-            )
-            if (presence != null) {
-                State.sessionSnapshot = SessionSnapshot(
-                    sessionId = presence.sessionId,
-                    state = presence.state,
-                    startedAt = presence.startedAt,
-                    smartPaused = presence.smartPaused,
-                )
-                State.runTime =
-                    if (presence.state == SessionState.RUNNING) presence.startedAt else 0L
-            }
-            val remoteAlive =
-                presence != null || RunTimeProbe.isRemoteProcessAlive(app)
-            val shouldBind =
-                RunTimeProbe.shouldBindForRunTime(
-                    remoteProcessAlive = remoteAlive,
-                    alreadyBound = Service.isBound(),
-                    cachedRunTime = State.runTime,
-                )
-            if (shouldBind) {
-                State.handleSyncState()
-            }
-            result.success(State.runTime)
-        }
+        val snapshot = VpnController.sessionSnapshot
+        val runTime = if (snapshot.state == SessionState.RUNNING) snapshot.startedAt else 0L
+        result.success(runTime)
     }
 
     private fun handleGetSessionSnapshot(result: MethodChannel.Result) {
-        val snapshot = State.sessionSnapshot
+        val snapshot = VpnController.sessionSnapshot
         result.success(
             mapOf(
                 "sessionId" to snapshot.sessionId,
@@ -291,7 +230,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 "startedAt" to snapshot.startedAt,
                 "smartPaused" to snapshot.smartPaused,
                 "lastErrorCode" to snapshot.lastErrorCode,
-            )
+            ),
         )
     }
 
@@ -300,76 +239,84 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             val addresses = mutableListOf<String>()
             try {
                 val interfaces = java.util.Collections.list(
-                    NetworkInterface.getNetworkInterfaces()
+                    NetworkInterface.getNetworkInterfaces(),
                 )
                 for (intf in interfaces) {
                     if (intf.isLoopback || !intf.isUp) continue
                     val name = intf.name.lowercase()
                     if (name.startsWith("tun") || name.startsWith("utun") ||
                         name.startsWith("ppp") || name.startsWith("vpn") ||
-                        name.startsWith("lo")) continue
+                        name.startsWith("lo")
+                    ) continue
                     for (addr in intf.inetAddresses) {
                         if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
                             addresses.add(addr.hostAddress ?: "")
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
             result.success(addresses)
         }
     }
 
     private fun handleSmartStop(result: MethodChannel.Result) {
         launch {
-            val res = Service.smartStop()
-            State.handleSyncState()
-            result.success(res != 0L)
+            result.success(VpnController.smartStop(applicationContext))
         }
     }
 
     private fun handleSmartResume(result: MethodChannel.Result, manual: Boolean) {
-        val epoch = State.currentStopEpoch
+        val epoch = VpnController.stopEpoch.get()
         launch {
             if (manual) {
-                result.success(State.handleManualResume(epoch))
+                result.success(SessionCommandHandler.handleManualResume(epoch))
             } else {
-                // Non-interactive commands must not displace another VPN.
-                val target = State.handleSyncState()
-                val resumed = target != null && Service.smartResume(target) > 0L
-                State.handleSyncState()
+                val target = VpnController.sessionSnapshot
+                val resumed = VpnController.smartResume(
+                    target.sessionId,
+                    target.startedAt,
+                    applicationContext,
+                ) > 0L
                 result.success(resumed)
             }
         }
     }
 
     private fun handleSetSmartStopped(call: MethodCall, result: MethodChannel.Result) {
-        launch {
-            val value = call.arguments<Boolean>() ?: false
-            Service.setSmartStopped(value)
-            State.handleSyncState()
-            result.success(true)
+        val value = call.arguments as? Boolean ?: false
+        if (VpnController.sessionSnapshot.smartPaused != value) {
+            GlobalState.log("Ignoring stale smart-pause flag; physical service state is authoritative")
         }
+        result.success(true)
     }
 
     private fun handleIsSmartStopped(result: MethodChannel.Result) {
-        launch {
-            val value = Service.isSmartStopped()
-            result.success(value)
-        }
+        result.success(VpnController.sessionSnapshot.smartPaused)
     }
 
     private fun handleUpdateSmartPauseConfig(call: MethodCall, result: MethodChannel.Result) {
         launch {
-            val args = call.arguments<Map<String, Any?>>() ?: emptyMap()
+            val args = call.arguments as? Map<*, *> ?: emptyMap<Any?, Any?>()
             val enabled = args["enabled"] as? Boolean ?: false
             val networks = (args["trustedNetworks"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
             val closeConnections = args["closeConnections"] as? Boolean ?: true
             val applications = (args["triggerApplications"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-            result.success(Service.updateSmartPauseConfig(enabled, networks, closeConnections, applications))
+            val updated = runCatching {
+                SmartPauseController.updateConfig(
+                    enabled,
+                    networks,
+                    closeConnections,
+                    applications,
+                    applicationContext,
+                )
+                true
+            }.getOrDefault(false)
+            result.success(updated)
         }
     }
 
     private fun handleReevaluateSmartPause(result: MethodChannel.Result) {
-        launch { result.success(Service.reevaluateSmartPause()) }
+        launch { result.success(SmartPauseController.reevaluate(applicationContext)) }
     }
 }

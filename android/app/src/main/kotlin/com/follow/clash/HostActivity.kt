@@ -10,12 +10,8 @@ import com.follow.clash.plugins.ServicePlugin
 import com.follow.clash.plugins.TilePlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 
-class HostActivity : FlutterActivity(),
-    CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
+class HostActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setBackgroundDrawable(ColorDrawable(LaunchTheme.background(this)))
@@ -41,11 +37,11 @@ class HostActivity : FlutterActivity(),
         if (Phase4PerfGate.enabled(this)) {
             flutterEngine.plugins.add(Phase4PerfPlugin())
         }
-        State.flutterEngine = flutterEngine
+        SessionCommandHandler.flutterEngine = flutterEngine
     }
 
     override fun onDestroy() {
-        State.flutterEngine = null
+        SessionCommandHandler.flutterEngine = null
         super.onDestroy()
     }
 
@@ -56,9 +52,9 @@ class HostActivity : FlutterActivity(),
         intent.extras?.keySet()?.forEach { key ->
             intent.getStringExtra(key)?.let { extras[key] = it }
         }
-        val plugin = State.flutterEngine?.plugin<Phase4PerfPlugin>()
+        val plugin = SessionCommandHandler.flutterEngine?.plugin<Phase4PerfPlugin>()
         if (plugin == null) {
-            Log.w(TAG, "drop cmd=$cmd engine=${State.flutterEngine != null}")
+            Log.w(TAG, "drop cmd=$cmd engine=${SessionCommandHandler.flutterEngine != null}")
             return
         }
         plugin.dispatch(cmd, extras)

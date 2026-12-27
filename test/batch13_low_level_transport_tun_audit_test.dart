@@ -15,12 +15,18 @@ String _slice(String source, String startMarker, String endMarker) {
 
 void main() {
   group('Batch 13 baseline contracts', () {
-    test('low-level helpers preserve core defensive invariants', () {
-      final chunks = _read(
-        'android/service/src/main/java/com/follow/clash/service/CoreChunks.kt',
+    test('low-level helpers preserve core defensive invariants after AIDL removal', () {
+      expect(
+        File('android/service/src/main/java/com/follow/clash/service/CoreChunks.kt').existsSync(),
+        isFalse,
       );
-      final eventChunks = _read(
-        'android/app/src/main/kotlin/com/follow/clash/EventChunks.kt',
+      expect(
+        File('android/app/src/main/kotlin/com/follow/clash/EventChunks.kt').existsSync(),
+        isFalse,
+      );
+
+      final coreInvocation = _read(
+        'android/app/src/main/kotlin/com/follow/clash/plugins/CoreInvocation.kt',
       );
       final executor = _read(
         'android/service/src/main/java/com/follow/clash/service/ConflatedPolicyExecutor.kt',
@@ -30,10 +36,8 @@ void main() {
       );
       final registry = _read('core/providerbridge/registry.go');
 
-      expect(chunks, contains('withTimeoutOrNull(totalMs)'));
-      expect(chunks, contains('withTimeoutOrNull(ackMs)'));
-      expect(eventChunks, contains('pending.size >= 64'));
-      expect(eventChunks, contains('delay(expiryMs)'));
+      expect(coreInvocation, contains('finish.getAndSet(null)'));
+      expect(coreInvocation, contains('withTimeoutOrNull(timeoutMs)'));
       expect(executor, contains('Channel<Request<T>>(Channel.CONFLATED)'));
       expect(updateApk, contains('claimed.matchesDigest(sha256)'));
       expect(updateApk, contains('claimed.hasArm64Libraries()'));
@@ -41,70 +45,32 @@ void main() {
     });
   });
 
-  group('Batch 13 low-level transport/JNI/TUN audit (STAB-060 ~ STAB-063)', () {
+  group('Batch 13 low-level transport/JNI/TUN regression guards (STAB-060 ~ STAB-063)', () {
     test(
-      'STAB-060: bindServiceFlow omits onBindingDied/onNullBinding, receiveBroadcastFlow lacks unregister guard, useService caches disconnect, and empty chunkedForAidl fails',
+      'STAB-060: AIDL/chunking/bindServiceFlow are deleted and receiveBroadcastFlow catches IllegalArgumentException on unregister',
       () {
-        final ext = _read(
-          'android/common/src/main/java/com/follow/clash/common/Ext.kt',
-        );
-        final commonService = _read(
-          'android/common/src/main/java/com/follow/clash/common/Service.kt',
-        );
-        final appService = _read(
-          'android/app/src/main/kotlin/com/follow/clash/Service.kt',
-        );
-        final coreChunks = _read(
+        for (final deleted in [
           'android/service/src/main/java/com/follow/clash/service/CoreChunks.kt',
-        );
-        final remoteService = _read(
+          'android/app/src/main/kotlin/com/follow/clash/EventChunks.kt',
+          'android/common/src/main/java/com/follow/clash/common/Service.kt',
+          'android/app/src/main/kotlin/com/follow/clash/Service.kt',
           'android/service/src/main/java/com/follow/clash/service/RemoteService.kt',
-        );
+          'android/service/src/main/aidl/com/follow/clash/service/IRemoteInterface.aidl',
+        ]) {
+          expect(File(deleted).existsSync(), isFalse, reason: '$deleted should be deleted');
+        }
 
-        final bindFlow = _slice(
-          ext,
-          'fun <reified T : IBinder> Context.bindServiceFlow(',
-          'val Long.formatBytes',
-        );
-        expect(bindFlow, contains('override fun onServiceDisconnected('));
-        expect(bindFlow, isNot(contains('override fun onBindingDied(')));
-        expect(bindFlow, isNot(contains('override fun onNullBinding(')));
+        final ext = _read('android/common/src/main/java/com/follow/clash/common/Ext.kt');
+        expect(ext, isNot(contains('bindServiceFlow')));
+        expect(ext, isNot(contains('chunkedForAidl')));
 
         final broadcastFlow = _slice(
           ext,
           'fun Context.receiveBroadcastFlow(',
-          'inline fun <reified T : IBinder> Context.bindServiceFlow(',
+          'val Long.formatBytes',
         );
-        expect(broadcastFlow, contains('awaitClose { unregisterReceiver(receiver) }'));
-        expect(broadcastFlow, isNot(contains('IllegalArgumentException')));
-
-        final useService = _slice(
-          commonService,
-          'suspend inline fun <R> useService(',
-          'fun unbind()',
-        );
-        expect(useService, contains('val state = serviceState.filterNotNull().first()'));
-        expect(useService, contains('?: throw Exception(state.second)'));
-        expect(useService, isNot(contains('bind()')));
-
-        // Only getSessionSnapshot re-calls delegate.bind() after a disconnect.
-        final bindCalls = RegExp(r'delegate\.bind\(\)').allMatches(appService).length;
-        expect(bindCalls, 2); // Service.bind() + getSessionSnapshot()
-
-        final chunked = _slice(
-          ext,
-          'fun String.chunkedForAidl(',
-          'fun <T : List<ByteArray>> T.formatString(',
-        );
-        expect(chunked, contains('while (index < total)'));
-        expect(coreChunks, contains('chunks.isNotEmpty()'));
-        final forwardResult = _slice(
-          remoteService,
-          'private fun forwardCoreResult(',
-          'override fun quickSetup(',
-        );
-        expect(forwardResult, contains('val chunks = payload?.chunkedForAidl().orEmpty()'));
-        expect(forwardResult, contains('if (!sent) callback.onResult(null, true, null)'));
+        expect(broadcastFlow, contains('unregisterReceiver(receiver)'));
+        expect(broadcastFlow, contains('catch (_: IllegalArgumentException)'));
       },
     );
 
@@ -251,7 +217,7 @@ void main() {
     );
 
     test(
-      'STAB-063: CoreListeners waits without timeout in NonCancellable and cleanupLocked throws before loader.unload()/stopSelf() when stopListener fails',
+      'STAB-063: CoreListeners has bounded timeout and VpnService/CommonService cleanupLocked always unloads and stops via try/finally',
       () {
         final coreListeners = _read(
           'android/service/src/main/java/com/follow/clash/service/CoreListeners.kt',
@@ -267,19 +233,20 @@ void main() {
           coreListeners.indexOf('internal suspend fun invokeCoreLifecycleAction('),
         );
         expect(invokeLifecycle, contains('withContext(NonCancellable)'));
-        expect(invokeLifecycle, contains('suspendCoroutine { continuation ->'));
-        expect(invokeLifecycle, isNot(contains('withTimeout')));
+        expect(invokeLifecycle, contains('withTimeoutOrNull(timeoutMillis) { deferred.await() }'));
+        expect(invokeLifecycle, isNot(contains('suspendCoroutine')));
 
         for (final source in [vpnService, commonService]) {
           final cleanup = source.substring(
             source.indexOf('private suspend fun cleanupLocked('),
           );
-          final checkIdx = cleanup.indexOf('check(setCoreListeners(false))');
-          final unloadIdx = cleanup.indexOf('loader.unload()');
-          final stopSelfIdx = cleanup.indexOf('if (stopService) stopSelf()');
-          expect(checkIdx, greaterThanOrEqualTo(0));
-          expect(unloadIdx, greaterThan(checkIdx));
-          expect(stopSelfIdx, greaterThan(unloadIdx));
+          expect(cleanup, isNot(contains('check(setCoreListeners(false))')));
+          expect(cleanup, contains('try {'));
+          expect(cleanup, contains('} finally {'));
+          final finallyBlock = cleanup.substring(cleanup.indexOf('} finally {'));
+          expect(finallyBlock, contains('loader.unload()'));
+          expect(finallyBlock, contains('shutdownComplete = true'));
+          expect(finallyBlock, contains('if (stopService) stopSelf()'));
         }
       },
     );

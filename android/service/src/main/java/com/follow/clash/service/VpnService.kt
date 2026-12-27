@@ -1,10 +1,8 @@
 package com.follow.clash.service
 
-import com.follow.clash.common.ServiceLabels
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.ProxyInfo
-import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
@@ -12,7 +10,7 @@ import android.os.UserManager
 import androidx.core.content.getSystemService
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.Phase4Mark
-import com.follow.clash.common.TaskRemovalStopStore
+import com.follow.clash.common.ServiceLabels
 import com.follow.clash.core.Core
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
@@ -27,14 +25,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.LinkedHashMap
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
+import java.util.LinkedHashMap
 import android.net.VpnService as SystemVpnService
 
 internal fun shouldStopRevokedSession(
@@ -88,68 +85,14 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val taskRemovalStopRequested = TaskRemovalStopStore.isRequested(this)
-        if (taskRemovalStopRequested) {
-            VpnRecoveryStore(this).clear()
-        }
-        if (!taskRemovalStopRequested && restorePending(filesDir)) {
-            if (!tunEstablished && !SessionState.keepsRemoteService(State.snapshot.state)) stopSelfResult(startId)
-            return START_NOT_STICKY
-        }
-        val checkpoint = if (taskRemovalStopRequested) {
-            null
-        } else {
-            VpnRecoveryStore(this).readValid()
-        }
-        val recoveryOrSystemRestart =
-            intent == null || intent.action == VpnRecoveryWatchdog.ACTION_RECOVER
-        if (shouldStopOrphanStartedService(
-                checkpointValid = checkpoint != null,
-                taskRemovalStopRequested = taskRemovalStopRequested,
-                recoveryOrSystemRestart = recoveryOrSystemRestart,
-                sessionKeepsService = tunEstablished ||
-                    SessionState.keepsRemoteService(State.snapshot.state),
-            )
-        ) {
+        if (!tunEstablished && VpnController.sessionSnapshot.state == SessionState.STOPPED) {
             stopSelfResult(startId)
-            return START_NOT_STICKY
         }
-        if (checkpoint == null) {
-            // A bound VpnService can be promoted to a started service only after
-            // the session checkpoint commits. Do not retain a failed or
-            // explicitly stopped session merely because onStartCommand ran.
-            return START_NOT_STICKY
-        }
-
-        if (intent == null || intent.action == VpnRecoveryWatchdog.ACTION_RECOVER) {
-            val recoveryRequested = runCatching {
-                startService(
-                    Intent(this, RemoteService::class.java).setAction(
-                        RemoteService.ACTION_RECOVER_FROM_VPN_SERVICE,
-                    )
-                )
-            }.onFailure { error ->
-                GlobalState.log("VpnService failed to request process recovery: ${error.message}")
-            }.isSuccess
-            Phase4Mark.emit(
-                "vpn_recovery_anchor",
-                mapOf("operation" to "restore", "result" to recoveryRequested),
-            )
-        }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        TaskRemovalStopStore.mark(this)
-        VpnRecoveryStore(this).clear()
-        runCatching {
-            startService(
-                Intent(this, RemoteService::class.java).setAction(
-                    RemoteService.ACTION_STOP_AFTER_TASK_REMOVED,
-                )
-            )
-        }
-        GlobalState.launch { shutdown("task_removed") }
+        VpnController.onTaskRemoved(this)
         super.onTaskRemoved(rootIntent)
     }
 
@@ -166,50 +109,10 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         super.onDestroy()
     }
 
-    private fun ownsSession(sessionId: Long) = ownsRevokedSession(
-        this, State.delegate?.serviceState?.value?.first, sessionId, State.snapshot,
-    )
-
     override fun onRevoke() {
-        // Android has already deactivated this interface. Check the physical
-        // instance before invalidating any process-wide recovery state.
         tunEstablished = false
-        val (sessionId, done, revocation) = synchronized(State.lifecycle) {
-            val id = State.snapshot.sessionId
-            if (!ownsSession(id) || VpnRecoveryStore.access.current.blocked) null
-            else Triple(id, State.lifecycle.stopping(), VpnRecoveryStore(this).beginRevocation("vpn_revoked", id))
-        } ?: return super.onRevoke()
-        Phase4Mark.emit("vpn_revoked")
-        GlobalState.launch {
-            try {
-                State.runLock.withLock {
-                    if (!revocation.isCurrent) return@withLock
-                    VpnRecoveryWatchdog.cancel(this@VpnService)
-                    val active = ownsSession(sessionId)
-                    val stopped = SessionSnapshot.stopped(
-                        ServiceErrorCode.VPN_REVOKED,
-                        "VPN ownership was revoked by Android",
-                    )
-                    val receipt = CleanupReceipt(stopped)
-                    val result = if (active) physicalStop { shutdown("vpn_revoked") }
-                        else ServiceOperationResult.success()
-                    receipt.confirmed = revocation.finishLocked {
-                        receipt.confirmed = true
-                        if (State.snapshot == stopped.withRevocation(false)) State.snapshot = stopped
-                    }
-                    if (active && revocation.isCurrent) {
-                        val snapshot = State.cleanup.resolveLocked(
-                            State.snapshot, State.delegateGeneration, State.delegate, result, receipt,
-                        )
-                        val finishRevocation = State.onVpnRevoked
-                        if (finishRevocation != null) finishRevocation(snapshot)
-                        else State.snapshot = snapshot
-                    }
-                }
-            } finally {
-                done.complete(Unit)
-            }
-        }
+        establishedReceipt = null
+        VpnController.onVpnRevoked(this)
         super.onRevoke()
     }
 
@@ -238,10 +141,15 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     }
 
     private fun getPackageNameForUid(uid: Int): String {
+        if (uid < 0) return ""
         synchronized(uidPageNameMap) {
             uidPageNameMap[uid]?.let { return it }
-            val packageName = this.packageManager?.getPackagesForUid(uid)?.first() ?: ""
-            uidPageNameMap[uid] = packageName
+            val packageName = runCatching {
+                packageManager?.getPackagesForUid(uid)?.firstOrNull()
+            }.getOrNull() ?: ""
+            if (packageName.isNotEmpty()) {
+                uidPageNameMap[uid] = packageName
+            }
             return packageName
         }
     }
@@ -272,31 +180,30 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         return getPackageNameForUid(nextUid)
     }
 
+    fun applyUnderlyingNetworkMode(mode: UnderlyingNetworkMode) {
+        if (!tunEstablished || shutdownComplete) return
+        runCatching {
+            setUnderlyingNetworks(mode.toNetworkArray())
+        }.onFailure { error ->
+            GlobalState.log("Failed to set underlying networks $mode: ${error.message}")
+        }
+    }
+
     override fun onLowMemory() {
         Core.forceGC()
         super.onLowMemory()
     }
 
-    private val binder = LocalBinder()
-
-    inner class LocalBinder : Binder() {
-        fun getService(): VpnService = this@VpnService
-    }
-
     override fun onBind(intent: Intent): IBinder? =
-        if (intent.action == SystemVpnService.SERVICE_INTERFACE) super.onBind(intent) else binder
+        if (intent.action == SystemVpnService.SERVICE_INTERFACE) super.onBind(intent) else null
 
     private fun handleStart(options: VpnOptions) {
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "handle_start_begin", "tun_present" to tunEstablished),
-        )
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "establish_begin", "tun_present" to false),
-        )
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "handle_start_begin", "tun_present" to tunEstablished))
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "establish_begin", "tun_present" to false))
         establishedReceipt = null
-        val attempt = VpnReceipt.Attempt(State.snapshot, options)
+        NetworkObserver.ensureStarted(this)
+        val initialMode = NetworkObserver.underlyingMode
+        val attempt = VpnReceipt.Attempt(VpnController.sessionSnapshot, options)
         val plan = attempt.plan
         val proxy: HttpProxyBranch
         val fd = with(Builder()) {
@@ -311,29 +218,18 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             )
             setSession(ServiceLabels.brand)
             setBlocking(false)
-            if (Build.VERSION.SDK_INT >= 29) {
-                setMetered(false)
-            }
-            if (options.allowBypass) {
-                allowBypass()
-            }
+            if (Build.VERSION.SDK_INT >= 29) setMetered(false)
+            if (options.allowBypass) allowBypass()
             proxy = proxyBranch(options.systemProxy, Build.VERSION.SDK_INT, ::hasAssociatedUserProfiles)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && proxy == HttpProxyBranch.ATTACHED) {
-                setHttpProxy(
-                    ProxyInfo.buildDirectProxy(
-                        "127.0.0.1", options.port, options.bypassDomain
-                    )
-                )
+                setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", options.port, options.bypassDomain))
             }
+            runCatching { setUnderlyingNetworks(initialMode.toNetworkArray()) }
             Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "builder_establish_begin"))
-            check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
-            establish()?.detachFd()
-                ?: throw NullPointerException("Establish VPN rejected by system")
+            check(!VpnController.isStopBlocked) { "VPN start superseded by stop" }
+            establish()?.detachFd() ?: throw NullPointerException("Establish VPN rejected by system")
         }
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "establish_complete", "fd_valid" to (fd >= 0)),
-        )
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "establish_complete", "fd_valid" to (fd >= 0)))
         val started = Core.startTun(
             fd,
             protectSocket = this::protect,
@@ -341,26 +237,18 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             resolverProcess = this::resolverProcess,
             plan.stack,
             plan.address,
-            plan.dns
+            plan.dns,
         )
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "core_start_result", "tun_present" to started),
-        )
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "core_start_result", "tun_present" to started))
         if (!started) {
             Core.stopTun()
-            throw ServiceStartException(
-                ServiceErrorCode.TUN_START_FAILED,
-                "Native TUN listener failed to start",
-            )
+            throw ServiceStartException(ServiceErrorCode.TUN_START_FAILED, "Native TUN listener failed to start")
         }
-        check(!VpnRecoveryStore.access.current.blocked) { "VPN start superseded by stop" }
+        check(!VpnController.isStopBlocked) { "VPN start superseded by stop" }
         establishedReceipt = attempt.confirmed(proxy, fd, started)
         tunEstablished = true
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "tun_operational", "tun_present" to true),
-        )
+        applyUnderlyingNetworkMode(NetworkObserver.underlyingMode)
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "tun_operational", "tun_present" to true))
     }
 
     override suspend fun start(): ServiceOperationResult = lifecycleMutex.withLock {
@@ -368,8 +256,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         shutdownComplete = false
         return try {
             loader.load()
-            val options = State.options
-                ?: throw IllegalStateException("VPN options is null")
+            val options = VpnController.options ?: throw IllegalStateException("VPN options is null")
             val listeners = startCoreListeners()
             if (!listeners.success) {
                 throw ServiceStartException(ServiceErrorCode.PROXY_LISTENER_START_FAILED, listeners.message)
@@ -399,91 +286,54 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     override fun isOperational(): Boolean = tunEstablished && !shutdownComplete
 
     override suspend fun smartStop(): Boolean = lifecycleMutex.withLock {
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "smart_stop_begin", "shutdown_complete" to shutdownComplete),
-        )
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "smart_stop_begin", "shutdown_complete" to shutdownComplete))
         if (shutdownComplete) return@withLock false
-        if (!tunEstablished && State.snapshot.state == SessionState.STARTING) {
-            // Checkpoint recovery may establish a PAUSED session without ever
-            // creating TUN. Keep notification/suspend modules alive while
-            // confirming that the runtime is already physically paused.
+        if (!tunEstablished && VpnController.sessionSnapshot.state == SessionState.STARTING) {
             loader.load()
             return@withLock stopListenersForSmartPause()
         }
         if (!tunEstablished) return@withLock false
         if (!stopListenersForSmartPause()) return@withLock false
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "resolver_cache", "phase" to "begin"),
-        )
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "resolver_cache", "phase" to "begin"))
         clearResolverCache()
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "resolver_cache", "phase" to "complete"),
-        )
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "tun", "phase" to "begin"),
-        )
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "resolver_cache", "phase" to "complete"))
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "tun", "phase" to "begin"))
         Core.stopTun()
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "tun", "phase" to "complete"),
-        )
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "tun", "phase" to "complete"))
         tunEstablished = false
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "smart_stop_complete", "tun_present" to false),
-        )
+        establishedReceipt = null
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "smart_stop_complete", "tun_present" to false))
         true
     }
 
     private suspend fun stopListenersForSmartPause(): Boolean {
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "listeners", "phase" to "begin"),
-        )
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "listeners", "phase" to "begin"))
         val stopped = setCoreListeners(false)
-        Phase4Mark.emit(
-            "smart_pause_stop_stage",
-            mapOf("stage" to "listeners", "phase" to "complete", "result" to stopped),
-        )
+        Phase4Mark.emit("smart_pause_stop_stage", mapOf("stage" to "listeners", "phase" to "complete", "result" to stopped))
         return stopped
     }
 
     override suspend fun smartResume(): Boolean = lifecycleMutex.withLock {
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "smart_resume_begin", "shutdown_complete" to shutdownComplete),
-        )
+        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "smart_resume_begin", "shutdown_complete" to shutdownComplete))
         if (shutdownComplete) return@withLock false
         return@withLock try {
-            State.options?.let {
-                // A checkpoint can restore PAUSED without ever calling start().
-                // Load the runtime modules before recreating TUN in that path.
+            VpnController.options?.let {
                 loader.load()
                 val listeners = startCoreListeners()
                 check(listeners.success) { listeners.message ?: "Core listeners did not resume" }
                 handleStart(it)
-                Phase4Mark.emit(
-                    "vpn_tun_observed",
-                    mapOf("phase" to "smart_resume_complete", "tun_present" to true),
-                )
+                Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "smart_resume_complete", "tun_present" to true))
                 true
             } ?: false
         } catch (e: Exception) {
             Core.stopTun()
             tunEstablished = false
+            establishedReceipt = null
             setCoreListeners(false)
             GlobalState.log("VpnService smartResume failed: ${e.message}")
             Phase4Mark.emit(
                 "vpn_tun_observed",
-                mapOf(
-                    "phase" to "smart_resume_failed",
-                    "tun_present" to false,
-                    "error" to e.javaClass.simpleName,
-                ),
+                mapOf("phase" to "smart_resume_failed", "tun_present" to false, "error" to e.javaClass.simpleName),
             )
             false
         }
@@ -496,26 +346,46 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
         lifecycleMutex.withLock {
             if (shutdownComplete) return@withLock ServiceOperationResult.success()
             GlobalState.log("VpnService shutdown: $reason")
-            cleanupLocked(stopService)
-            ServiceOperationResult.success()
+            val listenersStopped = cleanupLocked(stopService)
+            if (listenersStopped) {
+                ServiceOperationResult.success()
+            } else {
+                ServiceOperationResult.failure(
+                    ServiceErrorCode.INTERNAL_ERROR,
+                    "Core listeners did not stop",
+                )
+            }
         }
     }
 
-    private suspend fun cleanupLocked(stopService: Boolean, stopListeners: Boolean = true) {
-        Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "stop_begin"))
-        tunEstablished = false
-        Core.stopTun()
-        Phase4Mark.emit(
-            "vpn_tun_observed",
-            mapOf("phase" to "stop_complete", "tun_present" to false),
-        )
-        // onDestroy has a main-thread deadline. The remote disconnect handler
-        // cleans listeners under the session lock after checking delegate identity.
-        if (stopListeners) check(setCoreListeners(false)) { "Core listeners did not stop" }
-        loader.unload()
-        clearResolverCache()
-        shutdownComplete = true
-        if (stopService) stopSelf()
+    private suspend fun cleanupLocked(stopService: Boolean, stopListeners: Boolean = true): Boolean {
+        var listenersStopped = true
+        try {
+            Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "stop_begin"))
+            tunEstablished = false
+            establishedReceipt = null
+            runCatching { Core.stopTun() }.onFailure {
+                GlobalState.log("VpnService Core.stopTun failed: ${it.message}")
+            }
+            Phase4Mark.emit("vpn_tun_observed", mapOf("phase" to "stop_complete", "tun_present" to false))
+            if (stopListeners) {
+                listenersStopped = runCatching { setCoreListeners(false) }.getOrElse {
+                    GlobalState.log("VpnService setCoreListeners(false) failed: ${it.message}")
+                    false
+                }
+                if (!listenersStopped) {
+                    GlobalState.log("VpnService core listeners did not stop")
+                }
+            }
+        } finally {
+            runCatching { loader.unload() }.onFailure {
+                GlobalState.log("VpnService loader.unload failed: ${it.message}")
+            }
+            clearResolverCache()
+            shutdownComplete = true
+            if (stopService) stopSelf()
+        }
+        return listenersStopped
     }
 }
 

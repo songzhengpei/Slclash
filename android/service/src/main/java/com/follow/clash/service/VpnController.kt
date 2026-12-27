@@ -1,0 +1,379 @@
+package com.follow.clash.service
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import com.follow.clash.common.BetaDiagnostics
+import com.follow.clash.common.GlobalState
+import com.follow.clash.common.Phase4Mark
+import com.follow.clash.service.models.NotificationParams
+import com.follow.clash.service.models.ServiceErrorCode
+import com.follow.clash.service.models.ServiceOperationResult
+import com.follow.clash.service.models.SessionSnapshot
+import com.follow.clash.service.models.SessionState
+import com.follow.clash.service.models.VpnOptions
+import com.follow.clash.service.modules.NetworkConnectionRecoveryPolicy
+import com.follow.clash.service.modules.PhysicalNetworkSnapshot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+enum class RunState {
+    START, PENDING, STOP,
+}
+
+fun runStateForSessionState(state: String): RunState = when (state) {
+    SessionState.RUNNING -> RunState.START
+    SessionState.STARTING, SessionState.STOPPING -> RunState.PENDING
+    SessionState.PAUSED, SessionState.STOPPED -> RunState.STOP
+    else -> RunState.STOP
+}
+
+internal fun canReuseRunningSession(state: String, operational: Boolean): Boolean =
+    state == SessionState.RUNNING && operational
+
+internal fun disconnectedSessionSnapshot(message: String): SessionSnapshot =
+    SessionSnapshot.stopped(ServiceErrorCode.SERVICE_DISCONNECTED, message)
+
+internal fun matchesStopRequest(expected: Long?, current: Long): Boolean =
+    expected == null || (expected > 0L && expected == current)
+
+internal suspend fun physicalStop(operation: suspend () -> ServiceOperationResult): ServiceOperationResult =
+    try {
+        operation()
+    } catch (error: Exception) {
+        ServiceOperationResult.failure(
+            ServiceErrorCode.SERVICE_DISCONNECTED,
+            error.message ?: "Physical cleanup failed",
+        )
+    }
+
+/** Single Source of Truth for single-process VPN and proxy session lifecycle. */
+object VpnController {
+    private const val SERVICE_READY_TIMEOUT_MS = 10_000L
+
+    val runLock = Mutex()
+    val stopEpoch = AtomicLong(0L)
+    internal val lifecycle = ServiceLifecycle()
+    internal val sessionCounter = AtomicLong(System.currentTimeMillis())
+
+    val isStopBlocked: Boolean get() = lifecycle.isBlocked
+
+    @Volatile var options: VpnOptions? = null
+    @Volatile var activeService: IBaseService? = null
+
+    val notificationParamsFlow = MutableStateFlow<NotificationParams?>(NotificationParams())
+    val notificationSession = MutableStateFlow(SessionSnapshot.stopped())
+
+    private val _sessionSnapshot = MutableStateFlow(SessionSnapshot.stopped())
+    val sessionSnapshotFlow: StateFlow<SessionSnapshot> = _sessionSnapshot
+
+    private val _runStateFlow = MutableStateFlow(RunState.STOP)
+    val runStateFlow: StateFlow<RunState> = _runStateFlow
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val handoverDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private val initialized = AtomicBoolean(false)
+    private val serviceWaitLock = Any()
+    private var pendingServiceReady: CompletableDeferred<IBaseService>? = null
+    private val networkConnectionRecovery = NetworkConnectionRecoveryPolicy()
+
+    var sessionSnapshot: SessionSnapshot
+        get() = _sessionSnapshot.value
+        internal set(value) {
+            val previous = _sessionSnapshot.value
+            if (previous.state != value.state || previous.sessionId != value.sessionId) {
+                SettingsCoordinator.onSessionChanged()
+            }
+            _sessionSnapshot.value = value
+            notificationSession.value = value
+            _runStateFlow.value = runStateForSessionState(value.state)
+            Phase4Mark.emit(
+                "vpn_state_transition",
+                mapOf(
+                    "layer" to "vpn_controller",
+                    "old_state" to previous.state,
+                    "new_state" to value.state,
+                    "session_id" to value.sessionId,
+                    "started_at" to value.startedAt,
+                    "smart_paused" to value.smartPaused,
+                    "error_code" to value.lastErrorCode,
+                ),
+            )
+        }
+
+    fun ensureInitialized(context: Context = GlobalState.application) {
+        val app = context.applicationContext
+        if (!initialized.compareAndSet(false, true)) return
+        NetworkObserver.ensureStarted(app)
+        NetworkObserver.addUnderlyingModeListener { mode ->
+            (activeService as? VpnService)?.applyUnderlyingNetworkMode(mode)
+        }
+        NetworkObserver.addPhysicalListener { onPhysicalNetworkHandover(it) }
+        SmartPauseController.ensureInitialized(app)
+        SettingsCoordinator.ensureInitialized(app)
+    }
+
+    private fun onPhysicalNetworkHandover(snapshot: PhysicalNetworkSnapshot) {
+        val active = sessionSnapshot.state == SessionState.RUNNING || sessionSnapshot.state == SessionState.PAUSED
+        val reason = synchronized(networkConnectionRecovery) {
+            networkConnectionRecovery.observe(
+                snapshot,
+                closeConnections = true, // Never gated on smartPauseConfig.closeConnections (STAB-054)
+                sessionActive = active,
+            )
+        } ?: return
+        GlobalState.launch(handoverDispatcher) {
+            Phase4Mark.emit(
+                "network_handover_close_connections",
+                mapOf("network_generation" to snapshot.generation, "network_type" to snapshot.transport, "reason" to reason.name),
+            )
+            val resolverReset = coreLifecycleAction("resetConnections")
+            val closed = coreLifecycleAction("closeConnections")
+            GlobalState.log("Network connection recovery reason=${reason.name} resolver=$resolverReset connections=$closed")
+            Phase4Mark.emit(
+                "network_handover_close_connections_complete",
+                mapOf("result" to closed, "resolver_reset" to resolverReset, "reason" to reason.name),
+            )
+        }
+    }
+
+    fun onServiceCreated(service: IBaseService) {
+        synchronized(serviceWaitLock) {
+            activeService = service
+            pendingServiceReady?.complete(service)
+            pendingServiceReady = null
+        }
+    }
+
+    fun onServiceDestroyed(service: IBaseService) {
+        val wasActive = synchronized(serviceWaitLock) {
+            if (activeService === service) {
+                activeService = null; pendingServiceReady?.cancel(); pendingServiceReady = null; true
+            } else false
+        }
+        if (!wasActive) return
+        val app = (service as? Context)?.applicationContext ?: runCatching { GlobalState.application }.getOrNull() ?: return
+        GlobalState.launch {
+            runLock.withLock {
+                if (activeService != null) return@withLock
+                val state = sessionSnapshot.state
+                if (state == SessionState.RUNNING || state == SessionState.PAUSED) {
+                    BetaDiagnostics.signal("session_service_lost")
+                    stopPhysicalLocked(app)
+                    options = null
+                    applySession(app, disconnectedSessionSnapshot("Service destroyed"))
+                }
+            }
+        }
+    }
+
+    fun onVpnRevoked(service: VpnService) {
+        val (sessionId, done, owner) = synchronized(lifecycle) {
+            val id = sessionSnapshot.sessionId
+            if (activeService !== service || id == 0L || sessionSnapshot.state == SessionState.STOPPED || isStopBlocked) null
+            else Triple(id, lifecycle.stopping(), lifecycle.currentAccess)
+        } ?: return
+        Phase4Mark.emit("vpn_revoked")
+        GlobalState.launch {
+            try {
+                runLock.withLock {
+                    if (owner !== lifecycle.currentAccess) return@withLock
+                    val active = activeService === service &&
+                        sessionSnapshot.sessionId == sessionId && sessionSnapshot.state != SessionState.STOPPED
+                    if (active) {
+                        physicalStop { service.stop() }
+                        detachActiveServiceLocked()
+                        options = null
+                        applySession(
+                            service.applicationContext,
+                            SessionSnapshot.stopped(ServiceErrorCode.VPN_REVOKED, "VPN ownership was revoked by Android"),
+                        )
+                    }
+                }
+            } finally {
+                done.complete(Unit)
+            }
+        }
+    }
+
+    fun onTaskRemoved(context: Context) {
+        val app = context.applicationContext
+        ensureInitialized(app)
+        lifecycle.invalidate()
+        SmartPauseController.resetAllRetries()
+        Phase4Mark.emit("vpn_task_removed", mapOf("phase" to "stop_requested", "state" to sessionSnapshot.state))
+        GlobalState.launch {
+            runLock.withLock {
+                val result = VpnSessionOps.stopActiveSessionLocked(app)
+                Phase4Mark.emit("vpn_task_removed", mapOf("phase" to "stop_complete", "success" to result.success))
+            }
+        }
+    }
+
+    internal suspend fun startAndAwaitPhysicalService(context: Context, nextOptions: VpnOptions): IBaseService? {
+        val expectedClass = if (nextOptions.enable) VpnService::class.java else CommonService::class.java
+        val current = activeService
+        if (current != null && expectedClass.isInstance(current)) return current
+        if (current != null) {
+            if (!stopPhysicalLocked(context).success) return null
+            detachActiveServiceLocked()
+        }
+        val ready = CompletableDeferred<IBaseService>()
+        synchronized(serviceWaitLock) {
+            val existing = activeService
+            if (existing != null && expectedClass.isInstance(existing)) return existing
+            pendingServiceReady?.cancel()
+            pendingServiceReady = ready
+        }
+        val started = runCatching {
+            ContextCompat.startForegroundService(context, Intent(context, expectedClass))
+        }.isSuccess
+        if (!started) {
+            synchronized(serviceWaitLock) { if (pendingServiceReady === ready) pendingServiceReady = null }
+            return null
+        }
+        return withTimeoutOrNull(SERVICE_READY_TIMEOUT_MS) { ready.await() }.also { resolved ->
+            if (resolved == null) synchronized(serviceWaitLock) {
+                if (pendingServiceReady === ready) pendingServiceReady = null
+            }
+        }
+    }
+
+    internal fun detachActiveServiceLocked() {
+        synchronized(serviceWaitLock) {
+            activeService = null
+            pendingServiceReady?.cancel()
+            pendingServiceReady = null
+        }
+    }
+
+    internal suspend fun stopPhysicalLocked(context: Context, timeoutMillis: Long = 10_000L): ServiceOperationResult =
+        physicalStop {
+            val current = activeService
+            if (current != null) {
+                withTimeoutOrNull(timeoutMillis) { current.stop() }
+                    ?: ServiceOperationResult.failure(ServiceErrorCode.SERVICE_DISCONNECTED, "Physical service stop timed out")
+            } else {
+                if (setCoreListeners(false)) ServiceOperationResult.success()
+                else ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Core listener cleanup failed")
+            }
+        }
+
+    internal fun applySession(context: Context, snapshot: SessionSnapshot) {
+        if (snapshot.state == SessionState.STOPPED) {
+            SettingsCoordinator.discardRuntime()
+            SmartPauseController.onSessionStopped()
+            synchronized(networkConnectionRecovery) { networkConnectionRecovery.reset() }
+        }
+        sessionSnapshot = snapshot
+        SmartPauseController.updateForegroundAppObserver()
+    }
+
+    suspend fun startService(
+        nextOptions: VpnOptions,
+        runTime: Long = 0L,
+        context: Context = GlobalState.application,
+    ): ServiceOperationResult {
+        val app = context.applicationContext
+        ensureInitialized(app)
+        if (restorePending(app.filesDir)) {
+            return ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Backup restore pending")
+        }
+        val start = lifecycle.start()
+        SmartPauseController.resetAllRetries()
+        Phase4Mark.emit("vpn_service_dispatch", mapOf("action" to "start", "state" to sessionSnapshot.state, "run_time" to runTime))
+        start.previousStop?.await()
+        return runLock.withLock {
+            VpnSessionOps.startServiceLocked(app, nextOptions, runTime, start)
+        }
+    }
+
+    suspend fun stopSession(expectedSessionId: Long? = null, context: Context = GlobalState.application): ServiceOperationResult {
+        val app = context.applicationContext
+        ensureInitialized(app)
+        val request = synchronized(lifecycle) {
+            if (!matchesStopRequest(expectedSessionId, sessionSnapshot.sessionId)) return@synchronized null
+            lifecycle.stopping() to lifecycle.currentAccess
+        } ?: return ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Stale stop")
+        val (done, owner) = request
+        return withContext(NonCancellable) {
+            try {
+                runLock.withLock {
+                    if (owner !== lifecycle.currentAccess || (sessionSnapshot.state != SessionState.STOPPED &&
+                            !matchesStopRequest(expectedSessionId, sessionSnapshot.sessionId))
+                    ) {
+                        return@withLock ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded stop")
+                    }
+                    SmartPauseController.resetAllRetries()
+                    val res = VpnSessionOps.stopActiveSessionLocked(app)
+                    if (res.success) stopEpoch.incrementAndGet()
+                    res
+                }
+            } finally {
+                done.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun smartStop(context: Context = GlobalState.application): Boolean {
+        val app = context.applicationContext
+        ensureInitialized(app)
+        val intent = lifecycle.smartRequest() ?: return false
+        SmartPauseController.resetAllRetries()
+        return runLock.withLock {
+            if (intent != lifecycle.version || isStopBlocked) return@withLock false
+            val current = sessionSnapshot
+            if (current.state == SessionState.PAUSED) return@withLock true
+            if (current.state != SessionState.RUNNING) return@withLock false
+            VpnSessionOps.transitionSmartPauseLocked(app, current, pause = true, source = "manual")
+        }
+    }
+
+    suspend fun smartResume(sessionId: Long, startedAt: Long, context: Context = GlobalState.application): Long {
+        val app = context.applicationContext
+        ensureInitialized(app)
+        if (restorePending(app.filesDir) || !sessionSnapshot.canResumeSession(sessionId, startedAt)) return 0L
+        val intent = lifecycle.smartRequest() ?: return 0L
+        SmartPauseController.resetAllRetries()
+        return runLock.withLock {
+            if (intent != lifecycle.version || isStopBlocked || restorePending(app.filesDir)) return@withLock 0L
+            val current = sessionSnapshot
+            if (!current.canResumeSession(sessionId, startedAt)) return@withLock 0L
+            if (current.state != SessionState.PAUSED) {
+                val operational = current.state == SessionState.RUNNING && activeService?.isOperational() == true
+                if (intent != lifecycle.version || isStopBlocked) return@withLock 0L
+                if (current.state == SessionState.RUNNING && !operational) {
+                    BetaDiagnostics.signal("session_not_operational")
+                    VpnSessionOps.rollbackStart(app, ServiceErrorCode.SERVICE_DISCONNECTED, "RUNNING session is not operational")
+                }
+                return@withLock current.takeIf { operational }?.startedAt ?: 0L
+            }
+            if (options == null || activeService == null) return@withLock 0L
+            if (VpnSessionOps.resumePausedSessionLocked(app, current, PausedResumeSource.USER)) current.startedAt else 0L
+        }
+    }
+
+    internal suspend fun reconfigurePhysical(
+        context: Context,
+        next: VpnOptions,
+        intent: Long,
+        owner: LifecycleAccess.Generation,
+    ): String = VpnSessionOps.reconfigurePhysical(context, next, intent, owner)
+
+    internal suspend fun reconcileSmartPause(context: Context, reason: String) =
+        VpnSessionOps.reconcileSmartPause(context, reason)
+
+    internal suspend fun isolateUnconfirmedRuntime(context: Context, receipt: SettingsFence) =
+        VpnSessionOps.isolateUnconfirmedRuntime(context, receipt)
+}

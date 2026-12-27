@@ -1,5 +1,6 @@
 package com.follow.clash.core
 
+import java.net.InetAddress
 import java.net.InetSocketAddress
 
 data object Core {
@@ -19,25 +20,56 @@ data object Core {
         networkChanged: Boolean = false,
     )
 
-    private fun parseInetSocketAddress(address: String): InetSocketAddress {
+    private fun isNumericIpLiteral(host: String): Boolean {
+        if (host.isEmpty()) return false
+        val literal = host.substringBefore('%')
+        if (literal.isEmpty()) return false
+        if (literal.contains(':')) {
+            return literal.all {
+                it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.'
+            }
+        }
+        return literal.all { it in '0'..'9' || it == '.' } && literal.count { it == '.' } == 3
+    }
+
+    private fun toInetSocketAddress(host: String, port: Int): InetSocketAddress {
+        val safePort = port.coerceIn(0, 65535)
+        if (isNumericIpLiteral(host)) {
+            val resolved = runCatching { InetAddress.getByName(host) }.getOrNull()
+            if (resolved != null) {
+                return InetSocketAddress(resolved, safePort)
+            }
+        }
+        return InetSocketAddress.createUnresolved(host, safePort)
+    }
+
+    internal fun parseInetSocketAddress(address: String): InetSocketAddress {
         val value = address.trim()
         if (value.startsWith("[")) {
             val end = value.indexOf(']')
             if (end > 0) {
                 val host = value.substring(1, end)
-                val port = value.substringAfter("]:", "0").toIntOrNull() ?: 0
-                return InetSocketAddress.createUnresolved(host, port)
+                val port = if (end + 1 < value.length && value[end + 1] == ':') {
+                    value.substring(end + 2).toIntOrNull() ?: 0
+                } else {
+                    0
+                }
+                return toInetSocketAddress(host, port)
             }
+        }
+
+        if (value.count { it == ':' } > 1) {
+            return toInetSocketAddress(value, 0)
         }
 
         val index = value.lastIndexOf(':')
         if (index <= 0) {
-            return InetSocketAddress.createUnresolved(value, 0)
+            return toInetSocketAddress(value, 0)
         }
 
         val host = value.substring(0, index)
         val port = value.substring(index + 1).toIntOrNull() ?: 0
-        return InetSocketAddress.createUnresolved(host, port)
+        return toInetSocketAddress(host, port)
     }
 
     fun startTun(

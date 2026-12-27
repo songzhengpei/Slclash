@@ -12,6 +12,12 @@ import java.util.UUID
 private val ownerFormat = Regex("[a-f0-9]{32}")
 private val shaFormat = Regex("[a-f0-9]{64}")
 
+internal data class QuickSetupPayload(
+    val initParamsJson: String,
+    val setupParamsJson: String,
+    val runtimeVersion: String? = null,
+)
+
 internal data class RuntimeImage(
     val profileId: Long,
     val owner: String,

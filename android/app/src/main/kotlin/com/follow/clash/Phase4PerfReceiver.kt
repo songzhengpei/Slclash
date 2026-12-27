@@ -16,9 +16,9 @@ class Phase4PerfReceiver : BroadcastReceiver() {
         intent.extras?.keySet()?.forEach { key ->
             intent.getStringExtra(key)?.let { extras[key] = it }
         }
-        val plugin = State.flutterEngine?.plugin<Phase4PerfPlugin>()
+        val plugin = SessionCommandHandler.flutterEngine?.plugin<Phase4PerfPlugin>()
         if (plugin == null) {
-            Log.w(TAG, "drop cmd=$cmd engine=${State.flutterEngine != null}")
+            Log.w(TAG, "drop cmd=$cmd engine=${SessionCommandHandler.flutterEngine != null}")
             return
         }
         plugin.dispatch(cmd, extras)
