@@ -17,6 +17,10 @@
 | [STAB-053](#stab-053-NetworkObserveModule-误用-VPN-作-activeNetwork-固锁弱-Wi-Fi-且临时-IPv6-轮换误杀全量连接) | 批次 11 | 运行期 `connectivity.activeNetwork` 为 VPN 自身，未用 `registerBestMatchingNetworkCallback`，弱 Wi-Fi+5G 固锁 Wi-Fi DNS；`outboundAddresses` 未归一化 `IFA_F_TEMPORARY` 临时 IPv6 导致轮换即断全连接 | **高** | 部分（静态排序继承 `51e24ef`） / **是**（`main` 已改用 `registerBestMatchingNetworkCallback` 与前缀归一化） / 否 / **本仓 `outboundAddresses` 放大** | 已写测试复现，待修复 |
 | [STAB-054](#stab-054-dns_handovergo-在网络变更时跳过-ClearCacheResetConnection-且断连恢复被绑定在智能暂停开关) | 批次 11 | `handleUpdateDns` `if networkChanged / else if value != nil` 互斥跳过 `ClearCache` 与 `ResetConnection`；未包裹 UDP/TCP/System DNS；`maybeRecoverNetworkConnections` 强绑定 `smartPauseConfig.closeConnections` | **高** | 否 / ➖ 不适用 / 部分（Mihomo 原生 UDP/TCP/System DNS 不感知代际） / **本仓 `dns_handover.go` 与恢复门控引入** | 已写测试复现，待修复 |
 | [STAB-055](#stab-055-多协议切换补丁漏覆盖-WireGuardH2MASQUE纯惰性淘汰残留半开池且直连遇-ErrChanged-无重试) | 批次 11 | 切换补丁漏覆盖 WireGuard/H2/MASQUE；`networkpath.Pool`/`gun`/`anytls`/`xhttp` 纯惰性回收遇半开长连接常驻且持锁 `create()`；直连拨号遇 `ErrChanged` 无重试；`resolveMetadata` 仍传 `context.Background()` | 中-高 | 否 / ➖ 不适用 / 部分（原生协议无代际隔离、路由传 `Background`） / **本仓三份切换补丁边界引入** | 已写测试复现，待修复 |
+| [STAB-056](#stab-056-CoreEventManager-与-Service-事件总线缺异常隔离畸形或空事件中断分发并击穿流) | 批次 12 | `CoreEventManager` 与 `Service._internal` 事件分发均无 `try/catch` 隔离；任一监听异常即阻断后续监听，且 `RemoteService` 丢包发送 `null` 事件触发 `json.decode('')` 崩溃 | **高** | 部分（`CoreEventManager` 继承 `51e24ef:event.dart` L30-59） / **是**（`main` 重写核心 API；`51e24ef:service.dart` 原有 `try/catch`） / 否 / **本仓 `service.dart` 缺失 `try/catch` 与批量解析无单条容错放大** | 已写测试复现，待修复 |
+| [STAB-057](#stab-057-CoreController-缺空回复与解析保护_connectCore-异常卡死-connecting-且-syncState-无超时) | 批次 12 | `getConnections`/`getDelay`/`getMemory`/`getTraffic` 遇空或异常回复直抛 `FormatException`；`getConfig` 空回复伪造 `Result.success({})`；`_connectCore` 抛异常不复位 `CoreStatus.connecting`；`preload` 对 `syncState` 无超时可锁死单飞 | **高** | 部分（解析缺失与 `_connectCore` 继承 `51e24ef`） / **是**（`main:core.dart` L42-52 异常复位 `disconnected` 并重写 API） / 否 / **本仓 `preload` 单飞无超时 `syncState` 放大** | 已写测试复现，待修复 |
+| [STAB-058](#stab-058-选节点状态机-restoreSelectorDefault-抢先改库失同步并发改设置静默回弹且-12s-锁超时致乱序未确认) | 批次 12 | `restoreSelectorDefault` 先写库再提交致拒绝后不同步；热设置推进 `configRevision` 使防抖选节点静默 `expired` 回弹；`SelectionCommit` 仅 1.2s 等 Go `runLock` 叠加 `selectionOrder` 竞争与时钟回拨拒单 | 中-高 | 否（`51e24ef` 为简单防抖） / ➖ 不适用 / 否 / **本仓自研围栏选节点提交状态机引入** | 已写测试复现，待修复 |
+| [STAB-059](#stab-059-代理组门控一组为空拒载全量致代理页空白预热-5s-节流跨订阅误跳且-initCore-漏捕异常) | 批次 12 | `_isSnapshotWritableGroups` 要求 `groups.every(all.isNotEmpty)`，单个可选地区/Provider 组为空即拒载整份代理组致页面空白；`_lastPreheatGroupsRefreshAt` 切订阅不重置；`initCore` `unawaited(ensureCurrentProfileReady)` 无异常捕获 | **高** | 否 / ➖ 不适用 / 否 / **本仓自研代理组快照门控与预热调度引入** | 已写测试复现，待修复 |
 
 ---
 
@@ -131,3 +135,61 @@
 2. **弱 Wi-Fi + 5G 并存切换**：开启系统「移动数据始终开启 / 智能切网」，走到 Wi-Fi 边缘（Wi-Fi 尚有 1 格未断开、系统已切 5G）核对 DNS 与节点是否卡死在旧 Wi-Fi 网关。
 3. **IPv6 5G 长时间运行**：在双栈/IPv6 5G 网络下持续使用 30 分钟以上，观察 `network_handover_close_connections` 是否因临时 IPv6 地址轮换频繁触发 `ADDRESS_CHANGED` 打断长连接（直播/SSH/语音）。
 4. **多协议切网恢复对照**：分别使用 Hysteria2、TUIC、AnyTLS、gRPC、XHTTP 与 WireGuard 节点，在视频流/网页加载过程中切换 Wi-Fi ↔ 5G，分别测试 `closeConnections` 开/关两种配置下的恢复耗时与半开假死情况。
+
+---
+
+## 批次 12：核心 IPC 通道、代理组加载与节点切换状态机排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：核心控制器与事件总线（[lib/core/controller.dart](../lib/core/controller.dart)、[lib/core/interface.dart](../lib/core/interface.dart)、[lib/core/lib.dart](../lib/core/lib.dart)、[lib/core/event.dart](../lib/core/event.dart)、[lib/core/event_lease.dart](../lib/core/event_lease.dart)、[lib/core/command_outcome.dart](../lib/core/command_outcome.dart)、[lib/plugins/service.dart](../lib/plugins/service.dart)、[lib/manager/core_manager.dart](../lib/manager/core_manager.dart)）、核心连接与代理组/预热状态机（[lib/providers/actions/core_action.dart](../lib/providers/actions/core_action.dart)、[lib/providers/actions/proxies_action.dart](../lib/providers/actions/proxies_action.dart)）、三端选节点提交协议（[lib/services/selection_commit.dart](../lib/services/selection_commit.dart)、[SelectionCommit.kt](../android/service/src/main/java/com/follow/clash/service/SelectionCommit.kt)、[core/selection.go](../core/selection.go)、[core/effective_runtime.go](../core/effective_runtime.go)）。
+- **自动化验证**：
+  - 既有套件：`test/core/`、`test/common/proxy_group_selection_test.dart`（**88 项通过**）；
+  - 新增批次 12 审计测试：[test/batch12_core_ipc_proxies_state_audit_test.dart](../test/batch12_core_ipc_proxies_state_audit_test.dart)（**7 项通过**，含 `CoreEventManager` / `CoreController` / `CoreHandlerInterface` 可执行复现 + `STAB-056`~`STAB-059` 契约断言）。
+- **确认主链路正常的部分**：`CoreCommandOutcome` 区分 `""` 确认成功与 `null` 传输未确认、`CoreEventTypeLease` 引用计数控制日志/请求事件流并在 `CoreStatus` 重连后自恢复、`CoreController.getDashboardTrafficSnapshot` 完整防御畸形 JSON 与负值、`core/effective_runtime.go` 在 `runLock` 内校验摘要后读取运行时标量、`ProfileSwitchCoordinator` 串行协调订阅切换与旧代际丢弃。
+
+### STAB-056: `CoreEventManager` 与 `Service` 事件总线缺异常隔离，畸形或空事件中断分发并击穿流
+
+- **代码定位**：[lib/core/event.dart](../lib/core/event.dart#L41-L90)、[lib/plugins/service.dart](../lib/plugins/service.dart#L131-L150)、[RemoteService.kt](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt#L2356)
+- **现象与复现**：
+  1. `CoreEventManager` 单订阅监听回调在遍历 `_listeners` 时**无任何 `try/catch`**。任一监听器抛异常，或某条 `delay`/`log`/`request`/`loaded`/`crash` 事件负载结构异常（例如批量日志中混入 1 条畸形条目），都会立即中断后续所有监听器（`CoreManager`、`NetworkDiagnostics` 等）的事件投递并抛出未捕获异步错误。
+  2. `Service._internal()` 的 `case 'event'` 直接执行 `ActionResult.fromJson(json.decode(data))` 无 `try/catch`；而 `RemoteService.kt:L2356` 在分片发送失败时会显式推送 `eventListener.onEvent(id, null, true, null)`，到 Dart 侧变成 `data == ''`，每次分片丢包都会触发 `FormatException`。
+- **自动化复现**：[batch12_core_ipc_proxies_state_audit_test.dart](../test/batch12_core_ipc_proxies_state_audit_test.dart) 中 `STAB-056` 已通过真实事件分发复现。
+- **四维来源归属**：继承 FlClash **部分**（`CoreEventManager` 无 `try/catch` 继承 `51e24ef:lib/core/event.dart` L30-59；但 `51e24ef:lib/plugins/service.dart` L41-49 原有监听器 `try/catch`）｜上游已修 **是**（`main` 移除旧事件总线，改为强类型 API）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大（本仓 `service.dart` 丢失 `try/catch` 且 `RemoteService` 失败发 `null` 触发空串解码）**。
+
+### STAB-057: `CoreController` 缺空回复与解析保护，`_connectCore` 异常卡死 `connecting` 且 `syncState` 无超时
+
+- **代码定位**：[lib/core/controller.dart](../lib/core/controller.dart#L202-L207)（及 L236-L246、L287-L290、L354-L388、L429-L435）、[lib/core/interface.dart](../lib/core/interface.dart#L274-L277)、[lib/providers/actions/core_action.dart](../lib/providers/actions/core_action.dart#L121-L144)、[lib/core/lib.dart](../lib/core/lib.dart#L88-L102)
+- **现象与复现**：
+  1. 传输超时或未就绪返回空串/异常文本时，`CoreController.getConnections()` 未判空直接 `json.decode('')` 必抛 `FormatException`；`getDelay()`、`getTraffic()`、`getTotalTraffic()`、`getTrafficSnapshot()`、`getExternalProvider()` 与 `getMemory()` 均未捕获 `FormatException`/`TypeError`（对比 `getDashboardTrafficSnapshot` 有完整防护）；`CoreHandlerInterface.getConfig()` 在传输为 `null` 时伪造返回 `Result.success({})`。
+  2. `CoreAction._connectCore()` 先置 `coreStatusProvider = CoreStatus.connecting`，若 `preload()` 抛异常（如 `PlatformException`），`catch (_)` 直接 `rethrow` **未复位为 `CoreStatus.disconnected`**，导致状态永久卡死在 `connecting`。
+  3. `CoreLib.preload()` 对 `service.init()` 设了 8 秒超时，却对 `service.syncState()` **未设任何超时**；若原生 `handleSyncState` 异常未回调（见 `STAB-041`），`_connectCoreFuture` 单飞将永久挂起阻塞后续所有核心连接。
+- **自动化复现**：[batch12_core_ipc_proxies_state_audit_test.dart](../test/batch12_core_ipc_proxies_state_audit_test.dart) 中 `STAB-057` 已可执行复现解析崩溃与伪造成功，并校验源码契约。
+- **四维来源归属**：继承 FlClash **部分**（`getConnections`/`getDelay`/`getTraffic`/`getMemory` 缺失防护与 `_connectCore` 缺复位继承 `51e24ef`）｜上游已修 **是**（`main:lib/providers/actions/core.dart` L42-52 异常复位 `disconnected`，`controller.dart` 重写）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大（本仓 `preload` 新增无超时 `syncState` 单飞链路）**。
+
+### STAB-058: 选节点状态机 `restoreSelectorDefault` 抢先改库失同步，并发改设置静默回弹且 1.2s 锁超时致乱序未确认
+
+- **代码定位**：[lib/providers/actions/proxies_action.dart](../lib/providers/actions/proxies_action.dart#L515-L535)（及 L567-L588、L678-L681）、[lib/services/selection_commit.dart](../lib/services/selection_commit.dart#L20-L23)（及 L75、L108-L152）、[SelectionCommit.kt](../android/service/src/main/java/com/follow/clash/service/SelectionCommit.kt#L115)（及 L169、L191-L201）、[core/selection.go](../core/selection.go#L46-L62)
+- **现象与复现**：
+  1. `restoreSelectorDefault()` 在提交原生确认**之前**即调用 `updateSelectedMapEntryForProfile(..., '')` 改写持久订阅对象（不同于普通点击使用 `selectionPreviewProvider`），一旦原生拒绝或超时，Flutter 订阅态与 Mihomo 实际选中节点永久脱节。
+  2. 点击选节点在防抖或等待配置锁期间，若并发热更新推进了 `configRevision`，`submitSelection()` 判定 `fresh != expected` 返回 `SelectionState.expired`，`_dispatchSelection()` 抑制了提示，用户点击**静默丢失并回弹**。
+  3. `SelectionCommit.kt:observeSelection` 仅有 **1.2 秒**超时等待 Go 全局 `runLock`；当 Go 正在执行代理组/Provider/配置更新超过 1.2s 时，写请求超时后立即发起的校验读（`order = N+1`）可能抢先获取 `runLock` 将 `selectionOrder` 推高，直接围栏拦截在途写请求（或写请求晚于 2.4s 落地却未持久化检查点）；另 UI 进程重启遇系统时钟回拨且尚未同步 `sequenceFloor` 时，`intent.seq <= preceding.intent.seq` 会导致同组切节点持续 `unconfirmed`。
+- **自动化复现**：[batch12_core_ipc_proxies_state_audit_test.dart](../test/batch12_core_ipc_proxies_state_audit_test.dart) 中 `STAB-058` 已复现。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef` 仅用简单 `changeProxyDebounce`；`main` 改用 Rust API）｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓自研三端围栏选节点提交协议引入）**。
+
+### STAB-059: 代理组门控一组为空拒载全量致代理页空白，预热 5s 节流跨订阅误跳且 `initCore` 漏捕异常
+
+- **代码定位**：[lib/providers/actions/proxies_action.dart](../lib/providers/actions/proxies_action.dart#L42-L62)（及 L434-L438、L814-L816、L980、L996-L1035、L1158、L1248-L1255）、[lib/providers/actions/core_action.dart](../lib/providers/actions/core_action.dart#L31-L37)（及 L51-L56）
+- **现象与复现**：
+  1. `_isSnapshotWritableGroups()` 与 `loadGroups()` 的重试条件均要求 `groups.every((g) => g.all.isNotEmpty)`。只要订阅中存在**任意 1 个空组**（例如按地区正则过滤无命中节点的分组，或某个次要外部 Provider 暂时拉取为空），即使其余代理组均正常，整份代理组列表仍会被重试、触发冗余重应用并最终**整体拒载**，在切换订阅清空旧组后直接表现为**代理页空白报错 (`groups empty`)**。
+  2. `_preheatComputedGroups()` 的 5 秒节流戳 `_lastPreheatGroupsRefreshAt` 在 `_advanceRuntimeProfile()` 切订阅时**从未清零**，5 秒内连续切换订阅会跳过新订阅预热后的 `updateGroupsDebounce`，导致 `URLTest`/`Fallback` 组当前节点滞后。
+  3. `CoreAction.initCore()` 以 `unawaited(ensureCurrentProfileReady(forceApply: true))` 启动后台就绪检查却无 `.catchError`，底层 `connectCore()` 抛 `PlatformException` 时会逃逸为未捕获异步异常。
+- **自动化复现**：[batch12_core_ipc_proxies_state_audit_test.dart](../test/batch12_core_ipc_proxies_state_audit_test.dart) 中 `STAB-059` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓自研代理组快照门控、预热调度与异步初始化引入）**。
+
+### 批次 12 实机必测清单（Android 真机）
+
+1. **含空分组/空 Provider 的订阅切换**：准备含 1 个正则无匹配空分组（或 1 个不可达 `proxy-provider`）与多个正常分组的订阅，切换过去后核对代理页是否整页空白报 `groups empty`。
+2. **高频切节点 + 并发改设置/刷订阅**：运行中在修改任意配置设置或后台刷新 Provider 的同时连续点击切换代理组节点，核对是否出现静默回弹、1.2s 超时提示「未确认」或 `restoreSelectorDefault` 失败后 UI 与实际出口不一致。
+3. **快速连续切换两个订阅（<5s）**：在 5 秒内从订阅 A 切到订阅 B，观察订阅 B 的自动测速组（`URLTest`/`Fallback`）当前节点是否能及时更新而非滞留旧态。
+4. **核心断连与异常重连**：开启日志页与连接页，模拟 `:remote` 进程重启或分片事件异常，核对不会卡在 `CoreStatus.connecting`、不会因单条异常事件中断日志/延迟/请求事件流。
