@@ -28,6 +28,13 @@ class _AndroidContainerState extends ConsumerState<AndroidManager>
     ) {
       app?.updateExcludeFromRecents(next);
     }, fireImmediately: true);
+    ref.listenManual(
+      appSettingProvider.select((state) => state.keepVpnOnTaskRemoved),
+      (prev, next) {
+        app?.updateKeepVpnOnTaskRemoved(next);
+      },
+      fireImmediately: true,
+    );
     ref.listenManual(sharedStateProvider, (prev, next) {
       if (prev != next) {
         debouncer.call(FunctionTag.saveSharedFile, () async {

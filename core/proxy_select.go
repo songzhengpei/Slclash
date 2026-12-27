@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"runtime"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
@@ -26,6 +28,14 @@ func handleUnfixProxy(data string, fn func(string)) {
 	runLock.Lock()
 	go func() {
 		defer runLock.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleUnfixProxy: %v\n%s", r, buf[:n])
+				fn(fmt.Sprintf("internal panic: %v", r))
+			}
+		}()
 		var params = &UnfixProxyParams{}
 		err := json.Unmarshal([]byte(data), params)
 		if err != nil {

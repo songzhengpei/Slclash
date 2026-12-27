@@ -237,10 +237,10 @@ void main() {
       expect(stopBlock, contains('resumeUiStatsTimerIfNeeded();'));
     });
 
-    test('Issue #41 & MainThreadResult: onTaskRemoved respects excludeFromRecents and plugins reply on main thread', () {
+    test('Issue #41 & MainThreadResult: onTaskRemoved respects excludeFromRecents/keepVpnOnTaskRemoved and plugins reply on main thread', () {
       final controllerKt = _read('android/service/src/main/java/com/follow/clash/service/VpnController.kt');
       final ctrlTaskRem = _slice(controllerKt, 'fun onTaskRemoved(', 'internal suspend fun startAndAwaitPhysicalService(');
-      final guardIdx = ctrlTaskRem.indexOf('shouldStopOnTaskRemoved(isExcludeFromRecents(app))');
+      final guardIdx = ctrlTaskRem.indexOf('shouldStopOnTaskRemoved(exclude, keep)');
       final invalidateIdx = ctrlTaskRem.indexOf('lifecycle.invalidate()');
       final stopIdx = ctrlTaskRem.indexOf('stopActiveSessionLocked');
       expect(guardIdx, greaterThanOrEqualTo(0));
@@ -250,6 +250,8 @@ void main() {
       final appPluginKt = _read('android/app/src/main/kotlin/com/follow/clash/plugins/AppPlugin.kt');
       final excludeBlock = _slice(appPluginKt, 'private fun updateExcludeFromRecents(', 'private fun getPackages(');
       expect(excludeBlock, contains('VpnController.setExcludeFromRecents(GlobalState.application, enabled)'));
+      final keepVpnBlock = _slice(appPluginKt, '"updateKeepVpnOnTaskRemoved" ->', '"syncLaunchTheme" ->');
+      expect(keepVpnBlock, contains('VpnController.setKeepVpnOnTaskRemoved(GlobalState.application, value)'));
       expect(appPluginKt, contains('val result = MainThreadResult(rawResult)'));
 
       final servicePluginKt = _read('android/app/src/main/kotlin/com/follow/clash/plugins/ServicePlugin.kt');

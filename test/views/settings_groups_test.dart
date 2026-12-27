@@ -67,7 +67,7 @@ Future<ProviderContainer> _mount(
 
 void main() {
   testWidgets(
-    'single Android settings card retains five independent switches',
+    'single Android settings card retains six independent switches',
     (tester) async {
       final c = await _mount(tester, page: const ApplicationSettingView());
       final groups = find.byType(SurgeListSurface);
@@ -78,6 +78,7 @@ void main() {
       for (final title in [
         '打开应用时启动代理',
         labels.exclude,
+        '划掉最近任务保持连接',
         labels.autoCloseConnections,
         labels.onlyStatisticsProxy,
         labels.autoCheckUpdate,
@@ -92,8 +93,8 @@ void main() {
       expect(find.text(labels.tabAnimationDesc), findsNothing);
       final original = c.read(appSettingProvider);
       final switches = find.byType(SurgeSwitch);
-      expect(switches, findsNWidgets(5));
-      for (var i = 0; i < 5; i++) {
+      expect(switches, findsNWidgets(6));
+      for (var i = 0; i < 6; i++) {
         expect(tester.widget<SurgeSwitch>(switches.at(i)).glass, isTrue);
         await tester.tapAt(tester.getCenter(switches.at(i)));
         await tester.pumpAndSettle();
@@ -103,6 +104,7 @@ void main() {
         original.copyWith(
           autoRun: !original.autoRun,
           hidden: !original.hidden,
+          keepVpnOnTaskRemoved: !original.keepVpnOnTaskRemoved,
           closeConnections: !original.closeConnections,
           onlyStatisticsProxy: !original.onlyStatisticsProxy,
           autoCheckUpdate: !original.autoCheckUpdate,

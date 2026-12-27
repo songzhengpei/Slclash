@@ -1,6 +1,6 @@
 part of 'settings_groups.dart';
 
-enum SettingsGlyph { minimize, run, hidden, animate, close, usage, update }
+enum SettingsGlyph { minimize, run, hidden, keepVpn, animate, close, usage, update }
 
 class _SettingsIcon extends CustomPainter {
   const _SettingsIcon(this.glyph, this.color);
@@ -53,6 +53,23 @@ class _SettingsIcon extends CustomPainter {
         );
         circle(10, 10, 2.5);
         line(2.5, 2.5, 17.5, 17.5);
+      case SettingsGlyph.keepVpn:
+        draw(
+          Path()
+            ..moveTo(10, 2.5)
+            ..lineTo(16.5, 5)
+            ..lineTo(16.5, 10)
+            ..cubicTo(16.5, 14, 13.5, 16.5, 10, 17.8)
+            ..cubicTo(6.5, 16.5, 3.5, 14, 3.5, 10)
+            ..lineTo(3.5, 5)
+            ..close(),
+        );
+        draw(
+          Path()
+            ..moveTo(7.2, 10.2)
+            ..lineTo(9.2, 12.2)
+            ..lineTo(13, 8.2),
+        );
       case SettingsGlyph.animate:
         box(2, 4, 10, 12);
         line(15, 5, 15, 15);

@@ -117,7 +117,7 @@ void main() {
   });
 
   group('Batch 4 baseline: AppSetting, Theme, About, Developer, Backup', () {
-    testWidgets('ApplicationSettingView toggles all 5 app settings cleanly', (
+    testWidgets('ApplicationSettingView toggles all 6 app settings cleanly', (
       tester,
     ) async {
       final container = await _mountPage(
@@ -128,6 +128,7 @@ void main() {
             (_, _) => const AppSettingProps(
               autoRun: false,
               hidden: false,
+              keepVpnOnTaskRemoved: false,
               closeConnections: true,
               onlyStatisticsProxy: false,
               autoCheckUpdate: true,
@@ -137,14 +138,15 @@ void main() {
       );
 
       final switches = find.byType(SurgeSwitch);
-      expect(switches, findsNWidgets(5));
-      for (var i = 0; i < 5; i++) {
+      expect(switches, findsNWidgets(6));
+      for (var i = 0; i < 6; i++) {
         await tester.tap(switches.at(i));
         await tester.pumpAndSettle();
       }
       final updated = container.read(appSettingProvider);
       expect(updated.autoRun, isTrue);
       expect(updated.hidden, isTrue);
+      expect(updated.keepVpnOnTaskRemoved, isTrue);
       expect(updated.closeConnections, isFalse);
       expect(updated.onlyStatisticsProxy, isTrue);
       expect(updated.autoCheckUpdate, isFalse);

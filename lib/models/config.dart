@@ -105,6 +105,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(false) bool disclaimerAccepted,
     @Default(true) bool minimizeOnExit,
     @Default(false) bool hidden,
+    @Default(false) bool keepVpnOnTaskRemoved,
     @Default(false) bool developerMode,
     @Default(RestoreStrategy.override) RestoreStrategy restoreStrategy,
     @Default(true) bool showTrayTitle,

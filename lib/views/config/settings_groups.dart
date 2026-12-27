@@ -95,6 +95,10 @@ Widget settingsRow<T>(
       '仅在应用进入后台后隐藏',
       'Hide the app only after it enters the background',
     ),
+    SettingsGlyph.keepVpn => copy(
+      '从最近任务划掉应用后保持代理连接',
+      'Keep VPN connected after swiping away from Recents',
+    ),
     SettingsGlyph.close => copy(
       '切换节点后关闭已有连接',
       'Close existing connections after switching nodes',

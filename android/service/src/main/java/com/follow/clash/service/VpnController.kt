@@ -59,13 +59,16 @@ internal suspend fun physicalStop(operation: suspend () -> ServiceOperationResul
         )
     }
 
-internal fun shouldStopOnTaskRemoved(excludeFromRecents: Boolean): Boolean = !excludeFromRecents
+internal fun shouldStopOnTaskRemoved(
+    excludeFromRecents: Boolean,
+    keepVpnOnTaskRemoved: Boolean = false,
+): Boolean = !excludeFromRecents && !keepVpnOnTaskRemoved
 
-internal fun parseFlutterHiddenSetting(configJson: String?): Boolean? = runCatching {
+internal fun parseFlutterAppSettingBoolean(configJson: String?, key: String): Boolean? = runCatching {
     if (configJson.isNullOrBlank()) return null
     JsonParser.parseString(configJson).asJsonObject
         .getAsJsonObject("appSettingProps")
-        ?.get("hidden")
+        ?.get(key)
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
         ?.asBoolean
 }.getOrNull()
@@ -75,6 +78,7 @@ object VpnController {
     private const val SERVICE_READY_TIMEOUT_MS = 10_000L
     private const val TASK_POLICY_PREFERENCES = "vpn_task_policy"
     private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
+    private const val KEY_KEEP_VPN_ON_TASK_REMOVED = "keep_vpn_on_task_removed"
 
     val runLock = Mutex()
     val stopEpoch = AtomicLong(0L)
@@ -86,6 +90,7 @@ object VpnController {
     @Volatile var options: VpnOptions? = null
     @Volatile var activeService: IBaseService? = null
     @Volatile private var excludeFromRecents: Boolean? = null
+    @Volatile private var keepVpnOnTaskRemoved: Boolean? = null
 
     val notificationParamsFlow = MutableStateFlow<NotificationParams?>(NotificationParams())
     val notificationSession = MutableStateFlow(SessionSnapshot.stopped())
@@ -132,6 +137,7 @@ object VpnController {
         val app = context.applicationContext
         if (!initialized.compareAndSet(false, true)) return
         runCatching { isExcludeFromRecents(app) }
+        runCatching { isKeepVpnOnTaskRemoved(app) }
         NetworkObserver.ensureStarted(app)
         NetworkObserver.addUnderlyingModeListener { mode ->
             (activeService as? VpnService)?.applyUnderlyingNetworkMode(mode)
@@ -141,30 +147,41 @@ object VpnController {
         SettingsCoordinator.ensureInitialized(app)
     }
 
-    fun setExcludeFromRecents(context: Context, hidden: Boolean) {
-        excludeFromRecents = hidden
-        context.applicationContext
-            .getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_EXCLUDE_FROM_RECENTS, hidden)
-            .apply()
-    }
-
-    fun isExcludeFromRecents(context: Context): Boolean {
-        excludeFromRecents?.let { return it }
+    private fun readTaskPolicyBoolean(context: Context, prefKey: String, flutterKey: String): Boolean {
         val app = context.applicationContext
         val taskPrefs = app.getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
-        val resolved = if (taskPrefs.contains(KEY_EXCLUDE_FROM_RECENTS)) {
-            taskPrefs.getBoolean(KEY_EXCLUDE_FROM_RECENTS, false)
+        return if (taskPrefs.contains(prefKey)) {
+            taskPrefs.getBoolean(prefKey, false)
         } else {
             val flutterConfig = app
                 .getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                 .getString("flutter.config", null)
-            parseFlutterHiddenSetting(flutterConfig) ?: false
+            parseFlutterAppSettingBoolean(flutterConfig, flutterKey) ?: false
         }
-        excludeFromRecents = resolved
-        return resolved
     }
+
+    private fun writeTaskPolicyBoolean(context: Context, prefKey: String, value: Boolean) {
+        context.applicationContext.getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putBoolean(prefKey, value).apply()
+    }
+
+    fun setExcludeFromRecents(context: Context, hidden: Boolean) {
+        excludeFromRecents = hidden
+        writeTaskPolicyBoolean(context, KEY_EXCLUDE_FROM_RECENTS, hidden)
+    }
+
+    fun isExcludeFromRecents(context: Context): Boolean =
+        excludeFromRecents ?: readTaskPolicyBoolean(context, KEY_EXCLUDE_FROM_RECENTS, "hidden")
+            .also { excludeFromRecents = it }
+
+    fun setKeepVpnOnTaskRemoved(context: Context, keep: Boolean) {
+        keepVpnOnTaskRemoved = keep
+        writeTaskPolicyBoolean(context, KEY_KEEP_VPN_ON_TASK_REMOVED, keep)
+    }
+
+    fun isKeepVpnOnTaskRemoved(context: Context): Boolean =
+        keepVpnOnTaskRemoved ?: readTaskPolicyBoolean(context, KEY_KEEP_VPN_ON_TASK_REMOVED, "keepVpnOnTaskRemoved")
+            .also { keepVpnOnTaskRemoved = it }
 
     private fun onPhysicalNetworkHandover(snapshot: PhysicalNetworkSnapshot) {
         val active = sessionSnapshot.state == SessionState.RUNNING || sessionSnapshot.state == SessionState.PAUSED
@@ -252,11 +269,14 @@ object VpnController {
     fun onTaskRemoved(context: Context) {
         val app = context.applicationContext
         ensureInitialized(app)
-        if (!shouldStopOnTaskRemoved(isExcludeFromRecents(app))) {
-            GlobalState.log("Ignoring onTaskRemoved: excludeFromRecents is enabled")
+        val exclude = isExcludeFromRecents(app)
+        val keep = isKeepVpnOnTaskRemoved(app)
+        if (!shouldStopOnTaskRemoved(exclude, keep)) {
+            val phase = if (exclude) "ignored_exclude_from_recents" else "ignored_keep_vpn_setting"
+            GlobalState.log("Ignoring onTaskRemoved: $phase")
             Phase4Mark.emit(
                 "vpn_task_removed",
-                mapOf("phase" to "ignored_exclude_from_recents", "state" to sessionSnapshot.state),
+                mapOf("phase" to phase, "state" to sessionSnapshot.state),
             )
             return
         }

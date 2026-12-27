@@ -574,6 +574,14 @@ func handleGetExternalProvider(externalProviderName string) string {
 
 func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) {
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleUpdateGeoData: %v\n%s", r, buf[:n])
+				fn(fmt.Sprintf("internal panic: %v", r))
+			}
+		}()
 		_ = geoName
 		switch geoType {
 		case "MMDB":
@@ -631,6 +639,13 @@ func handleStartLog() {
 	subscriber := logSubscriber
 	logSubscriberLock.Unlock()
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleStartLog: %v\n%s", r, buf[:n])
+			}
+		}()
 		ticker := time.NewTicker(logEventBatchInterval)
 		defer ticker.Stop()
 
@@ -705,6 +720,14 @@ func handleGetCountryCode(ip string, fn func(value string)) {
 
 func handleGetMemory(fn func(value string)) {
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleGetMemory: %v\n%s", r, buf[:n])
+				fn("")
+			}
+		}()
 		fn(strconv.FormatUint(statistic.DefaultManager.Memory(), 10))
 	}()
 }
@@ -749,6 +772,14 @@ func handleDelFileWithStat(
 	stat func(string) (os.FileInfo, error),
 ) {
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleDelFileWithStat: %v\n%s", r, buf[:n])
+				result.success(fmt.Sprintf("internal panic: %v", r))
+			}
+		}()
 		fileInfo, err := stat(path)
 		if err != nil {
 			if !os.IsNotExist(err) {

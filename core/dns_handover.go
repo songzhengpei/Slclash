@@ -29,7 +29,7 @@ func handleUpdateDns(value *string, networkChanged bool) {
 	if networkChanged {
 		dialer.AdvanceNetworkGeneration()
 		anytlsSession.InvalidateOutboundSessions()
-		go homeNetworkChanged()
+		go func() { defer recoverCgoPanic("homeNetworkChanged"); homeNetworkChanged() }()
 	}
 	if networkChanged || value != nil {
 		// Finish clearing old answers before acknowledging the DNS or network change.

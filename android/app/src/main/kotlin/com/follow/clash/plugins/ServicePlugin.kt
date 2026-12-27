@@ -21,6 +21,7 @@ import com.google.gson.JsonParser
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,11 @@ import kotlinx.coroutines.sync.withPermit
 import java.net.NetworkInterface
 
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
-    CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default) {
+    CoroutineScope by CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            GlobalState.log("ServicePlugin coroutine error: ${error.message}")
+        }
+    ) {
     private lateinit var flutterMethodChannel: MethodChannel
     private lateinit var applicationContext: Context
     private val pendingCoreInvocations = PendingCoreInvocations()

@@ -86,7 +86,7 @@ class CommonService : Service(), IBaseService, CoroutineScope {
     override fun onBind(intent: Intent): IBinder? = null
 
     override suspend fun start(): ServiceOperationResult = lifecycleMutex.withLock {
-        startupFailure?.let { return it }
+        startupFailure?.let { stopSelf(); return it }
         shutdownComplete = false
         return try {
             loader.load()

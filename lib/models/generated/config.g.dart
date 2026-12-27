@@ -25,6 +25,7 @@ _AppSettingProps _$AppSettingPropsFromJson(Map<String, dynamic> json) =>
       disclaimerAccepted: json['disclaimerAccepted'] as bool? ?? false,
       minimizeOnExit: json['minimizeOnExit'] as bool? ?? true,
       hidden: json['hidden'] as bool? ?? false,
+      keepVpnOnTaskRemoved: json['keepVpnOnTaskRemoved'] as bool? ?? false,
       developerMode: json['developerMode'] as bool? ?? false,
       restoreStrategy:
           $enumDecodeNullable(
@@ -54,6 +55,7 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
       'disclaimerAccepted': instance.disclaimerAccepted,
       'minimizeOnExit': instance.minimizeOnExit,
       'hidden': instance.hidden,
+      'keepVpnOnTaskRemoved': instance.keepVpnOnTaskRemoved,
       'developerMode': instance.developerMode,
       'restoreStrategy': _$RestoreStrategyEnumMap[instance.restoreStrategy]!,
       'showTrayTitle': instance.showTrayTitle,

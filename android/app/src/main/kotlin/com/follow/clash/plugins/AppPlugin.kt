@@ -43,6 +43,8 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.Result
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +164,12 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             "updateExcludeFromRecents" -> {
                 val value = call.argument<Boolean>("value")
                 updateExcludeFromRecents(value)
+                result.success(true)
+            }
+
+            "updateKeepVpnOnTaskRemoved" -> {
+                val value = call.argument<Boolean>("value") == true
+                VpnController.setKeepVpnOnTaskRemoved(GlobalState.application, value)
                 result.success(true)
             }
 
@@ -636,7 +644,11 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     }
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
-        scope = CoroutineScope(Dispatchers.Default)
+        scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+                GlobalState.log("AppPlugin coroutine error: ${error.message}")
+            }
+        )
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, Components.APP_CHANNEL)
         channel.setMethodCallHandler(this)
         if (BuildConfig.BETA_DIAGNOSTICS) {

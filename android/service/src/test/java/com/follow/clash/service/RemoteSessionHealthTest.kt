@@ -68,21 +68,31 @@ class RemoteSessionHealthTest {
     }
 
     @Test
-    fun taskRemovalRespectsExcludeFromRecents() {
-        assertTrue(shouldStopOnTaskRemoved(excludeFromRecents = false))
-        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = true))
+    fun taskRemovalRespectsExcludeFromRecentsAndKeepVpnSetting() {
+        assertTrue(shouldStopOnTaskRemoved(excludeFromRecents = false, keepVpnOnTaskRemoved = false))
+        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = true, keepVpnOnTaskRemoved = false))
+        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = false, keepVpnOnTaskRemoved = true))
+        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = true, keepVpnOnTaskRemoved = true))
     }
 
     @Test
-    fun parseFlutterHiddenSettingExtractsBooleanSafely() {
-        assertEquals(true, parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":true}}"""))
-        assertEquals(false, parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":false}}"""))
-        assertNull(parseFlutterHiddenSetting("""{"currentProfileId":1}"""))
-        assertNull(parseFlutterHiddenSetting("""{"appSettingProps":{}}"""))
-        assertNull(parseFlutterHiddenSetting("""{"appSettingProps":{"hidden":"true"}}"""))
-        assertNull(parseFlutterHiddenSetting("{not-json"))
-        assertNull(parseFlutterHiddenSetting(null))
-        assertNull(parseFlutterHiddenSetting(""))
-        assertNull(parseFlutterHiddenSetting("   "))
+    fun parseFlutterAppSettingBooleanExtractsBooleanSafely() {
+        assertEquals(true, parseFlutterAppSettingBoolean("""{"appSettingProps":{"hidden":true}}""", "hidden"))
+        assertEquals(false, parseFlutterAppSettingBoolean("""{"appSettingProps":{"hidden":false}}""", "hidden"))
+        assertEquals(
+            true,
+            parseFlutterAppSettingBoolean("""{"appSettingProps":{"keepVpnOnTaskRemoved":true}}""", "keepVpnOnTaskRemoved"),
+        )
+        assertEquals(
+            false,
+            parseFlutterAppSettingBoolean("""{"appSettingProps":{"keepVpnOnTaskRemoved":false}}""", "keepVpnOnTaskRemoved"),
+        )
+        assertNull(parseFlutterAppSettingBoolean("""{"currentProfileId":1}""", "hidden"))
+        assertNull(parseFlutterAppSettingBoolean("""{"appSettingProps":{}}""", "keepVpnOnTaskRemoved"))
+        assertNull(parseFlutterAppSettingBoolean("""{"appSettingProps":{"hidden":"true"}}""", "hidden"))
+        assertNull(parseFlutterAppSettingBoolean("{not-json", "keepVpnOnTaskRemoved"))
+        assertNull(parseFlutterAppSettingBoolean(null, "hidden"))
+        assertNull(parseFlutterAppSettingBoolean("", "keepVpnOnTaskRemoved"))
+        assertNull(parseFlutterAppSettingBoolean("   ", "hidden"))
     }
 }

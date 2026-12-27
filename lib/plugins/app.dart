@@ -145,6 +145,12 @@ class App {
     });
   }
 
+  Future<bool?> updateKeepVpnOnTaskRemoved(bool value) async {
+    return methodChannel.invokeMethod<bool>('updateKeepVpnOnTaskRemoved', {
+      'value': value,
+    });
+  }
+
   Future<bool?> openAppSettings() async {
     if (!Platform.isAndroid) return false;
     return methodChannel.invokeMethod<bool>('openAppSettings');

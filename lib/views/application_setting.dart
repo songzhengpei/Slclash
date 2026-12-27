@@ -108,6 +108,35 @@ class HiddenItem extends ConsumerWidget {
   }
 }
 
+class KeepVpnOnTaskRemovedItem extends ConsumerWidget {
+  const KeepVpnOnTaskRemovedItem({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final keepVpnOnTaskRemoved = ref.watch(
+      appSettingProvider.select((state) => state.keepVpnOnTaskRemoved),
+    );
+    final tile = ListItem.switchItem(
+      title: Text(zh ? '划掉最近任务保持连接' : 'Keep VPN after swipe'),
+      subtitle: Text(
+        zh
+            ? '从最近任务划掉应用后保持代理连接'
+            : 'Keep VPN connected after swiping away from Recents',
+      ),
+      delegate: SwitchDelegate(
+        value: keepVpnOnTaskRemoved,
+        onChanged: (value) {
+          ref
+              .read(appSettingProvider.notifier)
+              .update((state) => state.copyWith(keepVpnOnTaskRemoved: value));
+        },
+      ),
+    );
+    return settingsRow(context, SettingsGlyph.keepVpn, tile);
+  }
+}
+
 class AutoCheckUpdateItem extends ConsumerWidget {
   const AutoCheckUpdateItem({super.key});
 
@@ -146,6 +175,7 @@ class ApplicationSettingView extends StatelessWidget {
           [
             AutoRunItem(),
             HiddenItem(),
+            KeepVpnOnTaskRemovedItem(),
             CloseConnectionsItem(),
             UsageItem(),
             AutoCheckUpdateItem(),

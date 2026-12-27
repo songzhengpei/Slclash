@@ -4,6 +4,7 @@ package main
 
 import (
 	"core/platform"
+	"reflect"
 	"sync"
 	"syscall"
 
@@ -59,6 +60,12 @@ func protectRawConn(conn syscall.RawConn, protectFn func(int) bool) error {
 	return nil
 }
 
+func sameRawConn(a, b syscall.RawConn) bool {
+	ta := reflect.TypeOf(a)
+	tb := reflect.TypeOf(b)
+	return ta != nil && ta == tb && ta.Comparable() && a == b
+}
+
 func (p *socketProtector) enqueue(conn syscall.RawConn) {
 	p.mu.Lock()
 	if protectFn := p.protect; protectFn != nil {
@@ -67,7 +74,7 @@ func (p *socketProtector) enqueue(conn syscall.RawConn) {
 		return
 	}
 	for _, existing := range p.pending {
-		if existing == conn {
+		if sameRawConn(existing, conn) {
 			p.mu.Unlock()
 			return
 		}
