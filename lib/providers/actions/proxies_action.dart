@@ -1363,7 +1363,11 @@ class ProxiesAction extends _$ProxiesAction {
       providers: cards,
       current: () => ref.mounted && isRuntimeIdentityActive(identity) &&
           ref.read(providersProvider).firstOrNull?.generation == generation,
-      refresh: (provider) => updateProvider(provider, identity: identity),
+      refresh: (provider) => updateProvider(
+        provider,
+        identity: identity,
+        showLoading: true,
+      ),
       unconfirmed: CoreCommandOutcome.unconfirmed,
     );
   }

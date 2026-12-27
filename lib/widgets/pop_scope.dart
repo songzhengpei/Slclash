@@ -59,9 +59,13 @@ class _SystemBackBlockState extends ConsumerState<SystemBackBlock> {
   @override
   void initState() {
     super.initState();
-    _backBlock = ref.read(backBlockProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _blocked) return;
+      try {
+        _backBlock = ref.read(backBlockProvider.notifier);
+      } on StateError {
+        return;
+      }
       _blocked = true;
       _backBlock?.backBlock();
     });
