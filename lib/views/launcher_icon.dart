@@ -9,14 +9,30 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'tool_detail.dart';
 
 const _original = 'default';
-const _colors = {'04': '翡翠', '06': '钛银', '09': '绯红', '10': '日落'};
-const _finishes = {'a': '纯渐变', 'b': '柔光玻璃', 'c': '折射玻璃'};
-final _names = {
-  _original: '默认蓝紫',
-  for (final color in _colors.entries)
-    for (final finish in _finishes.entries)
-      color.key + finish.key: '${color.value} · ${finish.value}',
-};
+const _colorsZh = {'04': '翡翠', '06': '钛银', '09': '绯红', '10': '日落'};
+const _colorsEn = {'04': 'Emerald', '06': 'Titanium', '09': 'Crimson', '10': 'Sunset'};
+const _finishesZh = {'a': '纯渐变', 'b': '柔光玻璃', 'c': '折射玻璃'};
+const _finishesEn = {'a': 'Gradient', 'b': 'Frosted Glass', 'c': 'Refracted Glass'};
+final _iconIds = <String>[
+  _original,
+  for (final color in _colorsZh.keys)
+    for (final finish in _finishesZh.keys) color + finish,
+];
+
+bool _isKnownIcon(String? id) => id != null && _iconIds.contains(id);
+
+String _iconName(BuildContext context, String id) {
+  final zh = Localizations.localeOf(context).languageCode == 'zh';
+  if (id == _original) return zh ? '默认蓝紫' : 'Default Indigo';
+  final colorKey = id.length >= 2 ? id.substring(0, 2) : '';
+  final finishKey = id.length >= 3 ? id.substring(2) : '';
+  final colors = zh ? _colorsZh : _colorsEn;
+  final finishes = zh ? _finishesZh : _finishesEn;
+  final color = colors[colorKey];
+  final finish = finishes[finishKey];
+  if (color == null || finish == null) return id;
+  return '$color · $finish';
+}
 
 class LauncherIconItem extends StatefulWidget {
   const LauncherIconItem({super.key});
@@ -46,7 +62,7 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
     if (!mounted) return;
     setState(() {
       _loading = false;
-      _current = _names.containsKey(actual) ? actual : null;
+      _current = _isKnownIcon(actual) ? actual : null;
     });
   }
 
@@ -56,8 +72,15 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
     try {
       final actual = await App().setLauncherIcon(id);
       if (mounted) {
-        setState(() => _current = _names.containsKey(actual) ? actual : null);
-        if (actual == id) context.showNotifier('已更换应用图标，桌面稍后刷新');
+        setState(() => _current = _isKnownIcon(actual) ? actual : null);
+        if (actual == id) {
+          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          context.showNotifier(
+            zh
+                ? '已更换应用图标，桌面稍后刷新'
+                : 'App icon changed; launcher will refresh shortly',
+          );
+        }
       }
       return actual == id;
     } catch (_) {
@@ -82,12 +105,18 @@ class _LauncherIconItemState extends State<LauncherIconItem> {
   }
 
   @override
-  Widget build(BuildContext context) => ToolDetailRow(
-    ToolSymbol.launcher,
-    '应用图标',
-    detail: _names[_current] ?? (_loading ? '读取中' : '点按重试'),
-    onTap: _loading || _applying ? null : _open,
-  );
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final detail = _current != null
+        ? _iconName(context, _current!)
+        : (_loading ? (zh ? '读取中' : 'Loading') : (zh ? '点按重试' : 'Tap to retry'));
+    return ToolDetailRow(
+      ToolSymbol.launcher,
+      zh ? '应用图标' : 'App icon',
+      detail: detail,
+      onTap: _loading || _applying ? null : _open,
+    );
+  }
 }
 
 class CurrentLauncherIcon extends StatefulWidget {
@@ -112,7 +141,7 @@ class _CurrentLauncherIconState extends State<CurrentLauncherIcon> {
         }
         final id = snapshot.data;
         return _Thumbnail(
-          _names.containsKey(id) ? id! : _original,
+          _isKnownIcon(id) ? id! : _original,
           widget.size,
         );
       },
@@ -193,7 +222,7 @@ class _IconSheetState extends State<_IconSheet> {
       inMutuallyExclusiveGroup: true,
       child: SurgePressable(
         key: ValueKey('launcher-$id'),
-        semanticLabel: _names[id],
+        semanticLabel: _iconName(context, id),
         enabled: !_saving,
         borderRadius: radius,
         onTap: () => setState(() {
@@ -228,11 +257,12 @@ class _IconSheetState extends State<_IconSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     final surge = SurgeTheme.of(context);
     final type = context.typography;
     final label = type.supporting.copyWith(color: surge.textSecondary);
     return AdaptiveSheetScaffold(
-      title: '应用图标',
+      title: zh ? '应用图标' : 'App icon',
       materialPreview: true,
       body: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -249,7 +279,7 @@ class _IconSheetState extends State<_IconSheet> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        _names[_draft]!,
+                        _iconName(context, _draft),
                         textAlign: TextAlign.center,
                         style: type.cardTitle.copyWith(
                           color: surge.textPrimary,
@@ -266,7 +296,7 @@ class _IconSheetState extends State<_IconSheet> {
                         return Wrap(
                           alignment: WrapAlignment.center,
                           children: [
-                            for (final id in _names.keys)
+                            for (final id in _iconIds)
                               SizedBox(width: width, child: _option(id)),
                           ],
                         );
@@ -280,7 +310,9 @@ class _IconSheetState extends State<_IconSheet> {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  '更换失败，请重试',
+                  zh
+                      ? '更换失败，请重试'
+                      : 'Failed to change icon, please try again',
                   textAlign: TextAlign.center,
                   style: label.copyWith(color: surge.red),
                 ),
@@ -298,7 +330,9 @@ class _IconSheetState extends State<_IconSheet> {
               ),
               onPressed: _saving || _draft == widget.current ? null : _save,
               child: Text(
-                _saving ? '正在应用' : '应用所选图标',
+                _saving
+                    ? (zh ? '正在应用' : 'Applying')
+                    : (zh ? '应用所选图标' : 'Apply selected icon'),
                 textAlign: TextAlign.center,
               ),
             ),

@@ -6,23 +6,18 @@ class StoreAction extends _$StoreAction {
   void build() {}
 
   Future<void> shakingStore() async {
-    final profileIds = ref.read(
-      profilesProvider.select((state) => state.map((item) => item.id)),
-    );
-    final scriptIds = await ref.read(
-      scriptsProvider.future.select(
-        (state) async => (await state).map((item) => item.id),
-      ),
-    );
+    final profileIds = ref
+        .read(profilesProvider)
+        .map((item) => item.id)
+        .toList();
+    final scriptIds = (await ref.read(scriptsProvider.future))
+        .map((item) => item.id)
+        .toList();
     final pathsToDelete = await shakingProfileTask(VM2(profileIds, scriptIds));
     if (pathsToDelete.isNotEmpty) {
       final deleteFutures = pathsToDelete.map((path) async {
-        try {
-          final res = await coreController.deleteFile(path);
-          if (res.isNotEmpty) throw res;
-        } catch (e) {
-          rethrow;
-        }
+        final res = await coreController.deleteFile(path);
+        if (res.isNotEmpty) throw res;
       });
       await Future.wait(deleteFutures);
     }
@@ -44,14 +39,23 @@ class StoreAction extends _$StoreAction {
     debouncer.call(FunctionTag.savePreferences, _persistConfig);
   }
 
+  void cancelPendingPersistence([Debouncer? target]) {
+    final active = target ?? debouncer;
+    active.cancel(FunctionTag.savePreferences);
+    active.cancel(FunctionTag.saveSharedFile);
+  }
+
   Future handleClear() async {
+    cancelPendingPersistence();
     _resetConfigState();
+    cancelPendingPersistence();
     await preferences.clearPreferences();
     commonPrint.log('clear preferences');
     await database.close();
     await _clearDirectoryContents(Directory(await appPath.homeDirPath));
     await _clearDirectoryContents(await appPath.cacheDir.future);
     await preferences.clearPreferences();
+    cancelPendingPersistence();
     ref.read(systemActionProvider.notifier).handleExit(false);
   }
 

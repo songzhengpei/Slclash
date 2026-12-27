@@ -8,6 +8,7 @@ import 'package:fl_clash/widgets/input.dart'
         SurgeDialogActionRow,
         SurgeDialogActionButton,
         SurgeField;
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_glass.dart';
@@ -19,7 +20,7 @@ part 'config_yaml_dialog.dart';
 
 List<Widget> configDialogActions(
   BuildContext context, {
-  String resetLabel = '恢复原值',
+  String? resetLabel,
   VoidCallback? onReset,
   String? confirm,
   VoidCallback? onSave,
@@ -38,7 +39,7 @@ List<Widget> configDialogActions(
     onPressed: close,
     primary: confirm != null,
   );
-  final submit = confirm ?? '保存';
+  final submit = confirm ?? settingsText(context, '保存', 'Save');
   final bar = onSave == null
       ? Row(children: [closeButton])
       : Builder(
@@ -101,7 +102,10 @@ List<Widget> configDialogActions(
           spacing: 4,
           children: [
             if (onReset != null)
-              TextButton(onPressed: reset, child: Text(resetLabel)),
+              TextButton(
+                onPressed: reset,
+                child: Text(resetLabel ?? settingsText(context, '恢复原值', 'Reset')),
+              ),
             bar,
           ],
         ),
@@ -187,11 +191,12 @@ class ConfigOptionDialog<T> extends StatefulWidget {
     required this.options,
     required this.onSelect,
     this.selected,
-    this.resetLabel = '恢复原值',
+    this.resetLabel,
     this.onReset,
   });
 
-  final String title, resetLabel;
+  final String title;
+  final String? resetLabel;
   final List<(String, String, T)> options;
   final T? selected;
   final ValueChanged<T> onSelect;
@@ -389,7 +394,7 @@ Widget _entries(
                   overflow: TextOverflow.ellipsis,
                 ),
           trailing: IconButton(
-            tooltip: '删除',
+            tooltip: settingsText(context, '删除', 'Delete'),
             onPressed: () => remove(i),
             icon: SlIcon(
               SurgeIcons.close,

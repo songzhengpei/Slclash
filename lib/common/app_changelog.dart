@@ -1,13 +1,24 @@
+import 'dart:ui' show Locale;
+
 class AppChangelogEntry {
   const AppChangelogEntry({
     required this.version,
     required this.date,
     required this.changes,
+    this.enChanges,
   });
 
   final String version;
   final String date;
   final List<String> changes;
+  final List<String>? enChanges;
+
+  List<String> changesForLocale(Locale locale) {
+    if (locale.languageCode != 'zh' && enChanges != null) {
+      return enChanges!;
+    }
+    return changes;
+  }
 }
 
 const appChangelogEntries = <AppChangelogEntry>[
@@ -20,12 +31,21 @@ const appChangelogEntries = <AppChangelogEntry>[
       '恢复应用内下载更新，支持 Beta 与正式版升级。',
       '修复手动恢复代理前未重新确认 VPN 权限与会话状态的问题。',
     ],
+    enChanges: [
+      'Fixed profile update activation failure when a previously selected node is removed; falls back to the default or first node while preserving other groups.',
+      'Home Network now supports binding home Wi-Fi to prefer direct connections to selected local targets.',
+      'Restored in-app update downloads for both Beta and stable releases.',
+      'Fixed manual proxy resume not re-verifying VPN permission and session state beforehand.',
+    ],
   ),
   AppChangelogEntry(
     version: 'v2.3.0',
     date: '2026-12-24',
     changes: [
       '修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。',
+    ],
+    enChanges: [
+      'Fixed unresponsive QR code scanning; scanning a subscription QR code now fills in the name and URL and adds it automatically.',
     ],
   ),
   AppChangelogEntry(
@@ -43,6 +63,18 @@ const appChangelogEntries = <AppChangelogEntry>[
       '恢复备份前可预览内容，选择合并或覆盖本机订阅。',
       '优化订阅和资源自动更新，修复请求列表未实时刷新的问题。',
     ],
+    enChanges: [
+      'Updated Mihomo core to v1.19.35 with the Mips TUN stack enabled by default.',
+      'Added Tailscale Home Network with proxy-linked startup and automatic subnet discovery.',
+      'Added MCP server so AI assistants can inspect connections, test nodes, and diagnose issues.',
+      'Added grouping and search on the Tools page; DNS, Network, and Traffic Rules support shared or per-profile settings.',
+      'Added YAML diffing and editing, on-demand fallback DNS queries, and Fake-IP mapping options.',
+      'Added per-group reset to profile defaults and improved node list and streaming check displays.',
+      'Refined Dashboard layout, traffic trends, and rule hit stats while reducing off-screen refreshes.',
+      'Smart Pause now matches device and Wi-Fi gateway addresses and shows pause status in the notification.',
+      'Added backup restore preview with merge or overwrite options.',
+      'Improved automatic profile and resource updates and fixed live refresh in the Requests view.',
+    ],
   ),
   AppChangelogEntry(
     version: 'v2.2.8',
@@ -56,6 +88,15 @@ const appChangelogEntries = <AppChangelogEntry>[
       '增强订阅更新、备份恢复及应用更新的安全性与可靠性。',
       '修复多项已知问题，提升整体运行稳定性。',
     ],
+    enChanges: [
+      'Redesigned UI with refreshed navigation, cards, dialogs, motion, and dark mode polish.',
+      'New Dashboard supporting long-press editing, custom arrangement, and modular widgets.',
+      'Added multiple switchable app launcher icons.',
+      'Improved network handover, Smart Pause, and proxy recovery.',
+      'Improved accuracy of health checks, streaming checks, and proxy group selection.',
+      'Enhanced security and reliability for profile updates, backup/restore, and app updates.',
+      'Fixed multiple known issues to improve overall stability.',
+    ],
   ),
   AppChangelogEntry(
     version: 'v2.2.7',
@@ -64,6 +105,11 @@ const appChangelogEntries = <AppChangelogEntry>[
       '更新 Mihomo 内核至 v1.19.34。',
       '改善 Wi-Fi 与移动数据切换后的恢复，隔离旧网络的代理连接和 DNS 查询。',
       '修复建连取消与首包握手超时，修复 VPN 接管后端口残留及连接状态误报。',
+    ],
+    enChanges: [
+      'Updated Mihomo core to v1.19.34.',
+      'Improved recovery after Wi-Fi/cellular switches by isolating stale connections and DNS queries.',
+      'Fixed connection cancellation, first-packet handshake timeouts, leftover ports, and false connection status after VPN takeover.',
     ],
   ),
   AppChangelogEntry(
@@ -74,11 +120,17 @@ const appChangelogEntries = <AppChangelogEntry>[
       '优化公共 Wi-Fi 认证完成及网络恢复后的连接清理，减少失效连接残留。',
       '统一节点与策略组面板样式，修复访问控制设置对齐问题。',
     ],
+    enChanges: [
+      'Updated Mihomo core to stable v1.19.33.',
+      'Improved connection cleanup after captive portal login and network recovery.',
+      'Unified proxy and group panel styling and fixed Access Control alignment.',
+    ],
   ),
   AppChangelogEntry(
     version: 'v2.2.5',
     date: '2026-10-15',
     changes: ['修复v2.2.4引入的bug，完善智能暂停体验。'],
+    enChanges: ['Fixed issues introduced in v2.2.4 and refined Smart Pause.'],
   ),
   AppChangelogEntry(
     version: 'v2.2.4',
@@ -87,11 +139,16 @@ const appChangelogEntries = <AppChangelogEntry>[
       '新增按应用触发的智能暂停，兼容少数启动时检测 VPN 环境的应用。',
       '更新 Mihomo 内核至最新稳定版 v1.19.32。',
     ],
+    enChanges: [
+      'Added per-app Smart Pause triggers for apps that check VPN status on launch.',
+      'Updated Mihomo core to stable v1.19.32.',
+    ],
   ),
   AppChangelogEntry(
     version: 'v2.2.3',
     date: '2026-09-12',
     changes: ['优化界面长按反馈显示'],
+    enChanges: ['Improved long-press visual feedback.'],
   ),
   AppChangelogEntry(
     version: 'v2.2.2',
@@ -103,6 +160,14 @@ const appChangelogEntries = <AppChangelogEntry>[
       '优化首次订阅导入的内核预热',
       '优化UI文案显示',
       '减少弹窗噪音',
+    ],
+    enChanges: [
+      'Fixed several usability bugs.',
+      'Fixed intermittent profile reordering failure.',
+      'Adjusted theme color presets.',
+      'Improved core warm-up on initial profile import.',
+      'Polished UI copy and formatting.',
+      'Reduced dialog noise.',
     ],
   ),
   AppChangelogEntry(

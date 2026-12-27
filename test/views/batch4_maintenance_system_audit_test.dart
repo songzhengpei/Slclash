@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
+import 'package:fl_clash/manager/status_manager.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -12,6 +15,7 @@ import 'package:fl_clash/views/backup_and_restore.dart';
 import 'package:fl_clash/views/developer.dart';
 import 'package:fl_clash/views/launcher_icon.dart';
 import 'package:fl_clash/views/theme.dart';
+import 'package:fl_clash/widgets/changelog_dialog.dart';
 import 'package:fl_clash/widgets/list.dart' show SurgeSwitch;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
@@ -222,9 +226,9 @@ void main() {
     });
   });
 
-  group('Batch 4 audit bug reproductions', () {
+  group('Batch 4 audit fixes', () {
     testWidgets(
-      'STAB-021: ThemeView Slider throws AssertionError when textScale.scale is outside SlClash [0.9, 1.2]',
+      'STAB-021: ThemeView clamps out-of-range textScale.scale without throwing AssertionError',
       (tester) async {
         _mockLauncherIconChannel('default');
         final errors = <FlutterErrorDetails>[];
@@ -245,39 +249,51 @@ void main() {
           ],
         );
 
-        expect(
-          errors.any(
-            (e) =>
-                e.exception is AssertionError &&
-                e.exception.toString().contains('value >= min && value <= max'),
-          ),
-          isTrue,
-        );
+        expect(errors, isEmpty);
+        expect(tester.widget<Slider>(find.byType(Slider)).value, maxTextScale);
+        expect(find.text('120%'), findsOneWidget);
       },
     );
 
     test(
-      'STAB-022: Debouncer savePreferences stays armed after clear unless cancelled',
+      'STAB-022: StoreAction.cancelPendingPersistence cancels savePreferences and saveSharedFile debouncers',
       () async {
         var persistedCount = 0;
         final localDebouncer = Debouncer();
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
 
         localDebouncer.call(
           FunctionTag.savePreferences,
           () => persistedCount++,
           duration: const Duration(milliseconds: 50),
         );
+        localDebouncer.call(
+          FunctionTag.saveSharedFile,
+          () => persistedCount++,
+          duration: const Duration(milliseconds: 50),
+        );
+
+        container
+            .read(storeActionProvider.notifier)
+            .cancelPendingPersistence(localDebouncer);
         await Future<void>.delayed(const Duration(milliseconds: 80));
-        expect(persistedCount, 1);
+        expect(persistedCount, 0);
       },
     );
 
     testWidgets(
-      'STAB-023: WebDAVFormDialog rejects leading-space URL and persists trailing-space URL & blank credentials',
+      'STAB-023: WebDAVFormDialog trims and rejects blank credentials, and BackupAndRestore allows retrying failed connection',
       (tester) async {
+        var checks = 0;
         final container = await _mountPage(
           tester,
-          BackupAndRestore(connectionCheck: () async => true),
+          BackupAndRestore(
+            connectionCheck: () async {
+              checks++;
+              return checks > 1;
+            },
+          ),
           overrides: [davSettingProvider.overrideWithBuild((_, _) => null)],
         );
 
@@ -285,33 +301,44 @@ void main() {
         await tester.pumpAndSettle();
 
         final fields = find.byType(TextFormField);
-        // Leading space on valid URL fails validation because input is not trimmed.
-        await tester.enterText(fields.at(0), ' https://dav.example.com/dav');
+        // Whitespace-only user and password are rejected even with valid URL.
+        await tester.enterText(fields.at(0), ' https://dav.example.com/dav ');
         await tester.enterText(fields.at(1), '   ');
         await tester.enterText(fields.at(2), '   ');
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
         expect(container.read(davSettingProvider), isNull);
 
-        // Trailing space URL & whitespace-only user/password pass validation and get persisted raw.
-        await tester.enterText(fields.at(0), 'https://dav.example.com/dav ');
+        // Leading/trailing spaces on valid URL and credentials are trimmed.
+        await tester.enterText(fields.at(1), ' alice ');
+        await tester.enterText(fields.at(2), ' secret123 ');
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
 
         final saved = container.read(davSettingProvider);
         expect(saved, isNotNull);
-        expect(saved!.uri, 'https://dav.example.com/dav ');
-        expect(saved.user, '   ');
-        expect(saved.password, '   ');
+        expect(saved!.uri, 'https://dav.example.com/dav');
+        expect(saved.user, 'alice');
+        expect(saved.password, 'secret123');
+
+        // First ping failed; retry button is shown on the same page.
+        expect(find.text('无法连接'), findsOneWidget);
+        expect(checks, 1);
+
+        await tester.tap(find.byTooltip('重试'));
+        await tester.pumpAndSettle();
+
+        expect(checks, 2);
+        expect(find.text('连接正常'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'STAB-024: DeveloperView logsTest floods 1000 same-second logs synchronously with zero feedback',
+      'STAB-024: DeveloperView logsTest emits bounded batch with feedback and pruneCache isolates errors',
       (tester) async {
         final container = await _mountPage(
           tester,
-          const DeveloperView(),
+          const StatusManager(child: DeveloperView()),
           overrides: [
             appSettingProvider.overrideWithBuild(
               (_, _) => const AppSettingProps(developerMode: true),
@@ -322,17 +349,18 @@ void main() {
         addTearDown(sub.close);
 
         await tester.tap(find.text('日志测试'));
-        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('已生成测试日志'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
 
         final logs = container.read(logsProvider).list;
-        expect(logs, isNotEmpty);
-        final uniqueDates = logs.map((l) => l.dateTime).toSet();
-        expect(uniqueDates.length, lessThan(logs.length));
+        expect(logs, hasLength(100));
       },
     );
 
     testWidgets(
-      'STAB-025: LauncherIconItem inside ThemeView renders hardcoded Chinese under English locale',
+      'STAB-025a: LauncherIconItem localizes for English locale',
       (tester) async {
         _mockLauncherIconChannel('default');
         await _mountPage(
@@ -346,8 +374,61 @@ void main() {
 
         expect(find.byType(LauncherIconItem), findsOneWidget);
         expect(find.text('Theme mode'), findsOneWidget);
-        expect(find.text('应用图标'), findsOneWidget);
-        expect(find.text('默认蓝紫'), findsOneWidget);
+        expect(find.text('App icon'), findsOneWidget);
+        expect(find.text('Default Indigo'), findsOneWidget);
+        expect(find.text('应用图标'), findsNothing);
+        expect(find.text('默认蓝紫'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'STAB-025b: AppChangelogDialog localizes v2.2.2~v2.3.1 for English locale',
+      (tester) async {
+        await _mountPage(
+          tester,
+          const AppChangelogDialog(),
+          locale: const Locale('en'),
+        );
+        expect(
+          find.textContaining('Fixed profile update activation failure'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'STAB-025c: AboutView prevents duplicate concurrent _checkUpdate calls',
+      (tester) async {
+        _mockLauncherIconChannel('default');
+        final gate = Completer<UpdateCheck?>();
+        var updateCalls = 0;
+        await _mountPage(
+          tester,
+          AboutView(
+            checkForUpdate: () {
+              updateCalls++;
+              return gate.future;
+            },
+          ),
+          locale: const Locale('en'),
+        );
+
+        await tester.tap(find.text('Check for updates'));
+        await tester.pump();
+        await tester.tap(find.text('Check for updates'));
+        await tester.pump();
+        expect(updateCalls, 1);
+
+        gate.complete(null);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Confirm'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Check for updates'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Confirm'));
+        await tester.pumpAndSettle();
+        expect(updateCalls, 2);
       },
     );
   });

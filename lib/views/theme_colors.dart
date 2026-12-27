@@ -393,7 +393,10 @@ class _TextScaleFactorItem extends ConsumerWidget {
     final textScale = ref.watch(
       themeSettingProvider.select((state) => state.textScale),
     );
-    final String process = '${(textScale.scale * 100).round()}%';
+    final clampedScale = textScale.scale.isFinite
+        ? textScale.scale.clamp(minTextScale, maxTextScale).toDouble()
+        : 1.0;
+    final String process = '${(clampedScale * 100).round()}%';
     return Column(
       children: [
         ToolDetailRow(
@@ -426,7 +429,7 @@ class _TextScaleFactorItem extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 9),
                 min: minTextScale,
                 max: maxTextScale,
-                value: textScale.scale,
+                value: clampedScale,
                 onChanged: textScale.enable
                     ? (value) => ref
                           .read(themeSettingProvider.notifier)

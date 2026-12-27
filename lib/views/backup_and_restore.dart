@@ -48,18 +48,28 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   DAVClient? _client;
   Future<bool>? _connection;
 
-  Future<void> _updateDAVClient(DAVProps? props) async {
-    _client = props == null ? null : DAVClient(props);
+  Future<bool> _checkConnection() =>
+      (widget.connectionCheck ?? _client!.ping)();
+
+  void _updateDAVClient(DAVProps? props) {
     final rawProps = props?.copyWith(fileName: '');
     final rawLastProps = _lastProps?.copyWith(fileName: '');
     _lastProps = props;
-    if (rawProps == rawLastProps) {
+    if (rawProps == rawLastProps && (_client != null) == (props != null)) {
+      if (_client != null && props != null) {
+        _client!.fileName = props.fileName;
+      }
       return;
     }
-    _connection = props == null
-        ? null
-        : (widget.connectionCheck ?? _client!.ping)();
-    return;
+    _client = props == null ? null : DAVClient(props);
+    _connection = props == null ? null : _checkConnection();
+  }
+
+  void _retryConnection() {
+    if (_client == null) return;
+    setState(() {
+      _connection = _checkConnection();
+    });
   }
 
   @override
@@ -99,6 +109,8 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
       .then<void>((_) {});
 
   Future<void> _backupOnWebDAV() async {
+    final client = _client;
+    if (client == null) return;
     final appLocalizations = context.appLocalizations;
     final res = await globalState.loadingRun<bool>(
       () async {
@@ -112,13 +124,13 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         return observeBackupTransfer(
           scope,
           BackupTransfer.upload,
-          () => _client!.backup(path),
+          () => client.backup(path),
         );
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.backup,
     );
-    if (res != true) return;
+    if (!mounted || res != true) return;
     _showBackupInfo(
       title: appLocalizations.backup,
       message: appLocalizations.backupSuccess,
@@ -178,7 +190,10 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   }
 
   Future<void> _restoreOnLocal() async {
-    final file = await picker.pickerFile(withData: false);
+    final file = await globalState.safeRun(
+      () => picker.pickerFile(withData: false),
+      silence: false,
+    );
     final path = file?.path;
     if (path == null || !mounted) return;
     await _restoreArchive(path);
@@ -269,6 +284,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                 user: dav?.user,
                 connected: snapshot.hasError ? false : snapshot.data,
                 onTap: () => _showAddWebDAV(dav),
+                onRetry: _retryConnection,
               ),
             ),
             if (dav != null) ...[

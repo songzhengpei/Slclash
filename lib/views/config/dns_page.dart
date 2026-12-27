@@ -3,6 +3,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,7 +33,7 @@ class DnsPage extends ConsumerWidget {
         context,
         data,
         ConfigSwitchTile(
-          title: '追加系统 DNS',
+          title: settingsText(context, '追加系统 DNS', 'Append system DNS'),
           value: append,
           onChanged: (enabled) => ref
               .read(networkSettingProvider.notifier)
@@ -47,6 +48,7 @@ class DnsPage extends ConsumerWidget {
     ConfigScope data,
     Widget appendDns,
   ) {
+    String t(String zh, String en) => settingsText(context, zh, en);
     final config = data.config;
     final modified = data.modified;
     void reset(Set<String> keys) => data.save({for (final k in keys) k: null});
@@ -110,7 +112,9 @@ class DnsPage extends ConsumerWidget {
           : field.source;
       return ConfigSelectTile(
         title: title,
-        value: values.isEmpty ? '未启用' : '${values.length} 项',
+        value: values.isEmpty
+            ? t('未启用', 'Disabled')
+            : t('${values.length} 项', '${values.length}'),
         source: values.isEmpty && !field.overridden && lazy?.overridden != true
             ? null
             : source,
@@ -130,7 +134,9 @@ class DnsPage extends ConsumerWidget {
       final values = data.display(field);
       return ConfigSelectTile(
         title: title,
-        value: values.isEmpty ? '未设置' : '${values.length} 条',
+        value: values.isEmpty
+            ? t('未设置', 'Not set')
+            : t('${values.length} 条', '${values.length}'),
         source: field.source,
         readOnly: data.readOnly,
         onView: () => view({key: values}),
@@ -141,54 +147,69 @@ class DnsPage extends ConsumerWidget {
 
     return [
       if (!data.all)
-        ConfigSection.general('通用设置', [
-          if (enable.all) toggle('enable', '启用 DNS'),
+        ConfigSection.general(t('通用设置', 'General settings'), [
+          if (enable.all) toggle('enable', t('启用 DNS', 'Enable DNS')),
           appendDns,
         ]),
       if (data.all || data.hasProfile)
-        ConfigSection(data.all ? '共用解析配置' : '订阅配置', [
-          if (data.all || !enable.all) toggle('enable', '启用 DNS'),
-          ConfigSelectTile(
-            title: '解析模式',
-            value: switch (displayedMode) {
-              'fake-ip' => 'Fake-IP',
-              'redir-host' => 'Redir-Host',
-              _ => displayedMode,
-            },
-            source: mode.source,
-            readOnly: data.readOnly,
-            onTap: edit.mode,
-            onReset: data.reset('dns.enhanced-mode'),
-          ),
-          if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
+        ConfigSection(
+          data.all
+              ? t('共用解析配置', 'Shared DNS settings')
+              : t('订阅配置', 'Profile settings'),
+          [
+            if (data.all || !enable.all)
+              toggle('enable', t('启用 DNS', 'Enable DNS')),
             ConfigSelectTile(
-              title: 'Fake-IP 设置',
-              source: fakeSource.contains(FieldSource.profileOverride)
-                  ? FieldSource.profileOverride
-                  : fakeSource.firstOrNull,
+              title: t('解析模式', 'DNS mode'),
+              value: switch (displayedMode) {
+                'fake-ip' => 'Fake-IP',
+                'redir-host' => 'Redir-Host',
+                _ => displayedMode,
+              },
+              source: mode.source,
               readOnly: data.readOnly,
-              onView: () => view({
-                for (final key in fakeKeys)
-                  if (config.field<dynamic>(key.split('.')).value != null)
-                    key: data.display(config.field<dynamic>(key.split('.'))),
-              }),
-              onTap: edit.fakeIp,
-              onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
+              onTap: edit.mode,
+              onReset: data.reset('dns.enhanced-mode'),
             ),
-          toggle('ipv6', 'IPv6 解析'),
-          if (!data.readOnly)
-            ConfigSelectTile(title: '套用常用预设', onTap: edit.presets),
-          servers('nameserver', '默认 DNS'),
-          servers('fallback', '备用 DNS'),
-          servers('default-nameserver', '基础 DNS'),
-          servers('proxy-server-nameserver', '节点域名 DNS'),
-          mapping('dns.nameserver-policy', '域名解析策略'),
-          mapping('hosts', '自定义 Hosts'),
-          toggle('respect-rules', '遵循分流规则'),
-          toggle('prefer-h3', '优先 HTTP/3'),
-          toggle('use-hosts', '启用自定义 Hosts'),
-          toggle('use-system-hosts', '启用系统 Hosts'),
-        ]),
+            if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
+              ConfigSelectTile(
+                title: t('Fake-IP 设置', 'Fake-IP settings'),
+                source: fakeSource.contains(FieldSource.profileOverride)
+                    ? FieldSource.profileOverride
+                    : fakeSource.firstOrNull,
+                readOnly: data.readOnly,
+                onView: () => view({
+                  for (final key in fakeKeys)
+                    if (config.field<dynamic>(key.split('.')).value != null)
+                      key: data.display(config.field<dynamic>(key.split('.'))),
+                }),
+                onTap: edit.fakeIp,
+                onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
+              ),
+            toggle('ipv6', t('IPv6 解析', 'IPv6 DNS')),
+            if (!data.readOnly)
+              ConfigSelectTile(
+                title: t('套用常用预设', 'Apply preset'),
+                onTap: edit.presets,
+              ),
+            servers('nameserver', t('默认 DNS', 'Default nameservers')),
+            servers('fallback', t('备用 DNS', 'Fallback nameservers')),
+            servers('default-nameserver', t('基础 DNS', 'Bootstrap DNS')),
+            servers(
+              'proxy-server-nameserver',
+              t('节点域名 DNS', 'Proxy server nameservers'),
+            ),
+            mapping(
+              'dns.nameserver-policy',
+              t('域名解析策略', 'Nameserver policy'),
+            ),
+            mapping('hosts', t('自定义 Hosts', 'Custom hosts')),
+            toggle('respect-rules', t('遵循分流规则', 'Respect rules')),
+            toggle('prefer-h3', t('优先 HTTP/3', 'Prefer HTTP/3')),
+            toggle('use-hosts', t('启用自定义 Hosts', 'Use custom hosts')),
+            toggle('use-system-hosts', t('启用系统 Hosts', 'Use system hosts')),
+          ],
+        ),
     ];
   }
 }

@@ -111,9 +111,10 @@ class _AccessViewState extends ConsumerState<AccessView> {
   }
 
   Future<void> _intelligentSelected() async {
-    final packageNames = ref.read(
-      packagesProvider.select((state) => state.map((item) => item.packageName)),
-    );
+    final packageNames = ref
+        .read(packagesProvider)
+        .map((item) => item.packageName)
+        .toList();
     if (packageNames.isEmpty) {
       return;
     }
@@ -122,18 +123,24 @@ class _AccessViewState extends ConsumerState<AccessView> {
           return await app?.getChinaPackageNames() ?? [];
         }, tag: LoadingTag.access))?.toSet() ??
         {};
+    if (!mounted || selectedPackageNames.isEmpty) {
+      return;
+    }
+    final known = packageNames.toSet();
     final acceptList = packageNames
         .where((item) => !selectedPackageNames.contains(item))
         .toList();
     final rejectList = packageNames
         .where((item) => selectedPackageNames.contains(item))
         .toList();
-    ref
-        .read(accessControlStateProvider.notifier)
-        .update(
-          (state) =>
-              state.copyWith(acceptList: acceptList, rejectList: rejectList),
-        );
+    ref.read(accessControlStateProvider.notifier).update((state) {
+      final hiddenAccept = state.acceptList.where((p) => !known.contains(p));
+      final hiddenReject = state.rejectList.where((p) => !known.contains(p));
+      return state.copyWith(
+        acceptList: {...acceptList, ...hiddenAccept}.toList(),
+        rejectList: {...rejectList, ...hiddenReject}.toList(),
+      );
+    });
   }
 
   Future<void> _handleToSetting() async {
@@ -197,24 +204,42 @@ class _AccessViewState extends ConsumerState<AccessView> {
     ref.read(accessControlStateProvider.notifier).value = realAccessControl;
   }
 
+  static final _packageNamePattern = RegExp(
+    r'^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$',
+  );
+
+  List<String> _parsePackageNames(String text) {
+    return text
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty && _packageNamePattern.hasMatch(line))
+        .toSet()
+        .toList();
+  }
+
   Future<void> _exportToClipboard() async {
-    await globalState.safeRun(() {
+    final exported = await globalState.safeRun<bool>(() async {
       final currentList = ref.read(
         accessControlStateProvider.select((state) => state.currentList),
       );
-      Clipboard.setData(ClipboardData(text: currentList.join('\n')));
+      await Clipboard.setData(ClipboardData(text: currentList.join('\n')));
+      return true;
     });
+    if (exported == true && mounted) {
+      context.showNotifier(context.appLocalizations.copySuccess);
+    }
   }
 
   Future<void> _importFormClipboard() async {
     await globalState.safeRun(() async {
       final data = await Clipboard.getData('text/plain');
       final text = data?.text;
-      if (text == null) return;
-      final list = text.split('\n');
+      if (!mounted || text == null) return;
+      final list = _parsePackageNames(text);
+      if (list.isEmpty) return;
       ref
           .read(accessControlStateProvider.notifier)
-          .update((state) => state.copyWithNewList(list.toSet().toList()));
+          .update((state) => state.copyWithNewList(list));
     });
   }
 
@@ -303,6 +328,7 @@ class _AccessViewState extends ConsumerState<AccessView> {
         _pinedList ??= accessControl.currentList;
       }
     }
+    final normalizedQuery = query.trim().toLowerCase();
     final viewPackages = packages
         .getViewList(
           pinedList: _pinedList ?? [],
@@ -312,8 +338,9 @@ class _AccessViewState extends ConsumerState<AccessView> {
         )
         .where(
           (package) =>
-              package.label.toLowerCase().contains(query) ||
-              package.packageName.contains(query),
+              normalizedQuery.isEmpty ||
+              package.label.toLowerCase().contains(normalizedQuery) ||
+              package.packageName.toLowerCase().contains(normalizedQuery),
         )
         .toList();
     final mode = accessControl.mode;
@@ -379,10 +406,12 @@ class _AccessViewState extends ConsumerState<AccessView> {
             ),
           ],
         ),
-        floatingActionButton: _buildSelectedAllButton(
-          isSelectedAll: valueList.length == viewPackageNameList.length,
-          allValueList: viewPackageNameList,
-        ),
+        floatingActionButton: accessControl.enable
+            ? _buildSelectedAllButton(
+                isSelectedAll: valueList.length == viewPackageNameList.length,
+                allValueList: viewPackageNameList,
+              )
+            : null,
       ),
     );
   }

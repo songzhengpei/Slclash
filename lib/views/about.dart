@@ -11,10 +11,18 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class AboutView extends StatelessWidget {
-  const AboutView({super.key});
+class AboutView extends StatefulWidget {
+  const AboutView({super.key, this.checkForUpdate});
 
+  final Future<UpdateCheck?> Function()? checkForUpdate;
+
+  @override
+  State<AboutView> createState() => _AboutViewState();
+}
+
+class _AboutViewState extends State<AboutView> {
   static const _unknown = 'unknown';
+  bool _checkingUpdate = false;
 
   String? _known(String value) {
     final clean = value.trim();
@@ -47,14 +55,23 @@ class AboutView extends StatelessWidget {
     return 'https://github.com/MetaCubeX/mihomo/tree/$tag';
   }
 
-  Future<void> _checkUpdate(BuildContext context) async {
-    final data = await globalState.safeRun<UpdateCheck>(
-      request.checkForUpdate,
-      title: context.appLocalizations.checkUpdate,
-    );
-    globalState.container
-        .read(commonActionProvider.notifier)
-        .checkUpdateResultHandle(data: data, isUser: true);
+  Future<void> _checkUpdate() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final data = await globalState.safeRun<UpdateCheck?>(
+        widget.checkForUpdate ?? request.checkForUpdate,
+        title: context.appLocalizations.checkUpdate,
+      );
+      if (!mounted) return;
+      globalState.container
+          .read(commonActionProvider.notifier)
+          .checkUpdateResultHandle(data: data, isUser: true);
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
   }
 
   Future<void> _showChangelog(BuildContext context) {
@@ -71,6 +88,7 @@ class AboutView extends StatelessWidget {
     final core = version == null ? 'Mihomo' : 'Mihomo $_coreVersion';
     final date = _known(_coreReleaseDate);
     return CommonScaffold(
+      isLoading: _checkingUpdate,
       title: appLocalizations.about,
       backgroundColor: surge.background,
       body: ToolDetailList(
@@ -121,7 +139,7 @@ class AboutView extends StatelessWidget {
               ToolDetailRow(
                 ToolSymbol.update,
                 appLocalizations.checkUpdate,
-                onTap: () => _checkUpdate(context),
+                onTap: _checkingUpdate ? null : _checkUpdate,
               ),
               ToolDetailRow(
                 ToolSymbol.changes,

@@ -6,11 +6,18 @@ import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'yaml_override_actions.dart';
 
 const privateDnsMessage = '含个人路径、参数或认证信息的 DNS 仅支持在当前订阅中设置';
+
+String sharedPrivateDnsMessage(BuildContext context) => settingsText(
+  context,
+  privateDnsMessage,
+  'DNS endpoints with custom paths, parameters, or credentials can only be set per profile',
+);
 
 Set<String> modifiedConfigKeys(
   ConfigOverrides edits,
@@ -243,8 +250,12 @@ Future<void> editConfigOverrides(
     if (identical(updated, next)) {
       globalState.showNotifier(
         all && sharedDnsServerKeys.contains(key)
-            ? privateDnsMessage
-            : '请检查共用设置的格式，地址不能包含账号或密钥',
+            ? sharedPrivateDnsMessage(context)
+            : settingsText(
+                context,
+                '请检查共用设置的格式，地址不能包含账号或密钥',
+                'Check the shared setting format; endpoints cannot include credentials or tokens',
+              ),
       );
       return;
     }

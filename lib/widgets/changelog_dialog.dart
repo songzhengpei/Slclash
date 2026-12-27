@@ -57,6 +57,7 @@ class _ChangelogCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
+    final changes = entry.changesForLocale(Localizations.localeOf(context));
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
@@ -86,11 +87,11 @@ class _ChangelogCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          for (var index = 0; index < entry.changes.length; index++) ...[
+          for (var index = 0; index < changes.length; index++) ...[
             _ChangelogLine(
-              text: _localizedChange(context, entry.changes[index]),
+              text: _localizedChange(context, changes[index]),
             ),
-            if (index != entry.changes.length - 1) const SizedBox(height: 8),
+            if (index != changes.length - 1) const SizedBox(height: 8),
           ],
         ],
       ),

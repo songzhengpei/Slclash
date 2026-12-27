@@ -11,6 +11,7 @@ import 'package:fl_clash/widgets/sheet_glass_controls.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' hide context;
@@ -74,20 +75,23 @@ const _geoItems = <GeoItem>[
 ];
 
 class ResourcesView extends ConsumerStatefulWidget {
-  const ResourcesView({super.key});
+  const ResourcesView({super.key, this.updates});
+
+  final ResourceUpdateBinding? updates;
 
   @override
   ConsumerState<ResourcesView> createState() => _ResourcesViewState();
 }
 
 class _ResourcesViewState extends ConsumerState<ResourcesView> {
-  final _updatingItems = resourceUpdates.updating;
+  ResourceUpdateBinding get _updates => widget.updates ?? resourceUpdates;
+  ValueListenable<Set<String>> get _updatingItems => _updates.updating;
   ResourceAutoUpdateMode get _autoUpdateMode =>
-      ResourceAutoUpdateMode.fromName(resourceUpdates.mode.value);
+      ResourceAutoUpdateMode.fromName(_updates.mode.value);
 
   Future<void> _setAutoUpdateMode(ResourceAutoUpdateMode mode) async {
     await globalState.safeRun<void>(
-      () => resourceUpdates.setMode(mode.name),
+      () => _updates.setMode(mode.name),
       silence: false,
     );
   }
@@ -98,7 +102,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
 
   Future<void> _manualUpdate([String? key]) async {
     await globalState.safeRun<void>(
-      () => resourceUpdates.manual(() => mounted, key: key),
+      () => _updates.manual(() => mounted, key: key),
       silence: false,
     );
   }
@@ -141,15 +145,20 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
           style: context.typography.appBarTitle,
         ),
         actions: [
-          ResourceToolbar(
-            onSync: _handleUpdateAll,
-            onSchedule: _showAutoUpdateSheet,
+          ValueListenableBuilder<Set<String>>(
+            valueListenable: _updatingItems,
+            builder: (_, updatingItems, _) => ResourceToolbar(
+              syncEnabled: updatingItems.isEmpty,
+              onSync: _handleUpdateAll,
+              onSchedule: _showAutoUpdateSheet,
+            ),
           ),
         ],
       ),
-      body: ValueListenableBuilder(
+      body: ValueListenableBuilder<Set<String>>(
         valueListenable: _updatingItems,
         builder: (_, updatingItems, _) {
+          final anyUpdating = updatingItems.isNotEmpty;
           return ListView(
             padding: EdgeInsets.only(
               top: 4,
@@ -170,6 +179,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
                           updating: updatingItems.contains(
                             _geoItems[index].key,
                           ),
+                          syncEnabled: !anyUpdating,
                           showDivider: index != _geoItems.length - 1,
                           onUpdate: () => _handleUpdateItem(_geoItems[index]),
                         ),
@@ -200,12 +210,14 @@ class _ResourceItemCard extends ConsumerWidget {
   const _ResourceItemCard({
     required this.item,
     required this.updating,
+    required this.syncEnabled,
     required this.showDivider,
     required this.onUpdate,
   });
 
   final GeoItem item;
   final bool updating;
+  final bool syncEnabled;
   final bool showDivider;
   final VoidCallback onUpdate;
 
@@ -214,6 +226,8 @@ class _ResourceItemCard extends ConsumerWidget {
     WidgetRef ref,
     String url,
   ) async {
+    final invalidUrlMessage =
+        context.appLocalizations.profileUrlInvalidValidationDesc;
     final defaultMap = defaultGeoXUrl.toJson();
     final newUrl = await globalState.showCommonDialog<String>(
       child: UpdateGeoUrlFormDialog(
@@ -222,12 +236,15 @@ class _ResourceItemCard extends ConsumerWidget {
         defaultValue: defaultMap[item.key],
       ),
     );
-    if (newUrl != null && newUrl != url) {
+    final trimmedUrl = newUrl?.trim();
+    if (trimmedUrl != null && trimmedUrl != url) {
       try {
-        if (!newUrl.isUrl) throw 'Invalid url';
+        if (!trimmedUrl.isUrl) {
+          throw invalidUrlMessage;
+        }
         ref.read(patchClashConfigProvider.notifier).update((state) {
           final map = state.geoXUrl.toJson();
-          map[item.key] = newUrl;
+          map[item.key] = trimmedUrl;
           return state.copyWith(geoXUrl: GeoXUrl.fromJson(map));
         });
       } catch (e) {
@@ -267,7 +284,7 @@ class _ResourceItemCard extends ConsumerWidget {
         updating: updating,
         showDivider: showDivider,
         onEdit: () => _updateUrl(context, ref, url),
-        onUpdate: onUpdate,
+        onUpdate: syncEnabled ? onUpdate : null,
       ),
     );
   }
@@ -290,6 +307,7 @@ class UpdateGeoUrlFormDialog extends StatefulWidget {
 }
 
 class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
+  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _urlController;
 
   @override
@@ -299,9 +317,18 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
   }
 
   Future<void> _handleUpdate() async {
-    final url = _urlController.value.text;
-    if (url.isEmpty) return;
-    Navigator.of(context).pop<String>(url);
+    if (_formKey.currentState?.validate() != true) return;
+    Navigator.of(context).pop<String>(_urlController.text.trim());
+  }
+
+  void _handleReset() {
+    final defaultValue = widget.defaultValue;
+    if (defaultValue == null) return;
+    _urlController.text = defaultValue;
+    _urlController.selection = TextSelection.collapsed(
+      offset: defaultValue.length,
+    );
+    _formKey.currentState?.validate();
   }
 
   @override
@@ -315,33 +342,54 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
     final appLocalizations = context.appLocalizations;
     return CommonDialog(
       title: widget.title,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 18,
-        children: [
-          SurgeField(
-            label: appLocalizations.url,
-            child: TextField(
-              maxLines: 5,
-              minLines: 1,
-              keyboardType: TextInputType.url,
-              controller: _urlController,
-              decoration: surgeInputDecoration(
-                context,
-                hintText: appLocalizations.url,
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            SurgeField(
+              label: appLocalizations.url,
+              child: TextFormField(
+                maxLines: 5,
+                minLines: 1,
+                keyboardType: TextInputType.url,
+                controller: _urlController,
+                decoration: surgeInputDecoration(
+                  context,
+                  hintText: appLocalizations.url,
+                ).copyWith(errorMaxLines: 2),
+                validator: (value) {
+                  final text = value?.trim() ?? '';
+                  if (text.isEmpty) {
+                    return appLocalizations.emptyTip(appLocalizations.url);
+                  }
+                  if (!text.isUrl) {
+                    return appLocalizations.profileUrlInvalidValidationDesc;
+                  }
+                  return null;
+                },
               ),
             ),
-          ),
-          SurgeDialogActionRow(
-            cancelLabel: appLocalizations.cancel,
-            submitLabel: appLocalizations.submit,
-            onCancel: () {
-              Navigator.of(context).pop();
-            },
-            onSubmit: _handleUpdate,
-          ),
-        ],
+            if (widget.defaultValue != null)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: _handleReset,
+                  child: Text(appLocalizations.reset),
+                ),
+              ),
+            SurgeDialogActionRow(
+              cancelLabel: appLocalizations.cancel,
+              submitLabel: appLocalizations.submit,
+              onCancel: () {
+                Navigator.of(context).pop();
+              },
+              onSubmit: _handleUpdate,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -362,7 +410,7 @@ class ResourceDataRow extends StatelessWidget {
   final bool updating;
   final bool showDivider;
   final VoidCallback onEdit;
-  final VoidCallback onUpdate;
+  final VoidCallback? onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -419,6 +467,9 @@ class ResourceDataRow extends StatelessWidget {
                         tooltip: context.appLocalizations.sync,
                         icon: SurgeIcons.sync,
                         loading: updating,
+                        foregroundAlpha: onUpdate == null && !updating
+                            ? 0.35
+                            : null,
                         onTap: onUpdate,
                         iconSize: 18,
                       ),
@@ -446,9 +497,11 @@ class ResourceToolbar extends StatelessWidget {
     super.key,
     required this.onSync,
     required this.onSchedule,
+    this.syncEnabled = true,
   });
   final VoidCallback onSync;
   final VoidCallback onSchedule;
+  final bool syncEnabled;
 
   @override
   Widget build(BuildContext context) => SurgeManagementToolbar(
@@ -456,9 +509,12 @@ class ResourceToolbar extends StatelessWidget {
     onManage: onSchedule,
     leading: (ink) => ManagementButton(
       tooltip: context.appLocalizations.sync,
+      enabled: syncEnabled,
       icon: CustomPaint(
         size: const Size.square(20),
-        painter: ManagementSync(ink),
+        painter: ManagementSync(
+          syncEnabled ? ink : ink.withValues(alpha: .35),
+        ),
       ),
       onTap: onSync,
     ),

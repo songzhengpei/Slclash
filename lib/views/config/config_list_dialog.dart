@@ -7,18 +7,19 @@ class ConfigListDialog extends StatefulWidget {
     required this.values,
     required this.onSave,
     required this.validate,
-    this.resetLabel = '恢复原值',
+    this.resetLabel,
     this.onReset,
     this.resetInTitle = false,
     this.normalize,
     this.allowEmpty = true,
-    this.addLabel = '添加地址',
+    this.addLabel,
     this.sectionLabel,
     this.header,
     this.footer,
     this.beforeSave,
   });
-  final String title, resetLabel, addLabel;
+  final String title;
+  final String? resetLabel, addLabel;
   final List<String> values;
   final ValueChanged<List<String>> onSave;
   final String? Function(String) validate;
@@ -55,13 +56,19 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
     input.clear();
   }
 
+  String _t(String zh, String en) => settingsText(context, zh, en);
+
   bool apply() {
     final value = widget.normalize?.call(input.text) ?? input.text.trim();
-    setState(() => error = value.isEmpty ? '请填写内容' : widget.validate(value));
+    setState(
+      () => error = value.isEmpty
+          ? _t('请填写内容', 'Enter a value')
+          : widget.validate(value),
+    );
     if (error != null) return false;
     if (widget.normalize != null &&
         items.indexed.any((e) => e.$1 != editing && e.$2 == value)) {
-      setState(() => error = '当前已存在');
+      setState(() => error = _t('当前已存在', 'Already exists'));
       return false;
     }
     if (editing == null) {
@@ -98,7 +105,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
   void save() {
     if ((input.text.trim().isNotEmpty || editing != null) && !apply()) return;
     if (!widget.allowEmpty && items.isEmpty) {
-      setState(() => error = '请至少添加一个地址');
+      setState(() => error = _t('请至少添加一个地址', 'Add at least one address'));
       return;
     }
     // New and edited values passed apply(). Leave legacy networks untouched.
@@ -118,9 +125,17 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final addLabel = widget.addLabel ?? _t('添加地址', 'Add address');
+    final resetLabel = widget.resetLabel ?? _t('恢复原值', 'Reset');
     final label = editing == null
-        ? widget.addLabel
-        : widget.addLabel.replaceFirst('添加', '编辑');
+        ? addLabel
+        : addLabel == '添加'
+        ? '编辑'
+        : addLabel.startsWith('添加')
+        ? addLabel.replaceFirst('添加', '编辑')
+        : addLabel.startsWith('Add ')
+        ? addLabel.replaceFirst('Add ', 'Edit ')
+        : _t('编辑 $addLabel', 'Edit $addLabel');
     final list = items.isEmpty
         ? null
         : _entries(
@@ -143,7 +158,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
         context,
         dialogGlass: true,
         suffixIcon: IconButton(
-          tooltip: editing == null ? '添加' : '完成编辑',
+          tooltip: editing == null ? _t('添加', 'Add') : _t('完成编辑', 'Done'),
           icon: SlIcon(
             editing == null ? SurgeIcons.add : SurgeIcons.confirm,
             color: SurgeTheme.of(context).primary,
@@ -157,7 +172,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
       titleAction: widget.resetInTitle && widget.onReset != null
           ? SlAppBarIconButton(
               icon: SurgeIcons.undo,
-              tooltip: widget.resetLabel,
+              tooltip: resetLabel,
               onPressed: () {
                 Navigator.pop(context);
                 widget.onReset!();
@@ -168,7 +183,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
         context,
         onSave: save,
         onReset: widget.resetInTitle ? null : widget.onReset,
-        resetLabel: widget.resetLabel,
+        resetLabel: resetLabel,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

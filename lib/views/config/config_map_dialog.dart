@@ -11,10 +11,11 @@ class ConfigMapDialog extends StatefulWidget {
     required this.valueLabel,
     this.validateKey,
     this.validateValues,
-    this.resetLabel = '恢复原值',
+    this.resetLabel,
     this.onReset,
   });
-  final String title, keyLabel, valueLabel, resetLabel;
+  final String title, keyLabel, valueLabel;
+  final String? resetLabel;
   final Map<String, dynamic> values;
   final ValueChanged<Map<String, dynamic>> onSave;
   final String? Function(String) validate;
@@ -35,18 +36,22 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
   List<String> lines(String text) =>
       text.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
 
+  String _t(String zh, String en) => settingsText(context, zh, en);
+
   String? checkKey(String key, int? index) {
-    if (key.isEmpty) return '请填写${widget.keyLabel}';
+    if (key.isEmpty) return _t('请填写${widget.keyLabel}', 'Enter ${widget.keyLabel}');
     if ((index == null || entries[index].key != key) &&
         entries.any((e) => e.key == key)) {
-      return '请勿重复填写';
+      return _t('请勿重复填写', 'Duplicate entry');
     }
     return widget.validateKey?.call(key);
   }
 
   String? checkValues(String text) {
     final items = lines(text);
-    if (items.isEmpty) return '请填写${widget.valueLabel}';
+    if (items.isEmpty) {
+      return _t('请填写${widget.valueLabel}', 'Enter ${widget.valueLabel}');
+    }
     for (final item in items) {
       final error = widget.validate(item);
       if (error != null) return error;
@@ -86,8 +91,14 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
             dialogGlass: true,
           ).copyWith(errorMaxLines: 4);
           return CommonDialog(
-            title: index == null ? '添加规则' : '编辑规则',
-            actions: configDialogActions(dialog, confirm: '确定', onSave: submit),
+            title: index == null
+                ? _t('添加规则', 'Add rule')
+                : _t('编辑规则', 'Edit rule'),
+            actions: configDialogActions(
+              dialog,
+              confirm: _t('确定', 'OK'),
+              onSave: submit,
+            ),
             child: Form(
               key: form,
               autovalidateMode: validate
@@ -141,7 +152,7 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
   @override
   Widget build(BuildContext context) => ConfigAddDialog(
     onAdd: edit,
-    addLabel: '添加规则',
+    addLabel: _t('添加规则', 'Add rule'),
     title: widget.title,
     actions: configDialogActions(
       context,
@@ -157,7 +168,7 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
             context,
             entries.length,
             title: (i) => entries[i].key,
-            detail: (i) => display(entries[i].value, '、'),
+            detail: (i) => display(entries[i].value, _t('、', ', ')),
             edit: edit,
             remove: (i) => setState(() => entries.removeAt(i)),
           ),

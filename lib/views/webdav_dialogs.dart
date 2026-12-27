@@ -5,11 +5,13 @@ class _DavAccountRow extends StatelessWidget {
     required this.user,
     required this.connected,
     required this.onTap,
+    this.onRetry,
   });
 
   final String? user;
   final bool? connected;
   final VoidCallback onTap;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -76,6 +78,29 @@ class _DavAccountRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
+              if (bound && connected == false && onRetry != null) ...[
+                Tooltip(
+                  message: zh ? '重试' : 'Retry',
+                  child: SurgePressable(
+                    onTap: onRetry,
+                    scaleFeedback: false,
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 36,
+                      ),
+                      alignment: Alignment.center,
+                      child: SlIcon(
+                        SurgeIcons.refresh,
+                        size: 18,
+                        color: surge.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 15,
@@ -205,9 +230,9 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     ref.read(davSettingProvider.notifier).value = DAVProps(
-      uri: _uriController.text,
-      user: _userController.text,
-      password: _passwordController.text,
+      uri: _uriController.text.trim(),
+      user: _userController.text.trim(),
+      password: _passwordController.text.trim(),
     );
     Navigator.pop(context);
   }
@@ -250,7 +275,8 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
               prefixIcon: const SlIcon(SurgeIcons.link),
             ),
             validator: (String? value) {
-              if (value == null || value.isEmpty || !value.isUrl) {
+              final uri = value?.trim() ?? '';
+              if (uri.isEmpty || !uri.isUrl) {
                 return appLocalizations.addressTip;
               }
               return null;
@@ -266,7 +292,8 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
               prefixIcon: const SlIcon(SurgeIcons.account),
             ),
             validator: (String? value) {
-              if (value == null || value.isEmpty) {
+              final user = value?.trim() ?? '';
+              if (user.isEmpty) {
                 return appLocalizations.emptyTip(appLocalizations.account);
               }
               return null;
@@ -300,7 +327,8 @@ class _WebDAVFormDialogState extends ConsumerState<WebDAVFormDialog> {
                   ),
                 ),
                 validator: (String? value) {
-                  if (value == null || value.isEmpty) {
+                  final password = value?.trim() ?? '';
+                  if (password.isEmpty) {
                     return appLocalizations.emptyTip(appLocalizations.password);
                   }
                   return null;

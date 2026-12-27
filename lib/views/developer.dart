@@ -11,23 +11,31 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class DeveloperView extends ConsumerWidget {
+class DeveloperView extends ConsumerStatefulWidget {
   const DeveloperView({super.key});
+
+  @override
+  ConsumerState<DeveloperView> createState() => _DeveloperViewState();
+}
+
+class _DeveloperViewState extends ConsumerState<DeveloperView> {
+  bool _pruning = false;
 
   void _messageTest(BuildContext context) {
     context.showNotifier(context.appLocalizations.messageTestTip);
   }
 
   void _logsTest(BuildContext context) {
-    for (int i = 0; i < 1000; i++) {
-      globalState.container
-          .read(logsProvider.notifier)
-          .add(
-            Log.app(
-              '[$i]${utils.generateRandomString(maxLength: 200, minLength: 20)}',
-            ),
-          );
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final logs = ref.read(logsProvider.notifier);
+    for (int i = 0; i < 100; i++) {
+      logs.add(
+        Log.app(
+          '[$i]${utils.generateRandomString(maxLength: 200, minLength: 20)}',
+        ),
+      );
     }
+    context.showNotifier(zh ? '已生成测试日志' : 'Test logs generated');
   }
 
   Future<void> _crashTest(BuildContext context) async {
@@ -57,18 +65,37 @@ class DeveloperView extends ConsumerWidget {
   }
 
   Future<void> _pruneCache(BuildContext context) async {
-    await globalState.container
-        .read(storeActionProvider.notifier)
-        .shakingStore();
+    if (_pruning) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final title = context.appLocalizations.pruneCache;
+    setState(() => _pruning = true);
+    try {
+      final pruned = await globalState.safeRun<bool>(
+        () async {
+          await ref.read(storeActionProvider.notifier).shakingStore();
+          return true;
+        },
+        title: title,
+        silence: false,
+      );
+      if (pruned == true && mounted) {
+        this.context.showNotifier(zh ? '缓存清理完成' : 'Cache pruned');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pruning = false);
+      }
+    }
   }
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     final enable = ref.watch(
       appSettingProvider.select((state) => state.developerMode),
     );
     return CommonScaffold(
+      isLoading: _pruning,
       title: appLocalizations.developerMode,
       backgroundColor: SurgeTheme.of(context).background,
       body: ToolDetailList(

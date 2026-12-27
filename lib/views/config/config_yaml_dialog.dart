@@ -6,9 +6,12 @@ class ConfigYamlDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CommonDialog(
-    title: '生效 YAML',
+    title: settingsText(context, '生效 YAML', 'Effective YAML'),
     wide: true,
-    actions: configDialogActions(context, confirm: '关闭'),
+    actions: configDialogActions(
+      context,
+      confirm: settingsText(context, '关闭', 'Close'),
+    ),
     child: SelectableText(
       yaml,
       style: context.typography.yamlBlock.copyWith(

@@ -8,11 +8,12 @@ import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/input.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 
 import 'config_dialogs.dart';
-import 'config_override_actions.dart' show privateDnsMessage;
+import 'config_override_actions.dart' show sharedPrivateDnsMessage;
 
 const fallbackLazyKey = 'dns.fallback-lazy-query';
 const _primary = 'dns.nameserver';
@@ -71,7 +72,8 @@ class DnsEditors {
 
   T _value<T>(String key) => config.field<T>(key.split('.')).configuredValue;
   List<String> _list(String key) => _value<List<String>>(key);
-  String get _resetLabel => global ? '清除覆写' : '恢复原值';
+  String _t(String zh, String en) => settingsText(context, zh, en);
+  String get _resetLabel => global ? _t('清除覆写', 'Clear override') : _t('恢复原值', 'Reset');
 
   VoidCallback? _restore(Set<String> keys) {
     final changed = modified.intersection(keys);
@@ -87,11 +89,11 @@ class DnsEditors {
     final current = _value<String>(key);
     _show(
       ConfigOptionDialog<String>(
-        title: '解析模式',
+        title: _t('解析模式', 'DNS mode'),
         selected: current,
-        options: const [
-          ('Fake-IP', '先返回虚拟地址，连接时再解析', 'fake-ip'),
-          ('Redir-Host', '直接返回域名对应的真实地址', 'redir-host'),
+        options: [
+          ('Fake-IP', _t('先返回虚拟地址，连接时再解析', 'Return virtual IP first, resolve on connect'), 'fake-ip'),
+          ('Redir-Host', _t('直接返回域名对应的真实地址', 'Return resolved real IP directly'), 'redir-host'),
         ],
         onSelect: (value) {
           if (value != current) save({key: value});
@@ -104,31 +106,22 @@ class DnsEditors {
 
   void presets() {
     const domestic = {
-      _primary: [
-        'https://dns.alidns.com/dns-query',
-        'https://doh.pub/dns-query',
-      ],
+      _primary: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
       _bootstrap: ['223.5.5.5', '119.29.29.29'],
     };
     const overseas = {
-      _primary: [
-        'https://cloudflare-dns.com/dns-query',
-        'https://dns.google/dns-query',
-      ],
+      _primary: ['https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query'],
       _bootstrap: ['1.1.1.1', '8.8.8.8'],
     };
     final current = {_primary: _list(_primary), _bootstrap: _list(_bootstrap)};
     _show(
       ConfigOptionDialog<Map<String, List<String>>>(
-        title: '套用常用预设',
-        options: const [
-          ('国内推荐', '默认和基础 DNS · 阿里云与 DNSPod', domestic),
-          ('海外常用', '默认和基础 DNS · Cloudflare 与 Google', overseas),
+        title: _t('套用常用预设', 'Apply preset'),
+        options: [
+          (_t('国内推荐', 'China (AliDNS & DNSPod)'), _t('默认和基础 DNS · 阿里云与 DNSPod', 'Nameservers & bootstrap · AliDNS & DNSPod'), domestic),
+          (_t('海外常用', 'Global (Cloudflare & Google)'), _t('默认和基础 DNS · Cloudflare 与 Google', 'Nameservers & bootstrap · Cloudflare & Google'), overseas),
         ],
-        selected: [
-          domestic,
-          overseas,
-        ].firstWhereOrNull((p) => _equality.equals(p, current)),
+        selected: [domestic, overseas].firstWhereOrNull((p) => _equality.equals(p, current)),
         onSelect: save,
         resetLabel: _resetLabel,
         onReset: _restore({_primary, _bootstrap}),
@@ -137,16 +130,16 @@ class DnsEditors {
   }
 
   String? _checkText(String value) {
-    if (value.trim().isEmpty) return '请填写内容';
+    if (value.trim().isEmpty) return _t('请填写内容', 'Enter a value');
     if (global && !isSafeSharedDnsText(value)) {
-      return '共用地址不能包含账号或密钥';
+      return _t('共用地址不能包含账号或密钥', 'Shared endpoints cannot include credentials or tokens');
     }
     return null;
   }
 
   String? _checkServer(String address) {
-    if (global && !isSafeSharedDnsServer(address)) return privateDnsMessage;
-    return _validServer(address) ? null : '请检查服务器地址';
+    if (global && !isSafeSharedDnsServer(address)) return sharedPrivateDnsMessage(context);
+    return _validServer(address) ? null : _t('请检查服务器地址', 'Check the server address');
   }
 
   void servers(String key, String title) {
@@ -162,18 +155,15 @@ class DnsEditors {
         values: values,
         validate: (address) {
           if (key != _bootstrap) return _checkServer(address);
-          if (global && !isSafeSharedDnsServer(address)) {
-            return privateDnsMessage;
-          }
+          if (global && !isSafeSharedDnsServer(address)) return sharedPrivateDnsMessage(context);
           // Keep previously supplied encrypted bootstrap endpoints untouched.
-          if (values.contains(address) ||
-              InternetAddress.tryParse(address) != null) {
+          if (values.contains(address) || InternetAddress.tryParse(address) != null) {
             return _checkText(address);
           }
-          return _checkText(address) ?? '基础 DNS 请使用纯 IP 地址';
+          return _checkText(address) ?? _t('基础 DNS 请使用纯 IP 地址', 'Use a plain IP address for bootstrap DNS');
         },
         allowEmpty: key != _primary && key != _bootstrap,
-        resetLabel: fallback ? '重置全部备用 DNS 设置' : _resetLabel,
+        resetLabel: fallback ? _t('重置全部备用 DNS 设置', 'Reset all fallback DNS settings') : _resetLabel,
         resetInTitle: fallback,
         onReset: _restore({
           key,
@@ -188,9 +178,9 @@ class DnsEditors {
                   if (draft.isNotEmpty || pinned)
                     _choice(
                       key: fallbackLazyKey,
-                      label: '备用查询方式',
-                      yes: '按需',
-                      no: '并行',
+                      label: _t('备用查询方式', 'Fallback query mode'),
+                      yes: _t('按需', 'On demand'),
+                      no: _t('并行', 'Parallel'),
                       value: lazy,
                       onChanged: (v) => lazy = v,
                       active: draft.isNotEmpty,
@@ -198,7 +188,7 @@ class DnsEditors {
                   if (draft.isNotEmpty)
                     TextButton(
                       onPressed: () => _filters(filters),
-                      child: const Text('备用过滤策略'),
+                      child: Text(_t('备用过滤策略', 'Fallback filters')),
                     ),
                 ],
               ),
@@ -239,7 +229,9 @@ class DnsEditors {
             final values = current(key);
             return SurgeListTile(
               title: title,
-              subtitle: values.isEmpty ? '未设置' : '${values.length} 项',
+              subtitle: values.isEmpty
+                  ? _t('未设置', 'Not set')
+                  : _t('${values.length} 项', '${values.length}'),
               showChevron: true,
               showDivider: key != '$_filter.domain',
               onTap: () => _show(
@@ -247,12 +239,10 @@ class DnsEditors {
                   title: title,
                   values: values,
                   addLabel: label,
-                  validate: (value) {
-                    if (key == _ranges && validateRouteCidr(value) != null) {
-                      return '请检查 IP 网段';
-                    }
-                    return _checkText(value);
-                  },
+                  validate: (value) =>
+                      key == _ranges && validateRouteCidr(value) != null
+                      ? _t('请检查 IP 网段', 'Check the IP CIDR')
+                      : _checkText(value),
                   onSave: (next) =>
                       refresh(() => update(key, next, _list(key))),
                 ),
@@ -261,7 +251,7 @@ class DnsEditors {
           }
 
           return CommonDialog(
-            title: '备用过滤策略',
+            title: _t('备用过滤策略', 'Fallback filters'),
             wide: true,
             actions: configDialogActions(
               dialog,
@@ -279,7 +269,7 @@ class DnsEditors {
               spacing: 12,
               children: [
                 SurgeToggleFieldRow(
-                  label: '按 IP 所在地区过滤',
+                  label: _t('按 IP 所在地区过滤', 'Filter by IP region'),
                   value: changes[_geoIp] ?? initialGeo,
                   onChanged: (v) =>
                       refresh(() => update(_geoIp, v, initialGeo)),
@@ -287,20 +277,20 @@ class DnsEditors {
                 Form(
                   key: form,
                   child: _input(
-                    '地区代码',
+                    _t('地区代码', 'Country code'),
                     country,
                     (s) => country = s.toUpperCase(),
                     (s) => RegExp(r'^[A-Za-z]{2}$').hasMatch(s)
                         ? null
-                        : '请填写两位地区代码',
+                        : _t('请填写两位地区代码', 'Enter a 2-letter country code'),
                   ),
                 ),
                 SurgeListSurface(
                   child: Column(
                     children: [
-                      entry('$_filter.geosite', '域名分类', '添加分类'),
-                      entry(_ranges, 'IP 网段', '添加网段'),
-                      entry('$_filter.domain', '域名', '添加域名'),
+                      entry('$_filter.geosite', _t('域名分类', 'Geosite'), _t('添加分类', 'Add category')),
+                      entry(_ranges, _t('IP 网段', 'IP CIDR'), _t('添加网段', 'Add CIDR')),
+                      entry('$_filter.domain', _t('域名', 'Domain'), _t('添加域名', 'Add domain')),
                     ],
                   ),
                 ),
@@ -346,26 +336,27 @@ class DnsEditors {
     final followsShared = !global && field.source == FieldSource.globalOverride;
     final inherited = followsShared ? field.configuredValue : field.sourceValue;
     final origin = followsShared
-        ? '共用设置'
+        ? _t('共用设置', 'Shared')
         : inherited == null
-        ? '内核默认'
-        : '订阅';
+        ? _t('内核默认', 'Core default')
+        : _t('订阅', 'Profile');
     final order = key == fallbackLazyKey
         ? const [true, false]
         : const [false, true];
     final state = inherited == true ? yes : no;
     final followLabel = '$origin · $state';
+    final inactive = _t('未生效', 'Inactive');
     return StatefulBuilder(
       builder: (context, refresh) => SurgeField(
         label: label,
         child: Tooltip(
-          message: active ? followLabel : '未生效',
+          message: active ? followLabel : inactive,
           excludeFromSemantics: true,
           child: Semantics(
             container: true,
             label: label,
             value: !active
-                ? '未生效'
+                ? inactive
                 : switch (value) {
                     null => followLabel,
                     true => yes,
@@ -375,7 +366,7 @@ class DnsEditors {
               value: value,
               height: SurgeTheme.of(context).controls.minimumTapExtent + 8,
               items: [
-                const SurgeSegmentedItem(value: null, label: '跟随'),
+                SurgeSegmentedItem(value: null, label: _t('跟随', 'Follow')),
                 for (final flag in order)
                   SurgeSegmentedItem(value: flag, label: flag ? yes : no),
               ],
@@ -403,7 +394,7 @@ class DnsEditors {
     var cidr = original;
     _show(
       ConfigListDialog(
-        title: 'Fake-IP 设置',
+        title: _t('Fake-IP 设置', 'Fake-IP settings'),
         header: Form(
           key: form,
           child: Column(
@@ -411,17 +402,18 @@ class DnsEditors {
             spacing: 12,
             children: [
               _input(
-                'Fake-IP 网段',
+                _t('Fake-IP 网段', 'Fake-IP range'),
                 original,
                 (s) => cidr = s,
-                (value) =>
-                    isFakeIpRange(value) ? null : '请输入 IPv4 网段，如 198.18.0.1/16',
+                (value) => isFakeIpRange(value)
+                    ? null
+                    : _t('请输入 IPv4 网段，如 198.18.0.1/16', 'Enter an IPv4 CIDR, e.g. 198.18.0.1/16'),
               ),
               _choice(
                 key: mapping,
-                label: '真实 IP 域名映射',
-                yes: '关闭',
-                no: '开启',
+                label: _t('真实 IP 域名映射', 'Real-IP domain mapping'),
+                yes: _t('关闭', 'Disabled'),
+                no: _t('开启', 'Enabled'),
                 value: disabled,
                 onChanged: (v) => disabled = v,
                 active: active,
@@ -430,11 +422,11 @@ class DnsEditors {
           ),
         ),
         values: filters,
-        sectionLabel: 'Fake-IP 过滤',
-        addLabel: '添加过滤规则',
+        sectionLabel: _t('Fake-IP 过滤', 'Fake-IP filter'),
+        addLabel: _t('添加过滤规则', 'Add filter rule'),
         validate: _checkText,
         beforeSave: () => form.currentState!.validate(),
-        resetLabel: '重置全部 Fake-IP 设置',
+        resetLabel: _t('重置全部 Fake-IP 设置', 'Reset all Fake-IP settings'),
         resetInTitle: true,
         onReset: _restore({range, mapping, filter}),
         onSave: (next) {
@@ -453,10 +445,8 @@ class DnsEditors {
     final error = _checkText(value);
     if (error != null) return error;
     if (InternetAddress.tryParse(value) != null || value == 'lan') return null;
-    if (RegExp(r'^[\d.]+$|[\s:/@?#]').hasMatch(value) ||
-        !value.contains('.') ||
-        value.contains('..')) {
-      return '请填写有效的 IP 或域名';
+    if (RegExp(r'^[\d.]+$|[\s:/@?#]').hasMatch(value) || !value.contains('.') || value.contains('..')) {
+      return _t('请填写有效的 IP 或域名', 'Enter a valid IP or domain');
     }
     return null;
   }
@@ -468,17 +458,14 @@ class DnsEditors {
       ConfigMapDialog(
         title: title,
         values: values,
-        keyLabel: hosts ? '域名' : '域名或规则',
-        valueLabel: hosts ? 'IP 或域名' : '服务器地址',
+        keyLabel: hosts ? _t('域名', 'Domain') : _t('域名或规则', 'Domain or pattern'),
+        valueLabel: hosts ? _t('IP 或域名', 'IP or domain') : _t('服务器地址', 'Server address'),
         validateKey: (value) =>
-            _checkText(value) ??
-            (RegExp(r'\s').hasMatch(value) ? '请检查域名或规则' : null),
+            _checkText(value) ?? (RegExp(r'\s').hasMatch(value) ? _t('请检查域名或规则', 'Check the domain or pattern') : null),
         validate: hosts ? _host : _checkServer,
         validateValues: (items) {
-          if (hosts &&
-              items.length > 1 &&
-              items.any((v) => InternetAddress.tryParse(v) == null)) {
-            return '填写多个地址时请只使用 IP';
+          if (hosts && items.length > 1 && items.any((v) => InternetAddress.tryParse(v) == null)) {
+            return _t('填写多个地址时请只使用 IP', 'Use IP addresses only when specifying multiple entries');
           }
           return null;
         },
