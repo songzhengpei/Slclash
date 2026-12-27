@@ -217,6 +217,12 @@ func updateConfig(params *UpdateParams) error {
 }
 
 func updateConfigLocked(params *UpdateParams) error {
+	if params == nil {
+		return errors.New("update params nil")
+	}
+	if currentConfig == nil || currentConfig.General == nil {
+		return errors.New("config not initialized")
+	}
 	advanceSelectionEpoch()
 	general := currentConfig.General
 	if params.AllowLan != nil {
@@ -271,11 +277,21 @@ func updateConfigLocked(params *UpdateParams) error {
 
 	if params.Tun != nil {
 		general.Tun.Enable = params.Tun.Enable
-		general.Tun.AutoRoute = *params.Tun.AutoRoute
-		general.Tun.Device = *params.Tun.Device
-		general.Tun.RouteAddress = *params.Tun.RouteAddress
-		general.Tun.DNSHijack = *params.Tun.DNSHijack
-		general.Tun.Stack = *params.Tun.Stack
+		if params.Tun.AutoRoute != nil {
+			general.Tun.AutoRoute = *params.Tun.AutoRoute
+		}
+		if params.Tun.Device != nil {
+			general.Tun.Device = *params.Tun.Device
+		}
+		if params.Tun.RouteAddress != nil {
+			general.Tun.RouteAddress = *params.Tun.RouteAddress
+		}
+		if params.Tun.DNSHijack != nil {
+			general.Tun.DNSHijack = *params.Tun.DNSHijack
+		}
+		if params.Tun.Stack != nil {
+			general.Tun.Stack = *params.Tun.Stack
+		}
 	}
 
 	return updateListeners()

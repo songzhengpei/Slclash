@@ -109,7 +109,7 @@ void main() {
     );
 
     test(
-      'STAB-061: JNI C++ bridge lacks null/OOM/exception checks, aborts on attach failure, and has non-returning stubs',
+      'STAB-061: JNI C++ bridge enforces null/OOM/exception checks, detaches/returns safely on attach failure, and returns nullptr in stubs',
       () {
         final jniHelper = _read('android/core/src/main/cpp/jni_helper.cpp');
         final coreCpp = _read('android/core/src/main/cpp/core.cpp');
@@ -119,54 +119,98 @@ void main() {
           'char *jni_get_string(',
           'jstring jni_new_string(',
         );
-        expect(getStr, isNot(contains('str == nullptr')));
-        expect(getStr, isNot(contains('array == nullptr')));
-        expect(getStr, isNot(contains('ExceptionCheck')));
-        expect(getStr, isNot(contains('content == nullptr')));
+        expect(getStr, contains('str == nullptr'));
+        expect(getStr, contains('array == nullptr'));
+        expect(getStr, contains('ExceptionCheck()'));
+        expect(getStr, contains('content == nullptr'));
 
         final newStr = _slice(
           jniHelper,
           'jstring jni_new_string(',
           'int jni_catch_exception(',
         );
-        expect(newStr, isNot(contains('str == nullptr')));
-        expect(newStr, isNot(contains('array == nullptr')));
-        expect(newStr, isNot(contains('ExceptionCheck')));
+        expect(newStr, contains('str == nullptr'));
+        expect(newStr, contains('array == nullptr'));
+        expect(newStr, contains('ExceptionCheck()'));
 
         final attach = _slice(
           jniHelper,
           'void jni_attach_thread(',
           'void jni_detach_thread(',
         );
-        expect(attach, contains('abort();'));
+        expect(attach, isNot(contains('abort()')));
+        expect(attach, contains('vm == nullptr'));
+        expect(attach, contains('jni->env = nullptr'));
+        expect(attach, contains('jni->require_release = 0'));
+
+        final trafficGetters = _slice(
+          coreCpp,
+          'Java_com_follow_clash_core_Core_getTraffic(',
+          'Java_com_follow_clash_core_Core_suspended(',
+        );
+        expect(
+          RegExp(r'if \(traffic == nullptr\)\s*\{\s*return nullptr;\s*\}')
+              .allMatches(trafficGetters)
+              .length,
+          3,
+        );
+
+        final resolveProc = _slice(
+          coreCpp,
+          'call_tun_interface_resolve_process_impl(',
+          'static void call_invoke_interface_result_impl(',
+        );
+        expect(resolveProc, contains('if (env == nullptr)'));
+        expect(resolveProc, contains('if (result != nullptr)'));
 
         final stubSection = coreCpp.substring(coreCpp.indexOf('#else'));
-        final getTrafficStub = _slice(
-          stubSection,
+        for (final stubName in [
           'Java_com_follow_clash_core_Core_getTraffic(',
           'Java_com_follow_clash_core_Core_getTotalTraffic(',
-        );
-        expect(getTrafficStub, isNot(contains('return ')));
+          'Java_com_follow_clash_core_Core_getTrafficSnapshot(',
+        ]) {
+          final idx = stubSection.indexOf(stubName);
+          expect(idx, greaterThanOrEqualTo(0));
+          final body = stubSection.substring(idx, stubSection.indexOf('}', idx) + 1);
+          expect(body, contains('return nullptr;'));
+        }
       },
     );
 
     test(
-      'STAB-062: limit.go pins soft RLIMIT_NOFILE in init() and dups per dial; lib.go shares tunCallbackLimit=4 across protect & resolveProcess and drains under tunLock+runLock',
+      'STAB-062: limit.go uses lazy RLIMIT_NOFILE + 10ms cache; protect.go queues pre-VPN sockets; lib.go separates protect/resolveProcess locks; tun.go drops DoT probes; memory purge wired',
       () {
         final limitGo = _read('core/platform/limit.go');
+        final protectGo = _read('core/protect.go');
         final libGo = _read('core/lib.go');
+        final tunGo = _read('core/tun/tun.go');
+        final memAndroidGo = _read('core/platform/memory_android.go');
+        final memOtherGo = _read('core/platform/memory_other.go');
+        final hubGo = _read('core/hub.go');
 
-        expect(limitGo, contains('panic(err.Error())'));
-        expect(limitGo, contains('maxFdCount = int(limit.Cur)'));
-        expect(limitGo, contains('maxFdCount = maxFdCount / 4 * 3'));
-        expect(limitGo, isNot(contains('Setrlimit')));
-        final shouldBlock = limitGo.substring(
-          limitGo.indexOf('func ShouldBlockConnection()'),
+        expect(limitGo, isNot(contains('panic(')));
+        expect(limitGo, contains('fdCeilingValue'));
+        expect(limitGo, contains('fdPressureWindow'));
+        final shouldBlock = _slice(
+          limitGo,
+          'func ShouldBlockConnection()',
+          'func probeFdPressure()',
         );
-        expect(shouldBlock, contains('syscall.Dup(nullFd)'));
-        expect(shouldBlock, isNot(contains('time.Now')));
+        expect(shouldBlock, contains('time.Now()'));
+        expect(shouldBlock, contains('fdPressureWindow'));
+        expect(shouldBlock, contains('probeFdPressure()'));
 
-        expect(libGo, contains('const tunCallbackLimit = 4'));
+        expect(protectGo, contains('type socketProtector struct'));
+        expect(protectGo, contains('var socketProtection'));
+        expect(protectGo, contains('func (p *socketProtector) activate('));
+        expect(protectGo, contains('func (p *socketProtector) deactivate('));
+
+        expect(libGo, isNot(contains('tunCallbackLimit')));
+        expect(libGo, contains('protectMu   sync.RWMutex'));
+        expect(libGo, contains('resolveMu   sync.RWMutex'));
+        expect(libGo, contains('socketProtection.socketControl'));
+        expect(libGo, contains('socketProtection.activate('));
+
         final protectFn = _slice(
           libGo,
           'func (th *TunHandler) handleProtect(',
@@ -177,23 +221,32 @@ void main() {
           'func (th *TunHandler) handleResolveProcess(',
           'func (th *TunHandler) initHook(',
         );
-        expect(protectFn, contains('th.limit.Acquire(context.Background(), 1)'));
-        expect(resolveFn, contains('th.limit.Acquire(context.Background(), 1)'));
+        expect(protectFn, contains('th.protectMu.RLock()'));
+        expect(protectFn, isNot(contains('resolveMu')));
+        expect(resolveFn, contains('th.resolveMu.RLock()'));
+        expect(resolveFn, isNot(contains('protectMu')));
 
         final stopTun = _slice(
           libGo,
           'func handleStopTun() {',
           'func clearTunHooks() {',
         );
-        final closeFn = _slice(
-          libGo,
-          'func (th *TunHandler) close() {',
-          'func (th *TunHandler) handleProtect(',
+        expect(stopTun, contains('runLock.Unlock()'));
+        expect(stopTun, contains('closedHandler.release()'));
+
+        expect(tunGo, contains('type privateDnsTunnel struct'));
+        expect(tunGo, contains('metadata.DstPort == 853'));
+
+        expect(memAndroidGo, contains('M_PURGE_ALL'));
+        expect(memAndroidGo, contains('M_PURGE'));
+        expect(memAndroidGo, contains('func PurgeNativeMemory()'));
+        expect(memOtherGo, contains('func PurgeNativeMemory()'));
+        final forceGc = _slice(
+          hubGo,
+          'func handleForceGC() {',
+          'func handleShutdown() bool {',
         );
-        expect(stopTun, contains('tunLock.Lock()'));
-        expect(stopTun, contains('runLock.Lock()'));
-        expect(stopTun, contains('closeTunLocked()'));
-        expect(closeFn, contains('th.limit.Acquire(context.Background(), tunCallbackLimit)'));
+        expect(forceGc, contains('platform.PurgeNativeMemory()'));
       },
     );
 

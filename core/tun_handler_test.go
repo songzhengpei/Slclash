@@ -5,15 +5,16 @@ package main
 import (
 	"errors"
 	"net"
+	"reflect"
 	"testing"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/constant"
-	"golang.org/x/sync/semaphore"
 )
 
 type protectTestConn struct {
+	fd         uintptr
 	controlErr error
 }
 
@@ -21,7 +22,11 @@ func (c protectTestConn) Control(fn func(uintptr)) error {
 	if c.controlErr != nil {
 		return c.controlErr
 	}
-	fn(23)
+	fd := c.fd
+	if fd == 0 {
+		fd = 23
+	}
+	fn(fd)
 	return nil
 }
 
@@ -30,7 +35,7 @@ func (protectTestConn) Write(func(uintptr) bool) error { panic("unexpected Write
 
 func TestTunProtectReportsSocketAndAndroidFailures(t *testing.T) {
 	callback := unsafe.Pointer(new(int))
-	handler := &TunHandler{callback: callback, limit: semaphore.NewWeighted(tunCallbackLimit)}
+	handler := &TunHandler{callback: callback}
 	controlErr := errors.New("socket control failed")
 	for _, test := range []struct {
 		name       string
@@ -59,7 +64,7 @@ func TestTunProtectReportsSocketAndAndroidFailures(t *testing.T) {
 }
 
 func TestClosedTunRejectsSocketProtection(t *testing.T) {
-	handler := &TunHandler{limit: semaphore.NewWeighted(tunCallbackLimit)}
+	handler := &TunHandler{}
 	err := handler.handleProtect(protectTestConn{}, func(unsafe.Pointer, int) bool {
 		t.Fatal("closed handler called Android")
 		return true
@@ -70,7 +75,7 @@ func TestClosedTunRejectsSocketProtection(t *testing.T) {
 }
 
 func TestClosedTunResolverReturnsEmpty(t *testing.T) {
-	handler := &TunHandler{limit: semaphore.NewWeighted(tunCallbackLimit)}
+	handler := &TunHandler{}
 	handler.initHook()
 	t.Cleanup(clearTunHooks)
 	got, err := process.FindPackageName(&constant.Metadata{
@@ -82,5 +87,45 @@ func TestClosedTunResolverReturnsEmpty(t *testing.T) {
 	}
 	if got != "" {
 		t.Fatalf("resolver returned %q for a closed handler, want empty", got)
+	}
+}
+
+func TestSocketProtectorQueuesAndReprotectsOnActivate(t *testing.T) {
+	p := &socketProtector{}
+	openConn := &protectTestConn{fd: 23}
+	closedConn := &protectTestConn{fd: 99, controlErr: errors.New("use of closed network connection")}
+
+	if err := p.socketControl("tcp4", "1.1.1.1:443", openConn); err != nil {
+		t.Fatalf("pre-VPN socketControl failed: %v", err)
+	}
+	if err := p.socketControl("tcp4", "1.1.1.1:443", openConn); err != nil {
+		t.Fatalf("duplicate pre-VPN socketControl failed: %v", err)
+	}
+	if err := p.socketControl("tcp4", "1.1.1.1:443", closedConn); err != nil {
+		t.Fatalf("closed pre-VPN socketControl failed: %v", err)
+	}
+
+	var protected []int
+	p.activate(func(fd int) bool {
+		protected = append(protected, fd)
+		return true
+	})
+	if !reflect.DeepEqual(protected, []int{23}) {
+		t.Fatalf("activate protected %v, want [23] (closed conn must be skipped)", protected)
+	}
+
+	if err := p.socketControl("tcp4", "8.8.8.8:443", openConn); err != nil {
+		t.Fatalf("active socketControl failed: %v", err)
+	}
+	if !reflect.DeepEqual(protected, []int{23, 23}) {
+		t.Fatalf("active protected %v, want [23 23]", protected)
+	}
+
+	p.deactivate()
+	if err := p.socketControl("tcp4", "8.8.8.8:443", openConn); err != nil {
+		t.Fatalf("deactivated socketControl failed: %v", err)
+	}
+	if !reflect.DeepEqual(protected, []int{23, 23}) {
+		t.Fatalf("deactivated socketControl invoked stale protect: %v", protected)
 	}
 }

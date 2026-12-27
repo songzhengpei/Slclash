@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"core/platform"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,17 +26,20 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/exp/slices"
 	"gopkg.in/yaml.v3"
+	"io"
 	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"sync"
 	"time"
 )
 
 var (
 	isInit                = false
 	logSubscriber         observable.Subscription[log.Event]
+	logSubscriberLock     sync.Mutex
 	proxiesCache          ProxiesData
 	proxiesCacheRawCount  int
 	proxiesCacheProviders map[string]providerCacheVersion
@@ -115,6 +119,7 @@ func handleForceGC() {
 	if runtime.GOOS == "android" {
 		debug.FreeOSMemory()
 	}
+	platform.PurgeNativeMemory()
 }
 
 func handleShutdown() bool {
@@ -159,6 +164,9 @@ func handleGetProxies() ProxiesData {
 		proxies[name] = proxy
 	}
 	for _, p := range providers {
+		if p == nil {
+			continue
+		}
 		for _, proxy := range p.Proxies() {
 			if !isFrontendVisibleProxy(proxy) {
 				continue
@@ -261,10 +269,22 @@ func handleChangeProxy(data string, fn func(string string)) {
 	runLock.Lock()
 	go func() {
 		defer runLock.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleChangeProxy: %v\n%s", r, buf[:n])
+				fn(fmt.Sprintf("internal panic: %v", r))
+			}
+		}()
 		var params = &ChangeProxyParams{}
 		err := json.Unmarshal([]byte(data), params)
 		if err != nil {
 			fn(err.Error())
+			return
+		}
+		if params.GroupName == nil || params.ProxyName == nil {
+			fn("invalid changeProxy params")
 			return
 		}
 		groupName := *params.GroupName
@@ -275,7 +295,11 @@ func handleChangeProxy(data string, fn func(string string)) {
 			fn("Not found group")
 			return
 		}
-		adapterProxy := group.(*adapter.Proxy)
+		adapterProxy, ok := group.(*adapter.Proxy)
+		if !ok || adapterProxy == nil {
+			fn("Group is not selectable")
+			return
+		}
 		selector, ok := adapterProxy.ProxyAdapter.(outboundgroup.SelectAble)
 		if !ok {
 			fn("Group is not selectable")
@@ -359,6 +383,14 @@ func handleResetTraffic() {
 
 func handleAsyncTestDelay(paramsString string, fn func(string)) {
 	mBatch.Go(paramsString, func() (bool, error) {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleAsyncTestDelay: %v\n%s", r, buf[:n])
+				fn("")
+			}
+		}()
 		var params = &TestDelayParams{}
 		err := json.Unmarshal([]byte(paramsString), params)
 		if err != nil {
@@ -372,14 +404,20 @@ func handleAsyncTestDelay(paramsString string, fn func(string)) {
 			return false, nil
 		}
 
+		if params.Timeout <= 0 {
+			params.Timeout = 5000
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(params.Timeout))
 		defer cancel()
 
 		proxy := tunnel.Proxies()[params.ProxyName]
 		if proxy == nil {
 			for _, p := range tunnel.Providers() {
+				if p == nil {
+					continue
+				}
 				for _, pp := range p.Proxies() {
-					if pp.Name() == params.ProxyName {
+					if pp != nil && pp.Name() == params.ProxyName {
 						proxy = pp
 						break
 					}
@@ -584,12 +622,14 @@ func handleSuspend(suspended bool) bool {
 }
 
 func handleStartLog() {
+	logSubscriberLock.Lock()
 	if logSubscriber != nil {
 		log.UnSubscribe(logSubscriber)
 		logSubscriber = nil
 	}
 	logSubscriber = log.Subscribe()
 	subscriber := logSubscriber
+	logSubscriberLock.Unlock()
 	go func() {
 		ticker := time.NewTicker(logEventBatchInterval)
 		defer ticker.Stop()
@@ -629,6 +669,8 @@ func handleStartLog() {
 }
 
 func handleStopLog() {
+	logSubscriberLock.Lock()
+	defer logSubscriberLock.Unlock()
 	if logSubscriber != nil {
 		log.UnSubscribe(logSubscriber)
 		logSubscriber = nil
@@ -637,9 +679,22 @@ func handleStopLog() {
 
 func handleGetCountryCode(ip string, fn func(value string)) {
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in handleGetCountryCode: %v\n%s", r, buf[:n])
+				fn("")
+			}
+		}()
+		parsedIP := net.ParseIP(ip)
+		if parsedIP == nil {
+			fn("")
+			return
+		}
 		runLock.Lock()
 		defer runLock.Unlock()
-		codes := mmdb.IPInstance().LookupCode(net.ParseIP(ip))
+		codes := mmdb.IPInstance().LookupCode(parsedIP)
 		if len(codes) == 0 {
 			fn("")
 			return
@@ -777,6 +832,24 @@ func handleMaterializeProfileSnapshot(paramsString string) (ProxiesData, string)
 	if err != nil {
 		return ProxiesData{}, err.Error()
 	}
+	defer func() {
+		for _, p := range cfg.Providers {
+			if p == nil {
+				continue
+			}
+			if closer, ok := p.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+		for _, rp := range cfg.RuleProviders {
+			if rp == nil {
+				continue
+			}
+			if closer, ok := rp.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+	}()
 
 	// 从 raw config 提取 proxy group names
 	nameList := make([]string, 0, len(rawCfg.ProxyGroup))
@@ -797,6 +870,9 @@ func handleMaterializeProfileSnapshot(paramsString string) (ProxiesData, string)
 		proxies[name] = proxy
 	}
 	for _, p := range cfg.Providers {
+		if p == nil {
+			continue
+		}
 		for _, proxy := range p.Proxies() {
 			if !isFrontendVisibleProxy(proxy) {
 				continue

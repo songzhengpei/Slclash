@@ -49,100 +49,95 @@ void main() {
     });
   });
 
-  group('Batch 9 defect reproductions (STAB-043 ~ STAB-046)', () {
-    test('STAB-043: handleChangeProxy, quickSetup, updateConfigLocked and handleGetCountryCode lack panic/nil guards', () async {
+  group('Batch 9 regression guards (STAB-043 ~ STAB-046)', () {
+    test('STAB-043: handleChangeProxy, quickSetup, updateConfigLocked, handleGetCountryCode, and handleAsyncTestDelay guard panics, nils, and type assertions', () async {
       final hubGo = await File('core/hub.go').readAsString();
       final libGo = await File('core/lib.go').readAsString();
       final commonGo = await File('core/common.go').readAsString();
 
-      // Part A: handleChangeProxy spawns an unrecovered goroutine, dereferences
-      // *params.GroupName / *params.ProxyName without nil checks, and asserts group.(*adapter.Proxy).
+      // Part A: handleChangeProxy recovers panics, checks nil GroupName/ProxyName,
+      // and safely ok-checks group.(*adapter.Proxy).
       final cpStart = hubGo.indexOf('func handleChangeProxy(');
       final cpEnd = hubGo.indexOf('func handleGetTraffic(', cpStart);
       final cpBlock = hubGo.substring(cpStart, cpEnd);
       expect(cpBlock, contains('go func()'));
-      expect(cpBlock, isNot(contains('recover()')));
-      expect(cpBlock, contains('*params.GroupName'));
-      expect(cpBlock, contains('*params.ProxyName'));
-      expect(cpBlock, isNot(contains('params.GroupName == nil')));
-      expect(cpBlock, contains('group.(*adapter.Proxy)'));
+      expect(cpBlock, contains('recover()'));
+      expect(cpBlock, contains('params.GroupName == nil'));
+      expect(cpBlock, contains('params.ProxyName == nil'));
+      expect(cpBlock, contains('adapterProxy, ok := group.(*adapter.Proxy)'));
 
-      // Part B: quickSetup CGO export spawns goroutine without recover().
+      // Part B: quickSetup CGO export recovers panics before returning/releasing.
       final qsStart = libGo.indexOf('func quickSetup(');
       final qsEnd = libGo.indexOf('//export setEventListener', qsStart);
       final qsBlock = libGo.substring(qsStart, qsEnd);
       expect(qsBlock, contains('go func()'));
-      expect(qsBlock, isNot(contains('recover()')));
+      expect(qsBlock, contains('recover()'));
 
-      // Part C: updateConfigLocked dereferences currentConfig.General without nil check.
+      // Part C: updateConfigLocked guards nil currentConfig / General and Tun pointer fields.
       final ucStart = commonGo.indexOf('func updateConfigLocked(');
       final ucEnd = commonGo.indexOf('if params.AllowLan != nil', ucStart);
       final ucHeader = commonGo.substring(ucStart, ucEnd);
-      expect(ucHeader, contains('currentConfig.General'));
-      expect(ucHeader, isNot(contains('currentConfig == nil')));
+      expect(ucHeader, contains('currentConfig == nil || currentConfig.General == nil'));
 
-      // Part D: handleGetCountryCode spawns unrecovered goroutine and does not guard net.ParseIP(ip) == nil.
+      // Part D: handleGetCountryCode recovers panics and guards net.ParseIP(ip) == nil.
       final ccStart = hubGo.indexOf('func handleGetCountryCode(');
       final ccEnd = hubGo.indexOf('func handleGetMemory(', ccStart);
       final ccBlock = hubGo.substring(ccStart, ccEnd);
       expect(ccBlock, contains('go func()'));
-      expect(ccBlock, isNot(contains('recover()')));
-      expect(ccBlock, contains('LookupCode(net.ParseIP(ip))'));
+      expect(ccBlock, contains('recover()'));
+      expect(ccBlock, contains('parsedIP := net.ParseIP(ip)'));
+      expect(ccBlock, contains('parsedIP == nil'));
     });
 
-    test('STAB-044: handleStartLog and handleStopLog mutate global logSubscriber without any mutex', () async {
+    test('STAB-044: handleStartLog and handleStopLog protect global logSubscriber with logSubscriberLock', () async {
       final hubGo = await File('core/hub.go').readAsString();
 
+      expect(hubGo, contains('logSubscriberLock'));
       final startLog = hubGo.indexOf('func handleStartLog()');
       final endLog = hubGo.indexOf('func handleGetCountryCode(', startLog);
       final logBlock = hubGo.substring(startLog, endLog);
 
       expect(logBlock, contains('logSubscriber = log.Subscribe()'));
       expect(logBlock, contains('log.UnSubscribe(logSubscriber)'));
-      // Bug: neither runLock nor a dedicated log lock protects logSubscriber.
-      expect(logBlock, isNot(contains('.Lock()')));
-      expect(logBlock, isNot(contains('sync.Mutex')));
+      expect(logBlock, contains('logSubscriberLock.Lock()'));
+      expect(logBlock, contains('logSubscriberLock.Unlock()'));
     });
 
-    test('STAB-045: handleMaterializeProfileSnapshot runs full config.Parse without closing Providers or isolating global-DNS adapters', () async {
+    test('STAB-045: handleMaterializeProfileSnapshot defers closing parsed cfg.Providers and cfg.RuleProviders', () async {
       final hubGo = await File('core/hub.go').readAsString();
       final offlineGo = await File('core/media_offline.go').readAsString();
 
-      // Confirm media_offline.go explicitly guards against both hazards.
       expect(offlineGo, contains('isolatedMediaAdapter'));
       expect(offlineGo, contains('.Close()'));
 
-      // Bug: handleMaterializeProfileSnapshot calls config.Parse(buf) and returns
-      // without closing cfg.Providers / cfg.RuleProviders or filtering adapters.
       final matStart = hubGo.indexOf('func handleMaterializeProfileSnapshot(');
       final matEnd = hubGo.indexOf('type providerContentSchema struct', matStart);
       final matBlock = hubGo.substring(matStart, matEnd);
 
       expect(matBlock, contains('config.Parse(buf)'));
-      expect(matBlock, isNot(contains('.Close()')));
-      expect(matBlock, isNot(contains('isolatedMediaAdapter')));
+      expect(matBlock, contains('cfg.Providers'));
+      expect(matBlock, contains('cfg.RuleProviders'));
+      expect(matBlock, contains('defer func()'));
+      expect(matBlock, contains('closer.Close()'));
     });
 
-    test('STAB-046: handleGetProxies and handleAsyncTestDelay omit nil-provider guards and zero-timeout fallback', () async {
+    test('STAB-046: handleGetProxies and handleAsyncTestDelay guard nil providers and default non-positive timeouts to 5000ms', () async {
       final hubGo = await File('core/hub.go').readAsString();
 
-      // Part A: handleGetProxies provider loop lacks `if p == nil` guard
-      // (unlike proxiesCacheSourcesChanged right below it).
       final gpStart = hubGo.indexOf('func handleGetProxies()');
       final gpProvStart = hubGo.indexOf('for _, p := range providers {', gpStart);
       final gpProvEnd = hubGo.indexOf('hasGlobal := false', gpProvStart);
       final gpProvBlock = hubGo.substring(gpProvStart, gpProvEnd);
+      expect(gpProvBlock, contains('p == nil'));
       expect(gpProvBlock, contains('for _, proxy := range p.Proxies()'));
-      expect(gpProvBlock, isNot(contains('p == nil')));
 
-      // Part B: handleAsyncTestDelay lacks `p == nil` guard and `params.Timeout <= 0` default.
       final tdStart = hubGo.indexOf('func handleAsyncTestDelay(');
       final tdEnd = hubGo.indexOf('func getProxyNameList()', tdStart);
       final tdBlock = hubGo.substring(tdStart, tdEnd);
-      expect(tdBlock, contains('time.Duration(params.Timeout)'));
-      expect(tdBlock, isNot(contains('Timeout <= 0')));
-      expect(tdBlock, isNot(contains('p == nil')));
-      expect(tdBlock, isNot(contains('recover()')));
+      expect(tdBlock, contains('params.Timeout <= 0'));
+      expect(tdBlock, contains('params.Timeout = 5000'));
+      expect(tdBlock, contains('p == nil'));
+      expect(tdBlock, contains('recover()'));
     });
   });
 }

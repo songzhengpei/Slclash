@@ -72,6 +72,9 @@ JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTraffic(JNIEnv *env, jobject thiz,
                                            const jboolean only_statistics_proxy) {
     char *traffic = getTraffic(only_statistics_proxy);
+    if (traffic == nullptr) {
+        return nullptr;
+    }
     jstring result = new_string(traffic);
     free_string(traffic);
     return result;
@@ -82,6 +85,9 @@ JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTotalTraffic(JNIEnv *env, jobject thiz,
                                                 const jboolean only_statistics_proxy) {
     char *traffic = getTotalTraffic(only_statistics_proxy);
+    if (traffic == nullptr) {
+        return nullptr;
+    }
     jstring result = new_string(traffic);
     free_string(traffic);
     return result;
@@ -92,6 +98,9 @@ JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTrafficSnapshot(JNIEnv *env, jobject thiz,
                                                    const jboolean only_statistics_proxy) {
     char *traffic = getTrafficSnapshot(only_statistics_proxy);
+    if (traffic == nullptr) {
+        return nullptr;
+    }
     jstring result = new_string(traffic);
     free_string(traffic);
     return result;
@@ -120,6 +129,7 @@ static jmethodID m_bind_home;
 static int bind_home_impl(void *cb, int fd, const char *key) {
     if (!cb || !key || !m_bind_home) return 0;
     ATTACH_JNI();
+    if (env == nullptr) return 0;
     const auto value = new_string(key);
     if (jni_catch_exception(env) || !value) return 0;
     const auto bound = env->CallBooleanMethod(static_cast<jobject>(cb), m_bind_home, fd, value);
@@ -136,6 +146,7 @@ static jmethodID m_invoke_interface_result;
 static void release_jni_object_impl(void *obj) {
     if (obj == nullptr) return;
     ATTACH_JNI();
+    if (env == nullptr) return;
     del_global(static_cast<jobject>(obj));
     jni_catch_exception(env);
 }
@@ -147,6 +158,7 @@ static void free_string_impl(char *str) {
 static int call_tun_interface_protect_impl(void *tun_interface, const int fd) {
     if (tun_interface == nullptr || m_tun_interface_protect == nullptr) return 0;
     ATTACH_JNI();
+    if (env == nullptr) return 0;
     const auto protected_socket = env->CallBooleanMethod(static_cast<jobject>(tun_interface),
                                                          m_tun_interface_protect,
                                                          fd);
@@ -163,6 +175,9 @@ call_tun_interface_resolve_process_impl(void *tun_interface, const int protocol,
         return strdup("");
     }
     ATTACH_JNI();
+    if (env == nullptr) {
+        return strdup("");
+    }
     const auto j_source = new_string(source);
     const auto j_target = new_string(target);
     if (j_source == nullptr || j_target == nullptr || jni_catch_exception(env)) {
@@ -188,7 +203,9 @@ call_tun_interface_resolve_process_impl(void *tun_interface, const int protocol,
         env->DeleteLocalRef(packageName);
     } else {
         result = static_cast<char *>(malloc(1));
-        result[0] = 0;
+        if (result != nullptr) {
+            result[0] = 0;
+        }
     }
     env->DeleteLocalRef(j_source);
     env->DeleteLocalRef(j_target);
@@ -198,6 +215,7 @@ call_tun_interface_resolve_process_impl(void *tun_interface, const int protocol,
 static void call_invoke_interface_result_impl(void *invoke_interface, const char *data) {
     if (invoke_interface == nullptr || m_invoke_interface_result == nullptr || data == nullptr) return;
     ATTACH_JNI();
+    if (env == nullptr) return;
     const auto j_data = new_string(data);
     if (j_data == nullptr || jni_catch_exception(env)) return;
     env->CallVoidMethod(static_cast<jobject>(invoke_interface),
@@ -215,11 +233,12 @@ static jmethodID pull_method;
 // This path is optional. An unavailable VM, failed thread attachment or
 // diagnostic exception must never abort a scheduled provider refresh.
 static long long observe_provider_pull(long long generation, int outcome) {
+    if (pull_vm == nullptr) return 0;
     JNIEnv *env = nullptr;
     const auto status = pull_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
     if (status == JNI_EDETACHED) {
-        if (pull_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
-    } else if (status != JNI_OK || env->ExceptionCheck()) {
+        if (pull_vm->AttachCurrentThread(&env, nullptr) != JNI_OK || env == nullptr) return 0;
+    } else if (status != JNI_OK || env == nullptr || env->ExceptionCheck()) {
         return 0;
     }
     jlong token = env->CallStaticLongMethod(pull_class, pull_method,
@@ -333,17 +352,20 @@ extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTraffic(JNIEnv *env, jobject thiz,
                                            const jboolean only_statistics_proxy) {
+    return nullptr;
 }
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTotalTraffic(JNIEnv *env, jobject thiz,
                                                 const jboolean only_statistics_proxy) {
+    return nullptr;
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTrafficSnapshot(JNIEnv *env, jobject thiz,
                                                    const jboolean only_statistics_proxy) {
+    return nullptr;
 }
 
 extern "C"

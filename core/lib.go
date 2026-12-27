@@ -8,20 +8,21 @@ package main
 import "C"
 
 import (
-	"context"
 	"core/platform"
 	t "core/tun"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/log"
-	"golang.org/x/sync/semaphore"
 	"net"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -32,10 +33,12 @@ var (
 )
 
 type TunHandler struct {
-	listener *sing_tun.Listener
-	callback unsafe.Pointer
-
-	limit *semaphore.Weighted
+	listener    *sing_tun.Listener
+	callback    unsafe.Pointer
+	closed      atomic.Bool
+	releaseOnce sync.Once
+	protectMu   sync.RWMutex
+	resolveMu   sync.RWMutex
 }
 
 func (th *TunHandler) start(fd int, stack, address, dns string) bool {
@@ -54,11 +57,10 @@ func (th *TunHandler) start(fd int, stack, address, dns string) bool {
 }
 
 func (th *TunHandler) close() {
+	th.closed.Store(true)
 	tunCloseTrace("callback_drain", "begin")
-	_ = th.limit.Acquire(context.Background(), tunCallbackLimit)
-	callback := th.callback
-	th.callback = nil
-	th.limit.Release(tunCallbackLimit)
+	th.protectMu.Lock()
+	th.protectMu.Unlock()
 	tunCloseTrace("callback_drain", "complete")
 	// The published hook now rejects sockets while the stack finishes closing.
 	if th.listener != nil {
@@ -66,19 +68,36 @@ func (th *TunHandler) close() {
 		_ = th.listener.Close()
 		tunCloseTrace("listener_close", "complete")
 	}
-	if callback != nil {
-		tunCloseTrace("jni_release", "begin")
-		releaseObject(callback)
-		tunCloseTrace("jni_release", "complete")
-	}
 	th.listener = nil
 }
 
-func (th *TunHandler) handleProtect(conn syscall.RawConn, protectFD func(unsafe.Pointer, int) bool) error {
-	_ = th.limit.Acquire(context.Background(), 1)
-	defer th.limit.Release(1)
+func (th *TunHandler) release() {
+	if th == nil || th.callback == nil {
+		return
+	}
+	th.resolveMu.Lock()
+	th.resolveMu.Unlock()
+	th.releaseOnce.Do(func() {
+		tunCloseTrace("jni_release", "begin")
+		releaseObject(th.callback)
+		tunCloseTrace("jni_release", "complete")
+	})
+}
 
-	if th.callback == nil {
+func (th *TunHandler) protectFd(fd int, protectFD func(unsafe.Pointer, int) bool) bool {
+	th.protectMu.RLock()
+	defer th.protectMu.RUnlock()
+	if th.closed.Load() || th.callback == nil {
+		return false
+	}
+	return protectFD(th.callback, fd)
+}
+
+func (th *TunHandler) handleProtect(conn syscall.RawConn, protectFD func(unsafe.Pointer, int) bool) error {
+	th.protectMu.RLock()
+	defer th.protectMu.RUnlock()
+
+	if th.closed.Load() || th.callback == nil {
 		return errTunClosed
 	}
 
@@ -95,10 +114,10 @@ func (th *TunHandler) handleProtect(conn syscall.RawConn, protectFD func(unsafe.
 }
 
 func (th *TunHandler) handleResolveProcess(source, target net.Addr) string {
-	_ = th.limit.Acquire(context.Background(), 1)
-	defer th.limit.Release(1)
+	th.resolveMu.RLock()
+	defer th.resolveMu.RUnlock()
 
-	if th.callback == nil {
+	if th.closed.Load() || th.callback == nil {
 		return ""
 	}
 	var protocol int
@@ -121,11 +140,9 @@ func (th *TunHandler) initHook() {
 	// removing it. Capture this handler instead of consulting the mutable global
 	// tunHandler so an old callback can only observe its own, safely drained
 	// listener and JNI reference.
-	dialer.SetRuntimeSocketHook(func(network, address string, conn syscall.RawConn) error {
-		if platform.ShouldBlockConnection() {
-			return errBlocked
-		}
-		return th.handleProtect(conn, protect)
+	dialer.SetRuntimeSocketHook(socketProtection.socketControl)
+	socketProtection.activate(func(fd int) bool {
+		return th.protectFd(fd, protect)
 	})
 	homeSocketHook.Store(homeSocketBinder(func(conn syscall.RawConn, key string) error {
 		if platform.ShouldBlockConnection() {
@@ -144,8 +161,6 @@ func (th *TunHandler) initHook() {
 	})
 }
 
-const tunCallbackLimit = 4
-
 var (
 	tunLock          sync.Mutex
 	tunHandler       *TunHandler
@@ -155,39 +170,56 @@ var (
 )
 
 func handleStopTun() {
+	var closedHandler *TunHandler
+	defer func() {
+		if closedHandler != nil {
+			closedHandler.release()
+		}
+	}()
 	tunCloseTrace("tun_lock", "begin")
 	tunLock.Lock()
 	tunCloseTrace("tun_lock", "complete")
 	defer tunLock.Unlock()
 	runLock.Lock()
-	defer runLock.Unlock()
 	if isRunning {
 		stopListenerLocked()
 	}
-	closeTunLocked()
+	runLock.Unlock()
+	socketProtection.deactivate()
+	closedHandler = closeTunLocked()
 	clearTunHooks()
 }
 
 func clearTunHooks() {
 	tunCloseTrace("remove_hooks", "begin")
 	homeSocketHook.Store(homeSocketBinder(nil))
-	dialer.SetRuntimeSocketHook(nil)
+	socketProtection.deactivate()
 	process.SetRuntimePackageNameResolver(nil)
 	tunCloseTrace("remove_hooks", "complete")
 }
 
-func closeTunLocked() {
+func closeTunLocked() *TunHandler {
 	handler := tunHandler
 	tunHandler = nil
 	if handler != nil {
 		handler.close()
 	}
+	return handler
 }
 
 func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string) bool {
+	var stale []*TunHandler
+	defer func() {
+		for _, h := range stale {
+			h.release()
+		}
+	}()
 	tunLock.Lock()
 	defer tunLock.Unlock()
-	closeTunLocked()
+	socketProtection.deactivate()
+	if prev := closeTunLocked(); prev != nil {
+		stale = append(stale, prev)
+	}
 	if fd <= 0 || callback == nil {
 		clearTunHooks()
 		if callback != nil {
@@ -200,10 +232,10 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	}
 	handler := &TunHandler{
 		callback: callback,
-		limit:    semaphore.NewWeighted(tunCallbackLimit),
 	}
 	if !handler.start(fd, stack, address, dns) {
 		clearTunHooks()
+		stale = append(stale, handler)
 		return false
 	}
 	tunHandler = handler
@@ -217,7 +249,10 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	runLock.Unlock()
 	if listenerErr != nil {
 		log.Errorln("Start listeners for TUN failed: %v", listenerErr)
-		closeTunLocked()
+		socketProtection.deactivate()
+		if prev := closeTunLocked(); prev != nil {
+			stale = append(stale, prev)
+		}
 		clearTunHooks()
 		return false
 	}
@@ -271,6 +306,14 @@ func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar
 func quickSetup(callback unsafe.Pointer, initParamsChar *C.char, setupParamsChar *C.char) {
 	go func() {
 		defer releaseObject(callback)
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("panic in quickSetup: %v\n%s", r, buf[:n])
+				invokeResult(callback, fmt.Sprintf("internal panic: %v", r))
+			}
+		}()
 		initParamsString := takeCString(initParamsChar)
 		setupParamsString := takeCString(setupParamsChar)
 		message := handleQuickSetup(initParamsString, setupParamsString)

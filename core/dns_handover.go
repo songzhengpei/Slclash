@@ -30,9 +30,11 @@ func handleUpdateDns(value *string, networkChanged bool) {
 		dialer.AdvanceNetworkGeneration()
 		anytlsSession.InvalidateOutboundSessions()
 		go homeNetworkChanged()
-	} else if value != nil {
-		// Finish clearing old answers before acknowledging the DNS change.
+	}
+	if networkChanged || value != nil {
+		// Finish clearing old answers before acknowledging the DNS or network change.
 		// DefaultResolver is Mihomo's Resolvers (main, proxy and direct).
+		resolver.ClearCache()
 		for _, r := range []resolver.Resolver{resolver.DefaultResolver, resolver.SystemResolver} {
 			if r != nil {
 				r.ClearCache()
