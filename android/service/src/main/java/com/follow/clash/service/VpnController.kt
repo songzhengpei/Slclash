@@ -12,6 +12,7 @@ import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
 import com.follow.clash.service.models.VpnOptions
+import com.follow.clash.service.models.canResumeSession
 import com.follow.clash.service.modules.NetworkConnectionRecoveryPolicy
 import com.follow.clash.service.modules.PhysicalNetworkSnapshot
 import kotlinx.coroutines.CompletableDeferred
