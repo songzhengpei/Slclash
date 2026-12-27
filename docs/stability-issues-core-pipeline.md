@@ -1,6 +1,6 @@
-# SlClash 核心主链路稳定性排查记录（批次 10 ~ 12）
+# SlClash 核心主链路稳定性排查记录（批次 10 ~ 13）
 
-本文档承接 [stability-issues.md](stability-issues.md)（专题与批次 1 ~ 4，`STAB-001`~`STAB-025`）与 [stability-issues-deep.md](stability-issues-deep.md)（批次 5 ~ 9，`STAB-026`~`STAB-046`），聚焦核心主链路（VPN 启停/热切换/崩溃自恢复、网络与 DNS 切换恢复、核心 IPC 与代理组选节点状态机）。遵循相同的**选项 A（只排查记录不改业务代码）+ 四维来源归属**原则。
+本文档承接 [stability-issues.md](stability-issues.md)（专题与批次 1 ~ 4，`STAB-001`~`STAB-025`）与 [stability-issues-deep.md](stability-issues-deep.md)（批次 5 ~ 9，`STAB-026`~`STAB-046`），聚焦核心主链路（VPN 启停/热切换/崩溃自恢复、网络与 DNS 切换恢复、核心 IPC 与代理组选节点状态机、低层 Binder/JNI/TUN 传输）。遵循相同的**选项 A（只排查记录不改业务代码）+ 四维来源归属**原则。
 
 ---
 
@@ -21,6 +21,10 @@
 | [STAB-057](#stab-057-CoreController-缺空回复与解析保护_connectCore-异常卡死-connecting-且-syncState-无超时) | 批次 12 | `getConnections`/`getDelay`/`getMemory`/`getTraffic` 遇空或异常回复直抛 `FormatException`；`getConfig` 空回复伪造 `Result.success({})`；`_connectCore` 抛异常不复位 `CoreStatus.connecting`；`preload` 对 `syncState` 无超时可锁死单飞 | **高** | 部分（解析缺失与 `_connectCore` 继承 `51e24ef`） / **是**（`main:core.dart` L42-52 异常复位 `disconnected` 并重写 API） / 否 / **本仓 `preload` 单飞无超时 `syncState` 放大** | 已写测试复现，待修复 |
 | [STAB-058](#stab-058-选节点状态机-restoreSelectorDefault-抢先改库失同步并发改设置静默回弹且-12s-锁超时致乱序未确认) | 批次 12 | `restoreSelectorDefault` 先写库再提交致拒绝后不同步；热设置推进 `configRevision` 使防抖选节点静默 `expired` 回弹；`SelectionCommit` 仅 1.2s 等 Go `runLock` 叠加 `selectionOrder` 竞争与时钟回拨拒单 | 中-高 | 否（`51e24ef` 为简单防抖） / ➖ 不适用 / 否 / **本仓自研围栏选节点提交状态机引入** | 已写测试复现，待修复 |
 | [STAB-059](#stab-059-代理组门控一组为空拒载全量致代理页空白预热-5s-节流跨订阅误跳且-initCore-漏捕异常) | 批次 12 | `_isSnapshotWritableGroups` 要求 `groups.every(all.isNotEmpty)`，单个可选地区/Provider 组为空即拒载整份代理组致页面空白；`_lastPreheatGroupsRefreshAt` 切订阅不重置；`initCore` `unawaited(ensureCurrentProfileReady)` 无异常捕获 | **高** | 否 / ➖ 不适用 / 否 / **本仓自研代理组快照门控与预热调度引入** | 已写测试复现，待修复 |
+| [STAB-060](#stab-060-bindServiceFlow-漏处理-onBindingDiedonNullBinding断连后-useService-缓存失败态且空串分片判失败) | 批次 13 | `bindServiceFlow` 漏覆盖 `onBindingDied`/`onNullBinding` 可永久锁死绑定代次；`receiveBroadcastFlow` 缺注销容错；`useService` 断连后直抛旧错误不自重连；空串 `chunkedForAidl` 判失败 | **高** | 部分（`receiveBroadcastFlow` 继承 `51e24ef:Ext.kt` L115；旧 AIDL 绑定在 `51e24ef` 已重构） / **是**（`v0.9.4`/`main:Ext.kt` 已补注销 `try/catch` 并移除 AIDL） / 否 / **本仓多进程 AIDL 与分片协议放大** | 已写测试复现，待修复 |
+| [STAB-061](#stab-061-JNI-C-桥接缺空指针与-OOM异常检查且线程附加失败直接-abort) | 批次 13 | `jni_get_string`/`jni_new_string` 缺 `nullptr`/`ExceptionCheck()`/`malloc` 校验，大载荷 OOM 直崩 ART/SIGSEGV；`jni_attach_thread` 失败 `abort()`；`core.cpp` `#else` 桩函数缺 `return` | **高** | 是（继承早期 FlClash；`51e24ef:jni_helper.cpp` L20-48 仅补了 `str == nullptr` 仍无 OOM 检查且 `abort()`） / **是**（`v0.9.4`/`main` 已移除 `jni_helper.cpp`） / 否 / 本仓缺少 `51e24ef` 的 `str == nullptr` 保护 | 已写测试复现，待修复 |
+| [STAB-062](#stab-062-limitgo-固锁低软限-75-静默拒连且-tunCallbackLimit-混用致-protect-与-resolveProcess-互饿死) | 批次 13 | `limit.go` 在 `init()` 固锁 Go 抬限前 `RLIMIT_NOFILE.Cur*3/4` 且每次拨号 `dup/close`，超限静默 `errBlocked`；`tunCallbackLimit=4` 混用 `protect`/`resolveProcess` 且 `handleStopTun` 持双锁排空 | **高** | 是（`51e24ef:core/platform/limit.go` L10-42、`core/lib.go` L42-86 完全一致） / **是**（`v0.9.4:limit.go` 懒读+10ms 缓存去 `panic`，`v0.9.4:lib.go` 拆离 `socketProtection` 去 `semaphore(4)`） / 否 / 本仓新增 `bindHome` 共用同一信号量 | 已写测试复现，待修复 |
+| [STAB-063](#stab-063-CoreListeners-在-NonCancellable-下无超时等待且-cleanupLocked-停监听失败抛异常泄漏前台服务) | 批次 13 | `invokeCoreLifecycleAction` 在 `NonCancellable` 下无超时 `suspendCoroutine` 等 Go 持双锁可死锁；`cleanupLocked` 中 `check(setCoreListeners(false))` 抛异常跳过 `loader.unload()` 与 `stopSelf()` 泄漏前台通知 | 中-高 | 否（`51e24ef`/`main` 无 `CoreListeners.kt` 与 `CommonService.kt`） / ➖ 不适用 / 否 / **本仓双服务监听器清理协议引入** | 已写测试复现，待修复 |
 
 ---
 
@@ -193,3 +197,60 @@
 2. **高频切节点 + 并发改设置/刷订阅**：运行中在修改任意配置设置或后台刷新 Provider 的同时连续点击切换代理组节点，核对是否出现静默回弹、1.2s 超时提示「未确认」或 `restoreSelectorDefault` 失败后 UI 与实际出口不一致。
 3. **快速连续切换两个订阅（<5s）**：在 5 秒内从订阅 A 切到订阅 B，观察订阅 B 的自动测速组（`URLTest`/`Fallback`）当前节点是否能及时更新而非滞留旧态。
 4. **核心断连与异常重连**：开启日志页与连接页，模拟 `:remote` 进程重启或分片事件异常，核对不会卡在 `CoreStatus.connecting`、不会因单条异常事件中断日志/延迟/请求事件流。
+
+---
+
+## 批次 13：低层 Binder/AIDL 传输、JNI 桥接、TUN/FD 限制与核心监听器清理排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：Binder 绑定与分片传输（[common/Ext.kt](../android/common/src/main/java/com/follow/clash/common/Ext.kt)、[common/Service.kt](../android/common/src/main/java/com/follow/clash/common/Service.kt)、[app/Service.kt](../android/app/src/main/kotlin/com/follow/clash/Service.kt)、[CoreChunks.kt](../android/service/src/main/java/com/follow/clash/service/CoreChunks.kt)、[EventChunks.kt](../android/app/src/main/kotlin/com/follow/clash/EventChunks.kt)、[CoreInvocation.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/CoreInvocation.kt)）、JNI C++ 桥接（[core.cpp](../android/core/src/main/cpp/core.cpp)、[jni_helper.cpp](../android/core/src/main/cpp/jni_helper.cpp)、[jni_helper.h](../android/core/src/main/cpp/jni_helper.h)）、Go TUN 与 FD/并发保护（[core/tun/tun.go](../core/tun/tun.go)、[core/tun/address.go](../core/tun/address.go)、[core/tun/options.go](../core/tun/options.go)、[core/platform/limit.go](../core/platform/limit.go)、[core/lib.go](../core/lib.go)、[core/providerbridge/registry.go](../core/providerbridge/registry.go)）、原生核心监听器与辅助组件（[CoreListeners.kt](../android/service/src/main/java/com/follow/clash/service/CoreListeners.kt)、[CommonService.kt](../android/service/src/main/java/com/follow/clash/service/CommonService.kt)、[VpnService.kt](../android/service/src/main/java/com/follow/clash/service/VpnService.kt)、[ConflatedPolicyExecutor.kt](../android/service/src/main/java/com/follow/clash/service/ConflatedPolicyExecutor.kt)、[UpdateApk.kt](../android/app/src/main/kotlin/com/follow/clash/plugins/UpdateApk.kt)、[ProviderCacheRetirement.kt](../android/service/src/main/java/com/follow/clash/service/ProviderCacheRetirement.kt)、[FilesProvider.kt](../android/service/src/main/java/com/follow/clash/service/FilesProvider.kt)）。
+- **自动化验证**：
+  - 既有套件：`test/plugins/service_terminal_semantics_test.dart`（**32 项通过**）；
+  - 新增批次 13 审计测试：[test/batch13_low_level_transport_tun_audit_test.dart](../test/batch13_low_level_transport_tun_audit_test.dart)（**5 项通过**，覆盖低层守卫基线 + `STAB-060`~`STAB-063` 复现）。
+- **确认主链路正常的部分**：`CoreChunks` 逐片绑定独立 `CompletableDeferred` 与 5s/30s 双超时、`EventChunks` 64 路并发上限与 35s 过期回收、`ConflatedPolicyExecutor` 单消费者最新值合并与代次屏障、`UpdateApk` SHA-256 + ARM64 ELF 头校验与签名一致性检查、`core/providerbridge/registry.go` + `provider-commit-guard.patch` 锁外下载与代次提交守卫、`ProviderCacheRetirement` 符号链接隔离与 40ms 预算控制。
+
+### STAB-060: `bindServiceFlow` 漏处理 `onBindingDied`/`onNullBinding`，断连后 `useService` 缓存失败态且空串分片判失败
+
+- **代码定位**：[common/Ext.kt](../android/common/src/main/java/com/follow/clash/common/Ext.kt#L137-L241)、[common/Service.kt](../android/common/src/main/java/com/follow/clash/common/Service.kt#L81-L131)、[app/Service.kt](../android/app/src/main/kotlin/com/follow/clash/Service.kt#L85-L249)、[CoreChunks.kt](../android/service/src/main/java/com/follow/clash/service/CoreChunks.kt#L12-L26)、[RemoteService.kt](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt#L2284-L2294)
+- **现象与复现**：
+  1. `Ext.bindServiceFlow` 的 `ServiceConnection` 未覆盖 API 26+ `onBindingDied()` 与 `onNullBinding()`。一旦系统触发绑定死亡或空绑定，`callbackFlow` 永不终止且 `BindAttemptOwnership.currentGeneration` 永不归零，后续所有 `Service.bind()` 均静默空转无法重连。另 `Ext.receiveBroadcastFlow` 的 `awaitClose { unregisterReceiver(receiver) }` 缺少 `IllegalArgumentException` 捕获，服务被销毁取消流时易抛异常（关联 `STAB-041`）。
+  2. `:remote` 进程重启或 `RemoteService` 保活退出后，`_serviceState.value` 滞留为 `Pair(null, "Service disconnected")`。`ServiceDelegate.useService()` 直接 `serviceState.filterNotNull().first()` 立即抛错，且 `app/Service.kt` 仅在 `getSessionSnapshot()` 失败时重调 `delegate.bind()`，其余 `startService`/`stopService`/`settings`/`invokeAction`/`quickSetup`/`setEventListener`/`smartStop`/`smartResume` 均不会自动触发重连。
+  3. `"".chunkedForAidl()` 因 `while (0 < 0)` 返回空列表，`sendAcknowledgedChunks(emptyList())` 返回 `false`（`chunks.isNotEmpty()`），导致 `RemoteService.forwardCoreResult("", cb)` 改发 `onResult(null, true, null)`，将合法空串返回误转换为传输失败 `null`。
+- **自动化复现**：[batch13_low_level_transport_tun_audit_test.dart](../test/batch13_low_level_transport_tun_audit_test.dart) 中 `STAB-060` 已复现。
+- **四维来源归属**：继承 FlClash **部分**（`receiveBroadcastFlow` 无捕获注销继承 `51e24ef:Ext.kt` L115；旧 AIDL 绑定来自更早版本，在 `51e24ef` 已改为单进程 `ServiceController`）｜上游已修 **是**（`v0.9.4:Ext.kt` L125-128 与 `main:Ext.kt` L148-151 补齐 `IllegalArgumentException` 捕获，并移除了 AIDL 分片链路）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大（本仓多进程 AIDL 保活解绑与分片确认协议放大）**。
+
+### STAB-061: JNI C++ 桥接缺空指针与 OOM/异常检查，且线程附加失败直接 `abort()`
+
+- **代码定位**：[android/core/src/main/cpp/jni_helper.cpp](../android/core/src/main/cpp/jni_helper.cpp#L25-L63)、[android/core/src/main/cpp/core.cpp](../android/core/src/main/cpp/core.cpp#L72-L98)（及 L198-L208、L333-L348）
+- **现象与复现**：
+  1. `jni_get_string()` 未检查 `str == nullptr`，调用 `CallObjectMethod(str, m_get_bytes)` 后不检查 `ExceptionCheck()` 或 `array == nullptr`，且 `malloc(length + 1)` 不判空；大订阅/大配置触发 OOM 时随即调用 `GetArrayLength(nullptr)` 引发 ART CheckJNI fatal 或 SIGSEGV 崩 `:remote`。
+  2. `jni_new_string()` 未判 `str == nullptr` 直接 `strlen(str)`，调用 `NewByteArray(length)` 后不检查 `nullptr`/异常就直接 `SetByteArrayRegion`，大 JSON 响应（如 `getProxies`/`getConnections`）内存不足时在 `core.cpp:L202` 检查异常前即已原生崩溃。
+  3. `jni_attach_thread()` 在 `AttachCurrentThread` 失败时直接 `abort()` 强杀进程（对比本文件 `observe_provider_pull` L221 安全返回 0）；且 `core.cpp` `#else` 非 `LIBCLASH` 桩分支中 `getTraffic`/`getTotalTraffic`/`getTrafficSnapshot` 声明返回 `jstring` 却无 `return` 语句（UB）。
+- **自动化复现**：[batch13_low_level_transport_tun_audit_test.dart](../test/batch13_low_level_transport_tun_audit_test.dart) 中 `STAB-061` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:jni_helper.cpp` L20-48 仅补了 `str == nullptr`，仍无 `array`/`malloc`/`ExceptionCheck` 校验且保留 `abort()`）｜上游已修 **是**（`v0.9.4`/`main` 已彻底移除 `jni_helper.cpp`）｜继承 Mihomo **否**｜SlClash 引入/放大 **缺少 `51e24ef` 的 `str == nullptr` 防护**。
+
+### STAB-062: `limit.go` 固锁低软限 75% 静默拒连，且 `tunCallbackLimit=4` 混用致 `protect` 与 `resolveProcess` 互饿死
+
+- **代码定位**：[core/platform/limit.go](../core/platform/limit.go#L10-L42)、[core/lib.go](../core/lib.go#L56-L62)（及 L77-L169）
+- **现象与复现**：
+  1. `core/platform/limit.go` 在 `init()` 中读取启动初期的 `RLIMIT_NOFILE.Cur`（Go 运行时抬高软限之前）并永久锁死 `maxFdCount = Cur / 4 * 3`（软限 1024 时仅 768），既不尝试 `Setrlimit` 也不懒刷新；且每次出站拨号都执行两次系统调用 `dup(/dev/null)` + `close`，超阈值直接静默返回 `errBlocked` 阻断全量连接（含 DNS）；`open("/dev/null")` 失败更是直接 `panic` 崩进程（交叉引用 [STAB-001](stability-issues.md#stab-001-分应用代理模式下浏览网页一段时间后断连)）。
+  2. `core/lib.go` 将高频出站 `handleProtect`、家庭网 `bindHome` 与慢速跨进程 Binder `handleResolveProcess` 共置于同一个容量为 4 的 `tunCallbackLimit` 信号量下，且使用不可取消的 `Acquire(context.Background(), 1)`。一旦 [STAB-039](stability-issues-deep.md#stab-039-Android-Q-进程识别因-createUnresolved-地址恒空全线失效且空包列表崩溃) 修复使进程解析生效，4 个慢 Binder 查包名即可饿死所有出站 socket `protect()`；同时 `handleStopTun()` 持有 `tunLock` + `runLock` 双锁调用 `th.close()` 排空信号量，任一回调卡住即锁死两把全局核心锁。
+- **自动化复现**：[batch13_low_level_transport_tun_audit_test.dart](../test/batch13_low_level_transport_tun_audit_test.dart) 中 `STAB-062` 已复现。
+- **四维来源归属**：继承 FlClash **是**（`51e24ef:core/platform/limit.go` L10-42 与 `51e24ef:core/lib.go` L42-86 完全一致）｜上游已修 **是**（`v0.9.4:core/platform/limit.go` 改为懒读上限 + 10ms 缓存 + 去 `panic`，`v0.9.4:core/lib.go` 拆离 `socketProtection` 并移除 `semaphore(4)`）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大（本仓 `bindHome` 亦共用该信号量）**。
+
+### STAB-063: `CoreListeners` 在 `NonCancellable` 下无超时等待，且 `cleanupLocked` 停监听失败抛异常泄漏前台服务
+
+- **代码定位**：[CoreListeners.kt](../android/service/src/main/java/com/follow/clash/service/CoreListeners.kt#L52-L89)、[VpnService.kt](../android/service/src/main/java/com/follow/clash/service/VpnService.kt#L379-L394)（及 L504-L519）、[CommonService.kt](../android/service/src/main/java/com/follow/clash/service/CommonService.kt#L96-L100)（及 L119-L127）
+- **现象与复现**：
+  1. `invokeCoreLifecycleAction()` 在 `withContext(NonCancellable)` 中以无超时 `suspendCoroutine` 等待 `Core.invokeAction("startListener"/"stopListener")`，调用者同时持有 `lifecycleMutex` 与 `State.runLock`（关联 [STAB-047](#stab-047-quickSetupAwait-在-NonCancellable-与-runLock-下无超时等待且-watchRuntimeCallback-不释放-settingsGate)），Go 侧阻塞或丢回调即永久死锁启停。
+  2. `VpnService.cleanupLocked()` 与 `CommonService.cleanupLocked()` 在 `loader.unload()`、`shutdownComplete = true` 及 `stopSelf()` **之前**执行 `if (stopListeners) check(setCoreListeners(false))`。一旦 `stopListener` 返回 `false` 即抛 `IllegalStateException`，直接跳过前台通知卸载（`stopForeground(STOP_FOREGROUND_REMOVE)`）、广播注销与 `stopSelf()`；且在 `start()` 的 `catch` 块中该异常未被捕获，会直接泄漏前台服务与广播接收器。
+- **自动化复现**：[batch13_low_level_transport_tun_audit_test.dart](../test/batch13_low_level_transport_tun_audit_test.dart) 中 `STAB-063` 已复现。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef`/`main` 无 `CoreListeners.kt` 与 `CommonService.kt`）｜上游已修 **➖ 不适用**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓双服务监听器清理协议引入）**。
+
+### 批次 13 实机必测清单（Android 真机）
+
+1. **`:remote` OOM/强杀后前端直接点操作**：开启 VPN 后用 `adb shell am kill` 杀掉 `:remote` 进程，直接点击仪表盘停止、切节点或改设置（不先切回后台），核对是否自动重建 Binder 绑定而非报 `Service disconnected`。
+2. **高并发连接 + 开启 `PROCESS-NAME` 规则压力测试**：加载含 `PROCESS-NAME` 规则的配置，同时刷多标签页/下载/测速，观察是否出现 `blocked` 错误（FD 75% 阈限）或出站 `protect` 延迟飙升。
+3. **超大订阅（>2000 节点）反复热切换与 `getProxies` 拉取**：在低内存设备上反复重载配置与打开代理/连接页，核对 `:remote` 不因 JNI OOM/空指针发生 `SIGSEGV` 或 CheckJNI 强退。
+4. **端口冲突触发 `start()` 失败与 `stopListener` 异常清理**：占用混合端口触发启动失败回滚，核对前台通知立刻消失、无广播接收器泄漏且不卡死 `lifecycleMutex`。
