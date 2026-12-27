@@ -32,7 +32,18 @@ class CoreAction extends _$CoreAction {
         unawaited(
           ref
               .read(proxiesActionProvider.notifier)
-              .ensureCurrentProfileReady(forceApply: true),
+              .ensureCurrentProfileReady(forceApply: true)
+              .catchError((Object e, StackTrace _) {
+                commonPrint.log(
+                  'initCore: ensureCurrentProfileReady failed: $e',
+                  logLevel: LogLevel.error,
+                );
+                return ProviderReadinessResult(
+                  status: ProviderReadinessStatus.failed,
+                  profileId: profileId,
+                  error: e,
+                );
+              }),
         );
       }
     } else {
@@ -52,7 +63,18 @@ class CoreAction extends _$CoreAction {
         unawaited(
           ref
               .read(proxiesActionProvider.notifier)
-              .ensureCurrentProfileReady(forceApply: true),
+              .ensureCurrentProfileReady(forceApply: true)
+              .catchError((Object e, StackTrace _) {
+                commonPrint.log(
+                  'initCore: ensureCurrentProfileReady failed: $e',
+                  logLevel: LogLevel.error,
+                );
+                return ProviderReadinessResult(
+                  status: ProviderReadinessStatus.failed,
+                  profileId: profileId,
+                  error: e,
+                );
+              }),
         );
       } else {
         await ref.read(proxiesActionProvider.notifier).updateGroups();
@@ -140,6 +162,7 @@ class CoreAction extends _$CoreAction {
     } catch (_) {
       scope.record(DiagnosticEvent.coreConnectFailed,
           durationMs: watch.elapsedMilliseconds);
+      ref.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
       rethrow;
     }
     if (message.isNotEmpty) {

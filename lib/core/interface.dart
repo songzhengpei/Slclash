@@ -273,7 +273,13 @@ abstract class CoreHandlerInterface with CoreInterface {
   @override
   Future<Result> getConfig(String path) async {
     final res = await _invoke(method: ActionMethod.getConfig, data: path);
-    return res ?? Result.success({});
+    if (res is Result) {
+      if (res.isSuccess && (res.data is! Map || (res.data as Map).isEmpty)) {
+        return Result.error(CoreCommandOutcome.unconfirmed);
+      }
+      return res;
+    }
+    return Result.error(CoreCommandOutcome.unconfirmed);
   }
 
   @override

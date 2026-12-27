@@ -53,6 +53,7 @@ class ProxiesAction extends _$ProxiesAction {
     _runtimeProfileId = profileId;
     _runtimeEpoch++;
     _activeRuntimeIdentity = null;
+    _lastPreheatGroupsRefreshAt = null;
     _dirtyUpdateGroups.clear();
     ref.read(delayDataSourceProvider.notifier).clear();
     for (final key in _runtimeLoadingProviderKeys) {
@@ -522,9 +523,7 @@ class ProxiesAction extends _$ProxiesAction {
       return;
     }
     captureSelectionBaseline(identity, groupName);
-    ref
-        .read(profilesActionProvider.notifier)
-        .updateSelectedMapEntryForProfile(identity.profileId, groupName, '');
+    ref.read(selectionPreviewProvider.notifier).show(groupName, '');
     _scheduleSelectionDebounce(
       identity: identity,
       groupName: groupName,
@@ -601,6 +600,19 @@ class ProxiesAction extends _$ProxiesAction {
     bool latest() => identical(_attempts[group], attempt);
     final channel = service;
     SelectionOutcome outcome = (state: SelectionState.expired, message: '');
+    bool canRetryOnFenceBump() {
+      if (!current() || !latest()) return false;
+      if (ref.read(groupsOwnerProfileIdProvider) != identity.profileId) {
+        return false;
+      }
+      final targetGroup = ref.read(groupsProvider).getGroup(group);
+      if (targetGroup == null) return false;
+      if (attempt.choice.isEmpty) {
+        return targetGroup.type.supportsFixedSelection ||
+            (attempt.restoreDefault && targetGroup.type == GroupType.Selector);
+      }
+      return targetGroup.all.any((p) => p.name == attempt.choice);
+    }
     Future<void> apply() async {
       if (!current() || !latest() || channel == null) return;
       ProxyTrace.noteSelectDispatch(
@@ -613,6 +625,7 @@ class ProxiesAction extends _$ProxiesAction {
         channel: channel,
         current: current,
         latest: latest,
+        canRetryOnFenceBump: canRetryOnFenceBump,
         confirmed: (owner, choice) async {
           await _mirrorSelections(identity, owner, {group: choice});
           if (current()) {
@@ -677,7 +690,9 @@ class ProxiesAction extends _$ProxiesAction {
     ProxyTrace.noteSelectCoreAck(gen: selection.gen, group: group, result: result);
     updateGroupsDebounce(expectedProfileId: identity.profileId);
     if (!selected) {
-      if (outcome.state != SelectionState.expired) globalState.showNotifier(result);
+      if (outcome.state != SelectionState.expired || (current() && latest())) {
+        globalState.showNotifier(result);
+      }
       return;
     }
     if (ref.read(appSettingProvider).closeConnections) {
@@ -812,7 +827,7 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   bool _isSnapshotWritableGroups(List<Group> groups) {
-    return groups.isNotEmpty && groups.every((g) => g.all.isNotEmpty);
+    return groups.isNotEmpty && groups.any((g) => g.all.isNotEmpty);
   }
 
   Future<bool> _putProxyGroupsSnapshot({
@@ -977,7 +992,7 @@ class ProxiesAction extends _$ProxiesAction {
               defaultTestUrl: testUrl,
             );
           },
-          retryIf: (res) => res.isEmpty || res.any((g) => g.all.isEmpty),
+          retryIf: (res) => !_isSnapshotWritableGroups(res),
         );
       }
 

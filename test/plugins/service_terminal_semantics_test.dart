@@ -386,6 +386,70 @@ void main() {
       },
     );
 
+    test(
+      'hot settings configRevision bump retries once when caller confirms same active group/proxy',
+      () async {
+        const bumped = SettingsFence(
+          sessionId: 7,
+          state: 'RUNNING',
+          epoch: 'session:1',
+          configRevision: 'config-b',
+        );
+        active = bumped;
+        final expectedFences = <Map<String, dynamic>>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              if (call.method == 'freshSettingsFence') {
+                return jsonEncode({'fence': active});
+              }
+              final request = jsonDecode(call.arguments as String);
+              expectedFences.add(request['expected'] as Map<String, dynamic>);
+              calls.add(request['operation'] as String);
+              return selected(jsonDecode(request['data'] as String));
+            });
+
+        final outcome = await submitSelection(
+          attempt: attempt('B'),
+          channel: service,
+          current: () => current,
+          latest: () => latest,
+          canRetryOnFenceBump: () => true,
+          confirmed: (_, choice) async => saved.add(choice),
+          runtimeConfirmed: (_) {},
+          unmirrored: (_) {},
+        );
+        expect(outcome.state, SelectionState.selected);
+        expect(calls, ['selection']);
+        expect(expectedFences, [bumped.toJson()]);
+        expect(saved, ['B']);
+      },
+    );
+
+    test(
+      'session or state change does not retry even when canRetryOnFenceBump is true',
+      () async {
+        active = const SettingsFence(
+          sessionId: 0,
+          state: 'STOPPED',
+          epoch: 'session:2',
+          configRevision: 'config-b',
+        );
+        final outcome = await submitSelection(
+          attempt: attempt('B'),
+          channel: service,
+          current: () => current,
+          latest: () => latest,
+          canRetryOnFenceBump: () => true,
+          confirmed: (_, choice) async => saved.add(choice),
+          runtimeConfirmed: (_) {},
+          unmirrored: (_) {},
+        );
+        expect(outcome.state, SelectionState.expired);
+        expect(calls, isEmpty);
+        expect(saved, isEmpty);
+      },
+    );
+
     test('a matching receipt delivered after stop cannot publish', () async {
       respond = (_, data) {
         final late = selected(data);
@@ -752,4 +816,27 @@ void main() {
     expect(await service.hasUsageAccess(), isFalse);
     expect(await service.openUsageAccessSettings(), isFalse);
   });
+
+  test('malformed or empty event channel payload is ignored without throwing', () async {
+    final received = <CoreEvent>[];
+    final listener = _RecordingServiceListener(received.add);
+    service.addListener(listener);
+    addTearDown(() => service.removeListener(listener));
+
+    const codec = StandardMethodCodec();
+    for (final args in <Object?>[null, '', '{broken', '[]', jsonEncode({'method': 'startListener', 'data': 'not-a-map'})]) {
+      final bytes = codec.encodeMethodCall(MethodCall('event', args));
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage('com.follow.clash/service', bytes, (_) {});
+    }
+    expect(received, isEmpty);
+  });
+}
+
+class _RecordingServiceListener with ServiceListener {
+  _RecordingServiceListener(this._onEvent);
+  final void Function(CoreEvent) _onEvent;
+
+  @override
+  void onServiceEvent(CoreEvent event) => _onEvent(event);
 }

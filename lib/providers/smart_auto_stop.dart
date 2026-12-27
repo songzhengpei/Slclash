@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/network_matcher.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -106,6 +107,8 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
   Timer? _debounceTimer;
   Timer? _guardTimer;
   bool _checking = false;
+  Future<void>? _reevaluatingFuture;
+  bool _reevaluatePending = false;
   bool _manualResumeInProgress = false;
   bool _pendingManualResume = false;
   DateTime? _vpnStartedAt;
@@ -207,18 +210,35 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
 
   void _startListening() {
     _subscription?.cancel();
-    _subscription = Connectivity().onConnectivityChanged.listen((results) {
-      StartupTrace.mark(
-        'smart_auto_connectivity_event',
-        extras: {'results': results.map((value) => value.name).join(',')},
-      );
-      if (system.isAndroid) {
-        // Native owns the decision. This foreground listener only refreshes
-        // the Flutter projection when the UI process happens to be alive.
-        unawaited(reevaluateNow());
-      } else {
-        _debouncedCheck();
-      }
+    _subscription = Connectivity().onConnectivityChanged.listen(
+      (results) {
+        StartupTrace.mark(
+          'smart_auto_connectivity_event',
+          extras: {'results': results.map((value) => value.name).join(',')},
+        );
+        if (system.isAndroid) {
+          // Native owns the decision. This foreground listener only refreshes
+          // the Flutter projection when the UI process happens to be alive.
+          _debouncedAndroidReevaluate();
+        } else {
+          _debouncedCheck();
+        }
+      },
+      onError: (Object error, StackTrace _) {
+        commonPrint.log(
+          'SmartAutoStop connectivity stream error: $error',
+          logLevel: LogLevel.warning,
+        );
+      },
+    );
+  }
+
+  void _debouncedAndroidReevaluate() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      _debounceTimer = null;
+      if (!ref.mounted) return;
+      unawaited(reevaluateNow());
     });
   }
 
@@ -237,14 +257,39 @@ class SmartAutoStopManager extends _$SmartAutoStopManager {
 
   /// Re-evaluates native policy against the latest physical-network truth.
   /// The caller must reconcile the native session before invoking this method.
-  Future<void> reevaluateNow() async {
-    if (!system.isAndroid) {
-      await _checkAndToggle();
-      return;
+  Future<void> reevaluateNow() {
+    if (_reevaluatingFuture != null) {
+      _reevaluatePending = true;
+      return _reevaluatingFuture!;
     }
-    await _syncNativeConfig();
-    await service?.reevaluateSmartPause();
-    await ref.read(setupActionProvider.notifier).reconcileNativeSession();
+    final future = _runReevaluateLoop();
+    _reevaluatingFuture = future;
+    return future;
+  }
+
+  Future<void> _runReevaluateLoop() async {
+    try {
+      do {
+        _reevaluatePending = false;
+        try {
+          if (!system.isAndroid) {
+            await _checkAndToggle();
+          } else {
+            await _syncNativeConfig();
+            await service?.reevaluateSmartPause();
+            await ref.read(setupActionProvider.notifier).reconcileNativeSession();
+          }
+        } catch (e) {
+          commonPrint.log(
+            'SmartAutoStop reevaluate failed: $e',
+            logLevel: LogLevel.warning,
+          );
+        }
+      } while (_reevaluatePending && ref.mounted);
+    } finally {
+      _reevaluatingFuture = null;
+      _reevaluatePending = false;
+    }
   }
 
   void _debouncedCheck() {

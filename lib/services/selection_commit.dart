@@ -62,17 +62,13 @@ Future<SelectionOutcome> submitSelection({
   required Future<void> Function(String owner, String choice) confirmed,
   required void Function(String choice) runtimeConfirmed,
   required void Function(String choice) unmirrored,
+  bool Function()? canRetryOnFenceBump,
 }) async {
   const expired = (state: SelectionState.expired, message: '');
   const unknown = (state: SelectionState.unconfirmed, message: '');
   final expected = await (attempt.fence ?? channel.freshSettingsFence());
   final owner = await attempt.owner;
   if (expected == null || owner == null) return unknown;
-  if (!current() || !latest()) return expired;
-  final fresh = await channel.freshSettingsFence();
-  if (!current() || !latest()) return expired;
-  if (fresh == null) return unknown;
-  if (fresh != expected) return expired;
 
   Future<void> mirror(String choice) async {
     try {
@@ -83,7 +79,7 @@ Future<SelectionOutcome> submitSelection({
     }
   }
 
-  Future<void> reconcileBaseline() async {
+  Future<void> reconcileBaseline(SettingsFence expectedFence) async {
     // B can have committed even when both Binder receipts were lost.
     // Read at most once, never reissue B and never claim a receipt for it.
     try {
@@ -91,7 +87,7 @@ Future<SelectionOutcome> submitSelection({
         channel: channel,
         profileId: attempt.profileId,
         owner: owner,
-        expected: expected,
+        expected: expectedFence,
         runtimeConfirmed: (runtime) {
           final choice = runtime[attempt.group];
           if (current() && choice != null) runtimeConfirmed(choice);
@@ -104,51 +100,88 @@ Future<SelectionOutcome> submitSelection({
     }
   }
 
-  final data = attempt.data;
-  for (final operation in const ['selection', 'selectionStatus']) {
-    if (!current()) return expired;
-    SettingsWriteResult result;
-    try {
-      result = await channel
-          .conditionalSettingsWrite(
-            expected,
-            operation,
-            data,
-            profileId: attempt.profileId,
-            profileOwner: owner,
-          )
-          .timeout(const Duration(seconds: 6));
-    } catch (_) {
-      continue;
-    }
-    if (!current()) return expired;
-    if (result.fence != null && result.fence != expected) return expired;
-    if (result.fence == null || result.operationId != attempt.id) continue;
-    // A Binder reply may have waited behind a stop or a session restart.
-    final after = await channel.freshSettingsFence();
-    if (!current()) return expired;
-    if (after == null) continue;
-    if (after != expected) return expired;
-    if (result.stage == 'rejected' && result.message.isNotEmpty) {
-      await reconcileBaseline();
+  Future<SelectionOutcome> submitOnce(
+    SelectionAttempt op,
+    SettingsFence expectedFence,
+  ) async {
+    if (!current() || !latest()) return expired;
+    final fresh = await channel.freshSettingsFence();
+    if (!current() || !latest()) return expired;
+    if (fresh == null) return unknown;
+    if (fresh != expectedFence) return expired;
+
+    final data = op.data;
+    for (final operation in const ['selection', 'selectionStatus']) {
       if (!current()) return expired;
-      return (state: SelectionState.rejected, message: result.message);
-    }
-    if (result.stage == 'selected' &&
-        result.message.isEmpty &&
-        result.selection == attempt.choice) {
-      // A degraded document can be live while a different, complete
-      // document remains the recovery point for this very same owner.
-      if (result.degraded) {
-        runtimeConfirmed(attempt.choice);
-      } else {
-        await mirror(attempt.choice);
+      SettingsWriteResult result;
+      try {
+        result = await channel
+            .conditionalSettingsWrite(
+              expectedFence,
+              operation,
+              data,
+              profileId: op.profileId,
+              profileOwner: owner,
+            )
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {
+        continue;
       }
-      return (state: SelectionState.selected, message: '');
+      if (!current()) return expired;
+      if (result.fence != null && result.fence != expectedFence) return expired;
+      if (result.fence == null || result.operationId != op.id) continue;
+      // A Binder reply may have waited behind a stop or a session restart.
+      final after = await channel.freshSettingsFence();
+      if (!current()) return expired;
+      if (after == null) continue;
+      if (after != expectedFence) return expired;
+      if (result.stage == 'rejected' && result.message.isNotEmpty) {
+        await reconcileBaseline(expectedFence);
+        if (!current()) return expired;
+        return (state: SelectionState.rejected, message: result.message);
+      }
+      if (result.stage == 'selected' &&
+          result.message.isEmpty &&
+          result.selection == op.choice) {
+        // A degraded document can be live while a different, complete
+        // document remains the recovery point for this very same owner.
+        if (result.degraded) {
+          runtimeConfirmed(op.choice);
+        } else {
+          await mirror(op.choice);
+        }
+        return (state: SelectionState.selected, message: '');
+      }
+    }
+    await reconcileBaseline(expectedFence);
+    return current() ? unknown : expired;
+  }
+
+  final first = await submitOnce(attempt, expected);
+  if (first.state == SelectionState.expired &&
+      canRetryOnFenceBump != null &&
+      current() &&
+      latest() &&
+      canRetryOnFenceBump()) {
+    final fresh = await channel.freshSettingsFence();
+    if (!current() || !latest()) return expired;
+    if (fresh == null) return unknown;
+    if (fresh.sessionId == expected.sessionId &&
+        fresh.state == expected.state &&
+        fresh.epoch == expected.epoch &&
+        fresh.configRevision != expected.configRevision) {
+      final retryAttempt = SelectionAttempt(
+        profileId: attempt.profileId,
+        group: attempt.group,
+        choice: attempt.choice,
+        restoreDefault: attempt.restoreDefault,
+        fence: Future.value(fresh),
+        owner: Future.value(owner),
+      );
+      return submitOnce(retryAttempt, fresh);
     }
   }
-  await reconcileBaseline();
-  return current() ? unknown : expired;
+  return first;
 }
 
 Future<Map<String, String>?> readConfirmedSelections({

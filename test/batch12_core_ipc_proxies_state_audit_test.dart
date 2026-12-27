@@ -94,79 +94,80 @@ void main() {
     });
   });
 
-  group('Batch 12 defect reproductions (STAB-056 ~ STAB-059)', () {
-    test('STAB-056: CoreEventManager and Service event dispatch lack try/catch isolation, aborting batch/remaining listeners and throwing on empty/malformed payloads', () async {
-      // 1) Executable: a single malformed entry in a log/request batch throws TypeError,
-      // dropping valid items in the same batch and aborting listener dispatch.
+  group('Batch 12 fixed contracts (STAB-056 ~ STAB-059)', () {
+    test('STAB-056: CoreEventManager and Service event dispatch isolate malformed entries/payloads and throwing listeners', () async {
+      // 1) Executable: a single malformed entry in a log/request batch is skipped,
+      // preserving valid items in the same batch.
+      final logs = parseCoreEventLogs([
+        {'LogLevel': 'info', 'Payload': 'ok'},
+        {'LogLevel': 'info', 'Payload': 12345},
+      ]);
+      expect(logs.map((e) => e.payload), ['ok']);
       expect(
-        () => parseCoreEventLogs([
-          {'LogLevel': 'info', 'Payload': 'ok'},
-          {'LogLevel': 'info', 'Payload': 12345},
-        ]),
-        throwsA(isA<TypeError>()),
-      );
-      expect(
-        () => parseCoreEventRequests([
+        parseCoreEventRequests([
           {'id': 999},
         ]),
-        throwsA(isA<TypeError>()),
+        isEmpty,
       );
 
-      // 2) Source contract: CoreEventManager stream listener has no try/catch around parsing or listener callbacks.
+      // 2) Source contract: CoreEventManager stream listener snapshots listeners and isolates exceptions with try/catch.
       final eventDart = await File('lib/core/event.dart').readAsString();
       final listenStart = eventDart.indexOf('_controller.stream.listen((event)');
       final listenEnd = eventDart.indexOf('static final CoreEventManager instance', listenStart);
       final listenBlock = eventDart.substring(listenStart, listenEnd);
-      expect(listenBlock, contains('for (final CoreEventListener listener in _listeners)'));
-      expect(listenBlock, contains('listener.onDelay(Delay.fromJson(event.data))'));
-      expect(listenBlock, isNot(contains('try {')));
+      expect(listenBlock, contains('for (final listener in _listeners.toList())'));
+      expect(listenBlock, contains('try {'));
+      expect(listenBlock, contains('commonPrint.log('));
 
-      // 3) Source contract: Service._internal decodes empty string from RemoteService failed chunk send without try/catch.
+      // 3) Source contract: Service._internal guards empty/non-string event payloads and wraps decode + listener dispatch in try/catch.
       final serviceDart = await File('lib/plugins/service.dart').readAsString();
       final eventCase = serviceDart.substring(
         serviceDart.indexOf("case 'event':"),
         serviceDart.indexOf("case 'crash':"),
       );
-      expect(eventCase, contains("final data = call.arguments as String? ?? '';"));
-      expect(eventCase, contains('ActionResult.fromJson(json.decode(data))'));
-      expect(eventCase, isNot(contains('try {')));
-
-      final remoteKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/RemoteService.kt',
-      ).readAsString();
-      expect(remoteKt, contains('if (!sent) eventListener.onEvent(id, null, true, null)'));
+      expect(eventCase, contains('if (data.isEmpty) return;'));
+      expect(eventCase, contains('try {'));
+      expect(eventCase, contains('_listeners.toList()'));
     });
 
-    test('STAB-057: CoreController throws FormatException on empty/malformed transport replies, getConfig fakes Result.success({}), and CoreAction._connectCore leaves CoreStatus.connecting on exception', () async {
-      // 1) Executable: getConnections() calls json.decode('') on timeout/null transport -> FormatException.
+    test('STAB-057: CoreController safely handles empty/malformed transport replies, getConfig returns Result.error on null/empty, CoreAction resets disconnected on exception, and CoreLib.preload bounds syncState', () async {
+      // 1) Executable: getConnections() returns empty list on timeout/null transport or malformed JSON.
       final nullTransport = _StubCoreHandler();
       final controller = CoreController.test(nullTransport);
-      await expectLater(controller.getConnections(), throwsFormatException);
+      expect(await controller.getConnections(), isEmpty);
 
-      // 2) Executable: getDelay() / getMemory() throw FormatException on malformed core reply.
+      // 2) Executable: getDelay() / getMemory() / getTraffic() / getTotalTraffic() / getTrafficSnapshot() / getExternalProvider() return safe defaults on malformed core replies.
       final badReplies = CoreController.test(
         _StubCoreHandler(
           responses: {
             ActionMethod.asyncTestDelay: 'not-json',
             ActionMethod.getMemory: 'NaN',
             ActionMethod.getTraffic: '{broken',
+            ActionMethod.getTotalTraffic: '{broken',
+            ActionMethod.getTrafficSnapshot: '{broken',
+            ActionMethod.getExternalProvider: '{broken',
+            ActionMethod.getConnections: '{broken',
           },
         ),
       );
-      await expectLater(
-        badReplies.getDelay('https://example.com', 'HK-1'),
-        throwsFormatException,
-      );
-      await expectLater(badReplies.getMemory(), throwsFormatException);
-      await expectLater(badReplies.getTraffic(false), throwsFormatException);
+      final delay = await badReplies.getDelay('https://example.com', 'HK-1');
+      expect(delay.name, 'HK-1');
+      expect(delay.value, -1);
+      expect(await badReplies.getMemory(), 0);
+      expect(await badReplies.getTraffic(false), const Traffic());
+      expect(await badReplies.getTotalTraffic(false), const Traffic());
+      final snap = await badReplies.getTrafficSnapshot(false);
+      expect(snap.traffic, const Traffic());
+      expect(snap.totalTraffic, const Traffic());
+      expect(await badReplies.getExternalProvider('airport'), isNull);
+      expect(await badReplies.getConnections(), isEmpty);
 
-      // 3) Executable: CoreHandlerInterface.getConfig returns fabricated Result.success({}) when transport returns null.
+      // 3) Executable: CoreHandlerInterface.getConfig returns Result.error when transport returns null.
       final configResult = await nullTransport.getConfig('/tmp/missing.yaml');
-      expect(configResult.isSuccess, isTrue);
-      expect(configResult.data, isEmpty);
+      expect(configResult.isSuccess, isFalse);
 
-      // 4) Source contract: CoreAction._connectCore catch block rethrows without resetting coreStatusProvider to disconnected,
-      // and CoreLib.preload() has no timeout on service.syncState().
+      // 4) Source contract: CoreAction._connectCore catch block resets coreStatusProvider to disconnected before rethrow,
+      // and CoreLib.preload() bounds service.syncState() with an 8s timeout and coordinates shutdown races.
       final coreActionDart = await File(
         'lib/providers/actions/core_action.dart',
       ).readAsString();
@@ -177,8 +178,8 @@ void main() {
         connectBlock.indexOf('} catch (_) {'),
         connectBlock.indexOf('if (message.isNotEmpty)'),
       );
+      expect(catchBlock, contains('CoreStatus.disconnected'));
       expect(catchBlock, contains('rethrow;'));
-      expect(catchBlock, isNot(contains('CoreStatus.disconnected')));
 
       final coreLibDart = await File('lib/core/lib.dart').readAsString();
       final preloadBlock = coreLibDart.substring(
@@ -188,41 +189,42 @@ void main() {
       expect(preloadBlock, contains('timeout: const Duration(seconds: 8)'));
       expect(preloadBlock, contains('syncState: () async =>'));
       final syncLine = preloadBlock.substring(preloadBlock.indexOf('syncState:'));
-      expect(syncLine, isNot(contains('timeout')));
+      expect(syncLine, contains('timeout: const Duration(seconds: 8)'));
+      expect(syncLine, contains('isCurrent:'));
     });
 
-    test('STAB-058: restoreSelectorDefault mutates profile selectedMap before native confirmation, expired taps drop silently, and SelectionCommit uses 1.2s Go lock timeout with order-race risk', () async {
+    test('STAB-058: restoreSelectorDefault uses transient selectionPreviewProvider before native commit, and concurrent hot configRevision bumps retry once cleanly', () async {
       final proxiesDart = await File(
         'lib/providers/actions/proxies_action.dart',
       ).readAsString();
-      final selCommitKt = await File(
-        'android/service/src/main/java/com/follow/clash/service/SelectionCommit.kt',
+      final selCommitDart = await File(
+        'lib/services/selection_commit.dart',
       ).readAsString();
-      final selGo = await File('core/selection.go').readAsString();
 
-      // 1) restoreSelectorDefault writes '' into profilesActionProvider BEFORE dispatching native commit.
+      // 1) restoreSelectorDefault shows transient preview via selectionPreviewProvider without mutating profilesActionProvider.
       final restoreStart = proxiesDart.indexOf('void restoreSelectorDefault(');
       final restoreEnd = proxiesDart.indexOf('void unfixProxyDebounce(', restoreStart);
       final restoreBlock = proxiesDart.substring(restoreStart, restoreEnd);
-      final mutateIdx = restoreBlock.indexOf('updateSelectedMapEntryForProfile(');
+      expect(restoreBlock, isNot(contains('updateSelectedMapEntryForProfile(')));
+      final previewIdx = restoreBlock.indexOf('selectionPreviewProvider.notifier).show(');
       final schedIdx = restoreBlock.indexOf('_scheduleSelectionDebounce(');
-      expect(mutateIdx, greaterThan(0));
-      expect(schedIdx, greaterThan(mutateIdx));
+      expect(previewIdx, greaterThan(0));
+      expect(schedIdx, greaterThan(previewIdx));
 
-      // 2) Expired selection taps (e.g. concurrent hot settings advancing configRevision) return silently with no user notice.
+      // 2) _dispatchSelection supplies canRetryOnFenceBump and surfaces feedback if still expired while current & latest.
       final dispatchStart = proxiesDart.indexOf('Future<void> _dispatchSelection(');
       final dispatchEnd = proxiesDart.indexOf('Future<String?> _computeProfileFingerprint(', dispatchStart);
       final dispatchBlock = proxiesDart.substring(dispatchStart, dispatchEnd);
-      expect(dispatchBlock, contains('if (outcome.state != SelectionState.expired) globalState.showNotifier(result);'));
-
-      // 3) SelectionCommit.kt uses a tight 1200ms timeout while core/selection.go waits on global runLock and fences by selectionOrder.
-      expect(selCommitKt, contains('withTimeoutOrNull(1_200L)'));
-      expect(selCommitKt, contains('if (preceding != null && preceding.intent.seq >= intent.seq) return null'));
-      expect(selGo, contains('runLock.Lock()'));
-      expect(selGo, contains('req.Order <= selectionOrder'));
+      expect(dispatchBlock, contains('canRetryOnFenceBump: canRetryOnFenceBump'));
+      expect(
+        dispatchBlock,
+        contains('if (outcome.state != SelectionState.expired || (current() && latest()))'),
+      );
+      expect(selCommitDart, contains('canRetryOnFenceBump != null'));
+      expect(selCommitDart, contains('fresh.configRevision != expected.configRevision'));
     });
 
-    test('STAB-059: single empty proxy group fails entire _isSnapshotWritableGroups gate causing blank Proxies page, preheat 5s throttle survives profile switch, and initCore leaves ensureCurrentProfileReady unawaited without error handler', () async {
+    test('STAB-059: mixed empty and non-empty groups pass _isSnapshotWritableGroups/loadGroups, preheat throttle resets on profile switch, and initCore catches ensureCurrentProfileReady errors', () async {
       final proxiesDart = await File(
         'lib/providers/actions/proxies_action.dart',
       ).readAsString();
@@ -230,13 +232,14 @@ void main() {
         'lib/providers/actions/core_action.dart',
       ).readAsString();
 
-      // 1) _isSnapshotWritableGroups rejects the entire group list if ANY single group has g.all.isEmpty.
+      // 1) _isSnapshotWritableGroups and loadGroups accept group lists whenever at least one group is non-empty.
       final gateStart = proxiesDart.indexOf('bool _isSnapshotWritableGroups(');
       final gateEnd = proxiesDart.indexOf('Future<bool> _putProxyGroupsSnapshot(', gateStart);
       final gateBlock = proxiesDart.substring(gateStart, gateEnd);
-      expect(gateBlock, contains('groups.every((g) => g.all.isNotEmpty)'));
+      expect(gateBlock, contains('groups.any((g) => g.all.isNotEmpty)'));
+      expect(proxiesDart, contains('retryIf: (res) => !_isSnapshotWritableGroups(res),'));
 
-      // Executable demonstration of the predicate: 1 empty optional group rejects 2 healthy groups.
+      // Executable demonstration of the predicate: 1 empty optional group no longer rejects healthy groups.
       const healthyGroup = Group(
         name: 'Proxy',
         type: GroupType.Selector,
@@ -248,22 +251,21 @@ void main() {
         all: [],
       );
       final mixed = [healthyGroup, emptyRegionalGroup];
-      expect(mixed.isNotEmpty && mixed.every((g) => g.all.isNotEmpty), isFalse);
+      expect(mixed.isNotEmpty && mixed.any((g) => g.all.isNotEmpty), isTrue);
 
-      // 2) _lastPreheatGroupsRefreshAt 5s throttle is never reset in _advanceRuntimeProfile().
+      // 2) _lastPreheatGroupsRefreshAt is reset in _advanceRuntimeProfile().
       final advStart = proxiesDart.indexOf('void _advanceRuntimeProfile(');
       final advEnd = proxiesDart.indexOf('void beginRuntimeProfileTransition(', advStart);
       final advBlock = proxiesDart.substring(advStart, advEnd);
-      expect(advBlock, isNot(contains('_lastPreheatGroupsRefreshAt')));
-      expect(proxiesDart, contains('now.difference(_lastPreheatGroupsRefreshAt!) <'));
+      expect(advBlock, contains('_lastPreheatGroupsRefreshAt = null;'));
 
-      // 3) CoreAction.initCore calls unawaited(ensureCurrentProfileReady(forceApply: true)) with no catchError.
+      // 3) CoreAction.initCore attaches catchError to unawaited ensureCurrentProfileReady calls.
       final initStart = coreActionDart.indexOf('Future<void> initCore(');
       final initEnd = coreActionDart.indexOf('Future<bool> connectCore(', initStart);
       final initBlock = coreActionDart.substring(initStart, initEnd);
       expect(initBlock, contains('unawaited('));
       expect(initBlock, contains('.ensureCurrentProfileReady(forceApply: true)'));
-      expect(initBlock, isNot(contains('catchError')));
+      expect(initBlock, contains('.catchError('));
     });
   });
 }

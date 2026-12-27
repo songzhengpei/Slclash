@@ -132,15 +132,46 @@ class Service {
       switch (call.method) {
         case 'event':
           final data = call.arguments as String? ?? '';
-          final result = ActionResult.fromJson(json.decode(data));
-          for (final listener in _listeners) {
-            listener.onServiceEvent(CoreEvent.fromJson(result.data));
+          if (data.isEmpty) return;
+          try {
+            final decoded = json.decode(data);
+            if (decoded is! Map) return;
+            final result = ActionResult.fromJson(
+              Map<String, Object?>.from(decoded),
+            );
+            final eventData = result.data;
+            if (eventData is! Map) return;
+            final event = CoreEvent.fromJson(
+              Map<String, Object?>.from(eventData),
+            );
+            for (final listener in _listeners.toList()) {
+              try {
+                listener.onServiceEvent(event);
+              } catch (e) {
+                commonPrint.log(
+                  'Service event listener error: $e',
+                  logLevel: LogLevel.warning,
+                );
+              }
+            }
+          } catch (e) {
+            commonPrint.log(
+              'Service event decode error: $e',
+              logLevel: LogLevel.warning,
+            );
           }
           break;
         case 'crash':
           final message = call.arguments as String? ?? '';
-          for (final listener in _listeners) {
-            listener.onServiceCrash(message);
+          for (final listener in _listeners.toList()) {
+            try {
+              listener.onServiceCrash(message);
+            } catch (e) {
+              commonPrint.log(
+                'Service crash listener error: $e',
+                logLevel: LogLevel.warning,
+              );
+            }
           }
           break;
         default:

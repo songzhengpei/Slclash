@@ -93,4 +93,45 @@ void main() {
     expect(result, CoreCommandOutcome.unconfirmed);
     expect(connected, isFalse);
   });
+
+  test('preload invalidated during initTransport never runs syncState or marks connected', () async {
+    var current = true;
+    var syncCalled = false;
+    var connected = false;
+
+    final result = await runCorePreloadHandshake(
+      initTransport: () async {
+        current = false;
+        return '';
+      },
+      syncState: () async {
+        syncCalled = true;
+        return '';
+      },
+      isCurrent: () => current,
+      markConnected: () => connected = true,
+    );
+
+    expect(result, CoreCommandOutcome.unconfirmed);
+    expect(syncCalled, isFalse);
+    expect(connected, isFalse);
+  });
+
+  test('preload invalidated during syncState never marks connected', () async {
+    var current = true;
+    var connected = false;
+
+    final result = await runCorePreloadHandshake(
+      initTransport: () async => '',
+      syncState: () async {
+        current = false;
+        return '';
+      },
+      isCurrent: () => current,
+      markConnected: () => connected = true,
+    );
+
+    expect(result, CoreCommandOutcome.unconfirmed);
+    expect(connected, isFalse);
+  });
 }

@@ -27,8 +27,12 @@ Future<String> runCorePreloadHandshake({
   required Future<String?> Function() initTransport,
   required Future<String?> Function() syncState,
   required void Function() markConnected,
+  bool Function()? isCurrent,
 }) async {
   final initResult = await initTransport();
+  if (isCurrent != null && !isCurrent()) {
+    return CoreCommandOutcome.unconfirmed;
+  }
   if (initResult == null) {
     return CoreCommandOutcome.unconfirmed;
   }
@@ -36,6 +40,9 @@ Future<String> runCorePreloadHandshake({
     return initResult;
   }
   final syncResult = await syncState();
+  if (isCurrent != null && !isCurrent()) {
+    return CoreCommandOutcome.unconfirmed;
+  }
   if (syncResult == null) {
     return CoreCommandOutcome.unconfirmed;
   }
@@ -81,6 +88,8 @@ class CoreLib extends CoreHandlerInterface {
   static CoreLib? _instance;
 
   Completer<bool> _connectedCompleter = Completer();
+  int _preloadEpoch = 0;
+  int _inFlightPreloads = 0;
 
   CoreLib._internal();
 
@@ -89,16 +98,30 @@ class CoreLib extends CoreHandlerInterface {
     if (_connectedCompleter.isCompleted) {
       return '';
     }
-    return runCorePreloadHandshake(
-      initTransport: () async => service?.init().withTimeout(
-        timeout: const Duration(seconds: 8),
-        tag: 'service init',
-        onTimeout: () => 'service init timeout',
-      ),
-      syncState: () async =>
-          service?.syncState(globalState.container.read(sharedStateProvider)),
-      markConnected: () => _connectedCompleter.safeCompleter(true),
-    );
+    final epoch = _preloadEpoch;
+    final completer = _connectedCompleter;
+    _inFlightPreloads++;
+    try {
+      return await runCorePreloadHandshake(
+        initTransport: () async => service?.init().withTimeout(
+          timeout: const Duration(seconds: 8),
+          tag: 'service init',
+          onTimeout: () => 'service init timeout',
+        ),
+        syncState: () async => service
+            ?.syncState(globalState.container.read(sharedStateProvider))
+            .withTimeout(
+              timeout: const Duration(seconds: 8),
+              tag: 'service syncState',
+              onTimeout: () => 'service syncState timeout',
+            ),
+        isCurrent: () =>
+            epoch == _preloadEpoch && identical(completer, _connectedCompleter),
+        markConnected: () => completer.safeCompleter(true),
+      );
+    } finally {
+      if (_inFlightPreloads > 0) _inFlightPreloads--;
+    }
   }
 
   factory CoreLib() {
@@ -113,10 +136,13 @@ class CoreLib extends CoreHandlerInterface {
 
   @override
   Future<bool> shutdown(_) async {
-    if (!_connectedCompleter.isCompleted) {
+    final wasConnected = _connectedCompleter.isCompleted;
+    final wasPreloading = _inFlightPreloads > 0;
+    _preloadEpoch++;
+    _connectedCompleter = Completer();
+    if (!wasConnected && !wasPreloading) {
       return false;
     }
-    _connectedCompleter = Completer();
     final svc = service;
     if (svc == null) {
       return false;

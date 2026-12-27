@@ -24,8 +24,11 @@ class SetupAction extends _$SetupAction {
   static const _chartUpdateInterval = Duration(seconds: 2);
   static const _totalTrafficUpdateInterval = Duration(seconds: 5);
   static const _runtimeUpdateInterval = Duration(seconds: 5);
+  static const _maxPendingReconcileAttempts = 8;
 
   Timer? _updateTimer;
+  Timer? _pendingReconcileTimer;
+  int _pendingReconcileGeneration = 0;
   DateTime? startTime;
   Object? _uiStatsRequest;
   final _overviewTiming = OverviewTrafficTiming();
@@ -76,6 +79,7 @@ class SetupAction extends _$SetupAction {
       if (prev != next) reconcileUiStatsTimerIfNeeded();
     });
     ref.onDispose(() {
+      _cancelPendingReconcile();
       _updateTimer?.cancel();
       _updateTimer = null;
       _uiStatsRequest = null;
@@ -365,24 +369,85 @@ class SetupAction extends _$SetupAction {
     return value is String ? value : null;
   }
 
+  void _cancelPendingReconcile() {
+    _pendingReconcileTimer?.cancel();
+    _pendingReconcileTimer = null;
+    _pendingReconcileGeneration++;
+  }
+
+  void _schedulePendingReconcile({
+    required int intent,
+    int attempt = 0,
+    bool ensureCoreOnTerminal = false,
+  }) {
+    if (attempt >= _maxPendingReconcileAttempts) return;
+    _pendingReconcileTimer?.cancel();
+    final generation = ++_pendingReconcileGeneration;
+    _pendingReconcileTimer = Timer(const Duration(milliseconds: 400), () async {
+      _pendingReconcileTimer = null;
+      if (!ref.mounted ||
+          generation != _pendingReconcileGeneration ||
+          !_lifecycle.isCurrent(intent)) {
+        return;
+      }
+      await reconcileNativeSession(
+        pendingAttempt: attempt + 1,
+        ensureCoreOnTerminal: ensureCoreOnTerminal,
+      );
+    });
+  }
+
   /// Reconcile Flutter's visible state from the authoritative native session
   /// without issuing another VPN lifecycle command.
-  Future<void> reconcileNativeSession() async {
+  Future<void> reconcileNativeSession({
+    int pendingAttempt = 0,
+    bool ensureCoreOnTerminal = false,
+  }) async {
     if (!system.isAndroid) return;
+    final intent = _lifecycle.generation;
     if (!await _updateStartTime()) return;
     switch (nativeSessionUiStateFor(_sessionState)) {
       case NativeSessionUiState.running:
+        _cancelPendingReconcile();
         ref.read(isSmartStoppedProvider.notifier).set(false);
         if (startTime != null) {
           ref.read(commonActionProvider.notifier).updateRunTime();
         }
+        if (ensureCoreOnTerminal || pendingAttempt > 0) {
+          unawaited(
+            ref
+                .read(coreActionProvider.notifier)
+                .initCore()
+                .catchError((Object e, StackTrace _) {
+                  commonPrint.log(
+                    'reconcileNativeSession: initCore failed: $e',
+                    logLevel: LogLevel.warning,
+                  );
+                }),
+          );
+        }
         break;
       case NativeSessionUiState.paused:
+        _cancelPendingReconcile();
         startTime = null;
         ref.read(runTimeProvider.notifier).value = null;
         ref.read(isSmartStoppedProvider.notifier).set(true);
+        if (ensureCoreOnTerminal) {
+          unawaited(
+            ref
+                .read(coreActionProvider.notifier)
+                .initCore()
+                .catchError((Object e, StackTrace _) {
+                  commonPrint.log(
+                    'reconcileNativeSession: initCore failed on paused: $e',
+                    logLevel: LogLevel.warning,
+                  );
+                }),
+          );
+        }
         break;
       case NativeSessionUiState.stopped:
+        _cancelPendingReconcile();
         startTime = null;
         reconcileUiStatsTimerIfNeeded();
         convergeFullStopProviders(
@@ -400,9 +465,21 @@ class SetupAction extends _$SetupAction {
         ref.read(checkIpNumProvider.notifier).add();
         break;
       case NativeSessionUiState.pending:
+        if (_sessionState == 'STOPPING') {
+          _cancelUiStatsTimer();
+        }
+        if (_sessionState == 'STARTING' || _sessionState == 'STOPPING') {
+          _schedulePendingReconcile(
+            intent: intent,
+            attempt: pendingAttempt,
+            ensureCoreOnTerminal: ensureCoreOnTerminal,
+          );
+        }
         break;
     }
-    reconcileUiStatsTimerIfNeeded();
+    if (_sessionState != 'STOPPING') {
+      reconcileUiStatsTimerIfNeeded();
+    }
   }
 
   Future<bool> handleStop() async {
@@ -413,6 +490,9 @@ class SetupAction extends _$SetupAction {
     );
     if (system.isAndroid) {
       await reconcileNativeSession();
+      if (_sessionState == 'STOPPING') {
+        return false;
+      }
       if (_sessionState != 'STOPPED') {
         // Keep/restore the visible running state when native did not confirm
         // teardown. A failed command must not render a fake disconnection.
@@ -514,8 +594,17 @@ class SetupAction extends _$SetupAction {
     final sessionState = _sessionState;
     if (sessionState == 'STARTING' || sessionState == 'STOPPING') {
       globalState.needInitStatus = false;
-      await ref.read(coreActionProvider.notifier).connectCore(minDelay: Duration.zero);
-      await reconcileNativeSession();
+      try {
+        await ref
+            .read(coreActionProvider.notifier)
+            .connectCore(minDelay: Duration.zero);
+      } catch (e) {
+        commonPrint.log(
+          'initStatus: connectCore failed during $sessionState: $e',
+          logLevel: LogLevel.warning,
+        );
+      }
+      await reconcileNativeSession(ensureCoreOnTerminal: true);
       return;
     }
     final shouldFullSetup = shouldFullSetupOnInit(
@@ -590,6 +679,7 @@ class SetupAction extends _$SetupAction {
     bool isInit = false,
     int? expectedStopEpoch,
   }) async {
+    _cancelPendingReconcile();
     // A delayed tile Start must not supersede a newer Dart intent.
     if (expectedStopEpoch != null) {
       final previous = _lifecycle.generation;

@@ -199,11 +199,44 @@ class CoreController {
     return await _interface.unfixProxy(unfixProxyParams);
   }
 
+  Map<String, dynamic>? _tryDecodeMap(String raw) {
+    if (raw.isEmpty) return null;
+    try {
+      final decoded = json.decode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
+  T _parseMapOr<T>(
+    String raw,
+    T fallback,
+    T Function(Map<String, dynamic>) parse,
+  ) {
+    final map = _tryDecodeMap(raw);
+    if (map == null) return fallback;
+    try {
+      return parse(map);
+    } on TypeError {
+      return fallback;
+    }
+  }
+
   Future<List<TrackerInfo>> getConnections() async {
-    final res = await _interface.getConnections();
-    final connectionsData = json.decode(res) as Map;
-    final connectionsRaw = connectionsData['connections'] as List? ?? [];
-    return connectionsRaw.map((e) => TrackerInfo.fromJson(e)).toList();
+    final map = _tryDecodeMap(await _interface.getConnections());
+    final connectionsRaw = map?['connections'];
+    if (connectionsRaw is! List) return [];
+    final parsed = <TrackerInfo>[];
+    for (final item in connectionsRaw) {
+      if (item is! Map) continue;
+      try {
+        parsed.add(TrackerInfo.fromJson(Map<String, dynamic>.from(item)));
+      } catch (_) {}
+    }
+    return parsed;
   }
 
   Future<void> closeConnection(String id) async {
@@ -236,13 +269,11 @@ class CoreController {
   Future<ExternalProvider?> getExternalProvider(
     String externalProviderName,
   ) async {
-    final externalProvidersRawString = await _interface.getExternalProvider(
-      externalProviderName,
+    return _parseMapOr(
+      await _interface.getExternalProvider(externalProviderName),
+      null,
+      ExternalProvider.fromJson,
     );
-    if (externalProvidersRawString.isEmpty) {
-      return null;
-    }
-    return ExternalProvider.fromJson(json.decode(externalProvidersRawString));
   }
 
   Future<String> updateGeoData(UpdateGeoDataParams params) {
@@ -285,8 +316,11 @@ class CoreController {
   }
 
   Future<Delay> getDelay(String url, String proxyName) async {
-    final data = await _interface.asyncTestDelay(url, proxyName);
-    return Delay.fromJson(json.decode(data));
+    return _parseMapOr(
+      await _interface.asyncTestDelay(url, proxyName),
+      Delay(name: proxyName, value: -1, url: url),
+      Delay.fromJson,
+    );
   }
 
   Future<String> mediaCheck(
@@ -352,11 +386,11 @@ class CoreController {
       _interface.getEffectiveRuntime(digest);
 
   Future<Traffic> getTraffic(bool onlyStatisticsProxy) async {
-    final trafficString = await _interface.getTraffic(onlyStatisticsProxy);
-    if (trafficString.isEmpty) {
-      return const Traffic();
-    }
-    return Traffic.fromJson(json.decode(trafficString));
+    return _parseMapOr(
+      await _interface.getTraffic(onlyStatisticsProxy),
+      const Traffic(),
+      Traffic.fromJson,
+    );
   }
 
   Future<IpInfo?> getCountryCode(String ip) async {
@@ -368,23 +402,19 @@ class CoreController {
   }
 
   Future<Traffic> getTotalTraffic(bool onlyStatisticsProxy) async {
-    final totalTrafficString = await _interface.getTotalTraffic(
-      onlyStatisticsProxy,
+    return _parseMapOr(
+      await _interface.getTotalTraffic(onlyStatisticsProxy),
+      const Traffic(),
+      Traffic.fromJson,
     );
-    if (totalTrafficString.isEmpty) {
-      return const Traffic();
-    }
-    return Traffic.fromJson(json.decode(totalTrafficString));
   }
 
   Future<TrafficSnapshot> getTrafficSnapshot(bool onlyStatisticsProxy) async {
-    final trafficSnapshotString = await _interface.getTrafficSnapshot(
-      onlyStatisticsProxy,
+    return _parseMapOr(
+      await _interface.getTrafficSnapshot(onlyStatisticsProxy),
+      const TrafficSnapshot(),
+      TrafficSnapshot.fromJson,
     );
-    if (trafficSnapshotString.isEmpty) {
-      return const TrafficSnapshot();
-    }
-    return TrafficSnapshot.fromJson(json.decode(trafficSnapshotString));
   }
 
   /// A missing or incomplete dashboard sample must not replace the last
@@ -431,7 +461,7 @@ class CoreController {
     if (value.isEmpty) {
       return 0;
     }
-    return int.parse(value);
+    return int.tryParse(value.trim()) ?? 0;
   }
 
   void resetTraffic() {
