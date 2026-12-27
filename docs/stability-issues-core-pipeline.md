@@ -1,6 +1,6 @@
 # SlClash 核心主链路稳定性排查记录（批次 10 ~ 13）
 
-本文档承接 [stability-issues.md](stability-issues.md)（专题与批次 1 ~ 4，`STAB-001`~`STAB-025`）与 [stability-issues-deep.md](stability-issues-deep.md)（批次 5 ~ 9，`STAB-026`~`STAB-046`），聚焦核心主链路（VPN 启停/热切换/崩溃自恢复、网络与 DNS 切换恢复、核心 IPC 与代理组选节点状态机、低层 Binder/JNI/TUN 传输）。遵循相同的**选项 A（只排查记录不改业务代码）+ 四维来源归属**原则。
+本文档承接 [stability-issues.md](stability-issues.md)（专题与批次 1 ~ 4，`STAB-001`~`STAB-025`）与 [stability-issues-deep.md](stability-issues-deep.md)（批次 5 ~ 9，`STAB-026`~`STAB-046`），聚焦核心主链路（VPN 启停/热切换/崩溃自恢复、网络与 DNS 切换恢复、核心 IPC 与代理组选节点状态机、低层 Binder/JNI/TUN 传输）；批次 14 外部双对标（FlClash 上游 + Bettbox）与全量减法优先修复路线图见 [stability-benchmark-roadmap.md](stability-benchmark-roadmap.md)。遵循相同的**选项 A（只排查记录不改业务代码）+ 四维来源归属**原则。
 
 ---
 
