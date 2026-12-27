@@ -13,6 +13,10 @@
 | [STAB-049](#stab-049-VpnRecoveryWatchdog-重装计数仅存进程内存可致无限-15s-唤醒死循环且漏判标准清后台) | 批次 10 | `VpnRecoveryWatchdog.triggerRearmsUsed` 为 `:remote` 进程内易失变量，崩溃/FGS 受限时重装上限失效成无限 15s 精确闹钟循环；`onAlarm` 绕过 `TaskRemovalExitGuard` 且后者漏判 `REASON_USER_REQUESTED` | **高** | 否 / ➖ 不适用 / 否 / **本仓自研看门狗与清后台守卫引入** | 已写测试复现，待修复 |
 | [STAB-050](#stab-050-VpnService-脱离-RemoteService-吊销漏清理且划后台存在无锁与短命协程截断竞态) | 批次 10 | `VpnService.onRevoke` 脱离 `RemoteService` 时漏清 `delegate`/`options` 且不启 `PhysicalCleanup` 重试；`VpnService.onTaskRemoved` 无锁无 `invalidate` 竞态；`RemoteService.requestTaskRemovalStop` 用 `serviceJob` 易被 `onDestroy` 截断 | **高** | 否（`51e24ef`/`main` 无双服务拆分状态机） / ➖ 不适用 / 否 / **本仓双服务状态机引入** | 已写测试复现，待修复 |
 | [STAB-051](#stab-051-SetupAction-对原生-STARTINGSTOPPING-过渡态缺少后续收敛且-handleStop-误启统计定时器) | 批次 10 | Flutter 仅拉取无推送；`initStatus` 遇 `STARTING`/`STOPPING` 一次空转即置 `needInitStatus = false` 退出；`handleStop` 遇 `STOPPING` 重启统计定时器使 UI 假在线 | 中-高 | 否（`51e24ef` 无四态会话模型） / ➖ 不适用 / 否 / **本仓四态会话与单向拉取模型引入** | 已写测试复现，待修复 |
+| [STAB-052](#stab-052-NetworkObserveModule-挂在非前台-RemoteService-上销毁保活-VPN-时卸载监听并清空系统-DNS) | 批次 11 | `NetworkObserveModule` 挂在非前台 `RemoteService` 而非 `VpnService`；`RemoteService.onDestroy` 保活 VPN 前先卸载监听并调 `Core.updateDNS("", true)` 清空系统 DNS，后台切换全线失明 | **高** | 否（`51e24ef` 挂 `VpnService`，`main` 为进程单例） / **➖ 上游正常（`main` 更优）** / 否 / **本仓拆分服务迁移模块引入** | 已写测试复现，待修复 |
+| [STAB-053](#stab-053-NetworkObserveModule-误用-VPN-作-activeNetwork-固锁弱-Wi-Fi-且临时-IPv6-轮换误杀全量连接) | 批次 11 | 运行期 `connectivity.activeNetwork` 为 VPN 自身，未用 `registerBestMatchingNetworkCallback`，弱 Wi-Fi+5G 固锁 Wi-Fi DNS；`outboundAddresses` 未归一化 `IFA_F_TEMPORARY` 临时 IPv6 导致轮换即断全连接 | **高** | 部分（静态排序继承 `51e24ef`） / **是**（`main` 已改用 `registerBestMatchingNetworkCallback` 与前缀归一化） / 否 / **本仓 `outboundAddresses` 放大** | 已写测试复现，待修复 |
+| [STAB-054](#stab-054-dns_handovergo-在网络变更时跳过-ClearCacheResetConnection-且断连恢复被绑定在智能暂停开关) | 批次 11 | `handleUpdateDns` `if networkChanged / else if value != nil` 互斥跳过 `ClearCache` 与 `ResetConnection`；未包裹 UDP/TCP/System DNS；`maybeRecoverNetworkConnections` 强绑定 `smartPauseConfig.closeConnections` | **高** | 否 / ➖ 不适用 / 部分（Mihomo 原生 UDP/TCP/System DNS 不感知代际） / **本仓 `dns_handover.go` 与恢复门控引入** | 已写测试复现，待修复 |
+| [STAB-055](#stab-055-多协议切换补丁漏覆盖-WireGuardH2MASQUE纯惰性淘汰残留半开池且直连遇-ErrChanged-无重试) | 批次 11 | 切换补丁漏覆盖 WireGuard/H2/MASQUE；`networkpath.Pool`/`gun`/`anytls`/`xhttp` 纯惰性回收遇半开长连接常驻且持锁 `create()`；直连拨号遇 `ErrChanged` 无重试；`resolveMetadata` 仍传 `context.Background()` | 中-高 | 否 / ➖ 不适用 / 部分（原生协议无代际隔离、路由传 `Background`） / **本仓三份切换补丁边界引入** | 已写测试复现，待修复 |
 
 ---
 
@@ -72,3 +76,58 @@
 3. **后台被其他 VPN 抢占吊销**：开启 VPN 并切后台使 `RemoteService` 解绑销毁后，启动另一个 VPN 应用触发 `onRevoke()`，再回到 SlClash 点击重新开启，核对不卡 `STOPPING` 且可一次重连。
 4. **运行中热切换订阅/IPv6/路由设置回滚**：VPN `RUNNING` 下故意切到一个失效订阅或冲突端口设置触发回滚，核对失败后要么保持原配置正常联网，要么彻底停止且 15 秒后不幽灵复活。
 5. **过渡态冷启与停止收敛**：在自恢复或配置重载瞬间打开应用 / 点击停止，核对 UI 最终自动收敛到真实的 `RUNNING`/`STOPPED` 而非假在线或空白代理组。
+
+---
+
+## 批次 11：网络切换、DNS 切换与断连恢复链路排查（2026-12-26）
+
+### 排查范围与测试覆盖
+
+- **覆盖模块**：Android 物理网络观测与 DNS 更新（[NetworkObserveModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt)、[NetworkConnectionRecovery.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkConnectionRecovery.kt)、[NetworkDnsUpdates.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkDnsUpdates.kt)、[NetworkUpdateGeneration.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkUpdateGeneration.kt)、[PhysicalNetworkSnapshot.kt](../android/service/src/main/java/com/follow/clash/service/modules/PhysicalNetworkSnapshot.kt)）、Go DNS/网络切换入口（[core/dns_handover.go](../core/dns_handover.go)）与 Mihomo 网络切换补丁（[protocol-network-handover.patch](../core/patches/mihomo/protocol-network-handover.patch)、[anytls-network-handover.patch](../core/patches/mihomo/anytls-network-handover.patch)、[dial-budget.patch](../core/patches/mihomo/dial-budget.patch)、[dns-network-handover.patch](../core/patches/mihomo/dns-network-handover.patch)）。
+- **说明**：分应用模式下未设 `setUnderlyingNetworks` 与自环背景见 [stability-issues.md#STAB-001](stability-issues.md#stab-001-分应用代理模式下浏览网页一段时间后断连)，本批聚焦独立网络/DNS 切换与多协议池恢复缺陷并交叉引用。
+- **自动化验证**：
+  - 既有套件：`test/common/network_diagnostics_test.dart`、`test/common/network_matcher_test.dart`（**49 项通过**）；
+  - 新增批次 11 审计测试：[test/batch11_network_handover_recovery_audit_test.dart](../test/batch11_network_handover_recovery_audit_test.dart)（**7 项通过**，覆盖 `NetworkMatcher` 基线 + `STAB-052`~`STAB-055` 复现）。
+- **确认主链路正常的部分**：`NetworkUpdateGeneration` 单调票据防旧快照乱序发布、`NetworkDnsUpdates` 区分 `null`（不替换）与 `""`（清空）并在源网络丢失时显式撤销、`NetworkValidationTracker` 识别 Captive Portal 认证通过与校验恢复、`dns-network-handover.patch` 的 `Resolver` 缓存代际与 `singleflight.Reset()` 隔离、`dial-budget.patch` 的取消关闭晚到连接与早期握手超时控制。
+
+### STAB-052: `NetworkObserveModule` 挂在非前台 `RemoteService` 上，销毁保活 VPN 时卸载监听并清空系统 DNS
+
+- **代码定位**：[RemoteService.kt](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt#L161)（及 L243-L255、L2629-L2656）、[VpnService.kt](../android/service/src/main/java/com/follow/clash/service/VpnService.kt#L71-L74)、[NetworkObserveModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt#L407-L424)
+- **现象与复现**：`VpnService`（前台服务）的 `moduleLoader` 仅挂载 `NotificationModule` 与 `SuspendModule`，而 `NetworkObserveModule` 仅归属非前台的 `RemoteService`。当 UI 解绑或系统回收非前台 `RemoteService` 时，`RemoteService.onDestroy()` 先于 `if (SessionState.keepsRemoteService(...))` 执行 `networkObserveModule.uninstall()`；后者随即注销 `ConnectivityManager.NetworkCallback` 并调用 `Core.updateDNS("", networkChanged = true)`，**在 VPN 仍处于 `RUNNING` 时主动将 Mihomo 系统 DNS 清空**。此后只要 `RemoteService` 未被重新绑定，所有 Wi-Fi ↔ 5G 切换、DNS 变更、连接池代际推进与断连清理全部失明，且 `system` DNS 持续失效。
+- **自动化复现**：[batch11_network_handover_recovery_audit_test.dart](../test/batch11_network_handover_recovery_audit_test.dart) 中 `STAB-052` 已复现。
+- **四维来源归属**：继承 FlClash **否**（`51e24ef:ServiceModules.kt` L26 将 `NetworkObserveModule` 装在前台 `VpnService` 中；`main:NetworkObserver.kt` L46-48 更升级为跨服务生命周期的进程单例 `object NetworkObserver`）｜上游已修 **➖ 上游正常（`main` 更优）**｜继承 Mihomo **否**｜SlClash 引入 **是（本仓拆分 `RemoteService` 时将模块移出 `VpnService` 并在保活退出路径先卸载清空 DNS）**。
+
+### STAB-053: `NetworkObserveModule` 误用 VPN 作 `activeNetwork` 固锁弱 Wi-Fi，且临时 IPv6 轮换误杀全量连接
+
+- **代码定位**：[NetworkObserveModule.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkObserveModule.kt#L66-L68)（及 L98-L101、L186、L319-L338、L401-L405）、[NetworkConnectionRecovery.kt](../android/service/src/main/java/com/follow/clash/service/modules/NetworkConnectionRecovery.kt#L18-L28)（关联 `STAB-001`）
+- **现象与复现**：
+  1. VPN 运行期 `connectivity.activeNetwork` 返回的是 VPN 自身（非 `NOT_VPN` 候选），导致 `selectOutboundNetwork` 的 `it.networkId != defaultNetworkId` 恒为 `true`，恒退化为静态 `wifi(0) < cellular(4)` 排序；因未使用 Android 12+ `registerBestMatchingNetworkCallback`，当弱 Wi-Fi 仍标 `VALIDATED` 而系统已自动切到 5G 蜂窝路由时，SlClash 仍死守失效 Wi-Fi 的内网 DNS（如 `192.168.1.1:53`）且不触发网络代际切换。同时 `setUnderlyingNetworks` 仍为注释空实现（见 `STAB-001`）。
+  2. `NetworkInfo.observeLink()` 直接把所有非 link-local 的 `InetAddress.hostAddress` 写入 `outboundAddresses`，未像上游对 `IFA_F_TEMPORARY` 临时 IPv6 隐私地址按前缀归一化；在开启 IPv6 的 5G/Wi-Fi 网络下，每次系统周期轮换 RFC 4941 临时地址都会触发 `ADDRESS_CHANGED`，无故清空全部活跃连接并推进网络代际。
+- **自动化复现**：[batch11_network_handover_recovery_audit_test.dart](../test/batch11_network_handover_recovery_audit_test.dart) 中 `STAB-053` 已复现。
+- **四维来源归属**：继承 FlClash **部分**（静态传输类型排序与 `registerNetworkCallback` 继承 `51e24ef:NetworkObserveModule.kt` L35-88）｜上游已修 **是**（`main:NetworkObserver.kt` L25-44 按前缀归一化 `IFA_F_TEMPORARY`，L113-119 在 API 31+ 改用 `registerBestMatchingNetworkCallback`）｜继承 Mihomo **否**｜SlClash 引入/放大 **部分放大（本仓新增 `outboundAddresses` 原串比对放大 IPv6 误断连）**。
+
+### STAB-054: `core/dns_handover.go` 在网络变更时跳过 `ClearCache`/`ResetConnection`，且断连恢复绑定智能暂停开关
+
+- **代码定位**：[core/dns_handover.go](../core/dns_handover.go#L19-L43)、[dns-network-handover.patch](../core/patches/mihomo/dns-network-handover.patch#L213-L243)、[RemoteService.kt](../android/service/src/main/java/com/follow/clash/service/RemoteService.kt#L542-L564)
+- **现象与复现**：
+  1. `handleUpdateDns()` 使用互斥的 `if networkChanged { ... } else if value != nil { ClearCache(); resolver.ResetConnection() }`。网络切换（`networkChanged == true`）时仅调用 `AdvanceNetworkGeneration()` 与 `InvalidateOutboundSessions()`，**跳过 `ClearCache()` 与 `resolver.ResetConnection()`**。而 `dns-network-handover.patch` 仅将 `tls`/`https`/`quic` 包裹为 `newNetworkDNSClient`，未包裹 `default`（UDP/TCP）、`dhcp` 及 `systemClient`，且不主动中断在途挂起 DNS 查询；若新旧网络 DNS 相同（`value == nil`）则旧传输连接与在途查询无法立即重置。
+  2. `RemoteService.maybeRecoverNetworkConnections()` 调用 `resetConnections` 与 `closeConnections`，但被门控在 `smartPauseConfig.closeConnections` 上且需排队等待 `State.runLock`；关闭该选项或 `RemoteService` 销毁（`STAB-052`）后，切换网络时不会执行任何主动连接与解析器重置。
+- **自动化复现**：[batch11_network_handover_recovery_audit_test.dart](../test/batch11_network_handover_recovery_audit_test.dart) 中 `STAB-054` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**（`main` 在 Rust 内核 `Core.updateNetwork` 统一处理）｜继承 Mihomo **部分**（Mihomo 原生 UDP/TCP/System DNS 客户端不感知代际）｜SlClash 引入 **是（本仓自研 `dns_handover.go` 互斥分支与恢复门控设计引入）**。
+
+### STAB-055: 多协议切换补丁漏覆盖 WireGuard/H2/MASQUE、纯惰性淘汰残留半开池，且直连遇 `ErrChanged` 无重试
+
+- **代码定位**：[protocol-network-handover.patch](../core/patches/mihomo/protocol-network-handover.patch#L1893-L2041)（及 L1212-L1255、L1729-L1744）、[anytls-network-handover.patch](../core/patches/mihomo/anytls-network-handover.patch#L34-L89)、[dial-budget.patch](../core/patches/mihomo/dial-budget.patch#L68-L86)
+- **现象与复现**：
+  1. `protocol-network-handover.patch` 覆盖了 Hysteria/Hysteria2/TUIC/gRPC/XHTTP/SMUX/SSH/Snell 等 15 类协议，但 **WireGuard**、**VMess/VLESS/Trojan HTTP/2 复用传输 (`transport/vmess/h2.go`)** 与 **MASQUE** 未接入 `networkpath` 代际隔离，切网后仍沿用旧 UDP Bind / H2 连接池。
+  2. `networkpath.Pool`、`gun.Client`、`anytls.Client` 与 `xhttp.ReuseManager` 均采用纯惰性淘汰——若存在无读超时的半开长连接且未触发 `closeConnections`（如 `STAB-052`/`STAB-054`），`refs > 0` 会使旧网络客户端及其 QUIC/Keepalive 后台协程长期滞留内存；另 `Pool.acquire()` 持 `p.mu` 锁期间同步调用 `p.create()`。
+  3. 拨号跨越网络切换时直接返回 `ErrChanged` / `errNetworkChanged`，常规 `tunnel.retry` 流量可重试，但不经 `tunnel.retry` 的直连调用（健康检测、延迟测试、`DNSDialer`）会直接单次失败；另 `dial-budget.patch` 中 `handleTCPConn`/`handleUDPConn` 仍向 `resolveMetadata` 传入 `context.Background()`，使 `rematchProxy.DialContext` 缺少超时上限。
+- **自动化复现**：[batch11_network_handover_recovery_audit_test.dart](../test/batch11_network_handover_recovery_audit_test.dart) 中 `STAB-055` 已复现。
+- **四维来源归属**：继承 FlClash **否**｜上游已修 **➖ 不适用**｜继承 Mihomo **部分**（原生 WireGuard/H2/MASQUE 无网络代际隔离，`tunnel.go` 路由传 `context.Background()`）｜SlClash 引入 **是（本仓三份网络切换补丁的覆盖盲区与惰性回收策略）**。
+
+### 批次 11 实机必测清单（Android 真机）
+
+1. **后台回收 `RemoteService` 后切网（核心复测 `STAB-052`）**：开启 VPN 后切后台等待或模拟解绑/销毁 `RemoteService`（保留 `VpnService` 前台通知），随后 Wi-Fi ↔ 5G 切换并观测 `core_update_dns` 日志与网页访问，核对系统 DNS 是否被清空或切网失效。
+2. **弱 Wi-Fi + 5G 并存切换**：开启系统「移动数据始终开启 / 智能切网」，走到 Wi-Fi 边缘（Wi-Fi 尚有 1 格未断开、系统已切 5G）核对 DNS 与节点是否卡死在旧 Wi-Fi 网关。
+3. **IPv6 5G 长时间运行**：在双栈/IPv6 5G 网络下持续使用 30 分钟以上，观察 `network_handover_close_connections` 是否因临时 IPv6 地址轮换频繁触发 `ADDRESS_CHANGED` 打断长连接（直播/SSH/语音）。
+4. **多协议切网恢复对照**：分别使用 Hysteria2、TUIC、AnyTLS、gRPC、XHTTP 与 WireGuard 节点，在视频流/网页加载过程中切换 Wi-Fi ↔ 5G，分别测试 `closeConnections` 开/关两种配置下的恢复耗时与半开假死情况。
