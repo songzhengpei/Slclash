@@ -318,17 +318,26 @@ class CheckIpNum extends _$CheckIpNum with AutoDisposeNotifierMixin {
 
 @Riverpod(keepAlive: true)
 class BackBlock extends _$BackBlock with AutoDisposeNotifierMixin {
+  int _count = 0;
+
   @override
   bool build() {
+    _count = 0;
     return false;
   }
 
   void backBlock() {
-    value = true;
+    if (!ref.mounted) return;
+    _count++;
+    value = _count > 0;
   }
 
   void unBackBlock() {
-    value = false;
+    if (!ref.mounted) return;
+    if (_count > 0) {
+      _count--;
+    }
+    value = _count > 0;
   }
 }
 

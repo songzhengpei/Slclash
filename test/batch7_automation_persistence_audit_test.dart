@@ -83,8 +83,8 @@ void main() {
     });
   });
 
-  group('Batch 7 defect reproductions (STAB-035 ~ STAB-038)', () {
-    test('STAB-035: MediaCheckCache.purgeExpired never removes expired health entries and retains 30-day-old stable scores', () {
+  group('Batch 7 defect fixes (STAB-035 ~ STAB-038)', () {
+    test('STAB-035: MediaCheckCache.purgeExpired removes expired health entries and MediaHealthStats ignores expired samples', () {
       final thirtyDaysAgo = DateTime.now()
           .subtract(const Duration(days: 30))
           .millisecondsSinceEpoch;
@@ -118,23 +118,35 @@ void main() {
         modeTimes: {'health': thirtyDaysAgo + 120000},
       );
 
-      // The health mode itself is already expired (> 7d TTL).
       expect(entry.isModeExpired('health'), isTrue);
+      expect(entry.health.sampleCount, 0);
+      expect(entry.health.isStableLowLatency, isFalse);
 
       final cache = MediaCheckCache(entries: {'1::Old-Node': entry});
       final purged = cache.purgeExpired();
+      expect(purged.entries.containsKey('1::Old-Node'), isFalse);
 
-      // Bug: purgeExpired() requires e.samples.isEmpty without pruning old samples,
-      // so expired health entries are NEVER purged and still compute as stable!
-      expect(purged.entries.containsKey('1::Old-Node'), isTrue);
-      expect(purged.entries['1::Old-Node']!.health.isStableLowLatency, isTrue);
+      // Mixed entry (fresh GPT + stale health) retains GPT while pruning stale health samples.
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final mixed = MediaCheckCacheEntry(
+        key: '1::Mixed-Node',
+        profileId: 1,
+        profileOwner: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        profileLabel: 'Old',
+        proxyName: 'Mixed-Node',
+        samples: staleSamples,
+        modeTimes: {'health': thirtyDaysAgo + 120000, 'gpt': now},
+      );
+      final mixedPurged = MediaCheckCache(entries: {'1::Mixed-Node': mixed}).purgeExpired();
+      final kept = mixedPurged.entries['1::Mixed-Node']!;
+      expect(kept.samples, isEmpty);
+      expect(kept.modeTimes.containsKey('health'), isFalse);
+      expect(kept.modeTimes.containsKey('gpt'), isTrue);
     });
 
-    test('STAB-036: SmartAutoStopManager Android connectivity listener lacks debounce, concurrency guard, error handler and try/catch', () async {
+    test('STAB-036: SmartAutoStopManager Android connectivity listener has debounce, concurrency guard, error handler and try/catch', () async {
       final source = await File('lib/providers/smart_auto_stop.dart').readAsString();
 
-      // Verify the onConnectivityChanged listener invokes unawaited(reevaluateNow())
-      // directly on Android without debounce, without onError, and without try/catch.
       final listenStart = source.indexOf('void _startListening()');
       final listenEnd = source.indexOf('Future<void> _syncNativeConfig()', listenStart);
       final listenBlock = source.substring(listenStart, listenEnd);
@@ -144,20 +156,18 @@ void main() {
         listenBlock.indexOf('} else {'),
       );
       expect(listenBlock, contains('onConnectivityChanged.listen'));
-      expect(listenBlock, isNot(contains('onError:')));
-      expect(androidBranch, contains('unawaited(reevaluateNow())'));
-      expect(androidBranch, isNot(contains('_debounced')));
+      expect(listenBlock, contains('onError:'));
+      expect(androidBranch, contains('_debouncedAndroidReevaluate()'));
 
       final reevalStart = source.indexOf('Future<void> reevaluateNow()');
       final reevalEnd = source.indexOf('void _debouncedCheck()', reevalStart);
       final reevalBlock = source.substring(reevalStart, reevalEnd);
 
-      // Bug: reevaluateNow() on Android has no _checking/in-flight guard and no try/catch.
-      expect(reevalBlock, isNot(contains('try {')));
-      expect(reevalBlock, isNot(contains('_checking')));
+      expect(reevalBlock, contains('_reevaluatingFuture'));
+      expect(reevalBlock, contains('try {'));
     });
 
-    test('STAB-037: putProfileDisabledRule writes RuleScene.added instead of disabled, and override restore skips empty wipe', () async {
+    test('STAB-037: putProfileDisabledRule writes RuleScene.disabled, and override restore wipes empty sets and snapshots', () async {
       final db = Database(NativeDatabase.memory());
       addTearDown(db.close);
 
@@ -169,16 +179,21 @@ void main() {
       );
       await db.into(db.profiles).insert(profile.toCompanion());
 
-      // Part A: putProfileDisabledRule mistakenly inserts scene=RuleScene.added!
+      // Part A: putProfileDisabledRule inserts scene=RuleScene.disabled.
       final rule = Rule.parse('DOMAIN,disabled.example.com,DIRECT', id: 201);
       await db.rulesDao.putProfileDisabledRule(20, rule);
 
       final disabledRules = await db.rulesDao.queryProfileDisabledRules(20).get();
       final addedRules = await db.rulesDao.queryProfileAddedRules(20).get();
-      expect(disabledRules, isEmpty);
-      expect(addedRules.map((r) => r.id), contains(201));
+      expect(disabledRules.map((r) => r.id), contains(201));
+      expect(addedRules, isEmpty);
 
-      // Part B: restore(..., isOverride: true) with empty lists leaves existing rows untouched.
+      // Part B: restore(..., isOverride: true) with empty lists wipes existing rows and snapshots.
+      await db.putProfileSnapshotIfExists(
+        profileId: 20,
+        groups: const [],
+        profileFingerprint: 'fp-old',
+      );
       await db.restore(
         const [],
         const [],
@@ -187,10 +202,13 @@ void main() {
         const [],
         isOverride: true,
       );
-      expect(await db.profilesDao.query().get(), hasLength(1));
+      expect(await db.profilesDao.query().get(), isEmpty);
+      expect(await db.rulesDao.queryAllRules(), isEmpty);
+      expect(await db.proxyGroupsSnapshotsDao.getSnapshot(20), isNull);
 
-      // Part C: restoreProfilesOnly(..., isOverride: true) drops rules when links is empty
-      // and does not delete proxyGroupsSnapshots.
+      // Part C: restoreProfilesOnly(..., isOverride: true) restores rules even when links is empty
+      // and deletes stale proxyGroupsSnapshots.
+      await db.into(db.profiles).insert(profile.toCompanion());
       await db.putProfileSnapshotIfExists(
         profileId: 20,
         groups: const [],
@@ -209,32 +227,32 @@ void main() {
         isOverride: true,
       );
       final allRules = await db.rulesDao.queryAllRules();
-      expect(allRules.map((r) => r.id), isNot(contains(301)));
-      // Old snapshot for removed profile 20 is still left behind by restoreProfilesOnly.
-      expect(await db.proxyGroupsSnapshotsDao.getSnapshot(20), isNotNull);
+      expect(allRules.map((r) => r.id), contains(301));
+      expect(await db.proxyGroupsSnapshotsDao.getSnapshot(20), isNull);
     });
 
-    test('STAB-038: Preferences.getConfig throws on malformed persisted Config JSON instead of returning null, and init failure locks Completer to null', () async {
-      // Valid JSON syntax, but invalid schema value for Config.fromJson.
+    test('STAB-038: Preferences.getConfig returns null on malformed persisted Config JSON and retries after init failure', () async {
       SharedPreferences.setMockInitialValues({
         configKey: '{"themeProps":"corrupted-not-a-map"}',
       });
       final prefs = Preferences();
 
-      // getConfigMap() succeeds because JSON syntax is valid.
       final map = await prefs.getConfigMap();
       expect(map, isNotNull);
+      expect(await prefs.getConfig(), isNull);
 
-      // Bug: getConfig() calls Config.fromJson(configMap) without try/catch, throwing TypeError!
-      await expectLater(() => prefs.getConfig(), throwsA(isA<TypeError>()));
+      var attempts = 0;
+      final retryPrefs = Preferences.test(() async {
+        attempts++;
+        if (attempts == 1) {
+          throw StateError('transient storage error');
+        }
+        return SharedPreferences.getInstance();
+      });
 
-      // Also verify source contract: Preferences._internal permanently completes
-      // sharedPreferencesCompleter with null on startup error without retry.
-      final source = await File('lib/common/preferences.dart').readAsString();
-      expect(
-        source,
-        contains('.onError((_, _) => sharedPreferencesCompleter.complete(null))'),
-      );
+      expect(await retryPrefs.isInit, isFalse);
+      expect(await retryPrefs.isInit, isTrue);
+      expect(attempts, 2);
     });
   });
 }

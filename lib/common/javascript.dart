@@ -12,16 +12,29 @@ Future<Map<String, dynamic>> handleEvaluate(
   }
   final configJs = json.encode(config);
   final runtime = getJavascriptRuntime();
-  final res = await runtime.evaluateAsync('''
+  try {
+    final res = await runtime.evaluateAsync('''
       $scriptContent
       main($configJs)
     ''');
-  if (res.isError) {
-    throw res.stringResult;
+    if (res.isError) {
+      throw FormatException('Script evaluation failed: ${res.stringResult}');
+    }
+    return parseScriptEvalResult(
+      res.rawResult is ffi.Pointer
+          ? runtime.convertValue<dynamic>(res)
+          : res.rawResult,
+    );
+  } finally {
+    runtime.dispose();
   }
-  final value = switch (res.rawResult is ffi.Pointer) {
-    true => runtime.convertValue<Map<String, dynamic>>(res),
-    false => Map<String, dynamic>.from(res.rawResult),
-  };
-  return value ?? config;
+}
+
+Map<String, dynamic> parseScriptEvalResult(dynamic rawResult) {
+  if (rawResult is! Map) {
+    throw FormatException(
+      'Script main() must return a config Map, got ${rawResult.runtimeType}',
+    );
+  }
+  return Map<String, dynamic>.from(rawResult);
 }

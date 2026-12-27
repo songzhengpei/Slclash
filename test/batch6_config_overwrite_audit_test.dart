@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
@@ -122,29 +124,31 @@ void main() {
     });
   });
 
-  group('Batch 6 defect reproductions (STAB-031 ~ STAB-034)', () {
-    test('STAB-031: javascript.dart allocates QuickJS runtime without dispose and lacks non-Map guard', () async {
+  group('Batch 6 defect fixes (STAB-031 ~ STAB-034)', () {
+    test('STAB-031: javascript.dart disposes QuickJS runtime in finally and guards non-Map returns with FormatException', () async {
       final source = await File('lib/common/javascript.dart').readAsString();
       expect(source, contains('getJavascriptRuntime()'));
-      // Bug: runtime.dispose() is never called on success or error paths.
-      expect(source, isNot(contains('.dispose(')));
-      // Bug: rawResult is passed straight into Map<String, dynamic>.from without type guard.
-      expect(source, contains('Map<String, dynamic>.from(res.rawResult)'));
+      expect(source, contains('finally'));
+      expect(source, contains('runtime.dispose()'));
 
-      // Also verify resolveScriptSnapshotRuntimeBase propagates script TypeError directly.
+      expect(() => parseScriptEvalResult('not-a-map'), throwsFormatException);
+      expect(() => parseScriptEvalResult(null), throwsFormatException);
+      expect(() => parseScriptEvalResult([1, 2]), throwsFormatException);
+      expect(parseScriptEvalResult({'mode': 'direct'}), {'mode': 'direct'});
+
       await expectLater(
         () => resolveScriptSnapshotRuntimeBase(
           loadSnapshot: () async => 'mode: rule\nrules: []\n'.codeUnits,
           normalizeSnapshot: (_) async => {'mode': 'rule', 'rules': const []},
           fallbackNormalized: () async => {'mode': 'rule', 'rules': const []},
-          evaluateScript: (_) async => Map<String, dynamic>.from('not-a-map' as dynamic),
+          evaluateScript: (_) async => parseScriptEvalResult('not-a-map'),
         ),
-        throwsA(isA<TypeError>()),
+        throwsFormatException,
       );
     });
 
-    test('STAB-032: synthesizeEffectiveConfig throws raw TypeError/NoSuchMethodError on malformed YAML types', () async {
-      // 1) dns is a scalar bool instead of a Map -> NoSuchMethodError on base['dns']?['enable']
+    test('STAB-032: synthesizeEffectiveConfig and makeRealProfileTask handle malformed YAML types cleanly', () async {
+      // 1) dns is a scalar bool instead of a Map -> FormatException
       expect(
         () => synthesizeEffectiveConfig(
           source: {'mode': 'rule', 'dns': false, 'rules': const []},
@@ -153,10 +157,10 @@ void main() {
           defaultUA: 'SlClash/test',
           providerDirectory: tempDir.path,
         ),
-        throwsA(isA<NoSuchMethodError>()),
+        throwsFormatException,
       );
 
-      // 2) dns.nameserver is a String instead of a List -> TypeError
+      // 2) dns.nameserver is a String instead of a List -> FormatException
       expect(
         () => synthesizeEffectiveConfig(
           source: {
@@ -169,62 +173,55 @@ void main() {
           defaultUA: 'SlClash/test',
           providerDirectory: tempDir.path,
         ),
-        throwsA(isA<TypeError>()),
+        throwsFormatException,
       );
 
-      // 3) proxy-providers contains a null entry (empty YAML key) -> TypeError
-      expect(
-        () => synthesizeEffectiveConfig(
-          source: {
-            'mode': 'rule',
-            'proxy-providers': {'empty_sub': null},
-            'rules': const [],
+      // 3) proxy-providers contains a null entry (empty YAML key) -> safely ignored
+      final nullProviderConfig = synthesizeEffectiveConfig(
+        source: {
+          'mode': 'rule',
+          'proxy-providers': {'empty_sub': null},
+          'rules': const [],
+        },
+        patch: defaultClashConfig,
+        appendSystemDns: false,
+        defaultUA: 'SlClash/test',
+        providerDirectory: tempDir.path,
+      );
+      expect(nullProviderConfig.resolved['mode'], 'rule');
+
+      // 4) sniffer.sniff contains a null protocol block -> safely ignored
+      final nullSniffConfig = synthesizeEffectiveConfig(
+        source: {
+          'mode': 'rule',
+          'sniffer': {
+            'sniff': {'HTTP': null},
           },
-          patch: defaultClashConfig,
-          appendSystemDns: false,
-          defaultUA: 'SlClash/test',
-          providerDirectory: tempDir.path,
-        ),
-        throwsA(isA<TypeError>()),
+          'rules': const [],
+        },
+        patch: defaultClashConfig,
+        appendSystemDns: false,
+        defaultUA: 'SlClash/test',
+        providerDirectory: tempDir.path,
       );
+      expect(nullSniffConfig.resolved['sniffer'], isA<Map>());
 
-      // 4) sniffer.sniff contains a null protocol block -> NoSuchMethodError
-      expect(
-        () => synthesizeEffectiveConfig(
-          source: {
-            'mode': 'rule',
-            'sniffer': {
-              'sniff': {'HTTP': null},
-            },
-            'rules': const [],
-          },
-          patch: defaultClashConfig,
-          appendSystemDns: false,
-          defaultUA: 'SlClash/test',
-          providerDirectory: tempDir.path,
-        ),
-        throwsA(isA<NoSuchMethodError>()),
+      // 5) listeners contains a non-Map entry with mixed-port: 0 -> safely ignored
+      final badListenerConfig = synthesizeEffectiveConfig(
+        source: {
+          'mode': 'rule',
+          'mixed-port': 0,
+          'listeners': ['bad-entry'],
+          'rules': const [],
+        },
+        patch: defaultClashConfig,
+        appendSystemDns: false,
+        defaultUA: 'SlClash/test',
+        providerDirectory: tempDir.path,
       );
+      expect(badListenerConfig.resolved['mixed-port'], isA<int>());
 
-      // 5) listeners contains a non-Map entry with mixed-port: 0 -> TypeError
-      expect(
-        () => synthesizeEffectiveConfig(
-          source: {
-            'mode': 'rule',
-            'mixed-port': 0,
-            'listeners': ['bad-entry'],
-            'rules': const [],
-          },
-          patch: defaultClashConfig,
-          appendSystemDns: false,
-          defaultUA: 'SlClash/test',
-          providerDirectory: tempDir.path,
-        ),
-        throwsA(isA<TypeError>()),
-      );
-
-      // 6) makeRealProfileTask rawConfig['rules'] with non-string entry throws TypeError
-      // instead of FormatException('Invalid mode or rules').
+      // 6) makeRealProfileTask rawConfig['rules'] with non-string entry throws FormatException
       await expectLater(
         () => makeRealProfileTask(
           _makeState(
@@ -235,11 +232,11 @@ void main() {
             },
           ),
         ),
-        throwsA(isA<TypeError>()),
+        throwsFormatException,
       );
     });
 
-    test('STAB-033: updateProfiles aborts remaining profiles on first failure and finally clobbers loading state', () async {
+    test('STAB-033: updateProfiles isolates per-profile errors and concurrent updateProfile preserves active loading state', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final prevOverrides = HttpOverrides.current;
       final prevUa = request.userAgent;
@@ -256,6 +253,9 @@ void main() {
         buildNumber: '1',
       );
 
+      await AppLocalizations.load(const Locale('en'));
+      AppPath.useDirectoryForTesting(tempDir);
+      addTearDown(AppPath.resetForTesting);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
 
@@ -263,7 +263,7 @@ void main() {
       final slowHold = Completer<void>();
       server.listen((req) async {
         requestedPaths.add(req.uri.path);
-        if (req.uri.path == '/fail') {
+        if (req.uri.path == '/fail' || req.uri.path == '/second') {
           req.response.statusCode = HttpStatus.internalServerError;
           await req.response.close();
           return;
@@ -308,62 +308,64 @@ void main() {
       globalState.container = container;
       container.read(profilesProvider.notifier).resetFromRestore([p1, p2, p3]);
 
-      // Part A: updateProfiles() stops at p1 and never requests p2.
-      await expectLater(
-        () => container.read(profilesActionProvider.notifier).updateProfiles(),
-        throwsA(anything),
-      );
-      expect(requestedPaths, ['/fail']);
-      expect(requestedPaths, isNot(contains('/second')));
+      // Part A: updateProfiles() isolates p1 failure and still requests p2.
+      slowHold.complete();
+      await container.read(profilesActionProvider.notifier).updateProfiles();
+      expect(requestedPaths, containsAllInOrder(['/fail', '/second']));
 
-      // Part B: concurrent updateProfile(showLoading: true) gets its loading flag
-      // cleared prematurely by an older superseded update's unconditional finally.
-      final p3Fail = Profile(
-        id: 903,
-        label: 'RaceSub',
-        url: '$baseUrl/fail',
-        autoUpdateDuration: defaultUpdateDuration,
-      );
-      container.read(profilesProvider.notifier).resetFromRestore([p3]);
+      // Part B: concurrent updateProfile(showLoading: true) keeps loading state active
+      // even when a separate showLoading: false update finishes with an error.
+      final nextHold = Completer<void>();
+      final server2 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server2.close(force: true));
+      server2.listen((req) async {
+        if (req.uri.path == '/fail') {
+          req.response.statusCode = HttpStatus.internalServerError;
+          await req.response.close();
+          return;
+        }
+        await nextHold.future;
+        req.response.statusCode = HttpStatus.internalServerError;
+        await req.response.close();
+      });
+      final baseUrl2 = 'http://127.0.0.1:${server2.port}';
+      final p3Slow = p3.copyWith(url: '$baseUrl2/slow');
+      final p3Fail = p3.copyWith(url: '$baseUrl2/fail');
+      container.read(profilesProvider.notifier).resetFromRestore([p3Slow]);
       final sub = container.listen(
-        isUpdatingProvider(p3.updatingKey),
+        isUpdatingProvider(p3Slow.updatingKey),
         (_, _) {},
       );
       addTearDown(sub.close);
 
-      // Start update #1 (will block on /slow, then fail after being superseded)
       final first = container
           .read(profilesActionProvider.notifier)
-          .updateProfile(p3, showLoading: true, publishInput: false);
+          .updateProfile(p3Slow, showLoading: true, publishInput: false);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(container.read(isUpdatingProvider(p3.updatingKey)), isTrue);
+      expect(container.read(isUpdatingProvider(p3Slow.updatingKey)), isTrue);
 
-      // Start update #2 (supersedes update #1) with showLoading: true,
-      // while #2 is still in flight on /slow.
       final second = container
           .read(profilesActionProvider.notifier)
-          .updateProfile(p3, showLoading: true, publishInput: false);
+          .updateProfile(p3Slow, showLoading: true, publishInput: false);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(container.read(isUpdatingProvider(p3.updatingKey)), isTrue);
+      expect(container.read(isUpdatingProvider(p3Slow.updatingKey)), isTrue);
 
-      // Now even a separate showLoading: false update finishing on the same key
-      // clears isUpdatingProvider to false!
       final silent = container
           .read(profilesActionProvider.notifier)
           .updateProfile(p3Fail, showLoading: false, publishInput: true);
       await expectLater(silent, throwsA(anything));
-      // Bug: loading spinner for the active in-flight update is now falsely false.
-      expect(container.read(isUpdatingProvider(p3.updatingKey)), isFalse);
+      expect(container.read(isUpdatingProvider(p3Slow.updatingKey)), isTrue);
 
-      slowHold.complete();
+      nextHold.complete();
       final r1 = await first;
       final r2 = await second;
       expect(r1, ProfileSourceMutationOutcome.superseded);
       expect(r2, ProfileSourceMutationOutcome.superseded);
+      expect(container.read(isUpdatingProvider(p3Slow.updatingKey)), isFalse);
     });
 
-    test('STAB-034: addedRules with MATCH placeholder retains invalid literal MATCH target when profile lacks MATCH rule', () async {
-      final res = await makeRealProfileTask(
+    test('STAB-034: addedRules with MATCH placeholder falls back to first select group or DIRECT when profile lacks MATCH rule', () async {
+      final withSelectGroup = await makeRealProfileTask(
         _makeState(
           profilesPath: tempDir.path,
           rawConfig: {
@@ -376,15 +378,30 @@ void main() {
                 'proxies': ['DIRECT'],
               },
             ],
-            // No MATCH fallback rule in subscription.
             'rules': ['DOMAIN,a.com,DIRECT'],
           },
           addedRules: [Rule.parse('DOMAIN,custom.example.com,MATCH')],
         ),
       );
 
-      // Bug: 'MATCH' is emitted verbatim as the proxy target, which Mihomo rejects.
-      expect(res.a, contains('DOMAIN,custom.example.com,MATCH'));
+      expect(withSelectGroup.a, contains('DOMAIN,custom.example.com,Proxy'));
+      expect(withSelectGroup.a, isNot(contains('DOMAIN,custom.example.com,MATCH')));
+
+      final withoutGroups = await makeRealProfileTask(
+        _makeState(
+          profilesPath: tempDir.path,
+          rawConfig: {
+            'mode': 'rule',
+            'proxies': const [],
+            'proxy-groups': const [],
+            'rules': ['DOMAIN,a.com,DIRECT'],
+          },
+          addedRules: [Rule.parse('DOMAIN,custom.example.com,MATCH')],
+        ),
+      );
+
+      expect(withoutGroups.a, contains('DOMAIN,custom.example.com,DIRECT'));
+      expect(withoutGroups.a, isNot(contains('DOMAIN,custom.example.com,MATCH')));
     });
   });
 }

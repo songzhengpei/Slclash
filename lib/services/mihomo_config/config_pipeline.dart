@@ -99,7 +99,12 @@ EffectiveConfig synthesizeEffectiveConfig({
 }) {
   final base = profileBase(source, normalized);
   final config = Map<String, dynamic>.of(base);
-  final automatic = base['dns']?['enable'] != true;
+  final rawBaseDns = base['dns'];
+  if (rawBaseDns != null && rawBaseDns is! Map) {
+    throw const FormatException('Invalid dns');
+  }
+  final supplied = rawBaseDns as Map?;
+  final automatic = supplied?['enable'] != true;
   final defaults = _defaults(patch.tun, defaultUA, automatic);
   final origins = <String, FieldSource>{};
   final mergedMaps = <String>{};
@@ -116,8 +121,10 @@ EffectiveConfig synthesizeEffectiveConfig({
   _fill(config, defaults);
   // Only mark values that the mobile client actively supplies.
   if (base['ipv6'] == null) origins['ipv6'] = FieldSource.appDefault;
-  final dns = config['dns'] as Map;
-  final supplied = base['dns'] as Map?;
+  final dns = config['dns'];
+  if (dns is! Map) {
+    throw const FormatException('Invalid dns');
+  }
   if (automatic) {
     dns['enable'] = true;
     origins['dns.enable'] = FieldSource.appDefault;
@@ -128,7 +135,12 @@ EffectiveConfig synthesizeEffectiveConfig({
   if (supplied?['enhanced-mode'] == null) {
     origins['dns.enhanced-mode'] = FieldSource.appDefault;
   }
-  if (supplied?['nameserver'] == null || (dns['nameserver'] as List).isEmpty) {
+  final initialNameserver = dns['nameserver'];
+  if (initialNameserver is! List ||
+      initialNameserver.any((item) => item is! String)) {
+    throw const FormatException('Invalid dns.nameserver');
+  }
+  if (supplied?['nameserver'] == null || initialNameserver.isEmpty) {
     dns['nameserver'] = defaults['dns']['nameserver'];
     origins['dns.nameserver'] = FieldSource.appDefault;
   }
@@ -137,7 +149,14 @@ EffectiveConfig synthesizeEffectiveConfig({
     final path = key.split('.');
     Map parent = config;
     for (final part in path.take(path.length - 1)) {
-      parent = parent[part] ??= <String, dynamic>{};
+      final child = parent[part];
+      if (child is Map) {
+        parent = child;
+      } else if (child == null) {
+        parent = parent[part] = <String, dynamic>{};
+      } else {
+        throw FormatException('Invalid $part');
+      }
     }
     parent[path.last] = toPlainDartStructure(value);
     origins[key] = origin;
@@ -175,9 +194,18 @@ EffectiveConfig synthesizeEffectiveConfig({
     if (text != null) merge(config, parseMihomoSourceConfig(text), '');
   }
 
+  final effectiveDns = config['dns'];
+  if (effectiveDns is! Map) {
+    throw const FormatException('Invalid dns');
+  }
+  final effectiveNameserver = effectiveDns['nameserver'];
+  if (effectiveNameserver is! List ||
+      effectiveNameserver.any((item) => item is! String)) {
+    throw const FormatException('Invalid dns.nameserver');
+  }
   final configured = <String, dynamic>{
-    'dns.ipv6': config['dns']['ipv6'],
-    'dns.nameserver': config['dns']['nameserver'],
+    'dns.ipv6': effectiveDns['ipv6'],
+    'dns.nameserver': effectiveNameserver,
     for (final key in ['mixed-port', 'external-controller']) key: config[key],
   };
   void lock(String key, dynamic value) {
@@ -196,8 +224,14 @@ EffectiveConfig synthesizeEffectiveConfig({
     'proxy-providers': 'proxies',
     'rule-providers': 'rules',
   }.entries) {
-    for (final provider in (config[entry.key] as Map? ?? const {}).entries) {
-      final item = provider.value as Map;
+    final rawProviders = config[entry.key];
+    if (rawProviders == null) continue;
+    if (rawProviders is! Map) {
+      throw FormatException('Invalid ${entry.key}');
+    }
+    for (final provider in rawProviders.entries) {
+      final item = provider.value;
+      if (item is! Map) continue;
       final url = item['url'];
       if (item['type'] == 'http' && url is String) {
         item['path'] = p.join(providerDirectory, entry.value, url.toMd5());
@@ -232,8 +266,9 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   alignDnsIpv6WithCore(config, coreIpv6: coreIpv6);
   if (appendSystemDns) {
-    final servers = List<String>.from(config['dns']['nameserver'] as List);
-    config['dns']['nameserver'] = [
+    final targetDns = config['dns'] as Map;
+    final servers = List<String>.from(targetDns['nameserver'] as List);
+    targetDns['nameserver'] = [
       ...servers.where((s) => s != 'system://'),
       'system://',
     ];
@@ -258,10 +293,14 @@ EffectiveConfig synthesizeEffectiveConfig({
       origins['mixed-port'] = FieldSource.appDefault;
     }
   }
-  final sniff = config['sniffer']?['sniff'];
+  final sniffer = config['sniffer'];
+  if (sniffer != null && sniffer is! Map) {
+    throw const FormatException('Invalid sniffer');
+  }
+  final sniff = (sniffer as Map?)?['sniff'];
   if (sniff is Map) {
     for (final item in sniff.values) {
-      if (item['ports'] is List) {
+      if (item is Map && item['ports'] is List) {
         item['ports'] = [for (final port in item['ports']) '$port'];
       }
     }
@@ -296,10 +335,21 @@ int _freePort(MihomoConfigMap config) {
   ]) {
     reserve(config[key]);
   }
-  reserve(config['dns']?['listen']);
-  reserve(config['tuic-server']?['listen']);
-  for (final listener in config['listeners'] as List? ?? const []) {
-    reserve(listener['port']);
+  final dns = config['dns'];
+  if (dns is Map) {
+    reserve(dns['listen']);
+  }
+  final tuicServer = config['tuic-server'];
+  if (tuicServer is Map) {
+    reserve(tuicServer['listen']);
+  }
+  final listeners = config['listeners'];
+  if (listeners is List) {
+    for (final listener in listeners) {
+      if (listener is Map) {
+        reserve(listener['port']);
+      }
+    }
   }
   for (var port = defaultMixedPort; port <= 65535; port++) {
     if (!occupied.contains(port)) return port;

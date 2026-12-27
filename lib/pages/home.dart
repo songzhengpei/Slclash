@@ -82,13 +82,17 @@ class _HomePageState extends State<HomePage> {
                 },
               );
               if (isMobile) {
+                final brightness = Theme.of(context).brightness;
+                final iconBrightness = brightness == Brightness.dark
+                    ? Brightness.light
+                    : Brightness.dark;
                 return AnnotatedRegion<SystemUiOverlayStyle>(
                   value: SystemUiOverlayStyle(
                     statusBarColor: surge.background,
-                    statusBarIconBrightness: Brightness.dark,
-                    statusBarBrightness: Brightness.light,
+                    statusBarIconBrightness: iconBrightness,
+                    statusBarBrightness: brightness,
                     systemNavigationBarColor: surge.background,
-                    systemNavigationBarIconBrightness: Brightness.dark,
+                    systemNavigationBarIconBrightness: iconBrightness,
                     systemNavigationBarDividerColor: surge.separator,
                   ),
                   child: Stack(

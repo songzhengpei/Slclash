@@ -60,12 +60,19 @@ class GlobalState {
   VpnState? lastVpnState;
   bool isAttach = false;
 
-  final Future<void> Function()? _initializeOverride;
+  final Future<bool> Function()? _initializeOverride;
 
   GlobalState._internal() : _initializeOverride = null;
 
   @visibleForTesting
   GlobalState.test(Future<void> Function() initialize)
+    : _initializeOverride = (() async {
+        await initialize();
+        return true;
+      });
+
+  @visibleForTesting
+  GlobalState.testWithResult(Future<bool> Function() initialize)
     : _initializeOverride = initialize;
 
   factory GlobalState() {
@@ -418,7 +425,10 @@ class GlobalState {
     try {
       final future = (_initializeOverride ?? _initApp)();
       _attachFuture = future;
-      await future;
+      final attached = await future;
+      if (!attached) {
+        return;
+      }
       isAttach = true;
       diagnostics.record(
         DiagnosticEvent.appReady,
@@ -435,7 +445,7 @@ class GlobalState {
     }
   }
 
-  Future<void> _initApp() async {
+  Future<bool> _initApp() async {
     FlutterError.onError = (details) {
       BetaDiagnostics.scope().recordIncident(DiagnosticEvent.appFrameworkError);
       commonPrint.log(
@@ -443,10 +453,10 @@ class GlobalState {
         logLevel: LogLevel.warning,
       );
     };
+    if (!await _handleFailedPreference()) return false;
+    if (!await handleDisclaimer()) return false;
     container.read(profilesActionProvider.notifier).autoUpdateProfiles();
     container.read(commonActionProvider.notifier).autoCheckUpdate();
-    await _handleFailedPreference();
-    if (!await handleDisclaimer()) return;
     // Hydrate proxy groups snapshot before core init for instant first paint
     await container
         .read(proxiesActionProvider.notifier)
@@ -456,10 +466,11 @@ class GlobalState {
     StartupTrace.mark('setupAction.initStatus');
     container.read(initProvider.notifier).value = true;
     StartupTrace.finish('main_ready');
+    return true;
   }
 
-  Future<void> _handleFailedPreference() async {
-    if (await preferences.isInit) return;
+  Future<bool> _handleFailedPreference() async {
+    if (await preferences.isInit) return true;
     BetaDiagnostics.record(DiagnosticEvent.appPreferenceCorrupt);
     final res = await showMessage(
       title: currentAppLocalizations.tip,
@@ -472,6 +483,7 @@ class GlobalState {
       await file.safeDelete();
     }
     await container.read(systemActionProvider.notifier).handleExit();
+    return false;
   }
 
   Future<bool> showDisclaimer() async {

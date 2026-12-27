@@ -39,8 +39,31 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<String> _validateSource(String path) =>
       _withSourceCore(() => coreController.validateConfig(path));
+  final Map<String, Set<ProfileSourceMutationToken>> _activeLoadingUpdates = {};
+
+  void _beginLoading(String updatingKey, ProfileSourceMutationToken token) {
+    final active = _activeLoadingUpdates.putIfAbsent(updatingKey, () => {});
+    active.add(token);
+    if (ref.mounted) {
+      ref.read(isUpdatingProvider(updatingKey).notifier).value = true;
+    }
+  }
+
+  void _endLoading(String updatingKey, ProfileSourceMutationToken token) {
+    final active = _activeLoadingUpdates[updatingKey];
+    if (active == null || !active.remove(token)) return;
+    if (active.isEmpty) {
+      _activeLoadingUpdates.remove(updatingKey);
+      if (ref.mounted) {
+        ref.read(isUpdatingProvider(updatingKey).notifier).value = false;
+      }
+    }
+  }
+
   @override
-  void build() {}
+  void build() {
+    ref.onDispose(_activeLoadingUpdates.clear);
+  }
 
   void updateSelectedMapEntryForProfile(
     int profileId,
@@ -137,9 +160,16 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<void> updateProfiles() async {
-    for (final profile in ref.read(profilesProvider)) {
+    for (final profile in List<Profile>.of(ref.read(profilesProvider))) {
       if (profile.type == ProfileType.file) continue;
-      await updateProfile(profile, publishInput: false);
+      try {
+        await updateProfile(profile, publishInput: false);
+      } catch (e, s) {
+        commonPrint.log(
+          'updateProfiles failed for ${profile.label}: $e\n$s',
+          logLevel: LogLevel.warning,
+        );
+      }
     }
   }
 
@@ -164,7 +194,7 @@ class ProfilesAction extends _$ProfilesAction {
     var event = DiagnosticEvent.profileCancelled;
     try {
       if (showLoading) {
-        ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = true;
+        _beginLoading(profile.updatingKey, token);
       }
       late final ProfileSourceResponse response;
       try {
@@ -254,7 +284,9 @@ class ProfilesAction extends _$ProfilesAction {
       rethrow;
     } finally {
       trace.finish(event);
-      ref.read(isUpdatingProvider(profile.updatingKey).notifier).value = false;
+      if (showLoading) {
+        _endLoading(profile.updatingKey, token);
+      }
     }
   }
 

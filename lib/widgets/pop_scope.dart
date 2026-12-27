@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:fl_clash/providers/app.dart';
-import 'package:fl_clash/state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -54,19 +53,30 @@ class SystemBackBlock extends ConsumerStatefulWidget {
 }
 
 class _SystemBackBlockState extends ConsumerState<SystemBackBlock> {
+  BackBlock? _backBlock;
+  bool _blocked = false;
+
   @override
   void initState() {
     super.initState();
+    _backBlock = ref.read(backBlockProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      globalState.container.read(backBlockProvider.notifier).backBlock();
+      if (!mounted || _blocked) return;
+      _blocked = true;
+      _backBlock?.backBlock();
     });
   }
 
   @override
   void dispose() {
+    final backBlock = _backBlock;
+    final wasBlocked = _blocked;
+    _blocked = false;
+    _backBlock = null;
     super.dispose();
+    if (!wasBlocked || backBlock == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      globalState.container.read(backBlockProvider.notifier).unBackBlock();
+      backBlock.unBackBlock();
     });
   }
 

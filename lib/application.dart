@@ -265,7 +265,7 @@ class ApplicationState extends ConsumerState<Application> {
         StartupTrace.mark('globalState.attach.begin');
         await globalState.attach();
         StartupTrace.mark('globalState.attach');
-        if (!mounted) return;
+        if (!mounted || !globalState.isAttach) return;
         // The application owns the listener. Closing the settings page keeps
         // MCP running, while disposal releases the auto-disposed provider.
         ref.listenManual(mcpControllerProvider, (_, _) {});
@@ -274,6 +274,7 @@ class ApplicationState extends ConsumerState<Application> {
         exit(0);
       }
       await _showChangelogAfterUpdate();
+      if (!mounted) return;
       _autoUpdateProfilesTask();
       _initLink();
       app?.initShortcuts();
@@ -309,24 +310,35 @@ class ApplicationState extends ConsumerState<Application> {
     }
   }
 
+  @visibleForTesting
+  static TextSpan buildInstallConfigMessageSpan(
+    BuildContext context,
+    String url,
+  ) {
+    final themeContext = globalState.navigatorKey.currentContext ?? context;
+    final primary = Theme.of(themeContext).colorScheme.primary;
+    return TextSpan(
+      children: [
+        TextSpan(text: currentAppLocalizations.doYouWantToPass),
+        TextSpan(
+          text: ' ${Uri.parse(url).host} ',
+          style: TextStyle(
+            color: primary,
+            decoration: TextDecoration.underline,
+            decorationColor: primary,
+          ),
+        ),
+        TextSpan(text: currentAppLocalizations.createProfile),
+      ],
+    );
+  }
+
   void _initLink() {
     linkManager.initAppLinksListen((link) async {
+      if (!mounted || globalState.navigatorKey.currentContext == null) return;
       final res = await globalState.showMessage(
         title: currentAppLocalizations.addProfile,
-        message: TextSpan(
-          children: [
-            TextSpan(text: currentAppLocalizations.doYouWantToPass),
-            TextSpan(
-              text: ' ${Uri.parse(link.url).host} ',
-              style: context.typography.body.copyWith(
-                color: context.colorScheme.primary,
-                decoration: TextDecoration.underline,
-                decorationColor: context.colorScheme.primary,
-              ),
-            ),
-            TextSpan(text: currentAppLocalizations.createProfile),
-          ],
-        ),
+        message: buildInstallConfigMessageSpan(context, link.url),
       );
       if (res != true) return;
       if (!mounted) return;
@@ -337,11 +349,23 @@ class ApplicationState extends ConsumerState<Application> {
   }
 
   void _autoUpdateProfilesTask() {
+    _autoUpdateProfilesTaskTimer?.cancel();
     _autoUpdateProfilesTaskTimer = Timer(const Duration(minutes: 20), () async {
+      if (!mounted) return;
       StartupTrace.mark('profile_auto_update_begin');
-      await ref.read(profilesActionProvider.notifier).autoUpdateProfiles();
-      StartupTrace.mark('profile_auto_update_end');
-      _autoUpdateProfilesTask();
+      try {
+        await ref.read(profilesActionProvider.notifier).autoUpdateProfiles();
+      } catch (e, s) {
+        commonPrint.log(
+          'autoUpdateProfiles task failed: $e\n$s',
+          logLevel: LogLevel.warning,
+        );
+      } finally {
+        StartupTrace.mark('profile_auto_update_end');
+        if (mounted) {
+          _autoUpdateProfilesTask();
+        }
+      }
     });
   }
 
@@ -422,6 +446,7 @@ class ApplicationState extends ConsumerState<Application> {
     );
     linkManager.destroy();
     _autoUpdateProfilesTaskTimer?.cancel();
+    _autoUpdateProfilesTaskTimer = null;
     super.dispose();
   }
 }

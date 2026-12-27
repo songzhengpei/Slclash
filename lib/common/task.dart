@@ -110,41 +110,32 @@ Future<EffectiveConfig> _makeRealProfileTask(
   final addedRules = data.addedRules;
   List<String> rules = [];
   if (data.rules.isEmpty) {
-    if (rawConfig['rules'] != null) {
-      rules = List<String>.from(rawConfig['rules']);
+    final rawRules = rawConfig['rules'];
+    if (rawRules != null) {
+      if (rawRules is! List || rawRules.any((item) => item is! String)) {
+        throw const FormatException('Invalid mode or rules');
+      }
+      rules = List<String>.from(rawRules);
     }
     if (addedRules.isNotEmpty) {
       final hasMatchPlaceholder = addedRules.any(
         (item) => item.ruleTarget?.toUpperCase() == 'MATCH',
       );
-      String? replacementTarget;
-
-      if (hasMatchPlaceholder) {
-        for (int i = rules.length - 1; i >= 0; i--) {
-          final parsed = Rule.parse(rules[i]);
-          if (parsed.ruleAction == RuleAction.MATCH) {
-            final target = parsed.ruleTarget;
-            if (target != null && target.isNotEmpty) {
-              replacementTarget = target;
-              break;
-            }
-          }
-        }
-      }
+      final replacementTarget = hasMatchPlaceholder
+          ? _resolveMatchPlaceholderTarget(
+              rules,
+              data.proxyGroups,
+              rawConfig['proxy-groups'],
+            )
+          : null;
       final List<String> finalAddedRules;
-
-      if (replacementTarget?.isNotEmpty == true) {
-        finalAddedRules = [];
-        for (int i = 0; i < addedRules.length; i++) {
-          final parsed = addedRules[i];
-          if (parsed.ruleTarget?.toUpperCase() == 'MATCH') {
-            finalAddedRules.add(
-              parsed.copyWith(ruleTarget: replacementTarget).rawValue,
-            );
-          } else {
-            finalAddedRules.add(addedRules[i].rawValue);
-          }
-        }
+      if (replacementTarget != null) {
+        finalAddedRules = [
+          for (final parsed in addedRules)
+            parsed.ruleTarget?.toUpperCase() == 'MATCH'
+                ? parsed.copyWith(ruleTarget: replacementTarget).rawValue
+                : parsed.rawValue,
+        ];
       } else {
         finalAddedRules = addedRules.map((e) => e.rawValue).toList();
       }
@@ -180,6 +171,41 @@ Future<EffectiveConfig> _makeRealProfileTask(
     scopeKey: scopeKey,
     overrides: overrides,
   );
+}
+
+String _resolveMatchPlaceholderTarget(
+  List<String> rules,
+  List<ProxyGroup> customGroups,
+  dynamic rawGroups,
+) {
+  for (int i = rules.length - 1; i >= 0; i--) {
+    final parsed = Rule.parse(rules[i]);
+    if (parsed.ruleAction == RuleAction.MATCH) {
+      final target = parsed.ruleTarget;
+      if (target != null &&
+          target.isNotEmpty &&
+          target.toUpperCase() != 'MATCH') {
+        return target;
+      }
+    }
+  }
+  if (customGroups.isNotEmpty) {
+    for (final group in customGroups) {
+      if (group.type == GroupType.Selector && group.name.isNotEmpty) {
+        return group.name;
+      }
+    }
+  } else if (rawGroups is List) {
+    for (final group in rawGroups) {
+      if (group is Map &&
+          group['type'] == GroupType.Selector.value &&
+          group['name'] is String &&
+          (group['name'] as String).isNotEmpty) {
+        return group['name'] as String;
+      }
+    }
+  }
+  return 'DIRECT';
 }
 
 Future<List<String>> shakingProfileTask(

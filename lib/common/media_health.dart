@@ -66,9 +66,18 @@ class MediaHealthStats {
       score = 0,
       recentFiveClean = true;
 
-  factory MediaHealthStats.fromSamples(List<MediaHealthSample> samples) {
-    if (samples.isEmpty) return const MediaHealthStats.empty();
-    final sorted = [...samples]
+  factory MediaHealthStats.fromSamples(
+    List<MediaHealthSample> samples, {
+    DateTime? now,
+  }) {
+    final cutoff = (now ?? DateTime.now())
+        .subtract(cacheTTLHealth)
+        .millisecondsSinceEpoch;
+    final recentSamples = samples
+        .where((sample) => sample.checkedAt >= cutoff)
+        .toList();
+    if (recentSamples.isEmpty) return const MediaHealthStats.empty();
+    final sorted = recentSamples
       ..sort((a, b) => a.checkedAt.compareTo(b.checkedAt));
     final delays =
         sorted

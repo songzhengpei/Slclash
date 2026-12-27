@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:fl_clash/enum/enum.dart';
 
 import 'print.dart';
 import 'subscription_link.dart';
@@ -21,11 +22,19 @@ class LinkManager {
   ) async {
     commonPrint.log('initAppLinksListen');
     destroy();
-    subscription = _appLinks.uriLinkStream.listen((uri) {
-      if (uri.host != 'install-config') return;
-      final link = SubscriptionLink.parse(uri.toString());
-      if (link != null) installConfigCallBack(link);
-    });
+    subscription = _appLinks.uriLinkStream.listen(
+      (uri) {
+        if (uri.host != 'install-config') return;
+        final link = SubscriptionLink.parse(uri.toString());
+        if (link != null) installConfigCallBack(link);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        commonPrint.log(
+          'appLinks stream error: $error',
+          logLevel: LogLevel.warning,
+        );
+      },
+    );
   }
 
   void destroy() {

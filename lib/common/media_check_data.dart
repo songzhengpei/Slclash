@@ -198,21 +198,47 @@ class MediaCheckCache {
     return MediaCheckCache(entries: nextEntries);
   }
 
-  /// Remove entries where every mode is expired and no health samples remain.
-  MediaCheckCache purgeExpired() {
-    final nextEntries = Map<String, MediaCheckCacheEntry>.from(entries);
-    final keysToRemove = <String>[];
-    for (final entry in nextEntries.entries) {
+  /// Remove expired samples and entries where no non-expired mode or sample remains.
+  MediaCheckCache purgeExpired([DateTime? now]) {
+    final currentTime = now ?? DateTime.now();
+    final cutoff = currentTime.subtract(cacheTTLHealth).millisecondsSinceEpoch;
+    final nextEntries = <String, MediaCheckCacheEntry>{};
+    for (final entry in entries.entries) {
       final e = entry.value;
-      final allExpired = e.modeTimes.keys.every(
-        (mode) => e.isModeExpired(mode),
-      );
-      if (allExpired && e.samples.isEmpty) {
-        keysToRemove.add(entry.key);
+      final validSamples = e.samples
+          .where((sample) => sample.checkedAt >= cutoff)
+          .toList();
+      final nextModeTimes = <String, int>{};
+      for (final modeEntry in e.modeTimes.entries) {
+        final mode = modeEntry.key;
+        if (mode == 'health') {
+          if (validSamples.isNotEmpty) {
+            nextModeTimes[mode] = validSamples
+                .map((sample) => sample.checkedAt)
+                .reduce(math.max);
+          }
+        } else if (!e.isModeExpired(mode)) {
+          nextModeTimes[mode] = modeEntry.value;
+        }
       }
-    }
-    for (final key in keysToRemove) {
-      nextEntries.remove(key);
+      if (nextModeTimes.isEmpty && validSamples.isEmpty) {
+        continue;
+      }
+      final samplesChanged = validSamples.length != e.samples.length;
+      final modesChanged = nextModeTimes.length != e.modeTimes.length;
+      if (!samplesChanged && !modesChanged) {
+        nextEntries[entry.key] = e;
+      } else {
+        final healthCleared = validSamples.isEmpty && e.samples.isNotEmpty;
+        nextEntries[entry.key] = e.copyWith(
+          samples: validSamples,
+          modeTimes: nextModeTimes,
+          observeCooldownUntil: healthCleared ? 0 : e.observeCooldownUntil,
+          observeBadStreak: healthCleared ? 0 : e.observeBadStreak,
+          observeSlowStreak: healthCleared ? 0 : e.observeSlowStreak,
+          observeLastReason: healthCleared ? '' : e.observeLastReason,
+        );
+      }
     }
     return MediaCheckCache(entries: nextEntries);
   }

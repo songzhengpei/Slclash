@@ -138,7 +138,8 @@ class Database extends _$Database {
     List<ProxyGroup> proxyGroups, {
     bool isOverride = false,
   }) async {
-    if (profiles.isNotEmpty ||
+    if (isOverride ||
+        profiles.isNotEmpty ||
         scripts.isNotEmpty ||
         rules.isNotEmpty ||
         links.isNotEmpty ||
@@ -189,11 +190,15 @@ class Database extends _$Database {
     List<ProfileRuleLink> links = const [],
     bool isOverride = false,
   }) async {
-    if (profiles.isEmpty && scripts.isEmpty && rules.isEmpty && links.isEmpty) {
+    if (!isOverride &&
+        profiles.isEmpty &&
+        scripts.isEmpty &&
+        rules.isEmpty &&
+        links.isEmpty) {
       return;
     }
     await batch((b) {
-      if (profiles.isNotEmpty) {
+      if (profiles.isNotEmpty || isOverride) {
         if (isOverride) {
           profilesDao.setAllWithBatch(b, profiles);
         } else {
@@ -213,7 +218,7 @@ class Database extends _$Database {
           );
         }
       }
-      if (rules.isNotEmpty && links.isNotEmpty) {
+      if (rules.isNotEmpty || links.isNotEmpty) {
         if (isOverride) {
           rulesDao.restoreWithBatch(b, rules, links);
         } else {
@@ -229,6 +234,13 @@ class Database extends _$Database {
         }
       }
     });
+    if (isOverride) {
+      await proxyGroupsSnapshotsDao.deleteAllSnapshots();
+    } else if (profiles.isNotEmpty) {
+      await proxyGroupsSnapshotsDao.deleteSnapshots(
+        profiles.map((e) => e.id),
+      );
+    }
   }
 
   Future<void> setProfileCustomData(
