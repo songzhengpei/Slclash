@@ -18,6 +18,14 @@ class ContextMenuControllerImpl implements SelectionToolbarController {
     _removeOverLayEntry();
   }
 
+  void _scheduleRemoveOverlayEntry(OverlayEntry entry) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_overlayEntry, entry)) {
+        _removeOverLayEntry();
+      }
+    });
+  }
+
   @override
   void show({
     required context,
@@ -28,7 +36,8 @@ class ContextMenuControllerImpl implements SelectionToolbarController {
     required ValueNotifier<bool> visibility,
   }) {
     _removeOverLayEntry();
-    _overlayEntry ??= OverlayEntry(
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
       builder: (context) => CodeEditorTapRegion(
         child: ValueListenableBuilder(
           valueListenable: controller,
@@ -59,14 +68,13 @@ class ContextMenuControllerImpl implements SelectionToolbarController {
                   onPressed: controller.selectAll,
                 ),
             ];
-            if (_isFirstRender) {
-              _isFirstRender = false;
-            } else if (controller.selectedText.isEmpty) {
-              _removeOverLayEntry();
-            }
-            if (menus.isEmpty) {
-              _removeOverLayEntry();
-              return const SizedBox();
+            final shouldRemove = _isFirstRender
+                ? false
+                : controller.selectedText.isEmpty;
+            _isFirstRender = false;
+            if (shouldRemove || menus.isEmpty) {
+              _scheduleRemoveOverlayEntry(entry);
+              return const SizedBox.shrink();
             }
             return TextSelectionToolbar(
               anchorAbove: anchors.primaryAnchor,
@@ -95,7 +103,8 @@ class ContextMenuControllerImpl implements SelectionToolbarController {
         ),
       ),
     );
-    Overlay.of(context).insert(_overlayEntry!);
+    _overlayEntry = entry;
+    Overlay.of(context).insert(entry);
   }
 }
 

@@ -25,9 +25,13 @@ class EditProxiesView extends ConsumerStatefulWidget {
 
 class _EditProxiesViewState extends ConsumerState<EditProxiesView>
     with UniqueKeyStateMixin {
+  late final ProviderContainer _container;
+  final Set<String> _pendingRemovals = {};
+
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
     ref.listenManual(itemsProvider(key), (prev, next) {
       if (!const SetEquality().equals(prev, next)) {
         _handleRealRemove();
@@ -42,6 +46,7 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
   }
 
   void _handleRemove(String proxyName) {
+    _pendingRemovals.add(proxyName);
     ref.read(itemsProvider(key).notifier).update((state) {
       final newSet = Set.from(state);
       newSet.add(proxyName);
@@ -49,19 +54,38 @@ class _EditProxiesViewState extends ConsumerState<EditProxiesView>
     });
   }
 
+  void _applyRemovals(Set<String> items) {
+    if (items.isEmpty || !_container.exists(proxyGroupProvider)) return;
+    _container.read(proxyGroupProvider.notifier).update((state) {
+      final newProxies = List<String>.from(state.proxies ?? []);
+      newProxies.removeWhere(items.contains);
+      return state.copyWith(proxies: newProxies);
+    });
+  }
+
+  void _flushRemovals() {
+    final pending = Set<String>.from(_pendingRemovals);
+    _pendingRemovals.clear();
+    _applyRemovals(pending);
+    if (!mounted) return;
+    ref.read(itemsProvider(key).notifier).update((_) => <dynamic>{});
+  }
+
   void _handleRealRemove() {
-    debouncer.call('EditProxiesViewState_handleRealRemove', () {
-      if (!ref.context.mounted) {
-        return;
-      }
-      final dismissItems = ref.read(itemsProvider(key));
-      ref.read(proxyGroupProvider.notifier).update((state) {
-        final newProxies = List<String>.from(state.proxies ?? []);
-        newProxies.removeWhere((state) => dismissItems.contains(state));
-        return state.copyWith(proxies: newProxies);
-      });
-      ref.read(itemsProvider(key).notifier).update((state) => <dynamic>{});
+    debouncer.call('${key}_handleRealRemove', () {
+      _flushRemovals();
     }, duration: SurgeMotion.container);
+  }
+
+  @override
+  void dispose() {
+    debouncer.cancel('${key}_handleRealRemove');
+    final remaining = Set<String>.from(_pendingRemovals);
+    _pendingRemovals.clear();
+    if (remaining.isNotEmpty) {
+      Future.microtask(() => _applyRemovals(remaining));
+    }
+    super.dispose();
   }
 
   Widget _buildItem({

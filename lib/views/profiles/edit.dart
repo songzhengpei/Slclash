@@ -69,8 +69,8 @@ class _EditProfileViewState extends State<EditProfileView> {
   Future<void> _handleConfirm() async {
     if (!_formKey.currentState!.validate()) return;
     var profile = widget.profile.copyWith(
-      url: _urlController.text,
-      label: _labelController.text,
+      url: _urlController.text.trim(),
+      label: _labelController.text.trim(),
       autoUpdate: _autoUpdate,
       autoUpdateDuration: profileUpdateDuration(
         enabled: _autoUpdate && widget.profile.type == ProfileType.url,
@@ -93,10 +93,15 @@ class _EditProfileViewState extends State<EditProfileView> {
           profile = profile.copyWith(autoUpdate: false);
         }
       }
-      await profilesAction.replaceProfileSource(profile, _fileData!);
+      final outcome = await globalState.safeRun(
+        () => profilesAction.replaceProfileSource(profile, _fileData!),
+        silence: false,
+      );
+      if (outcome == null) return;
     } else if (!hasUpdate) {
       profilesAction.putProfile(profile);
     } else {
+      profilesAction.putProfile(profile.copyWith(url: widget.profile.url));
       globalState.safeRun(() async {
         await Future.delayed(commonDuration);
         if (hasUpdate) {
@@ -121,7 +126,10 @@ class _EditProfileViewState extends State<EditProfileView> {
       final message = await coreController.validateConfigWithData(data);
       return message;
     }, silence: false);
-    if (message?.isNotEmpty == true) {
+    if (message == null) {
+      return;
+    }
+    if (message.isNotEmpty) {
       globalState.showMessage(
         title: currentAppLocalizations.tip,
         message: TextSpan(text: message),
@@ -135,26 +143,36 @@ class _EditProfileViewState extends State<EditProfileView> {
 
   Future<void> _editProfileFile() async {
     if (_rawText == null) {
-      final profilePath = await appPath.getProfilePath(
-        widget.profile.id.toString(),
-      );
-      final file = File(profilePath);
-      if (await file.exists()) {
-        _rawText = await file.readAsString();
-      }
+      final loaded = await globalState.safeRun<String>(() async {
+        final fileData = _fileData;
+        if (fileData != null) {
+          return utf8.decode(fileData);
+        }
+        final profilePath = await appPath.getProfilePath(
+          widget.profile.id.toString(),
+        );
+        final file = File(profilePath);
+        if (!await file.exists()) {
+          return '';
+        }
+        return file.readAsString();
+      }, silence: false);
+      if (loaded == null) return;
+      _rawText = loaded;
     }
     if (!mounted) return;
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
     ]);
+    final currentText = _rawText ?? '';
     final editorPage = EditorPage(
       title: title,
-      content: _rawText!,
+      content: currentText,
       onSave: (context, _, content) {
         _handleSaveEdit(context, content);
       },
       onPop: (context, _, content) async {
-        if (content == _rawText) {
+        if (content == currentText) {
           return true;
         }
         final res = await globalState.showMessage(
@@ -175,20 +193,26 @@ class _EditProfileViewState extends State<EditProfileView> {
     }
     _rawText = data;
     _fileData = Uint8List.fromList(utf8.encode(data));
-    _fileInfoNotifier.value = _fileInfoNotifier.value?.copyWith(
+    _fileInfoNotifier.value = FileInfo(
       size: _fileData?.length ?? 0,
       lastModified: DateTime.now(),
     );
   }
 
   Future<void> _uploadProfileFile() async {
-    final platformFile = await globalState.safeRun(picker.pickerFile);
-    if (platformFile?.bytes == null) return;
-    _fileData = platformFile?.bytes;
-    if (!mounted) {
+    final decoded = await globalState.safeRun<String?>(() async {
+      final platformFile = await picker.pickerFile();
+      final bytes = platformFile?.bytes;
+      if (bytes == null) return null;
+      final text = utf8.decode(bytes);
+      _fileData = bytes;
+      _rawText = text;
+      return text;
+    }, silence: false);
+    if (decoded == null || !mounted) {
       return;
     }
-    _fileInfoNotifier.value = _fileInfoNotifier.value?.copyWith(
+    _fileInfoNotifier.value = FileInfo(
       size: _fileData?.length ?? 0,
       lastModified: DateTime.now(),
     );

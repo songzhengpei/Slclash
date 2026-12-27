@@ -43,6 +43,7 @@ class _IconEditStateNotifier<T> extends ChangeNotifier {
   late final CurvedAnimation _scale;
 
   T? _value;
+  bool _disposed = false;
 
   double get layoutFactor => _layout.value;
 
@@ -53,8 +54,10 @@ class _IconEditStateNotifier<T> extends ChangeNotifier {
   T? get value => _value;
 
   void setValue(T? newValue) {
+    if (_disposed) return;
     if (newValue == null) {
       _controller.reverse().then((_) {
+        if (_disposed) return;
         _value = null;
         notifyListeners();
       });
@@ -67,6 +70,7 @@ class _IconEditStateNotifier<T> extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _controller.removeListener(notifyListeners);
     _controller.dispose();
     super.dispose();
@@ -103,11 +107,13 @@ class _IconEditViewState extends ConsumerState<IconEditView>
 
   Future<void> _handleInputChange() async {
     debouncer.call('_IconEditDialogState_search', () {
+      if (!mounted) return;
       _handleInputRealChange();
     });
   }
 
   void _handleInputRealChange() {
+    if (!mounted) return;
     _handleUpdateIconRecords();
     _getImageFormCache();
   }
@@ -126,17 +132,29 @@ class _IconEditViewState extends ConsumerState<IconEditView>
     _streamSubscription?.cancel();
     _state.setValue(null);
     if (text.isEmpty || !text.isUrl) return;
-    _streamSubscription = DefaultCacheManager().getFileStream(text).listen((
-      data,
-    ) {
-      if (mounted && data is FileInfo) {
-        _state.setValue(data.file);
-      }
-    });
+    _streamSubscription = DefaultCacheManager()
+        .getFileStream(text)
+        .listen(
+          (data) {
+            if (mounted && data is FileInfo) {
+              _state.setValue(data.file);
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            commonPrint.log(
+              'icon preview failed: $error',
+              logLevel: LogLevel.warning,
+            );
+            if (mounted) {
+              _state.setValue(null);
+            }
+          },
+        );
   }
 
   @override
   void dispose() {
+    debouncer.cancel('_IconEditDialogState_search');
     _recordsNotifier.dispose();
     _state.dispose();
     _streamSubscription?.cancel();
@@ -181,14 +199,21 @@ class _IconEditViewState extends ConsumerState<IconEditView>
     final height = isBottomSheet
         ? globalState.container.read(viewSizeProvider).height * 0.5
         : double.maxFinite;
-    return AdaptiveSheetScaffold(
-      nestedGlassClose: OverwriteGlass.of(context)?.close,
-      materialPreview: OverwriteGlass.active(context),
-      backAction: () {
-        Navigator.of(context).pop(_srcController.text);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_srcController.text);
+        }
       },
-      title: appLocalizations.icon,
-      appBarActions: const [],
+      child: AdaptiveSheetScaffold(
+        nestedGlassClose: OverwriteGlass.of(context)?.close,
+        materialPreview: OverwriteGlass.active(context),
+        backAction: () {
+          Navigator.of(context).pop(_srcController.text);
+        },
+        title: appLocalizations.icon,
+        appBarActions: const [],
       body: SizedBox(
         height: height,
         child: ValueListenableBuilder(
@@ -315,6 +340,7 @@ class _IconEditViewState extends ConsumerState<IconEditView>
             );
           },
         ),
+      ),
       ),
     );
   }

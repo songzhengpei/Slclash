@@ -130,9 +130,10 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
     final appLocalizations = context.appLocalizations;
     return Consumer(
       builder: (_, ref, _) {
-        final invalid = !ref.watch(
-          customOverwriteTargetIsValidProvider(profileId, target),
-        );
+        final invalid =
+            target != null &&
+            target.isNotEmpty &&
+            !ref.watch(customOverwriteTargetIsValidProvider(profileId, target));
         final foregroundColor = invalid
             ? SurgeTheme.of(context).red
             : SurgeTheme.of(context).textSecondary;
@@ -145,7 +146,7 @@ class _AddOrEditRuleViewState extends ConsumerState<_AddOrEditRuleView> {
             children: [
               if (invalid)
                 InfoMessageButton(
-                  message: appLocalizations.invalidPolicy(target!),
+                  message: appLocalizations.invalidPolicy(target),
                 ),
               Flexible(
                 flex: 1,

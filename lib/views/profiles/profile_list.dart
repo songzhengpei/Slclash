@@ -100,9 +100,10 @@ class _ProfileListItem extends StatelessWidget {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.safeRun<bool>(() async {
       final mFile = await profile.file;
+      final bytes = await mFile.readAsBytes();
       final value = await picker.saveFile(
-        profile.realLabel,
-        mFile.readAsBytesSync(),
+        buildExportProfileFileName(profile),
+        bytes,
       );
       if (value == null) return false;
       return true;
@@ -415,4 +416,18 @@ class _ProfileActionMenuItem extends StatelessWidget {
       ),
     );
   }
+}
+
+@visibleForTesting
+String buildExportProfileFileName(Profile profile) {
+  final raw = profile.realLabel
+      .replaceAll(RegExp(r'[\/\\:*?"<>|\x00-\x1f\x7f]'), '_')
+      .trim()
+      .replaceAll(RegExp(r'^\.+|\.+$'), '');
+  final base = raw.isEmpty ? 'profile_${profile.id}' : raw;
+  final lower = base.toLowerCase();
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+    return base;
+  }
+  return '$base.yaml';
 }

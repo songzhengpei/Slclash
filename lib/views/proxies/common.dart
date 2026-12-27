@@ -179,35 +179,30 @@ Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
     'delay_test_begin',
     extras: {'count': proxies.length, ...CoreIpcTrace.identityExtras()},
   );
-  final delayProxies = proxies.map<Future>((proxy) async {
-    await proxyDelayTest(proxy, testUrl, identity);
-  }).toList();
-
-  StartupTrace.mark(
-    'delay_test_after_map',
-    extras: {
-      'count': proxies.length,
-      'peak_inflight': ProxyTrace.peakInflight,
-      'started': ProxyTrace.delayStarted,
-      ...CoreIpcTrace.identityExtras(),
-    },
-  );
-
-  final batchesDelayProxies = delayProxies.batch(100);
-  for (final batchDelayProxies in batchesDelayProxies) {
-    await Future.wait(batchDelayProxies);
+  try {
+    for (final batch in proxies.batch(100)) {
+      if (!proxiesAction.isRuntimeIdentityActive(identity)) {
+        break;
+      }
+      await Future.wait([
+        for (final proxy in batch) proxyDelayTest(proxy, testUrl, identity),
+      ]);
+    }
+  } finally {
+    StartupTrace.mark(
+      'delay_test_end',
+      extras: {
+        'peak_inflight': ProxyTrace.peakInflight,
+        'started': ProxyTrace.delayStarted,
+        'finished': ProxyTrace.delayFinished,
+        'failed': ProxyTrace.delayFailed,
+        ...CoreIpcTrace.identityExtras(),
+      },
+    );
+    if (proxiesAction.isRuntimeIdentityActive(identity)) {
+      globalState.container.read(sortNumProvider.notifier).add();
+    }
   }
-  StartupTrace.mark(
-    'delay_test_end',
-    extras: {
-      'peak_inflight': ProxyTrace.peakInflight,
-      'started': ProxyTrace.delayStarted,
-      'finished': ProxyTrace.delayFinished,
-      'failed': ProxyTrace.delayFailed,
-      ...CoreIpcTrace.identityExtras(),
-    },
-  );
-  globalState.container.read(sortNumProvider.notifier).add();
 }
 
 String proxyFullDisplayName({

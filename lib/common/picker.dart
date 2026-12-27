@@ -13,7 +13,7 @@ class Picker {
       allowMultiple: false,
       initialDirectory: await appPath.downloadDirPath,
     );
-    return filePickerResult?.files.first;
+    return filePickerResult?.files.firstOrNull;
   }
 
   Future<String?> saveFile(String fileName, Uint8List bytes) async {

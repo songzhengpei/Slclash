@@ -106,7 +106,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
         ? null
         : exitRegionLabel(info.countryCode, info.city, zh);
     final regionText = countryCode != null
-        ? exitCountryName(countryCode)
+        ? exitCountryName(countryCode, zh: zh)
         : loading
         ? labels.loading
         : hasChecked

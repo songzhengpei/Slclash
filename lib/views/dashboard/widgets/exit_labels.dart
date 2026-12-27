@@ -279,9 +279,11 @@ const _exitCountries = {
   'ZW': '津巴布韦',
 };
 
-String exitCountryName(String code) {
+String exitCountryName(String code, {bool zh = true}) {
   final key = code.trim().toUpperCase();
-  return _exitCountries[key] ?? (key.isEmpty ? '—' : key);
+  if (key.isEmpty) return '—';
+  final map = zh ? _exitCountries : _exitCountriesEn;
+  return map[key] ?? key;
 }
 
 final _legalSuffix = RegExp(

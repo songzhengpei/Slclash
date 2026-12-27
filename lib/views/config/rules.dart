@@ -260,11 +260,7 @@ class AddedRuleRow extends StatelessWidget {
     final target = rule.realTarget ?? '';
     final invalid =
         rule.ruleAction == RuleAction.SUB_RULE ||
-        (rule.ruleAction != RuleAction.RAW &&
-            !const {
-              ...RuleTarget.routingTargets,
-              'MATCH',
-            }.contains(target.toUpperCase()));
+        (rule.ruleAction != RuleAction.RAW && target.trim().isEmpty);
     final content = rule.ruleAction == RuleAction.MATCH
         ? strings.ruleActionMatchDesc
         : rule.realContent ?? '';

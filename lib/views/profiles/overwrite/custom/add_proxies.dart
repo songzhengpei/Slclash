@@ -9,9 +9,13 @@ class AddProxiesView extends ConsumerStatefulWidget {
 
 class _AddProxiesViewState extends ConsumerState<AddProxiesView>
     with UniqueKeyStateMixin {
+  late final ProviderContainer _container;
+  final Map<String, Set<String>> _pendingByScene = {};
+
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
     ref.listenManual(itemsProvider('${key}_groups'), (prev, next) {
       if (!const SetEquality().equals(prev, next)) {
         _handleRealAdd('groups');
@@ -30,6 +34,7 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
   }
 
   void _handleAdd(String name, String scene) {
+    _pendingByScene.putIfAbsent(scene, () => <String>{}).add(name);
     final realKey = '${key}_$scene';
     ref.read(itemsProvider(realKey).notifier).update((state) {
       final newSet = Set.from(state);
@@ -38,20 +43,44 @@ class _AddProxiesViewState extends ConsumerState<AddProxiesView>
     });
   }
 
+  void _applyPending(List<String> items) {
+    if (items.isEmpty || !_container.exists(proxyGroupProvider)) return;
+    _container.read(proxyGroupProvider.notifier).update((state) {
+      final existing = state.proxies ?? const <String>[];
+      return state.copyWith(
+        proxies: [
+          ...existing,
+          ...items.where((item) => !existing.contains(item)),
+        ],
+      );
+    });
+  }
+
+  void _flushScene(String scene) {
+    final pending = _pendingByScene.remove(scene)?.toList() ?? const [];
+    _applyPending(pending);
+    if (!mounted) return;
+    final realKey = '${key}_$scene';
+    ref.read(itemsProvider(realKey).notifier).update((_) => <dynamic>{});
+  }
+
   void _handleRealAdd(String scene) {
-    debouncer.call('_AddProxiesViewState_handleRealAdd_$scene', () {
-      if (!ref.context.mounted) {
-        return;
-      }
-      final realKey = '${key}_$scene';
-      final dismissItems = ref.read(itemsProvider(realKey));
-      ref.read(proxyGroupProvider.notifier).update((state) {
-        return state.copyWith(
-          proxies: [...state.proxies ?? [], ...dismissItems],
-        );
-      });
-      ref.read(itemsProvider(realKey).notifier).update((state) => <dynamic>{});
+    debouncer.call('${key}_handleRealAdd_$scene', () {
+      _flushScene(scene);
     }, duration: SurgeMotion.reveal);
+  }
+
+  @override
+  void dispose() {
+    for (final scene in const ['groups', 'proxies', 'targets']) {
+      debouncer.cancel('${key}_handleRealAdd_$scene');
+    }
+    final remaining = _pendingByScene.values.expand((s) => s).toList();
+    _pendingByScene.clear();
+    if (remaining.isNotEmpty) {
+      Future.microtask(() => _applyPending(remaining));
+    }
+    super.dispose();
   }
 
   Widget _buildItem({

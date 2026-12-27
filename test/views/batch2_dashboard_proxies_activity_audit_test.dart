@@ -256,8 +256,8 @@ void main() {
     });
   });
 
-  group('Batch 2 discovered issues (reproduction pins — Option A audit only)', () {
-    testWidgets('STAB-010: provider updatingKey collides across Proxy/Rule types and File-only list still shows Sync', (tester) async {
+  group('Batch 2 fixed issues (STAB-010 ~ STAB-014)', () {
+    testWidgets('STAB-010: provider updatingKey scopes by type and File-only list hides Sync', (tester) async {
       final proxyProvider = ExternalProvider(
         name: 'shared',
         type: 'Proxy',
@@ -273,10 +273,10 @@ void main() {
         updateAt: DateTime(2026, 12, 26),
       );
 
-      // Same name across Proxy and Rule providers collides on updatingKey.
-      expect(proxyProvider.updatingKey, ruleProvider.updatingKey);
+      expect(proxyProvider.updatingKey, 'provider_Proxy_shared');
+      expect(ruleProvider.updatingKey, 'provider_Rule_shared');
+      expect(proxyProvider.updatingKey, isNot(ruleProvider.updatingKey));
 
-      // Even with ONLY File providers (0 HTTP providers), ProvidersView shows Sync All action.
       await _mountApp(
         tester,
         const SheetProvider(
@@ -293,24 +293,25 @@ void main() {
       final syncButton = find.byWidgetPredicate(
         (w) => w is SlIcon && w.icon == SurgeIcons.sync,
       );
-      expect(syncButton, findsOneWidget);
+      expect(syncButton, findsNothing);
     });
 
-    test('STAB-011a: LogsStateExt.list with two level keywords always returns empty', () {
+    test('STAB-011a: LogsStateExt.list supports multi-selected level keywords and trims query', () {
       const state = LogsState(
         logs: [
           Log(logLevel: LogLevel.info, payload: 'connected', dateTime: '2026-12-26 11:26:48'),
           Log(logLevel: LogLevel.warning, payload: 'retrying', dateTime: '2026-12-26 11:26:49'),
+          Log(logLevel: LogLevel.error, payload: 'failed', dateTime: '2026-12-26 11:26:50'),
         ],
         keywords: ['info', 'warning'],
       );
 
-      // Single keyword works, but two keywords cannot both be in 1-element {logLevelName}.
       expect(state.copyWith(keywords: const ['info']).list, hasLength(1));
-      expect(state.list, isEmpty);
+      expect(state.list.map((e) => e.logLevel), [LogLevel.info, LogLevel.warning]);
+      expect(state.copyWith(query: '  retrying  ').list.map((e) => e.logLevel), [LogLevel.warning]);
     });
 
-    testWidgets('STAB-011b: LogsView mounts duplicate Key(log.dateTime) for logs in the same second', (tester) async {
+    testWidgets('STAB-011b: LogsView mounts unique Keys for logs in the same second', (tester) async {
       final sameSecond = DateTime(2026, 12, 26, 11, 26, 48).showFull;
       final logs = FixedList<Log>(10)
         ..addAll([
@@ -326,15 +327,16 @@ void main() {
         ],
       );
 
-      // Both LogItems share identical Key(sameSecond) in the same SuperListView.
       final keyedItems = tester
           .widgetList<LogItem>(find.byType(LogItem))
           .map((item) => item.key)
           .toList();
-      expect(keyedItems, [Key(sameSecond), Key(sameSecond)]);
+      expect(keyedItems, hasLength(2));
+      expect(keyedItems.toSet(), hasLength(2));
+      expect(tester.takeException(), isNull);
     });
 
-    test('STAB-012: TrackerInfosStateExt.list fails to match destinationIP when query has trailing whitespace', () {
+    test('STAB-012: TrackerInfosStateExt.list matches destinationIP when query has trailing whitespace', () {
       final state = TrackerInfosState(
         trackerInfos: [
           _tracker(id: 'ip-only', destinationIP: '1.1.1.1'),
@@ -342,14 +344,12 @@ void main() {
         ],
       );
 
-      // Host uses trimmed lowerQuery -> matches with trailing space.
       expect(state.copyWith(query: 'example.com ').list.map((e) => e.id), ['host-only']);
-      // destinationIP uses untrimmed lowQuery -> misses '1.1.1.1' when trailing space is present.
       expect(state.copyWith(query: '1.1.1.1').list.map((e) => e.id), ['ip-only']);
-      expect(state.copyWith(query: '1.1.1.1 ').list, isEmpty);
+      expect(state.copyWith(query: '1.1.1.1 ').list.map((e) => e.id), ['ip-only']);
     });
 
-    testWidgets('STAB-013: DashboardNodeSelectionSheet keeps stale currentProxyName after selection updates', (tester) async {
+    testWidgets('STAB-013: DashboardNodeSelectionSheet reacts to live group and selection updates', (tester) async {
       const group = Group(
         name: 'Proxy',
         type: GroupType.Selector,
@@ -359,7 +359,7 @@ void main() {
         ],
         now: 'HK-01',
       );
-      await _mountApp(
+      final container = await _mountApp(
         tester,
         const Scaffold(
           body: SizedBox(
@@ -374,22 +374,38 @@ void main() {
           ),
         ),
       );
+      container.read(groupsProvider.notifier).value = [group];
+      await tester.pump();
 
-      // Sheet highlights static widget.currentProxyName ('HK-01') without watching providers.
-      final hkRow = tester.widget<DashboardSelectionRow>(
-        find.widgetWithText(DashboardSelectionRow, 'HK-01'),
+      expect(
+        tester.widget<DashboardSelectionRow>(find.widgetWithText(DashboardSelectionRow, 'HK-01')).selected,
+        isTrue,
       );
-      final jpRow = tester.widget<DashboardSelectionRow>(
-        find.widgetWithText(DashboardSelectionRow, 'JP-02'),
+      expect(
+        tester.widget<DashboardSelectionRow>(find.widgetWithText(DashboardSelectionRow, 'JP-02')).selected,
+        isFalse,
       );
-      expect(hkRow.selected, isTrue);
-      expect(jpRow.selected, isFalse);
+
+      container.read(groupsProvider.notifier).value = [
+        group.copyWith(now: 'JP-02'),
+      ];
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<DashboardSelectionRow>(find.widgetWithText(DashboardSelectionRow, 'HK-01')).selected,
+        isFalse,
+      );
+      expect(
+        tester.widget<DashboardSelectionRow>(find.widgetWithText(DashboardSelectionRow, 'JP-02')).selected,
+        isTrue,
+      );
     });
 
-    test('STAB-014: exitCountryName always returns Chinese regardless of locale', () {
+    test('STAB-014: exitCountryName localizes English and Chinese names', () {
       expect(exitCountryName('SG'), '新加坡');
       expect(exitCountryName('US'), '美国');
-      // Meanwhile exitRegionLabel respects zh=false:
+      expect(exitCountryName('SG', zh: false), 'Singapore');
+      expect(exitCountryName('US', zh: false), 'United States');
       expect(exitRegionLabel('US', 'Seattle', false), 'Seattle');
     });
   });

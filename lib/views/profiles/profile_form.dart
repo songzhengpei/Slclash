@@ -13,8 +13,8 @@ Duration profileUpdateDuration({
   required Duration fallback,
 }) {
   if (!enabled) return fallback;
-  final value = int.tryParse(minutes);
-  return value == null ? fallback : Duration(minutes: value);
+  final value = int.tryParse(minutes.trim());
+  return value == null || value <= 0 ? fallback : Duration(minutes: value);
 }
 
 class ProfileFormFields extends StatelessWidget {
@@ -58,7 +58,7 @@ class ProfileFormFields extends StatelessWidget {
                 hintText: importing ? strings.optional : null,
               ).copyWith(errorMaxLines: 3),
               validator: (value) =>
-                  !importing && (value == null || value.isEmpty)
+                  !importing && (value == null || value.trim().isEmpty)
                   ? strings.profileNameNullValidationDesc
                   : null,
             ),
@@ -81,13 +81,16 @@ class ProfileFormFields extends StatelessWidget {
                 ).copyWith(errorMaxLines: 3),
                 onFieldSubmitted: importing ? (_) => onImport!() : null,
                 validator: (value) {
-                  final text = importing ? value?.trim() : value;
+                  final text = value?.trim();
                   if (text == null || text.isEmpty) {
                     return importing
                         ? strings.emptyTip('').trim()
                         : strings.profileUrlNullValidationDesc;
                   }
-                  if (!text.isUrl) {
+                  final valid = importing
+                      ? SubscriptionLink.parse(text) != null
+                      : text.isUrl;
+                  if (!valid) {
                     return importing
                         ? strings.urlTip('').trim()
                         : strings.profileUrlInvalidValidationDesc;
@@ -248,11 +251,13 @@ class ProfileFormFields extends StatelessWidget {
                             ? null
                             : (_) => onImport!(),
                         validator: (value) {
-                          if (value == null || value.isEmpty) {
+                          final trimmed = value?.trim();
+                          if (trimmed == null || trimmed.isEmpty) {
                             return strings
                                 .profileAutoUpdateIntervalNullValidationDesc;
                           }
-                          if (int.tryParse(value) == null) {
+                          final parsed = int.tryParse(trimmed);
+                          if (parsed == null || parsed <= 0) {
                             return strings
                                 .profileAutoUpdateIntervalInvalidValidationDesc;
                           }

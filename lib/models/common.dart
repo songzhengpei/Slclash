@@ -173,11 +173,12 @@ abstract class LogsState with _$LogsState {
 
 extension LogsStateExt on LogsState {
   List<Log> get list {
-    final lowQuery = query.toLowerCase();
+    final lowQuery = query.toLowerCase().trim();
     return logs.where((log) {
       final logLevelName = log.logLevel.name;
-      return {logLevelName}.containsAll(keywords) &&
-          ((log.payload.toLowerCase().contains(lowQuery)) ||
+      return (keywords.isEmpty || keywords.contains(logLevelName)) &&
+          (lowQuery.isEmpty ||
+              log.payload.toLowerCase().contains(lowQuery) ||
               logLevelName.contains(lowQuery));
     }).toList();
   }
@@ -196,7 +197,6 @@ abstract class TrackerInfosState with _$TrackerInfosState {
 extension TrackerInfosStateExt on TrackerInfosState {
   List<TrackerInfo> get list {
     final lowerQuery = query.toLowerCase().trim();
-    final lowQuery = query.toLowerCase();
     return trackerInfos.where((trackerInfo) {
       final chains = trackerInfo.chains;
       final process = trackerInfo.metadata.process;
@@ -209,7 +209,7 @@ extension TrackerInfosStateExt on TrackerInfosState {
       return {...chains, process}.containsAll(keywords) &&
           (networkText.contains(lowerQuery) ||
               hostText.contains(lowerQuery) ||
-              destinationIPText.contains(lowQuery) ||
+              destinationIPText.contains(lowerQuery) ||
               processText.contains(lowerQuery) ||
               chainsText.contains(lowerQuery));
     }).toList();

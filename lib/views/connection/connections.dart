@@ -46,7 +46,8 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
   final ScrollController _scrollController = ScrollController();
 
   Timer? _timer;
-  bool _isUpdating = false;
+  Future<void>? _inFlightUpdate;
+  bool _pendingForceUpdate = false;
 
   List<SlAppBarAction> _buildActions() {
     return [
@@ -58,7 +59,14 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
               icon: SurgeIcons.deleteAll,
               label: context.appLocalizations.delete,
               onPressed: () async {
-                coreController.closeConnections();
+                try {
+                  await coreController.closeConnections();
+                } catch (e) {
+                  commonPrint.log(
+                    'close connections failed: $e',
+                    logLevel: LogLevel.warning,
+                  );
+                }
                 await _updateConnections(force: true);
               },
             ),
@@ -157,31 +165,54 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView> {
     });
   }
 
-  Future<void> _updateConnections({bool force = false}) async {
-    if (_isUpdating) return;
-    if (!force && !_shouldRefresh) return;
-    _isUpdating = true;
-    final List<TrackerInfo> trackerInfos;
-    try {
-      trackerInfos = await coreController.getConnections();
-    } catch (e) {
-      commonPrint.log(
-        'update connections failed: $e',
-        logLevel: LogLevel.warning,
-      );
-      return;
-    } finally {
-      _isUpdating = false;
+  Future<void> _updateConnections({bool force = false}) {
+    if (!force && !_shouldRefresh) return Future.value();
+    final existing = _inFlightUpdate;
+    if (existing != null) {
+      if (!force) return Future.value();
+      _pendingForceUpdate = true;
+      return existing;
     }
-    if (!mounted) return;
-    if (!force && !_shouldRefresh) return;
-    _connectionsStateNotifier.value = _connectionsStateNotifier.value.copyWith(
-      trackerInfos: trackerInfos,
-    );
+    final future = _runUpdateLoop(force);
+    _inFlightUpdate = future;
+    return future;
+  }
+
+  Future<void> _runUpdateLoop(bool initialForce) async {
+    var currentForce = initialForce;
+    try {
+      while (mounted) {
+        _pendingForceUpdate = false;
+        try {
+          final trackerInfos = await coreController.getConnections();
+          if (!mounted) return;
+          if (currentForce || _shouldRefresh) {
+            _connectionsStateNotifier.value = _connectionsStateNotifier.value
+                .copyWith(trackerInfos: trackerInfos);
+          }
+        } catch (e) {
+          commonPrint.log(
+            'update connections failed: $e',
+            logLevel: LogLevel.warning,
+          );
+        }
+        if (!_pendingForceUpdate) break;
+        currentForce = true;
+      }
+    } finally {
+      _inFlightUpdate = null;
+    }
   }
 
   Future<void> _handleBlockConnection(String id) async {
-    await coreController.closeConnection(id);
+    try {
+      await coreController.closeConnection(id);
+    } catch (e) {
+      commonPrint.log(
+        'close connection $id failed: $e',
+        logLevel: LogLevel.warning,
+      );
+    }
     await _updateConnections(force: true);
   }
 

@@ -61,14 +61,14 @@ void main() {
       );
       final list = find.byType(SuperListView);
       final scroll = tester.widget<SuperListView>(list).controller!;
-      expect(find.byKey(const Key('time 499')), findsOneWidget);
-      expect(find.byKey(const Key('time 0')), findsNothing);
+      expect(find.text('time 499'), findsOneWidget);
+      expect(find.text('time 0'), findsNothing);
       expect(find.byType(LogItem).evaluate().length, lessThan(40));
       expect(scroll.position.extentAfter, closeTo(0, .01));
       expect(scroll.position.isScrollingNotifier.value, isFalse);
       expect(
-        tester.getTopLeft(find.byKey(const Key('time 498'))).dy,
-        lessThan(tester.getTopLeft(find.byKey(const Key('time 499'))).dy),
+        tester.getTopLeft(find.text('time 498')).dy,
+        lessThan(tester.getTopLeft(find.text('time 499')).dy),
       );
       await tester.pumpAndSettle();
       await tester.drag(list, const Offset(0, 340));
@@ -87,13 +87,13 @@ void main() {
       search('row 478');
       await tester.pumpAndSettle();
       expect(find.byType(LogItem), findsOneWidget);
-      expect(find.byKey(const Key('time 478')), findsOneWidget);
+      expect(find.text('time 478'), findsOneWidget);
       search('no result');
       await tester.pumpAndSettle();
       expect(find.byType(ActivityEmpty), findsOneWidget);
       search('');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('time 499')), findsOneWidget);
+      expect(find.text('time 499'), findsOneWidget);
       expect(tester.widget<FollowActivityButton>(follow).following, isTrue);
     },
   );

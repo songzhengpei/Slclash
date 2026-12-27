@@ -14,6 +14,8 @@ import 'package:smooth_sheets/smooth_sheets.dart';
 
 import 'widgets.dart';
 
+part 'add_proxy_providers.dart';
+
 class EditProxyProvidersView extends ConsumerStatefulWidget {
   const EditProxyProvidersView({super.key});
 
@@ -24,9 +26,13 @@ class EditProxyProvidersView extends ConsumerStatefulWidget {
 
 class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
     with UniqueKeyStateMixin {
+  late final ProviderContainer _container;
+  final Set<String> _pendingRemovals = {};
+
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
     ref.listenManual(itemsProvider(key), (prev, next) {
       if (!const SetEquality().equals(prev, next)) {
         _handleRealRemove();
@@ -41,6 +47,7 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
   }
 
   void _handleRemove(String providerName) {
+    _pendingRemovals.add(providerName);
     ref.read(itemsProvider(key).notifier).update((state) {
       final newSet = Set.from(state);
       newSet.add(providerName);
@@ -48,25 +55,38 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
     });
   }
 
+  void _applyRemovals(Set<String> items) {
+    if (items.isEmpty || !_container.exists(proxyGroupProvider)) return;
+    _container.read(proxyGroupProvider.notifier).update((state) {
+      final newProxyProviders = List<String>.from(state.use ?? []);
+      newProxyProviders.removeWhere(items.contains);
+      return state.copyWith(use: newProxyProviders);
+    });
+  }
+
+  void _flushRemovals() {
+    final pending = Set<String>.from(_pendingRemovals);
+    _pendingRemovals.clear();
+    _applyRemovals(pending);
+    if (!mounted) return;
+    ref.read(itemsProvider(key).notifier).update((_) => <dynamic>{});
+  }
+
   void _handleRealRemove() {
-    debouncer.call(
-      'EditProxyProvidersViewState_handleRealRemove',
-      () {
-        if (!ref.context.mounted) {
-          return;
-        }
-        final dismissItems = ref.read(itemsProvider(key));
-        ref.read(proxyGroupProvider.notifier).update((state) {
-          final newProxyProviders = List<String>.from(state.use ?? []);
-          newProxyProviders.removeWhere(
-            (state) => dismissItems.contains(state),
-          );
-          return state.copyWith(use: newProxyProviders);
-        });
-        ref.read(itemsProvider(key).notifier).update((state) => <dynamic>{});
-      },
-      duration: SurgeMotion.container,
-    );
+    debouncer.call('${key}_handleRealRemove', () {
+      _flushRemovals();
+    }, duration: SurgeMotion.container);
+  }
+
+  @override
+  void dispose() {
+    debouncer.cancel('${key}_handleRealRemove');
+    final remaining = Set<String>.from(_pendingRemovals);
+    _pendingRemovals.clear();
+    if (remaining.isNotEmpty) {
+      Future.microtask(() => _applyRemovals(remaining));
+    }
+    super.dispose();
   }
 
   Widget _buildItem({
@@ -302,162 +322,6 @@ class _EditProxyProvidersViewState extends ConsumerState<EditProxyProvidersView>
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AddProxyProvidersView extends ConsumerStatefulWidget {
-  const _AddProxyProvidersView();
-
-  @override
-  ConsumerState<_AddProxyProvidersView> createState() =>
-      _AddProxyProvidersViewState();
-}
-
-class _AddProxyProvidersViewState extends ConsumerState<_AddProxyProvidersView>
-    with UniqueKeyStateMixin {
-  @override
-  void initState() {
-    super.initState();
-    ref.listenManual(itemsProvider(key), (prev, next) {
-      if (!const SetEquality().equals(prev, next)) {
-        _handleRealAdd();
-      }
-    });
-  }
-
-  void _handleAdd(String name) {
-    ref.read(itemsProvider(key).notifier).update((state) {
-      final newSet = Set.from(state);
-      newSet.add(name);
-      return newSet;
-    });
-  }
-
-  void _handleRealAdd() {
-    debouncer.call('AddProxyProvidersViewState_handleRealAdd', () {
-      if (!ref.context.mounted) {
-        return;
-      }
-      final dismissItems = ref.read(itemsProvider(key));
-      ref.read(proxyGroupProvider.notifier).update((state) {
-        return state.copyWith(use: [...state.use ?? [], ...dismissItems]);
-      });
-      ref.read(itemsProvider(key).notifier).update((state) => <dynamic>{});
-    }, duration: SurgeMotion.reveal);
-  }
-
-  Widget _buildItem({
-    required String title,
-    required ItemPosition position,
-    required bool dismiss,
-    required VoidCallback onAdd,
-  }) {
-    return ExternalDismissible(
-      effect: ExternalDismissibleEffect.resize,
-      key: ValueKey(title),
-      dismiss: dismiss,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: ItemPositionProvider(
-          position: position,
-          child: OverwriteListItem(
-            title: Text(title),
-            trailing: OverwriteIconButton(
-              icon: SurgeIcons.add,
-              onPressed: onAdd,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appLocalizations = context.appLocalizations;
-    final isBottomSheet =
-        SheetProvider.of(context)?.type == SheetType.bottomSheet;
-    final profileId = ProfileIdProvider.of(context)!.profileId;
-    final dismissProxyProviders = ref.watch(itemsProvider(key));
-    final allProxyProviders = ref
-        .watch(
-          clashConfigProvider(
-            profileId,
-          ).select((state) => VM(state.value?.proxyProviders ?? [])),
-        )
-        .a;
-    final excludeProxyProviderNames = ref
-        .watch(
-          proxyGroupProvider.select((state) {
-            return VM([...?state.use]);
-          }),
-        )
-        .a;
-    final providerNames = allProxyProviders
-        .where((item) => !excludeProxyProviderNames.contains(item))
-        .toList();
-    final height = isBottomSheet
-        ? globalState.container.read(viewSizeProvider).height * 0.80
-        : double.maxFinite;
-    return SizedBox(
-      height: height,
-      child: AdaptiveSheetScaffold(
-        nestedGlassClose: OverwriteGlass.of(context)?.close,
-        materialPreview: OverwriteGlass.active(context),
-        sheetTransparentToolBar: !OverwriteGlass.active(context),
-        title: appLocalizations.addProxyProviders,
-        appBarActions: const [],
-        body: providerNames.isEmpty
-            ? NullStatus(
-                compact: true,
-                emptyIcon: SurgeIcons.resources,
-                label: appLocalizations.noData,
-              )
-            : CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: OverwriteGlass.top(
-                        context,
-                        context.sheetTopPadding,
-                      ),
-                    ),
-                  ),
-                  if (providerNames.isNotEmpty) ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverToBoxAdapter(
-                        child: InfoHeader(
-                          padding: OverwriteGlass.active(context)
-                              ? const EdgeInsets.fromLTRB(4, 16, 16, 16)
-                              : null,
-                          info: Info(label: appLocalizations.proxyProviders),
-                        ),
-                      ),
-                    ),
-                    SliverList(
-                      delegate: SliverChildBuilderDelegate((_, index) {
-                        final providerName = providerNames[index];
-                        final position = ItemPosition.calculateVisualPosition(
-                          index,
-                          providerNames,
-                          dismissProxyProviders,
-                        );
-                        return _buildItem(
-                          title: providerName,
-                          position: position,
-                          dismiss: dismissProxyProviders.contains(providerName),
-                          onAdd: () {
-                            _handleAdd(providerName);
-                          },
-                        );
-                      }, childCount: providerNames.length),
-                    ),
-                  ],
-                ],
-              ),
       ),
     );
   }

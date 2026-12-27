@@ -461,14 +461,19 @@ class _ProxiesListViewState extends State<ProxiesListView>
   }
 
   double _getGroupOffset(String groupName, {bool forReveal = false}) {
-    if (!forReveal && _controller.position.maxScrollExtent == 0) {
+    if (!forReveal &&
+        (!_controller.hasClients || _controller.position.maxScrollExtent == 0)) {
       return 0;
     }
-    final currentGroups = getCurrentGroups();
-    final findIndex = currentGroups.indexWhere(
-      (item) => item.name == groupName,
-    );
+    final groups = _sectionState?.groups ?? getCurrentGroups();
+    if (groups.isEmpty || _headerOffset.isEmpty) {
+      return 0;
+    }
+    final findIndex = groups.indexWhere((item) => item.name == groupName);
     final index = findIndex != -1 ? findIndex : 0;
+    if (index < 0 || index >= _headerOffset.length) {
+      return 0;
+    }
     return _headerOffset[index];
   }
 

@@ -149,15 +149,24 @@ void main() {
       expect(provider.subscriptionInfo!.expire, 1700000000);
     });
 
-    test('updatingKey uses provider_ prefix', () {
-      final provider = ExternalProvider(
+    test('updatingKey scopes provider_ prefix by provider type', () {
+      final proxyProvider = ExternalProvider(
         name: 'MyProvider',
         type: 'Proxy',
         count: 5,
         vehicleType: 'HTTP',
         updateAt: DateTime.now(),
       );
-      expect(provider.updatingKey, 'provider_MyProvider');
+      final ruleProvider = ExternalProvider(
+        name: 'MyProvider',
+        type: 'Rule',
+        count: 5,
+        vehicleType: 'HTTP',
+        updateAt: DateTime.now(),
+      );
+      expect(proxyProvider.updatingKey, 'provider_Proxy_MyProvider');
+      expect(ruleProvider.updatingKey, 'provider_Rule_MyProvider');
+      expect(proxyProvider.updatingKey, isNot(ruleProvider.updatingKey));
     });
   });
 

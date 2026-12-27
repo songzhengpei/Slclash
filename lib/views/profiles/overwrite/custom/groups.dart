@@ -344,7 +344,7 @@ class _AddOrEditProxyGroupNestedSheetState
   Future<void> _handlePop() async {
     final state = _nestedNavigatorKey.currentState;
     if (state != null && state.canPop()) {
-      state.pop();
+      await state.maybePop();
     } else {
       _handleExit();
     }

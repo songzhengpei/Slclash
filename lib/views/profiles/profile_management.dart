@@ -199,10 +199,13 @@ class _AddUrlProfileSheetState extends State<_AddUrlProfileSheet> {
 
   void _handleSubmit() {
     if (_formKey.currentState?.validate() == false) return;
+    final rawUrl = _urlController.text.trim();
+    final link = SubscriptionLink.parse(rawUrl);
+    final typedLabel = _labelController.text.trim();
     Navigator.of(context).pop(
       _AddUrlProfileResult(
-        url: _urlController.text.trim(),
-        label: _labelController.text.trim(),
+        url: link?.url ?? rawUrl,
+        label: typedLabel.isNotEmpty ? typedLabel : link?.name,
         autoUpdate: _autoUpdate,
         autoUpdateDuration: profileUpdateDuration(
           enabled: _autoUpdate,

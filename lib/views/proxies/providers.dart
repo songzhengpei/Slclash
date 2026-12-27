@@ -18,18 +18,28 @@ class ProvidersView extends ConsumerStatefulWidget {
 }
 
 class _ProvidersViewState extends ConsumerState<ProvidersView> {
+  bool _updatingAll = false;
+
   Future<void> _updateProviders() async {
-    final ref = globalState.container;
-    final proxiesAction = ref.read(proxiesActionProvider.notifier);
-    final identity = proxiesAction.captureRuntimeProfileIdentity();
-    if (identity == null) return;
-    final messages = await proxiesAction.refreshAllProviders(identity);
-    if (messages == null || !proxiesAction.isRuntimeIdentityActive(identity)) {
-      return;
-    }
-    proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
-    if (messages.isNotEmpty) {
-      globalState.showAllUpdatingMessagesDialog(messages);
+    if (_updatingAll) return;
+    setState(() => _updatingAll = true);
+    try {
+      final ref = globalState.container;
+      final proxiesAction = ref.read(proxiesActionProvider.notifier);
+      final identity = proxiesAction.captureRuntimeProfileIdentity();
+      if (identity == null) return;
+      final messages = await proxiesAction.refreshAllProviders(identity);
+      if (messages == null || !proxiesAction.isRuntimeIdentityActive(identity)) {
+        return;
+      }
+      proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
+      if (messages.isNotEmpty) {
+        globalState.showAllUpdatingMessagesDialog(messages);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingAll = false);
+      }
     }
   }
 
@@ -44,16 +54,19 @@ class _ProvidersViewState extends ConsumerState<ProvidersView> {
     final ruleProviders = providers
         .where((item) => item.type == 'Rule')
         .toList();
+    final hasSyncableProvider = providers.any(
+      (item) => item.vehicleType == 'HTTP',
+    );
 
     return AdaptiveSheetScaffold(
       materialPreview: true,
       surfaceColor: surge.background,
       appBarActions: [
-        if (proxyProviders.isNotEmpty || ruleProviders.isNotEmpty)
+        if (hasSyncableProvider)
           SlAppBarIconAction(
             icon: SurgeIcons.sync,
             tooltip: appLocalizations.sync,
-            onPressed: _updateProviders,
+            onPressed: _updatingAll ? null : _updateProviders,
           ),
       ],
       body: proxyProviders.isEmpty && ruleProviders.isEmpty
@@ -146,6 +159,7 @@ class ProviderItem extends StatelessWidget {
       final message = await proxiesAction.updateProvider(
         provider,
         identity: identity,
+        showLoading: true,
       );
       if (message == null) return;
       if (message.isNotEmpty) throw message;
@@ -174,7 +188,7 @@ class ProviderItem extends StatelessWidget {
       if (message == null) return;
       if (message.isNotEmpty) throw message;
       shouldRefresh = true;
-    });
+    }, silence: false);
     if (shouldRefresh && proxiesAction.isRuntimeIdentityActive(identity)) {
       proxiesAction.updateGroupsDebounce(expectedProfileId: identity.profileId);
     }

@@ -30,17 +30,20 @@ class _DashboardNodeSelectionSheetState
     super.dispose();
   }
 
-  Future<void> _delayTest() async {
+  Future<void> _delayTest(Group group) async {
     if (_isDelayTesting) return;
     setState(() => _isDelayTesting = true);
-    await proxy_common.delayTest(widget.group.all, widget.group.testUrl);
-    if (mounted) setState(() => _isDelayTesting = false);
+    try {
+      await proxy_common.delayTest(group.all, group.testUrl);
+    } finally {
+      if (mounted) setState(() => _isDelayTesting = false);
+    }
   }
 
-  void _scrollToSelected(List<Proxy> proxies) {
+  void _scrollToSelected(List<Proxy> proxies, String currentProxyName) {
     if (!_scrollController.hasClients) return;
     final selectedIndex = proxies.indexWhere(
-      (p) => p.name == widget.currentProxyName,
+      (p) => p.name == currentProxyName,
     );
     if (selectedIndex == -1) return;
     // Each node card: padding vertical 10*2 + text ~18 + bottom margin 6 = ~44
@@ -56,7 +59,18 @@ class _DashboardNodeSelectionSheetState
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final filteredProxies = widget.group.all
+    final liveGroup = ref.watch(
+      currentGroupsStateProvider.select(
+        (state) => state.value.getGroup(widget.group.name),
+      ),
+    );
+    final group = liveGroup ?? widget.group;
+    final liveProxyName = ref.watch(selectedProxyNameProvider(group.name));
+    final currentProxyName =
+        liveProxyName != null && liveProxyName.isNotEmpty
+        ? liveProxyName
+        : widget.currentProxyName;
+    final filteredProxies = group.all
         .where(
           (p) =>
               _searchQuery.isEmpty ||
@@ -65,12 +79,12 @@ class _DashboardNodeSelectionSheetState
         .toList();
 
     final canLocate = filteredProxies.any(
-      (p) => p.name == widget.currentProxyName,
+      (p) => p.name == currentProxyName,
     );
     return AdaptiveSheetScaffold(
       materialPreview: true,
       title: context.appLocalizations.nodes,
-      body: widget.group.all.isEmpty
+      body: group.all.isEmpty
           ? NullStatus(
               label: context.appLocalizations.proxyGroupEmpty,
               emptyIcon: SurgeIcons.proxyGroup,
@@ -109,7 +123,10 @@ class _DashboardNodeSelectionSheetState
                                 visualDensity: VisualDensity.compact,
                                 padding: const EdgeInsets.all(4),
                                 onPressed: canLocate
-                                    ? () => _scrollToSelected(filteredProxies)
+                                    ? () => _scrollToSelected(
+                                        filteredProxies,
+                                        currentProxyName,
+                                      )
                                     : null,
                                 iconSize: 20,
                                 icon: SlIcon(
@@ -124,7 +141,9 @@ class _DashboardNodeSelectionSheetState
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 padding: const EdgeInsets.all(4),
-                                onPressed: _isDelayTesting ? null : _delayTest,
+                                onPressed: _isDelayTesting
+                                    ? null
+                                    : () => _delayTest(group),
                                 iconSize: 20,
                                 icon: _isDelayTesting
                                     ? SizedBox(
@@ -196,11 +215,11 @@ class _DashboardNodeSelectionSheetState
                             final proxy = filteredProxies[index];
                             return _NodeCard(
                               proxy: proxy,
-                              group: widget.group,
-                              isSelected: proxy.name == widget.currentProxyName,
+                              group: group,
+                              isSelected: proxy.name == currentProxyName,
                               onTap: () {
                                 if (proxy_common.applyProxyGroupMemberTap(
-                                  group: widget.group,
+                                  group: group,
                                   tappedName: proxy.name,
                                 )) {
                                   Navigator.of(context).pop();

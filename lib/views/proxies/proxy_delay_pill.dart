@@ -76,7 +76,7 @@ class ProxyDelayPill extends StatelessWidget {
         child: SurgePressable(
           compact: true,
           borderRadius: BorderRadius.circular(surge.radii.input),
-          onTap: onTap,
+          onTap: value == 0 ? () {} : onTap,
           child: ConstrainedBox(
             constraints: BoxConstraints(minWidth: metrics.value(40)),
             child: SizedBox(
@@ -132,7 +132,7 @@ class ProxyDelayPill extends StatelessWidget {
             : accent.withValues(alpha: .14),
         foreground: readable(accent, Color.alphaBlend(tint, row)),
         singleLayer: true,
-        onTap: onTap,
+        onTap: value == 0 ? () {} : onTap,
       ),
     );
   }

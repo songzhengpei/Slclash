@@ -34,7 +34,7 @@ class ListHeader extends StatefulWidget {
 }
 
 class _ListHeaderState extends State<ListHeader> {
-  var isLock = false;
+  static final Set<String> _activeGroupTests = <String>{};
 
   String get icon => widget.group.icon;
 
@@ -43,10 +43,13 @@ class _ListHeaderState extends State<ListHeader> {
   bool get isExpand => widget.isExpand;
 
   Future<void> _delayTest() async {
-    if (isLock) return;
-    isLock = true;
-    await delayTest(widget.group.all, widget.group.testUrl);
-    isLock = false;
+    final name = groupName;
+    if (!_activeGroupTests.add(name)) return;
+    try {
+      await delayTest(widget.group.all, widget.group.testUrl);
+    } finally {
+      _activeGroupTests.remove(name);
+    }
   }
 
   void _handleChange(String groupName) {

@@ -188,7 +188,7 @@ class _LogsViewState extends ConsumerState<LogsView> {
                       }
                       final log = logs[index];
                       return LogItem(
-                        key: Key(log.dateTime),
+                        key: ValueKey((index, log)),
                         log: log,
                         showDivider: index != logs.length - 1,
                         onClick: (value) {

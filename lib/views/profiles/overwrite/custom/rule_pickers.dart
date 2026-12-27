@@ -385,7 +385,8 @@ class _SubRuleSelectedView extends ConsumerWidget {
 bool _handleSaveRule(BuildContext context, WidgetRef ref) {
   final rule = ref.read(ruleProvider);
   final appLocalizations = context.appLocalizations;
-  if (rule.realContent?.isNotEmpty != true) {
+  if (rule.ruleAction != RuleAction.MATCH &&
+      rule.realContent?.isNotEmpty != true) {
     globalState.showMessage(
       cancelable: false,
       message: TextSpan(

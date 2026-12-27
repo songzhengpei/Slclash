@@ -130,37 +130,46 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   }
 
   Future<void> _handleImportFormFile() async {
-    final file = await picker.pickerFile();
-    if (file == null) {
-      return;
-    }
-    final res = utf8.decode(file.bytes?.toList() ?? []);
+    final res = await globalState.safeRun<String?>(() async {
+      final file = await picker.pickerFile();
+      if (file == null) {
+        return null;
+      }
+      return utf8.decode(file.bytes?.toList() ?? []);
+    }, title: context.appLocalizations.importFile, silence: false);
+    if (!mounted || res == null) return;
     _controller.text = res;
   }
 
   Future<void> _handleImportFormUrl() async {
     final appLocalizations = context.appLocalizations;
-    final url = await globalState.showCommonDialog(
+    final url = await globalState.showCommonDialog<String>(
       child: InputDialog(
         title: appLocalizations.import,
         value: '',
         labelText: appLocalizations.url,
         validator: (value) {
-          if (value == null || value.isEmpty) {
+          final trimmed = value?.trim();
+          if (trimmed == null || trimmed.isEmpty) {
             return appLocalizations.emptyTip(appLocalizations.value);
           }
-          if (!value.isUrl) {
+          if (!trimmed.isUrl) {
             return appLocalizations.urlTip(appLocalizations.value);
           }
           return null;
         },
       ),
     );
-    if (url == null) {
+    final trimmedUrl = url?.trim();
+    if (trimmedUrl == null || trimmedUrl.isEmpty) {
       return;
     }
-    final res = await request.getTextResponseForUrl(url);
-    _controller.text = res.data ?? '';
+    final res = await globalState.safeRun<String?>(() async {
+      final response = await request.getTextResponseForUrl(trimmedUrl);
+      return response.data ?? '';
+    }, title: appLocalizations.importUrl, silence: false);
+    if (!mounted || res == null) return;
+    _controller.text = res;
   }
 
   @override
