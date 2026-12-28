@@ -49,12 +49,15 @@ on_exit() {
 }
 trap on_exit EXIT
 
-logcat_cursor() { adb logcat -d 2>/dev/null | wc -l | tr -d ' '; }
+logcat_cursor() {
+  adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | wc -l | tr -d ' '
+}
 
 wait_logcat_pattern() {
-  local pattern="$1" timeout_s="${2:-30}" since_line="${3:-0}" i=0
+  local pattern="$1" timeout_s="${2:-30}" since_line="${3:-0}" i=0 chunk
   while [[ "$i" -lt "$timeout_s" ]]; do
-    if adb logcat -d 2>/dev/null | tail -n "+$((since_line + 1))" | grep -Eq "$pattern"; then
+    chunk="$(adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | tail -n "+$((since_line + 1))" || true)"
+    if grep -E "$pattern" <<< "$chunk" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -201,7 +204,8 @@ done
 c="$(logcat_cursor)"
 adb shell am start -n "$PKG/com.follow.clash.HostActivity" >/dev/null
 sleep 4
-if ! adb logcat -d 2>/dev/null | tail -n "+$((c + 1))" | grep -Eq "mark=nav_listener_ready"; then
+reopen_chunk="$(adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | tail -n "+$((c + 1))" || true)"
+if ! grep -E "mark=nav_listener_ready" <<< "$reopen_chunk" >/dev/null 2>&1; then
   dispatch_cmd ping || true
 fi
 wait_logcat_pattern "mark=nav_listener_ready|mark=nav_pong" 30 "$c" || true
