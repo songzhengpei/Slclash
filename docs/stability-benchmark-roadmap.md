@@ -1,6 +1,6 @@
 # SlClash 外部对标（FlClash 上游 + Bettbox）与减法优先修复路线图
 
-本文档为 `fix/vpn-stability` 分支 **批次 14** 交付物，整合全部 13 批排查结果（`STAB-001`~`STAB-063`，分载于 [stability-issues.md](stability-issues.md)、[stability-issues-deep.md](stability-issues-deep.md) 与 [stability-issues-core-pipeline.md](stability-issues-core-pipeline.md)），并依据 [演进与修复原则](architecture.md#演进与修复原则)（单一事实来源、减法优先、体验不退化、边界隔离、优先平台/内核原生能力）形成最终修复路线图。本阶段仍遵循 **选项 A（业务代码 0 改动）**。
+本文档为 `fix/vpn-stability` 分支稳定性总览与路线图，整合全部 13 批排查结果（`STAB-001`~`STAB-063`，分载于 [stability-issues.md](stability-issues.md)、[stability-issues-deep.md](stability-issues-deep.md) 与 [stability-issues-core-pipeline.md](stability-issues-core-pipeline.md)），依据 [演进与修复原则](architecture.md#演进与修复原则) 形成 5 条减法优先修复轨道。**5 条轨道及单进程架构重构（选项 1B）均已在 `fix/vpn-stability` 落地**，当前最新实施状态、CI 门禁与下一阶段实机/模拟器验收交接见文末第五节。
 
 ---
 
@@ -104,7 +104,44 @@
 
 ---
 
-## 四、本轮排查收尾统计（`STAB-001` ~ `STAB-063`）
+## 四、排查阶段基线统计（`STAB-001` ~ `STAB-063`）
 
-- **覆盖深度**：全部 13 批排查 + 批次 14 外部双对标完成，共记录 **63 项独立稳定性问题**（均附四维来源归属与 Android 真机必测清单），累计落地 **13 套自动化审计测试（101 项测试全部通过）**。
-- **生产代码状态**：`lib/`、`android/`、`core/` 全程保持 **0 行改动**；所有文档与测试文件均严格控制在 500 行以内并通过 `scripts/check_repo_health.py` 检查。
+- **排查覆盖**：全部 13 批排查 + 批次 14 外部双对标完成，共记录 **63 项独立稳定性问题**（均附四维来源归属与 Android 真机必测清单），累计落地 **13 套自动化审计测试**。
+
+---
+
+## 五、当前实施现状与验收交接（`fix/vpn-stability`）
+
+> 面向接手的本地 Agent 与发布前验收：所有状态均以 `fix/vpn-stability` 现行代码与 CI 实测记录为准。
+
+### 5.1 已落地变更与已通过验证
+- **5 条轨道全部合入 `fix/vpn-stability`**：
+  - **Track 1B（单进程重构）**：合并 `:remote`/AIDL/`RemoteService` 与看门狗为单进程 `VpnController` + `VpnService`/`CommonService` + 进程单例 `NetworkObserver`；支持 Issue #41 `hidden`（从最近任务隐藏）与可选「划掉最近任务保持连接」（`keepVpnOnTaskRemoved`，默认关闭）策略。
+  - **Track 2~5B**：完成 Go 并发与 JNI 边界加固、Core IPC 与选节点收敛、配置管道/QuickJS/DeepLink/持久化修复，以及视图/设置层收尾。
+  - **真机回归 + 模拟器首跑抓出的关键补修（均已入库并附回归单测）**：
+    1. `VpnService`/`CommonService` `onStartCommand` 实例复用与 `START_STICKY` 重启补齐前景提升，`onDestroy` 1.5s 收尾限时防 ANR；
+    2. `VpnSessionOps`/`SessionCommandHandler`/`ServicePlugin` 关键回滚与锁清理加 `NonCancellable` 与进程级作用域，消除取消卡死；
+    3. `HostActivity`/`ServicePlugin`/`TempActivity`/`AppPlugin`/`Ext.kt` 生命周期交叠、磁贴 FGS 豁免与主线程权限守卫；
+    4. [`core/hub.go`](../core/hub.go) `handleGetCountryCode` 前置 `mmdbReadyLocked`（`isInit` + `mmdb.Verify`）阻止 Mihomo `log.Fatalln` → `os.Exit(1)` 冷启瞬时杀进程（单测：[mmdb_guard_test.go](../core/mmdb_guard_test.go)）；
+    5. [`core/dns_handover.go`](../core/dns_handover.go) 移除异步 `resolver.ClearCache()` 竞态；
+    6. [`lib/providers/actions/core_action.dart`](../lib/providers/actions/core_action.dart) `tryStartCore` 防打断在途 `connectCore()`（单测：[core_action_try_start_test.dart](../test/providers/core_action_try_start_test.dart)）；
+    7. [`lib/providers/actions/setup_action.dart`](../lib/providers/actions/setup_action.dart) `_setupConfig` 补齐 `core_skipped` 延迟冷启后的按需 `ensureCoreReady()`。
+- **已建成的 CI 自动化防线（已全绿通过，见 Run `52244842265`）**：
+  - [Android Stability Gate](../.github/workflows/android-stability-gate.yml)：
+    - **Job 1**：`check_repo_health.py` → [mihomo_regression.sh](../scripts/mihomo_regression.sh)（Go 全量 + `./tun` + 11 个补丁契约）→ `arm64-v8a` 生产内核构建校验 → `flutter analyze`（0 issues）→ Android Gradle JVM 单测（`:app`/`:common`/`:service`）。
+    - **Job 2（真实 KVM Android 14 Pixel 6 模拟器）**：[android_emulator_smoke.sh](../scripts/android_emulator_smoke.sh) 已跑通 **场景 1（冷启 + 启/停/再启）、2（运行中切页）、2b（热切 `systemProxy` 重建 TUN）、3（`hidden=true` 回桌面保活）、4a（`keep=true` + 真实 `finishAndRemoveTask()`）、4b（`keep=true` + `SIGKILL` + 重开点启动）、4c（默认 `keep=false` + 真实 `finishAndRemoveTask()` 停止）**，以及 0 崩溃/0 ANR/0 FGS 异常/0 非零 `EXIT_SELF` 硬门禁。
+  - [Beta 发布工作流](../.github/workflows/slclash-android-beta.yml) 已同步接入 Go `./tun` 与 Android JVM 回归门禁。
+
+### 5.2 下一阶段待办（由本地 Agent 接手推进）
+1. **在 [android_emulator_smoke.sh](../scripts/android_emulator_smoke.sh) 补齐剩余 5 个高 ROI 跨层场景（不写脆弱 UI 坐标点击），并在 Android 14 模拟器跑至全绿**：
+   - **场景 5（真实切网 + 不断流验证）**：VPN 运行中做真实网络探测 → `svc wifi disable` / `enable` 触发真实 `NetworkObserver` 与 Go `UpdateDns`/`handover` → 验证 0 崩溃且恢复后连通性正常。
+   - **场景 6（真实策略组选节点 + 运行中热切换订阅 A ↔ B）**：准备两份含 `Selector` 策略组（如 `DIRECT`/`REJECT`）的本地 smoke YAML，运行中切换节点并读回不回弹，再运行中从 A 热切换到 B 验证 `VpnService` 存活与新策略组就绪。
+   - **场景 7（仅代理模式 `vpn.enable=false` → `CommonService`）**：验证 `CommonService` 正常起停、不误弹 VPN 授权，再切回 VPN 模式。
+   - **场景 8（外部入口 `TempActivity` 快捷磁贴/通知栏 `TOGGLE`/`STOP` + DeepLink `ACTION_VIEW`）**：直调原生外部 Intent 验证状态切换与 FGS 豁免窗口无异常。
+   - **场景 9（锁屏 / Doze 轻度休眠与唤醒）**：`KEYCODE_SLEEP` → `dumpsys deviceidle force-idle` → 唤醒，验证 `VpnService` 保持存活且无异常。
+   - 若任一场景暴露真实跨层缺陷，按 [演进与修复原则](architecture.md#演进与修复原则) 边修边补单测，直至全部 9 组场景在 CI Android 14 模拟器 100% 全绿。
+2. **本地构建 `arm64-v8a` Profile/Release APK 真机覆盖安装验收**（补齐模拟器无法替代的 3 类实机项）：
+   - R8/ProGuard 混淆包 + 16 KB 页对齐 + 从现网 `2.3.1` 覆盖安装平滑迁移本地订阅与偏好；
+   - 真实手机 ROM 最近任务上滑清理（验证默认关闭时停止、开启 `keepVpnOnTaskRemoved` 后持续保活及重开点启动不闪退）；
+   - 真实外部节点协议（VLESS / Hysteria2 / TUIC / AnyTLS）在真实 5G ↔ Wi-Fi 弱网切换与长连下的连通性与耗电表现。
+3. **发布闸口**：上述模拟器 9 场景全绿 + 本地真机覆盖验证通过后，再决定是否合入 `beta` 并触发正式 `arm64-v8a` Beta Release。
