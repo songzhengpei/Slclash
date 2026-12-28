@@ -52,6 +52,11 @@ class HostActivity : FlutterActivity() {
 
     private fun handlePhase4Intent(intent: Intent?) {
         val cmd = intent?.getStringExtra(EXTRA_CMD) ?: return
+        if (cmd == "remove_task") {
+            Log.i(TAG, "remove_task invoked")
+            finishAndRemoveTask()
+            return
+        }
         val extras = HashMap<String, String>()
         extras["cmd"] = cmd
         intent.extras?.keySet()?.forEach { key ->

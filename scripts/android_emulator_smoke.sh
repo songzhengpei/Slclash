@@ -180,40 +180,55 @@ adb shell am start -n "$PKG/com.follow.clash.HostActivity" >/dev/null
 sleep 2
 run_cmd_wait "mark=smoke_task_policy" 15 task_policy --es hidden false --es keep false || true
 
-# Scenario 4: Bug A & Bug B — Keep VPN On Task Removed + Swipe from Recents + Reopen + Start
-record_note "Scenario 4: Keep VPN on task removed + Recents swipe + Reopen + Start"
-run_cmd_wait "mark=vpn_flutter_state" 15 vpn_dump || true
-run_cmd_wait "mark=smoke_task_policy" 15 task_policy --es hidden false --es keep true || true
-pid_before="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
-record_note "Scenario 4 pre-swipe pid=$pid_before"
-adb shell input keyevent KEYCODE_HOME; sleep 2
-adb shell input keyevent KEYCODE_APP_SWITCH; sleep 2
-adb shell input swipe 540 1200 540 200 200; sleep 2
-{
-  echo "=== scenario4_recents ==="
-  adb shell dumpsys activity recents 2>&1 | head -n 60 || true
-  echo "=== scenario4_task_removed_logcat ==="
-  adb logcat -d 2>/dev/null | grep -E "onTaskRemoved|vpn_task_removed" || true
-} >> "$SERVICES_FILE"
+# Scenario 4a: Keep VPN On Task Removed (keep=true) + REAL finishAndRemoveTask -> onTaskRemoved
+record_note "Scenario 4a: keep=true + finishAndRemoveTask -> verify onTaskRemoved ignored & VPN alive"
+run_cmd_wait "mark=vpn_flutter_state" 15 vpn_dump
+run_cmd_wait "mark=smoke_task_policy" 15 task_policy --es hidden false --es keep true
+c="$(logcat_cursor)"
+dispatch_cmd remove_task
+wait_logcat_pattern "mark=vpn_task_removed.*phase=ignored_keep_vpn_setting" 15 "$c"
 for t in 2 6 10; do
-  if [[ "$t" -gt 2 ]]; then sleep 4; fi
+  if [[ "$t" -gt 2 ]]; then sleep 4; else sleep 2; fi
   pid_now="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
-  record_note "Scenario 4 T+${t}s pid=${pid_now:-none}"
-  record_services_snapshot "scenario4_T+${t}s_pid=${pid_now:-none}" 1
+  record_note "Scenario 4a T+${t}s pid=${pid_now:-none}"
+  record_services_snapshot "scenario4a_T+${t}s_pid=${pid_now:-none}" 1
 done
+
+# Scenario 4b: OEM process kill (kill -9) with keep=true -> START_STICKY -> Reopen -> Start (Bug A & B)
+record_note "Scenario 4b: keep=true + process kill (SIGKILL) -> START_STICKY -> Reopen -> Start"
+pid_before="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+record_note "Scenario 4b pre-kill pid=${pid_before:-none}"
+if [[ -n "$pid_before" ]]; then
+  adb shell run-as "$PKG" kill -9 "$pid_before" || true
+fi
+sleep 6
+pid_after_kill="$(adb shell pidof "$PKG" | tr -d '\r' || true)"
+record_note "Scenario 4b post-kill T+6s pid=${pid_after_kill:-none}"
+record_services_snapshot "scenario4b_post_kill_T+6s_pid=${pid_after_kill:-none}" 0
 c="$(logcat_cursor)"
 adb shell am start -n "$PKG/com.follow.clash.HostActivity" >/dev/null
-sleep 4
-reopen_chunk="$(adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | tail -n "+$((c + 1))" || true)"
-if ! grep -E "mark=nav_listener_ready" <<< "$reopen_chunk" >/dev/null 2>&1; then
-  dispatch_cmd ping || true
+wait_logcat_pattern "mark=nav_listener_ready" 45 "$c"
+run_cmd_wait "mark=nav_pong" 15 ping
+run_cmd_wait "mark=smoke_profile_ready" 30 smoke_profile
+# Start (or confirm already running if START_STICKY restored it) and verify VpnService is active
+c="$(logcat_cursor)"
+dispatch_cmd vpn_action --es action start
+sleep 2
+maybe_accept_vpn_dialog
+wait_logcat_pattern "tun_operational|mark=vpn_action_complete.*flutter_is_start=true" 30 "$c"
+record_services_snapshot "scenario4b_after_reopen_start" 1
+
+# Scenario 4c: Default contract (keep=false, hidden=false) + REAL finishAndRemoveTask -> VPN stops cleanly
+record_note "Scenario 4c: default keep=false + finishAndRemoveTask -> verify VPN stops cleanly"
+run_cmd_wait "mark=smoke_task_policy" 15 task_policy --es hidden false --es keep false
+c="$(logcat_cursor)"
+dispatch_cmd remove_task
+wait_logcat_pattern "mark=vpn_task_removed.*phase=stop_complete" 20 "$c"
+sleep 2
+record_services_snapshot "scenario4c_after_default_remove" 0
+if adb shell dumpsys activity services "$PKG" 2>&1 | grep -q "VpnService"; then
+  record_fail "VpnService still active after default (keep=false) task removal"
 fi
-wait_logcat_pattern "mark=nav_listener_ready|mark=nav_pong" 30 "$c" || true
-dispatch_cmd vpn_dump || true; sleep 2
-dispatch_cmd vpn_action --es action start || true; sleep 2
-maybe_accept_vpn_dialog; sleep 6
-record_services_snapshot "scenario4_after_reopen_start" 1
-dispatch_cmd vpn_dump || true; sleep 2
 
 # 11. Forensics & Hard Gate
 record_note "Collecting diagnostics and checking crash gate"
