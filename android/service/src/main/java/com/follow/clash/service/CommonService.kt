@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +28,7 @@ class CommonService : Service(), IBaseService, CoroutineScope {
     private val serviceJob = SupervisorJob()
     override val coroutineContext = serviceJob + Dispatchers.Default
     private val lifecycleMutex = Mutex()
+    @Volatile
     private var shutdownComplete = false
     @Volatile
     private var operational = false
@@ -39,10 +41,10 @@ class CommonService : Service(), IBaseService, CoroutineScope {
         install(SuspendModule(self))
     }
 
+    @Volatile
     private var startupFailure: ServiceOperationResult? = null
 
-    override fun onCreate() {
-        super.onCreate()
+    private fun ensureForegroundLoading() {
         startupFailure = runCatching {
             NotificationModule.showLoadingNotification(this)
             null
@@ -50,14 +52,47 @@ class CommonService : Service(), IBaseService, CoroutineScope {
             GlobalState.log("CommonService foreground start failed: ${it.message}")
             ServiceOperationResult.failure(ServiceErrorCode.FOREGROUND_SERVICE_FAILED, it.message)
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureForegroundLoading()
         handleCreate()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!operational && VpnController.sessionSnapshot.state == SessionState.STOPPED) {
-            stopSelfResult(startId)
+        if (!isOperational()) {
+            ensureForegroundLoading()
         }
-        return START_NOT_STICKY
+        val decision = decideStartCommand(
+            hasIntent = intent != null,
+            operational = isOperational(),
+            sessionState = VpnController.sessionSnapshot.state,
+            excludeFromRecents = VpnController.isExcludeFromRecents(this),
+            keepVpnOnTaskRemoved = VpnController.isKeepVpnOnTaskRemoved(this),
+            hasStickyHandler = VpnController.stickyRestartHandler != null,
+        )
+        return when (decision) {
+            StartCommandDecision.STOP_SELF -> {
+                stopSelfResult(startId)
+                START_NOT_STICKY
+            }
+            StartCommandDecision.STICKY_RESTART -> {
+                shutdownComplete = false
+                if (VpnController.activeService !== this) {
+                    handleCreate()
+                }
+                VpnController.requestStickyRestart()
+                START_STICKY
+            }
+            StartCommandDecision.KEEP_RUNNING -> {
+                if (VpnController.activeService !== this) {
+                    shutdownComplete = false
+                    handleCreate()
+                }
+                START_STICKY
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -66,11 +101,14 @@ class CommonService : Service(), IBaseService, CoroutineScope {
     }
 
     override fun onDestroy() {
-        runBlocking {
-            withTimeoutOrNull(2_000L) {
+        if (!shutdownComplete) {
+            val cleanup = GlobalState.async(Dispatchers.IO) {
                 lifecycleMutex.withLock {
                     if (!shutdownComplete) cleanupLocked(stopService = false, stopListeners = false)
                 }
+            }
+            runBlocking {
+                withTimeoutOrNull(1_500L) { cleanup.await() }
             }
         }
         serviceJob.cancel()

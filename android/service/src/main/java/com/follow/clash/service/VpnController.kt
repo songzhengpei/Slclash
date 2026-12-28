@@ -64,6 +64,29 @@ internal fun shouldStopOnTaskRemoved(
     keepVpnOnTaskRemoved: Boolean = false,
 ): Boolean = !excludeFromRecents && !keepVpnOnTaskRemoved
 
+internal enum class StartCommandDecision {
+    STOP_SELF,
+    STICKY_RESTART,
+    KEEP_RUNNING,
+}
+
+internal fun decideStartCommand(
+    hasIntent: Boolean,
+    operational: Boolean,
+    sessionState: String,
+    excludeFromRecents: Boolean,
+    keepVpnOnTaskRemoved: Boolean,
+    hasStickyHandler: Boolean,
+): StartCommandDecision {
+    if (!operational && sessionState == SessionState.STOPPED) {
+        if (!hasIntent && !shouldStopOnTaskRemoved(excludeFromRecents, keepVpnOnTaskRemoved) && hasStickyHandler) {
+            return StartCommandDecision.STICKY_RESTART
+        }
+        return StartCommandDecision.STOP_SELF
+    }
+    return StartCommandDecision.KEEP_RUNNING
+}
+
 internal fun parseFlutterAppSettingBoolean(configJson: String?, key: String): Boolean? = runCatching {
     if (configJson.isNullOrBlank()) return null
     JsonParser.parseString(configJson).asJsonObject
@@ -89,8 +112,13 @@ object VpnController {
 
     @Volatile var options: VpnOptions? = null
     @Volatile var activeService: IBaseService? = null
+    @Volatile var stickyRestartHandler: (() -> Unit)? = null
     @Volatile private var excludeFromRecents: Boolean? = null
     @Volatile private var keepVpnOnTaskRemoved: Boolean? = null
+
+    internal fun requestStickyRestart() {
+        stickyRestartHandler?.invoke()
+    }
 
     val notificationParamsFlow = MutableStateFlow<NotificationParams?>(NotificationParams())
     val notificationSession = MutableStateFlow(SessionSnapshot.stopped())

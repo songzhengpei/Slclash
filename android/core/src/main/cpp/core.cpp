@@ -67,43 +67,34 @@ Java_com_follow_clash_core_Core_setEventListener(JNIEnv *env, jobject thiz, jobj
     }
 }
 
+static jstring to_traffic_jstring(JNIEnv *env, char *traffic) {
+    if (traffic == nullptr) {
+        return new_string("");
+    }
+    jstring result = new_string(traffic);
+    free_string(traffic);
+    return result != nullptr ? result : new_string("");
+}
+
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTraffic(JNIEnv *env, jobject thiz,
                                            const jboolean only_statistics_proxy) {
-    char *traffic = getTraffic(only_statistics_proxy);
-    if (traffic == nullptr) {
-        return nullptr;
-    }
-    jstring result = new_string(traffic);
-    free_string(traffic);
-    return result;
+    return to_traffic_jstring(env, getTraffic(only_statistics_proxy));
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTotalTraffic(JNIEnv *env, jobject thiz,
                                                 const jboolean only_statistics_proxy) {
-    char *traffic = getTotalTraffic(only_statistics_proxy);
-    if (traffic == nullptr) {
-        return nullptr;
-    }
-    jstring result = new_string(traffic);
-    free_string(traffic);
-    return result;
+    return to_traffic_jstring(env, getTotalTraffic(only_statistics_proxy));
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_follow_clash_core_Core_getTrafficSnapshot(JNIEnv *env, jobject thiz,
                                                    const jboolean only_statistics_proxy) {
-    char *traffic = getTrafficSnapshot(only_statistics_proxy);
-    if (traffic == nullptr) {
-        return nullptr;
-    }
-    jstring result = new_string(traffic);
-    free_string(traffic);
-    return result;
+    return to_traffic_jstring(env, getTrafficSnapshot(only_statistics_proxy));
 }
 
 extern "C"

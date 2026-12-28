@@ -471,15 +471,18 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
     private fun updateExcludeFromRecents(value: Boolean?) {
         val enabled = value == true
         VpnController.setExcludeFromRecents(GlobalState.application, enabled)
+        val activityTaskId = activityRef?.get()?.taskId ?: return
         val am = getSystemService(GlobalState.application, ActivityManager::class.java)
         val task = am?.appTasks?.firstOrNull {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                it.taskInfo.taskId == activityRef?.get()?.taskId
-            } else {
-                it.taskInfo.id == activityRef?.get()?.taskId
-            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    it.taskInfo.taskId == activityTaskId
+                } else {
+                    it.taskInfo.id == activityTaskId
+                }
+            }.getOrDefault(false)
         }
-        task?.setExcludeFromRecents(enabled)
+        runCatching { task?.setExcludeFromRecents(enabled) }
     }
 
 
@@ -534,11 +537,15 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             if (!needPrepare) return@withContext true
             if (pendingVpnConsent != null) return@withContext false
             val intent = VpnService.prepare(GlobalState.application) ?: return@withContext true
-            val activity = activityRef?.get() ?: return@withContext false
+            val activity = activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                ?: return@withContext false
             val consent = CompletableDeferred<Boolean>()
             pendingVpnConsent = consent
             try {
-                activity.startActivityForResult(intent, VPN_PERMISSION_REQUEST_CODE)
+                val started = runCatching {
+                    activity.startActivityForResult(intent, VPN_PERMISSION_REQUEST_CODE)
+                }.isSuccess
+                if (!started) return@withContext false
                 consent.await()
             } finally {
                 pendingVpnConsent = null
@@ -546,9 +553,30 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
         }
 
     suspend fun requestNotificationsPermissionAwait(): Boolean =
-        suspendCancellableCoroutine { cont ->
-            requestNotificationsPermission {
-                if (cont.isActive) cont.resume(true)
+        withContext(Dispatchers.Main.immediate) {
+            activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                ?: return@withContext false
+            suspendCancellableCoroutine { cont ->
+                val callback: () -> Unit = {
+                    if (cont.isActive) cont.resume(true)
+                }
+                cont.invokeOnCancellation {
+                    synchronized(this@AppPlugin) {
+                        if (requestNotificationCallback === callback) {
+                            requestNotificationCallback = null
+                        }
+                    }
+                }
+                runCatching {
+                    requestNotificationsPermission(callback)
+                }.onFailure {
+                    synchronized(this@AppPlugin) {
+                        if (requestNotificationCallback === callback) {
+                            requestNotificationCallback = null
+                        }
+                    }
+                    if (cont.isActive) cont.resume(false)
+                }
             }
         }
 
@@ -565,7 +593,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 invokeRequestNotificationCallback()
                 return
             }
-            val activity = activityRef?.get()
+            val activity = activityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
             if (activity == null) {
                 invokeRequestNotificationCallback()
                 return

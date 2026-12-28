@@ -207,7 +207,7 @@ func closeTunLocked() *TunHandler {
 	return handler
 }
 
-func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string) bool {
+func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string, owned *bool) bool {
 	var stale []*TunHandler
 	defer func() {
 		for _, h := range stale {
@@ -223,6 +223,7 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	if fd <= 0 || callback == nil {
 		clearTunHooks()
 		if callback != nil {
+			*owned = true
 			releaseObject(callback)
 		}
 		if fd >= 0 {
@@ -233,11 +234,24 @@ func handleStartTun(callback unsafe.Pointer, fd int, stack, address, dns string)
 	handler := &TunHandler{
 		callback: callback,
 	}
+	pending := handler
+	defer func() {
+		if pending != nil {
+			*owned = true
+			clearTunHooks()
+			pending.close()
+			stale = append(stale, pending)
+		}
+	}()
 	if !handler.start(fd, stack, address, dns) {
+		pending = nil
 		clearTunHooks()
+		*owned = true
 		stale = append(stale, handler)
 		return false
 	}
+	pending = nil
+	*owned = true
 	tunHandler = handler
 	runLock.Lock()
 	var listenerErr error
@@ -278,25 +292,45 @@ func nextHandle(action *Action, result ActionResult) bool {
 	return false
 }
 
+func logRecoveredPanic(name string, r interface{}) {
+	buf := make([]byte, 4096)
+	n := runtime.Stack(buf, false)
+	logError("panic in %s: %v\n%s", name, r, buf[:n])
+}
+
 func recoverCgoPanic(name string) {
 	if r := recover(); r != nil {
-		buf := make([]byte, 4096)
-		n := runtime.Stack(buf, false)
-		logError("panic in %s: %v\n%s", name, r, buf[:n])
+		logRecoveredPanic(name, r)
+	}
+}
+
+func recoverCgoPanicWithCleanup(name string, cleanup func()) {
+	if r := recover(); r != nil {
+		logRecoveredPanic(name, r)
+		if cleanup != nil {
+			cleanup()
+		}
 	}
 }
 
 //export invokeAction
 func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
-	defer recoverCgoPanic("invokeAction")
+	owned := false
+	defer recoverCgoPanicWithCleanup("invokeAction", func() {
+		if !owned && callback != nil {
+			releaseObject(callback)
+		}
+	})
 	params := takeCString(paramsChar)
 	var action = &Action{}
 	err := json.Unmarshal([]byte(params), action)
 	if err != nil {
 		invokeResult(callback, err.Error())
+		owned = true
 		releaseObject(callback)
 		return
 	}
+	owned = true
 	go dispatchNativeAction(
 		action,
 		func(data string) { invokeResult(callback, data) },
@@ -308,24 +342,34 @@ func invokeAction(callback unsafe.Pointer, paramsChar *C.char) {
 
 //export startTUN
 func startTUN(callback unsafe.Pointer, fd C.int, stackChar, addressChar, dnsChar *C.char) (ok bool) {
-	defer recoverCgoPanic("startTUN")
-	return handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar))
+	owned := false
+	defer recoverCgoPanicWithCleanup("startTUN", func() {
+		if !owned && callback != nil {
+			releaseObject(callback)
+		}
+	})
+	return handleStartTun(callback, int(fd), takeCString(stackChar), takeCString(addressChar), takeCString(dnsChar), &owned)
 }
 
 //export quickSetup
 func quickSetup(callback unsafe.Pointer, initParamsChar *C.char, setupParamsChar *C.char) {
+	owned := false
+	defer recoverCgoPanicWithCleanup("quickSetup", func() {
+		if !owned && callback != nil {
+			releaseObject(callback)
+		}
+	})
+	initParamsString := takeCString(initParamsChar)
+	setupParamsString := takeCString(setupParamsChar)
+	owned = true
 	go func() {
 		defer releaseObject(callback)
 		defer func() {
 			if r := recover(); r != nil {
-				buf := make([]byte, 4096)
-				n := runtime.Stack(buf, false)
-				logError("panic in quickSetup: %v\n%s", r, buf[:n])
+				logRecoveredPanic("quickSetup", r)
 				invokeResult(callback, fmt.Sprintf("internal panic: %v", r))
 			}
 		}()
-		initParamsString := takeCString(initParamsChar)
-		setupParamsString := takeCString(setupParamsChar)
 		message := handleQuickSetup(initParamsString, setupParamsString)
 		invokeResult(callback, message)
 	}()

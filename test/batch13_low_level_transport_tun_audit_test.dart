@@ -109,15 +109,21 @@ void main() {
         expect(attach, contains('jni->env = nullptr'));
         expect(attach, contains('jni->require_release = 0'));
 
+        final trafficHelper = _slice(
+          coreCpp,
+          'static jstring to_traffic_jstring(',
+          'Java_com_follow_clash_core_Core_getTraffic(',
+        );
+        expect(trafficHelper, contains('if (traffic == nullptr)'));
+        expect(trafficHelper, contains('return new_string("");'));
+
         final trafficGetters = _slice(
           coreCpp,
           'Java_com_follow_clash_core_Core_getTraffic(',
           'Java_com_follow_clash_core_Core_suspended(',
         );
         expect(
-          RegExp(r'if \(traffic == nullptr\)\s*\{\s*return nullptr;\s*\}')
-              .allMatches(trafficGetters)
-              .length,
+          RegExp(r'return to_traffic_jstring\(env,').allMatches(trafficGetters).length,
           3,
         );
 
@@ -275,7 +281,8 @@ void main() {
           'func startTUN(',
           '//export quickSetup',
         );
-        expect(startTun, contains('defer recoverCgoPanic("startTUN")'));
+        expect(startTun, contains('defer recoverCgoPanicWithCleanup("startTUN"'));
+        expect(startTun, contains('releaseObject(callback)'));
       },
     );
   });

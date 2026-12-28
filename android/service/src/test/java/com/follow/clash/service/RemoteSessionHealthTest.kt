@@ -95,4 +95,129 @@ class RemoteSessionHealthTest {
         assertNull(parseFlutterAppSettingBoolean("", "keepVpnOnTaskRemoved"))
         assertNull(parseFlutterAppSettingBoolean("   ", "hidden"))
     }
+
+    @Test
+    fun decideStartCommandCoversExplicitAndStickyRestartBranches() {
+        assertEquals(
+            StartCommandDecision.STOP_SELF,
+            decideStartCommand(
+                hasIntent = true,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = true,
+                keepVpnOnTaskRemoved = true,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.KEEP_RUNNING,
+            decideStartCommand(
+                hasIntent = true,
+                operational = false,
+                sessionState = SessionState.STARTING,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = false,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.KEEP_RUNNING,
+            decideStartCommand(
+                hasIntent = true,
+                operational = true,
+                sessionState = SessionState.RUNNING,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.KEEP_RUNNING,
+            decideStartCommand(
+                hasIntent = true,
+                operational = false,
+                sessionState = SessionState.PAUSED,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.KEEP_RUNNING,
+            decideStartCommand(
+                hasIntent = true,
+                operational = true,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.STICKY_RESTART,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = true,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.STICKY_RESTART,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = true,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.STICKY_RESTART,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = true,
+                keepVpnOnTaskRemoved = true,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.STOP_SELF,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = true,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.STOP_SELF,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STOPPED,
+                excludeFromRecents = true,
+                keepVpnOnTaskRemoved = true,
+                hasStickyHandler = false,
+            ),
+        )
+        assertEquals(
+            StartCommandDecision.KEEP_RUNNING,
+            decideStartCommand(
+                hasIntent = false,
+                operational = false,
+                sessionState = SessionState.STARTING,
+                excludeFromRecents = false,
+                keepVpnOnTaskRemoved = false,
+                hasStickyHandler = false,
+            ),
+        )
+    }
 }

@@ -8,7 +8,10 @@ import com.follow.clash.common.QuickAction
 import com.follow.clash.common.action
 import com.follow.clash.service.VpnController
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class TempActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,9 +27,7 @@ class TempActivity : Activity() {
         when (intent.action) {
             QuickAction.START.action -> {
                 val epoch = VpnController.stopEpoch.get()
-                GlobalState.launch {
-                    SessionCommandHandler.handleStartServiceAction(epoch)
-                }
+                awaitFinish { SessionCommandHandler.handleStartServiceAction(epoch) }
             }
 
             QuickAction.STOP.action -> {
@@ -35,26 +36,39 @@ class TempActivity : Activity() {
                         SessionCommandHandler.handleStopServiceAction(notificationTarget = target)
                     }
                 }
+                finishSafely()
             }
 
             QuickAction.TOGGLE.action -> {
-                GlobalState.launch {
-                    SessionCommandHandler.handleToggleAction()
-                }
+                awaitFinish { SessionCommandHandler.handleToggleAction() }
             }
 
             QuickAction.SMART_STOP.action -> {
                 GlobalState.launch {
                     SessionCommandHandler.handleSmartStopAction()
                 }
+                finishSafely()
             }
 
             QuickAction.SMART_RESUME.action -> {
-                GlobalState.launch {
-                    SessionCommandHandler.handleSmartResumeAction()
-                }
+                awaitFinish { SessionCommandHandler.handleSmartResumeAction() }
+            }
+
+            else -> finishSafely()
+        }
+    }
+
+    private fun awaitFinish(block: suspend () -> Unit) {
+        GlobalState.launch {
+            try {
+                withTimeoutOrNull(8_000L) { block() }
+            } finally {
+                withContext(Dispatchers.Main) { finishSafely() }
             }
         }
-        finish()
+    }
+
+    private fun finishSafely() {
+        if (!isFinishing && !isDestroyed) finish()
     }
 }

@@ -21,9 +21,11 @@ import com.follow.clash.service.runStateForSessionState
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import io.flutter.embedding.engine.FlutterEngine
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 internal enum class SessionCommand {
@@ -184,7 +186,9 @@ object SessionCommandHandler {
                 },
             )
         } finally {
-            commandLock.withLock { if (pendingStartEpoch == expectedEpoch) pendingStartEpoch = null }
+            withContext(NonCancellable) {
+                commandLock.withLock { if (pendingStartEpoch == expectedEpoch) pendingStartEpoch = null }
+            }
         }
         if (expectedEpoch != VpnController.stopEpoch.get()) return false
         outcome.notice()?.let { GlobalState.application.showToast(it) }
@@ -197,10 +201,31 @@ object SessionCommandHandler {
         if (!canAttemptExplicitStartAfterReconcile(VpnController.runStateFlow.value, VpnController.sessionSnapshot.state)) return
         if (expectedEpoch != VpnController.stopEpoch.get()) return
         tilePlugin?.let { it.handleStart(expectedEpoch); return }
+        sharedState = GlobalState.application.sharedState
+        setupAndStart(expectedEpoch)
+    }
+
+    fun handleStickyRestart() {
         GlobalState.launch {
-            if (expectedEpoch != VpnController.stopEpoch.get()) return@launch
-            sharedState = GlobalState.application.sharedState
-            setupAndStart(expectedEpoch)
+            val epoch = VpnController.stopEpoch.get()
+            if (VpnController.sessionSnapshot.state != SessionState.STOPPED) return@launch
+            val loaded = GlobalState.application.sharedState
+            val started = if (loaded.vpnOptions != null) {
+                sharedState = loaded
+                setupAndStart(epoch, showToast = false)
+            } else {
+                false
+            }
+            if (!started) {
+                VpnController.runLock.withLock {
+                    if (VpnController.sessionSnapshot.state == SessionState.STOPPED &&
+                        VpnController.activeService?.isOperational() == false
+                    ) {
+                        VpnController.stopPhysicalLocked(GlobalState.application)
+                        VpnController.detachActiveServiceLocked()
+                    }
+                }
+            }
         }
     }
 
@@ -217,7 +242,10 @@ object SessionCommandHandler {
         if (stopped) GlobalState.application.showToast(sharedState.stopTip)
     }
 
-    suspend fun handleStartService(expectedEpoch: Long = VpnController.stopEpoch.get()): Boolean {
+    suspend fun handleStartService(
+        expectedEpoch: Long = VpnController.stopEpoch.get(),
+        showToast: Boolean = true,
+    ): Boolean {
         if (expectedEpoch != VpnController.stopEpoch.get()) return false
         if (!canAttemptExplicitStartAfterReconcile(VpnController.runStateFlow.value, VpnController.sessionSnapshot.state)) return false
         commandLock.withLock {
@@ -237,7 +265,7 @@ object SessionCommandHandler {
                 val vpnPrepared = plugin.prepareVpnAwait(options.enable)
                 Phase4Mark.emit("vpn_permission_result", mapOf("permission" to "vpn", "granted" to vpnPrepared))
                 if (!vpnPrepared) return false
-            } else {
+            } else if (options.enable) {
                 Phase4Mark.emit("vpn_permission_begin", mapOf("permission" to "vpn"))
                 val intent = VpnService.prepare(GlobalState.application)
                 Phase4Mark.emit("vpn_permission_result", mapOf("permission" to "vpn", "granted" to (intent == null)))
@@ -252,7 +280,7 @@ object SessionCommandHandler {
                 }
                 val notice = startFailureNotice(result, permissionIntentIsCurrent(expectedEpoch, pendingStartEpoch, VpnController.stopEpoch.get()))
                 GlobalState.log("Start failed: ${result.errorCode} ${notice.orEmpty()}")
-                notice?.let { GlobalState.application.showToast(it) }
+                if (showToast) notice?.let { GlobalState.application.showToast(it) }
                 false
             }
         } catch (e: Exception) {
@@ -261,11 +289,13 @@ object SessionCommandHandler {
             }
             return false
         } finally {
-            commandLock.withLock { if (pendingStartEpoch == expectedEpoch) pendingStartEpoch = null }
+            withContext(NonCancellable) {
+                commandLock.withLock { if (pendingStartEpoch == expectedEpoch) pendingStartEpoch = null }
+            }
         }
     }
 
-    private suspend fun setupAndStart(expectedEpoch: Long) {
+    private suspend fun setupAndStart(expectedEpoch: Long, showToast: Boolean = true): Boolean {
         syncNotificationParams()
         val initParams = mutableMapOf<String, Any>(
             "home-dir" to GlobalState.application.filesDir.path,
@@ -278,10 +308,14 @@ object SessionCommandHandler {
         val setupResult = SettingsCoordinator.quickSetup(Gson().toJson(initParams), Gson().toJson(sharedState.setupParams))
         if (!setupResult.success) {
             GlobalState.log("Setup failed: ${setupResult.errorCode} ${setupResult.message}")
-            setupResult.message?.takeIf { it.isNotEmpty() }?.let { GlobalState.application.showToast(it) }
-            return
+            if (showToast) {
+                setupResult.message?.takeIf { it.isNotEmpty() }?.let { GlobalState.application.showToast(it) }
+            }
+            return false
         }
-        if (handleStartService(expectedEpoch)) GlobalState.application.showToast(sharedState.startTip)
+        val started = handleStartService(expectedEpoch, showToast = showToast)
+        if (started && showToast) GlobalState.application.showToast(sharedState.startTip)
+        return started
     }
 
     suspend fun stopServiceAndAwait(

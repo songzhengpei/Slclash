@@ -11,7 +11,10 @@ import com.follow.clash.service.models.SessionTransitions
 import com.follow.clash.service.models.VpnOptions
 import com.follow.clash.service.models.getIpv4RouteAddress
 import com.follow.clash.service.models.getIpv6RouteAddress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Internal session start/stop/rollback, Smart-Pause, and TUN reconfiguration helpers for [VpnController]. */
 internal object VpnSessionOps {
@@ -81,23 +84,30 @@ internal object VpnSessionOps {
                 ServiceErrorCode.SERVICE_DISCONNECTED, "Background service is unavailable",
             )
             if (!serviceResult.success) {
-                rollbackStart(context, serviceResult.errorCode, serviceResult.message)
-                SettingsCoordinator.recordStartListenerFailure(
-                    context, startVersion, serviceResult.errorCode, VpnController.activeService == null,
-                )
+                withContext(NonCancellable) {
+                    rollbackStart(context, serviceResult.errorCode, serviceResult.message)
+                    SettingsCoordinator.recordStartListenerFailure(
+                        context, startVersion, serviceResult.errorCode, VpnController.activeService == null,
+                    )
+                }
                 return serviceResult
             }
             val running = SessionTransitions.running(VpnController.sessionSnapshot)
             SmartPauseController.beginFreshSession()
             if (!SettingsCoordinator.publishRuntime(context, running, nextOptions, intent = startVersion)) {
-                rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, "Runtime configuration commit failed")
+                withContext(NonCancellable) {
+                    rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, "Runtime configuration commit failed")
+                }
                 return ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Runtime configuration commit failed")
             }
             VpnController.applySession(context, running)
             SmartPauseController.requestEvaluation("session_started")
             ServiceOperationResult.success(startedAt)
         } catch (e: Exception) {
-            rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, e.message)
+            withContext(NonCancellable) {
+                rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, e.message)
+            }
+            if (e is CancellationException) throw e
             ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, e.message)
         }
     }
@@ -238,14 +248,17 @@ internal object VpnSessionOps {
             replace(next)
             ""
         } catch (error: Exception) {
-            if (touched && currentIntent()) {
-                runCatching { replace(previous) }.onFailure { restoreError ->
-                    if (currentIntent()) rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
+            withContext(NonCancellable) {
+                if (touched && currentIntent()) {
+                    runCatching { replace(previous) }.onFailure { restoreError ->
+                        if (currentIntent()) rollbackStart(context, ServiceErrorCode.INTERNAL_ERROR, restoreError.message)
+                    }
+                }
+                if (touched && VpnController.activeService == null && !currentIntent()) {
+                    VpnController.applySession(context, SessionSnapshot.stopped())
                 }
             }
-            if (touched && VpnController.activeService == null && !currentIntent()) {
-                VpnController.applySession(context, SessionSnapshot.stopped())
-            }
+            if (error is CancellationException) throw error
             error.message?.takeIf { it.isNotBlank() } ?: "VPN settings handover failed"
         } finally {
             SmartPauseController.setHandoverStarting(null)

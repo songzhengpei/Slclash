@@ -57,7 +57,7 @@ char *jni_get_string(JNIEnv *env, jstring str) {
     const auto content = static_cast<char *>(malloc(static_cast<size_t>(length) + 1));
     if (content == nullptr) {
         env->DeleteLocalRef(array);
-        return nullptr;
+        return static_cast<char *>(calloc(1, 1));
     }
     env->GetByteArrayRegion(array, 0, length, reinterpret_cast<jbyte *>(content));
     if (env->ExceptionCheck()) {

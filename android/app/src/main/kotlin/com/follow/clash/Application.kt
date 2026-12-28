@@ -18,6 +18,7 @@ class Application : Application() {
     override fun onCreate() {
         super.onCreate()
         VpnController.ensureInitialized(this)
+        VpnController.stickyRestartHandler = { SessionCommandHandler.handleStickyRestart() }
         runCatching {
             ProviderPullDiagnostics.enabled = BuildConfig.BETA_DIAGNOSTICS
             BetaDiagnostics.init(

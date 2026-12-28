@@ -12,6 +12,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class HostActivity : FlutterActivity() {
+    private var ownedEngine: FlutterEngine? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setBackgroundDrawable(ColorDrawable(LaunchTheme.background(this)))
@@ -37,11 +38,15 @@ class HostActivity : FlutterActivity() {
         if (Phase4PerfGate.enabled(this)) {
             flutterEngine.plugins.add(Phase4PerfPlugin())
         }
+        ownedEngine = flutterEngine
         SessionCommandHandler.flutterEngine = flutterEngine
     }
 
     override fun onDestroy() {
-        SessionCommandHandler.flutterEngine = null
+        if (SessionCommandHandler.flutterEngine === ownedEngine) {
+            SessionCommandHandler.flutterEngine = null
+        }
+        ownedEngine = null
         super.onDestroy()
     }
 

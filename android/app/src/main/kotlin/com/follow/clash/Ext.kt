@@ -31,7 +31,7 @@ val Application.sharedState: SharedState
         try {
             val sp = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
             val res = sp.getString("flutter.sharedState", "")
-            return Gson().fromJson(res, SharedState::class.java)
+            return Gson().fromJson(res, SharedState::class.java) ?: SharedState()
         } catch (_: Exception) {
             return SharedState()
         }
@@ -109,15 +109,16 @@ suspend fun <T> MethodChannel.awaitResult(
     suspendCancellableCoroutine { continuation ->
         invokeMethod(method, arguments, object : MethodChannel.Result {
             override fun success(result: Any?) {
-                @Suppress("UNCHECKED_CAST") continuation.resume(result as T?)
+                @Suppress("UNCHECKED_CAST")
+                if (continuation.isActive) continuation.resume(result as T?)
             }
 
             override fun error(code: String, message: String?, details: Any?) {
-                continuation.resume(null)
+                if (continuation.isActive) continuation.resume(null)
             }
 
             override fun notImplemented() {
-                continuation.resume(null)
+                if (continuation.isActive) continuation.resume(null)
             }
         })
     }

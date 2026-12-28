@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.net.NetworkInterface
+import java.util.concurrent.atomic.AtomicReference
 
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     CoroutineScope by CoroutineScope(
@@ -43,10 +44,16 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private val pendingCoreInvocations = PendingCoreInvocations()
     private val semaphore = Semaphore(10)
     @Volatile private var eventOwner: Any? = null
+    @Volatile private var attached = false
+
+    companion object {
+        private val activeEventOwner = AtomicReference<Any?>(null)
+    }
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         applicationContext = flutterPluginBinding.applicationContext
         VpnController.ensureInitialized(applicationContext)
+        attached = true
         flutterMethodChannel = MethodChannel(
             flutterPluginBinding.binaryMessenger,
             Components.SERVICE_CHANNEL,
@@ -55,13 +62,19 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     override fun onDetachedFromEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
-        if (eventOwner != null) {
-            eventOwner = null
-            runCatching { Core.callSetEventListener(null) }
-        }
+        attached = false
+        clearEventListener()
         pendingCoreInvocations.failAll()
         flutterMethodChannel.setMethodCallHandler(null)
         cancel()
+    }
+
+    private fun clearEventListener() {
+        val owner = eventOwner
+        eventOwner = null
+        if (owner != null && activeEventOwner.compareAndSet(owner, null)) {
+            runCatching { Core.callSetEventListener(null) }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, rawResult: MethodChannel.Result) {
@@ -131,32 +144,30 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private fun handleShutdown(result: MethodChannel.Result) {
-        if (eventOwner != null) {
-            eventOwner = null
-            runCatching { Core.callSetEventListener(null) }
-        }
+        clearEventListener()
         pendingCoreInvocations.failAll()
         result.success(true)
     }
 
     private fun handleStart(result: MethodChannel.Result, expectedEpoch: Long) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "start", "source" to "flutter_ui"))
-        launch {
+        GlobalState.launch {
             val success = SessionCommandHandler.handleStartService(expectedEpoch)
-            result.success(success)
+            if (attached) runCatching { result.success(success) }
         }
     }
 
     private fun handleStop(result: MethodChannel.Result) {
         Phase4Mark.emit("vpn_action_requested", mapOf("action" to "stop", "source" to "flutter_ui"))
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            result.success(SessionCommandHandler.stopServiceAndAwait())
+        GlobalState.launch(start = CoroutineStart.UNDISPATCHED) {
+            val stopped = SessionCommandHandler.stopServiceAndAwait()
+            if (attached) runCatching { result.success(stopped) }
         }
     }
 
     private fun handleConditionalSettingsWrite(call: MethodCall, result: MethodChannel.Result) {
         val previous = SessionCommandHandler.sharedState
-        launch {
+        GlobalState.launch {
             val outcome = runCatching {
                 val raw = requireNotNull(call.arguments as? String)
                 val deadline = SystemClock.elapsedRealtime() + 180_000L
@@ -179,15 +190,17 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     )
                 }
             }.getOrNull()
-            result.success(outcome)
+            if (attached) runCatching { result.success(outcome) }
         }
     }
 
     private fun handleSendEvent(owner: Any, value: String?) {
-        if (eventOwner !== owner) return
+        if (eventOwner !== owner || activeEventOwner.get() !== owner) return
         launch(Dispatchers.Main) {
             semaphore.withPermit {
-                if (eventOwner === owner) flutterMethodChannel.invokeMethod("event", value)
+                if (attached && eventOwner === owner && activeEventOwner.get() === owner) {
+                    flutterMethodChannel.invokeMethod("event", value)
+                }
             }
         }
     }
@@ -210,12 +223,19 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     fun handleInit(result: MethodChannel.Result) {
         val owner = Any()
         eventOwner = owner
+        activeEventOwner.set(owner)
         launch {
+            if (eventOwner !== owner || activeEventOwner.get() !== owner) {
+                result.success(null)
+                return@launch
+            }
             val outcome = runCatching {
                 Core.callSetEventListener { handleSendEvent(owner, it) }
             }
-            if (eventOwner !== owner) {
-                if (outcome.isSuccess) runCatching { Core.callSetEventListener(null) }
+            if (eventOwner !== owner || activeEventOwner.get() !== owner) {
+                if (outcome.isSuccess && activeEventOwner.compareAndSet(owner, null)) {
+                    runCatching { Core.callSetEventListener(null) }
+                }
                 result.success(null)
             } else {
                 result.success(outcome.fold({ "" }, { it.message ?: "Event listener setup failed" }))
@@ -269,25 +289,26 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private fun handleSmartStop(result: MethodChannel.Result) {
-        launch {
-            result.success(VpnController.smartStop(applicationContext))
+        GlobalState.launch {
+            val stopped = VpnController.smartStop(applicationContext)
+            if (attached) runCatching { result.success(stopped) }
         }
     }
 
     private fun handleSmartResume(result: MethodChannel.Result, manual: Boolean) {
         val epoch = VpnController.stopEpoch.get()
-        launch {
-            if (manual) {
-                result.success(SessionCommandHandler.handleManualResume(epoch))
+        GlobalState.launch {
+            val resumed = if (manual) {
+                SessionCommandHandler.handleManualResume(epoch)
             } else {
                 val target = VpnController.sessionSnapshot
-                val resumed = VpnController.smartResume(
+                VpnController.smartResume(
                     target.sessionId,
                     target.startedAt,
                     applicationContext,
                 ) > 0L
-                result.success(resumed)
             }
+            if (attached) runCatching { result.success(resumed) }
         }
     }
 

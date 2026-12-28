@@ -356,7 +356,8 @@ object BetaDiagnostics {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val am = app.getSystemService(ActivityManager::class.java) ?: return null
         val pkg = app.packageName
-        return am.getHistoricalProcessExitReasons(pkg, 0, 64).mapNotNull { info ->
+        var latestCrash: ApplicationExitInfo? = null
+        val observations = am.getHistoricalProcessExitReasons(pkg, 0, 64).mapNotNull { info ->
             if (info.realUid != Process.myUid() || info.packageUid != Process.myUid() ||
                 (info.processName != pkg && info.processName != "$pkg:remote")
             ) return@mapNotNull null
@@ -368,7 +369,31 @@ object BetaDiagnostics {
                 ApplicationExitInfo.REASON_PACKAGE_UPDATED -> return@mapNotNull null
                 else -> DiagnosticEvent.exitUnknown
             }
+            if ((kind == DiagnosticEvent.exitCrash || kind == DiagnosticEvent.exitAnr) &&
+                (latestCrash == null || info.timestamp > latestCrash!!.timestamp)
+            ) {
+                latestCrash = info
+            }
             Observation(if (info.processName == pkg) kind else remoteExit(kind), info.timestamp)
         }
+        latestCrash?.let { info ->
+            runCatching {
+                val trace = info.traceInputStream?.use { stream ->
+                    val buf = ByteArray(1024)
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = stream.read(buf, total, buf.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    if (total > 0) String(buf, 0, total, Charsets.UTF_8) else ""
+                }.orEmpty()
+                val summary = "timestamp=${info.timestamp}\nreason=${info.reason}\nprocess=${info.processName}\n" +
+                    "description=${info.description.orEmpty()}\n" +
+                    if (trace.isNotEmpty()) "trace:\n$trace\n" else ""
+                File(app.noBackupFilesDir, "beta-last-crash.txt").writeText(summary)
+            }
+        }
+        return observations
     }
 }

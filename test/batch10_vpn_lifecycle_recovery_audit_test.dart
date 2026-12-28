@@ -169,7 +169,7 @@ void main() {
       expect(rbBlock, contains('VpnController.applySession(context, stopped)'));
     });
 
-    test('STAB-049: services run single-process with START_NOT_STICKY and no watchdog alarm receiver', () {
+    test('STAB-049: services run single-process with FGS-safe onStartCommand, sticky policy, and no watchdog alarm receiver', () {
       final manifestXml = _read('android/service/src/main/AndroidManifest.xml');
       expect(manifestXml, isNot(contains('VpnRecoveryReceiver')));
       expect(manifestXml, isNot(contains('android:process=":remote"')));
@@ -178,8 +178,11 @@ void main() {
       final commonKt = _read('android/service/src/main/java/com/follow/clash/service/CommonService.kt');
       for (final source in [vpnKt, commonKt]) {
         final startCmd = _slice(source, 'override fun onStartCommand(', 'override fun onTaskRemoved(');
+        expect(startCmd, contains('ensureForegroundLoading()'));
+        expect(startCmd, contains('decideStartCommand('));
         expect(startCmd, contains('stopSelfResult(startId)'));
-        expect(startCmd, contains('return START_NOT_STICKY'));
+        expect(startCmd, contains('START_NOT_STICKY'));
+        expect(startCmd, contains('START_STICKY'));
         expect(source, isNot(contains('setExactAndAllowWhileIdle')));
       }
     });

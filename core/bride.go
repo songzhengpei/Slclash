@@ -52,6 +52,9 @@ func releaseObject(callback unsafe.Pointer) {
 }
 
 func takeCString(s *C.char) string {
+	if s == nil {
+		return ""
+	}
 	defer C.free_string(s)
 	return C.GoString(s)
 }
