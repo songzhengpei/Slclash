@@ -208,6 +208,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private fun handleSyncState(call: MethodCall, result: MethodChannel.Result) {
         val data = call.arguments as? String
         if (data.isNullOrEmpty()) {
+            GlobalState.log("ServicePlugin syncState received empty payload")
             result.success(null)
             return
         }
@@ -216,6 +217,8 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             SessionCommandHandler.sharedState = next
             SessionCommandHandler.syncNotificationParams()
             ""
+        }.onFailure { error ->
+            GlobalState.log("ServicePlugin syncState failed: ${error.javaClass.simpleName}: ${error.message}")
         }.getOrNull()
         result.success(outcome)
     }
@@ -226,13 +229,17 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         activeEventOwner.set(owner)
         launch {
             if (eventOwner !== owner || activeEventOwner.get() !== owner) {
+                GlobalState.log("ServicePlugin handleInit superseded before setEventListener")
                 result.success(null)
                 return@launch
             }
             val outcome = runCatching {
                 Core.callSetEventListener { handleSendEvent(owner, it) }
+            }.onFailure { error ->
+                GlobalState.log("ServicePlugin handleInit failed: ${error.javaClass.simpleName}: ${error.message}")
             }
             if (eventOwner !== owner || activeEventOwner.get() !== owner) {
+                GlobalState.log("ServicePlugin handleInit superseded after setEventListener")
                 if (outcome.isSuccess && activeEventOwner.compareAndSet(owner, null)) {
                     runCatching { Core.callSetEventListener(null) }
                 }

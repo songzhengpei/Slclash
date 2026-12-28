@@ -31,22 +31,28 @@ Future<String> runCorePreloadHandshake({
 }) async {
   final initResult = await initTransport();
   if (isCurrent != null && !isCurrent()) {
+    commonPrint.log('core-preload: init superseded', logLevel: LogLevel.warning);
     return CoreCommandOutcome.unconfirmed;
   }
   if (initResult == null) {
+    commonPrint.log('core-preload: init returned null', logLevel: LogLevel.warning);
     return CoreCommandOutcome.unconfirmed;
   }
   if (initResult.isNotEmpty) {
+    commonPrint.log('core-preload: init error=$initResult', logLevel: LogLevel.warning);
     return initResult;
   }
   final syncResult = await syncState();
   if (isCurrent != null && !isCurrent()) {
+    commonPrint.log('core-preload: syncState superseded', logLevel: LogLevel.warning);
     return CoreCommandOutcome.unconfirmed;
   }
   if (syncResult == null) {
+    commonPrint.log('core-preload: syncState returned null', logLevel: LogLevel.warning);
     return CoreCommandOutcome.unconfirmed;
   }
   if (syncResult.isNotEmpty) {
+    commonPrint.log('core-preload: syncState error=$syncResult', logLevel: LogLevel.warning);
     return syncResult;
   }
   markConnected();
