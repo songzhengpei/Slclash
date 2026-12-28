@@ -212,6 +212,7 @@ wait_logcat_pattern "mark=nav_listener_ready|mark=nav_pong" 30 "$c" || true
 dispatch_cmd vpn_dump || true; sleep 2
 dispatch_cmd vpn_action --es action start || true; sleep 2
 maybe_accept_vpn_dialog; sleep 6
+record_services_snapshot "scenario4_after_reopen_start" 1
 dispatch_cmd vpn_dump || true; sleep 2
 
 # 11. Forensics & Hard Gate
@@ -235,7 +236,9 @@ for i, line in enumerate(lines):
             if pkg in window:
                 hits.append(f"logcat:{i+1} ({label}): {line.strip()}")
 exit_text = open(exit_path, encoding="utf-8", errors="replace").read()
-for m in re.finditer(r"reason=(CRASH_NATIVE|CRASH|ANR)\b", exit_text):
+for m in re.finditer(r"reason=(?:\d+ \()?(CRASH_NATIVE|CRASH|ANR)\b", exit_text):
+    hits.append(f"exit-info: {m.group(0)}")
+for m in re.finditer(r"reason=\d+ \(EXIT_SELF\)[^\n]*status=[1-9]\d*", exit_text):
     hits.append(f"exit-info: {m.group(0)}")
 print("\n".join(hits))
 PY

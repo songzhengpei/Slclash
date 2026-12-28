@@ -26,6 +26,16 @@ rules:
 
   static Future<Map<String, Object?>> seedSmokeProfile() async {
     final container = globalState.container;
+    if (!container.read(appSettingProvider).disclaimerAccepted) {
+      container
+          .read(appSettingProvider.notifier)
+          .update((state) => state.copyWith(disclaimerAccepted: true));
+      final nav = globalState.navigatorKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop(true);
+      }
+    }
+    await globalState.attach();
     final profiles = container.read(profilesProvider);
     Profile? existing;
     for (final item in profiles) {
