@@ -38,6 +38,7 @@ import (
 
 var (
 	isInit                = false
+	mmdbVerifiedPath      = ""
 	logSubscriber         observable.Subscription[log.Event]
 	logSubscriberLock     sync.Mutex
 	proxiesCache          ProxiesData
@@ -70,6 +71,7 @@ func initClashLocked(paramsString string) bool {
 	}
 	version = params.Version
 	constant.SetHomeDir(params.HomeDir)
+	mmdbVerifiedPath = ""
 	go sweepProviderFiles(params.HomeDir, time.Now())
 	isInit = true
 	return isInit
@@ -133,6 +135,7 @@ func handleShutdown() bool {
 	externalProviders.AdvanceLocked(false)
 	invalidateProxiesCacheLocked()
 	handleForceGC()
+	mmdbVerifiedPath = ""
 	isInit = false
 	return true
 }
@@ -590,6 +593,9 @@ func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) 
 				fn(err.Error())
 				return
 			}
+			runLock.Lock()
+			mmdbVerifiedPath = ""
+			runLock.Unlock()
 		case "ASN":
 			err := updater.UpdateASN()
 			if err != nil {
@@ -692,6 +698,27 @@ func handleStopLog() {
 	}
 }
 
+func mmdbReadyLocked() bool {
+	if !isInit {
+		return false
+	}
+	mmdbPath := constant.Path.MMDB()
+	if mmdbPath == "" {
+		return false
+	}
+	if mmdbVerifiedPath == mmdbPath {
+		if info, err := os.Stat(mmdbPath); err == nil && info.Size() > 0 {
+			return true
+		}
+		mmdbVerifiedPath = ""
+	}
+	if !mmdb.Verify(mmdbPath) {
+		return false
+	}
+	mmdbVerifiedPath = mmdbPath
+	return true
+}
+
 func handleGetCountryCode(ip string, fn func(value string)) {
 	go func() {
 		defer func() {
@@ -709,6 +736,10 @@ func handleGetCountryCode(ip string, fn func(value string)) {
 		}
 		runLock.Lock()
 		defer runLock.Unlock()
+		if !mmdbReadyLocked() {
+			fn("")
+			return
+		}
 		codes := mmdb.IPInstance().LookupCode(parsedIP)
 		if len(codes) == 0 {
 			fn("")

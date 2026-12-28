@@ -4,6 +4,7 @@ part of '../action.dart';
 class CoreAction extends _$CoreAction {
   Future<bool>? _connectCoreFuture;
   Future<bool>? _ensureCoreReadyFuture;
+  Future<bool>? _restartCoreFuture;
 
   @override
   void build() {}
@@ -217,6 +218,22 @@ class CoreAction extends _$CoreAction {
   }
 
   Future<bool> restartCore([bool start = false]) async {
+    final running = _restartCoreFuture;
+    if (running != null) {
+      return running;
+    }
+    final future = _restartCore(start);
+    _restartCoreFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_restartCoreFuture, future)) {
+        _restartCoreFuture = null;
+      }
+    }
+  }
+
+  Future<bool> _restartCore(bool start) async {
     final setupAction = ref.read(setupActionProvider.notifier);
     final intent = setupAction.lifecycleGeneration;
     final stopEpoch = system.isAndroid ? await service?.stopEpoch() : null;
@@ -244,7 +261,11 @@ class CoreAction extends _$CoreAction {
   }
 
   Future<bool> tryStartCore([bool start = false]) async {
-    if (coreController.isCompleted) return false;
+    if (coreController.isCompleted ||
+        _connectCoreFuture != null ||
+        _restartCoreFuture != null) {
+      return false;
+    }
     return restartCore(start);
   }
 
