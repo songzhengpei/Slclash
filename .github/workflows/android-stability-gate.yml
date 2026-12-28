@@ -83,7 +83,11 @@ jobs:
             dart run bin/build_tool.dart \
               --root-dir "$GITHUB_WORKSPACE" patch-mihomo
           )
-          flutter test test/mihomo/e2e_compatibility_test.dart
+          flutter test \
+            test/mihomo/runtime_config_regression_test.dart \
+            test/mihomo/source_config_preservation_test.dart \
+            test/mihomo/runtime_config_ownership_test.dart \
+            test/mihomo/e2e_compatibility_test.dart
           bash scripts/mihomo_regression.sh
 
       - name: Build Go core (arm64)
