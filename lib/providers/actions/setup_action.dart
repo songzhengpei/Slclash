@@ -1359,6 +1359,16 @@ class SetupAction extends _$SetupAction {
         profile = ref.read(profilesProvider).getProfile(profile.id);
         appliedSource = profile;
       }
+      if (!coreController.isCompleted) {
+        final coreReady = await ref
+            .read(coreActionProvider.notifier)
+            .ensureCoreReady();
+        if (!coreReady) {
+          failureStage = DiagnosticEvent.coreConnectFailed;
+          recordOutcome(SetupConfigOutcome.failed);
+          return SetupConfigOutcome.failed;
+        }
+      }
       commonPrint.log('setup ===> ${profile?.id}');
       final profileOwner = profile == null
           ? null
