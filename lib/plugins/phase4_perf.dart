@@ -7,6 +7,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/plugins/phase4_smoke_helper.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/proxies/common.dart';
@@ -114,6 +115,10 @@ class Phase4PerfCommands {
         return _healthTestConfig(args['action'] ?? args['value']);
       case 'smart_action':
         return _smartAction(args['action'] ?? args['value']);
+      case 'smoke_profile':
+        return Phase4SmokeHelper.seedSmokeProfile();
+      case 'task_policy':
+        return Phase4SmokeHelper.updateTaskPolicy(args);
       default:
         return null;
     }

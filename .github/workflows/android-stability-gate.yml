@@ -1,0 +1,170 @@
+name: Android Stability Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_emulator:
+        description: "Run Android emulator smoke suite"
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - "android/**"
+      - "core/**"
+      - "lib/**"
+      - "scripts/mihomo_regression.sh"
+      - "scripts/android_emulator_smoke.sh"
+      - ".github/workflows/android-stability-gate.yml"
+
+concurrency:
+  group: android-stability-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-and-unit-tests:
+    name: Core, Flutter Analyze, Debug APK & JVM Tests
+    runs-on: ubuntu-latest
+    env:
+      GO_VERSION: "1.24.0"
+      NDK_VERSION: "r28c"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check repository health
+        shell: bash
+        run: python3 -B scripts/check_repo_health.py
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache-dependency-path: |
+            core/go.sum
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.1
+          cache: true
+
+      - name: Setup NDK
+        id: setup_ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          add-to-path: true
+          link-to-sdk: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Patch Mihomo and run Go regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd plugins/setup/buildkit/build_tool
+            dart pub get
+            dart run bin/build_tool.dart \
+              --root-dir "$GITHUB_WORKSPACE" patch-mihomo
+          )
+          flutter test test/mihomo/e2e_compatibility_test.dart
+          bash scripts/mihomo_regression.sh
+
+      - name: Build Go core (arm64)
+        shell: bash
+        env:
+          ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
+          PROJECT_DIR: ${{ github.workspace }}
+        run: bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties', 'android/gradle/**/*.toml', 'android/gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Build arm64 debug APK
+        env:
+          SLCLASH_SKIP_GO_CORE_BUILD: "true"
+        run: |
+          flutter build apk --debug --split-per-abi --target-platform android-arm64 \
+            --android-project-arg=slclashSkipAbiFilters=true \
+            --android-project-arg=slclashSkipGoCoreBuild=true
+
+      - name: Run Android JVM regressions
+        working-directory: android
+        env:
+          SLCLASH_SKIP_GO_CORE_BUILD: "true"
+        run: |
+          bash gradlew --stop
+          bash gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx6g \
+            -Ptarget-platform=android-arm64 -PslclashSkipGoCoreBuild=true \
+            :app:testDebugUnitTest :common:testDebugUnitTest :service:testDebugUnitTest
+
+      - name: Upload smoke debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: slclash-smoke-debug-apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+          retention-days: 1
+
+  android-emulator-smoke:
+    name: Android Emulator E2E Smoke
+    needs: core-and-unit-tests
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_emulator != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Download smoke debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: slclash-smoke-debug-apk
+
+      - name: Check KVM availability
+        shell: bash
+        run: ls -l /dev/kvm || true
+
+      - name: Run Android emulator smoke harness
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/android_emulator_smoke.sh app-arm64-v8a-debug.apk com.slclash.app.dev
+
+      - name: Upload emulator smoke logs
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-smoke-logs
+          path: build/emulator-smoke/
+          retention-days: 7
