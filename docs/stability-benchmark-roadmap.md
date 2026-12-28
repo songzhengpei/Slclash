@@ -126,22 +126,16 @@
     5. [`core/dns_handover.go`](../core/dns_handover.go) 移除异步 `resolver.ClearCache()` 竞态；
     6. [`lib/providers/actions/core_action.dart`](../lib/providers/actions/core_action.dart) `tryStartCore` 防打断在途 `connectCore()`（单测：[core_action_try_start_test.dart](../test/providers/core_action_try_start_test.dart)）；
     7. [`lib/providers/actions/setup_action.dart`](../lib/providers/actions/setup_action.dart) `_setupConfig` 补齐 `core_skipped` 延迟冷启后的按需 `ensureCoreReady()`。
-- **已建成的 CI 自动化防线（已全绿通过，见 Run `52244842265`）**：
+- **已建成的 CI 自动化防线（已全绿通过，见 Run `52259936801` / 提交 `2e60ece6`）**：
   - [Android Stability Gate](../.github/workflows/android-stability-gate.yml)：
     - **Job 1**：`check_repo_health.py` → [mihomo_regression.sh](../scripts/mihomo_regression.sh)（Go 全量 + `./tun` + 11 个补丁契约）→ `arm64-v8a` 生产内核构建校验 → `flutter analyze`（0 issues）→ Android Gradle JVM 单测（`:app`/`:common`/`:service`）。
-    - **Job 2（真实 KVM Android 14 Pixel 6 模拟器）**：[android_emulator_smoke.sh](../scripts/android_emulator_smoke.sh) 已跑通 **场景 1（冷启 + 启/停/再启）、2（运行中切页）、2b（热切 `systemProxy` 重建 TUN）、3（`hidden=true` 回桌面保活）、4a（`keep=true` + 真实 `finishAndRemoveTask()`）、4b（`keep=true` + `SIGKILL` + 重开点启动）、4c（默认 `keep=false` + 真实 `finishAndRemoveTask()` 停止）**，以及 0 崩溃/0 ANR/0 FGS 异常/0 非零 `EXIT_SELF` 硬门禁。
+    - **Job 2（真实 KVM Android 14 Pixel 6 模拟器）**：[android_emulator_smoke.sh](../scripts/android_emulator_smoke.sh) 已全量跑通并日志验真 **全部 9 组跨层场景**：场景 1（冷启 + 启/停/再启）、2（运行中切页）、2b（热切 `systemProxy` 重建 TUN）、3（`hidden=true` 回桌面保活）、4a（`keep=true` + 真实 `finishAndRemoveTask()`）、4b（`keep=true` + `SIGKILL` + 重开点启动）、4c（默认 `keep=false` + 真实 `finishAndRemoveTask()` 停止）、5（`svc wifi` 真实切网 + `NetworkObserver`/`core_update_dns`/不断流双通道验真）、6（真实策略组选节点不回弹 + 运行中订阅 A ↔ B 热切）、7（仅代理模式 `vpn.enable=false` → `CommonService`）、8（`TempActivity` `STOP`/`TOGGLE` + 合法/畸形 DeepLink `ACTION_VIEW`）、9（锁屏 + Doze `force-idle` 休眠唤醒），以及 0 崩溃/0 ANR/0 FGS 异常/0 非零 `EXIT_SELF` 硬门禁。
   - [Beta 发布工作流](../.github/workflows/slclash-android-beta.yml) 已同步接入 Go `./tun` 与 Android JVM 回归门禁。
+- **本地 `arm64-v8a` Profile APK 与真机终验通过（Xiaomi Android 17 / API 37）**：
+  - 本地 `arm64-v8a` Profile 包通过 `scripts/verify_release_apk.py` 16 KB ELF 页对齐校验、`zipalign -P 16` 与 QuickJS `0.3.6` 打包校验；
+  - 从旧版多进程 `:remote` Profile 包平滑覆盖升级至单进程版，实机打穿真实海外代理出站、真实物理 **Wi-Fi ↔ 5G 双向切网不断流**（11–13 ms 完成 DNS 替换与连接清理）、`systemProxy` 热重建、`hidden=true` 保活、`keepVpnOnTaskRemoved` 开关双路径、仅代理 `CommonService`、`TempActivity` / DeepLink 与息屏唤醒，0 崩溃 / 0 ANR / 0 FGS / 0 非零 `EXIT_SELF`。
 
-### 5.2 下一阶段待办（由本地 Agent 接手推进）
-1. **在 [android_emulator_smoke.sh](../scripts/android_emulator_smoke.sh) 补齐剩余 5 个高 ROI 跨层场景（不写脆弱 UI 坐标点击），并在 Android 14 模拟器跑至全绿**：
-   - **场景 5（真实切网 + 不断流验证）**：VPN 运行中做真实网络探测 → `svc wifi disable` / `enable` 触发真实 `NetworkObserver` 与 Go `UpdateDns`/`handover` → 验证 0 崩溃且恢复后连通性正常。
-   - **场景 6（真实策略组选节点 + 运行中热切换订阅 A ↔ B）**：准备两份含 `Selector` 策略组（如 `DIRECT`/`REJECT`）的本地 smoke YAML，运行中切换节点并读回不回弹，再运行中从 A 热切换到 B 验证 `VpnService` 存活与新策略组就绪。
-   - **场景 7（仅代理模式 `vpn.enable=false` → `CommonService`）**：验证 `CommonService` 正常起停、不误弹 VPN 授权，再切回 VPN 模式。
-   - **场景 8（外部入口 `TempActivity` 快捷磁贴/通知栏 `TOGGLE`/`STOP` + DeepLink `ACTION_VIEW`）**：直调原生外部 Intent 验证状态切换与 FGS 豁免窗口无异常。
-   - **场景 9（锁屏 / Doze 轻度休眠与唤醒）**：`KEYCODE_SLEEP` → `dumpsys deviceidle force-idle` → 唤醒，验证 `VpnService` 保持存活且无异常。
-   - 若任一场景暴露真实跨层缺陷，按 [演进与修复原则](architecture.md#演进与修复原则) 边修边补单测，直至全部 9 组场景在 CI Android 14 模拟器 100% 全绿。
-2. **本地构建 `arm64-v8a` Profile/Release APK 真机覆盖安装验收**（补齐模拟器无法替代的 3 类实机项）：
-   - R8/ProGuard 混淆包 + 16 KB 页对齐 + 从现网 `2.3.1` 覆盖安装平滑迁移本地订阅与偏好；
-   - 真实手机 ROM 最近任务上滑清理（验证默认关闭时停止、开启 `keepVpnOnTaskRemoved` 后持续保活及重开点启动不闪退）；
-   - 真实外部节点协议（VLESS / Hysteria2 / TUIC / AnyTLS）在真实 5G ↔ Wi-Fi 弱网切换与长连下的连通性与耗电表现。
-3. **发布闸口**：上述模拟器 9 场景全绿 + 本地真机覆盖验证通过后，再决定是否合入 `beta` 并触发正式 `arm64-v8a` Beta Release。
+### 5.2 发布闸口（合入 `beta` → R8 正式签名 Beta 实测 → 合入 `main`）
+1. 合入 `beta` 并触发 `slclash-android-beta.yml` 构建带 **R8 混淆 + 正式签名** 的 `com.slclash.app` Beta APK；
+2. 覆盖安装至现网正式签名 `com.slclash.app` 真机，完成 R8 混淆、正式覆盖迁移与核心链路实测验真；
+3. 确认无误后按 [开发与发布](development.md#发布) 核对 `README` 差异并将 `beta` 合入 `main`。
