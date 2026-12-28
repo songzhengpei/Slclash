@@ -217,14 +217,7 @@ object SessionCommandHandler {
                 false
             }
             if (!started) {
-                VpnController.runLock.withLock {
-                    if (VpnController.sessionSnapshot.state == SessionState.STOPPED &&
-                        VpnController.activeService?.isOperational() == false
-                    ) {
-                        VpnController.stopPhysicalLocked(GlobalState.application)
-                        VpnController.detachActiveServiceLocked()
-                    }
-                }
+                VpnController.cleanupIdleStickyService(GlobalState.application)
             }
         }
     }

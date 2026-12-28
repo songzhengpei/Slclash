@@ -120,6 +120,18 @@ object VpnController {
         stickyRestartHandler?.invoke()
     }
 
+    suspend fun cleanupIdleStickyService(context: Context = GlobalState.application) {
+        val app = context.applicationContext
+        runLock.withLock {
+            if (sessionSnapshot.state == SessionState.STOPPED &&
+                activeService?.isOperational() == false
+            ) {
+                stopPhysicalLocked(app)
+                detachActiveServiceLocked()
+            }
+        }
+    }
+
     val notificationParamsFlow = MutableStateFlow<NotificationParams?>(NotificationParams())
     val notificationSession = MutableStateFlow(SessionSnapshot.stopped())
 
