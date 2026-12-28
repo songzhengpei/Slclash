@@ -105,7 +105,8 @@ void main() {
       expect(dnsHandoverGo, isNot(contains('} else if value != nil {')));
 
       final clearBlock = dnsHandoverGo.substring(dnsHandoverGo.indexOf('if networkChanged || value != nil {'));
-      expect(clearBlock, contains('resolver.ClearCache()'));
+      expect(clearBlock, contains('r.ClearCache()'));
+      expect(clearBlock, isNot(contains('\t\tresolver.ClearCache()')));
       expect(clearBlock, contains('resolver.ResetConnection()'));
 
       final handoverBlock = _slice(controllerKt, 'private fun onPhysicalNetworkHandover(', 'fun onServiceCreated(');

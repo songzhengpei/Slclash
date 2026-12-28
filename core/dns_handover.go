@@ -37,9 +37,9 @@ func handleUpdateDns(value *string, networkChanged bool) {
 		}()
 	}
 	if networkChanged || value != nil {
-		// Finish clearing old answers before acknowledging the DNS or network change.
+		// Finish clearing old answers synchronously before acknowledging the DNS or network change.
 		// DefaultResolver is Mihomo's Resolvers (main, proxy and direct).
-		resolver.ClearCache()
+		// Do not call resolver.ClearCache(), which spawns async goroutines that can wipe the next generation's cache.
 		for _, r := range []resolver.Resolver{resolver.DefaultResolver, resolver.SystemResolver} {
 			if r != nil {
 				r.ClearCache()
