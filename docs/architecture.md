@@ -7,7 +7,8 @@
 - Android 原生服务确认 VPN 会话。虚拟网卡建立且 TUN 启动后，原生服务生成 [VpnReceipt](../android/service/src/main/java/com/follow/clash/service/VpnReceipt.kt)。Flutter 重建时同步原生会话，[校验回执](../lib/services/settings/vpn_receipt.dart)时只接受与当前运行会话匹配的结果。排查时按 [TUN 契约](android-tun-contract.md)分别确认服务、接管和业务连通性。
 - 策略组、代理选择和检测从内核运行时读取数据。使用 `getRuntimeLeafProxies()` 获取包含 Provider 节点的叶子列表。
 - 内核调用计时默认关闭。开启后只记录方法、耗时、已编码字符串长度和返回类别，收到响应仍需按命令检查业务结果。此约束覆盖 Dart 调用计时和等待就绪错误。排查现场记录见[运行体检](beta-diagnostics.md)。
-- 默认从最近任务划掉应用时停止代理服务；在「工具 → 应用」开启「划掉最近任务保持连接」（`keepVpnOnTaskRemoved`）或开启「从最近任务中隐藏」（`hidden`）时，`VpnController.onTaskRemoved` 忽略任务移除回调以保持 VPN 连接（避免 Android 后台自动裁剪隐藏任务导致断流）。
+- 默认从最近任务划掉应用时停止代理服务；在「工具 → 应用」开启「划掉最近任务保持连接」（`keepVpnOnTaskRemoved`）或开启「从最近任务中隐藏」（`hidden`）时，`VpnController.onTaskRemoved` 忽略任务移除回调以保持 VPN 连接（避免 Android 后台自动裁剪隐藏任务导致断流）。运行中的 `VpnService` / `CommonService` 返回 `START_STICKY`，在实例复用和系统重启（`intent == null`）路径先履行前台服务提升再按策略恢复或优雅停机，`onDestroy` 收尾受限于短超时以防主线程 ANR。
+- 单进程内 Go 包装层对会触发 Mihomo `log.Fatalln` / `os.Exit(1)` 的入口（如 `handleGetCountryCode` 中的 `mmdb.IPInstance()`）前置初始化与文件校验守卫，防止冷启竞态或损坏数据库直接杀掉主进程。
 
 入口：[VpnService](../android/service/src/main/java/com/follow/clash/service/VpnService.kt) · [VpnController](../android/service/src/main/java/com/follow/clash/service/VpnController.kt) · [Go TUN](../core/tun/tun.go) · [Dart CoreController](../lib/core/controller.dart)
 

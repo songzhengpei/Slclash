@@ -81,7 +81,7 @@ go -C core test -count=1 ./configfixture ./providerbridge
 go -C core/Clash.Meta test ./tunnel/statistic
 ```
 
-内核升级 CI 的完整检查顺序见 [validate_mihomo_core.sh](../scripts/validate_mihomo_core.sh)。
+内核升级 CI 的完整检查顺序见 [validate_mihomo_core.sh](../scripts/validate_mihomo_core.sh)。Android 发布前与稳定性分支回归见 [Android Stability Gate](../.github/workflows/android-stability-gate.yml)：依次执行仓库健康检查、[Mihomo 与 Go 全量回归（含 `./tun`）](../scripts/mihomo_regression.sh)、`arm64` 生产内核编译校验、`flutter analyze`、Android Gradle JVM 单测（`:app`/`:common`/`:service`），以及基于硬件 KVM Android 14 模拟器的[端到端冒烟回归](../scripts/android_emulator_smoke.sh)（覆盖冷启/启停/切页/热更新 `systemProxy`/`hidden` 保活/`keepVpnOnTaskRemoved` 任务移除与进程被杀重开恢复，以及崩溃/ANR/FGS/非零 `EXIT_SELF` 硬门禁）。
 
 升级 Mihomo 时，用[补丁行为测试](../scripts/check_mihomo_patch_contracts.py)复核下载跳转。移除 `https-redirect-guard.patch` 前，先在未应用该补丁的上游版本验证合法 HTTPS 跳转、拒绝降级和跨源凭据隔离，再同步调整补丁清单与测试登记。
 
