@@ -2,12 +2,17 @@ package com.follow.clash
 
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import com.follow.clash.common.QuickAction
+import com.follow.clash.common.quickIntent
 import com.follow.clash.plugins.AppPlugin
 import com.follow.clash.plugins.Phase4PerfPlugin
 import com.follow.clash.plugins.ServicePlugin
 import com.follow.clash.plugins.TilePlugin
+import com.follow.clash.service.VpnController
+import com.follow.clash.service.models.notificationStopData
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -55,6 +60,18 @@ class HostActivity : FlutterActivity() {
         if (cmd == "remove_task") {
             Log.i(TAG, "remove_task invoked")
             finishAndRemoveTask()
+            return
+        }
+        if (cmd == "quick_action") {
+            val actionName = intent.getStringExtra("action") ?: return
+            val quickAction = QuickAction.entries.firstOrNull { it.name == actionName } ?: return
+            val quickIntent = quickAction.quickIntent.apply {
+                if (quickAction == QuickAction.STOP) {
+                    VpnController.sessionSnapshot.notificationStopData()?.let { data = Uri.parse(it) }
+                }
+            }
+            Log.i(TAG, "quick_action invoked action=$actionName data=${quickIntent.dataString}")
+            startActivity(quickIntent)
             return
         }
         val extras = HashMap<String, String>()

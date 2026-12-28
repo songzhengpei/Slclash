@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:fl_clash/enum/enum.dart';
 
+import 'perf_trace.dart';
 import 'print.dart';
 import 'subscription_link.dart';
 
@@ -24,8 +25,26 @@ class LinkManager {
     destroy();
     subscription = _appLinks.uriLinkStream.listen(
       (uri) {
-        if (uri.host != 'install-config') return;
+        if (uri.host != 'install-config') {
+          StartupTrace.mark(
+            'deep_link_received',
+            extras: {
+              'scheme': uri.scheme,
+              'host': uri.host,
+              'valid': false,
+            },
+          );
+          return;
+        }
         final link = SubscriptionLink.parse(uri.toString());
+        StartupTrace.mark(
+          'deep_link_received',
+          extras: {
+            'scheme': uri.scheme,
+            'host': uri.host,
+            'valid': link != null,
+          },
+        );
         if (link != null) installConfigCallBack(link);
       },
       onError: (Object error, StackTrace stackTrace) {

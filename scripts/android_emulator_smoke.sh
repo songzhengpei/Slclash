@@ -38,6 +38,9 @@ write_summary() {
 
 on_exit() {
   local rc=$?
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+  adb shell dumpsys battery reset >/dev/null 2>&1 || true
+  adb shell svc wifi enable >/dev/null 2>&1 || true
   if [[ "$FINALIZED" -eq 0 ]]; then
     if [[ "$rc" -ne 0 && "$FAILURES" -eq 0 ]]; then
       SUMMARY_NOTES+=("FAIL: script exited early with status $rc")
@@ -53,7 +56,7 @@ logcat_cursor() {
   adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | wc -l | tr -d ' '
 }
 
-wait_logcat_pattern() {
+poll_logcat_pattern() {
   local pattern="$1" timeout_s="${2:-30}" since_line="${3:-0}" i=0 chunk
   while [[ "$i" -lt "$timeout_s" ]]; do
     chunk="$(adb logcat -d -s flutter:I Phase4Lifecycle:I 2>/dev/null | tail -n "+$((since_line + 1))" || true)"
@@ -63,6 +66,14 @@ wait_logcat_pattern() {
     sleep 1
     i=$((i + 1))
   done
+  return 1
+}
+
+wait_logcat_pattern() {
+  local pattern="$1" timeout_s="${2:-30}" since_line="${3:-0}"
+  if poll_logcat_pattern "$pattern" "$timeout_s" "$since_line"; then
+    return 0
+  fi
   record_fail "Timeout (${timeout_s}s) waiting for pattern: $pattern"
   return 1
 }
@@ -124,6 +135,30 @@ start_vpn_and_wait() {
   maybe_accept_vpn_dialog
   wait_logcat_pattern "tun_operational" 30 "$c"
   record_services_snapshot "$label" 1
+}
+
+run_net_probe_with_retry() {
+  local label="$1" attempts="${2:-3}" attempt=1 c
+  while [[ "$attempt" -le "$attempts" ]]; do
+    c="$(logcat_cursor)"
+    dispatch_cmd smoke_net_probe
+    if poll_logcat_pattern "mark=smoke_net_probe.*ok=true" 20 "$c"; then
+      record_note "Net probe OK ($label, attempt=$attempt)"
+      return 0
+    fi
+    if [[ "$attempt" -lt "$attempts" ]]; then
+      sleep 3
+    fi
+    attempt=$((attempt + 1))
+  done
+  record_fail "Net probe failed after ${attempts} attempts ($label)"
+  return 1
+}
+
+tun_http_probe() {
+  local label="$1" resp
+  resp="$(adb shell 'printf "GET /generate_204 HTTP/1.1\r\nHost: connectivitycheck.gstatic.com\r\nConnection: close\r\n\r\n" | toybox nc -w 5 connectivitycheck.gstatic.com 80 2>/dev/null | head -n 1' 2>/dev/null | tr -d '\r' || true)"
+  record_note "TUN probe ($label): ${resp:-unavailable}"
 }
 
 # 1. Verify device, print properties, install APK
@@ -229,6 +264,149 @@ record_services_snapshot "scenario4c_after_default_remove" 0
 if adb shell dumpsys activity services "$PKG" 2>&1 | grep -q "VpnService"; then
   record_fail "VpnService still active after default (keep=false) task removal"
 fi
+
+# Reopen app after Scenario 4c default task removal to start Scenarios 5-9
+record_note "Reopening HostActivity for Scenarios 5-9"
+c="$(logcat_cursor)"
+adb shell am start -n "$PKG/com.follow.clash.HostActivity" >/dev/null
+wait_logcat_pattern "mark=nav_listener_ready" 45 "$c"
+run_cmd_wait "mark=nav_pong" 15 ping
+run_cmd_wait "mark=smoke_profile_ready" 30 smoke_profile
+start_vpn_and_wait "scenario5_initial_start"
+
+# Scenario 5: Real Network Handover (Wi-Fi disable -> enable) + Connectivity Check
+record_note "Scenario 5: Live network handover (svc wifi disable/enable) + connectivity"
+run_net_probe_with_retry "scenario5_pre_handover" 3
+tun_http_probe "scenario5_pre_handover"
+c="$(logcat_cursor)"
+adb shell svc wifi disable
+wait_logcat_pattern "mark=network_callback.*callback=lost" 20 "$c"
+sleep 3
+c2="$(logcat_cursor)"
+adb shell svc wifi enable
+wait_logcat_pattern "mark=network_callback.*callback=(available|link_properties)" 30 "$c2"
+wait_logcat_pattern "mark=core_update_dns" 30 "$c"
+sleep 3
+record_services_snapshot "scenario5_after_wifi_handover" 1
+run_net_probe_with_retry "scenario5_post_handover" 4
+tun_http_probe "scenario5_post_handover"
+
+# Scenario 6: Real Selector Proxy Switch (no bounce-back) + Live Profile Hot-Switch A <-> B
+record_note "Scenario 6: Selector proxy switch + live profile hot-switch A <-> B"
+run_cmd_wait "mark=smoke_profile_ready.*variant=a" 30 smoke_profile --es variant a
+record_services_snapshot "scenario6_profile_a" 1
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupA.*runtime_now=DIRECT" 15 smoke_group_state --es group SmokeGroupA
+run_cmd_wait "mark=proxy_select_named.*group=SmokeGroupA.*proxy=REJECT.*applied=true" 15 select_named --es group SmokeGroupA --es proxy REJECT
+sleep 3
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupA.*runtime_now=REJECT.*selected_map=REJECT" 15 smoke_group_state --es group SmokeGroupA
+sleep 2
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupA.*runtime_now=REJECT.*selected_map=REJECT" 15 smoke_group_state --es group SmokeGroupA
+run_cmd_wait "mark=proxy_select_named.*group=SmokeGroupA.*proxy=DIRECT.*applied=true" 15 select_named --es group SmokeGroupA --es proxy DIRECT
+sleep 3
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupA.*runtime_now=DIRECT.*selected_map=DIRECT" 15 smoke_group_state --es group SmokeGroupA
+run_cmd_wait "mark=smoke_profile_ready.*variant=b" 30 smoke_profile --es variant b
+record_services_snapshot "scenario6_profile_b" 1
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupB.*runtime_now=REJECT" 15 smoke_group_state --es group SmokeGroupB
+run_cmd_wait "mark=proxy_select_named.*group=SmokeGroupB.*proxy=DIRECT.*applied=true" 15 select_named --es group SmokeGroupB --es proxy DIRECT
+sleep 3
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupB.*runtime_now=DIRECT.*selected_map=DIRECT" 15 smoke_group_state --es group SmokeGroupB
+run_cmd_wait "mark=smoke_profile_ready.*variant=a" 30 smoke_profile --es variant a
+record_services_snapshot "scenario6_profile_a_return" 1
+run_cmd_wait "mark=smoke_group_state.*group=SmokeGroupA.*runtime_now=DIRECT" 15 smoke_group_state --es group SmokeGroupA
+
+# Scenario 7: Proxy-only Mode (vpn.enable=false -> CommonService)
+record_note "Scenario 7: Proxy-only mode (vpn.enable=false -> CommonService)"
+run_cmd_wait "mark=vpn_action_complete.*flutter_is_start=false|new_state=STOPPED" 20 vpn_action --es action stop
+sleep 2
+run_cmd_wait "mark=smoke_vpn_mode.*vpn_enable=false.*effective_vpn_enable=false" 15 smoke_vpn_mode --es enable false
+sleep 1
+run_cmd_wait "mark=vpn_action_complete.*flutter_is_start=true" 30 vpn_action --es action start
+sleep 2
+svc_out="$(adb shell dumpsys activity services "$PKG" 2>&1 || true)"
+{ echo "=== scenario7_common_service ==="; echo "$svc_out"; } >> "$SERVICES_FILE"
+if ! grep -q "CommonService" <<< "$svc_out"; then
+  record_fail "CommonService not active in proxy-only mode (Scenario 7)"
+fi
+if grep -q "VpnService" <<< "$svc_out"; then
+  record_fail "VpnService unexpectedly active in proxy-only mode (Scenario 7)"
+fi
+if adb shell dumpsys window windows 2>/dev/null | grep -q "com.android.vpndialogs"; then
+  record_fail "VPN consent dialog unexpectedly shown in proxy-only mode (Scenario 7)"
+fi
+run_net_probe_with_retry "scenario7_proxy_only" 3
+run_cmd_wait "mark=vpn_action_complete.*flutter_is_start=false|new_state=STOPPED" 20 vpn_action --es action stop
+sleep 2
+if adb shell dumpsys activity services "$PKG" 2>&1 | grep -q "CommonService"; then
+  record_fail "CommonService still active after stop (Scenario 7)"
+fi
+run_cmd_wait "mark=smoke_vpn_mode.*vpn_enable=true.*effective_vpn_enable=true" 15 smoke_vpn_mode --es enable true
+sleep 1
+start_vpn_and_wait "scenario7_restored_vpn"
+
+# Scenario 8: External Entry (TempActivity STOP/TOGGLE + DeepLink ACTION_VIEW)
+record_note "Scenario 8: TempActivity STOP/TOGGLE + DeepLink ACTION_VIEW"
+c="$(logcat_cursor)"
+dispatch_cmd quick_action --es action STOP
+wait_logcat_pattern "mark=vpn_quick_action.*action=STOP" 15 "$c"
+wait_logcat_pattern "mark=vpn_state_transition.*new_state=STOPPED" 20 "$c"
+sleep 2
+if adb shell dumpsys activity services "$PKG" 2>&1 | grep -q "VpnService"; then
+  record_fail "VpnService still active after TempActivity STOP (Scenario 8)"
+fi
+c="$(logcat_cursor)"
+dispatch_cmd quick_action --es action TOGGLE
+wait_logcat_pattern "mark=vpn_quick_action.*action=TOGGLE" 15 "$c"
+sleep 2
+maybe_accept_vpn_dialog
+wait_logcat_pattern "tun_operational" 30 "$c"
+record_services_snapshot "scenario8_toggle_start" 1
+c="$(logcat_cursor)"
+dispatch_cmd quick_action --es action TOGGLE
+wait_logcat_pattern "mark=vpn_quick_action.*action=TOGGLE" 15 "$c"
+wait_logcat_pattern "mark=vpn_state_transition.*new_state=STOPPED" 20 "$c"
+sleep 2
+if adb shell dumpsys activity services "$PKG" 2>&1 | grep -q "VpnService"; then
+  record_fail "VpnService still active after TempActivity TOGGLE stop (Scenario 8)"
+fi
+c="$(logcat_cursor)"
+dispatch_cmd quick_action --es action TOGGLE
+wait_logcat_pattern "mark=vpn_quick_action.*action=TOGGLE" 15 "$c"
+sleep 2
+maybe_accept_vpn_dialog
+wait_logcat_pattern "tun_operational" 30 "$c"
+record_services_snapshot "scenario8_toggle_restart" 1
+c="$(logcat_cursor)"
+adb shell "am start -a android.intent.action.VIEW -d 'clash://install-config?url=https%3A%2F%2Fexample.com%2Fsmoke.yaml&name=DeepLinkSmoke' '$PKG'" >/dev/null
+wait_logcat_pattern "mark=deep_link_received.*scheme=clash.*host=install-config.*valid=true" 15 "$c"
+sleep 1
+run_cmd_wait "mark=smoke_dismiss_dialog.*popped=true" 15 smoke_dismiss_dialog
+c="$(logcat_cursor)"
+adb shell "am start -a android.intent.action.VIEW -d 'clash://install-config?url=not-a-valid-url' '$PKG'" >/dev/null
+wait_logcat_pattern "mark=deep_link_received.*scheme=clash.*host=install-config.*valid=false" 15 "$c"
+run_cmd_wait "mark=nav_pong" 15 ping
+record_services_snapshot "scenario8_after_deeplink" 1
+
+# Scenario 9: Screen Off / Doze Idle / Wakeup
+record_note "Scenario 9: Screen off + Doze force-idle + Wakeup"
+record_services_snapshot "scenario9_before_doze" 1
+adb shell dumpsys battery unplug >/dev/null 2>&1 || true
+c="$(logcat_cursor)"
+adb shell input keyevent KEYCODE_SLEEP
+wait_logcat_pattern "mark=screen_state.*screen_on=false" 15 "$c"
+adb shell dumpsys deviceidle force-idle >/dev/null 2>&1 || true
+wait_logcat_pattern "mark=device_idle_state.*device_idle=true" 15 "$c"
+wait_logcat_pattern "mark=core_suspend_requested.*value=true" 15 "$c"
+sleep 5
+record_services_snapshot "scenario9_during_doze" 1
+c="$(logcat_cursor)"
+adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+adb shell dumpsys battery reset >/dev/null 2>&1 || true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+wait_logcat_pattern "mark=screen_state.*screen_on=true" 15 "$c"
+wait_logcat_pattern "mark=core_suspend_requested.*value=false" 15 "$c"
+record_services_snapshot "scenario9_after_wakeup" 1
+run_net_probe_with_retry "scenario9_post_wakeup" 3
 
 # 11. Forensics & Hard Gate
 record_note "Collecting diagnostics and checking crash gate"

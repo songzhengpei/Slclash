@@ -116,7 +116,15 @@ class Phase4PerfCommands {
       case 'smart_action':
         return _smartAction(args['action'] ?? args['value']);
       case 'smoke_profile':
-        return Phase4SmokeHelper.seedSmokeProfile();
+        return Phase4SmokeHelper.seedSmokeProfile(args['variant']);
+      case 'smoke_group_state':
+        return Phase4SmokeHelper.readGroupSelection(args['group']);
+      case 'smoke_net_probe':
+        return Phase4SmokeHelper.netProbe(args['url']);
+      case 'smoke_vpn_mode':
+        return Phase4SmokeHelper.updateVpnMode(args);
+      case 'smoke_dismiss_dialog':
+        return Phase4SmokeHelper.dismissDialog();
       case 'task_policy':
         return Phase4SmokeHelper.updateTaskPolicy(args);
       default:
