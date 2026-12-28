@@ -1,5 +1,6 @@
 package com.follow.clash.service.modules
 
+import com.follow.clash.service.asSocketAddressText
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -20,48 +21,40 @@ class NetworkDnsUpdatesTest {
     private val mobileDns = "[2001:db8:0:0:0:0:0:53]:53"
 
     @Test fun missingRefreshCannotEraseAnUnpublishedLinkCallback() {
-        val address = InetAddress.getByName("192.0.2.2")
-        val replacement = InetAddress.getByName("192.0.2.54")
+        val address = "192.0.2.2"
+        val replacement = InetAddress.getByName("192.0.2.54").asSocketAddressText(53)
         for (servers in listOf(emptyList(), listOf(replacement))) {
             val updates = NetworkDnsUpdates()
-            val link = NetworkInfo()
             val generation = NetworkUpdateGeneration()
-            fun publish() = updates.update(
-                wifi.copy(addresses = link.outboundAddresses), 1,
-                link.dnsList?.map { it.asSocketAddressText(53) },
+            val path = wifi.copy(addresses = setOf(address))
+            assertEquals(
+                NetworkDnsUpdate(wifiDns, true),
+                updates.update(path, 1, listOf(InetAddress.getByName("192.0.2.53").asSocketAddressText(53))),
             )
-            link.observeLink(listOf(InetAddress.getByName("192.0.2.53")), listOf(address))
-            assertEquals(NetworkDnsUpdate(wifiDns, true), publish())
             val callback = generation.next()
             val refresh = generation.next()
-            link.observeLink(servers, listOf(address))
             assertFalse(generation.isCurrent(callback))
-            link.observeLink(null, emptyList())
             assertTrue(generation.isCurrent(refresh))
-            assertTrue(link.ipv4List.isEmpty())
-            assertEquals(wifi.addresses, link.outboundAddresses)
-            assertEquals(NetworkDnsUpdate(if (servers.isEmpty()) "" else "192.0.2.54:53", false), publish())
-            link.observeLink(null, emptyList())
-            assertNull(publish())
+            assertEquals(
+                NetworkDnsUpdate(if (servers.isEmpty()) "" else "192.0.2.54:53", false),
+                updates.update(path, 1, servers),
+            )
+            assertNull(updates.update(path, 1, null))
+            assertNull(updates.update(path, 1, servers))
         }
     }
 
     @Test fun unknownRefreshOfANewOrReusedHandleHasNoOldLinkEvidence() {
         val updates = NetworkDnsUpdates()
-        val first = NetworkInfo()
-        first.observeLink(null, emptyList())
-        assertNull(first.dnsList)
         assertNull(updates.update(null, 1, null))
-        first.observeLink(listOf(InetAddress.getByName("192.0.2.53")), listOf(InetAddress.getByName("192.0.2.2")))
-        first.observeLink(null, emptyList())
-        assertEquals(NetworkDnsUpdate(wifiDns, true),
-            updates.update(wifi, 1, first.dnsList?.map { it.asSocketAddressText(53) }))
+        assertEquals(
+            NetworkDnsUpdate(wifiDns, true),
+            updates.update(wifi, 1, listOf(InetAddress.getByName("192.0.2.53").asSocketAddressText(53))),
+        )
+        assertNull(updates.update(wifi, 1, null))
         updates.lost(1)
-        val next = NetworkInfo()
-        next.observeLink(null, emptyList())
-        assertNull(next.dnsList)
-        assertTrue(next.outboundAddresses.isEmpty())
         assertEquals(NetworkDnsUpdate("", true), updates.update(null, 1, null))
+        assertNull(updates.update(null, 1, null))
     }
 
     @Test fun unknownThenEmptyThenReadyAndReconnectAreDistinct() {

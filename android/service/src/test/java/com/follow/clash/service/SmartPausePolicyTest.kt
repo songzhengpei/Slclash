@@ -27,12 +27,14 @@ class SmartPausePolicyTest {
             assertFalse(manualResumeTrusted(PausedResumeSource.USER, wifi.copy(ipv4Addresses = emptyList()), config))
         }
         assertEquals(SmartPausePhysicalNetwork.UNTRUSTED_WIFI, classifySmartPauseNetwork(wifi, listOf("192.168.1.1")))
-        val info = com.follow.clash.service.modules.NetworkInfo()
-        val gateway = java.net.InetAddress.getByName("172.20.8.1")
-        info.observeLink(emptyList(), listOf(gateway), listOf(gateway, java.net.InetAddress.getByName("0.0.0.0")))
-        assertEquals(wifi.ipv4Gateways, info.ipv4Gateways)
-        info.observeLink(null, emptyList())
-        assertTrue(info.ipv4Gateways.isEmpty())
+        assertEquals(
+            SmartPausePhysicalNetwork.UNTRUSTED_WIFI,
+            classifySmartPauseNetwork(wifi.copy(ipv4Gateways = emptyList()), listOf("172.20.8.1")),
+        )
+        assertEquals(
+            SmartPausePhysicalNetwork.UNKNOWN,
+            classifySmartPauseNetwork(wifi.copy(ipv4Addresses = emptyList()), listOf("172.20.8.1")),
+        )
     }
 
     @Test

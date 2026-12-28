@@ -62,13 +62,13 @@ class RestoreBarrierTest {
     }
 
     @Test fun coldRecoveryRequiresJournalResolutionAndLegacyStartCannotCrossImport() = files { home ->
-        assertFalse(shouldDispatchVpnProcessRecovery(true, restoring = true))
-        assertFalse(shouldDispatchVpnProcessRecovery(false, restoring = false))
-        assertTrue(shouldDispatchVpnProcessRecovery(true, restoring = false))
         val store = RuntimeVersions(home, File(home, "versions"))
+        assertFalse(store.mayActivate(null, null, restoring = true))
+        assertTrue(store.mayActivate(null, null, restoring = false))
         val legacy = QuickSetupPayload("{}", "{}")
         assertEquals(legacy, store.prepare(legacy))
         File(home, ".provider-generations").mkdir()
+        assertFalse(store.mayActivate(null, null, restoring = false))
         assertFails { store.prepare(legacy) }
         val gate = SettingsGate()
         assertTrue(gate.claimColdCleanup())

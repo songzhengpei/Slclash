@@ -32,7 +32,8 @@ class ServiceLifecycleTest {
         done.complete(Unit)
         assertFalse(lifecycle.accept(staleStart))
         assertTrue(lifecycle.accept(restart))
-        assertFalse(access.current.readable)
+        assertFalse(access.current.blocked)
+        assertTrue(lifecycle.allows(access.current))
     }
 
     @Test

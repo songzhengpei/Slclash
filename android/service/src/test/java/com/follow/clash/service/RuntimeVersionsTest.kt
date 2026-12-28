@@ -88,7 +88,7 @@ class RuntimeVersionsTest {
         val original = ManualResumeBinding(witness, pending.image.version)
         pending.publish(store(), "ticket", false, true, { true }) { durable ->
             assertEquals(a, durable)
-            val saved = requireNotNull(original.forCheckpoint(running, durable.version, config, 9, true))
+            val saved = requireNotNull(original.rebindForVersion(running, durable.version, config, 9, true))
             assertTrue(saved.stamp.continues(ManualResumeStamp.capture(running, a.version, config, 9, wifi, null)))
             assertFalse(saved.stamp.continues(ManualResumeStamp.capture(
                 running, a.version, config, 9, wifi.copy(networkId = 91), null)))
