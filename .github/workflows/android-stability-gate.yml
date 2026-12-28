@@ -90,12 +90,27 @@ jobs:
             test/mihomo/e2e_compatibility_test.dart
           bash scripts/mihomo_regression.sh
 
-      - name: Build Go core (arm64)
+      - name: Build Go core (arm64 production check + x86_64 emulator smoke)
         shell: bash
         env:
           ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
           PROJECT_DIR: ${{ github.workspace }}
-        run: bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
+        run: |
+          set -euo pipefail
+          bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
+          # Cross-compile x86_64 libclash.so strictly for the x86_64 KVM emulator smoke APK
+          # (Android's arm64 ndk_translation hits SIGILL on Go's mrs midr_el1 CPU probe).
+          CC_X64="$(find "$ANDROID_NDK/toolchains/llvm/prebuilt" -name 'x86_64-linux-android21-clang' | head -n 1)"
+          test -n "$CC_X64"
+          mkdir -p android/core/src/main/jniLibs/x86_64 android/core/src/main/cpp/includes/x86_64
+          (
+            cd core
+            CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$CC_X64" CFLAGS="-O3 -Werror" \
+              go build -ldflags="-w -s" -tags=with_gvisor,cmfa -buildmode=c-shared \
+              -o ../android/core/src/main/jniLibs/x86_64/libclash.so .
+          )
+          cp android/core/src/main/jniLibs/x86_64/libclash.h core/bride.h android/core/src/main/cpp/includes/x86_64/
+          rm -f android/core/src/main/jniLibs/x86_64/libclash.h
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos
@@ -110,11 +125,11 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Build arm64 debug APK
+      - name: Build x86_64 smoke debug APK
         env:
           SLCLASH_SKIP_GO_CORE_BUILD: "true"
         run: |
-          flutter build apk --debug --split-per-abi --target-platform android-arm64 \
+          flutter build apk --debug --split-per-abi --target-platform android-x64 \
             --android-project-arg=slclashSkipAbiFilters=true \
             --android-project-arg=slclashSkipGoCoreBuild=true
 
@@ -132,7 +147,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: slclash-smoke-debug-apk
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+          path: build/app/outputs/flutter-apk/app-x86_64-debug.apk
           retention-days: 1
 
   android-emulator-smoke:
@@ -170,7 +185,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash scripts/android_emulator_smoke.sh app-arm64-v8a-debug.apk com.slclash.app.dev
+          script: bash scripts/android_emulator_smoke.sh app-x86_64-debug.apk com.slclash.app.dev
 
       - name: Upload emulator smoke logs
         uses: actions/upload-artifact@v4
