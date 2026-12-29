@@ -216,7 +216,6 @@ abstract class _ConfigTile extends StatelessWidget {
                     minHeight: 44,
                   ),
                   padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
                 ),
               IgnorePointer(ignoring: readOnly, child: trailing(context)),
             ],

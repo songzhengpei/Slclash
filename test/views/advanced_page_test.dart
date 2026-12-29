@@ -62,7 +62,7 @@ Future<void> _five(WidgetTester tester, {bool revert = false}) async {
     expect(find.byType(CommonDialog), findsOneWidget);
     await _tap(tester, option);
   }
-  await _tap(tester, '全局用户代理（UA）');
+  await _tap(tester, '全局用户代理');
   await _tap(tester, revert ? 'SlClash' : 'clash.meta');
   await _tap(tester, '保存');
 }

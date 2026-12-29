@@ -312,6 +312,12 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
       return widget.builder(context, local);
     }
 
+    final displayed = ready
+        ? (effective, inherited)
+        : keepRows
+        ? (retained.actual, retained.inherited)
+        : null;
+
     return CommonScaffold(
       backgroundColor: surge.background,
       appBar: AppBar(
@@ -351,11 +357,9 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
           32 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          if (ready)
-            for (final row in sections(effective, inherited)) row
-          else if (keepRows)
-            for (final row in sections(retained.actual, retained.inherited))
-              IgnorePointer(child: row),
+          if (displayed != null)
+            for (final row in sections(displayed.$1, displayed.$2))
+              IgnorePointer(ignoring: !ready, child: row),
           if (!ready && refreshing && !keepRows)
             const LinearProgressIndicator(),
           if (!ready && !refreshing)

@@ -111,7 +111,7 @@ Widget _vpnSection(BuildContext context, WidgetRef ref) {
   void update(VpnProps Function(VpnProps) change) =>
       ref.read(vpnSettingProvider.notifier).update(change);
 
-  return ConfigSection(t('VPN 接管（TUN）', 'Use VPN (TUN)'), [
+  return ConfigSection(t('VPN 与隧道', 'VPN & TUN'), [
     ConfigSwitchTile(
       title: t('VPN 接管（TUN）', 'Use VPN (TUN)'),
       value: vpn.enable,
@@ -177,7 +177,7 @@ class NetworkSmartPauseGroup extends ConsumerWidget {
     final vpn = ref.watch(vpnSettingProvider);
     final networks = vpn.smartAutoStopNetworks;
     String t(String zh, String en) => settingsText(context, zh, en);
-    return ConfigSection(t('智能暂停', 'Smart Pause'), [
+    return ConfigSection(t('自动暂停', 'Automation'), [
       ConfigSwitchTile(
         title: t('智能暂停', 'Smart Pause'),
         value: vpn.smartAutoStop,

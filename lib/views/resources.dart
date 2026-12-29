@@ -183,7 +183,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  context.appLocalizations.resourceAutoUpdate,
+                                  context.appLocalizations.autoUpdate,
                                   style: context.typography.rowTitle.copyWith(
                                     color: surge.textPrimary,
                                   ),

@@ -96,7 +96,14 @@ void main() {
       expect(find.byType(SurgeSwitch), findsNWidgets(2));
       expect(find.byType(Switch), findsNothing);
       expect(
-        tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+        tester
+            .widget<AnimatedOpacity>(
+              find.ancestor(
+                of: find.text('接入桌面端'),
+                matching: find.byType(AnimatedOpacity),
+              ),
+            )
+            .opacity,
         lessThan(1),
       );
       expect(
