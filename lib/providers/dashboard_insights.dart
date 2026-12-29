@@ -120,9 +120,15 @@ final dashboardRuleHitsProvider =
         return Stream.value(null);
       }
       final digest = ref.watch(_installedSessionProvider);
+      final output = StreamController<DashboardRuleHits?>();
+      if (digest == null) {
+        // Runtime document is still settling (e.g. cold resume / tile start);
+        // keep loading state until _installedSessionProvider invalidates.
+        ref.onDispose(() => unawaited(output.close()));
+        return output.stream;
+      }
       final snapshot = ref.watch(dashboardNativeSessionProvider);
       final read = ref.watch(dashboardInsightsReaderProvider);
-      final output = StreamController<DashboardRuleHits?>();
       Timer? timer;
       var epoch = 0;
       void stop() {
@@ -141,7 +147,7 @@ final dashboardRuleHitsProvider =
         );
         if (!ref.mounted || ticket != epoch) return;
         output.add(value?.ruleHits);
-        if (digest != null) timer = Timer(const Duration(seconds: 5), sample);
+        timer = Timer(const Duration(seconds: 5), sample);
       }
 
       ref.onCancel(stop);

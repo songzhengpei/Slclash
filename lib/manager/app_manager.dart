@@ -156,6 +156,11 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       StartupTrace.mark('lifecycle_background', extras: {'state': state.name});
+      unawaited(
+        container
+            .read(storeActionProvider.notifier)
+            .flushPendingPersistence(),
+      );
       container.read(appForegroundProvider.notifier).set(false);
       container
           .read(healthObservationSchedulerProvider.notifier)

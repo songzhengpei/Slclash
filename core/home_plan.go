@@ -18,6 +18,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/rules"
+	RW "github.com/metacubex/mihomo/rules/wrapper"
 )
 
 const homeHeader = "# slclash-home-v1 "
@@ -248,7 +249,7 @@ func prepareHome(buf []byte, cfg *config.Config) (*homeAdapter, error) {
 		if err != nil {
 			return nil, errHome
 		}
-		first = append(first, r)
+		first = append(first, RW.NewRuleWrapper(r))
 	}
 	cfg.Proxies[name] = adapter.NewProxy(h)
 	cfg.Rules = append(first, cfg.Rules...)

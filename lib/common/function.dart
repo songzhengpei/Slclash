@@ -22,6 +22,8 @@ class Debouncer {
     });
   }
 
+  bool hasPending(dynamic tag) => _operations[tag]?.isActive == true;
+
   void cancel(dynamic tag) {
     _operations[tag]?.cancel();
     _operations[tag] = null;
@@ -57,6 +59,8 @@ class Throttler {
     }
     return false;
   }
+
+  bool hasPending(dynamic tag) => _operations[tag]?.isActive == true;
 
   void cancel(dynamic tag) {
     _operations[tag]?.cancel();
