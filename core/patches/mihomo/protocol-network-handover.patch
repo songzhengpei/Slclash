@@ -778,26 +778,18 @@ index 325e7239..408b95c5 100644
  	return outbound, nil
  }
 diff --git a/adapter/outbound/sudoku.go b/adapter/outbound/sudoku.go
-index 2b8a92be..8c371d3b 100644
+index ef4f2743..86825144 100644
 --- a/adapter/outbound/sudoku.go
 +++ b/adapter/outbound/sudoku.go
-@@ -2,6 +2,7 @@ package outbound
- 
- import (
- 	"context"
-+	"errors"
- 	"fmt"
- 	"net"
- 	"strconv"
-@@ -9,6 +10,7 @@ import (
- 	"sync"
+@@ -12,6 +12,7 @@ import (
  
  	N "github.com/metacubex/mihomo/common/net"
+ 	"github.com/metacubex/mihomo/component/ca"
 +	"github.com/metacubex/mihomo/component/networkpath"
  	C "github.com/metacubex/mihomo/constant"
+ 	"github.com/metacubex/mihomo/transport/socks5"
  	"github.com/metacubex/mihomo/transport/sudoku"
- 	"github.com/metacubex/mihomo/transport/sudoku/obfs/httpmask"
-@@ -19,11 +21,12 @@ type Sudoku struct {
+@@ -29,11 +30,12 @@ type Sudoku struct {
  	option   *SudokuOption
  	baseConf sudoku.ProtocolConfig
  
@@ -808,10 +800,10 @@ index 2b8a92be..8c371d3b 100644
  	httpMaskClient *httpmask.TunnelClient
  	httpMaskKey    string
 +	httpMaskEpoch  uint64
- }
  
- type SudokuOption struct {
-@@ -245,10 +248,13 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
+ 	// sudoku v2, with server-key
+ 	client  *tsudoku.Client
+@@ -282,10 +284,13 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
  	}
  	outbound.dialer = option.NewDialer(outbound.DialOptions())
  	if baseConf.SessionMuxEnabled() {
@@ -827,10 +819,10 @@ index 2b8a92be..8c371d3b 100644
  		if err != nil {
  			return nil, err
  		}
-@@ -257,10 +263,10 @@ func NewSudoku(option SudokuOption) (*Sudoku, error) {
- }
- 
- func (s *Sudoku) Close() error {
+@@ -300,10 +305,10 @@ func (s *Sudoku) Close() error {
+ 	if s.httpht != nil {
+ 		_ = s.httpht.Close()
+ 	}
 -	if s.muxDialer != nil {
 -		_ = s.muxDialer.Close()
 +	if s.muxDialers != nil {
@@ -841,7 +833,7 @@ index 2b8a92be..8c371d3b 100644
  	return s.Base.Close()
  }
  
-@@ -294,7 +300,11 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+@@ -337,7 +342,11 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
  	if !cfg.DisableHTTPMask && httpTunnelModeEnabled(cfg.HTTPMaskMode) {
  		muxMode := cfg.MultiplexMode()
  		if muxMode == "auto" && strings.ToLower(strings.TrimSpace(cfg.HTTPMaskMode)) != "ws" {
@@ -854,7 +846,7 @@ index 2b8a92be..8c371d3b 100644
  				c, err = client.DialTunnel(ctx, httpmask.TunnelDialOptions{
  					Mode:         cfg.HTTPMaskMode,
  					TLSEnabled:   cfg.HTTPMaskTLSEnabled,
-@@ -305,7 +315,7 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+@@ -348,7 +357,7 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
  					DialContext:  s.dialer.DialContext,
  				})
  				if err != nil {
@@ -863,7 +855,7 @@ index 2b8a92be..8c371d3b 100644
  				}
  			}
  		}
-@@ -343,16 +353,22 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
+@@ -386,16 +395,22 @@ func (s *Sudoku) dialAndHandshake(ctx context.Context, cfg *sudoku.ProtocolConfi
  }
  
  func (s *Sudoku) dialMultiplex(ctx context.Context, targetAddress string) (net.Conn, error) {
@@ -890,7 +882,7 @@ index 2b8a92be..8c371d3b 100644
  		// A failed session must not tear down the shared transport used by
  		// concurrent sessions. Close only idle connections here; the adapter's
  		// final Close owns the permanent client shutdown.
-@@ -370,7 +386,8 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+@@ -413,7 +428,8 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
  	key := cfg.ServerAddress + "|" + strconv.FormatBool(cfg.HTTPMaskTLSEnabled) + "|" + strings.TrimSpace(cfg.HTTPMaskHost)
  
  	s.httpMaskMu.Lock()
@@ -900,7 +892,7 @@ index 2b8a92be..8c371d3b 100644
  		client := s.httpMaskClient
  		s.httpMaskMu.Unlock()
  		return client, nil
-@@ -389,7 +406,11 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+@@ -432,7 +448,11 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
  
  	s.httpMaskMu.Lock()
  	defer s.httpMaskMu.Unlock()
@@ -913,13 +905,14 @@ index 2b8a92be..8c371d3b 100644
  		client.CloseIdleConnections()
  		return s.httpMaskClient, nil
  	}
-@@ -398,5 +419,6 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
+@@ -441,6 +461,7 @@ func (s *Sudoku) getOrCreateHTTPMaskClient(cfg *sudoku.ProtocolConfig) (*httpmas
  	}
  	s.httpMaskClient = client
  	s.httpMaskKey = key
 +	s.httpMaskEpoch = epoch
  	return client, nil
  }
+ 
 diff --git a/adapter/outbound/trusttunnel.go b/adapter/outbound/trusttunnel.go
 index 81f784da..3a0a6d02 100644
 --- a/adapter/outbound/trusttunnel.go
