@@ -70,6 +70,10 @@ class _ProfileListItem extends StatelessWidget {
     BaseNavigator.push<String>(context, PreviewProfileView(profile: profile));
   }
 
+  void _handleOverwrite(BuildContext context) {
+    BaseNavigator.push(context, OverwriteView(profileId: profile.id));
+  }
+
   Future<void> _updateProfile() async {
     if (profile.type == ProfileType.file) return;
     await globalState.loadingRun(() async {
@@ -141,6 +145,9 @@ class _ProfileListItem extends StatelessWidget {
                     },
                     onPreview: () {
                       _handlePreview(context);
+                    },
+                    onOverwrite: () {
+                      _handleOverwrite(context);
                     },
                     onSync: profile.type == ProfileType.url
                         ? _updateProfile
@@ -224,6 +231,7 @@ class _ProfileActionButton extends StatelessWidget {
   const _ProfileActionButton({
     required this.onEdit,
     required this.onPreview,
+    required this.onOverwrite,
     required this.onExport,
     required this.onDelete,
     this.onSync,
@@ -232,6 +240,7 @@ class _ProfileActionButton extends StatelessWidget {
 
   final VoidCallback onEdit;
   final VoidCallback onPreview;
+  final VoidCallback onOverwrite;
   final VoidCallback? onSync;
   final VoidCallback? onCopyLink;
   final VoidCallback onExport;
@@ -253,6 +262,11 @@ class _ProfileActionButton extends StatelessWidget {
             icon: SurgeIcons.visibilityFilled,
             label: appLocalizations.preview,
             onTap: onPreview,
+          ),
+          _ProfileActionMenuItem(
+            icon: SurgeIcons.tune,
+            label: overwriteCopy(context, '订阅覆写', 'Profile overrides'),
+            onTap: onOverwrite,
           ),
           if (onSync != null)
             _ProfileActionMenuItem(

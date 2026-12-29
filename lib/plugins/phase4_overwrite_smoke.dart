@@ -44,6 +44,7 @@ class Phase4OverwriteSmoke {
     var rulesOrderOk = false;
     var quickjsOk = false;
     var quickjsErrorOk = false;
+    var stackedOk = false;
     var yamlPatchOk = false;
     var geoxOk = false;
     var globalUaOk = false;
@@ -168,10 +169,14 @@ function main(config) {
         if (!quickjsErrorOk) errors.add('quickjs_error msg=${error.message}');
       }
 
-      // 3) Verify yamlPatch, explicit false overriding auto-fill true,
-      // custom geox-url, and unified globalState.ua.
+      // 3) Verify all three layers stacked simultaneously even with
+      // overwriteType == standard: JS script + added rules (profile > global,
+      // order ASC) + yamlPatch (log-level/unified-delay/tcp-concurrent).
       container.read(profilesProvider.notifier).put(
-        originalProfile.copyWith(overwriteType: OverwriteType.standard),
+        originalProfile.copyWith(
+          overwriteType: OverwriteType.standard,
+          scriptId: _scriptId,
+        ),
       );
       container.read(configOverridesProvider.notifier).value = originalOverrides
           .setField('global-ua', _smokeUa, scope: scope)
@@ -182,8 +187,45 @@ function main(config) {
       container.read(patchClashConfigProvider.notifier).value = originalPatch
           .copyWith
           .geoXUrl(geoip: _smokeGeoIpUrl);
+      final stackedYaml = await _materialize(profileId);
+      final stackedConfig = parseMihomoSourceConfig(stackedYaml);
+      final stackedRules = (stackedConfig['rules'] as List).cast<String>();
+      final stackedValidation = await coreController.validateConfigWithData(
+        stackedYaml,
+      );
+      final stackedLeadMatches =
+          stackedRules.length >= 5 &&
+          List.generate(4, (i) => stackedRules[i] == expectedLead[i])
+              .every((ok) => ok);
+      final jsRuleIndex = stackedRules.indexOf(
+        'DOMAIN,quickjs-smoke.invalid,DIRECT',
+      );
+      stackedOk =
+          stackedLeadMatches &&
+          jsRuleIndex >= 4 &&
+          stackedConfig['mode'] == 'global' &&
+          stackedConfig['log-level'] == 'warning' &&
+          stackedConfig['unified-delay'] == false &&
+          stackedConfig['tcp-concurrent'] == false &&
+          stackedValidation.isEmpty;
+      if (!stackedOk) {
+        errors.add(
+          'stacked lead=${stackedRules.take(6).join("|")} jsIdx=$jsRuleIndex mode=${stackedConfig['mode']} log=${stackedConfig['log-level']} ud=${stackedConfig['unified-delay']} tc=${stackedConfig['tcp-concurrent']} val=$stackedValidation',
+        );
+      }
+
+      // 4) Verify yamlPatch final override of top-level rules, custom geox-url,
+      // and unified globalState.ua.
+      container.read(configOverridesProvider.notifier).value = originalOverrides
+          .setField('global-ua', _smokeUa, scope: scope)
+          .setYamlPatch(
+            scope,
+            'log-level: warning\nunified-delay: false\ntcp-concurrent: false\n'
+            'rules:\n  - DOMAIN,yaml-wins.smoke.invalid,DIRECT\n  - MATCH,DIRECT\n',
+          );
       final patchYaml = await _materialize(profileId);
       final patchConfig = parseMihomoSourceConfig(patchYaml);
+      final patchRules = (patchConfig['rules'] as List).cast<String>();
       final patchValidation = await coreController.validateConfigWithData(
         patchYaml,
       );
@@ -191,10 +233,12 @@ function main(config) {
           patchConfig['log-level'] == 'warning' &&
           patchConfig['unified-delay'] == false &&
           patchConfig['tcp-concurrent'] == false &&
+          patchRules.length == 2 &&
+          patchRules.first == 'DOMAIN,yaml-wins.smoke.invalid,DIRECT' &&
           patchValidation.isEmpty;
       if (!yamlPatchOk) {
         errors.add(
-          'yaml_patch log=${patchConfig['log-level']} ud=${patchConfig['unified-delay']} tc=${patchConfig['tcp-concurrent']} val=$patchValidation',
+          'yaml_patch log=${patchConfig['log-level']} ud=${patchConfig['unified-delay']} tc=${patchConfig['tcp-concurrent']} rules=${patchRules.join("|")} val=$patchValidation',
         );
       }
       final geoX = patchConfig['geox-url'];
@@ -217,6 +261,7 @@ function main(config) {
         rulesOrderOk &&
         quickjsOk &&
         quickjsErrorOk &&
+        stackedOk &&
         yamlPatchOk &&
         geoxOk &&
         globalUaOk;
@@ -225,6 +270,7 @@ function main(config) {
       'rules_order_ok': rulesOrderOk,
       'quickjs_ok': quickjsOk,
       'quickjs_error_ok': quickjsErrorOk,
+      'stacked_ok': stackedOk,
       'yaml_patch_ok': yamlPatchOk,
       'geox_ok': geoxOk,
       'global_ua_ok': globalUaOk,

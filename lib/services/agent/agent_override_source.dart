@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -99,7 +98,7 @@ class SlClashOverrideSource implements AgentOverrideSource {
         !expected.matches(_container.read(configProvider))) {
       throw staleProposal;
     }
-    if (profile.overwriteType == OverwriteType.script) {
+    if (profile.scriptId != null) {
       throw const McpToolFailure(
         'Script profiles require local preview to avoid executing XHR',
       );
@@ -143,8 +142,7 @@ class SlClashOverrideSource implements AgentOverrideSource {
   @override
   Future<EffectiveConfig> compose(OverrideSnapshot input) async {
     final setup = await _container.read(setupStateProvider(input.id).future);
-    if (setup.profileId != input.id ||
-        setup.overwriteType == OverwriteType.script) {
+    if (setup.profileId != input.id || setup.script != null) {
       throw staleProposal;
     }
     EffectiveConfig? result;

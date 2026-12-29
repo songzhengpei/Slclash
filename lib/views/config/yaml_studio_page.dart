@@ -1,3 +1,4 @@
+import 'package:fl_clash/common/javascript.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
@@ -19,29 +20,53 @@ import 'yaml_studio_views.dart';
 enum _Tab { diff, config, edit }
 
 class YamlStudioPage extends ConsumerStatefulWidget {
-  const YamlStudioPage({super.key, required this.profile, required this.scope});
+  const YamlStudioPage({
+    super.key,
+    required this.profile,
+    required this.scope,
+    this.embedded = false,
+    this.requireActiveProfile = true,
+    this.onDirtyChanged,
+  });
   final Profile profile;
   final String? scope;
+  final bool embedded;
+  final bool requireActiveProfile;
+  final ValueChanged<bool>? onDirtyChanged;
 
   @override
   ConsumerState<YamlStudioPage> createState() => _YamlStudioPageState();
 }
 
 class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
-  late final session = YamlStudioSession(ref, widget.profile, widget.scope);
+  late final session = YamlStudioSession(
+    ref,
+    widget.profile,
+    widget.scope,
+    requireActiveProfile: widget.requireActiveProfile,
+  );
   final draft = CodeLineEditingController();
   final dirty = ValueNotifier(false);
   _Tab tab = _Tab.diff;
   bool onlyChanges = true, original = false, saving = false, failed = false;
+  String? loadError;
   StudioData? data;
   String saved = '';
   int generation = 0;
   String t(String zh, String en) => settingsText(context, zh, en);
 
+  void _syncDirty() {
+    final next = draft.text != saved;
+    if (dirty.value != next) {
+      dirty.value = next;
+      widget.onDirtyChanged?.call(next);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    draft.addListener(() => dirty.value = draft.text != saved);
+    draft.addListener(_syncDirty);
     _load();
   }
 
@@ -58,22 +83,33 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
       draft.clearHistory();
     }
     saved = preserveDraft ? next.patch : draft.text;
-    dirty.value = saved != draft.text;
+    _syncDirty();
     setState(() {
       data = next;
       failed = false;
+      loadError = null;
     });
   }
 
   Future<void> _load() async {
     final request = ++generation;
-    if (failed) setState(() => failed = false);
+    if (failed) {
+      setState(() {
+        failed = false;
+        loadError = null;
+      });
+    }
     try {
       final next = await session.load();
       if (!mounted || request != generation) return;
       _display(next, preserveDraft: draft.text != saved);
-    } catch (_) {
-      if (mounted && request == generation) setState(() => failed = true);
+    } catch (error) {
+      if (mounted && request == generation) {
+        setState(() {
+          failed = true;
+          loadError = formatScriptError(error);
+        });
+      }
     }
   }
 
@@ -242,15 +278,106 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
     );
   }
 
+  Widget _actionButton({required bool ready}) {
+    if (!ready) return const SizedBox.shrink();
+    if (tab == _Tab.edit) {
+      return ValueListenableBuilder(
+        valueListenable: dirty,
+        builder: (_, value, _) => TextButton(
+          onPressed: saving || !value ? null : _save,
+          child: Text(saving ? t('保存中', 'Saving') : t('保存', 'Save')),
+        ),
+      );
+    }
+    return TextButton(
+      onPressed: tab == _Tab.diff && rows.isEmpty ? null : _copy,
+      child: Text(t('复制', 'Copy')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = data;
     final surge = SurgeTheme.of(context);
-    final active = ref.watch(currentProfileProvider) == widget.profile;
+    final active = widget.requireActiveProfile
+        ? ref.watch(currentProfileProvider) == widget.profile
+        : ref.watch(profileProvider(widget.profile.id)) == widget.profile;
     ref.listen(configOverridesProvider, (_, next) {
       if (!saving && !dirty.value && session.snapshot != null && next != session.snapshot) _load();
     });
     final ready = active && !failed && current != null;
+    final content = !active
+        ? Center(child: Text(t('订阅已切换，请返回重新打开', 'Profile changed. Reopen this page.')))
+        : failed
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (loadError != null)
+                    Text(
+                      loadError!,
+                      textAlign: TextAlign.center,
+                      style: context.typography.supporting.copyWith(color: surge.red),
+                    ),
+                  TextButton(
+                    onPressed: _load,
+                    child: Text(t('无法读取配置，点此重试', 'Unable to read configuration. Retry')),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : current == null
+        ? const LinearProgressIndicator()
+        : Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  widget.embedded ? 10 : 8,
+                  16,
+                  widget.embedded ? 4 : 12,
+                ),
+                child: _switch(tab, {
+                  _Tab.diff: t('差异对比', 'Diff'),
+                  _Tab.config: t('生效配置', 'Config'),
+                  _Tab.edit: t('高级覆写', 'Overrides'),
+                }, (value) => tab = value),
+              ),
+              if (widget.embedded && ready)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 10, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          switch (tab) {
+                            _Tab.diff => t('默认只读对比', 'Read-only diff'),
+                            _Tab.config => t('默认只读预览', 'Read-only preview'),
+                            _Tab.edit => t('高级 YAML 覆写', 'Advanced YAML patch'),
+                          },
+                          style: context.typography.supporting.copyWith(
+                            color: surge.textSecondary,
+                          ),
+                        ),
+                      ),
+                      _actionButton(ready: ready),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: switch (tab) {
+                  _Tab.diff => _diff(current),
+                  _Tab.config => _config(current),
+                  _Tab.edit => _edit(),
+                },
+              ),
+            ],
+          );
+    if (widget.embedded) return content;
     return CommonPopScope(
       onPop: (context) async {
         if (saving) return false;
@@ -273,52 +400,11 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
           ),
           title: Text(t('配置 YAML', 'Config YAML'), style: context.typography.appBarTitle),
           actions: [
-            if (ready && tab == _Tab.edit)
-              ValueListenableBuilder(
-                valueListenable: dirty,
-                builder: (_, value, child) => TextButton(
-                  onPressed: saving || !value ? null : _save,
-                  child: Text(saving ? t('保存中', 'Saving') : t('保存', 'Save')),
-                ),
-              )
-            else if (ready)
-              TextButton(
-                onPressed: tab == _Tab.diff && rows.isEmpty ? null : _copy,
-                child: Text(t('复制', 'Copy')),
-              ),
+            if (ready) _actionButton(ready: ready),
             const SizedBox(width: 6),
           ],
         ),
-        body: !active
-            ? Center(child: Text(t('订阅已切换，请返回重新打开', 'Profile changed. Reopen this page.')))
-            : failed
-            ? Center(
-                child: TextButton(
-                  onPressed: _load,
-                  child: Text(t('无法读取配置，点此重试', 'Unable to read configuration. Retry')),
-                ),
-              )
-            : current == null
-            ? const LinearProgressIndicator()
-            : Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                    child: _switch(tab, {
-                      _Tab.diff: t('差异对比', 'Diff'),
-                      _Tab.config: t('生效配置', 'Config'),
-                      _Tab.edit: t('高级覆写', 'Overrides'),
-                    }, (value) => tab = value),
-                  ),
-                  Expanded(
-                    child: switch (tab) {
-                      _Tab.diff => _diff(current),
-                      _Tab.config => _config(current),
-                      _Tab.edit => _edit(),
-                    },
-                  ),
-                ],
-              ),
+        body: content,
       ),
     );
   }

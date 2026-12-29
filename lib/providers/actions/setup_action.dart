@@ -1152,22 +1152,19 @@ class SetupAction extends _$SetupAction {
     final Config settings = settingsSnapshot ?? ref.read(configProvider);
     final defaultUA = globalState.packageInfo.ua;
     final routeMode = settings.networkProps.routeMode;
-    String? scriptContent;
-    final List<Rule> addedRules = [];
-    final List<ProxyGroup> proxyGroups = [];
-    final List<Rule> rules = [];
-    if (setupState.overwriteType == OverwriteType.script) {
-      scriptContent = await setupState.script?.content;
-    } else if (setupState.overwriteType == OverwriteType.standard) {
-      addedRules.addAll(setupState.addedRules);
-    } else {
-      proxyGroups.addAll(setupState.proxyGroups);
-      rules.addAll(setupState.rules);
-    }
+    final scriptContent = await setupState.script?.content;
+    final usesScript = scriptContent?.trim().isNotEmpty == true;
+    final isLegacyCustom = setupState.overwriteType == OverwriteType.custom;
+    final List<Rule> addedRules = List<Rule>.of(setupState.addedRules);
+    final List<ProxyGroup> proxyGroups = isLegacyCustom
+        ? List<ProxyGroup>.of(setupState.proxyGroups)
+        : const [];
+    final List<Rule> rules = isLegacyCustom
+        ? List<Rule>.of(setupState.rules)
+        : const [];
     final realPatchConfig = patchConfig.copyWith(
       tun: patchConfig.tun.getRealTun(routeMode),
     );
-    final usesScript = setupState.overwriteType == OverwriteType.script;
     final home = await appPath.homeDirPath;
     final path = await appPath.getProfilePath(profileId.toString());
     // captureProfileOwner acquires the same gate, so never nest these reads.

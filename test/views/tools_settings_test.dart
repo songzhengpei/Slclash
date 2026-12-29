@@ -192,11 +192,9 @@ void main() {
       await tester.pumpAndSettle();
       rules.add([]);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('脚本'));
-      await tester.pumpAndSettle();
       expect(find.byType(ScriptsView), findsOneWidget);
-      await tester.tap(find.text('标准'));
-      await tester.pumpAndSettle();
+      expect(find.byType(AddedRulesView, skipOffstage: false), findsNWidgets(2));
+      expect(find.text('立即应用'), findsNothing);
       expect(
         container.read(currentProfileProvider)?.overwriteType,
         OverwriteType.standard,
@@ -206,6 +204,7 @@ void main() {
           const Rule(id: 1, ruleAction: RuleAction.MATCH, ruleTarget: 'DIRECT'),
       ]);
       await tester.pumpAndSettle();
+      expect(find.text('立即应用'), edit ? findsOneWidget : findsNothing);
       Navigator.pop(tester.element(find.byType(OverwriteView)));
       await tester.pumpAndSettle();
       expect(recorder.notifications, edit ? [9] : isEmpty);
@@ -359,17 +358,14 @@ void main() {
     await mountToolsHome(tester, scope: null);
     await tester.tap(find.text('订阅覆写'));
     await tester.pumpAndSettle();
+    expect(find.byType(ScriptsView), findsOneWidget);
+    expect(find.text('覆写脚本库'), findsOneWidget);
     expect(find.text('全局附加规则'), findsOneWidget);
     expect(find.byType(AddedRulesView), findsOneWidget);
     expect(find.text('本订阅附加规则'), findsNothing);
     expect(find.text('自定义'), findsNothing);
-    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
-    await tester.tap(find.text('脚本'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ScriptsView), findsOneWidget);
-    expect(find.text('覆写脚本库'), findsOneWidget);
-    expect(find.byIcon(SurgeIcons.add), findsOneWidget);
     expect(find.text('启用脚本'), findsNothing);
+    expect(find.byIcon(SurgeIcons.add), findsNWidgets(2));
   });
 
   testWidgets('language picker dismissal preserves the current locale', (

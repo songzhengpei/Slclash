@@ -61,3 +61,14 @@ Map<String, dynamic> parseScriptEvalResult(dynamic rawResult) {
   }
   return Map<String, dynamic>.from(rawResult);
 }
+
+String? formatScriptError(Object error) {
+  if (error is ScriptEvaluationException) return error.message;
+  if (error is TimeoutException) {
+    return error.message ?? 'Script evaluation timed out';
+  }
+  if (error is FormatException && error.message.startsWith('Script ')) {
+    return error.message;
+  }
+  return null;
+}

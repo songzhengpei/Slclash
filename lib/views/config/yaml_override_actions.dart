@@ -104,14 +104,24 @@ class YamlStudioProblem implements Exception {
 /// One editing session bound to the original profile lifetime. Never publish
 /// a candidate until the kernel and owner checks have both completed.
 class YamlStudioSession {
-  YamlStudioSession(this.ref, this.profile, this.scope);
+  YamlStudioSession(
+    this.ref,
+    this.profile,
+    this.scope, {
+    this.requireActiveProfile = true,
+  });
   final WidgetRef ref;
   final Profile profile;
+  final bool requireActiveProfile;
   String? scope;
   String _initial = '';
   ConfigOverrides? snapshot;
 
-  bool get current => ref.context.mounted && ref.read(currentProfileProvider) == profile;
+  bool get current =>
+      ref.context.mounted &&
+      (requireActiveProfile
+          ? ref.read(currentProfileProvider) == profile
+          : ref.read(profileProvider(profile.id)) == profile);
 
   Future<StudioData> _read(ConfigOverrides before, ConfigOverrides next, {required bool saving}) async {
     final context = ref.context;

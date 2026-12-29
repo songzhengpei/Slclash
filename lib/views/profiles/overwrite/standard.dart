@@ -8,9 +8,9 @@ class StandardContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SliverMainAxisGroup(
     slivers: [
-      AddedRulesView(profileId: profileId, shared: true),
       if (profileId != null)
         AddedRulesView(profileId: profileId, shared: false),
+      AddedRulesView(profileId: profileId, shared: true),
     ],
   );
 }

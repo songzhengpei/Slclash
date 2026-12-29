@@ -1,22 +1,35 @@
-import 'package:fl_clash/widgets/widgets.dart' show SurgeSwitch;
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/settings/settings_apply_queue.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
-import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
-import 'package:fl_clash/views/profiles/overwrite/renewal.dart';
 import 'package:fl_clash/views/config/rules.dart';
+import 'package:fl_clash/views/config/scripts.dart';
+import 'package:fl_clash/views/config/yaml_override_actions.dart';
+import 'package:fl_clash/views/config/yaml_studio_page.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/groups.dart';
 import 'package:fl_clash/views/profiles/overwrite/custom/rules.dart';
-
+import 'package:fl_clash/views/profiles/overwrite/overwrite.dart';
+import 'package:fl_clash/views/profiles/overwrite/renewal.dart';
+import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/widgets.dart' show SurgeSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../yaml_studio_harness.dart' show StudioDocuments;
 
 const _groups = [
   ProxyGroup(id: 1, name: '自动选择', type: GroupType.URLTest),
@@ -89,10 +102,21 @@ class _Profiles extends Profiles {
       autoUpdateDuration: Duration.zero,
       scriptId: 9,
     ),
+    Profile(
+      id: 8,
+      label: '备用订阅',
+      autoUpdateDuration: Duration.zero,
+      overwriteType: OverwriteType.custom,
+      scriptId: 10,
+    ),
   ];
+
   @override
   void updateProfile(int profileId, Profile Function(Profile) builder) {
-    state = [builder(state.single)];
+    state = [
+      for (final p in state)
+        if (p.id == profileId) builder(p) else p,
+    ];
   }
 }
 
@@ -110,34 +134,97 @@ class _Disabled extends ProfileDisabledRuleIds {
   }
 }
 
+class _ApplyRecorder extends SettingsApply {
+  final notifications = <int>[];
+
+  @override
+  SettingsApplyStatus build() =>
+      const SettingsApplyStatus(SettingsApplyPhase.idle);
+
+  @override
+  void savedEdit(int profileId, Future<void> Function() rollback) {
+    notifications.add(profileId);
+  }
+}
+
 Future<ProviderContainer> _mount(
   WidgetTester tester,
   Widget page, {
   double scale = 1,
   double width = 384,
   bool dark = false,
+  ConfigOverrides edits = const ConfigOverrides.empty(),
+  _ApplyRecorder? recorder,
+  Stream<List<Rule>>? activeRules,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final tempDir = await Directory.systemTemp.createTemp('overwrite_ui_');
+  AppPath.useDirectoryForTesting(tempDir);
+  addTearDown(() async {
+    AppPath.resetForTesting();
+    await tempDir.delete(recursive: true);
+    await tester.binding.setSurfaceSize(null);
+  });
+  final docs = StudioDocuments()..owner = '7:owner';
   final container = ProviderContainer(
     overrides: [
+      if (recorder != null) settingsApplyProvider.overrideWith(() => recorder),
+      if (activeRules != null) ...[
+        profilesStreamProvider.overrideWith(
+          (_) => Stream.value(const [
+            Profile(
+              id: 7,
+              label: '示例订阅',
+              autoUpdateDuration: Duration.zero,
+              scriptId: 9,
+            ),
+            Profile(
+              id: 8,
+              label: '备用订阅',
+              autoUpdateDuration: Duration.zero,
+              overwriteType: OverwriteType.custom,
+              scriptId: 10,
+            ),
+          ]),
+        ),
+        addedRulesStreamProvider(7).overrideWith((_) => activeRules),
+      ],
       profilesProvider.overrideWith(_Profiles.new),
+      currentProfileIdProvider.overrideWithBuild((_, _) => 7),
+      overrideScopeProvider.overrideWith((_) async => '7:owner'),
+      configOverridesProvider.overrideWithBuild((_, _) => edits),
+      yamlDocumentsProvider.overrideWithValue(docs),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
       clashConfigProvider(7).overrideWith((ref) async => const ClashConfig()),
+      clashConfigProvider(8).overrideWith((ref) async => const ClashConfig()),
       profileAddedRulesProvider(
         7,
       ).overrideWithBuild((_, _) => Stream.value(_rules.take(4).toList())),
+      profileAddedRulesProvider(
+        8,
+      ).overrideWithBuild((_, _) => Stream.value(const [])),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value(_rules)),
       profileDisabledRuleIdsProvider(7).overrideWith(_Disabled.new),
+      profileDisabledRuleIdsProvider(8).overrideWith(_Disabled.new),
       profileCustomRulesProvider(
         7,
       ).overrideWithBuild((_, _) => Stream.value(_custom)),
+      profileCustomRulesProvider(
+        8,
+      ).overrideWithBuild((_, _) => Stream.value(_custom)),
       proxyGroupsProvider(7).overrideWithBuild((_, _) => Stream.value(_groups)),
+      proxyGroupsProvider(8).overrideWithBuild((_, _) => Stream.value(_groups)),
       customRulesCountProvider(
         7,
       ).overrideWith((ref) => Stream.value(_custom.length)),
+      customRulesCountProvider(
+        8,
+      ).overrideWith((ref) => Stream.value(_custom.length)),
       proxyGroupsCountProvider(
         7,
+      ).overrideWith((ref) => Stream.value(_groups.length)),
+      proxyGroupsCountProvider(
+        8,
       ).overrideWith((ref) => Stream.value(_groups.length)),
       scriptsProvider.overrideWithBuild(
         (_, _) => Stream.value([
@@ -203,54 +290,145 @@ void _testPage(String name, Future<void> Function(WidgetTester) body) {
 }
 
 void main() {
-  _testPage('modes display different scopes and preserve script selection', (
-    tester,
-  ) async {
-    final c = await _mount(tester, _home);
-    expect(find.byType(SurgeSlidingTrack<OverwriteType>), findsOneWidget);
-    await tester.drag(
-      find.byType(CustomScrollView).first,
-      const Offset(0, -190),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(OverwriteLibraryHeader), findsNWidgets(2));
-    expect(find.text('全局附加规则'), findsOneWidget);
-    expect(find.text('本订阅附加规则'), findsOneWidget);
-    expect(find.text('example.org'), findsWidgets);
-    await tester.drag(
-      find.byType(CustomScrollView).first,
-      const Offset(0, 300),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('脚本'));
-    await tester.pumpAndSettle();
-    expect(c.read(profileProvider(7))?.overwriteType, OverwriteType.standard);
-    expect(find.text('生效中 · 标准'), findsOneWidget);
-    expect(find.byType(OverwriteLibraryHeader), findsOneWidget);
-    expect(find.text('覆写脚本库'), findsOneWidget);
-    expect(find.text('当前脚本 · 本地分流'), findsNothing);
-    await tester.tap(find.text('启用脚本'));
-    await tester.pumpAndSettle();
-    expect(c.read(profileProvider(7))?.overwriteType, OverwriteType.script);
-    expect(find.text('生效中 · 脚本'), findsOneWidget);
-    expect(find.text('本地分流'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-    await tester.tap(find.text('出行配置'));
-    await tester.pumpAndSettle();
-    expect(c.read(profileProvider(7))?.scriptId, 10);
-    await tester.tap(find.text('出行配置'));
-    await tester.pumpAndSettle();
-    expect(c.read(profileProvider(7))?.scriptId, isNull);
-    await tester.tap(find.text('自定义'));
-    await tester.pumpAndSettle();
-    expect(find.text('策略组'), findsOneWidget);
-    expect(find.text('规则'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  _testPage(
+    'stackable view shows target profile, script and rules together without custom tab',
+    (tester) async {
+      final c = await _mount(tester, _home);
+      expect(find.text('示例订阅'), findsOneWidget);
+      expect(find.text('当前使用'), findsOneWidget);
+      expect(find.text('自定义'), findsNothing);
+      expect(find.text('启用脚本'), findsNothing);
+      expect(find.text('启用标准'), findsNothing);
+      expect(find.byType(SurgeSlidingTrack<OverwriteType>), findsNothing);
+
+      expect(find.byType(ScriptsView), findsOneWidget);
+      expect(find.textContaining('当前绑定：本地分流'), findsOneWidget);
+      expect(find.text('解绑'), findsOneWidget);
+
+      expect(
+        tester
+            .widgetList<AddedRulesView>(
+              find.byType(AddedRulesView, skipOffstage: false),
+            )
+            .map((w) => w.shared)
+            .toList(),
+        [false, true],
+      );
+      expect(find.text('本订阅附加规则'), findsOneWidget);
+      expect(find.textContaining('在脚本后追加，按列表从上到下优先匹配'), findsWidgets);
+      await tester.scrollUntilVisible(
+        find.text('全局附加规则'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('全局附加规则'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AddedRuleRow),
+          matching: find.byIcon(SurgeIcons.edit),
+        ),
+        findsNothing,
+      );
+
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, 600),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('解绑'));
+      await tester.pumpAndSettle();
+      expect(c.read(profileProvider(7))?.scriptId, isNull);
+      await tester.tap(find.text('出行配置'));
+      await tester.pumpAndSettle();
+      expect(c.read(profileProvider(7))?.scriptId, 10);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  _testPage(
+    'switching target profile preserves active profile and custom mode shows migration banner',
+    (tester) async {
+      final c = await _mount(tester, _home);
+      await tester.tap(find.text('示例订阅'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择要覆写的订阅'), findsOneWidget);
+      await tester.tap(find.text('备用订阅'));
+      await tester.pumpAndSettle();
+      expect(c.read(currentProfileIdProvider), 7);
+      expect(find.text('备用订阅'), findsOneWidget);
+      expect(find.text('仅编辑'), findsOneWidget);
+      expect(find.byType(CommonDialog), findsNothing);
+      expect(find.textContaining('已下线的「自定义」模式'), findsOneWidget);
+      await tester.tap(find.text('切换至新模式'));
+      await tester.pumpAndSettle();
+      expect(c.read(profileProvider(8))?.overwriteType, OverwriteType.standard);
+      expect(c.read(profileProvider(8))?.scriptId, 10);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  _testPage(
+    'yamlPatch overriding rules shows inline notice and opens embedded YAML tab',
+    (tester) async {
+      await _mount(
+        tester,
+        _home,
+        edits: const ConfigOverrides.empty().setYamlPatch(
+          '7:owner',
+          'rules:\n  - MATCH,DIRECT\n',
+        ),
+      );
+      expect(find.byType(CommonDialog), findsNothing);
+      expect(
+        find.textContaining('当前规则已被高级 YAML 覆写接管'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('查看 YAML'));
+      await tester.pumpAndSettle();
+      expect(find.byType(YamlStudioPage), findsOneWidget);
+      expect(find.text('差异对比'), findsOneWidget);
+      expect(find.text('生效配置'), findsOneWidget);
+      expect(find.text('高级覆写'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  _testPage(
+    'dirty active profile displays Apply button and auto-flushes on pop',
+    (tester) async {
+      final recorder = _ApplyRecorder();
+      final rules = StreamController<List<Rule>>();
+      addTearDown(rules.close);
+      await _mount(
+        tester,
+        _home,
+        recorder: recorder,
+        activeRules: rules.stream,
+      );
+      rules.add([]);
+      await tester.pumpAndSettle();
+      expect(find.text('立即应用'), findsNothing);
+      rules.add(const [
+        Rule(id: 1, ruleAction: RuleAction.MATCH, ruleTarget: 'DIRECT'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('立即应用'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(recorder.notifications, [7]);
+    },
+  );
+
   _testPage(
     'global enable state follows disabled IDs without editing the rule',
     (tester) async {
       final c = await _mount(tester, _home);
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, -600),
+      );
+      await tester.pumpAndSettle();
       expect(
         find.byType(AddedRulesView, skipOffstage: false),
         findsNWidgets(2),
@@ -287,6 +465,14 @@ void main() {
       tester,
     ) async {
       await _mount(tester, page, width: 320, scale: 1.6, dark: true);
+      if (page == _home) {
+        await tester.scrollUntilVisible(
+          find.byType(AddedRuleRow),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+      }
       expect(
         page == _home ? find.byType(AddedRuleRow) : find.byType(OverwriteRow),
         findsWidgets,

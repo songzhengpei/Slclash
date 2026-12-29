@@ -26,8 +26,17 @@ bool scriptIsReferenced(Iterable<Profile> profiles, int id) =>
     profiles.any((profile) => profile.scriptId == id);
 
 class ScriptsView extends ConsumerStatefulWidget {
-  const ScriptsView({super.key, required this.profileId});
+  const ScriptsView({
+    super.key,
+    required this.profileId,
+    this.onScriptContentChanged,
+    this.scriptError,
+    this.onDismissError,
+  });
   final int? profileId;
+  final VoidCallback? onScriptContentChanged;
+  final String? scriptError;
+  final VoidCallback? onDismissError;
 
   @override
   ConsumerState<ScriptsView> createState() => _ScriptsViewState();
@@ -196,13 +205,14 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     }
     if (!mounted) return;
     final active = container.read(currentProfileProvider);
-    if (changed &&
-        active != null &&
-        active.overwriteType == OverwriteType.script &&
-        active.scriptId == newScript.id) {
-      container
-          .read(settingsApplyProvider.notifier)
-          .savedEdit(active.id, () async {});
+    if (changed && active != null && active.scriptId == newScript.id) {
+      if (widget.onScriptContentChanged != null) {
+        widget.onScriptContentChanged!();
+      } else {
+        container
+            .read(settingsApplyProvider.notifier)
+            .savedEdit(active.id, () async {});
+      }
     }
     if (editor.mounted && ModalRoute.of(editor)?.isCurrent == true) {
       Navigator.of(editor).pop();
@@ -262,14 +272,102 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final id = widget.profileId;
     final profile = id == null ? null : ref.watch(profileProvider(id));
     final scripts = ref.watch(scriptsProvider).value ?? [];
+    final boundId = profile?.scriptId;
+    final boundScript = boundId == null
+        ? null
+        : scripts.where((script) => script.id == boundId).firstOrNull;
+    final missingScript = profile != null && boundId != null && boundScript == null;
+    final subtitle = id == null
+        ? overwriteCopy(
+            context,
+            '可选 · 在附加规则前执行',
+            'Optional · Runs before added rules',
+          )
+        : boundScript != null
+        ? overwriteCopy(
+            context,
+            '当前绑定：${boundScript.label} · 先于附加规则执行',
+            'Bound: ${boundScript.label} · Runs before added rules',
+          )
+        : missingScript
+        ? overwriteCopy(
+            context,
+            '绑定的脚本不存在，请重新选择或解绑',
+            'Bound script is missing. Reselect or unbind.',
+          )
+        : overwriteCopy(
+            context,
+            '未启用 · 可选，先于附加规则执行',
+            'Off · Optional, runs before added rules',
+          );
+    final surge = SurgeTheme.of(context);
+    final error = widget.scriptError;
     return SliverMainAxisGroup(
       slivers: [
+        if (error != null && error.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: SurgeActionCard(
+                variant: SurgeActionCardVariant.tonal,
+                destructive: true,
+                padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: SlIcon(
+                        SurgeIcons.errorOutline,
+                        size: 18,
+                        color: surge.red,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        error,
+                        style: context.typography.supporting.copyWith(
+                          color: surge.red,
+                        ),
+                      ),
+                    ),
+                    if (widget.onDismissError != null)
+                      IconButton(
+                        tooltip: MaterialLocalizations.of(context)
+                            .closeButtonTooltip,
+                        onPressed: widget.onDismissError,
+                        icon: SlIcon(
+                          SurgeIcons.close,
+                          size: 18,
+                          color: surge.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         SliverToBoxAdapter(
           child: OverwriteLibraryHeader(
             icon: SurgeIcons.code,
-            count: scripts.length,
+            count: scripts.isEmpty ? 1 : scripts.length,
             label: overwriteCopy(context, '覆写脚本库', 'Override scripts'),
+            subtitle: subtitle,
             actions: [
+              if (profile != null && boundId != null)
+                OverwriteTextButton(
+                  label: overwriteCopy(context, '解绑', 'Unbind'),
+                  onPressed: () {
+                    ref.read(profilesProvider.notifier).updateProfile(
+                      profile.id,
+                      (state) =>
+                          state.url == profile.url && state.scriptId == boundId
+                          ? state.copyWith(scriptId: null)
+                          : state,
+                    );
+                  },
+                ),
               OverwriteIconButton(
                 icon: SurgeIcons.add,
                 onPressed: _handleToEditor,
@@ -277,42 +375,69 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
             ],
           ),
         ),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverList.builder(
-            itemCount: scripts.length,
-            itemBuilder: (_, index) {
-              final script = scripts[index];
-              final bound = profile?.scriptId == script.id;
-              return ScriptSummaryRow(
-                key: ValueKey(script.id),
-                script: script,
-                index: index,
-                count: scripts.length,
-                current: bound,
-                selected: bound,
-                onSelect: profile == null
-                    ? null
-                    : () {
-                        ref.read(profilesProvider.notifier).updateProfile(
-                          profile.id,
-                          (state) {
-                            if (state.url != profile.url ||
-                                state.scriptId != profile.scriptId) {
-                              return state;
-                            }
-                            return state.copyWith(
-                              scriptId: bound ? null : script.id,
-                            );
-                          },
-                        );
-                      },
-                onEdit: () => _handleToEditor(script.id),
-                onDelete: () => _handleDelScript(script.id),
-              );
-            },
+        if (scripts.isEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverToBoxAdapter(
+              child: AdvancedListRow(
+                index: 1,
+                count: 2,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Text(
+                    overwriteCopy(
+                      context,
+                      '暂无脚本，点击右上角 + 新建',
+                      'No scripts yet. Tap + to create one.',
+                    ),
+                    style: context.typography.supporting.copyWith(
+                      color: surge.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: scripts.length,
+              itemBuilder: (_, index) {
+                final script = scripts[index];
+                final bound = profile?.scriptId == script.id;
+                return ScriptSummaryRow(
+                  key: ValueKey(script.id),
+                  script: script,
+                  index: index,
+                  count: scripts.length,
+                  current: bound,
+                  selected: bound,
+                  onSelect: profile == null
+                      ? null
+                      : () {
+                          ref.read(profilesProvider.notifier).updateProfile(
+                            profile.id,
+                            (state) {
+                              if (state.url != profile.url ||
+                                  state.scriptId != profile.scriptId) {
+                                return state;
+                              }
+                              return state.copyWith(
+                                scriptId: bound ? null : script.id,
+                              );
+                            },
+                          );
+                        },
+                  onEdit: () => _handleToEditor(script.id),
+                  onDelete: () => _handleDelScript(script.id),
+                );
+              },
+            ),
           ),
-        ),
       ],
     );
   }
