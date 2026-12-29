@@ -1,7 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart' show database;
 import 'package:fl_clash/enum/enum.dart';
-import 'package:fl_clash/models/models.dart' show Profile, ProxyGroup;
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/override_scope.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
@@ -283,9 +283,7 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
     final id = _resolvedProfileId(profiles);
     _observeWrites(id);
     final profile = id == null ? null : ref.watch(profileProvider(id));
-    final choices = profiles.isNotEmpty
-        ? profiles
-        : [if (profile != null) profile];
+    final choices = profiles.isNotEmpty ? profiles : [?profile];
     final currentId = ref.watch(currentProfileIdProvider);
     final isActive = id != null && currentId == id;
     final labels = context.appLocalizations;
@@ -307,42 +305,55 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
       onPop: (_) => _confirmDiscardYaml(),
       child: CommonScaffold(
         backgroundColor: surge.background,
-        title: settingsText(context, '订阅覆写', 'Profile overrides'),
-        appBarActions: [
-          if (_dirty && isActive)
-            TextButton(
-              onPressed: _applying ? null : () => _applyNow(id),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(44, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-              ),
-              child: _applying
-                  ? SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: surge.primary,
+        appBar: AppBar(
+          centerTitle: false,
+          titleSpacing: 4,
+          leading: SlAppBarIconButton(
+            icon: SurgeIcons.back,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => Navigator.maybePop(context),
+          ),
+          title: Text(
+            settingsText(context, '订阅覆写', 'Profile overrides'),
+            style: context.typography.appBarTitle,
+          ),
+          actions: [
+            if (_dirty && isActive)
+              TextButton(
+                onPressed: _applying ? null : () => _applyNow(id),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                child: _applying
+                    ? SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: surge.primary,
+                        ),
+                      )
+                    : Text(
+                        overwriteCopy(context, '立即应用', 'Apply'),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: context.typography.controlLabel.copyWith(
+                          color: surge.selectionInk(surge.background),
+                        ),
                       ),
-                    )
-                  : Text(
-                      overwriteCopy(context, '立即应用', 'Apply'),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: context.typography.controlLabel.copyWith(
-                        color: surge.selectionInk(surge.background),
-                      ),
-                    ),
-            ),
-          if (profile != null)
-            SlAppBarIconAction(
-              icon: SurgeIcons.visibility,
-              tooltip: labels.preview,
-              onPressed: () => BaseNavigator.push<String>(
-                context,
-                PreviewProfileView(profile: profile),
               ),
-            ),
-        ],
+            if (profile != null)
+              SlAppBarIconButton(
+                icon: SurgeIcons.visibility,
+                tooltip: labels.preview,
+                onPressed: () => BaseNavigator.push<String>(
+                  context,
+                  PreviewProfileView(profile: profile),
+                ),
+              ),
+            const SizedBox(width: 6),
+          ],
+        ),
         body: Column(
           children: [
             _TargetProfileBar(
