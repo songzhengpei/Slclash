@@ -169,26 +169,27 @@ Future<ProviderContainer> _mount(
   final container = ProviderContainer(
     overrides: [
       if (recorder != null) settingsApplyProvider.overrideWith(() => recorder),
-      if (activeRules != null) ...[
-        profilesStreamProvider.overrideWith(
-          (_) => Stream.value(const [
-            Profile(
-              id: 7,
-              label: '示例订阅',
-              autoUpdateDuration: Duration.zero,
-              scriptId: 9,
-            ),
-            Profile(
-              id: 8,
-              label: '备用订阅',
-              autoUpdateDuration: Duration.zero,
-              overwriteType: OverwriteType.custom,
-              scriptId: 10,
-            ),
-          ]),
-        ),
-        addedRulesStreamProvider(7).overrideWith((_) => activeRules),
-      ],
+      profilesStreamProvider.overrideWith(
+        (_) => Stream.value(const [
+          Profile(
+            id: 7,
+            label: '示例订阅',
+            autoUpdateDuration: Duration.zero,
+            scriptId: 9,
+          ),
+          Profile(
+            id: 8,
+            label: '备用订阅',
+            autoUpdateDuration: Duration.zero,
+            overwriteType: OverwriteType.custom,
+            scriptId: 10,
+          ),
+        ]),
+      ),
+      addedRulesStreamProvider(
+        7,
+      ).overrideWith((_) => activeRules ?? Stream.value(_rules.take(4).toList())),
+      addedRulesStreamProvider(8).overrideWith((_) => Stream.value(const [])),
       profilesProvider.overrideWith(_Profiles.new),
       currentProfileIdProvider.overrideWithBuild((_, _) => 7),
       overrideScopeProvider.overrideWith((_) async => '7:owner'),
