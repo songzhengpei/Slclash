@@ -359,10 +359,13 @@ class _PeerTile extends StatelessWidget {
                           if (badge case (final text, final color))
                             Text(
                               text,
-                              style: subStyle.copyWith(
-                                color: color,
-                                fontWeight: pingResult != null ? FontWeight.w600 : FontWeight.w400,
-                              ),
+                              style: (pingResult != null
+                                      ? context.typography.selectorLabel
+                                      : context.typography.supporting)
+                                  .copyWith(
+                                    color: color,
+                                    fontFeatures: SlclashTypeScale.tabularFigures,
+                                  ),
                             ),
                         ],
                       ),
