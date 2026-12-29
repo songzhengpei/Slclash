@@ -156,11 +156,12 @@ void main() {
                 menuIcon(SurgeIcons.sync),
                 file ? findsNothing : findsOneWidget,
               );
-              expect(menuIcon(SurgeIcons.tune), findsNothing);
+              expect(menuIcon(SurgeIcons.tune), findsOneWidget);
               var previous = -48.0;
               for (final icon in [
                 SurgeIcons.editFilled,
                 SurgeIcons.visibilityFilled,
+                SurgeIcons.tune,
                 if (!file) SurgeIcons.sync,
                 if (!file) SurgeIcons.link,
                 SurgeIcons.share,

@@ -713,13 +713,11 @@ Future<SetupState> setupState(Ref ref, int? profileId) async {
   List<Rule> addedRules = [];
   Script? script;
   if (profileId != null) {
-    if (overwriteType == OverwriteType.standard) {
-      addedRules = await database.rulesDao.queryAddedRules(profileId).get();
-    } else if (overwriteType == OverwriteType.script) {
-      script = scriptId == null
-          ? null
-          : await database.scriptsDao.get(scriptId).getSingleOrNull();
-    } else {
+    addedRules = await database.rulesDao.queryAddedRules(profileId).get();
+    script = scriptId == null
+        ? null
+        : await database.scriptsDao.get(scriptId).getSingleOrNull();
+    if (overwriteType == OverwriteType.custom) {
       rules = await database.rulesDao.queryProfileCustomRules(profileId).get();
       proxyGroups = await database.proxyGroupsDao.query(profileId).get();
     }

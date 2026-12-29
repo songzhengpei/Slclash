@@ -91,6 +91,7 @@ jobs:
             test/mihomo/config_pipeline_test.dart \
             test/mihomo/config_consistency_test.dart \
             test/mihomo/ports_advanced_config_test.dart \
+            test/mihomo/stacked_overwrite_pipeline_test.dart \
             test/batch6_config_overwrite_audit_test.dart \
             test/database/rules_order_test.dart \
             test/views/

@@ -1,9 +1,9 @@
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/views/config/advanced_renewal.dart';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/clash_config.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -12,155 +12,75 @@ import 'custom/widgets.dart';
 String overwriteCopy(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-class OverwriteTabs extends StatelessWidget {
-  const OverwriteTabs({
+class OverwriteSectionTabs<T> extends StatelessWidget {
+  const OverwriteSectionTabs({
     super.key,
     required this.value,
-    required this.labels,
-    required this.active,
-    required this.onApply,
+    required this.items,
     required this.onChanged,
   });
-  final OverwriteType value;
-  final OverwriteType? active;
-  final VoidCallback? onApply;
-  final List<String> labels;
-  final ValueChanged<OverwriteType> onChanged;
+
+  final T value;
+  final List<(T value, String label)> items;
+  final ValueChanged<T> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final type = context.typography;
-    return SliverToBoxAdapter(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-        child: SurgeListSurface(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: surge.fill,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Semantics(
-                  label: context.appLocalizations.overrideMode,
-                  container: true,
-                  explicitChildNodes: true,
-                  child: labels.length == 3
-                      ? SurgeSegmentedControl<OverwriteType>(
-                          value: value,
-                          items: [
-                            for (final mode in OverwriteType.values)
-                              SurgeSegmentedItem(
-                                value: mode,
-                                label: labels[mode.index],
-                              ),
-                          ],
-                          onChanged: onChanged,
-                        )
-                      : _twoModes(context),
-                ),
-                if (active != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 0, 0),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      child: Row(
-                        children: [
-                          SlIcon(
-                            SurgeIcons.successOutline,
-                            color: surge.semantic.palette.check,
-                            size: 19,
+                for (final (itemValue, label) in items)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: value == itemValue,
+                      child: SurgePressable(
+                        onTap: () => onChanged(itemValue),
+                        scaleFeedback: false,
+                        borderRadius: BorderRadius.circular(12),
+                        child: AnimatedContainer(
+                          duration: SurgeMotion.state,
+                          alignment: Alignment.center,
+                          constraints: const BoxConstraints(minHeight: 44),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
                           ),
-                          const SizedBox(width: 9),
-                          Expanded(
-                            child: Text(
-                              overwriteCopy(
-                                context,
-                                '生效中 · ${labels[active!.index]}',
-                                'Active · ${labels[active!.index]}',
-                              ),
-                              style: type.controlLabel.copyWith(
-                                color: surge.selectionInk(surge.card),
-                              ),
-                            ),
+                          decoration: BoxDecoration(
+                            color: value == itemValue
+                                ? surge.card
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          if (value != active && onApply != null)
-                            OverwriteTextButton(
-                              label: overwriteCopy(
-                                context,
-                                '启用${labels[value.index]}',
-                                'Use ${labels[value.index]}',
-                              ),
-                              onPressed: onApply!,
-                            ),
-                        ],
+                          child: Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            style: value == itemValue
+                                ? type.controlLabel.copyWith(
+                                    color: surge.textPrimary,
+                                  )
+                                : type.compactRowTitle.copyWith(
+                                    color: surge.textSecondary,
+                                  ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _twoModes(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final type = context.typography;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: surge.fill,
-        borderRadius: BorderRadius.circular(15),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final mode in OverwriteType.values.take(
-                labels.length,
-              ))
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    selected: value == mode,
-                    child: SurgePressable(
-                      onTap: () => onChanged(mode),
-                      scaleFeedback: false,
-                      borderRadius: BorderRadius.circular(12),
-                      child: AnimatedContainer(
-                        duration: SurgeMotion.state,
-                        alignment: Alignment.center,
-                        constraints: const BoxConstraints(
-                          minHeight: 44,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: value == mode
-                              ? surge.card
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          labels[mode.index],
-                          textAlign: TextAlign.center,
-                          style: value == mode
-                              ? type.controlLabel.copyWith(
-                                  color: surge.textPrimary,
-                                )
-                              : type.compactRowTitle.copyWith(
-                                  color: surge.textSecondary,
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
           ),
         ),
       ),
@@ -176,8 +96,10 @@ class OverwriteLibraryHeader extends StatelessWidget {
     required this.icon,
     required this.count,
     required this.actions,
+    this.subtitle,
   });
   final String label;
+  final String? subtitle;
   final IconData icon;
   final int count;
   final List<Widget> actions;
@@ -191,11 +113,26 @@ class OverwriteLibraryHeader extends StatelessWidget {
         SlIcon(icon, size: 21, color: surge.selectionInk(surge.card)),
         const SizedBox(width: 12),
         Flexible(
-          child: Text(
-            label,
-            style: context.typography.toolTileTitle.copyWith(
-              color: surge.textPrimary,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: context.typography.toolTileTitle.copyWith(
+                  color: surge.textPrimary,
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  style: context.typography.supporting.copyWith(
+                    color: surge.textSecondary,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ],

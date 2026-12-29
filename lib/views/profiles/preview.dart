@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:fl_clash/common/javascript.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
@@ -31,15 +29,6 @@ Future<String> _generateYaml(int id) async {
   return yaml.length > 32000
       ? compute(maskAuthenticationYaml, yaml)
       : maskAuthenticationYaml(yaml);
-}
-
-String? _previewErrorMessage(Object error) {
-  if (error is ScriptEvaluationException) return error.message;
-  if (error is TimeoutException) return error.message ?? 'Script evaluation timed out';
-  if (error is FormatException && error.message.startsWith('Script ')) {
-    return error.message;
-  }
-  return null;
 }
 
 class PreviewProfileView extends StatefulWidget {
@@ -87,7 +76,7 @@ class _PreviewProfileViewState extends State<PreviewProfileView> {
       if (mounted && request == _request) {
         setState(() {
           _failed = true;
-          _errorMessage = _previewErrorMessage(error);
+          _errorMessage = formatScriptError(error);
         });
       }
     }

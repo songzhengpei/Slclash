@@ -115,6 +115,23 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
     final label = widget.shared
         ? overwriteCopy(context, '全局附加规则', 'Global rules')
         : overwriteCopy(context, '本订阅附加规则', 'Profile rules');
+    final subtitle = widget.shared
+        ? (id == null
+              ? overwriteCopy(
+                  context,
+                  '在脚本后追加，按列表从上到下优先匹配',
+                  'Runs after script; matched top to bottom',
+                )
+              : overwriteCopy(
+                  context,
+                  '在脚本与本订阅规则后追加，可按订阅开关',
+                  'Runs after script and profile rules; toggle per profile',
+                ))
+        : overwriteCopy(
+            context,
+            '在脚本后追加，按列表从上到下优先匹配（优先于全局规则）',
+            'Runs after script; matched top to bottom before global rules',
+          );
     return PopScope(
       canPop: !_editing,
       onPopInvokedWithResult: (popped, _) {
@@ -127,6 +144,7 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
               icon: widget.shared ? SurgeIcons.network : SurgeIcons.profileFile,
               count: rules.length,
               label: label,
+              subtitle: subtitle,
               actions: [
                 if (_editing) ...[
                   OverwriteTextButton(
@@ -251,6 +269,8 @@ class AddedRuleRow extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback onEdit;
   final Widget? action;
+
+  /// Suppresses the standalone selector outside multi-select; tap the row to edit.
   final bool showEdit;
 
   @override
@@ -285,7 +305,7 @@ class AddedRuleRow extends StatelessWidget {
               scaleFeedback: false,
               onTap: editing ? onSelect : onEdit,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 0, 12),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -339,24 +359,6 @@ class AddedRuleRow extends StatelessWidget {
                   selected: selected,
                   size: 21,
                   iconSize: 14,
-                ),
-              ),
-            ),
-          if (!editing && showEdit)
-            Tooltip(
-              message: strings.edit,
-              child: SurgePressable(
-                semanticLabel: strings.edit,
-                onTap: onEdit,
-                child: SizedBox.square(
-                  dimension: 44,
-                  child: Center(
-                    child: SlIcon(
-                      SurgeIcons.edit,
-                      size: 18,
-                      color: surge.textSecondary,
-                    ),
-                  ),
                 ),
               ),
             ),

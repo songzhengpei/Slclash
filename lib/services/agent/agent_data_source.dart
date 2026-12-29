@@ -1,6 +1,5 @@
 import 'package:fl_clash/common/network_diagnostics_session.dart';
 import 'package:fl_clash/core/controller.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -39,8 +38,7 @@ class SlClashAgentDataSource
   Future<JsonMap> traceProbe(Uri uri) => probeTraceTarget(uri);
 
   bool get _script =>
-      globalState.container.read(currentProfileProvider)?.overwriteType ==
-      OverwriteType.script;
+      globalState.container.read(currentProfileProvider)?.scriptId != null;
 
   @override
   ({int id, String name, String type})? get profile {
