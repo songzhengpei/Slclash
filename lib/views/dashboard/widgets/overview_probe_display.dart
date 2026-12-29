@@ -7,9 +7,19 @@ class OverviewProbeDisplay {
   int get path => _path;
   final results = <String, NetworkDiagnosticTargetState>{};
 
-  void invalidate() {
+  void invalidate({bool refreshing = true}) {
     _path++;
-    results.clear();
+    results.updateAll(
+      (_, previous) => NetworkDiagnosticTargetState(
+        target: previous.target,
+        latencyStatus: refreshing
+            ? NetworkDiagnosticLatencyStatus.refreshing
+            : previous.latencyStatus,
+        refreshing: refreshing,
+        latencyMs: previous.latencyMs,
+        countryCode: previous.countryCode,
+      ),
+    );
   }
 
   void update(int path, Map<String, NetworkDiagnosticTargetState> states) {

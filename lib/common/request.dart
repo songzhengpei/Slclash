@@ -18,7 +18,8 @@ class Request {
   late final Dio _clashDio;
   String? userAgent;
 
-  Request() {
+  Request({ExitLookupPlan? lookupPlan})
+    : _lookupPlan = lookupPlan ?? ExitLookupPlan() {
     dio = Dio(BaseOptions(headers: {'User-Agent': browserUa}))
       ..httpClientAdapter = RedirectAdapter(IOHttpClientAdapter());
     _clashDio = Dio()
@@ -115,7 +116,7 @@ class Request {
     'https://ipinfo.io/json': IpInfo.fromIpInfoIoJson,
   };
 
-  final _lookupPlan = ExitLookupPlan();
+  final ExitLookupPlan _lookupPlan;
 
   // Each source can fail independently. Settle the round before cancelling
   // the remaining requests so their replies cannot change its outcome.
@@ -126,9 +127,13 @@ class Request {
     final round = Completer<Result<IpInfo?>>();
     var failures = 0;
     var timeouts = 0;
+    var inFlight = 0;
+    var activeInFlight = 0;
+    var coolingFallbackTriggered = false;
 
-    final remaining = _lookupPlan.order();
-    late void Function() dispatchNext;
+    final plan = _lookupPlan.plan();
+    final activeQueue = List<int>.of(plan.active);
+    final coolingQueue = List<int>.of(plan.cooling);
     IpInfo? first;
     int? winnerIndex;
     Timer? metadataWindow;
@@ -150,10 +155,44 @@ class Request {
     void cancel() =>
         finish(DiagnosticEvent.ipCancelled, Result.error('cancelled'));
 
+    late void Function(int index, {required bool isActive}) dispatch;
+
+    bool dispatchActive() {
+      if (activeQueue.isEmpty) return false;
+      dispatch(activeQueue.removeAt(0), isActive: true);
+      return true;
+    }
+
+    bool dispatchCooling() {
+      if (coolingQueue.isEmpty) return false;
+      dispatch(coolingQueue.removeAt(0), isActive: false);
+      return true;
+    }
+
+    void dispatchCoolingFallback() {
+      if (coolingFallbackTriggered ||
+          round.isCompleted ||
+          token.isCancelled ||
+          first != null) {
+        return;
+      }
+      coolingFallbackTriggered = true;
+      while (dispatchCooling()) {}
+    }
+
     Future<void> query(
       int index,
-      MapEntry<String, IpInfo Function(Map<String, dynamic>)> source,
-    ) async {
+      MapEntry<String, IpInfo Function(Map<String, dynamic>)> source, {
+      required bool isActive,
+    }) async {
+      var settled = false;
+      void settle() {
+        if (settled) return;
+        settled = true;
+        inFlight--;
+        if (isActive) activeInFlight--;
+      }
+
       try {
         final res = await dio
             .get<Map<String, dynamic>>(
@@ -164,6 +203,7 @@ class Request {
             .timeout(const Duration(seconds: 10));
         if (round.isCompleted) return;
         if (token.isCancelled) return cancel();
+        settle();
         if (res.statusCode != HttpStatus.ok || res.data == null) {
           throw const FormatException('Invalid lookup response');
         }
@@ -175,9 +215,13 @@ class Request {
         // those fields. Give already-dispatched queries a bounded chance to
         // supply a network name for that very same address.
         final winner = first ??= value;
+        final event = failures == 0
+            ? DiagnosticEvent.ipSuccess
+            : DiagnosticEvent.ipPartial;
         if (winner.ip != value.ip ||
             winner.countryCode.trim().toUpperCase() !=
                 value.countryCode.trim().toUpperCase()) {
+          if (inFlight == 0) finish(event, Result.success(first));
           return;
         }
         first = winner.copyWith(
@@ -186,12 +230,10 @@ class Request {
           asn: winner.asn ?? value.asn,
           timeZoneLabel: winner.timeZoneLabel ?? value.timeZoneLabel,
         );
-        final event = failures == 0
-            ? DiagnosticEvent.ipSuccess
-            : DiagnosticEvent.ipPartial;
-        if ((first!.organization != null && first!.city != null &&
+        if ((first!.organization != null &&
+                first!.city != null &&
                 first!.timeZoneLabel != null) ||
-            failures == _ipInfoSources.length - 1) {
+            inFlight == 0) {
           finish(event, Result.success(first));
         } else {
           metadataWindow ??= Timer(const Duration(milliseconds: 160), () {
@@ -204,6 +246,7 @@ class Request {
             (error is DioException && error.type == DioExceptionType.cancel)) {
           return cancel();
         }
+        settle();
         final reason = _sourceFailure(error);
         _lookupPlan.failed(
           index,
@@ -211,13 +254,25 @@ class Request {
         );
         // An observed failure during metadata collection still affects
         // scheduling. It cannot change the winner or the lookup diagnostics.
-        if (first != null) return;
+        if (first != null) {
+          if (inFlight == 0) {
+            finish(
+              failures == 0
+                  ? DiagnosticEvent.ipSuccess
+                  : DiagnosticEvent.ipPartial,
+              Result.success(first),
+            );
+          }
+          return;
+        }
         if (reason == DiagnosticEvent.ipSourceTimeout) timeouts++;
         failures++;
         operation.recordSource(index);
         operation.record(reason);
-        if (remaining.isNotEmpty) dispatchNext();
-        if (failures == _ipInfoSources.length) {
+        if (!dispatchActive() && activeQueue.isEmpty && activeInFlight == 0) {
+          dispatchCoolingFallback();
+        }
+        if (inFlight == 0 && activeQueue.isEmpty && coolingQueue.isEmpty) {
           finish(
             timeouts == failures
                 ? DiagnosticEvent.ipTimeout
@@ -232,16 +287,25 @@ class Request {
       cancel();
     } else {
       unawaited(token.whenCancel.then((_) => cancel()));
-      dispatchNext = () {
-        final index = remaining.removeAt(0);
-        unawaited(query(index, _ipInfoSources.entries.elementAt(index)));
+      dispatch = (index, {required bool isActive}) {
+        inFlight++;
+        if (isActive) activeInFlight++;
+        unawaited(
+          query(
+            index,
+            _ipInfoSources.entries.elementAt(index),
+            isActive: isActive,
+          ),
+        );
       };
-      dispatchNext();
-      dispatchNext();
+      for (var i = 0; i < 2; i++) {
+        if (!dispatchActive()) dispatchCooling();
+      }
       fallback = Timer(const Duration(milliseconds: 300), () {
         if (round.isCompleted || token.isCancelled || first != null) return;
-        while (remaining.isNotEmpty) {
-          dispatchNext();
+        while (dispatchActive()) {}
+        if (activeQueue.isEmpty && activeInFlight == 0) {
+          dispatchCoolingFallback();
         }
       });
     }

@@ -576,16 +576,26 @@ void main() {
       ];
       final snapshot = await BetaDiagnostics.read();
       final daily = DiagnosticReport(snapshot, hours: 24, zh: true);
-      expect(daily.heading, contains('未见代理进程确认'));
+      expect(daily.heading, isNot(contains('未见代理进程确认')));
+      expect(daily.remoteLastConfirmedMs, isNull);
       expect(daily.toText(), contains('主程序崩溃 × 1'));
       expect(daily.toText(), contains('代理进程崩溃 × 2'));
       expect(
         daily.sections.firstWhere((s) => s.title == '体检记录状态').attention,
         isTrue,
       );
+      final dailyEn = DiagnosticReport(snapshot, hours: 24, zh: false);
+      expect(
+        dailyEn.heading,
+        isNot(contains('No VPN recorder confirmation')),
+      );
       final weekly = DiagnosticReport(snapshot, hours: 168, zh: true);
+      expect(weekly.remoteLastConfirmedMs, isNotNull);
+      expect(weekly.heading, contains('代理进程最近确认记录于'));
       expect(weekly.heading, contains('不代表当前仍在运行'));
       expect(weekly.heading, contains('最多 64 条'));
+      final weeklyEn = DiagnosticReport(snapshot, hours: 168, zh: false);
+      expect(weeklyEn.heading, contains('VPN recording last confirmed at'));
     },
   );
 

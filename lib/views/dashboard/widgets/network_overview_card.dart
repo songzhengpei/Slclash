@@ -143,7 +143,10 @@ class _OverviewLatencyHostState extends ConsumerState<_OverviewLatencyHost> {
   }
 
   void _invalidatePath() {
-    if (mounted) _latencySetState(_display.invalidate);
+    if (!mounted) return;
+    final willRefresh =
+        !widget.preview && ref.read(uiAutoRefreshEnabledProvider);
+    _latencySetState(() => _display.invalidate(refreshing: willRefresh));
   }
 
   void _checkProxyPath() {

@@ -91,6 +91,16 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
                             .copyWith(color: surge.textPrimary),
                       ),
                     ),
+                    if (shouldAnimate) ...[
+                      const SizedBox(width: 8),
+                      SizedBox.square(
+                        dimension: 14,
+                        child: CommonCircleLoading(
+                          color: surge.primary,
+                          active: shouldAnimate,
+                        ),
+                      ),
+                    ],
                   ],
                 )
               : isLoading

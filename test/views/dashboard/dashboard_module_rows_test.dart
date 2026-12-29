@@ -86,7 +86,10 @@ class _TestDetection extends NetworkDetection {
 
   @override
   void startCheck({bool force = false}) {
-    if (force) checks++;
+    if (force) {
+      checks++;
+      state = state.copyWith(isLoading: true);
+    }
   }
 }
 
@@ -386,20 +389,37 @@ void main() {
     expect(tester.getTopLeft(find.text('203.0.113.72')).dy, closeTo(top, .01));
     detection.value = const NetworkDetectionState(isLoading: true, ipInfo: null);
     await tester.pump();
-    expect(find.text('上次检测'), findsOneWidget);
+    expect(find.text('203.0.113.72'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('点按检测'), findsNothing);
     detection.value = const NetworkDetectionState(isLoading: false, ipInfo: null, hasChecked: true);
     await tester.pumpAndSettle();
+    expect(find.text('上次检测'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(find.text('203.0.113.72'), findsOneWidget);
     container.read(appForegroundProvider.notifier).set(false);
     NetworkDiagnosticsRevision.bump(reason: 'selection_success');
     await tester.pumpAndSettle();
-    expect(find.text('203.0.113.72'), findsNothing);
+    expect(find.text('203.0.113.72'), findsOneWidget);
+    expect(find.text('点按检测'), findsNothing);
     expect(detection.checks, 0);
     container.read(appForegroundProvider.notifier).set(true);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
     expect(detection.checks, 1);
+    expect(find.text('203.0.113.72'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('点按检测'), findsNothing);
     expect(find.text('上次检测'), findsNothing);
+    detection.value = const NetworkDetectionState(
+      isLoading: false,
+      hasChecked: true,
+      ipInfo: IpInfo(ip: '198.51.100.42', countryCode: 'JP', city: 'Tokyo'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('198.51.100.42'), findsOneWidget);
+    expect(find.text('日本'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
   testWidgets('health detail shows the visible sample without new probes', (tester) async {

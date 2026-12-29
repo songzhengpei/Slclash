@@ -243,21 +243,9 @@ class _ModuleView {
     final countWidget = FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
-      child: AnimatedSwitcher(
-        duration:
-            browsing && hasData && !MediaQuery.disableAnimationsOf(context)
-            ? const Duration(milliseconds: 160)
-            : Duration.zero,
-        layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: Tween<double>(begin: .72, end: 1).animate(animation),
-          child: child,
-        ),
-        child: Text(
-          countText,
-          key: ValueKey(countText),
-          style: large.copyWith(color: hasData ? primary : surge.textSecondary),
-        ),
+      child: Text(
+        countText,
+        style: large.copyWith(color: hasData ? primary : surge.textSecondary),
       ),
     );
 

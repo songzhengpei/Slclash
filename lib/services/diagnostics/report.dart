@@ -142,11 +142,7 @@ class DiagnosticReport {
           zh
               ? '系统退出历史仅查询最近最多 64 条，可能不完整。'
               : 'System exit history is limited to the 64 most recent entries and may be incomplete.',
-        if (remote == null)
-          zh
-              ? '时段内未见代理进程确认，无法判断其记录覆盖。'
-              : 'No VPN recorder confirmation in this window. Coverage unknown.'
-        else
+        if (remote != null)
           zh
               ? '代理进程最近确认记录于 ${time(remote.last)}，不代表当前仍在运行。'
               : 'VPN recording last confirmed at ${time(remote.last)}. Current status unknown.',

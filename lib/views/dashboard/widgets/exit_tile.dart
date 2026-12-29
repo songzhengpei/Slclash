@@ -42,7 +42,6 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
   void _invalidate() {
     if (!mounted || _routeChanged) return;
     setState(() {
-      _previous = null;
       _routeChanged = true;
     });
   }
@@ -71,10 +70,10 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
             ref.read(currentPageLabelProvider) != PageLabel.dashboard) {
           return;
         }
-        // Cancel the previous path's in-flight request before accepting data.
-        ref.invalidate(networkDetectionProvider);
-        setState(() => _routeChanged = false);
+        // Cancel the previous path's in-flight request while retaining the
+        // displayed exit until the fresh lookup completes or times out.
         ref.read(networkDetectionProvider.notifier).startCheck(force: true);
+        setState(() => _routeChanged = false);
       });
     }
     final surge = SurgeTheme.of(context);
@@ -86,10 +85,10 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
     final result = sample ? null : ref.watch(networkDetectionProvider);
     final current = _routeChanged ? null : result?.ipInfo;
     if (current != null) _previous = current;
-    final loading = !_routeChanged && result?.isLoading == true;
+    final loading = _routeChanged || result?.isLoading == true;
     final hasChecked = !_routeChanged && result?.hasChecked == true;
-    final info = current ?? (loading || hasChecked ? _previous : null);
-    final historical = current == null && info != null;
+    final info = current ?? _previous;
+    final historical = !loading && hasChecked && current == null && info != null;
     final historyLabel = zh ? '上次检测' : 'Last check';
     final hasIp = sample || info != null;
     final countryCode = sample ? 'SG' : info?.countryCode;
@@ -266,7 +265,7 @@ class _ExitTileState extends ConsumerState<_ExitTile> {
       }
     }
 
-    if (info == null || historical || !browsing) {
+    if (info == null || historical || loading || !browsing) {
       return Semantics(
         button: true,
         enabled: visible && !loading,

@@ -166,9 +166,9 @@ void main() {
         adapter.reply(i);
       }
       expect((await fresh).data, isNotNull);
-      expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+      expect(events, [DiagnosticEvent.ipWinner4, DiagnosticEvent.ipSuccess]);
       expect(calls.map((c) => c.method), ['begin', 'record', 'finish']);
-      expect((calls[1].arguments as Map)['event'], 'ipWinner2');
+      expect((calls[1].arguments as Map)['event'], 'ipWinner4');
     });
   }
 
@@ -233,15 +233,15 @@ void main() {
         await flush();
       }
       expect(events, [
-        DiagnosticEvent.ipSource2,
+        DiagnosticEvent.ipSource4,
         DiagnosticEvent.ipSourceInvalid,
         DiagnosticEvent.ipSource6,
         DiagnosticEvent.ipSourceInvalid,
-        DiagnosticEvent.ipSource1,
-        DiagnosticEvent.ipSourceInvalid,
-        DiagnosticEvent.ipWinner3,
-        DiagnosticEvent.ipPartial,
         DiagnosticEvent.ipSource2,
+        DiagnosticEvent.ipSourceInvalid,
+        DiagnosticEvent.ipWinner1,
+        DiagnosticEvent.ipPartial,
+        DiagnosticEvent.ipSource4,
         DiagnosticEvent.ipSourceInvalid,
         DiagnosticEvent.ipWinner6,
         DiagnosticEvent.ipPartial,
@@ -258,7 +258,8 @@ void main() {
       await flush();
       adapter.reply(
         2,
-        body: '{"ip":"192.0.2.12","country_code":"JP","org":"Wrong"}',
+        body:
+            '{"ip":"192.0.2.12","cc":"JP","country_code":"JP","org":"Wrong"}',
       );
       adapter.reply(
         3,
@@ -270,7 +271,7 @@ void main() {
       expect(info.organization, 'Oracle Corporation');
       expect(info.asn, 'AS31898');
       expect(adapter.calls, hasLength(6));
-      expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+      expect(events, [DiagnosticEvent.ipWinner4, DiagnosticEvent.ipSuccess]);
     },
   );
 
@@ -308,17 +309,19 @@ void main() {
     }).timeZoneLabel, 'UTC+9');
   });
 
-  test('ident accepts city and AS owner, not an inferred name', () {
+  test('ident accepts city, AS owner and time zone, not an inferred name', () {
     final info = IpInfo.fromIdentMeJson({
       'cc': 'JP',
       'ip': '192.0.2.11',
       'city': ' Tokyo ',
       'aso': 'Example, Inc.',
       'asn': 'AS135600',
+      'tz': 'Asia/Tokyo',
     });
     expect(info.city, 'Tokyo');
     expect(info.organization, 'Example, Inc.');
     expect(info.asn, 'AS135600');
+    expect(info.timeZoneLabel, 'Asia/Tokyo');
   });
 
   _lookupTest('same address requires matching country to supply missing city', () async {
@@ -359,19 +362,81 @@ void main() {
     }
     expect((await pending).data, isNotNull);
     await flush();
-    expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+    expect(events, [DiagnosticEvent.ipWinner4, DiagnosticEvent.ipSuccess]);
   });
 
   test('cooldown demotes repeated failures without dropping any source', () {
     final plan = ExitLookupPlan();
-    plan.failed(1, rateLimited: false);
-    expect(plan.order().take(2), [1, 5]);
-    plan.failed(1, rateLimited: false);
+    plan.failed(3, rateLimited: false);
+    expect(plan.isCooling(3), isFalse);
+    expect(plan.order().take(2), [3, 5]);
+    plan.failed(3, rateLimited: false);
     plan.failed(5, rateLimited: true);
-    expect(plan.order().take(2), [3, 0]);
+    expect(plan.isCooling(3), isTrue);
+    expect(plan.isCooling(5), isTrue);
+    expect(plan.order().take(2), [1, 0]);
+    expect(plan.plan().active, [1, 0, 2, 4]);
+    expect(plan.plan().cooling, [3, 5]);
+    expect(plan.order(), [...plan.plan().active, ...plan.plan().cooling]);
     expect(plan.order().toSet(), {0, 1, 2, 3, 4, 5});
-    plan.succeeded(1);
-    expect(plan.order().first, 1);
+    plan.succeeded(3);
+    expect(plan.isCooling(3), isFalse);
+    expect(plan.order().first, 3);
+  });
+
+  test('exponential backoff escalates 5m -> 30m -> 2h and resets on success', () {
+    var now = Duration.zero;
+    final plan = ExitLookupPlan(elapsed: () => now);
+
+    // Normal failure: 1st is grace, 2nd cools for 5 min.
+    plan.failed(0, rateLimited: false);
+    expect(plan.isCooling(0), isFalse);
+    plan.failed(0, rateLimited: false);
+    expect(plan.isCooling(0), isTrue);
+    now += const Duration(minutes: 4, seconds: 59);
+    expect(plan.isCooling(0), isTrue);
+    now += const Duration(seconds: 1);
+    expect(plan.isCooling(0), isFalse);
+
+    // Recovering failure escalates immediately to 30 min.
+    plan.failed(0, rateLimited: false);
+    expect(plan.isCooling(0), isTrue);
+    now += const Duration(minutes: 29, seconds: 59);
+    expect(plan.isCooling(0), isTrue);
+    now += const Duration(seconds: 1);
+    expect(plan.isCooling(0), isFalse);
+
+    // Next recovering failure escalates to 2 hours and caps there.
+    plan.failed(0, rateLimited: false);
+    now += const Duration(hours: 1, minutes: 59, seconds: 59);
+    expect(plan.isCooling(0), isTrue);
+    now += const Duration(seconds: 1);
+    expect(plan.isCooling(0), isFalse);
+
+    plan.failed(0, rateLimited: false);
+    now += const Duration(hours: 2);
+    expect(plan.isCooling(0), isFalse);
+
+    // Success clears backoff tier so 1st failure gets grace again.
+    plan.succeeded(0);
+    plan.failed(0, rateLimited: false);
+    expect(plan.isCooling(0), isFalse);
+    plan.failed(0, rateLimited: false);
+    now += const Duration(minutes: 5);
+    expect(plan.isCooling(0), isFalse);
+
+    // Rate-limited (429) enters 30 min immediately, then 2 hours on repeat.
+    plan.failed(2, rateLimited: true);
+    now += const Duration(minutes: 29, seconds: 59);
+    expect(plan.isCooling(2), isTrue);
+    now += const Duration(seconds: 1);
+    expect(plan.isCooling(2), isFalse);
+
+    plan.failed(2, rateLimited: true);
+    now += const Duration(hours: 1, minutes: 59, seconds: 59);
+    expect(plan.isCooling(2), isTrue);
+    now += const Duration(seconds: 1);
+    expect(plan.isCooling(2), isFalse);
   });
 
   test('unanswered first wave dispatches four more sources at 300 ms', () {
@@ -393,10 +458,116 @@ void main() {
     });
   });
 
+  test('300 ms fallback skips cooling sources while active sources run', () {
+    fakeAsync((clock) {
+      final plan = ExitLookupPlan();
+      for (final index in [0, 2, 4, 5]) {
+        plan.failed(index, rateLimited: true);
+      }
+      final scopedApi = Request(lookupPlan: plan)
+        ..dio.httpClientAdapter = adapter;
+      addTearDown(() => scopedApi.dio.close(force: true));
+
+      Result<IpInfo?>? outcome;
+      unawaited(scopedApi.checkIp().then((value) => outcome = value));
+      clock.elapse(const Duration(milliseconds: 500));
+      expect(adapter.hosts, ['ident.me', 'api.myip.com']);
+      expect(adapter.calls, hasLength(2));
+
+      adapter.reply(
+        0,
+        body:
+            '{"ip":"192.0.2.11","cc":"US","city":"Seattle","aso":"Example","tz":"America/Los_Angeles"}',
+      );
+      clock.elapse(Duration.zero);
+      expect(outcome?.data?.ip, '192.0.2.11');
+      expect(adapter.calls, hasLength(2));
+      expect(events, [DiagnosticEvent.ipWinner4, DiagnosticEvent.ipSuccess]);
+    });
+  });
+
+  test(
+    'cooling sources are dispatched as last-resort fallback when all active fail',
+    () {
+      fakeAsync((clock) {
+        final plan = ExitLookupPlan();
+        for (final index in [0, 2, 4, 5]) {
+          plan.failed(index, rateLimited: true);
+        }
+        final scopedApi = Request(lookupPlan: plan)
+          ..dio.httpClientAdapter = adapter;
+        addTearDown(() => scopedApi.dio.close(force: true));
+
+        Result<IpInfo?>? outcome;
+        unawaited(scopedApi.checkIp().then((value) => outcome = value));
+        clock.elapse(const Duration(milliseconds: 350));
+        expect(adapter.hosts, ['ident.me', 'api.myip.com']);
+
+        // First active source fails: second active source is still in flight.
+        adapter.reply(0, valid: false);
+        clock.elapse(Duration.zero);
+        expect(adapter.calls, hasLength(2));
+
+        // Second active source fails: cooling sources now run as last resort.
+        adapter.reply(1, valid: false);
+        clock.elapse(Duration.zero);
+        expect(adapter.calls, hasLength(6));
+        expect(
+          adapter.hosts.skip(2),
+          ['ipinfo.io', 'ipwho.is', 'ipapi.co', 'api.ip.sb'],
+        );
+
+        // One cooling source recovers and clears its cooldown.
+        adapter.reply(
+          2,
+          body:
+              '{"ip":"192.0.2.11","country":"US","city":"Dallas","org":"AS64500 Example","timezone":"America/Chicago"}',
+        );
+        clock.elapse(Duration.zero);
+        expect(outcome?.data?.ip, '192.0.2.11');
+        expect(plan.isCooling(5), isFalse);
+        expect(events.last, DiagnosticEvent.ipPartial);
+      });
+    },
+  );
+
+  test(
+    'total outage with cooling fallback finishes cleanly without hanging',
+    () {
+      fakeAsync((clock) {
+        final plan = ExitLookupPlan();
+        for (final index in [0, 2, 4, 5]) {
+          plan.failed(index, rateLimited: true);
+        }
+        final scopedApi = Request(lookupPlan: plan)
+          ..dio.httpClientAdapter = adapter;
+        addTearDown(() => scopedApi.dio.close(force: true));
+
+        Result<IpInfo?>? outcome;
+        unawaited(scopedApi.checkIp().then((value) => outcome = value));
+        clock.elapse(const Duration(milliseconds: 350));
+        expect(adapter.calls, hasLength(2));
+
+        adapter.reply(0, valid: false);
+        adapter.reply(1, valid: false);
+        clock.elapse(Duration.zero);
+        expect(adapter.calls, hasLength(6));
+
+        for (var i = 2; i < 6; i++) {
+          adapter.reply(i, valid: false);
+        }
+        clock.elapse(Duration.zero);
+        expect(outcome?.isSuccess, isTrue);
+        expect(outcome?.data, isNull);
+        expect(events.last, DiagnosticEvent.ipFailed);
+      });
+    },
+  );
+
   _lookupTest('fast reply cancels the second wave and preserves organization', () async {
     final pending = api.checkIp();
     await adapter.waitForCalls(2);
-    expect(adapter.hosts, ['api.myip.com', 'ipinfo.io']);
+    expect(adapter.hosts, ['ident.me', 'ipinfo.io']);
     adapter.reply(1, body: '{"ip":"192.0.2.11","country":"US","org":"Example"}');
     expect((await pending).data!.organization, 'Example');
     await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -411,11 +582,11 @@ void main() {
     await flush();
     adapter.calls[1].complete(ResponseBody.fromString('', 429));
     expect((await pending).data!.ip, '192.0.2.11');
-    expect(events, [DiagnosticEvent.ipWinner2, DiagnosticEvent.ipSuccess]);
+    expect(events, [DiagnosticEvent.ipWinner4, DiagnosticEvent.ipSuccess]);
     final token = CancelToken();
     final next = api.checkIp(cancelToken: token);
     await adapter.waitForCalls(4);
-    expect(adapter.hosts.skip(2), ['api.myip.com', 'ipwho.is']);
+    expect(adapter.hosts.skip(2), ['ident.me', 'ipwho.is']);
     token.cancel();
     await next;
   });
@@ -431,7 +602,7 @@ void main() {
     final stop = CancelToken();
     final next = api.checkIp(cancelToken: stop);
     await adapter.waitForCalls(4);
-    expect(adapter.hosts.skip(2), ['api.myip.com', 'ipinfo.io']);
+    expect(adapter.hosts.skip(2), ['ident.me', 'ipinfo.io']);
     stop.cancel();
     await next;
   });
@@ -447,7 +618,7 @@ void main() {
     final token = CancelToken();
     final next = api.checkIp(cancelToken: token);
     await adapter.waitForCalls(5);
-    expect(adapter.hosts.skip(3), ['ident.me', 'ipinfo.io']);
+    expect(adapter.hosts.skip(3), ['api.myip.com', 'ipinfo.io']);
     token.cancel();
     await next;
     await Future<void>.delayed(const Duration(milliseconds: 350));
