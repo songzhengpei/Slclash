@@ -211,6 +211,7 @@ abstract final class SurgeIcons {
   static const dataObject = Icons.data_object;
   static const findReplace = Icons.find_replace;
   static const libraryOutline = Icons.library_books_outlined;
+  static const yamlSource = Icons.feed_outlined;
   static const expandLess = Icons.expand_less;
   static const expandMore = Icons.expand_more;
   static const verticalAlignBottom = Icons.vertical_align_bottom_rounded;

@@ -12,6 +12,7 @@ import 'package:fl_clash/views/config/config_dialogs.dart';
 import 'package:fl_clash/views/config/config_field_tile.dart';
 import 'package:fl_clash/views/config/config_override_actions.dart';
 import 'package:fl_clash/views/config/config_scope_page.dart';
+import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,19 +28,34 @@ const _keys = {'dns.ipv6', 'dns.fallback-filter.geoip-code'};
 Widget _page() => ConfigScopePage(
   title: 'DNS',
   keys: _keys,
+  yaml: (config, _) => config.yaml,
   builder: (context, data) => [
-    ConfigSwitchTile(
-      title: '测试字段',
-      readOnly: data.readOnly,
-      value: data.display(data.config.field<bool>(['dns', 'ipv6'])),
-      onReset: data.reset('dns.ipv6'),
-      onChanged: (v) => data.save({'dns.ipv6': v}),
+    data.profileSection(
+      context,
+      title: '订阅测试配置',
+      rows: [
+        ConfigSwitchTile(
+          title: '测试字段',
+          readOnly: data.readOnly,
+          onReadOnlyTap: data.onReadOnlyTap,
+          value: data.display(data.config.field<bool>(['dns', 'ipv6'])),
+          source: data.config.field<bool>(['dns', 'ipv6']).source,
+          onReset: data.reset('dns.ipv6'),
+          resetLabel: data.resetLabel,
+          onChanged: (v) => data.save({'dns.ipv6': v}),
+        ),
+      ],
     ),
   ],
 );
 
 Future<void> _tap(WidgetTester t, String text) async {
   await t.tap(find.text(text).last);
+  await t.pumpAndSettle();
+}
+
+Future<void> _toggleEdit(WidgetTester t) async {
+  await t.tap(find.byTooltip('编辑此订阅配置'));
   await t.pumpAndSettle();
 }
 
@@ -79,24 +95,46 @@ void main() {
       );
     },
   );
+
   testWidgets(
-    'unlock only changes UI and a local edit can be restored separately',
+    'no shared button, custom YAML icon has 44dp target, scope label sits in profile header',
+    (t) async {
+      await mountConfigPage(t, _page());
+      expect(find.text('共用覆写'), findsNothing);
+      expect(find.text('YAML'), findsNothing);
+      expect(find.text('开启订阅覆写'), findsNothing);
+      expect(find.text('仅当前订阅 · 日常线路'), findsOneWidget);
+      final yamlBtn = find.byTooltip('查看生效 YAML');
+      expect(yamlBtn, findsOneWidget);
+      expect(t.getSize(yamlBtn).shortestSide, greaterThanOrEqualTo(44));
+      await t.tap(yamlBtn);
+      await t.pumpAndSettle();
+      expect(find.byType(ConfigYamlDialog), findsOneWidget);
+      await _tap(t, '关闭');
+    },
+  );
+
+  testWidgets(
+    'unlock only changes UI, read-only tap shows toast, and explicit reset restores default',
     (t) async {
       final c = await mountConfigPage(t, _page());
       var changes = 0;
       c.listen(configOverridesProvider, (_, _) => changes++);
       await _tap(t, '测试字段');
-      await _tap(t, '开启订阅覆写');
+      expect(changes, 0);
+      expect(find.byType(CommonDialog), findsNothing);
+      await t.pump(const Duration(seconds: 3));
+      await _toggleEdit(t);
       expect(changes, 0);
       await _tap(t, '测试字段');
       expect(changes, 1);
-      await t.longPress(find.text('测试字段'));
+      await t.tap(find.byTooltip('恢复订阅默认'));
       await t.pumpAndSettle();
       expect(changes, 2);
       expect(c.read(configOverridesProvider).profiles, isEmpty);
-      await _tap(t, '开启订阅覆写');
+      await _toggleEdit(t);
       expect(changes, 2);
-      expect(find.text('关闭覆写'), findsNothing);
+      expect(find.text('恢复默认'), findsNothing);
     },
   );
   testWidgets(
@@ -105,14 +143,14 @@ void main() {
       final c = await mountConfigPage(t, _page(), edits: edits);
       var changes = 0;
       c.listen(configOverridesProvider, (_, _) => changes++);
-      await _tap(t, '开启订阅覆写');
+      await _toggleEdit(t);
       expect(find.textContaining('2 项修改'), findsOneWidget);
       expect(find.textContaining('dns.ipv6'), findsOneWidget);
       expect(find.textContaining('NZ'), findsNothing);
       await _tap(t, '取消');
       expect(changes, 0);
-      await _tap(t, '开启订阅覆写');
-      await _tap(t, '关闭覆写');
+      await _toggleEdit(t);
+      await _tap(t, '恢复默认');
       expect(changes, 1);
       final next = c.read(configOverridesProvider);
       expect(next.global, edits.global);
@@ -138,11 +176,11 @@ void main() {
     t,
   ) async {
     final c = await mountConfigPage(t, _page(), edits: edits);
-    await _tap(t, '开启订阅覆写');
+    await _toggleEdit(t);
     final newer = edits.setField('ipv6', true);
     c.read(configOverridesProvider.notifier).value = newer;
     await t.pumpAndSettle();
-    await _tap(t, '关闭覆写');
+    await _tap(t, '恢复默认');
     expect(c.read(configOverridesProvider), same(newer));
     await t.pump(const Duration(seconds: 3));
   });
@@ -204,9 +242,9 @@ void main() {
         ),
         edits: edits,
       );
-      await _tap(t, '开启订阅覆写');
+      await _toggleEdit(t);
       current = '9:replacement';
-      await _tap(t, '关闭覆写');
+      await _tap(t, '恢复默认');
       expect(c.read(configOverridesProvider), same(edits));
       await t.pump(const Duration(seconds: 3));
     },
@@ -268,7 +306,7 @@ void main() {
           child: _page(),
         ),
       );
-      await _tap(t, '开启订阅覆写');
+      await _toggleEdit(t);
       expect(docs.owner, isNull);
       await _tap(t, '测试字段');
       expect(c.read(configOverridesProvider).profiles.keys, ['9:first-owner']);
@@ -280,8 +318,8 @@ void main() {
             .readOnly,
         false,
       );
-      await _tap(t, '开启订阅覆写');
-      await _tap(t, '关闭覆写');
+      await _toggleEdit(t);
+      await _tap(t, '恢复默认');
       expect(c.read(configOverridesProvider).profiles, isEmpty);
     },
   );
@@ -296,7 +334,7 @@ void main() {
           'dns: {ipv6: true}',
         ),
       );
-      await t.longPress(find.text('测试字段'));
+      await t.tap(find.byTooltip('恢复订阅默认'));
       await t.pumpAndSettle();
       await _tap(t, '解除高级覆写控制');
       expect(c.read(configOverridesProvider).profiles, isEmpty);
@@ -375,35 +413,21 @@ void main() {
   });
 
   testWidgets(
-    'the profile lock shares the first general row and global values inherit again',
+    'editConfigOverrides blocks non-whitelist global writes and keeps whitelisted writes working',
     (t) async {
       final c = await mountConfigPage(
         t,
         ConfigScopePage(
           title: '网络',
-          keys: const {
-            'ipv6',
-            'dns.enable',
-            'mixed-port',
-            'sniffer.force-dns-mapping',
-          },
+          keys: const {'ipv6', 'mixed-port'},
           builder: (context, data) {
             final common = data.shared;
-            Widget field(String key) {
-              final f = common.config.field<bool>(key.split('.'));
-              return ConfigSwitchTile(
-                title: key,
-                value: f.configuredValue,
-                source: f.source,
-                onChanged: (v) => common.save({key: v}),
-              );
-            }
-
             return [
               ConfigSection.general('通用设置', [
-                field('ipv6'),
-                field('dns.enable'),
-                field('sniffer.force-dns-mapping'),
+                ConfigSelectTile(
+                  title: '非法全局',
+                  onTap: () => common.save({'ipv6': true}),
+                ),
                 ConfigSelectTile(
                   title: '端口',
                   onTap: () => common.save({'mixed-port': 0}),
@@ -412,25 +436,12 @@ void main() {
             ];
           },
         ),
-        source: const {
-          'ipv6': true,
-          'dns': {'enable': false},
-        },
         edits: const ConfigOverrides.empty().setField('mixed-port', 12001),
       );
-      final general = t.widget<ConfigSection>(find.byType(ConfigSection));
-      expect((general.rows.first as ConfigSwitchTile).title, '开启订阅覆写');
-      expect(find.text('自动补全'), findsOneWidget);
+      await _tap(t, '非法全局');
+      expect(c.read(configOverridesProvider).global, {'mixed-port': 12001});
       await _tap(t, '端口');
       expect(c.read(configOverridesProvider).global, isEmpty);
-      for (final key in ['ipv6', 'dns.enable', 'sniffer.force-dns-mapping']) {
-        await _tap(t, key);
-        expect(c.read(configOverridesProvider).global, {key: false});
-        await _tap(t, key);
-        expect(c.read(configOverridesProvider).global, isEmpty);
-        expect(find.text('共用设置'), findsNothing);
-        expect(find.text('自动补全'), findsOneWidget);
-      }
     },
   );
 

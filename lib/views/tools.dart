@@ -39,6 +39,7 @@ ToolGlyph _destination(String key) {
   }
   if (key.startsWith('vpnProps.') ||
       key.startsWith('networkProps.') ||
+      key == 'sniffer' ||
       key.startsWith('sniffer.') ||
       const {'ipv6', 'tun.stack'}.contains(key)) {
     return ToolGlyph.network;
@@ -66,7 +67,7 @@ const _keywords = <ToolGlyph, List<String>>{
     '家庭网络',
   ],
   ToolGlyph.dns: ['域名解析', 'fakeip', 'redir-host', 'append-system-dns'],
-  ToolGlyph.config: ['端口与局域网', '基本配置', 'ports', 'lan'],
+  ToolGlyph.config: ['端口与局域网', '基本配置', 'mixed-port', 'lan'],
   ToolGlyph.access: ['分应用代理', '应用范围', '访问控制', '分应用', '白名单', '黑名单', 'access'],
   ToolGlyph.traffic: [
     '流量与规则',

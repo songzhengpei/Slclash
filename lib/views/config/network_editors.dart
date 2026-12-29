@@ -49,7 +49,7 @@ class NetworkEditors {
                     'Enter a domain without spaces or credentials',
                   )
           : validateRouteCidr,
-      resetLabel: global ? _t('清除覆写', 'Clear override') : _t('恢复原值', 'Reset'),
+      resetLabel: global ? _t('清除覆写', 'Clear override') : _t('恢复订阅默认', 'Reset'),
       onReset: reset,
       onSave: save,
     ),
@@ -81,7 +81,7 @@ class NetworkEditors {
             dialog,
             resetLabel: global
                 ? _t('清除覆写', 'Clear override')
-                : _t('恢复原值', 'Reset'),
+                : _t('恢复订阅默认', 'Reset'),
             onReset: reset,
             onSave: () {
               if (!form.currentState!.validate()) return;

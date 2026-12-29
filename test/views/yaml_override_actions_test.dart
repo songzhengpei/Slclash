@@ -49,8 +49,12 @@ void main() {
     expect(await path.readAsBytes(), bytes);
   });
 
-  test('search labels cover shared settings and rule providers', () {
-    expect(overrideLabels.keys, containsAll(globalAllowedKeys));
+  test('search labels cover active Android settings and rule providers', () {
+    expect(overrideLabels.keys, contains('sniffer'));
+    expect(overrideLabels.keys, isNot(contains('port')));
+    expect(overrideLabels.keys, isNot(contains('socks-port')));
+    expect(overrideLabels.keys, isNot(contains('keep-alive-interval')));
+    expect(overrideLabels.keys, isNot(contains('geodata-loader')));
     expect(overrideLabels['rule-providers'], '规则集');
   });
 

@@ -149,6 +149,9 @@ Future<void> editConfigOverrides(
 }) async {
   final context = ref.context;
   if (!context.mounted || (!all && id == null) || shared == null) return;
+  if (all && changes.keys.any((k) => !globalOverrideWhitelist.contains(k))) {
+    return;
+  }
   final before = ref.read(configOverridesProvider);
   final preview = all ? null : ref.read(effectiveConfigProvider).value;
   EffectiveConfig? inherited;

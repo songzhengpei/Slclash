@@ -120,16 +120,14 @@ void main() {
       }
       for (final (key, title) in [
         for (final key in [
-          'port',
           'mixed-port',
-          'socks-port',
           'allow-lan',
           'authentication',
-          'external-controller',
         ])
           (key, '端口与局域网'),
         for (final key in [
           ...advancedKeys,
+          'external-controller',
           'appSettingProps.testUrl',
           'yaml',
           '源码',
@@ -338,7 +336,7 @@ void main() {
     expect(find.text('VPN 接管（TUN）'), findsOneWidget);
     final top = tester.getTopLeft(find.text('Tailscale')).dy;
     expect(top, greaterThan(tester.getTopLeft(find.text('智能暂停')).dy));
-    expect(top, lessThan(tester.getTopLeft(find.text('TUN 协议栈')).dy));
+    expect(top, greaterThan(tester.getTopLeft(find.text('TUN 协议栈')).dy));
     Navigator.pop(tester.element(find.byType(NetworkPage)));
     await tester.pumpAndSettle();
     await _exitSearch(tester);

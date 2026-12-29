@@ -7,6 +7,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/mcp_settings.dart';
+import 'package:fl_clash/widgets/list.dart' show SurgeSwitch;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -92,7 +93,19 @@ void main() {
       McpSettings settings() => container.read(mcpControllerProvider).settings;
       expect(find.text('MCP 服务'), findsOneWidget);
       expect(find.text('未开启'), findsOneWidget);
-      expect(find.byType(Switch), findsNWidgets(2));
+      expect(find.byType(SurgeSwitch), findsNWidgets(2));
+      expect(find.byType(Switch), findsNothing);
+      expect(
+        tester
+            .widget<AnimatedOpacity>(
+              find.ancestor(
+                of: find.text('接入桌面端'),
+                matching: find.byType(AnimatedOpacity),
+              ),
+            )
+            .opacity,
+        lessThan(1),
+      );
       expect(
         find.bySemanticsLabel(RegExp('127\\.0\\.0\\.1:17899/mcp')),
         findsOneWidget,

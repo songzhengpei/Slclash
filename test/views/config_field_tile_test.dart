@@ -117,10 +117,11 @@ void main() {
   );
 
   testWidgets(
-    'read-only tiles retain inspection but disable writes and long press',
+    'read-only tiles retain inspection and notify on locked edits without mutating',
     (tester) async {
       var writes = 0;
       var views = 0;
+      var hints = 0;
       await mount(
         tester,
         Column(
@@ -129,6 +130,7 @@ void main() {
               title: '开关',
               value: false,
               readOnly: true,
+              onReadOnlyTap: () => hints++,
               onChanged: (_) => writes++,
               onReset: () => writes++,
             ),
@@ -136,6 +138,7 @@ void main() {
               title: '查看',
               readOnly: true,
               onView: () => views++,
+              onReadOnlyTap: () => hints++,
               onTap: () => writes++,
               onReset: () => writes++,
               subtitle: 'dns.nameserver',
@@ -153,7 +156,32 @@ void main() {
       await tester.tap(find.text('查看'));
       await tester.longPress(find.text('查看'));
       expect(writes, 0);
+      expect(hints, 3);
       expect(views, 2); // A held view-only tap may inspect, but never resets.
     },
   );
+
+  testWidgets('editable overridden row exposes a visible 44dp reset button', (
+    tester,
+  ) async {
+    var resets = 0;
+    var toggles = 0;
+    await mount(
+      tester,
+      ConfigSwitchTile(
+        title: 'IPv6',
+        value: true,
+        source: FieldSource.profileOverride,
+        onChanged: (_) => toggles++,
+        onReset: () => resets++,
+      ),
+    );
+    final reset = find.byTooltip('恢复订阅默认');
+    expect(reset, findsOneWidget);
+    expect(tester.getSize(reset).shortestSide, greaterThanOrEqualTo(44));
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(resets, 1);
+    expect(toggles, 0);
+  });
 }

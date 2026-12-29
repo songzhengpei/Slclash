@@ -10,6 +10,15 @@ const explicitDnsChoices = {
   'dns.fallback-lazy-query',
 };
 
+/// Mihomo keys that remain global across all profiles (Scheme B).
+/// All other editable Mihomo fields are scoped to individual profiles.
+const globalOverrideWhitelist = {
+  'mode',
+  'mixed-port',
+  'allow-lan',
+  'external-controller',
+};
+
 const globalAllowedKeys = {
   'dns.enable',
   'dns.enhanced-mode',
@@ -347,6 +356,50 @@ class ConfigOverrides {
 
   final Map<String, dynamic> global;
   final Map<String, ProfileOverrideEntry> profiles;
+
+  bool get hasLegacyGlobalKeys =>
+      global.keys.any((key) => !globalOverrideWhitelist.contains(key));
+
+  /// Moves legacy non-whitelist keys out of [global] into each target scope's
+  /// `fields` without overwriting existing profile overrides or `yamlPatch`
+  /// paths. Returns `this` unchanged if nothing needs migrating or if no target
+  /// scopes are available yet.
+  ConfigOverrides migrateLegacyGlobalToScopes(Iterable<String> targetScopes) {
+    final legacy = <String, dynamic>{
+      for (final entry in global.entries)
+        if (!globalOverrideWhitelist.contains(entry.key))
+          entry.key: entry.value,
+    };
+    if (legacy.isEmpty) return this;
+    final scopes = targetScopes.where((scope) => scope.isNotEmpty).toSet();
+    if (scopes.isEmpty) return this;
+    final retainedGlobal = <String, dynamic>{
+      for (final entry in global.entries)
+        if (globalOverrideWhitelist.contains(entry.key))
+          entry.key: entry.value,
+    };
+    final nextProfiles = <String, ProfileOverrideEntry>{...profiles};
+    for (final scope in scopes) {
+      final old = nextProfiles[scope];
+      final merged = <String, dynamic>{...?old?.fields};
+      var changed = false;
+      for (final entry in legacy.entries) {
+        if (merged.containsKey(entry.key) ||
+            hasYamlPatchPath(scope, entry.key.split('.'))) {
+          continue;
+        }
+        merged[entry.key] = entry.value;
+        changed = true;
+      }
+      if (changed) {
+        nextProfiles[scope] = ProfileOverrideEntry(
+          fields: merged,
+          yamlPatch: old?.yamlPatch,
+        );
+      }
+    }
+    return ConfigOverrides(global: retainedGlobal, profiles: nextProfiles);
+  }
 
   factory ConfigOverrides.fromJson(Map<String, dynamic> json) =>
       ConfigOverrides(

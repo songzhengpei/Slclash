@@ -8,6 +8,7 @@ import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -165,6 +166,48 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
               bottom: SurgeBottomNavLayout.mainPageBottomPadding(context),
             ),
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 5, 16, 8),
+                child: ValueListenableBuilder<String>(
+                  valueListenable: _updates.mode,
+                  builder: (context, modeName, _) {
+                    final mode = ResourceAutoUpdateMode.fromName(modeName);
+                    return SurgeListSurface(
+                      child: InkWell(
+                        onTap: _showAutoUpdateSheet,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 51),
+                          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  context.appLocalizations.autoUpdate,
+                                  style: context.typography.rowTitle.copyWith(
+                                    color: surge.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                mode.title(context),
+                                style: context.typography.supporting.copyWith(
+                                  color: surge.textSecondary,
+                                ),
+                              ),
+                              SlIcon(
+                                SurgeIcons.chevronRight,
+                                size: 18,
+                                color: surge.textSecondary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,

@@ -126,7 +126,7 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
   @override
   Widget build(BuildContext context) {
     final addLabel = widget.addLabel ?? _t('添加地址', 'Add address');
-    final resetLabel = widget.resetLabel ?? _t('恢复原值', 'Reset');
+    final resetLabel = widget.resetLabel ?? _t('恢复订阅默认', 'Reset');
     final label = editing == null
         ? addLabel
         : addLabel == '添加'

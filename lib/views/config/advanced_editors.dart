@@ -23,7 +23,7 @@ Uri? testEndpoint(String text) {
   return uri;
 }
 
-enum AdvancedInput { interval, agent, url }
+enum AdvancedInput { agent, url }
 
 class AdvancedInputDialog extends StatefulWidget {
   const AdvancedInputDialog({
@@ -60,10 +60,6 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
   void save() {
     final value = input.text.trim();
     final message = switch (widget.kind) {
-      AdvancedInput.interval
-          when !RegExp(r'^\d+$').hasMatch(value) ||
-              (int.tryParse(value) ?? 3601) > 3600 =>
-        t('请输入 0–3600 之间的整数', 'Enter a whole number from 0 to 3600'),
       AdvancedInput.agent when !isSafeGlobalUa(value) => t(
         '请填写单行文本，不含账号或密钥',
         'Enter one line without credentials',
@@ -84,7 +80,6 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final interval = widget.kind == AdvancedInput.interval;
     final agent = widget.kind == AdvancedInput.agent;
     return CommonDialog(
       title: widget.title,
@@ -117,7 +112,6 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
             ),
           SurgeField(
             label: switch (widget.kind) {
-              AdvancedInput.interval => t('间隔（秒）', 'Interval (seconds)'),
               AdvancedInput.agent => t('自定义 UA', 'Custom UA'),
               AdvancedInput.url => t('链接地址', 'URL'),
             },
@@ -126,12 +120,8 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
               enableSuggestions: false,
               autocorrect: false,
               minLines: 1,
-              maxLines: interval ? 1 : 3,
-              keyboardType: interval
-                  ? TextInputType.number
-                  : agent
-                  ? TextInputType.text
-                  : TextInputType.url,
+              maxLines: 3,
+              keyboardType: agent ? TextInputType.text : TextInputType.url,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => save(),
               onChanged: error == null

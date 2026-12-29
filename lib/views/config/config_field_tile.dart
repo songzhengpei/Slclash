@@ -43,9 +43,11 @@ class ConfigSwitchTile extends _ConfigTile {
     required this.value,
     required this.onChanged,
     super.readOnly,
+    super.onReadOnlyTap,
     super.source,
     super.subtitle,
     super.onReset,
+    super.resetLabel,
   });
 
   final bool value;
@@ -71,9 +73,11 @@ class ConfigSelectTile extends _ConfigTile {
     super.subtitleLines,
     super.preview,
     super.readOnly,
+    super.onReadOnlyTap,
     super.source,
     super.subtitle,
     super.onReset,
+    super.resetLabel,
   });
 
   @override
@@ -107,7 +111,7 @@ class ConfigSelectTile extends _ConfigTile {
           ),
           const SizedBox(width: _gap),
         ],
-        if (!readOnly || onView != null)
+        if (!readOnly || onView != null || onReadOnlyTap != null)
           SlIcon(SurgeIcons.chevronRight, size: _arrow, color: color),
       ],
     );
@@ -119,21 +123,25 @@ abstract class _ConfigTile extends StatelessWidget {
     super.key,
     required this.title,
     this.readOnly = false,
+    this.onReadOnlyTap,
     this.source,
     this.subtitle,
     this.subtitleLines,
     this.preview,
     this.onReset,
+    this.resetLabel,
   });
 
   final String title;
   final FieldSource? source;
   final bool readOnly;
+  final VoidCallback? onReadOnlyTap;
   VoidCallback? get onView => null;
   final String? subtitle;
   final int? subtitleLines;
   final String? preview;
   final VoidCallback? onReset;
+  final String? resetLabel;
   VoidCallback get onTap;
   Widget trailing(BuildContext context);
 
@@ -142,9 +150,9 @@ abstract class _ConfigTile extends StatelessWidget {
     final surge = SurgeTheme.of(context);
     final select = this is ConfigSelectTile;
     const silent = {FieldSource.profile, FieldSource.coreDefault};
-    final resetHint = source == FieldSource.globalOverride
-        ? '长按清除覆写'
-        : '长按恢复原值';
+    final effectiveResetLabel =
+        resetLabel ??
+        (source == FieldSource.globalOverride ? '清除覆写' : '恢复订阅默认');
     final showBadge = source != null && !silent.contains(source);
     final titleStyle = context.typography.rowTitle.copyWith(
       color: surge.textPrimary,
@@ -161,51 +169,65 @@ abstract class _ConfigTile extends StatelessWidget {
         ],
       ),
     );
-    final tap = readOnly ? onView : onTap;
+    final tap = readOnly ? (onView ?? onReadOnlyTap) : onTap;
     final reset = readOnly ? null : onReset;
-    return MergeSemantics(
-      child: Semantics(
-        enabled: tap != null,
-        readOnly: readOnly,
-        button: select ? true : null,
-        hint: reset == null ? null : resetHint,
-        child: InkWell(
-          onTap: tap,
-          onLongPress: reset,
-          child: Opacity(
-            opacity: readOnly ? .62 : 1,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 51),
-              padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 3,
-                      children: [
-                        heading,
-                        if (subtitle?.isNotEmpty == true)
-                          Text(
-                            subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.typography.supporting.copyWith(
-                              color: surge.textSecondary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  IgnorePointer(ignoring: readOnly, child: trailing(context)),
-                ],
+    final tile = InkWell(
+      onTap: tap,
+      onLongPress: reset,
+      child: Opacity(
+        opacity: readOnly ? .62 : 1,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 51),
+          padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
+          child: Row(
+            spacing: 4,
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    heading,
+                    if (subtitle?.isNotEmpty == true)
+                      Text(
+                        subtitle!,
+                        maxLines: subtitleLines ?? 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.typography.supporting.copyWith(
+                          color: surge.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
+              if (reset != null)
+                IconButton(
+                  tooltip: effectiveResetLabel,
+                  onPressed: reset,
+                  icon: SlIcon(
+                    SurgeIcons.replay,
+                    size: 16,
+                    color: surge.textSecondary,
+                    duotone: false,
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  padding: EdgeInsets.zero,
+                ),
+              IgnorePointer(ignoring: readOnly, child: trailing(context)),
+            ],
           ),
         ),
       ),
+    );
+    return Semantics(
+      enabled: tap != null,
+      readOnly: readOnly,
+      button: select ? true : null,
+      child: tile,
     );
   }
 }

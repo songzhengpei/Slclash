@@ -104,7 +104,7 @@ List<Widget> configDialogActions(
             if (onReset != null)
               TextButton(
                 onPressed: reset,
-                child: Text(resetLabel ?? settingsText(context, '恢复原值', 'Reset')),
+                child: Text(resetLabel ?? settingsText(context, '恢复订阅默认', 'Reset')),
               ),
             bar,
           ],

@@ -3,7 +3,7 @@ import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/views/config/advanced_page.dart';
 import 'package:fl_clash/views/config/config_field_tile.dart';
 import 'package:fl_clash/views/config/dns_page.dart';
-import 'package:fl_clash/views/config/network_page.dart';
+import 'package:fl_clash/views/config/sniffer_page.dart';
 import 'package:fl_clash/widgets/dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,10 +50,10 @@ void main() {
   );
 
   for (final (page, title, patch) in [
-    (const NetworkPage(), '启用流量嗅探', 'sniffer: {enable: true}'),
+    (const SnifferPage(), '启用流量嗅探', 'sniffer: {enable: true}'),
     (const DnsPage(), 'IPv6 解析', 'dns:\n  ipv6: true'),
   ]) {
-    testWidgets('$title long press restores an inherited value under YAML', (
+    testWidgets('$title reset button restores an inherited value under YAML', (
       t,
     ) async {
       final edits = const ConfigOverrides.empty().setYamlPatch(
@@ -72,7 +72,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await t.ensureVisible(find.text(title));
-      await t.longPress(find.text(title));
+      await t.tap(find.byTooltip('恢复订阅默认'));
       await t.pumpAndSettle();
       expect(find.byType(CommonDialog), findsOneWidget);
       await _tap(t, _release);
@@ -95,7 +95,8 @@ void main() {
       },
       height: 1400,
     );
-    await _tap(t, '开启订阅覆写');
+    await t.tap(find.byTooltip('编辑此订阅配置'));
+    await t.pumpAndSettle();
     await _tap(t, '节点域名 DNS');
     await t.enterText(find.byType(TextField), url);
     await _tap(t, '保存');

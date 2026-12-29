@@ -86,10 +86,6 @@ Widget settingsRow<T>(
   const padding = EdgeInsets.only(left: 16, right: 12);
   final delegate = tile.delegate as SwitchDelegate<T>;
   final note = switch (glyph) {
-    SettingsGlyph.minimize => copy(
-      '退出时让应用在后台运行',
-      'Keep the app in the background on exit',
-    ),
     SettingsGlyph.run => null,
     SettingsGlyph.hidden => copy(
       '仅在应用进入后台后隐藏',
@@ -111,7 +107,6 @@ Widget settingsRow<T>(
       '启动应用时检查新版本',
       'Check for a new version at startup',
     ),
-    SettingsGlyph.animate => null,
   };
   return MergeSemantics(
     child: Semantics(

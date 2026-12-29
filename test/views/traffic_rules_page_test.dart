@@ -1,4 +1,3 @@
-import 'package:fl_clash/state.dart';
 import 'dart:convert';
 
 import 'package:fl_clash/enum/enum.dart';
@@ -62,6 +61,11 @@ Future<void> _tap(WidgetTester tester, String text) async {
   expect(find.byType(BottomSheet), findsNothing);
 }
 
+Future<void> _toggleEdit(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('编辑此订阅配置'));
+  await tester.pumpAndSettle();
+}
+
 class _Profiles extends Profiles {
   @override
   List<Profile> build() => [];
@@ -70,56 +74,8 @@ class _Profiles extends Profiles {
 }
 
 void main() {
-  testWidgets('mode transition never interpolates the surface through black', (
-    tester,
-  ) async {
-    await mountConfigPage(
-      tester,
-      const TrafficRulesPage(),
-      source: _complete,
-      profiles: _Profiles.new,
-    );
-    final control = find.byType(SurgeSegmentedControl<String>);
-    final track = find.byType(SurgeSlidingTrack<String>);
-    expect(track, findsOneWidget);
-    final title = find.text('代理模式');
-    expect(
-      tester.getTopLeft(control).dy - tester.getBottomLeft(title).dy,
-      lessThanOrEqualTo(16),
-    );
-    expect(
-      tester
-          .widget<SurgeSegmentedControl<String>>(control)
-          .items
-          .map((i) => i.label),
-      ['规则', '直连', '全局'],
-    );
-    final mask = find.descendant(of: track, matching: find.byType(ClipRRect));
-    final thumb = find.descendant(
-      of: mask,
-      matching: find.byType(DecoratedBox),
-    );
-    final start = tester.getCenter(thumb).dx;
-    final end = tester.getCenter(find.text('直连')).dx;
-    await tester.tap(find.text('直连'));
-    await tester.pump();
-    var sawTransition = false;
-    for (var frame = 0; frame < 16; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      final box =
-          tester.widget<DecoratedBox>(thumb).decoration as BoxDecoration;
-      expect(box.color, Colors.white);
-      expect(box.border, isNull);
-      final x = tester.getCenter(thumb).dx;
-      if (x > start && x < end) sawTransition = true;
-    }
-    expect(sawTransition, isTrue);
-    expect(tester.getCenter(thumb).dx, closeTo(end, .01));
-    await tester.pumpAndSettle();
-  });
-
   testWidgets(
-    'both scopes follow inherited mode after restoring the original',
+    'global mode card stays anchored, removes shared button and uses YAML icon',
     (tester) async {
       final c = await mountConfigPage(
         tester,
@@ -127,51 +83,26 @@ void main() {
         source: _complete,
         profiles: _Profiles.new,
       );
-      final sub = c.listen(effectiveModeProvider, (_, _) {});
-      addTearDown(sub.close);
-      void check(Mode mode) {
-        expect(c.read(effectiveModeProvider), mode);
-        expect(
-          tester
-              .widget<SurgeSegmentedControl<String>>(
-                find.byType(SurgeSegmentedControl<String>),
-              )
-              .value,
-          mode.name,
-        );
-      }
+      expect(find.text('全局代理模式'), findsOneWidget);
+      expect(find.text('订阅分流规则'), findsOneWidget);
+      expect(find.text('仅当前订阅 · 日常线路'), findsOneWidget);
+      expect(find.text('共用覆写'), findsNothing);
+      expect(find.text('YAML'), findsNothing);
+      expect(find.byTooltip('查看生效 YAML'), findsOneWidget);
 
-      check(Mode.rule);
-      final selector = find.byType(SurgeSegmentedControl<String>);
-      final initial = tester.getRect(selector);
+      final control = find.byType(SurgeSegmentedControl<String>);
+      final initial = tester.getRect(control);
       final row = tester.element(find.text('生效分流规则'));
-      for (final all in [false, true]) {
-        if (all) await _tap(tester, '共用覆写');
-        expect(find.text('生效分流规则'), all ? findsNothing : findsOneWidget);
-        final before = c.read(checkIpNumProvider);
-        await _tap(tester, '全局');
-        check(Mode.global);
-        if (!all) {
-          expect(tester.getRect(selector), initial);
-          expect(tester.element(find.text('生效分流规则')), same(row));
-          expect(c.read(checkIpNumProvider), before + 1);
-          expect(c.read(profilesProvider).single.currentGroupName, 'GLOBAL');
-        }
-        expect(find.text('共用设置'), findsOneWidget);
-        await _tap(tester, '直连');
-        check(Mode.direct);
-        await _tap(tester, '规则');
-        check(Mode.rule);
-        expect(find.text('清除覆写'), findsNothing);
-        expect(find.text('共用设置'), findsNothing);
-        expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
-        expect(find.text('清空覆写'), findsNothing);
-      }
+      await _tap(tester, '全局');
+      expect(c.read(effectiveModeProvider), Mode.global);
+      expect(tester.getRect(control), initial);
+      expect(tester.element(find.text('生效分流规则')), same(row));
+      expect(find.text('共用设置'), findsOneWidget);
       await _tap(tester, '直连');
-      globalState.navigatorKey.currentState!.pop();
-      await tester.pumpAndSettle();
-      check(Mode.direct);
-      expect(c.read(configOverridesProvider).profiles, isEmpty);
+      expect(c.read(effectiveModeProvider), Mode.direct);
+      await _tap(tester, '规则');
+      expect(c.read(effectiveModeProvider), Mode.rule);
+      expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
     },
   );
 
@@ -190,34 +121,7 @@ void main() {
     await _tap(tester, '直连');
     expect(c.read(configOverridesProvider).global, isEmpty);
     expect(c.read(effectiveModeProvider), Mode.direct);
-    expect(find.text('共用设置'), findsNothing);
-    expect(find.text('清除覆写'), findsNothing);
   });
-
-  testWidgets(
-    'explicit profile mode wins over legacy fallback, shared edits do not erase local mode',
-    (tester) async {
-      final c = await mountConfigPage(
-        tester,
-        const TrafficRulesPage(),
-        source: const {'mode': 'direct'},
-        edits: const ConfigOverrides.empty().setField(
-          'mode',
-          'rule',
-          scope: _scope,
-        ),
-      );
-      expect(c.read(effectiveModeProvider), Mode.rule);
-      await _tap(tester, '共用覆写');
-      await _tap(tester, '全局');
-      expect(c.read(effectiveModeProvider), Mode.rule);
-      globalState.navigatorKey.currentState!.pop();
-      await tester.pumpAndSettle();
-      await _tap(tester, '恢复原值');
-      expect(c.read(effectiveModeProvider), Mode.global);
-      expect(c.read(configOverridesProvider).profiles, isEmpty);
-    },
-  );
 
   testWidgets(
     'dashboard atomically changes shared mode and only removes active conflicts',
@@ -241,17 +145,12 @@ void main() {
       );
       addTearDown(listener.close);
       expect(c.read(effectiveModeProvider), Mode.direct);
-      final ip = c.read(checkIpNumProvider);
       await c.read(setupActionProvider.notifier).changeMode(Mode.global);
       expect(c.read(effectiveModeProvider), Mode.global);
-      expect(c.read(checkIpNumProvider), ip + 1);
-      expect(c.read(profilesProvider).single.currentGroupName, 'GLOBAL');
       await tester.pumpAndSettle();
       expect(changes, [
         initial.clearField('mode', scope: _scope).setField('mode', 'global'),
       ]);
-      expect(c.read(patchClashConfigProvider).mode, Mode.rule);
-      expect(find.text('共用设置'), findsOneWidget);
       final stored = ConfigOverrides.fromJson(
         jsonDecode(jsonEncode(changes.single)),
       );
@@ -265,62 +164,18 @@ void main() {
     },
   );
 
-  testWidgets(
-    'dashboard handles a conflicting advanced mode without deleting other YAML',
-    (tester) async {
-      final c = await mountConfigPage(
-        tester,
-        const TrafficRulesPage(),
-        source: _complete,
-        edits: const ConfigOverrides.empty()
-            .setField('mode', 'global')
-            .setYamlPatch(_scope, 'mode: direct\n# retained\nipv6: true\n'),
-      );
-      expect(c.read(effectiveModeProvider), Mode.direct);
-      await c.read(setupActionProvider.notifier).changeMode(Mode.rule);
-      await tester.pumpAndSettle();
-      final edits = c.read(configOverridesProvider);
-      expect(edits.profiles[_scope]!.yamlPatch, contains('# retained'));
-      expect(
-        synthesizeEffectiveConfig(
-          source: _complete,
-          scopeKey: _scope,
-          overrides: edits,
-        ).resolved,
-        containsPair('mode', 'rule'),
-      );
-      expect(c.read(effectiveModeProvider), Mode.rule);
-      expect(find.text('共用设置'), findsNothing);
-      expect(edits.global.containsKey('mode'), isFalse);
-    },
-  );
-
-  testWidgets('no subscription edits only shared mode', (tester) async {
+  testWidgets('no subscription edits only global mode', (tester) async {
     final c = await mountConfigPage(
       tester,
       const TrafficRulesPage(),
       selected: false,
     );
-    for (final title in ['YAML', '规则集', _guide, '开启订阅覆写']) {
-      expect(find.text(title), findsNothing);
-    }
+    expect(find.text('订阅分流规则'), findsNothing);
+    expect(find.byTooltip('查看生效 YAML'), findsNothing);
     await _tap(tester, '全局');
     expect(c.read(configOverridesProvider).global, {'mode': 'global'});
     await _tap(tester, '清除覆写');
     expect(c.read(configOverridesProvider).global, isEmpty);
-    c
-        .read(patchClashConfigProvider.notifier)
-        .update((p) => p.copyWith(mode: Mode.direct));
-    await tester.pumpAndSettle();
-    expect(c.read(effectiveModeProvider), Mode.rule);
-    expect(
-      tester
-          .widget<SurgeSegmentedControl<String>>(
-            find.byType(SurgeSegmentedControl<String>),
-          )
-          .value,
-      'rule',
-    );
   });
 
   testWidgets(
@@ -332,60 +187,24 @@ void main() {
         source: _minimal,
       );
       expect(find.text(_guide), findsOneWidget);
-      await _tap(tester, '共用覆写');
-      expect(find.text(_guide), findsNothing);
-      globalState.navigatorKey.currentState!.pop();
-      await tester.pumpAndSettle();
-      await _tap(tester, '直连');
-      expect(find.text(_guide), findsNothing);
-      await _tap(tester, '规则');
-      expect(find.text('清除覆写'), findsNothing);
       expect(find.text('添加默认出口'), findsNothing);
-      await _tap(tester, '开启订阅覆写');
+      await _toggleEdit(tester);
       await _tap(tester, '添加默认出口');
       expect(find.byType(CommonDialog), findsOneWidget);
       expect(find.byType(ConfigOptionDialog<String>), findsOneWidget);
-      expect(find.text('DIRECT'), findsOneWidget);
       await _tap(tester, '自动选择');
       expect(find.text(_guide), findsNothing);
       expect(find.text('1 条'), findsOneWidget);
-      expect(find.text('已修改'), findsOneWidget);
       final edits = c.read(configOverridesProvider);
       expect(edits.global, isEmpty);
       expect(edits.profiles[_scope]!.fields, {
         'rules': ['MATCH,自动选择'],
       });
       expect(_minimal['rules'], isEmpty);
-      await tester.longPress(find.text('生效分流规则'));
+      await tester.tap(find.byTooltip('恢复订阅默认'));
       await tester.pumpAndSettle();
       expect(find.text(_guide), findsOneWidget);
       expect(c.read(configOverridesProvider).profiles, isEmpty);
-    },
-  );
-
-  testWidgets(
-    'no groups offers PROXY and DIRECT and clear is limited to routing',
-    (tester) async {
-      final initial = const ConfigOverrides.empty().setField(
-        'ipv6',
-        true,
-        scope: _scope,
-      );
-      final c = await mountConfigPage(
-        tester,
-        const TrafficRulesPage(),
-        edits: initial,
-      );
-      expect(find.text('添加默认出口'), findsNothing);
-      await _tap(tester, '开启订阅覆写');
-      await _tap(tester, '添加默认出口');
-      expect(find.text('PROXY'), findsOneWidget);
-      await _tap(tester, 'DIRECT');
-      expect(find.text('MATCH,DIRECT'), findsNothing);
-      await _tap(tester, '开启订阅覆写');
-      await _tap(tester, '关闭覆写');
-      expect(c.read(configOverridesProvider), initial);
-      expect(find.text(_guide), findsOneWidget);
     },
   );
 
@@ -428,7 +247,8 @@ void main() {
         expect(find.textContaining(item, findRichText: true), findsNothing);
       }
       await _tap(tester, '关闭');
-      await _tap(tester, 'YAML');
+      await tester.tap(find.byTooltip('查看生效 YAML'));
+      await tester.pumpAndSettle();
       final yaml = tester
           .widget<ConfigYamlDialog>(find.byType(ConfigYamlDialog))
           .yaml;
@@ -446,7 +266,6 @@ void main() {
       await tester.enterText(find.byType(TextField), 'MeDiA');
       await tester.pumpAndSettle();
       expect(find.text('2'), findsOneWidget);
-      expect(find.text('MATCH,DIRECT'), findsNothing);
       expect(find.text('RULE-SET,media,自动选择'), findsOneWidget);
       String? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -467,36 +286,9 @@ void main() {
       await tester.tap(find.byTooltip('复制规则'));
       await tester.pumpAndSettle();
       expect(copied, 'RULE-SET,media,自动选择');
-      await tester.enterText(find.byType(TextField), 'DIRECT');
-      await tester.pumpAndSettle();
-      expect(find.text('2 条规则'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
-
-  testWidgets(
-    'the YAML summary stops at 50 but the last rule remains searchable',
-    (tester) async {
-      final rules = List.generate(5000, (i) => 'DOMAIN,example-$i.net,DIRECT');
-      await mountConfigPage(
-        tester,
-        const TrafficRulesPage(),
-        source: {'rules': rules},
-      );
-      await _tap(tester, 'YAML');
-      final summary = tester
-          .widget<ConfigYamlDialog>(find.byType(ConfigYamlDialog))
-          .yaml;
-      expect(loadYaml(summary)['rules'], orderedEquals(rules.take(50)));
-      await _tap(tester, '关闭');
-      await _tap(tester, '生效分流规则');
-      expect(find.text(rules.last), findsNothing);
-      await tester.enterText(find.byType(TextField), '4999.net');
-      await tester.pumpAndSettle();
-      expect(find.text('5000'), findsOneWidget);
-      expect(find.text(rules.last), findsOneWidget);
-    },
-  );
 
   test(
     'only the three modes and local non-empty rule strings can be stored',

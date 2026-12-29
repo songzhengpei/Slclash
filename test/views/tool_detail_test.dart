@@ -475,6 +475,8 @@ void main() {
     expect(find.text(l.restoreFromFileDesc), findsOneWidget);
     expect(find.text(l.restoreStrategy), findsNothing);
     expect(find.text('恢复出厂设置'), findsOneWidget);
+    expect(find.text('重置与危险操作'), findsOneWidget);
+    expect(find.text('恢复选项'), findsNothing);
     expect(find.byType(ToolDetailGroup), findsNWidgets(3));
     final options = find.byType(ToolDetailGroup).last;
     expect(
