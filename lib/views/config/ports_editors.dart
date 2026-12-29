@@ -50,10 +50,13 @@ class PortsEditors {
       child: Builder(
         builder: (dialog) => CommonDialog(
           title: title,
-          actions: configDialogActions(
+          titleAction: configDialogResetAction(
             dialog,
             resetLabel: data.resetLabel,
             onReset: data.reset('mixed-port'),
+          ),
+          actions: configDialogActions(
+            dialog,
             onSave: () {
               if (!form.currentState!.validate()) return;
               Navigator.pop(dialog);
@@ -109,9 +112,13 @@ class PortsEditors {
             title: title,
             onAdd: add,
             addLabel: _t('添加', 'Add'),
+            resetAction: configDialogResetAction(
+              dialog,
+              resetLabel: data.resetLabel,
+              onReset: data.reset('authentication'),
+            ),
             actions: configDialogActions(
               dialog,
-              onReset: data.reset('authentication'),
               onSave: () {
                 if ((username.isNotEmpty || password.isNotEmpty) && !add()) {
                   return;
@@ -127,7 +134,15 @@ class PortsEditors {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (draft.isNotEmpty)
-                    SurgeListSurface(
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border.symmetric(
+                          horizontal: BorderSide(
+                            color: surge.separator.withValues(alpha: .7),
+                            width: surge.spacing.hairline,
+                          ),
+                        ),
+                      ),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxHeight: 192),
                         child: ListView.separated(
@@ -137,13 +152,13 @@ class PortsEditors {
                           itemCount: draft.length,
                           separatorBuilder: (_, _) => Divider(
                             height: 1,
-                            indent: 12,
+                            indent: 8,
                             color: surge.separator,
                           ),
                           itemBuilder: (_, i) => ListTile(
                             dense: true,
                             minTileHeight: 48,
-                            contentPadding: const EdgeInsets.only(left: 12),
+                            contentPadding: const EdgeInsets.only(left: 8),
                             title: Text(
                               maskedAccount(draft[i]).replaceFirst(':', ' · '),
                               style: dialog.typography.configCode.copyWith(

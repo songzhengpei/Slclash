@@ -27,6 +27,19 @@ void main() {
     for (final label in ['仅看差异', '完整对比']) {
       expect(tester.getSize(find.text(label)).height, lessThan(32));
     }
+    expect(find.text('自动换行'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+    expect(tester.widget<YamlDiffView>(find.byType(YamlDiffView)).wordWrap, isTrue);
+    await pressStudio(tester, 'A+');
+    expect(find.text('115%'), findsOneWidget);
+    await pressStudio(tester, '115%');
+    expect(find.text('100%'), findsOneWidget);
+    await pressStudio(tester, '自动换行');
+    expect(tester.widget<YamlDiffView>(find.byType(YamlDiffView)).wordWrap, isFalse);
+    await pressStudio(tester, '生效配置');
+    expect(_editor(tester).wordWrap, isFalse);
+    await pressStudio(tester, '自动换行');
+    expect(_editor(tester).wordWrap, isTrue);
     expect(tester.takeException(), isNull);
   });
 

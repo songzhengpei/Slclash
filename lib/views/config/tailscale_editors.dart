@@ -202,20 +202,32 @@ class _Editors {
     _show(
       title,
       (dialog) => StatefulBuilder(
-        builder: (context, update) => SurgeListSurface(
-          child: Column(
+        builder: (context, update) {
+          final surge = SurgeTheme.of(context);
+          final list = profiles.entries.toList();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (final entry in profiles.entries)
+              for (final (i, entry) in list.indexed) ...[
+                if (i > 0)
+                  Divider(
+                    height: 0,
+                    indent: 8,
+                    endIndent: 8,
+                    thickness: surge.spacing.hairline,
+                    color: surge.separator.withValues(alpha: .65),
+                  ),
                 Semantics(
                   checked: selected.contains(entry.key),
                   child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
                     onTap: () => update(() {
                       if (!selected.add(entry.key)) selected.remove(entry.key);
                     }),
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 50),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
+                        horizontal: 8,
                         vertical: 10,
                       ),
                       child: Row(
@@ -225,7 +237,7 @@ class _Editors {
                             child: Text(
                               entry.value,
                               style: context.typography.rowTitle.copyWith(
-                                color: SurgeTheme.of(context).textPrimary,
+                                color: surge.textPrimary,
                               ),
                             ),
                           ),
@@ -239,9 +251,10 @@ class _Editors {
                     ),
                   ),
                 ),
+              ],
             ],
-          ),
-        ),
+          );
+        },
       ),
       () =>
           selected.length == config.scopes.length &&

@@ -258,21 +258,25 @@ class _TailscaleProxyPickerDialogState
     );
   }
 
-  Widget _optionGroup(BuildContext context, List<Widget> rows) =>
-      SurgeListSurface(
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (i, row) in rows.indexed) ...[
-                if (i > 0) const SizedBox(height: 2),
-                row,
-              ],
-            ],
-          ),
-        ),
-      );
+  Widget _optionGroup(BuildContext context, List<Widget> rows) {
+    final surge = SurgeTheme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (i, row) in rows.indexed) ...[
+          if (i > 0)
+            Divider(
+              height: 0,
+              indent: 14,
+              endIndent: 14,
+              thickness: surge.spacing.hairline,
+              color: surge.separator.withValues(alpha: .65),
+            ),
+          row,
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

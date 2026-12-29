@@ -164,7 +164,6 @@ class DnsEditors {
         },
         allowEmpty: key != _primary && key != _bootstrap,
         resetLabel: fallback ? _t('重置全部备用 DNS 设置', 'Reset all fallback DNS settings') : _resetLabel,
-        resetInTitle: fallback,
         onReset: _restore({
           key,
           if (fallback) fallbackLazyKey,
@@ -285,11 +284,29 @@ class DnsEditors {
                         : _t('请填写两位地区代码', 'Enter a 2-letter country code'),
                   ),
                 ),
-                SurgeListSurface(
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.symmetric(
+                      horizontal: BorderSide(
+                        color: SurgeTheme.of(dialog).separator.withValues(alpha: .7),
+                        width: SurgeTheme.of(dialog).spacing.hairline,
+                      ),
+                    ),
+                  ),
                   child: Column(
                     children: [
                       entry('$_filter.geosite', _t('域名分类', 'Geosite'), _t('添加分类', 'Add category')),
+                      Divider(
+                        height: 0,
+                        thickness: SurgeTheme.of(dialog).spacing.hairline,
+                        color: SurgeTheme.of(dialog).separator.withValues(alpha: .65),
+                      ),
                       entry(_ranges, _t('IP 网段', 'IP CIDR'), _t('添加网段', 'Add CIDR')),
+                      Divider(
+                        height: 0,
+                        thickness: SurgeTheme.of(dialog).spacing.hairline,
+                        color: SurgeTheme.of(dialog).separator.withValues(alpha: .65),
+                      ),
                       entry('$_filter.domain', _t('域名', 'Domain'), _t('添加域名', 'Add domain')),
                     ],
                   ),
@@ -427,7 +444,6 @@ class DnsEditors {
         validate: _checkText,
         beforeSave: () => form.currentState!.validate(),
         resetLabel: _t('重置全部 Fake-IP 设置', 'Reset all Fake-IP settings'),
-        resetInTitle: true,
         onReset: _restore({range, mapping, filter}),
         onSave: (next) {
           final changes = {

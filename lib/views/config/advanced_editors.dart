@@ -83,12 +83,12 @@ class _AdvancedInputDialogState extends State<AdvancedInputDialog> {
     final agent = widget.kind == AdvancedInput.agent;
     return CommonDialog(
       title: widget.title,
-      actions: configDialogActions(
+      titleAction: configDialogResetAction(
         context,
-        onSave: save,
         resetLabel: widget.resetLabel,
         onReset: widget.onReset,
       ),
+      actions: configDialogActions(context, onSave: save),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,

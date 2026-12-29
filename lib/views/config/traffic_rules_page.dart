@@ -30,25 +30,37 @@ class TrafficRulesPage extends StatelessWidget {
       yaml: _yaml,
       builder: (context, data) {
         final modeScope = data.globalFieldScope('mode');
+        final hasEditableRules =
+            data.config.isMinimalNoRules || data.modified.contains('rules');
         return [
           ConfigSection.general(t('全局代理模式', 'Global proxy mode'), [
             _ModeCard(modeScope, live: data.hasProfile),
           ]),
           if (data.hasProfile)
-            data.profileSection(
-              context,
-              title: t('订阅分流规则', 'Profile routing rules'),
-              rows: [
-                if (data.config.isMinimalNoRules) _DefaultRoute(data),
-                ..._rules(context, data),
-              ],
-            ),
+            hasEditableRules
+                ? data.profileSection(
+                    context,
+                    title: t('订阅分流规则', 'Profile routing rules'),
+                    rows: [
+                      if (data.config.isMinimalNoRules) _DefaultRoute(data),
+                      ..._rules(context, data, editable: true),
+                    ],
+                  )
+                : ConfigSection(
+                    t('订阅分流规则', 'Profile routing rules'),
+                    _rules(context, data, editable: false),
+                    subtitle: data.profileScopeCaption(context),
+                  ),
         ];
       },
     );
   }
 
-  List<Widget> _rules(BuildContext context, ConfigScope data) {
+  List<Widget> _rules(
+    BuildContext context,
+    ConfigScope data, {
+    required bool editable,
+  }) {
     String t(String zh, String en) => settingsText(context, zh, en);
     final rules = data.config.field<List<String>>(['rules']);
     final providers = ruleProviderSummaries(data.config);
@@ -66,17 +78,17 @@ class TrafficRulesPage extends StatelessWidget {
     return [
       ConfigSelectTile(
         title: t('生效分流规则', 'Effective rules'),
-        readOnly: data.readOnly,
+        readOnly: editable && data.readOnly,
         onView: viewRules,
         value: count == 0 ? empty : t('$count 条', '$count'),
         source: rules.source,
-        onReset: data.reset('rules'),
+        onReset: editable ? data.reset('rules') : null,
         resetLabel: data.resetLabel,
         onTap: viewRules,
       ),
       ConfigSelectTile(
         title: t('规则集', 'Rule sets'),
-        readOnly: data.readOnly,
+        readOnly: false,
         onView: viewProviders,
         value: providers.isEmpty
             ? empty

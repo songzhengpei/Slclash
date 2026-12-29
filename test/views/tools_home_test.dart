@@ -284,7 +284,7 @@ void main() {
     await mountToolsHome(tester);
     for (final (key, title, type) in [
       ('authentication', '端口与局域网', PortsPage),
-      ('yaml', '高级设置', AdvancedPage),
+      ('yaml', '订阅覆写', ProfileOverwritePage),
       ('mode', '流量与规则', TrafficRulesPage),
       ('附加规则', '订阅覆写', ProfileOverwritePage),
       ('脚本', '订阅覆写', ProfileOverwritePage),

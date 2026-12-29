@@ -281,7 +281,8 @@ void main() {
         ]),
       );
       await _press(tester, '解析模式');
-      await _press(tester, '恢复订阅默认');
+      await tester.tap(find.byTooltip('恢复订阅默认').last);
+      await tester.pumpAndSettle();
       expect(find.text('Fake-IP 设置'), findsOneWidget);
     },
   );

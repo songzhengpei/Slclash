@@ -134,7 +134,7 @@ void main() {
   );
 
   testWidgets(
-    'clear only active profile core options and separately clear YAML',
+    'clear only active profile core options and preserve manual YAML patch',
     (tester) async {
       final base = const ConfigOverrides.empty()
           .setField('mixed-port', 8100)
@@ -151,11 +151,6 @@ void main() {
       expect(find.textContaining('1 项修改'), findsOneWidget);
       await _tap(tester, '恢复默认');
       expect(c.read(configOverridesProvider), patch);
-      expect(find.text('已覆写'), findsOneWidget);
-      await tester.tap(find.byTooltip('恢复订阅默认'));
-      await tester.pumpAndSettle();
-      await _tap(tester, '清除覆写 YAML');
-      expect(c.read(configOverridesProvider), base);
     },
   );
 
@@ -180,14 +175,15 @@ void main() {
         expect(c.read(appSettingProvider).testUrl, 'http://example.com/secret');
         expect(find.text('http://example.com'), findsOneWidget);
         await _tap(tester, '测速链接');
-        await _tap(tester, '恢复默认');
+        await tester.tap(find.byTooltip('恢复默认'));
+        await tester.pumpAndSettle();
         expect(c.read(appSettingProvider).testUrl, defaultTestUrl);
       },
     );
   }
 
   testWidgets(
-    'one YAML entry opens the comparison inside the current profile',
+    'advanced page removes duplicate Config YAML card and keeps YAML preview icon',
     (tester) async {
       await mountConfigPage(
         tester,
@@ -195,9 +191,9 @@ void main() {
         height: 1000,
         documents: StudioDocuments(),
       );
-      expect(find.text('查看 / 编辑'), findsOneWidget);
-      await _tap(tester, '配置 YAML（对比 · 编辑）');
-      expect(find.text('差异对比'), findsOneWidget);
+      expect(find.text('配置源码与高级覆写'), findsNothing);
+      expect(find.text('配置 YAML（对比 · 编辑）'), findsNothing);
+      expect(find.byTooltip('查看生效 YAML'), findsOneWidget);
     },
   );
 

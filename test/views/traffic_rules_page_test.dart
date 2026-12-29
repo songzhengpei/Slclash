@@ -6,6 +6,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/config_pipeline.dart';
 import 'package:fl_clash/views/config/config_dialogs.dart';
+import 'package:fl_clash/views/config/config_hierarchy.dart';
 import 'package:fl_clash/views/config/traffic_rules_page.dart';
 import 'package:fl_clash/views/config/traffic_rules_views.dart';
 import 'package:fl_clash/widgets/dialog.dart';
@@ -86,6 +87,7 @@ void main() {
       expect(find.text('全局代理模式'), findsOneWidget);
       expect(find.text('订阅分流规则'), findsOneWidget);
       expect(find.text('仅当前订阅 · 日常线路'), findsOneWidget);
+      expect(find.byType(ProfileEditToggle), findsNothing);
       expect(find.text('共用覆写'), findsNothing);
       expect(find.text('YAML'), findsNothing);
       expect(find.byTooltip('查看生效 YAML'), findsOneWidget);

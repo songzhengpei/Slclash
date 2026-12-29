@@ -154,12 +154,12 @@ class _ConfigMapDialogState extends State<ConfigMapDialog> {
     onAdd: edit,
     addLabel: _t('添加规则', 'Add rule'),
     title: widget.title,
-    actions: configDialogActions(
+    resetAction: configDialogResetAction(
       context,
-      onSave: save,
-      onReset: widget.onReset,
       resetLabel: widget.resetLabel,
+      onReset: widget.onReset,
     ),
+    actions: configDialogActions(context, onSave: save),
     child: Column(
       spacing: 8,
       children: [

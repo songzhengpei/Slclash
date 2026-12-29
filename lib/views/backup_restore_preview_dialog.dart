@@ -56,25 +56,27 @@ class _BackupRestorePreviewState extends State<BackupRestorePreviewDialog> {
 
     Widget option(RestoreStrategy strategy, String title, String description) {
       final active = selected == strategy;
-      return SurgeCard(
-        shadow: false,
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          selected: active,
-          selectedTileColor: surge.selectedFill,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 4,
+      const radius = BorderRadius.all(Radius.circular(14));
+      return ClipRRect(
+        borderRadius: radius,
+        child: Material(
+          color: active ? surge.selectedFill : Colors.transparent,
+          child: ListTile(
+            selected: active,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 4,
+            ),
+            title: Text(
+              title,
+              style: type.rowTitle.copyWith(color: surge.textPrimary),
+            ),
+            subtitle: Text(description, style: secondary),
+            trailing: active
+                ? SlIcon(SurgeIcons.confirm, color: surge.primary, size: 20)
+                : null,
+            onTap: () => setState(() => selected = strategy),
           ),
-          title: Text(
-            title,
-            style: type.rowTitle.copyWith(color: surge.textPrimary),
-          ),
-          subtitle: Text(description, style: secondary),
-          trailing: active
-              ? SlIcon(SurgeIcons.confirm, color: surge.primary, size: 20)
-              : null,
-          onTap: () => setState(() => selected = strategy),
         ),
       );
     }

@@ -385,6 +385,13 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
     final appLocalizations = context.appLocalizations;
     return CommonDialog(
       title: widget.title,
+      titleAction: widget.defaultValue != null
+          ? SlAppBarIconButton(
+              icon: SurgeIcons.undo,
+              tooltip: appLocalizations.reset,
+              onPressed: _handleReset,
+            )
+          : null,
       child: Form(
         key: _formKey,
         child: Column(
@@ -415,14 +422,6 @@ class _UpdateGeoUrlFormDialogState extends State<UpdateGeoUrlFormDialog> {
                 },
               ),
             ),
-            if (widget.defaultValue != null)
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(
-                  onPressed: _handleReset,
-                  child: Text(appLocalizations.reset),
-                ),
-              ),
             SurgeDialogActionRow(
               cancelLabel: appLocalizations.cancel,
               submitLabel: appLocalizations.submit,

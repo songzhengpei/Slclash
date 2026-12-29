@@ -115,23 +115,6 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
     final label = widget.shared
         ? overwriteCopy(context, '全局附加规则', 'Global rules')
         : overwriteCopy(context, '本订阅附加规则', 'Profile rules');
-    final subtitle = widget.shared
-        ? (id == null
-              ? overwriteCopy(
-                  context,
-                  '在脚本后追加，按列表从上到下优先匹配',
-                  'Runs after script; matched top to bottom',
-                )
-              : overwriteCopy(
-                  context,
-                  '在脚本与本订阅规则后追加，可按订阅开关',
-                  'Runs after script and profile rules; toggle per profile',
-                ))
-        : overwriteCopy(
-            context,
-            '在脚本后追加，按列表从上到下优先匹配（优先于全局规则）',
-            'Runs after script; matched top to bottom before global rules',
-          );
     return PopScope(
       canPop: !_editing,
       onPopInvokedWithResult: (popped, _) {
@@ -144,7 +127,6 @@ class _AddedRulesViewState extends ConsumerState<AddedRulesView> {
               icon: widget.shared ? SurgeIcons.network : SurgeIcons.profileFile,
               count: rules.length,
               label: label,
-              subtitle: subtitle,
               actions: [
                 if (_editing) ...[
                   OverwriteTextButton(

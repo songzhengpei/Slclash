@@ -435,23 +435,8 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
                           ),
                         StandardContent(profileId: id),
                         SliverToBoxAdapter(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              20,
-                              16,
-                              20,
-                              24 + MediaQuery.paddingOf(context).bottom,
-                            ),
-                            child: Text(
-                              overwriteCopy(
-                                context,
-                                '叠加顺序：JS 覆写脚本 → 附加分流规则（本订阅优先于全局）→ 高级 YAML 覆写',
-                                'Order: JS script → Added rules (profile before global) → YAML overrides',
-                              ),
-                              style: context.typography.supporting.copyWith(
-                                color: surge.textSecondary,
-                              ),
-                            ),
+                          child: SizedBox(
+                            height: 24 + MediaQuery.paddingOf(context).bottom,
                           ),
                         ),
                       ],
