@@ -437,6 +437,22 @@ class ConfigOverrides {
       ? ConfigOverrides(profiles: profiles)
       : ConfigOverrides(global: global, profiles: {...profiles}..remove(scope));
 
+  ConfigOverrides pruneProfileOwners(int profileId, {String? keepScope}) {
+    final prefix = '$profileId:';
+    final hasStale = profiles.keys.any(
+      (key) => key.startsWith(prefix) && key != keepScope,
+    );
+    if (!hasStale) return this;
+    return ConfigOverrides(
+      global: global,
+      profiles: {
+        for (final entry in profiles.entries)
+          if (!entry.key.startsWith(prefix) || entry.key == keepScope)
+            entry.key: entry.value,
+      },
+    );
+  }
+
   ConfigOverrides setYamlPatch(String scope, String? yamlPatch) => _replace(
     scope,
     ProfileOverrideEntry(

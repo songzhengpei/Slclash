@@ -19,7 +19,9 @@
 
 - [ConfigPipeline](../lib/services/mihomo_config/config_pipeline.dart) 以[同一份订阅快照](../lib/services/mihomo_config/source_config.dart)的原文和 Mihomo 归一化结果为底，保留原文独有的字段。`proxies`、`proxy-groups`、`listeners` 中的对象按 `name` 合并。合成和预览均不改写订阅原文。
 - 按订阅设置[应用附加规则、自定义策略组与规则或脚本](../lib/providers/actions/setup_action.dart)，再补齐移动端所需的 DNS、端口等缺项。随后依次应用 [ConfigOverrides](../lib/services/mihomo_config/config_overrides.dart) 的全局覆写和当前订阅覆写，最后处理端口避让、追加系统 DNS 和应用托管字段。
-- 旧版 `PatchClashConfig` 只提供本机 `tun` 参数。缺项按固定默认值补齐，不继承旧局域网开关、DNS 地址或端口。`tcp-concurrent` 与 `unified-delay` 默认关闭，`log-level` 为 `info`，`find-process-mode` 为 `strict`，这四项沿用内核默认值。缺少 `dns.enhanced-mode` 时客户端补入 `fake-ip` 并标注「自动补全」。
+- 旧版 `PatchClashConfig` 只提供本机 `tun` 与 `geoXUrl` 参数（用户自定义 `geox-url` 键会写入合成配置，未改动键与未知兄弟字段保留订阅原文）。缺项按固定默认值补齐，不继承旧局域网开关、DNS 地址或端口。缺项时客户端补入 `tcp-concurrent: true`、`unified-delay: true`、`log-level: warning` 并标注「自动补全」；`find-process-mode` 沿用内核默认值 `strict`。订阅已显式声明的值（含 `false`）保持原文。源订阅未启用 `dns.enable: true` 时，自动补全 `dns.enable: true`、`dns.enhanced-mode: fake-ip`、`default-nameserver: [223.5.5.5, 119.29.29.29]`、`nameserver: [https://doh.pub/dns-query, https://dns.alidns.com/dns-query]`（不再混入明文 `system://`，由本机 `追加系统 DNS` 控制）、最小必要 `fake-ip-filter` 与无历史脏条目的 `nameserver-policy`（仅保留 `geosite:cn`），并标注「自动补全」。
+- 附加分流规则运行时查询顺序与 UI 列表从上到下保持一致（`order ASC`），且当前订阅附加规则优先于全局附加规则。
+- `globalState.ua`（订阅下载请求 UA）与配置合成管线统一读取 `ConfigOverrides` 中的有效 `global-ua`（当前订阅 `yamlPatch` > 当前订阅 `fields` > 全局覆写 > 应用默认 UA）。
 - `ConfigOverrides.global` 只接受白名单内的非敏感设置。`ConfigOverrides.profiles[scopeKey]` 按订阅 ID 和来源标记隔离，先应用结构化 `fields`，再合并高级覆写 `yamlPatch`。同网址刷新保留覆写，更换来源后不沿用旧覆写。
 - 设置页修改或恢复受高级覆写控制的字段时，[确认后移除冲突路径](../lib/views/config/config_override_actions.dart)并一次提交。保留其他键和注释。无法安全处理 YAML 别名时中止，交由用户在高级覆写中编辑。
 - [应用内请求](../lib/common/http.dart)、仪表盘诊断和更新参数通过 [effectiveMixedPortProvider](../lib/providers/state.dart) 读取已确认运行配置的混合端口。尚无运行记录时，依次查找当前订阅和全局覆写、合成结果、默认端口 7890。自动分配时使用避让后的端口。

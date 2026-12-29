@@ -106,7 +106,6 @@ void main() {
       'use-system-hosts',
       'fallback',
       'proxy-server-nameserver',
-      'fake-ip-filter',
     ]) {
       for (final config in [minimal, complete]) {
         expect(
@@ -116,6 +115,41 @@ void main() {
         );
       }
     }
+    expect(
+      minimal.field(['dns', 'fake-ip-filter']).source,
+      FieldSource.appDefault,
+    );
+    expect(
+      complete.field(['dns', 'fake-ip-filter']).source,
+      FieldSource.coreDefault,
+    );
+    expect(minimal.field<List<String>>(['dns', 'default-nameserver']).value, [
+      '223.5.5.5',
+      '119.29.29.29',
+    ]);
+    expect(minimal.field<List<String>>(['dns', 'nameserver']).value, [
+      'https://doh.pub/dns-query',
+      'https://dns.alidns.com/dns-query',
+    ]);
+    expect(
+      minimal.field<Map<String, dynamic>>(['dns', 'nameserver-policy']).value,
+      {
+        'geosite:cn': ['https://doh.pub/dns-query'],
+      },
+    );
+    expect(
+      minimal.field<List<String>>(['dns', 'fake-ip-filter']).value,
+      containsAll([
+        '+.lan',
+        '+.local',
+        'time.*.com',
+        'ntp.*.com',
+        'connect.rom.miui.com',
+        'connectivitycheck.gstatic.com',
+        'captive.apple.com',
+        'localhost.ptlogin2.qq.com',
+      ]),
+    );
     final emptyList = synthesizeEffectiveConfig(
       source: {
         'dns': {'enable': true, 'nameserver': []},
@@ -335,7 +369,10 @@ hosts: {test.example: 1.2.3.4}
     ]) {
       expect(config.field(key.split('.')).source, FieldSource.appDefault);
     }
-    expect(config.resolved['dns']['nameserver'], contains('system://'));
+    expect(config.resolved['dns']['nameserver'], [
+      'https://doh.pub/dns-query',
+      'https://dns.alidns.com/dns-query',
+    ]);
     expect(config.resolved['dns']['enhanced-mode'], 'fake-ip');
     expect(config.resolved['mixed-port'], 7890);
     final ports = synthesizeEffectiveConfig(
@@ -414,6 +451,14 @@ hosts: {test.example: 1.2.3.4}
       expect(mode(a, cleared, 'rule').value, 'global');
       expect(mode(a, cleared.clearScope(), 'rule').source, FieldSource.profile);
       expect(edits.clearScope(a), cleared);
+      final withTwoProfiles = edits.setField('mode', 'direct', scope: b);
+      final afterRotate = withTwoProfiles.pruneProfileOwners(
+        1,
+        keepScope: profileScopeKey(1, 'new'),
+      );
+      expect(afterRotate.profiles.containsKey(a), isFalse);
+      expect(afterRotate.profiles.containsKey(b), isTrue);
+      expect(afterRotate.pruneProfileOwners(2).profiles, isEmpty);
     },
   );
 

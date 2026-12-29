@@ -24,6 +24,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
   const _ProfilePreviewEditor({
     required this.title,
     required this.content,
+    required this.error,
     required this.retry,
     required this.controller,
     required this.editor,
@@ -31,6 +32,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
 
   final String title;
   final String? content;
+  final String? error;
   final VoidCallback? retry;
   final CodeFindController controller;
   final Widget editor;
@@ -253,6 +255,7 @@ class _ProfilePreviewEditor extends StatelessWidget {
     );
     return NullStatus(
       label: label,
+      description: retry != null && content == null ? error : null,
       symbol: retry == null ? progress : null,
       emptyIcon: content == null
           ? SurgeIcons.errorOutline

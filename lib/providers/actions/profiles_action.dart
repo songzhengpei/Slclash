@@ -115,7 +115,10 @@ class ProfilesAction extends _$ProfilesAction {
                 ref.read(setupActionProvider.notifier).updateStatus(false),
           );
         },
-        cleanupResources: () => clearEffect(id),
+        cleanupResources: () async {
+          _pruneProfileOverrides(id);
+          await clearEffect(id);
+        },
       );
     });
   }
@@ -148,13 +151,24 @@ class ProfilesAction extends _$ProfilesAction {
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
   }
 
+  void _pruneProfileOverrides(int profileId) {
+    final current = ref.read(configOverridesProvider);
+    final next = current.pruneProfileOwners(profileId);
+    if (!identical(current, next)) {
+      ref.read(configOverridesProvider.notifier).value = next;
+    }
+  }
+
   void _publishSource(Profile original, Profile committed) {
-    if (original.url != committed.url &&
-        ref.read(currentProfileIdProvider) == committed.id) {
-      // Invalidate outstanding selections and computed-group reads before
-      // publishing a different source under the same numeric profile ID.
-      ref.read(proxiesActionProvider.notifier)
-          ._advanceRuntimeProfile(committed.id, sourceChanged: true);
+    if (original.url != committed.url) {
+      // Source URL changes rotate the owner token; drop orphaned overrides.
+      _pruneProfileOverrides(committed.id);
+      if (ref.read(currentProfileIdProvider) == committed.id) {
+        // Invalidate outstanding selections and computed-group reads before
+        // publishing a different source under the same numeric profile ID.
+        ref.read(proxiesActionProvider.notifier)
+            ._advanceRuntimeProfile(committed.id, sourceChanged: true);
+      }
     }
     ref.read(profilesProvider.notifier).applyCommittedSource(committed);
   }

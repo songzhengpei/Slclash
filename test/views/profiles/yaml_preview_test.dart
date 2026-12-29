@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/common/javascript.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/profile.dart';
 import 'package:fl_clash/pages/editor.dart';
@@ -187,6 +188,24 @@ void main() {
     expect(
       tester.widget<CodeEditor>(find.byType(CodeEditor)).controller!.text,
       _yaml,
+    );
+  });
+
+  testWidgets('script errors remain visible while unexpected errors stay private', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _preview(
+        (_) async => throw const ScriptEvaluationException(
+          'Script evaluation failed: ReferenceError: boom is not defined',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Preview unavailable'), findsOneWidget);
+    expect(
+      find.textContaining('ReferenceError: boom is not defined'),
+      findsOneWidget,
     );
   });
 

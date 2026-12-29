@@ -164,7 +164,10 @@ Future<EffectiveConfig> _makeRealProfileTask(
   rawConfig['rules'] = rules;
   return synthesizeEffectiveConfig(
     source: rawConfig,
-    patch: defaultClashConfig.copyWith(tun: data.realPatchConfig.tun),
+    patch: defaultClashConfig.copyWith(
+      tun: data.realPatchConfig.tun,
+      geoXUrl: data.realPatchConfig.geoXUrl,
+    ),
     appendSystemDns: data.appendSystemDns,
     defaultUA: data.defaultUA,
     providerDirectory: cache.directory,

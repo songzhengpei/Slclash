@@ -7,6 +7,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_contract.dart';
+import 'package:fl_clash/plugins/phase4_overwrite_smoke.dart';
 import 'package:fl_clash/plugins/phase4_smoke_helper.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/state.dart';
@@ -117,6 +118,8 @@ class Phase4PerfCommands {
         return _smartAction(args['action'] ?? args['value']);
       case 'smoke_profile':
         return Phase4SmokeHelper.seedSmokeProfile(args['variant']);
+      case 'smoke_overwrite':
+        return Phase4OverwriteSmoke.run();
       case 'smoke_group_state':
         return Phase4SmokeHelper.readGroupSelection(args['group']);
       case 'smoke_net_probe':

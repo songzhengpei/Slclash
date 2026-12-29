@@ -128,6 +128,9 @@ void main() {
     test('STAB-031: javascript.dart disposes QuickJS runtime in finally and guards non-Map returns with FormatException', () async {
       final source = await File('lib/common/javascript.dart').readAsString();
       expect(source, contains('getJavascriptRuntime()'));
+      expect(source, contains('defaultScriptTimeout'));
+      expect(source, contains('.timeout('));
+      expect(source, contains('ScriptEvaluationException'));
       expect(source, contains('finally'));
       expect(source, contains('runtime.dispose()'));
 

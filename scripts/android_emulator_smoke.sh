@@ -408,6 +408,10 @@ wait_logcat_pattern "mark=core_suspend_requested.*value=false" 15 "$c"
 record_services_snapshot "scenario9_after_wakeup" 1
 run_net_probe_with_retry "scenario9_post_wakeup" 3
 
+# Scenario 10: Profile Overwrite E2E (Added Rules Order + QuickJS + yamlPatch + GeoX + UA)
+record_note "Scenario 10: Profile overwrite E2E (rules order, QuickJS, yamlPatch, geox-url, global-ua)"
+run_cmd_wait "mark=smoke_overwrite_result.*ok=true.*rules_order_ok=true.*quickjs_ok=true.*quickjs_error_ok=true.*yaml_patch_ok=true.*geox_ok=true.*global_ua_ok=true" 60 smoke_overwrite
+
 # 11. Forensics & Hard Gate
 record_note "Collecting diagnostics and checking crash gate"
 collect_diagnostics

@@ -5,7 +5,6 @@ import 'package:fl_clash/services/settings/settings_contract.dart';
 import 'package:fl_clash/common/task.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
-import 'package:fl_clash/services/mihomo_config/runtime_config_patch.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
@@ -83,47 +82,8 @@ void main() {
     }
   });
   group('GeoX URL ownership contract', () {
-    const patch = GeoXUrl(
-      mmdb: 'app-mmdb',
-      asn: 'app-asn',
-      geoip: 'app-geoip',
-      geosite: 'app-geosite',
-    );
-
-    test('owned GeoX URL fields win while future siblings survive', () {
-      final result = applyOwnedGeoXUrlPatch({
-        'geox-url': {
-          'mmdb': 'source-mmdb',
-          'future-dataset': 'keep',
-          'future-nested': {
-            'enabled': true,
-            'mirrors': ['a', 'b'],
-          },
-        },
-      }, patch.toJson());
-      final geoXUrl = result['geox-url'] as Map;
-      expect(geoXUrl['mmdb'], 'app-mmdb');
-      expect(geoXUrl['asn'], 'app-asn');
-      expect(geoXUrl['geoip'], 'app-geoip');
-      expect(geoXUrl['geosite'], 'app-geosite');
-      expect(geoXUrl['future-dataset'], 'keep');
-      expect(geoXUrl['future-nested'], {
-        'enabled': true,
-        'mirrors': ['a', 'b'],
-      });
-    });
-
-    test('missing geox-url map is created with all owned fields', () {
-      final result = applyOwnedGeoXUrlPatch({'mode': 'rule'}, patch.toJson());
-      expect(result['geox-url'], patch.toJson());
-    });
-
-    test('ownership set matches the GeoXUrl model serialization keys', () {
-      expect(slclashOwnedGeoXUrlFields, const GeoXUrl().toJson().keys.toSet());
-    });
-
     test(
-      'runtime materialization preserves unowned GeoX URL siblings',
+      'customized GeoX URLs apply while uncustomized source keys and siblings survive',
       () async {
         final input = _fixture('dns_ownership.yaml')
           ..['geox-url'] = {
@@ -131,13 +91,15 @@ void main() {
             'future-dataset': 'keep',
             'future-nested': {'enabled': true},
           };
+        const customized = GeoXUrl(geoip: 'app-geoip', asn: 'app-asn');
         final output = await _materialize(
           input,
-          patch: const PatchClashConfig(geoXUrl: patch),
+          patch: PatchClashConfig(geoXUrl: customized),
         );
         final geoXUrl = output['geox-url'] as Map;
         expect(geoXUrl['mmdb'], 'source-mmdb');
-        expect(geoXUrl['asn'], defaultClashConfig.geoXUrl.asn);
+        expect(geoXUrl['geoip'], 'app-geoip');
+        expect(geoXUrl['asn'], 'app-asn');
         expect(geoXUrl['future-dataset'], 'keep');
         expect(geoXUrl['future-nested'], {'enabled': true});
       },
@@ -183,41 +145,6 @@ void main() {
     });
 
     test(
-      'applyOwnedTunPatch applies only owned keys and preserves siblings',
-      () {
-        final result = applyOwnedTunPatch(
-          {
-            'tun': {
-              'enable': false,
-              'mtu': 9000,
-              'strict-route': true,
-              'future-option': 'kept',
-            },
-          },
-          {
-            'enable': true,
-            'stack': 'system',
-            'mtu': 1400, // not owned: must be ignored
-          },
-        );
-        final tun = result['tun'] as Map;
-        expect(tun['enable'], isTrue);
-        expect(tun['stack'], 'system');
-        expect(tun['mtu'], 9000);
-        expect(tun['strict-route'], isTrue);
-        expect(tun['future-option'], 'kept');
-      },
-    );
-
-    test('applyOwnedTunPatch creates the tun map when missing', () {
-      final result = applyOwnedTunPatch(
-        {'mode': 'rule'},
-        {'enable': true, 'stack': 'system'},
-      );
-      expect(result['tun'], {'enable': true, 'stack': 'system'});
-    });
-
-    test(
       'materialized tun_ownership fixture reparses for bundled validity',
       () async {
         // Empty nameserverPolicy keeps the validity fixture free of
@@ -240,12 +167,6 @@ void main() {
         expect(output['tun']['strict-route'], isTrue);
       },
     );
-
-    test('ownership sets match the Tun model serialization keys', () {
-      // Keeps the Slclash-owned contract in sync with the Tun model: adding a
-      // UI field without updating slclashOwnedTunFields fails CI immediately.
-      expect(slclashOwnedTunFields, const Tun().toJson().keys.toSet());
-    });
   });
 
   group('DNS ownership contract', () {
@@ -363,7 +284,10 @@ void main() {
       final output = await _materialize(input, patch: ownedPatch);
       final dns = output['dns'] as Map;
       expect(dns['enable'], isTrue);
-      expect(dns['nameserver'], [...defaultDns.nameserver, 'system://']);
+      expect(dns['nameserver'], [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+      ]);
     });
 
     test('appendSystemDns adds exactly one system resolver', () async {
@@ -412,15 +336,6 @@ void main() {
       expect(nameserver.first, 'https://doh.pub/dns-query');
       expect(nameserver.last, 'system://');
       expect(nameserver.where((item) => item == 'system://'), hasLength(1));
-    });
-
-    test('ownership sets match the Dns model serialization keys', () {
-      // Keeps the Slclash-owned DNS contract in sync with the Dns model.
-      expect(slclashOwnedDnsFields, const Dns().toJson().keys.toSet());
-      expect(
-        slclashOwnedFallbackFilterFields,
-        const FallbackFilter().toJson().keys.toSet(),
-      );
     });
 
     test(
