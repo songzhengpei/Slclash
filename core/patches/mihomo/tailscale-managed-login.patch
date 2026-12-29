@@ -1,5 +1,5 @@
 diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
-index 3f862a36..51c5b645 100644
+index 7105c62d..f4739df6 100644
 --- a/adapter/outbound/tailscale.go
 +++ b/adapter/outbound/tailscale.go
 @@ -25,6 +25,7 @@ import (
@@ -165,7 +165,7 @@ index 3f862a36..51c5b645 100644
  type TailscaleOption struct {
  	BasicOption
  	Name       string `proxy:"name"`
-@@ -112,6 +236,49 @@ func init() {
+@@ -114,6 +238,49 @@ func init() {
  }
  
  func NewTailscale(option TailscaleOption) (*Tailscale, error) {
@@ -215,7 +215,7 @@ index 3f862a36..51c5b645 100644
  	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
  		return nil, err
  	}
-@@ -144,7 +311,13 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+@@ -151,7 +318,13 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  		cancel:        cancel,
  		backendInitCh: make(chan struct{}),
  	}
@@ -228,9 +228,9 @@ index 3f862a36..51c5b645 100644
 +		outbound.packetDialer = dialer.NewDialer(dialOptions...)
 +	}
  	outbound.server = &tsnet.Server{
- 		Dir:        option.StateDir,
- 		Hostname:   option.Hostname,
-@@ -165,7 +338,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		Dir:           option.StateDir,
+ 		Hostname:      option.Hostname,
+@@ -173,7 +346,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  			} else {
  				rAddrPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 0)
  			}
@@ -239,7 +239,7 @@ index 3f862a36..51c5b645 100644
  			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
  			return pc, err
  		},
-@@ -183,9 +356,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+@@ -191,9 +364,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
  		},
  	}
@@ -255,7 +255,7 @@ index 3f862a36..51c5b645 100644
  	return outbound, nil
  }
  
-@@ -196,7 +375,16 @@ func (t *Tailscale) start() error {
+@@ -204,7 +383,16 @@ func (t *Tailscale) start() error {
  			t.setBackendInitialized(err)
  			return
  		}
@@ -272,7 +272,7 @@ index 3f862a36..51c5b645 100644
  		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
  		defer cancel()
  		if err := t.applyPrefs(ctx); err != nil {
-@@ -471,6 +659,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
+@@ -479,6 +667,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
  }
  
  func (t *Tailscale) Close() error {
@@ -280,7 +280,7 @@ index 3f862a36..51c5b645 100644
  	t.cancel()
  	if t.unregisterDNSResolver != nil {
  		t.unregisterDNSResolver()
-@@ -478,7 +667,13 @@ func (t *Tailscale) Close() error {
+@@ -486,7 +675,13 @@ func (t *Tailscale) Close() error {
  	t.startOnce.Do(func() {
  		t.startErr = errors.New("tailscale outbound closed")
  	})
