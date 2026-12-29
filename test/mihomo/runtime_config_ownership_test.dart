@@ -91,7 +91,7 @@ void main() {
             'future-dataset': 'keep',
             'future-nested': {'enabled': true},
           };
-        final customized = GeoXUrl(geoip: 'app-geoip', asn: 'app-asn');
+        const customized = GeoXUrl(geoip: 'app-geoip', asn: 'app-asn');
         final output = await _materialize(
           input,
           patch: PatchClashConfig(geoXUrl: customized),

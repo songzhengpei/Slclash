@@ -1,8 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/javascript.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
