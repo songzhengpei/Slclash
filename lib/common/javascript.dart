@@ -1,24 +1,47 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 
 import 'package:flutter_js/flutter_js.dart';
 
+const defaultScriptTimeout = Duration(seconds: 8);
+
+class ScriptEvaluationException implements Exception {
+  const ScriptEvaluationException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 Future<Map<String, dynamic>> handleEvaluate(
   String scriptContent,
-  Map<String, dynamic> config,
-) async {
+  Map<String, dynamic> config, {
+  Duration timeout = defaultScriptTimeout,
+}) async {
   if (config['proxy-providers'] == null) {
     config['proxy-providers'] = {};
   }
   final configJs = json.encode(config);
   final runtime = getJavascriptRuntime();
   try {
-    final res = await runtime.evaluateAsync('''
+    final res = await runtime
+        .evaluateAsync('''
       $scriptContent
       main($configJs)
-    ''');
+    ''')
+        .timeout(
+          timeout,
+          onTimeout: () => throw TimeoutException(
+            'Script evaluation timed out after ${timeout.inSeconds}s',
+            timeout,
+          ),
+        );
     if (res.isError) {
-      throw FormatException('Script evaluation failed: ${res.stringResult}');
+      throw ScriptEvaluationException(
+        'Script evaluation failed: ${res.stringResult}',
+      );
     }
     return parseScriptEvalResult(
       res.rawResult is ffi.Pointer

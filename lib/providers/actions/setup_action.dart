@@ -824,21 +824,6 @@ class SetupAction extends _$SetupAction {
     }
   }
 
-  Future<void> updateConfigDebounce() async {
-    debouncer.call(FunctionTag.updateConfig, () async {
-      await globalState.safeRun(() async {
-        final updateParams = ref.read(updateParamsProvider);
-        final res = await _requestAdmin(updateParams.tun.enable);
-        if (res.isError) return;
-        final realTunEnable = ref.read(realTunEnableProvider);
-        final message = await coreController.updateConfig(
-          updateParams.copyWith.tun(enable: realTunEnable),
-        );
-        if (message.isNotEmpty) throw message;
-      });
-    });
-  }
-
   void tryCheckIp() {
     final shouldRetry = ref.read(
       networkDetectionProvider.select(
@@ -1386,10 +1371,17 @@ class SetupAction extends _$SetupAction {
           : desiredSettings;
       final PatchClashConfig patchConfig =
           settingsSnapshot.patchClashConfig.copyWith.tun(
-            enable: patchConfigOverride?.tun.enable ?? settingsSnapshot.patchClashConfig.tun.enable,
+            // Android manages TUN via VpnService FD; never leak desktop
+            // tun.enable into Android's runtime config.yaml.
+            enable: system.isAndroid
+                ? false
+                : (patchConfigOverride?.tun.enable ??
+                      settingsSnapshot.patchClashConfig.tun.enable),
           );
       late final bool realTunEnable;
-      if (requestAdmin) {
+      if (system.isAndroid) {
+        realTunEnable = false;
+      } else if (requestAdmin) {
         final res = await _requestAdmin(patchConfig.tun.enable);
         if (res.isError) {
           final outcome = !isExternalRequest ||

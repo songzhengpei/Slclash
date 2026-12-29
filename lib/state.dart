@@ -26,6 +26,7 @@ import 'models/models.dart';
 import 'providers/providers.dart';
 import 'services/backup/restore_service.dart';
 import 'services/diagnostics/beta_diagnostics.dart';
+import 'services/mihomo_config/config_overrides.dart';
 import 'services/profile_source_commit.dart';
 
 // A committed deletion can precede the preference write. Preserve explicit
@@ -102,9 +103,23 @@ class GlobalState {
     } catch (_) {}
   }
 
-  String get ua => container
-      .read(patchClashConfigProvider.select((state) => state.globalUa))
-      .takeFirstValid([packageInfo.ua]);
+  String get ua {
+    final overrides = container.read(configOverridesProvider);
+    final profileId = container.read(currentProfileIdProvider);
+    final hasLocal =
+        profileId != null &&
+        overrides.profiles.keys.any((key) => key.startsWith('$profileId:'));
+    final scope = hasLocal ? container.read(activeOverrideScopeProvider) : null;
+    final local = scope != null && scope.startsWith('$profileId:')
+        ? overrides.profiles[scope]
+        : null;
+    final raw =
+        local?.patchMap?['global-ua'] ??
+        local?.fields['global-ua'] ??
+        overrides.global['global-ua'];
+    final configured = raw is String && isSafeGlobalUa(raw) ? raw.trim() : null;
+    return configured.takeFirstValid([packageInfo.ua]);
+  }
 
   Future<ProviderContainer> _initData(int version) async {
     final appState = AppState(

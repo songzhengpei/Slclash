@@ -31,6 +31,7 @@ class EditorPage extends ConsumerStatefulWidget {
   final bool titleEditable;
   final bool textActions;
   final bool profilePreview;
+  final String? previewError;
   final VoidCallback? onPreviewRetry;
   final Function(BuildContext context, String title, String content)? onSave;
   final Future<bool> Function(
@@ -48,6 +49,7 @@ class EditorPage extends ConsumerStatefulWidget {
     this.titleEditable = false,
     this.textActions = false,
     this.profilePreview = false,
+    this.previewError,
 
     this.onPreviewRetry,
     this.onSave,
@@ -252,6 +254,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       return _ProfilePreviewEditor(
         title: widget.title,
         content: widget.content,
+        error: widget.previewError,
         retry: widget.onPreviewRetry,
         controller: _findController,
         editor: codeEditor,

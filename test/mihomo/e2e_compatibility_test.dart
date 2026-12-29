@@ -310,7 +310,10 @@ void _testBaseline(String baseline) {
       final dns = runtime['dns'] as Map;
       expect(dns['cache-algorithm'], 'arc');
       expect(dns['direct-nameserver'], ['223.5.5.5']);
-      expect(dns['nameserver'], [...defaultDns.nameserver, 'system://']);
+      expect(dns['nameserver'], [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+      ]);
       expect(runtime['rules'], ['DOMAIN,script.example,PROXY', 'MATCH,DIRECT']);
     });
 

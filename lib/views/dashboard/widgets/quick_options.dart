@@ -40,14 +40,14 @@ class TUNButton extends StatelessWidget {
         child: Consumer(
           builder: (_, ref, _) {
             final enable = ref.watch(
-              patchClashConfigProvider.select((state) => state.tun.enable),
+              vpnSettingProvider.select((state) => state.enable),
             );
             return SurgeSwitch(
               value: enable,
               onChanged: (value) {
                 ref
-                    .read(patchClashConfigProvider.notifier)
-                    .update((state) => state.copyWith.tun(enable: value));
+                    .read(vpnSettingProvider.notifier)
+                    .update((state) => state.copyWith(enable: value));
               },
             );
           },

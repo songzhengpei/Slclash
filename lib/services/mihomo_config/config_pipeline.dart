@@ -28,20 +28,41 @@ MihomoConfigMap profileBase(
   return base;
 }
 
+const _autoDnsDefaultNameservers = ['223.5.5.5', '119.29.29.29'];
+const _autoDnsNameservers = [
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+const _autoDnsNameserverPolicy = <String, List<String>>{
+  'geosite:cn': ['https://doh.pub/dns-query'],
+};
+const _autoFakeIpFilter = [
+  '+.lan',
+  '+.local',
+  'time.*.com',
+  'ntp.*.com',
+  'connect.rom.miui.com',
+  'connectivitycheck.gstatic.com',
+  'captive.apple.com',
+  'localhost.ptlogin2.qq.com',
+];
+
 MihomoConfigMap _dnsDefaults(Dns dns) => dns.toJson()
+  ..['default-nameserver'] = List<String>.from(_autoDnsDefaultNameservers)
+  ..['nameserver'] = List<String>.from(_autoDnsNameservers)
   ..['nameserver-policy'] = {
-    for (final entry in dns.nameserverPolicy.entries)
-      entry.key: entry.value.splitByMultipleSeparators,
+    for (final entry in _autoDnsNameserverPolicy.entries)
+      entry.key: List<String>.from(entry.value),
   }
+  ..['fake-ip-filter'] = List<String>.from(_autoFakeIpFilter)
   ..['fallback-filter'] = dns.fallbackFilter.toJson();
 
-MihomoConfigMap _defaults(Tun tun, String ua, bool automatic) {
-  // Only the device TUN belongs to the legacy patch. Never inherit old
-  // desktop preferences or DNS credentials when a profile omits a field.
+MihomoConfigMap _defaults(Tun tun, GeoXUrl geoXUrl, String ua, bool automatic) {
+  // Only device TUN and GeoX URLs belong to the legacy patch. Never inherit
+  // old desktop preferences or DNS credentials when a profile omits a field.
   const patch = defaultClashConfig;
   final dns = _dnsDefaults(patch.dns);
   dns['enable'] = true;
-  dns['nameserver'] = {...patch.dns.nameserver, 'system://'}.toList();
   if (!automatic) {
     // Don't introduce fallback routing, policies or a network listener
     // into a working subscription that did not request them.
@@ -58,11 +79,11 @@ MihomoConfigMap _defaults(Tun tun, String ua, bool automatic) {
   }
   return patch.toJson()
     ..['global-ua'] = patch.globalUa ?? ua
-    ..['geox-url'] = patch.geoXUrl.toJson()
+    ..['geox-url'] = geoXUrl.toJson()
     ..['tun'] = tun.toJson()
-    ..['tcp-concurrent'] = false
-    ..['unified-delay'] = false
-    ..['log-level'] = 'info'
+    ..['tcp-concurrent'] = true
+    ..['unified-delay'] = true
+    ..['log-level'] = 'warning'
     ..['find-process-mode'] = 'strict'
     ..['dns'] = dns
     ..['hosts'] = {
@@ -105,7 +126,7 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   final supplied = rawBaseDns as Map?;
   final automatic = supplied?['enable'] != true;
-  final defaults = _defaults(patch.tun, defaultUA, automatic);
+  final defaults = _defaults(patch.tun, patch.geoXUrl, defaultUA, automatic);
   final origins = <String, FieldSource>{};
   final mergedMaps = <String>{};
   final constraints = <String, String>{};
@@ -119,8 +140,28 @@ EffectiveConfig synthesizeEffectiveConfig({
     if (config[key] is Map) config[key] = toPlainDartStructure(config[key]);
   }
   _fill(config, defaults);
+  // Apply explicitly customized GeoX URLs from ResourcesView over source keys
+  // while keeping uncustomized keys and unknown siblings untouched.
+  final defaultGeoX = defaultGeoXUrl.toJson();
+  final currentGeoX = patch.geoXUrl.toJson();
+  for (final entry in currentGeoX.entries) {
+    if (entry.value != defaultGeoX[entry.key]) {
+      final geoX = config['geox-url'];
+      if (geoX is Map) {
+        geoX[entry.key] = entry.value;
+        origins['geox-url.${entry.key}'] = FieldSource.appDefault;
+      }
+    }
+  }
   // Only mark values that the mobile client actively supplies.
-  if (base['ipv6'] == null) origins['ipv6'] = FieldSource.appDefault;
+  for (final key in const [
+    'ipv6',
+    'tcp-concurrent',
+    'unified-delay',
+    'log-level',
+  ]) {
+    if (base[key] == null) origins[key] = FieldSource.appDefault;
+  }
   final dns = config['dns'];
   if (dns is! Map) {
     throw const FormatException('Invalid dns');
@@ -130,6 +171,9 @@ EffectiveConfig synthesizeEffectiveConfig({
     origins['dns.enable'] = FieldSource.appDefault;
     if (supplied?['default-nameserver'] == null) {
       origins['dns.default-nameserver'] = FieldSource.appDefault;
+    }
+    if (supplied?['fake-ip-filter'] == null) {
+      origins['dns.fake-ip-filter'] = FieldSource.appDefault;
     }
   }
   if (supplied?['enhanced-mode'] == null) {

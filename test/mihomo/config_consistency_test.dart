@@ -38,7 +38,7 @@ void main() {
   });
 
   test(
-    'optional defaults are native, missing DNS mode is supplied by the app',
+    'mobile defaults fill missing tuning values and preserve explicit source choices',
     () {
       final result = synthesizeEffectiveConfig(
         source: {
@@ -49,18 +49,37 @@ void main() {
         },
       );
       for (final entry in const {
-        'tcp-concurrent': false,
-        'unified-delay': false,
-        'log-level': 'info',
-        'find-process-mode': 'strict',
+        'tcp-concurrent': true,
+        'unified-delay': true,
+        'log-level': 'warning',
       }.entries) {
         final field = result.field<dynamic>([entry.key]);
         expect(field.value, entry.value);
-        expect(field.source, FieldSource.coreDefault);
+        expect(field.source, FieldSource.appDefault);
       }
+      final processMode = result.field<dynamic>(['find-process-mode']);
+      expect(processMode.value, 'strict');
+      expect(processMode.source, FieldSource.coreDefault);
       final mode = result.field<String>(['dns', 'enhanced-mode']);
       expect(mode.value, 'fake-ip');
       expect(mode.source, FieldSource.appDefault);
+
+      final explicit = synthesizeEffectiveConfig(
+        source: {
+          'tcp-concurrent': false,
+          'unified-delay': false,
+          'log-level': 'info',
+        },
+      );
+      for (final entry in const {
+        'tcp-concurrent': false,
+        'unified-delay': false,
+        'log-level': 'info',
+      }.entries) {
+        final field = explicit.field<dynamic>([entry.key]);
+        expect(field.value, entry.value);
+        expect(field.source, FieldSource.profile);
+      }
     },
   );
 

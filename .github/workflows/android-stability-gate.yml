@@ -87,7 +87,13 @@ jobs:
             test/mihomo/runtime_config_regression_test.dart \
             test/mihomo/source_config_preservation_test.dart \
             test/mihomo/runtime_config_ownership_test.dart \
-            test/mihomo/e2e_compatibility_test.dart
+            test/mihomo/e2e_compatibility_test.dart \
+            test/mihomo/config_pipeline_test.dart \
+            test/mihomo/config_consistency_test.dart \
+            test/mihomo/ports_advanced_config_test.dart \
+            test/batch6_config_overwrite_audit_test.dart \
+            test/database/rules_order_test.dart \
+            test/views/
           bash scripts/mihomo_regression.sh
 
       - name: Build Go core (arm64 production check + x86_64 emulator smoke)
