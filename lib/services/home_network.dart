@@ -35,6 +35,9 @@ class HomeNetworkSnapshot {
     this.revision,
     this.paused = false,
     this.routes = const [],
+    this.derp = '',
+    this.self,
+    this.peers = const [],
   });
   final HomeNetworkConfig config;
   final Map<String, String> profiles;
@@ -42,6 +45,9 @@ class HomeNetworkSnapshot {
   final String? currentScope, account, revision;
   final bool paused;
   final List<String> routes;
+  final String derp;
+  final HomeSelfInfo? self;
+  final List<HomePeerInfo> peers;
   final bool hasIdentity, running, ruleMode;
 
   HomeNetworkConfig? get automaticSelection {
@@ -75,6 +81,7 @@ abstract interface class HomeNetworkService {
   Future<HomeWifi> currentWifi({required bool requestPermission});
   Future<void> save(HomeNetworkConfig config, {String? expectedRevision});
   Future<void> login(HomeNetworkConfig config, bool Function() visible);
+  Future<HomePingResult> ping(String ip);
   Future<void> retry();
   Future<void> forget();
 }
@@ -88,7 +95,11 @@ String _id() {
 }
 
 // No credential enters a generated model, preferences, YAML, or an exception.
-Future<String> _command(String op, String revision) async {
+Future<String> _command(
+  String op,
+  String revision, {
+  Map<String, dynamic>? extra,
+}) async {
   final id = 'home#${_id()}';
   const method = 'homeNetwork';
   try {
@@ -99,7 +110,11 @@ Future<String> _command(String op, String revision) async {
             'timeout-ms': 8000,
             'id': id,
             'method': method,
-            'data': {'op': op, 'revision': revision},
+            'data': {
+              ...?extra,
+              'op': op,
+              'revision': revision,
+            },
           }),
         )
         .timeout(const Duration(seconds: 9));
@@ -233,20 +248,46 @@ class _DeviceHome implements HomeNetworkService {
         : await _command('snapshot', saved!['revision'] as String);
     String? account;
     var routes = <String>[];
+    var derp = '';
+    HomeSelfInfo? self;
+    var peers = <HomePeerInfo>[];
     if (status.startsWith('{')) {
-      final data = jsonDecode(status) as Map;
-      status = data['status'] as String;
-      account = data['account'] as String;
-      routes = (data['routes'] as List? ?? const [])
-          .whereType<String>()
-          .where((s) => validHomeTarget(s) && homeSubnet(s))
-          .toList();
+      try {
+        final data = jsonDecode(status);
+        if (data is Map) {
+          status = data['status'] is String
+              ? data['status'] as String
+              : 'unavailable';
+          account = data['account'] is String
+              ? data['account'] as String
+              : null;
+          routes = (data['routes'] is List ? data['routes'] as List : const [])
+              .whereType<String>()
+              .where((s) => validHomeTarget(s) && homeSubnet(s))
+              .toList();
+          derp = data['derp'] is String ? (data['derp'] as String).trim() : '';
+          self = HomeSelfInfo.fromJson(data['self']);
+          if (data['peers'] is List) {
+            peers = (data['peers'] as List)
+                .map(HomePeerInfo.fromJson)
+                .whereType<HomePeerInfo>()
+                .toList();
+          }
+        } else {
+          status = 'unavailable';
+        }
+      } catch (_) {
+        status = 'unavailable';
+      }
     }
     return HomeNetworkSnapshot(
       currentScope: currentScope,
       revision: saved?['revision'] as String?,
       paused: paused,
       routes: routes,
+      derp: derp,
+      self: self,
+      peers: List.unmodifiable(peers),
       account: account,
       config: config,
       profiles: profiles,
@@ -397,6 +438,33 @@ class _DeviceHome implements HomeNetworkService {
       }
       rethrow;
     }
+  }
+
+  @override
+  Future<HomePingResult> ping(String ip) async {
+    final target = ip.trim();
+    if (!isTailscaleIp(target)) {
+      return const HomePingResult.failure('invalid');
+    }
+    if (!Platform.isAndroid) {
+      return const HomePingResult.failure('inactive');
+    }
+    final home = await appPath.homeDirPath;
+    final saved = await readHomeSettings(home);
+    final revision = saved?['revision'];
+    final paused = ref.read(isSmartStoppedProvider);
+    final running = ref.read(isStartProvider) && !paused;
+    final ruleMode = ref.read(effectiveModeProvider) == Mode.rule;
+    if (saved == null ||
+        saved['enabled'] != true ||
+        revision is! String ||
+        revision.isEmpty ||
+        !running ||
+        !ruleMode) {
+      return const HomePingResult.failure('inactive');
+    }
+    final raw = await _command('ping', revision, extra: {'ip': target});
+    return parseHomePingResult(raw);
   }
 
   @override

@@ -72,6 +72,7 @@ CONTRACTS = {
         "TestTailscaleDefaultRouteUpdateAndDedup",
         "TestTailscaleNetworkNotifyRegistryAndClosedSafety",
         "TestTailscalePendingLinkChangeAndDialerProxyIsolation",
+        "TestManagedPingRejectsUnmanaged",
     )),
 }
 

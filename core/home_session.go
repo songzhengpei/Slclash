@@ -35,6 +35,7 @@ type homeSession struct {
 	proxy   C.ProxyAdapter
 	ctx     context.Context
 	inspect homeInspector
+	ping    homePinger
 	cancel  context.CancelFunc
 	wake    chan struct{}
 	target  C.Metadata
@@ -270,7 +271,7 @@ func (h *homeAdapter) startWith(enroll bool, create homeConstructor) string {
 		opt.DialerProxy = dialerProxy
 		opt.TunnelForAPI = tunnel.Tunnel
 	}
-	ts, inspect, err := create(opt)
+	ts, inspect, ping, err := create(opt)
 	if err != nil {
 		if fresh {
 			_ = removeHomeIdentity()
@@ -281,7 +282,7 @@ func (h *homeAdapter) startWith(enroll bool, create homeConstructor) string {
 	if h.subnets {
 		ts = s.HomeWifi.wrap(ts)
 	}
-	live := &homeSession{proxy: ts, ctx: ctx, inspect: inspect, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
+	live := &homeSession{proxy: ts, ctx: ctx, inspect: inspect, ping: ping, cancel: cancel, wake: make(chan struct{}, 1), target: dst}
 	h.live = live
 	h.status = "connecting"
 	go h.begin(live)
@@ -299,6 +300,10 @@ func handleHomeNetwork(data any) string {
 	}
 	if op == "snapshot" || op == "login" || op == "renew" {
 		return readHomeAccount(rev, op)
+	}
+	if op == "ping" {
+		ipStr, _ := m["ip"].(string)
+		return pingHomePeer(rev, ipStr)
 	}
 	runLock.Lock()
 	defer runLock.Unlock()

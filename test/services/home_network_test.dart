@@ -304,4 +304,149 @@ void main() {
       );
     }
   });
+
+  test('allowDevices persists, appends tailnet CIDRs in exact order, and updates probe/routes', () {
+    expect(const HomeNetworkConfig().allowDevices, isFalse);
+    final legacy = {...saved}..remove('allowDevices');
+    expect(HomeNetworkConfig.fromJson(legacy).allowDevices, isFalse);
+
+    final withDevices = enabled.copyWith(allowDevices: true);
+    expect(HomeNetworkConfig.fromJson(withDevices.toJson()).allowDevices, isTrue);
+    expect(withDevices.activeTargets, [
+      '192.168.50.0/24',
+      '100.101.102.103',
+      'nas.family.ts.net',
+      '100.64.0.0/10',
+      'fd7a:115c:a1e0::/48',
+    ]);
+
+    final devicesOnly = withDevices.copyWith(allowSubnets: false);
+    expect(devicesOnly.activeTargets, [
+      '100.101.102.103',
+      'nas.family.ts.net',
+      '100.64.0.0/10',
+      'fd7a:115c:a1e0::/48',
+    ]);
+
+    final dedup = enabled.copyWith(
+      targets: ['100.64.0.0/10', '192.168.50.0/24'],
+      allowDevices: true,
+    );
+    expect(dedup.activeTargets, [
+      '100.64.0.0/10',
+      '192.168.50.0/24',
+      'fd7a:115c:a1e0::/48',
+    ]);
+
+    const tailnetProbe = HomeNetworkConfig(
+      enabled: true,
+      allowDevices: true,
+      scopes: [scope],
+      probeHost: '100.64.0.2',
+      probePort: 443,
+    );
+    expect(homeNetworkValidation(tailnetProbe), isNull);
+    expect(tailnetProbe.probeEnabled, isTrue);
+    expect(
+      homeNetworkValidation(tailnetProbe.copyWith(allowDevices: false)),
+      'probe',
+    );
+    expect(
+      homeNetworkValidation(
+        tailnetProbe.copyWith(probeHost: 'fd7a:115c:a1e0::2'),
+      ),
+      isNull,
+    );
+
+    final bound = bindHomeNetwork(yaml, scope, {
+      ...tailnetProbe.toJson(),
+      'revision': saved['revision'],
+    });
+    expect(homeRouteAddresses(['1.0.0.0/8'], bound), [
+      '1.0.0.0/8',
+      '100.64.0.0/10',
+    ]);
+    expect(homeRouteAddresses(['1.0.0.0/8', '2000::/3'], bound), [
+      '1.0.0.0/8',
+      '2000::/3',
+      '100.64.0.0/10',
+      'fd7a:115c:a1e0::/48',
+    ]);
+    expect(homeRouteAddresses(['1.0.0.0/8', '::/0'], bound), [
+      '1.0.0.0/8',
+      '::/0',
+      '100.64.0.0/10',
+    ]);
+  });
+
+  test('isTailscaleIp, device info, and HomePingResult parse defensively', () {
+    expect(isTailscaleIp('100.64.0.1'), isTrue);
+    expect(isTailscaleIp('100.127.255.254'), isTrue);
+    expect(isTailscaleIp('fd7a:115c:a1e0::1'), isTrue);
+    for (final bad in [
+      '',
+      '100.64.0.0/10',
+      'fd7a:115c:a1e0::/48',
+      '192.168.50.1',
+      '8.8.8.8',
+      'nas.family.ts.net',
+    ]) {
+      expect(isTailscaleIp(bad), isFalse, reason: bad);
+    }
+
+    final self = HomeSelfInfo.fromJson({
+      'name': 'phone',
+      'ips': ['100.64.0.1', '8.8.8.8', '100.64.0.0/10'],
+      'online': true,
+    });
+    expect(self, isNotNull);
+    expect(self!.primaryIp, '100.64.0.1');
+    expect(self.ips, ['100.64.0.1']);
+    expect(HomeSelfInfo.fromJson('bad'), isNull);
+    expect(HomeSelfInfo.fromJson({'name': '', 'ips': []}), isNull);
+
+    final peer = HomePeerInfo.fromJson({
+      'id': 'peer-1',
+      'name': 'nas',
+      'os': 'linux',
+      'ips': ['100.64.0.2', '8.8.8.8'],
+      'online': true,
+      'active': true,
+      'direct': false,
+      'relay': 'sin',
+      'lastSeen': 1700000000000,
+      'routes': ['192.168.50.0/24', '0.0.0.0/0'],
+    });
+    expect(peer, isNotNull);
+    expect(peer!.primaryIp, '100.64.0.2');
+    expect(peer.routes, ['192.168.50.0/24']);
+    expect(peer.relay, 'sin');
+    expect(peer.lastSeenMs, 1700000000000);
+    expect(HomePeerInfo.fromJson({'id': '', 'name': ''}), isNull);
+
+    final direct = parseHomePingResult(
+      jsonEncode({'ok': true, 'path': 'direct', 'latencyMs': 18}),
+    );
+    expect(direct.ok, isTrue);
+    expect(direct.path, 'direct');
+    expect(direct.latencyMs, 18);
+
+    final derp = parseHomePingResult(
+      jsonEncode({'ok': true, 'path': 'derp', 'via': 'sin', 'latencyMs': 142.4}),
+    );
+    expect(derp.ok, isTrue);
+    expect(derp.path, 'derp');
+    expect(derp.via, 'sin');
+    expect(derp.latencyMs, 142);
+
+    final timeout = parseHomePingResult(
+      jsonEncode({'ok': false, 'error': 'timeout'}),
+    );
+    expect(timeout.ok, isFalse);
+    expect(timeout.error, 'timeout');
+
+    expect(parseHomePingResult('unavailable').error, 'unavailable');
+    expect(parseHomePingResult('{broken').error, 'invalid');
+    expect(const HomePingResult.failure('busy').error, 'busy');
+  });
 }

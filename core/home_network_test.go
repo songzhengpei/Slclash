@@ -310,7 +310,7 @@ func TestHomeDialerProxyValidationAndSafeFallback(t *testing.T) {
 	}
 
 	var gotOpt outbound.TailscaleOption
-	stubCreate := func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, error) {
+	stubCreate := func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, homePinger, error) {
 		gotOpt = opt
 		fake := &testHomeService{
 			Base:   outbound.NewBase(outbound.BaseOption{Name: opt.Name, Type: C.Tailscale}),
@@ -319,6 +319,8 @@ func TestHomeDialerProxyValidationAndSafeFallback(t *testing.T) {
 		}
 		return fake, func(context.Context, bool) (homeAccount, error) {
 			return homeAccount{State: "connected"}, nil
+		}, func(context.Context, netip.Addr) (homePingResult, error) {
+			return homePingResult{OK: true, Path: "direct", LatencyMs: 12}, nil
 		}, nil
 	}
 	if status := g.home.startWith(false, stubCreate); status != "connecting" {
@@ -375,5 +377,123 @@ func TestHomeDialerProxyValidationAndSafeFallback(t *testing.T) {
 	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
 	if got := resolveHomeDialerProxy("OtherHome", g.home.Name()); got != "" {
 		t.Fatalf("home proxy should never be accepted as DialerProxy, got %q", got)
+	}
+}
+
+func TestHomeAllowDevicesTargetsLimitAndProbe(t *testing.T) {
+	off := false
+	s := homeSettings{
+		Targets:      []string{"192.168.50.0/24", "100.64.0.0/10", "nas.family.ts.net"},
+		AllowSubnets: &off,
+		AllowDevices: true,
+	}
+	active := s.activeTargets()
+	want := []string{"100.64.0.0/10", "nas.family.ts.net", "fd7a:115c:a1e0::/48"}
+	if len(active) != len(want) {
+		t.Fatalf("activeTargets = %v, want %v", active, want)
+	}
+	for i := range want {
+		if active[i] != want[i] {
+			t.Fatalf("activeTargets[%d] = %q, want %q (all=%v)", i, active[i], want[i], active)
+		}
+	}
+	if len(s.Targets) != 3 {
+		t.Fatalf("activeTargets mutated s.Targets: %v", s.Targets)
+	}
+
+	// AllowDevices alone appends IPv4 + IPv6 device ranges and keeps subnets=false.
+	devOnly := homeSettings{AllowDevices: true}
+	devTargets := devOnly.activeTargets()
+	if len(devTargets) != 2 || devTargets[0] != "100.64.0.0/10" || devTargets[1] != "fd7a:115c:a1e0::/48" {
+		t.Fatalf("devOnly.activeTargets() = %v", devTargets)
+	}
+	_, gDev, err := prepareDocument(testHomeDocument(t, devTargets))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gDev.home.subnets {
+		t.Fatal("device ranges must not enable subnet routes")
+	}
+	for _, ip := range []string{"100.64.0.2", "fd7a:115c:a1e0::2"} {
+		if !gDev.home.allowed(&C.Metadata{DstIP: netip.MustParseAddr(ip)}) {
+			t.Fatalf("expected device IP %s to be allowed", ip)
+		}
+	}
+
+	// Up to 68 targets (e.g. 64 custom + 2 device ranges) are accepted; 69 rejected.
+	targets66 := make([]string, 0, 66)
+	for i := 0; i < 64; i++ {
+		targets66 = append(targets66, netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 0, byte(i), 0}), 24).String())
+	}
+	targets66 = append(targets66, "100.64.0.0/10", "fd7a:115c:a1e0::/48")
+	if _, _, err := prepareDocument(testHomeDocument(t, targets66)); err != nil {
+		t.Fatalf("66 targets (64 custom + 2 device ranges) should succeed: %v", err)
+	}
+	targets69 := make([]string, 0, 69)
+	for i := 0; i < 69; i++ {
+		targets69 = append(targets69, netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 1, byte(i), 0}), 24).String())
+	}
+	if _, _, err := prepareDocument(testHomeDocument(t, targets69)); err != errHome {
+		t.Fatalf("69 targets should fail with errHome, got %v", err)
+	}
+
+	// ProbeHost on 100.64.0.0/10 or fd7a:115c:a1e0::/48 succeeds in startWith when AllowDevices is true.
+	oldDir, oldRunning, oldMode := C.Path.HomeDir(), isRunning, tunnel.Mode()
+	defer func() {
+		C.SetHomeDir(oldDir)
+		isRunning = oldRunning
+		tunnel.SetMode(oldMode)
+	}()
+	C.SetHomeDir(filepath.Join(t.TempDir(), "files"))
+	owner := filepath.Join(C.Path.HomeDir(), ".runtime-owners", "7")
+	if err := os.MkdirAll(filepath.Dir(owner), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(homeRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(owner, []byte(testHomeSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeRoot(), "identity"), []byte(testHomeSource), 0600); err != nil {
+		t.Fatal(err)
+	}
+	isRunning = true
+	tunnel.SetMode(tunnel.Rule)
+	for _, probeIP := range []string{"100.64.0.2", "fd7a:115c:a1e0::2"} {
+		cfgSettings := homeSettings{
+			Enabled:      true,
+			Hostname:     "SlClash",
+			Revision:     testHomeRev,
+			AllowDevices: true,
+			ProbeHost:    probeIP,
+			ProbePort:    443,
+			Scopes:       []string{"7:" + testHomeSource},
+		}
+		raw, _ := json.Marshal(cfgSettings)
+		if err := os.WriteFile(filepath.Join(homeRoot(), "settings.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, gProbe, err := prepareDocument(testHomeDocument(t, cfgSettings.activeTargets()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stubCreate := func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, homePinger, error) {
+			fake := &testHomeService{
+				Base:   outbound.NewBase(outbound.BaseOption{Name: opt.Name, Type: C.Tailscale}),
+				called: make(chan C.Metadata, 2),
+				closed: make(chan struct{}),
+			}
+			return fake, func(context.Context, bool) (homeAccount, error) {
+				return homeAccount{State: "connected"}, nil
+			}, nil, nil
+		}
+		if status := gProbe.home.startWith(false, stubCreate); status != "connecting" {
+			t.Fatalf("startWith(probe=%s) = %q, want connecting", probeIP, status)
+		}
+		if gProbe.home.live == nil || gProbe.home.live.target.DstIP != netip.MustParseAddr(probeIP) || gProbe.home.live.target.DstPort != 443 {
+			t.Fatalf("unexpected probe target for %s: %+v", probeIP, gProbe.home.live)
+		}
+		_ = gProbe.home.Close()
 	}
 }
