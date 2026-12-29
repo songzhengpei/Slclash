@@ -13,6 +13,8 @@ internal data class OutboundNetworkPath(
     val transport: String,
     val addresses: Set<String>,
     val validation: NetworkValidationState,
+    val interfaceName: String = "",
+    val defaultGateway: String = "",
 )
 
 // The active Android network can be the app's VPN. Among physical Internet

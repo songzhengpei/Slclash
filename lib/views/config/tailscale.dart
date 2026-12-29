@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'config_dialogs.dart';
 import 'config_field_tile.dart';
 import 'config_scope_page.dart';
+import 'tailscale_proxy_picker.dart';
 
 part 'tailscale_editors.dart';
 
@@ -42,11 +43,12 @@ String _failure(BuildContext context, String? code) {
     'targets' => t('请设置有效的目标地址', 'Set a valid target address'),
     'probe' => t('请设置访问范围内的检测服务', 'Set a service within the allowed targets'),
     'scopes' => t('请选择允许的订阅', 'Choose an allowed profile'),
+    'dialerProxy' => t('请选择有效的连接通道', 'Choose a valid connection channel'),
     'login' => t('暂时无法登录，请重试', 'Could not sign in. Try again'),
     'browser' => t('无法打开浏览器', 'Cannot open the browser'),
     'timeout' => t(
-      '未取得登录链接，请点账号重试或切换网络',
-      'No sign-in link. Tap Account to retry or switch networks',
+      '未取得登录链接，请点账号重试；若当前网络拦截 Tailscale，可在连接通道中选择代理后重试',
+      'No sign-in link. Tap Account to retry, or choose a proxy in Connection via if this network blocks Tailscale',
     ),
     'paused' => t('智能暂停中，请先手动恢复代理', 'Resume the paused proxy first'),
     'running' => t('请先启动代理', 'Start the proxy first'),
@@ -255,22 +257,18 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
       title: 'Tailscale',
       isLoading: _busy && _visible,
       backgroundColor: SurgeTheme.of(context).background,
-      body: data == null
-          ? Center(
-              child: _failed
-                  ? TextButton(
-                      onPressed: _refresh,
-                      child: Text(
-                        settingsText(
-                          context,
-                          '读取失败，点此重试',
-                          'Could not load. Retry',
+        body: data == null
+            ? Center(
+                child: _failed
+                    ? TextButton(
+                        onPressed: _refresh,
+                        child: Text(
+                          settingsText(context, '读取失败，点此重试', 'Could not load. Retry'),
                         ),
-                      ),
-                    )
-                  : const CircularProgressIndicator(),
-            )
-          : AbsorbPointer(absorbing: _busy, child: _settings(data, status)),
+                      )
+                    : const CircularProgressIndicator(),
+              )
+            : AbsorbPointer(absorbing: _busy, child: _settings(data, status)),
     );
   }
 
@@ -301,20 +299,13 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
         config.enabled &&
         data.running &&
         data.ruleMode &&
-        !{
-          'paused',
-          'inactive',
-          'login',
-          'connecting',
-          'unavailable',
+        !const {
+          'paused', 'inactive', 'login', 'connecting', 'unavailable',
         }.contains(data.status);
     final surge = SurgeTheme.of(context);
     return ListView(
       padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        32 + MediaQuery.paddingOf(context).bottom,
+        16, 8, 16, 32 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
         ConfigSection(t('连接', 'Connection'), [
@@ -344,6 +335,12 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
                 : _status(context, account),
             readOnly: connected || account == 'approval',
             onTap: () => _login(data),
+          ),
+          TailscaleDialerTile(
+            scope: data.currentScope,
+            selected: config.dialerProxyFor(data.currentScope),
+            onSelected: (proxy) =>
+                _save(config.withDialerProxy(data.currentScope, proxy)),
           ),
         ]),
         ConfigSection(t('家庭网络', 'Home network'), [

@@ -1,7 +1,8 @@
 diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
+index 3f862a36..25c5439c 100644
 --- a/adapter/outbound/tailscale.go
 +++ b/adapter/outbound/tailscale.go
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,7 @@ import (
  	"github.com/metacubex/tailscale/envknob"
  	"github.com/metacubex/tailscale/hostinfo"
  	"github.com/metacubex/tailscale/ipn"
@@ -9,15 +10,162 @@ diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
  	"github.com/metacubex/tailscale/net/netmon"
  	"github.com/metacubex/tailscale/tailcfg"
  	"github.com/metacubex/tailscale/tsnet"
-@@ -47,6 +48,7 @@
+@@ -34,23 +35,146 @@ import (
+ 
+ type Tailscale struct {
+ 	*Base
+-	server      *tsnet.Server
+-	dnsResolver *dns.Resolver
+-	option      TailscaleOption
+-	ctx         context.Context
+-	cancel      context.CancelFunc
+-	startOnce   sync.Once
+-	startErr    error
++	packetDialer C.Dialer
++	server       *tsnet.Server
++	dnsResolver  *dns.Resolver
++	option       TailscaleOption
++	ctx          context.Context
++	cancel       context.CancelFunc
++	startOnce    sync.Once
++	startErr     error
+ 
+ 	backendInitOnce sync.Once
+ 	backendInitCh   chan struct{}
  	backendInitErr  error
  
- 	serverStarted bool
-+	managed       bool
+-	serverStarted bool
++	serverStarted      bool
++	closed             bool
++	managed            bool
++	pendingLinkChange  bool
++	pendingForceRebind bool
++	stateMu            sync.RWMutex
  
  	unregisterDNSResolver func()
  }
-@@ -112,6 +114,35 @@
+ 
++var (
++	tailscaleRegistryMu   sync.RWMutex
++	tailscaleRegistry     = map[*Tailscale]struct{}{}
++	tailscaleRouteMu      sync.Mutex
++	tailscaleRouteKnown   bool
++	tailscaleCurrentIface string
++	tailscaleCurrentGW    string
++	tailscaleRouteHook    = updateAndroidTailscaleDefaultRoute
++)
++
++func registerTailscale(t *Tailscale) {
++	tailscaleRegistryMu.Lock()
++	tailscaleRegistry[t] = struct{}{}
++	tailscaleRegistryMu.Unlock()
++}
++
++func unregisterTailscale(t *Tailscale) {
++	tailscaleRegistryMu.Lock()
++	delete(tailscaleRegistry, t)
++	tailscaleRegistryMu.Unlock()
++}
++
++// UpdateTailscaleDefaultRoute publishes the active physical interface and
++// default gateway to Android netmon before a handover notification triggers
++// InjectEvent. It returns true when either value changed.
++func UpdateTailscaleDefaultRoute(ifName, gateway string) bool {
++	ifName = strings.TrimSpace(ifName)
++	gateway = strings.TrimSpace(gateway)
++
++	tailscaleRouteMu.Lock()
++	defer tailscaleRouteMu.Unlock()
++
++	tailscaleRouteKnown = true
++	changed := ifName != tailscaleCurrentIface || gateway != tailscaleCurrentGW
++	if !changed {
++		return false
++	}
++	tailscaleCurrentIface = ifName
++	tailscaleCurrentGW = gateway
++	if tailscaleRouteHook != nil {
++		tailscaleRouteHook(ifName, gateway)
++	}
++	return true
++}
++
++func shouldRebindOnNetworkChange(forceRebind bool) bool {
++	if !forceRebind {
++		return false
++	}
++	tailscaleRouteMu.Lock()
++	defer tailscaleRouteMu.Unlock()
++
++	return !(tailscaleRouteKnown && tailscaleCurrentIface == "")
++}
++
++// NotifyTailscaleNetworkChanged wakes netmon on every active Tailscale outbound.
++// When forceRebind is true and the device is not offline, it also triggers
++// magicsock Rebind and ReSTUN on every active instance.
++func NotifyTailscaleNetworkChanged(forceRebind bool) {
++	rebind := shouldRebindOnNetworkChange(forceRebind)
++	tailscaleRegistryMu.RLock()
++	active := make([]*Tailscale, 0, len(tailscaleRegistry))
++	for t := range tailscaleRegistry {
++		active = append(active, t)
++	}
++	tailscaleRegistryMu.RUnlock()
++
++	for _, t := range active {
++		t.NotifyNetworkChanged(rebind)
++	}
++}
++
++func (t *Tailscale) NotifyNetworkChanged(forceRebind bool) {
++	if t == nil {
++		return
++	}
++	t.stateMu.RLock()
++	if t.closed || t.server == nil {
++		t.stateMu.RUnlock()
++		return
++	}
++	if !t.serverStarted {
++		t.stateMu.RUnlock()
++		t.stateMu.Lock()
++		if !t.closed && t.server != nil && !t.serverStarted {
++			t.pendingLinkChange = true
++			t.pendingForceRebind = t.pendingForceRebind || forceRebind
++			t.stateMu.Unlock()
++			return
++		}
++		if t.closed || t.server == nil || !t.serverStarted {
++			t.stateMu.Unlock()
++			return
++		}
++		t.stateMu.Unlock()
++		t.stateMu.RLock()
++		if t.closed || !t.serverStarted || t.server == nil {
++			t.stateMu.RUnlock()
++			return
++		}
++	}
++	defer t.stateMu.RUnlock()
++	sys := t.server.Sys()
++	if sys == nil {
++		return
++	}
++	if nm, ok := sys.NetMon.GetOK(); ok && nm != nil {
++		nm.InjectEvent()
++	}
++	if forceRebind {
++		if ms, ok := sys.MagicSock.GetOK(); ok && ms != nil {
++			ms.Rebind()
++			ms.ReSTUN("android-network-handover")
++		}
++	}
++}
++
+ type TailscaleOption struct {
+ 	BasicOption
+ 	Name       string `proxy:"name"`
+@@ -112,6 +236,35 @@ func init() {
  }
  
  func NewTailscale(option TailscaleOption) (*Tailscale, error) {
@@ -53,7 +201,31 @@ diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
  	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
  		return nil, err
  	}
-@@ -183,6 +214,11 @@
+@@ -144,7 +297,13 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 		cancel:        cancel,
+ 		backendInitCh: make(chan struct{}),
+ 	}
+-	outbound.dialer = option.NewDialer(outbound.DialOptions())
++	dialOptions := outbound.DialOptions()
++	outbound.dialer = option.NewDialer(dialOptions)
++	if option.DialerForAPI != nil || option.DialerProxy == "" {
++		outbound.packetDialer = outbound.dialer
++	} else {
++		outbound.packetDialer = dialer.NewDialer(dialOptions...)
++	}
+ 	outbound.server = &tsnet.Server{
+ 		Dir:        option.StateDir,
+ 		Hostname:   option.Hostname,
+@@ -165,7 +324,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 			} else {
+ 				rAddrPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 0)
+ 			}
+-			pc, err := outbound.dialer.ListenPacket(ctx, network, address, rAddrPort)
++			pc, err := outbound.packetDialer.ListenPacket(ctx, network, address, rAddrPort)
+ 			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
+ 			return pc, err
+ 		},
+@@ -183,9 +342,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
  		},
  	}
@@ -65,20 +237,68 @@ diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
  	dnsTransport := tailscaleDNSTransport{tailscale: outbound}
  	outbound.dnsResolver = dns.NewResolverFromClient(dnsTransport)
  	outbound.unregisterDNSResolver = dns.RegisterTailscaleDnsClient(option.Name, dnsTransport)
++	registerTailscale(outbound)
+ 	return outbound, nil
+ }
+ 
+@@ -196,7 +361,16 @@ func (t *Tailscale) start() error {
+ 			t.setBackendInitialized(err)
+ 			return
+ 		}
++		t.stateMu.Lock()
+ 		t.serverStarted = true
++		pendingChange := !t.closed && t.pendingLinkChange
++		pendingRebind := t.pendingForceRebind
++		t.pendingLinkChange = false
++		t.pendingForceRebind = false
++		t.stateMu.Unlock()
++		if pendingChange {
++			go t.NotifyNetworkChanged(pendingRebind)
++		}
+ 		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
+ 		defer cancel()
+ 		if err := t.applyPrefs(ctx); err != nil {
+@@ -471,6 +645,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
+ }
+ 
+ func (t *Tailscale) Close() error {
++	unregisterTailscale(t)
+ 	t.cancel()
+ 	if t.unregisterDNSResolver != nil {
+ 		t.unregisterDNSResolver()
+@@ -478,7 +653,13 @@ func (t *Tailscale) Close() error {
+ 	t.startOnce.Do(func() {
+ 		t.startErr = errors.New("tailscale outbound closed")
+ 	})
+-	if t.server != nil && t.serverStarted { // tsnet.Server.Close() must not be called before or concurrently with Start.
++	t.stateMu.Lock()
++	shouldClose := !t.closed && t.server != nil && t.serverStarted
++	t.closed = true
++	t.pendingLinkChange = false
++	t.pendingForceRebind = false
++	t.stateMu.Unlock()
++	if shouldClose { // tsnet.Server.Close() must not be called before or concurrently with Start.
+ 		return t.server.Close()
+ 	}
+ 	return nil
 diff --git a/adapter/outbound/tailscale_login_test.go b/adapter/outbound/tailscale_login_test.go
 new file mode 100644
+index 00000000..57208e6a
 --- /dev/null
 +++ b/adapter/outbound/tailscale_login_test.go
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,277 @@
 +//go:build with_gvisor && !no_tailscale
 +
 +package outbound
 +
 +import (
++	"reflect"
 +	"strings"
++	"sync"
 +	"testing"
 +	"time"
 +
++	"github.com/metacubex/mihomo/component/dialer"
 +	"github.com/metacubex/mihomo/log"
 +)
 +
@@ -120,3 +340,296 @@ new file mode 100644
 +		t.Fatal("missing log barrier")
 +	}
 +}
++
++func TestTailscaleDefaultRouteUpdateAndDedup(t *testing.T) {
++	type routeCall struct {
++		ifName  string
++		gateway string
++	}
++
++	tailscaleRouteMu.Lock()
++	savedKnown := tailscaleRouteKnown
++	savedCur := tailscaleCurrentIface
++	savedGW := tailscaleCurrentGW
++	savedHook := tailscaleRouteHook
++	tailscaleRouteKnown = false
++	tailscaleCurrentIface = ""
++	tailscaleCurrentGW = ""
++	var calls []routeCall
++	tailscaleRouteHook = func(ifName, gateway string) {
++		calls = append(calls, routeCall{ifName: ifName, gateway: gateway})
++	}
++	tailscaleRouteMu.Unlock()
++
++	t.Cleanup(func() {
++		tailscaleRouteMu.Lock()
++		tailscaleRouteKnown = savedKnown
++		tailscaleCurrentIface = savedCur
++		tailscaleCurrentGW = savedGW
++		tailscaleRouteHook = savedHook
++		tailscaleRouteMu.Unlock()
++	})
++
++	// Before any route is published, forceRebind still allows recovery (e.g. manual retry).
++	if !shouldRebindOnNetworkChange(true) {
++		t.Fatal("expected force rebind when route state is not yet known")
++	}
++	if shouldRebindOnNetworkChange(false) {
++		t.Fatal("did not expect rebind when forceRebind is false")
++	}
++
++	// Initial active route: forceRebind triggers netmon InjectEvent + magicsock Rebind/ReSTUN.
++	if !UpdateTailscaleDefaultRoute("wlan0", "192.0.2.1") {
++		t.Fatal("expected initial route update to report change")
++	}
++	if !shouldRebindOnNetworkChange(true) {
++		t.Fatal("expected force rebind after initial active interface")
++	}
++	if shouldRebindOnNetworkChange(false) {
++		t.Fatal("did not expect force rebind for route-only update")
++	}
++
++	// Same interface and gateway (e.g. validation restored / cell handover): deduped netmon write,
++	// and forceRebind still triggers explicit magicsock Rebind + ReSTUN.
++	if UpdateTailscaleDefaultRoute(" wlan0 ", " 192.0.2.1 ") {
++		t.Fatal("expected duplicate route update to be deduplicated")
++	}
++	if shouldRebindOnNetworkChange(false) {
++		t.Fatal("did not expect force rebind when forceRebind is false")
++	}
++	if !shouldRebindOnNetworkChange(true) {
++		t.Fatal("expected force rebind on same interface when forceRebind is true")
++	}
++
++	// Gateway-only update on same interface: updates netmon and keeps forceRebind active.
++	if !UpdateTailscaleDefaultRoute("wlan0", "192.0.2.254") {
++		t.Fatal("expected gateway change to report update")
++	}
++	if !shouldRebindOnNetworkChange(true) {
++		t.Fatal("expected force rebind on gateway-only update")
++	}
++
++	// Switching to a different active interface: updates netmon and also forces Rebind + ReSTUN.
++	if !UpdateTailscaleDefaultRoute("rmnet0", "198.51.100.1") {
++		t.Fatal("expected interface switch to report update")
++	}
++	if !shouldRebindOnNetworkChange(true) {
++		t.Fatal("expected force rebind after switching to another active interface")
++	}
++
++	// Going offline clears interface and gateway and suppresses Rebind while keeping InjectEvent.
++	if !UpdateTailscaleDefaultRoute("", "") {
++		t.Fatal("expected offline clear to report update")
++	}
++	if UpdateTailscaleDefaultRoute("", "") {
++		t.Fatal("expected duplicate offline clear to be deduplicated")
++	}
++	if shouldRebindOnNetworkChange(true) {
++		t.Fatal("did not expect force rebind when offline")
++	}
++
++	want := []routeCall{
++		{ifName: "wlan0", gateway: "192.0.2.1"},
++		{ifName: "wlan0", gateway: "192.0.2.254"},
++		{ifName: "rmnet0", gateway: "198.51.100.1"},
++		{ifName: "", gateway: ""},
++	}
++	if !reflect.DeepEqual(calls, want) {
++		t.Fatalf("route hook calls = %+v, want %+v", calls, want)
++	}
++}
++
++func TestTailscaleNetworkNotifyRegistryAndClosedSafety(t *testing.T) {
++	var nilTS *Tailscale
++	nilTS.NotifyNetworkChanged(true)
++
++	opt := TailscaleOption{Name: "notify-test", StateDir: "tailscale-notify-test"}
++	ts, err := NewManagedTailscale(opt)
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	tailscaleRegistryMu.RLock()
++	_, registered := tailscaleRegistry[ts]
++	tailscaleRegistryMu.RUnlock()
++	if !registered {
++		t.Fatal("expected new Tailscale outbound to be registered")
++	}
++
++	// Unstarted notification must be a safe no-op.
++	NotifyTailscaleNetworkChanged(true)
++	ts.NotifyNetworkChanged(true)
++
++	// Concurrent notification and Close must be safe.
++	var wg sync.WaitGroup
++	wg.Add(1)
++	go func() {
++		defer wg.Done()
++		for i := 0; i < 32; i++ {
++			NotifyTailscaleNetworkChanged(true)
++			ts.NotifyNetworkChanged(true)
++		}
++	}()
++	if err := ts.Close(); err != nil {
++		t.Fatalf("Close returned error: %v", err)
++	}
++	wg.Wait()
++
++	tailscaleRegistryMu.RLock()
++	_, stillRegistered := tailscaleRegistry[ts]
++	tailscaleRegistryMu.RUnlock()
++	if stillRegistered {
++		t.Fatal("expected closed Tailscale outbound to be unregistered")
++	}
++
++	// Subsequent notifications after Close remain safe no-ops.
++	NotifyTailscaleNetworkChanged(true)
++	ts.NotifyNetworkChanged(true)
++}
++
++func TestTailscalePendingLinkChangeAndDialerProxyIsolation(t *testing.T) {
++	// 1. Pending link change is recorded while unstarted, latches forceRebind, and clears on Close.
++	ts, err := NewManagedTailscale(TailscaleOption{Name: "pending-test", StateDir: "tailscale-pending-test"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	ts.stateMu.RLock()
++	if ts.pendingLinkChange || ts.pendingForceRebind {
++		ts.stateMu.RUnlock()
++		t.Fatal("expected clean pending link state before notifications")
++	}
++	ts.stateMu.RUnlock()
++
++	ts.NotifyNetworkChanged(false)
++	ts.stateMu.RLock()
++	if !ts.pendingLinkChange || ts.pendingForceRebind {
++		ts.stateMu.RUnlock()
++		t.Fatalf("after route-only notify: pendingLinkChange=%v pendingForceRebind=%v", ts.pendingLinkChange, ts.pendingForceRebind)
++	}
++	ts.stateMu.RUnlock()
++
++	ts.NotifyNetworkChanged(true)
++	ts.NotifyNetworkChanged(false)
++	ts.stateMu.RLock()
++	if !ts.pendingLinkChange || !ts.pendingForceRebind {
++		ts.stateMu.RUnlock()
++		t.Fatalf("expected forceRebind latch while unstarted: pendingLinkChange=%v pendingForceRebind=%v", ts.pendingLinkChange, ts.pendingForceRebind)
++	}
++	ts.stateMu.RUnlock()
++
++	if err := ts.Close(); err != nil {
++		t.Fatalf("Close returned error: %v", err)
++	}
++	ts.NotifyNetworkChanged(true)
++	ts.stateMu.RLock()
++	if ts.pendingLinkChange || ts.pendingForceRebind {
++		ts.stateMu.RUnlock()
++		t.Fatal("expected Close to clear pending link change and ignore later notifications")
++	}
++	ts.stateMu.RUnlock()
++
++	// 2. With DialerProxy set, TCP control/DERP uses proxydialer while UDP P2P stays direct.
++	proxied, err := NewManagedTailscale(TailscaleOption{
++		BasicOption: BasicOption{DialerProxy: "Edge 01"},
++		Name:        "proxied-test",
++		StateDir:    "tailscale-proxied-test",
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer proxied.Close()
++	if _, tcpIsDirect := proxied.dialer.(dialer.Dialer); tcpIsDirect {
++		t.Fatalf("expected TCP dialer to use proxydialer when DialerProxy is set, got %T", proxied.dialer)
++	}
++	if _, udpIsDirect := proxied.packetDialer.(dialer.Dialer); !udpIsDirect {
++		t.Fatalf("expected UDP packetDialer to remain direct dialer.Dialer, got %T", proxied.packetDialer)
++	}
++	if reflect.TypeOf(proxied.dialer) == reflect.TypeOf(proxied.packetDialer) {
++		t.Fatalf("expected distinct TCP and UDP dialer types when DialerProxy is set, both %T", proxied.dialer)
++	}
++
++	// 3. Without DialerProxy, both TCP and UDP dialers stay direct.
++	direct, err := NewManagedTailscale(TailscaleOption{
++		Name:     "direct-test",
++		StateDir: "tailscale-direct-test",
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer direct.Close()
++	if _, tcpIsDirect := direct.dialer.(dialer.Dialer); !tcpIsDirect {
++		t.Fatalf("expected direct TCP dialer when DialerProxy is empty, got %T", direct.dialer)
++	}
++	if _, udpIsDirect := direct.packetDialer.(dialer.Dialer); !udpIsDirect {
++		t.Fatalf("expected direct UDP packetDialer when DialerProxy is empty, got %T", direct.packetDialer)
++	}
++}
+diff --git a/adapter/outbound/tailscale_netmon_android.go b/adapter/outbound/tailscale_netmon_android.go
+new file mode 100644
+index 00000000..5fef592c
+--- /dev/null
++++ b/adapter/outbound/tailscale_netmon_android.go
+@@ -0,0 +1,38 @@
++//go:build android && with_gvisor && !no_tailscale
++
++package outbound
++
++import (
++	"errors"
++	"net/netip"
++
++	"github.com/metacubex/mihomo/component/dialer"
++	"github.com/metacubex/tailscale/net/netmon"
++	"github.com/metacubex/tailscale/net/netns"
++)
++
++type androidFdRawConn int
++
++func (fd androidFdRawConn) Control(f func(fd uintptr)) error {
++	f(uintptr(fd))
++	return nil
++}
++
++func (androidFdRawConn) Read(func(uintptr) bool) error {
++	return errors.New("unsupported")
++}
++
++func (androidFdRawConn) Write(func(uintptr) bool) error {
++	return errors.New("unsupported")
++}
++
++func init() {
++	netns.SetAndroidProtectFunc(func(fd int) error {
++		return dialer.ICMPControl(netip.Addr{})("udp", "", androidFdRawConn(fd))
++	})
++}
++
++func updateAndroidTailscaleDefaultRoute(ifName, gateway string) {
++	netmon.UpdateLastKnownDefaultRouteInterface(ifName)
++	netmon.UpdateLastKnownDefaultGateway(gateway)
++}
+diff --git a/adapter/outbound/tailscale_netmon_other.go b/adapter/outbound/tailscale_netmon_other.go
+new file mode 100644
+index 00000000..e840a30c
+--- /dev/null
++++ b/adapter/outbound/tailscale_netmon_other.go
+@@ -0,0 +1,5 @@
++//go:build !android && with_gvisor && !no_tailscale
++
++package outbound
++
++func updateAndroidTailscaleDefaultRoute(string, string) {}
+diff --git a/adapter/outbound/tailscale_stub.go b/adapter/outbound/tailscale_stub.go
+index 6ef171c0..4a753445 100644
+--- a/adapter/outbound/tailscale_stub.go
++++ b/adapter/outbound/tailscale_stub.go
+@@ -26,3 +26,9 @@ type TailscaleOption struct {
+ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+ 	return nil, fmt.Errorf("tailscale support is disabled by \"no_tailscale\" build tag or not include \"with_gvisor\" build tag")
+ }
++
++func UpdateTailscaleDefaultRoute(string, string) bool {
++	return false
++}
++
++func NotifyTailscaleNetworkChanged(bool) {}

@@ -153,6 +153,93 @@ class NetworkDnsUpdatesTest {
         }
     }
 
+    @Test fun defaultInterfaceAndGatewayPropagateAcrossSwitchesRouteOnlyChangesOfflineAndRestore() {
+        val updates = NetworkDnsUpdates()
+        val wifiRouted = wifi.copy(interfaceName = "wlan0", defaultGateway = "192.0.2.1")
+        val mobileRouted = mobile.copy(interfaceName = "rmnet0", defaultGateway = "198.51.100.1")
+
+        // Initial activation propagates interface and gateway.
+        assertEquals(
+            NetworkDnsUpdate(wifiDns, true, "wlan0", "192.0.2.1"),
+            updates.update(wifiRouted, 1, listOf(wifiDns)),
+        )
+        // Whitespace-only differences are deduplicated.
+        assertNull(
+            updates.update(
+                wifiRouted.copy(interfaceName = " wlan0 ", defaultGateway = " 192.0.2.1 "),
+                1,
+                listOf(wifiDns),
+            ),
+        )
+        // Route-only change (gateway updated on same network) still emits without forcing networkChanged.
+        val wifiNewGw = wifiRouted.copy(defaultGateway = "192.0.2.254")
+        assertEquals(
+            NetworkDnsUpdate(null, false, "wlan0", "192.0.2.254"),
+            updates.update(wifiNewGw, 1, listOf(wifiDns)),
+        )
+        assertNull(updates.update(wifiNewGw, 1, listOf(wifiDns)))
+
+        // Handover to cellular updates interface, gateway, DNS, and networkChanged.
+        assertEquals(
+            NetworkDnsUpdate(mobileDns, true, "rmnet0", "198.51.100.1"),
+            updates.update(mobileRouted, 2, listOf(mobileDns)),
+        )
+
+        // Offline transition clears defaultInterface and defaultGateway to "".
+        updates.lost(2)
+        assertEquals(
+            NetworkDnsUpdate("", true, "", ""),
+            updates.update(null, null, null),
+        )
+        assertNull(updates.update(null, null, null))
+
+        // Restoring cellular re-publishes interface and gateway.
+        assertEquals(
+            NetworkDnsUpdate(mobileDns, true, "rmnet0", "198.51.100.1"),
+            updates.update(mobileRouted, 2, listOf(mobileDns)),
+        )
+    }
+
+    @Test fun sameInterfaceValidationRestorePropagatesInterfaceWithNetworkChanged() {
+        val updates = NetworkDnsUpdates()
+        val validation = NetworkValidationTracker()
+        val base = mobile.copy(interfaceName = "rmnet0", defaultGateway = "198.51.100.1")
+        fun sample(servers: List<String>) =
+            updates.update(base.copy(validation = validation.state), 2, servers)
+
+        validation.update(validated = true, captivePortal = false)
+        assertEquals(
+            NetworkDnsUpdate(mobileDns, true, "rmnet0", "198.51.100.1"),
+            sample(listOf(mobileDns)),
+        )
+        // Transient drop to unvalidated, then validation restored on the same rmnet0 interface.
+        validation.update(validated = false, captivePortal = false)
+        assertNull(sample(listOf(mobileDns)))
+        validation.update(validated = true, captivePortal = false)
+        assertEquals(
+            NetworkDnsUpdate(null, true, "rmnet0", "198.51.100.1"),
+            sample(listOf(mobileDns)),
+        )
+    }
+
+    @Test fun deactivateClearsAppliedInterfaceAndGateway() {
+        val updates = NetworkDnsUpdates()
+        val wifiRouted = wifi.copy(interfaceName = "wlan0", defaultGateway = "192.0.2.1")
+        assertEquals(
+            NetworkDnsUpdate(wifiDns, true, "wlan0", "192.0.2.1"),
+            updates.update(wifiRouted, 1, listOf(wifiDns)),
+        )
+        assertEquals(
+            NetworkDnsUpdate("", true, "", ""),
+            updates.deactivate(),
+        )
+        // Re-activating the same route without networkChanged=false still re-emits the route.
+        assertEquals(
+            NetworkDnsUpdate(wifiDns, true, "wlan0", "192.0.2.1"),
+            updates.update(wifiRouted, 1, listOf(wifiDns)),
+        )
+    }
+
     @Test fun refreshAndCallbackTicketsAreEnqueuedInGenerationOrder() {
         val generation = NetworkUpdateGeneration()
         val issued = ConcurrentLinkedQueue<Long>()

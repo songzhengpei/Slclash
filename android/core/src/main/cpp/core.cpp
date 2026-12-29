@@ -42,8 +42,15 @@ Java_com_follow_clash_core_Core_forceGC(JNIEnv *env, jobject thiz) {
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_follow_clash_core_Core_updateDNS(JNIEnv *env, jobject thiz, jstring dns,
-                                         jboolean network_changed) {
-    updateDns(dns == nullptr ? nullptr : get_string(dns), network_changed == JNI_TRUE);
+                                         jboolean network_changed,
+                                         jstring default_interface,
+                                         jstring default_gateway) {
+    updateDns(
+            dns == nullptr ? nullptr : get_string(dns),
+            network_changed == JNI_TRUE,
+            default_interface == nullptr ? nullptr : get_string(default_interface),
+            default_gateway == nullptr ? nullptr : get_string(default_gateway)
+    );
 }
 
 extern "C"
@@ -331,7 +338,9 @@ Java_com_follow_clash_core_Core_forceGC(JNIEnv *env, jobject thiz) {
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_follow_clash_core_Core_updateDNS(JNIEnv *env, jobject thiz, jstring dns,
-                                         jboolean network_changed) {
+                                         jboolean network_changed,
+                                         jstring default_interface,
+                                         jstring default_gateway) {
 }
 
 extern "C"

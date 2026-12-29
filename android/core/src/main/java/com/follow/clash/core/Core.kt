@@ -18,6 +18,8 @@ data object Core {
     external fun updateDNS(
         dns: String?,
         networkChanged: Boolean = false,
+        defaultInterface: String = "",
+        defaultGateway: String = "",
     )
 
     private fun isNumericIpLiteral(host: String): Boolean {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
@@ -22,7 +23,16 @@ const testHomeSource = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 func testHomeDocument(t *testing.T, targets []string) []byte {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"revision": testHomeRev, "scope": "7:" + testHomeSource, "targets": targets})
+	return testHomeDocumentWithDialer(t, targets, "")
+}
+
+func testHomeDocumentWithDialer(t *testing.T, targets []string, dialerProxy string) []byte {
+	t.Helper()
+	payload := map[string]any{"revision": testHomeRev, "scope": "7:" + testHomeSource, "targets": targets}
+	if dialerProxy != "" {
+		payload["dialerProxy"] = dialerProxy
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,5 +246,134 @@ func TestHomeProbeOnceRetryAndStop(t *testing.T) {
 		if !sensitiveHomeLog(line) {
 			t.Error("unmasked credential")
 		}
+	}
+}
+
+func TestHomeDialerProxyValidationAndSafeFallback(t *testing.T) {
+	oldDir, oldRunning, oldMode, oldProxies, oldProviders := C.Path.HomeDir(), isRunning, tunnel.Mode(), tunnel.Proxies(), tunnel.Providers()
+	defer func() {
+		C.SetHomeDir(oldDir)
+		isRunning = oldRunning
+		tunnel.SetMode(oldMode)
+		tunnel.UpdateProxies(oldProxies, oldProviders)
+	}()
+	C.SetHomeDir(filepath.Join(t.TempDir(), "files"))
+	scope := "7:" + testHomeSource
+	owner := filepath.Join(C.Path.HomeDir(), ".runtime-owners", "7")
+	if err := os.MkdirAll(filepath.Dir(owner), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(homeRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(owner, testHomeSource)
+	write(filepath.Join(homeRoot(), "identity"), testHomeSource)
+	settingsPath := filepath.Join(homeRoot(), "settings.json")
+	saveSettings := func(s homeSettings) {
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(settingsPath, string(raw))
+	}
+
+	isRunning = true
+	tunnel.SetMode(tunnel.Rule)
+
+	// 1. Matching dialerProxy in header + settings.json passes validation and forwards opt.DialerProxy.
+	targets := []string{"192.168.50.0/24"}
+	cfg, g, err := prepareDocument(testHomeDocumentWithDialer(t, targets, "ProxyGroup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyGroup := adapter.NewProxy(outbound.NewBase(outbound.BaseOption{Name: "ProxyGroup", Type: C.Selector}))
+	cfg.Proxies["ProxyGroup"] = proxyGroup
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+
+	s := homeSettings{
+		Enabled:       true,
+		Hostname:      "SlClash",
+		Revision:      testHomeRev,
+		Targets:       targets,
+		Scopes:        []string{scope},
+		DialerProxies: map[string]string{scope: "ProxyGroup"},
+	}
+	saveSettings(s)
+	if _, err := g.home.binding.settings(); err != nil {
+		t.Fatalf("expected matching dialerProxy to pass validation: %v", err)
+	}
+
+	var gotOpt outbound.TailscaleOption
+	stubCreate := func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, error) {
+		gotOpt = opt
+		fake := &testHomeService{
+			Base:   outbound.NewBase(outbound.BaseOption{Name: opt.Name, Type: C.Tailscale}),
+			called: make(chan C.Metadata, 1),
+			closed: make(chan struct{}),
+		}
+		return fake, func(context.Context, bool) (homeAccount, error) {
+			return homeAccount{State: "connected"}, nil
+		}, nil
+	}
+	if status := g.home.startWith(false, stubCreate); status != "connecting" {
+		t.Fatalf("expected startWith to succeed, got %q", status)
+	}
+	if gotOpt.DialerProxy != "ProxyGroup" {
+		t.Fatalf("opt.DialerProxy = %q, want %q", gotOpt.DialerProxy, "ProxyGroup")
+	}
+	if gotOpt.TunnelForAPI == nil {
+		t.Fatal("expected opt.TunnelForAPI to be populated when DialerProxy is set")
+	}
+	_ = g.home.Close()
+
+	// 2. Mismatched dialerProxy between header and settings.json is rejected (errHome).
+	s.DialerProxies = map[string]string{scope: "OtherGroup"}
+	saveSettings(s)
+	if _, err := g.home.binding.settings(); err != errHome {
+		t.Fatalf("expected mismatched dialerProxy to fail with errHome, got %v", err)
+	}
+	s.DialerProxies = nil
+	saveSettings(s)
+	if _, err := g.home.binding.settings(); err != errHome {
+		t.Fatalf("expected spoofed header dialerProxy with empty settings to fail with errHome, got %v", err)
+	}
+
+	// Control characters and overly long names in header are rejected during prepareDocument.
+	for _, bad := range []string{"bad\x00name", "bad\nname", strings.Repeat("a", 257)} {
+		if _, _, err := prepareDocument(testHomeDocumentWithDialer(t, targets, bad)); err != errHome {
+			t.Fatalf("expected invalid dialerProxy %q to fail with errHome, got %v", bad, err)
+		}
+	}
+
+	// 3. Missing proxy, built-in direct/reject names, and self/home proxy safely fall back to direct ("").
+	for _, candidate := range []string{"MissingProxy", "DIRECT", "direct", "REJECT", "REJECT-DROP", "PASS", g.home.Name()} {
+		_, gFallback, err := prepareDocument(testHomeDocumentWithDialer(t, targets, candidate))
+		if err != nil {
+			t.Fatalf("prepareDocument(%q) failed: %v", candidate, err)
+		}
+		s.DialerProxies = map[string]string{scope: candidate}
+		saveSettings(s)
+		gotOpt = outbound.TailscaleOption{}
+		if status := gFallback.home.startWith(false, stubCreate); status != "connecting" {
+			t.Fatalf("startWith(%q) = %q, want connecting", candidate, status)
+		}
+		if gotOpt.DialerProxy != "" {
+			t.Fatalf("candidate %q should fall back to direct, got DialerProxy=%q", candidate, gotOpt.DialerProxy)
+		}
+		_ = gFallback.home.Close()
+	}
+
+	// Also verify another home proxy registered under a different name cannot be used as DialerProxy.
+	otherHome := &homeAdapter{Base: outbound.NewBase(outbound.BaseOption{Name: "OtherHome", Type: C.Tailscale})}
+	cfg.Proxies["OtherHome"] = adapter.NewProxy(otherHome)
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	if got := resolveHomeDialerProxy("OtherHome", g.home.Name()); got != "" {
+		t.Fatalf("home proxy should never be accepted as DialerProxy, got %q", got)
 	}
 }
