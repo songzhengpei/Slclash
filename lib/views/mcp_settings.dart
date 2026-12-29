@@ -200,7 +200,7 @@ class McpSettingsPage extends ConsumerWidget {
               settings.enabled,
               (value) => controller.update(enabled: value),
             ),
-            ConfigNestedGroup(
+            ConfigEmphasisGroup(
               dimmed: !active,
               children: [
                 toggleRow(

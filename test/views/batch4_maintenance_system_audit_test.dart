@@ -384,7 +384,7 @@ void main() {
     );
 
     testWidgets(
-      'STAB-025b: AppChangelogDialog localizes v2.2.2~v2.3.1 for English locale',
+      'STAB-025b: AppChangelogDialog localizes recent releases for English locale',
       (tester) async {
         await _mountPage(
           tester,
@@ -392,7 +392,7 @@ void main() {
           locale: const Locale('en'),
         );
         expect(
-          find.textContaining('Fixed profile update activation failure'),
+          find.textContaining('Updated Mihomo core to v1.19.36'),
           findsOneWidget,
         );
       },

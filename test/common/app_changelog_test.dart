@@ -2,19 +2,24 @@ import 'package:fl_clash/common/app_changelog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('v2.3.1 announces the updates since v2.3.0', () {
-    expect(appChangelogEntries.first.version, 'v2.3.1');
-    expect(appChangelogEntries.first.date, '2026-12-25');
-    expect(appChangelogEntries.first.changes, [
+  test('v2.3.2 announces the updates since v2.3.1', () {
+    expect(appChangelogEntries.first.version, 'v2.3.2');
+    expect(appChangelogEntries.first.date, '2026-12-30');
+    expect(appChangelogEntries.first.changes, hasLength(6));
+    expect(appChangelogEntries.first.enChanges, hasLength(6));
+  });
+
+  test('keeps the history through v2.3.1 and v2.3.0', () {
+    final prev = appChangelogEntries[1];
+    expect(prev.version, 'v2.3.1');
+    expect(prev.date, '2026-12-25');
+    expect(prev.changes, [
       '修复订阅原地更新删除历史已选节点后激活失败的问题，自动回退到默认或首项并保留其他分组选择。',
       '家庭网络支持绑定家庭 Wi-Fi，优先直连已选的本地目标。',
       '恢复应用内下载更新，支持 Beta 与正式版升级。',
       '修复手动恢复代理前未重新确认 VPN 权限与会话状态的问题。',
     ]);
-  });
-
-  test('keeps the history through v2.3.0', () {
-    final history = appChangelogEntries.skip(1).toList();
+    final history = appChangelogEntries.skip(2).toList();
     expect(history.first.version, 'v2.3.0');
     expect(history.first.date, '2026-12-24');
     expect(history.first.changes, [

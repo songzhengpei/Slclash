@@ -23,6 +23,26 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.3.2',
+    date: '2026-12-30',
+    changes: [
+      '更新 Mihomo 内核至 v1.19.36，合并 Android 单进程架构，改善切网、休眠与后台断流。',
+      '新增「划掉最近任务保持连接」开关，修复开启「隐藏最近任务」后后台断开 VPN 的问题。',
+      '重构订阅覆写中心，支持 JS 脚本、附加规则与高级 YAML 三层叠加，YAML 对比与预览支持自动换行和缩放。',
+      '设置改为按当前订阅生效，精简冗余开关并统一单层卡片、弹窗与右上角重置布局。',
+      '优化 Tailscale 家庭网络切网自愈，新增控制面与 DERP 前置代理、设备列表及 Disco Ping。',
+      '修复仪表盘规则命中读取失败、三站延迟 YouTube 国旗缺失、代理单双栏重置与快速退后台设置未落盘。',
+    ],
+    enChanges: [
+      'Updated Mihomo core to v1.19.36 and unified Android into a single-process architecture for steadier network handover and background stability.',
+      'Added "Keep VPN after swipe" and fixed Hide from Recents unexpectedly disconnecting the VPN in the background.',
+      'Rebuilt Profile Overrides with composable JS scripts, added rules, and YAML patches, plus word-wrap and pinch zoom in YAML diff and preview.',
+      'Scoped settings to the active profile, trimmed redundant toggles, and unified flat cards, dialogs, and top-right reset actions.',
+      'Improved Tailscale handover recovery and added control/DERP proxy routing, device list, and Disco Ping.',
+      'Fixed Dashboard rule hits readout, YouTube flag detection, proxy column persistence across restarts/updates, and immediate save on backgrounding.',
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.3.1',
     date: '2026-12-25',
     changes: [

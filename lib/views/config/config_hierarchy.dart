@@ -70,9 +70,7 @@ class ConfigSection extends StatelessWidget {
           child: Column(
             children: [
               for (final (i, row) in rows.indexed) ...[
-                if (i > 0 &&
-                    row is! ConfigNestedGroup &&
-                    row is! ConfigEmphasisGroup)
+                if (i > 0 && row is! ConfigEmphasisGroup)
                   Divider(
                     height: 0,
                     indent: 16,
@@ -148,78 +146,6 @@ class ProfileEditToggle extends StatelessWidget {
   }
 }
 
-/// Indented subordinate rows within the same single card surface, marked by a
-/// subtle left guide rail instead of nested boxes.
-class ConfigNestedGroup extends StatelessWidget {
-  const ConfigNestedGroup({
-    super.key,
-    required this.children,
-    this.level = 1,
-    this.dimmed = false,
-  });
-
-  final List<Widget> children;
-  final int level;
-  final bool dimmed;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    final dark = surge.brightness == Brightness.dark;
-    final railOffset = level > 1 ? 26.0 : 16.0;
-    final contentIndent = level > 1 ? 20.0 : 12.0;
-    final dividerIndent = level > 1 ? 36.0 : 28.0;
-    final railColor = surge.textSecondary.withValues(alpha: dark ? .24 : .18);
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Divider(
-          height: 0,
-          indent: railOffset,
-          thickness: surge.spacing.hairline,
-          color: surge.separator,
-        ),
-        Stack(
-          children: [
-            PositionedDirectional(
-              start: railOffset,
-              top: 10,
-              bottom: 10,
-              width: 1.5,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: railColor,
-                  borderRadius: BorderRadius.circular(1),
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsetsDirectional.only(start: contentIndent),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (i, child) in children.indexed) ...[
-                    if (i > 0 && child is! ConfigNestedGroup)
-                      Divider(
-                        height: 0,
-                        indent: dividerIndent - contentIndent,
-                        thickness: surge.spacing.hairline,
-                        color: surge.separator,
-                      ),
-                    child,
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-    if (!dimmed) return content;
-    return Opacity(opacity: .56, child: content);
-  }
-}
-
 /// Softly reduces visual emphasis for subordinate rows that remain visible
 /// (for example DNS options when DNS is off or sniffing options when off).
 class ConfigEmphasisGroup extends StatelessWidget {
@@ -239,7 +165,7 @@ class ConfigEmphasisGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final child in children) ...[
-          if (child is! ConfigNestedGroup)
+          if (child is! ConfigEmphasisGroup)
             Divider(
               height: 0,
               indent: 16,

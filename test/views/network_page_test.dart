@@ -11,7 +11,6 @@ import 'package:fl_clash/theme/static_theme.dart';
 import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/config/config_dialogs.dart';
 import 'package:fl_clash/views/config/config_field_tile.dart';
-import 'package:fl_clash/views/config/config_hierarchy.dart';
 import 'package:fl_clash/views/config/network_page.dart';
 import 'package:fl_clash/views/config/network_trigger_preview.dart';
 import 'package:fl_clash/views/config/sniffer_page.dart';
@@ -221,7 +220,14 @@ void main() {
       expect(find.text('仅当前订阅 · 日常线路'), findsOneWidget);
       expect(find.text('订阅网络配置'), findsOneWidget);
       expect(find.text('家庭网络'), findsOneWidget);
-      expect(find.byType(ConfigNestedGroup), findsWidgets);
+      final masterLeft = tester.getTopLeft(find.text('VPN 接管（TUN）')).dx;
+      for (final label in ['允许绕过', 'TUN 协议栈', '路由模式', '系统代理', '系统代理绕过域名']) {
+        expect(
+          tester.getTopLeft(find.text(label)).dx,
+          closeTo(masterLeft, 0.5),
+          reason: '$label should share the single 16dp axis',
+        );
+      }
       // Raw technical key subtitles removed from daily settings rows.
       for (final rawKey in [
         'vpn.enable',

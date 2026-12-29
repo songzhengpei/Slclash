@@ -182,29 +182,23 @@ class DnsPage extends ConsumerWidget {
                   resetLabel: data.resetLabel,
                 ),
                 if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
-                  ConfigNestedGroup(
-                    children: [
-                      ConfigSelectTile(
-                        title: t('Fake-IP 设置', 'Fake-IP settings'),
-                        source: fakeSource.contains(FieldSource.profileOverride)
-                            ? FieldSource.profileOverride
-                            : fakeSource.firstOrNull,
-                        readOnly: data.readOnly,
-                        onReadOnlyTap: data.onReadOnlyTap,
-                        onView: () => view({
-                          for (final key in fakeKeys)
-                            if (config.field<dynamic>(key.split('.')).value !=
-                                null)
-                              key: data.display(
-                                config.field<dynamic>(key.split('.')),
-                              ),
-                        }),
-                        onTap: edit.fakeIp,
-                        onReset:
-                            fakeEdits.isEmpty ? null : () => reset(fakeEdits),
-                        resetLabel: data.resetLabel,
-                      ),
-                    ],
+                  ConfigSelectTile(
+                    title: t('Fake-IP 设置', 'Fake-IP settings'),
+                    source: fakeSource.contains(FieldSource.profileOverride)
+                        ? FieldSource.profileOverride
+                        : fakeSource.firstOrNull,
+                    readOnly: data.readOnly,
+                    onReadOnlyTap: data.onReadOnlyTap,
+                    onView: () => view({
+                      for (final key in fakeKeys)
+                        if (config.field<dynamic>(key.split('.')).value != null)
+                          key: data.display(
+                            config.field<dynamic>(key.split('.')),
+                          ),
+                    }),
+                    onTap: edit.fakeIp,
+                    onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
+                    resetLabel: data.resetLabel,
                   ),
                 toggle('ipv6', t('IPv6 解析', 'IPv6 DNS')),
                 if (!data.readOnly)
@@ -225,7 +219,7 @@ class DnsPage extends ConsumerWidget {
                 ),
                 toggle('use-hosts', t('启用自定义 Hosts', 'Use custom hosts')),
                 if (useHosts || hostsValues.isNotEmpty || modified.contains('hosts'))
-                  ConfigNestedGroup(
+                  ConfigEmphasisGroup(
                     dimmed: !useHosts,
                     children: [
                       mapping('hosts', t('自定义 Hosts', 'Custom hosts')),
