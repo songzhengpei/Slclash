@@ -89,17 +89,21 @@ class RuleProvidersDialog extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 10,
         children: [
           if (providers.isEmpty)
             Text(
               t('当前订阅未配置规则集', 'No rule sets in this profile'),
               style: detail,
             ),
-          for (final entry in providers.entries)
-            SurgeCard(
-              padding: const EdgeInsets.all(14),
-              shadow: false,
+          for (final (i, entry) in providers.entries.indexed) ...[
+            if (i > 0)
+              Divider(
+                height: 0,
+                thickness: surge.spacing.hairline,
+                color: surge.separator.withValues(alpha: .7),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 3,
@@ -122,6 +126,7 @@ class RuleProvidersDialog extends StatelessWidget {
                 ],
               ),
             ),
+          ],
         ],
       ),
     );

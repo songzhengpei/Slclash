@@ -297,8 +297,10 @@ void main() {
       expect(find.byType(SurgeSlidingTrack<OverwriteType>), findsNothing);
 
       expect(find.byType(ScriptsView), findsOneWidget);
-      expect(find.textContaining('当前绑定：本地分流'), findsOneWidget);
+      expect(find.text('本地分流'), findsOneWidget);
       expect(find.text('解绑'), findsOneWidget);
+      expect(find.textContaining('叠加顺序：'), findsNothing);
+      expect(find.textContaining('先于附加规则执行'), findsNothing);
 
       expect(
         tester
@@ -310,7 +312,7 @@ void main() {
         [false, true],
       );
       expect(find.text('本订阅附加规则'), findsOneWidget);
-      expect(find.textContaining('在脚本后追加，按列表从上到下优先匹配'), findsWidgets);
+      expect(find.textContaining('在脚本后追加'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('全局附加规则'),
         200,

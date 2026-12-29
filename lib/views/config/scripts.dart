@@ -276,30 +276,15 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final boundScript = boundId == null
         ? null
         : scripts.where((script) => script.id == boundId).firstOrNull;
-    final missingScript = profile != null && boundId != null && boundScript == null;
-    final subtitle = id == null
-        ? overwriteCopy(
-            context,
-            '可选 · 在附加规则前执行',
-            'Optional · Runs before added rules',
-          )
-        : boundScript != null
-        ? overwriteCopy(
-            context,
-            '当前绑定：${boundScript.label} · 先于附加规则执行',
-            'Bound: ${boundScript.label} · Runs before added rules',
-          )
-        : missingScript
+    final missingScript =
+        profile != null && boundId != null && boundScript == null;
+    final subtitle = missingScript
         ? overwriteCopy(
             context,
             '绑定的脚本不存在，请重新选择或解绑',
             'Bound script is missing. Reselect or unbind.',
           )
-        : overwriteCopy(
-            context,
-            '未启用 · 可选，先于附加规则执行',
-            'Off · Optional, runs before added rules',
-          );
+        : null;
     final surge = SurgeTheme.of(context);
     final error = widget.scriptError;
     return SliverMainAxisGroup(
@@ -351,7 +336,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
         SliverToBoxAdapter(
           child: OverwriteLibraryHeader(
             icon: SurgeIcons.code,
-            count: scripts.isEmpty ? 1 : scripts.length,
+            count: scripts.length,
             label: overwriteCopy(context, '覆写脚本库', 'Override scripts'),
             subtitle: subtitle,
             actions: [
@@ -375,33 +360,7 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
             ],
           ),
         ),
-        if (scripts.isEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverToBoxAdapter(
-              child: AdvancedListRow(
-                index: 1,
-                count: 2,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  child: Text(
-                    overwriteCopy(
-                      context,
-                      '暂无脚本，点击右上角 + 新建',
-                      'No scripts yet. Tap + to create one.',
-                    ),
-                    style: context.typography.supporting.copyWith(
-                      color: surge.textSecondary,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          )
-        else
+        if (scripts.isNotEmpty)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             sliver: SliverList.builder(

@@ -119,7 +119,8 @@ void main() {
       expect(c.read(configOverridesProvider).global, {'mixed-port': 65535});
       expect(find.text('共用设置'), findsOneWidget);
       await _press(tester, _mixed);
-      await _press(tester, '清除覆写');
+      await tester.tap(find.byTooltip('清除覆写').last);
+      await tester.pumpAndSettle();
       expect(find.text('自动 (7892)'), findsOneWidget);
       expect(c.read(configOverridesProvider).profiles, isEmpty);
     },
@@ -162,7 +163,8 @@ void main() {
     expect(find.text(_mixed), findsOneWidget);
     expect(find.text('8080'), findsOneWidget);
     await _press(tester, _mixed);
-    await _press(tester, '恢复订阅默认');
+    await tester.tap(find.byTooltip('恢复订阅默认').last);
+    await tester.pumpAndSettle();
     expect(c.read(configOverridesProvider), inherited);
     expect(find.text('8888'), findsOneWidget);
   });

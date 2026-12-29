@@ -148,8 +148,8 @@ class ProfileEditToggle extends StatelessWidget {
   }
 }
 
-/// Indented, subtly tinted container for rows subordinate to a master toggle
-/// or selector within the same card.
+/// Indented subordinate rows within the same single card surface, marked by a
+/// subtle left guide rail instead of nested boxes.
 class ConfigNestedGroup extends StatelessWidget {
   const ConfigNestedGroup({
     super.key,
@@ -166,40 +166,54 @@ class ConfigNestedGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final dark = surge.brightness == Brightness.dark;
-    final leftIndent = level > 1 ? 24.0 : 14.0;
-    final surface = Color.alphaBlend(
-      surge.textPrimary.withValues(alpha: dark ? .05 : .03),
-      surge.card,
-    );
-    final content = Container(
-      margin: EdgeInsets.fromLTRB(leftIndent, 0, 12, 10),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: surge.separator.withValues(alpha: dark ? .75 : .6),
-          width: surge.spacing.hairline,
+    final railOffset = level > 1 ? 26.0 : 16.0;
+    final contentIndent = level > 1 ? 20.0 : 12.0;
+    final dividerIndent = level > 1 ? 36.0 : 28.0;
+    final railColor = surge.textSecondary.withValues(alpha: dark ? .24 : .18);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(
+          height: 0,
+          indent: railOffset,
+          thickness: surge.spacing.hairline,
+          color: surge.separator,
         ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        Stack(
           children: [
-            for (final (i, child) in children.indexed) ...[
-              if (i > 0 && child is! ConfigNestedGroup)
-                Divider(
-                  height: 0,
-                  indent: 14,
-                  endIndent: 14,
-                  thickness: surge.spacing.hairline,
-                  color: surge.separator.withValues(alpha: .7),
+            PositionedDirectional(
+              start: railOffset,
+              top: 10,
+              bottom: 10,
+              width: 1.5,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: railColor,
+                  borderRadius: BorderRadius.circular(1),
                 ),
-              child,
-            ],
+              ),
+            ),
+            Padding(
+              padding: EdgeInsetsDirectional.only(start: contentIndent),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, child) in children.indexed) ...[
+                    if (i > 0 && child is! ConfigNestedGroup)
+                      Divider(
+                        height: 0,
+                        indent: dividerIndent - contentIndent,
+                        thickness: surge.spacing.hairline,
+                        color: surge.separator,
+                      ),
+                    child,
+                  ],
+                ],
+              ),
+            ),
           ],
         ),
-      ),
+      ],
     );
     if (!dimmed) return content;
     return Opacity(opacity: .56, child: content);

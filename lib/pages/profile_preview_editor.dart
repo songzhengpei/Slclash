@@ -27,6 +27,10 @@ class _ProfilePreviewEditor extends StatelessWidget {
     required this.error,
     required this.retry,
     required this.controller,
+    required this.wordWrap,
+    required this.zoom,
+    required this.onToggleWrap,
+    required this.onZoomChanged,
     required this.editor,
   });
 
@@ -35,6 +39,10 @@ class _ProfilePreviewEditor extends StatelessWidget {
   final String? error;
   final VoidCallback? retry;
   final CodeFindController controller;
+  final bool wordWrap;
+  final double zoom;
+  final VoidCallback onToggleWrap;
+  final ValueChanged<double> onZoomChanged;
   final Widget editor;
 
   void _close() {
@@ -145,6 +153,22 @@ class _ProfilePreviewEditor extends StatelessWidget {
             body: Column(
               children: [
                 if (searching) _options(context, value, zh),
+                if (ready)
+                  ColoredBox(
+                    color: surge.background,
+                    child: YamlViewportBar(
+                      wordWrap: wordWrap,
+                      zoom: zoom,
+                      onToggleWrap: onToggleWrap,
+                      onZoomOut: zoom <= minYamlZoom + 0.01
+                          ? null
+                          : () => onZoomChanged(zoom - 0.15),
+                      onZoomIn: zoom >= maxYamlZoom - 0.01
+                          ? null
+                          : () => onZoomChanged(zoom + 0.15),
+                      onResetZoom: () => onZoomChanged(1.0),
+                    ),
+                  ),
                 Divider(
                   height: surge.spacing.hairline,
                   thickness: surge.spacing.hairline,

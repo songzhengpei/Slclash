@@ -335,7 +335,8 @@ void main() {
       },
     });
     await _press(tester, '嗅探协议与端口');
-    await _press(tester, '恢复订阅默认');
+    await tester.tap(find.byTooltip('恢复订阅默认').last);
+    await tester.pumpAndSettle();
     expect(c.read(configOverridesProvider), const ConfigOverrides.empty());
   });
 
@@ -424,7 +425,8 @@ void main() {
       await _press(tester, '保存');
       expect(c.read(networkSettingProvider).bypassDomain.last, 'internal.test');
       await _press(tester, '系统代理绕过域名');
-      await _press(tester, '恢复默认');
+      await tester.tap(find.byTooltip('恢复默认'));
+      await tester.pumpAndSettle();
       expect(c.read(networkSettingProvider).bypassDomain, defaultBypassDomain);
     },
   );

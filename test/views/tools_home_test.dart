@@ -125,13 +125,11 @@ void main() {
           'authentication',
         ])
           (key, '端口与局域网'),
+        for (final key in ['yaml', '源码', '覆写 yaml']) (key, '订阅覆写'),
         for (final key in [
           ...advancedKeys,
           'external-controller',
           'appSettingProps.testUrl',
-          'yaml',
-          '源码',
-          '覆写 yaml',
           '高级设置',
         ])
           (key, '高级设置'),
@@ -284,7 +282,7 @@ void main() {
     await mountToolsHome(tester);
     for (final (key, title, type) in [
       ('authentication', '端口与局域网', PortsPage),
-      ('yaml', '高级设置', AdvancedPage),
+      ('yaml', '订阅覆写', ProfileOverwritePage),
       ('mode', '流量与规则', TrafficRulesPage),
       ('附加规则', '订阅覆写', ProfileOverwritePage),
       ('脚本', '订阅覆写', ProfileOverwritePage),

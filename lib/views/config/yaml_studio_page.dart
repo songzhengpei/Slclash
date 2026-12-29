@@ -5,6 +5,7 @@ import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/settings/settings_apply_queue.dart';
 import 'package:fl_clash/services/mihomo_config/yaml_diff.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -49,11 +50,20 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
   final dirty = ValueNotifier(false);
   _Tab tab = _Tab.diff;
   bool onlyChanges = true, original = false, saving = false, failed = false;
+  bool wordWrap = true;
+  double zoom = 1.0;
   String? loadError;
   StudioData? data;
   String saved = '';
   int generation = 0;
   String t(String zh, String en) => settingsText(context, zh, en);
+
+  void _setZoom(double next) {
+    final clamped = clampYamlZoom(next);
+    if ((clamped - zoom).abs() >= 0.005) {
+      setState(() => zoom = clamped);
+    }
+  }
 
   void _syncDirty() {
     final next = draft.text != saved;
@@ -207,7 +217,14 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
         Expanded(
           child: ColoredBox(
             color: surge.card,
-            child: rows.isEmpty ? const SizedBox.expand() : YamlDiffView(rows),
+            child: rows.isEmpty
+                ? const SizedBox.expand()
+                : YamlDiffView(
+                    rows,
+                    wordWrap: wordWrap,
+                    zoom: zoom,
+                    onZoomChanged: _setZoom,
+                  ),
           ),
         ),
       ],
@@ -228,7 +245,13 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
           ),
         ),
         Expanded(
-          child: YamlCodePane(key: ValueKey((original, text)), text: text),
+          child: YamlCodePane(
+            key: ValueKey((original, text)),
+            text: text,
+            wordWrap: wordWrap,
+            zoom: zoom,
+            onZoomChanged: _setZoom,
+          ),
         ),
       ],
     );
@@ -267,6 +290,9 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
             child: YamlCodePane(
               draft: draft,
               saving: saving,
+              wordWrap: wordWrap,
+              zoom: zoom,
+              onZoomChanged: _setZoom,
               hint: t(
                 '# 示例：补充额外字段\n# profile:\n#   store-fake-ip: true',
                 '# Example\n# profile:\n#   store-fake-ip: true',
@@ -347,26 +373,19 @@ class _YamlStudioPageState extends ConsumerState<YamlStudioPage> {
                   _Tab.edit: t('高级覆写', 'Overrides'),
                 }, (value) => tab = value),
               ),
-              if (widget.embedded && ready)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 10, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          switch (tab) {
-                            _Tab.diff => t('默认只读对比', 'Read-only diff'),
-                            _Tab.config => t('默认只读预览', 'Read-only preview'),
-                            _Tab.edit => t('高级 YAML 覆写', 'Advanced YAML patch'),
-                          },
-                          style: context.typography.supporting.copyWith(
-                            color: surge.textSecondary,
-                          ),
-                        ),
-                      ),
-                      _actionButton(ready: ready),
-                    ],
-                  ),
+              if (ready)
+                YamlViewportBar(
+                  wordWrap: wordWrap,
+                  zoom: zoom,
+                  onToggleWrap: () => setState(() => wordWrap = !wordWrap),
+                  onZoomOut: zoom <= minYamlZoom + 0.01
+                      ? null
+                      : () => _setZoom(zoom - 0.15),
+                  onZoomIn: zoom >= maxYamlZoom - 0.01
+                      ? null
+                      : () => _setZoom(zoom + 0.15),
+                  onResetZoom: () => _setZoom(1.0),
+                  trailing: widget.embedded ? _actionButton(ready: ready) : null,
                 ),
               Expanded(
                 child: switch (tab) {

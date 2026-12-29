@@ -1,5 +1,5 @@
 import 'package:fl_clash/common/constant.dart';
-import 'package:fl_clash/providers/override_scope.dart';
+import 'package:fl_clash/common/yaml.dart' as codec;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
@@ -13,8 +13,6 @@ import 'config_dialogs.dart';
 import 'config_field_tile.dart';
 import 'config_scope_page.dart';
 import 'override_labels.dart';
-import 'yaml_override_actions.dart';
-import 'yaml_studio_page.dart';
 
 const advancedKeys = {
   'unified-delay',
@@ -25,6 +23,10 @@ const advancedKeys = {
   'external-controller',
 };
 
+String _yaml(EffectiveConfig effective, bool all) => codec.yaml.encode({
+  for (final key in advancedKeys) key: effective.field<dynamic>([key]).value,
+});
+
 class AdvancedPage extends StatelessWidget {
   const AdvancedPage({super.key});
 
@@ -34,6 +36,7 @@ class AdvancedPage extends StatelessWidget {
     return ConfigScopePage(
       title: t('高级设置', 'Advanced'),
       keys: advancedKeys,
+      yaml: _yaml,
       builder: _sections,
     );
   }
@@ -189,7 +192,6 @@ class AdvancedPage extends StatelessWidget {
             ),
           ],
         ),
-        _YamlSection(data.effective.scopeKey),
       ],
     ];
   }
@@ -230,67 +232,5 @@ class _TestUrl extends ConsumerWidget {
         ),
       ),
     );
-  }
-}
-
-class _YamlSection extends ConsumerWidget {
-  const _YamlSection(this.owner);
-  final String? owner;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final profile = ref.watch(currentProfileProvider);
-    final scope = ref.watch(overrideScopeProvider);
-    String t(String zh, String en) => settingsText(context, zh, en);
-    if (profile == null || scope.isLoading) {
-      return const LinearProgressIndicator();
-    }
-    if (scope.hasError || scope.value != owner) {
-      return TextButton(
-        onPressed: () => ref.invalidate(overrideScopeProvider),
-        child: Text(t('无法读取订阅，点此重试', 'Unable to read profile. Retry')),
-      );
-    }
-    final patch = ref.watch(configOverridesProvider).profiles[owner]?.yamlPatch;
-    Future<void> clear() async {
-      if (owner == null ||
-          !await confirmOverrideAction(
-            context,
-            t('清除覆写 YAML', 'Clear override YAML'),
-            t(
-              '仅清除当前订阅手写的覆写 YAML，保留其他设置。',
-              'Clear only the manual YAML patch for this profile?',
-            ),
-          )) {
-        return;
-      }
-      if (!context.mounted ||
-          ref.read(currentProfileProvider) != profile ||
-          ref.read(overrideScopeProvider).asData?.value != owner) {
-        return;
-      }
-      final overrides = ref.read(configOverridesProvider);
-      if (overrides.profiles[owner]?.yamlPatch == patch) {
-        ref.read(configOverridesProvider.notifier).value = overrides
-            .setYamlPatch(owner!, null);
-      }
-    }
-
-    return ConfigSection(t('配置源码与高级覆写', 'Source & advanced overrides'), [
-      ConfigSelectTile(
-        title: t('配置 YAML（对比 · 编辑）', 'Config YAML (Diff & Edit)'),
-        value: patch == null
-            ? t('查看 / 编辑', 'View / Edit')
-            : t('已覆写', 'Overridden'),
-        source: patch == null ? null : FieldSource.profileOverride,
-        onReset: patch == null ? null : clear,
-        onTap: () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => YamlStudioPage(profile: profile, scope: owner),
-          ),
-        ),
-      ),
-    ]);
   }
 }

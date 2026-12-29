@@ -77,12 +77,15 @@ class NetworkEditors {
       Builder(
         builder: (dialog) => CommonDialog(
           title: title,
-          actions: configDialogActions(
+          titleAction: configDialogResetAction(
             dialog,
             resetLabel: global
                 ? _t('清除覆写', 'Clear override')
                 : _t('恢复订阅默认', 'Reset'),
             onReset: reset,
+          ),
+          actions: configDialogActions(
+            dialog,
             onSave: () {
               if (!form.currentState!.validate()) return;
               final next = Map<String, dynamic>.of(original);

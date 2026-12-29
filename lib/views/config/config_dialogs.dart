@@ -18,10 +18,24 @@ part 'config_list_dialog.dart';
 part 'config_map_dialog.dart';
 part 'config_yaml_dialog.dart';
 
-List<Widget> configDialogActions(
+Widget? configDialogResetAction(
   BuildContext context, {
   String? resetLabel,
   VoidCallback? onReset,
+}) {
+  if (onReset == null) return null;
+  return SlAppBarIconButton(
+    icon: SurgeIcons.undo,
+    tooltip: resetLabel ?? settingsText(context, '恢复订阅默认', 'Reset'),
+    onPressed: () {
+      Navigator.pop(context);
+      onReset();
+    },
+  );
+}
+
+List<Widget> configDialogActions(
+  BuildContext context, {
   String? confirm,
   VoidCallback? onSave,
 }) {
@@ -87,29 +101,10 @@ List<Widget> configDialogActions(
             );
           },
         );
-  void reset() {
-    close();
-    onReset?.call();
-  }
-
   return [
     Theme(
       data: theme.copyWith(extensions: [...extensions, colors]),
-      child: SizedBox(
-        width: 300,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
-          children: [
-            if (onReset != null)
-              TextButton(
-                onPressed: reset,
-                child: Text(resetLabel ?? settingsText(context, '恢复订阅默认', 'Reset')),
-              ),
-            bar,
-          ],
-        ),
-      ),
+      child: SizedBox(width: 300, child: bar),
     ),
   ];
 }
@@ -122,11 +117,13 @@ class ConfigAddDialog extends StatelessWidget {
     required this.addLabel,
     required this.actions,
     required this.child,
+    this.resetAction,
   });
   final String title, addLabel;
   final VoidCallback onAdd;
   final List<Widget> actions;
   final Widget child;
+  final Widget? resetAction;
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +162,7 @@ class ConfigAddDialog extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (resetAction != null) resetAction!,
                 IconButton(
                   onPressed: onAdd,
                   tooltip: addLabel,
@@ -232,112 +230,105 @@ class _ConfigOptionDialogState<T> extends State<ConfigOptionDialog<T>> {
     const radius = BorderRadius.all(Radius.circular(14));
     return CommonDialog(
       title: widget.title,
-
-      actions: configDialogActions(
+      titleAction: configDialogResetAction(
         context,
         resetLabel: widget.resetLabel,
         onReset: widget.onReset,
       ),
-      child: SurgeListSurface(
-        child: Padding(
-          padding: const EdgeInsets.all(5),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (i, (label, detail, value))
-                  in widget.options.indexed) ...[
-                if (i > 0) const SizedBox(height: 2),
-                Semantics(
-                  key: i == index ? _selected : null,
-                  selected: i == index,
-                  inMutuallyExclusiveGroup: true,
-                  child: SurgePressable(
-                    compact: true,
-                    borderRadius: radius,
-                    onTap: () {
-                      Navigator.pop(context);
-                      widget.onSelect(value);
-                    },
-                    child: ClipRRect(
-                      borderRadius: radius,
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 50),
-                        color: i == index ? highlight : null,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 11,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                spacing: 2,
-                                children: [
-                                  Text(
-                                    label,
-                                    style:
-                                        (i == index
-                                                ? context.typography.cardTitle
-                                                : context.typography.rowTitle)
-                                            .copyWith(
-                                              color: i == index
-                                                  ? surge.selectionInk(
-                                                      highlight,
-                                                    )
-                                                  : surge.textPrimary,
-                                            ),
-                                  ),
-                                  if (detail.trim().isNotEmpty &&
-                                      detail != label)
-                                    Text(
-                                      detail,
-                                      style: context.typography.supporting
-                                          .copyWith(
-                                            color: surge.readableInk(
-                                              surge.textSecondary,
-                                              i == index
-                                                  ? highlight
-                                                  : surge.card,
-                                            ),
-                                          ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            SizedBox.square(
-                              dimension: 22,
-                              child: i != index
-                                  ? null
-                                  : DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: mark,
-                                      ),
-                                      child: Center(
-                                        child: SlIcon(
-                                          SurgeIcons.confirm,
-                                          color: surge.readableInk(
-                                            highlight,
-                                            mark,
-                                          ),
-                                          size: 15,
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+      actions: configDialogActions(context),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (i, (label, detail, value)) in widget.options.indexed) ...[
+            if (i > 0 && i != index && i - 1 != index)
+              Divider(
+                height: 0,
+                indent: 14,
+                endIndent: 14,
+                thickness: surge.spacing.hairline,
+                color: surge.separator.withValues(alpha: .65),
+              ),
+            Semantics(
+              key: i == index ? _selected : null,
+              selected: i == index,
+              inMutuallyExclusiveGroup: true,
+              child: SurgePressable(
+                compact: true,
+                borderRadius: radius,
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.onSelect(value);
+                },
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 50),
+                    color: i == index ? highlight : null,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 2,
+                            children: [
+                              Text(
+                                label,
+                                style:
+                                    (i == index
+                                            ? context.typography.cardTitle
+                                            : context.typography.rowTitle)
+                                        .copyWith(
+                                          color: i == index
+                                              ? surge.selectionInk(highlight)
+                                              : surge.textPrimary,
                                         ),
-                                      ),
+                              ),
+                              if (detail.trim().isNotEmpty && detail != label)
+                                Text(
+                                  detail,
+                                  style: context.typography.supporting.copyWith(
+                                    color: surge.readableInk(
+                                      surge.textSecondary,
+                                      i == index ? highlight : surge.card,
                                     ),
-                            ),
-                          ],
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        SizedBox.square(
+                          dimension: 22,
+                          child: i != index
+                              ? null
+                              : DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: mark,
+                                  ),
+                                  child: Center(
+                                    child: SlIcon(
+                                      SurgeIcons.confirm,
+                                      color: surge.readableInk(highlight, mark),
+                                      size: 15,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -357,7 +348,15 @@ Widget _entries(
   int? selected,
 }) {
   final surge = SurgeTheme.of(context);
-  return SurgeListSurface(
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border.symmetric(
+        horizontal: BorderSide(
+          color: surge.separator.withValues(alpha: .7),
+          width: surge.spacing.hairline,
+        ),
+      ),
+    ),
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 250),
       child: ListView.separated(
@@ -366,11 +365,11 @@ Widget _entries(
         shrinkWrap: true,
         itemCount: count,
         separatorBuilder: (_, _) =>
-            Divider(height: 1, indent: 12, color: surge.separator),
+            Divider(height: 1, indent: 8, color: surge.separator),
         itemBuilder: (_, i) => ListTile(
           dense: true,
           minTileHeight: 48,
-          contentPadding: const EdgeInsets.only(left: 12),
+          contentPadding: const EdgeInsets.only(left: 8),
           horizontalTitleGap: 0,
           selected: selected == i,
           selectedTileColor: surge.selectedFill,

@@ -9,7 +9,6 @@ class ConfigListDialog extends StatefulWidget {
     required this.validate,
     this.resetLabel,
     this.onReset,
-    this.resetInTitle = false,
     this.normalize,
     this.allowEmpty = true,
     this.addLabel,
@@ -24,7 +23,6 @@ class ConfigListDialog extends StatefulWidget {
   final ValueChanged<List<String>> onSave;
   final String? Function(String) validate;
   final VoidCallback? onReset;
-  final bool resetInTitle;
   final String Function(String)? normalize;
   final bool allowEmpty;
   final String? sectionLabel;
@@ -169,22 +167,12 @@ class _ConfigListDialogState extends State<ConfigListDialog> {
     );
     return CommonDialog(
       title: widget.title,
-      titleAction: widget.resetInTitle && widget.onReset != null
-          ? SlAppBarIconButton(
-              icon: SurgeIcons.undo,
-              tooltip: resetLabel,
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onReset!();
-              },
-            )
-          : null,
-      actions: configDialogActions(
+      titleAction: configDialogResetAction(
         context,
-        onSave: save,
-        onReset: widget.resetInTitle ? null : widget.onReset,
         resetLabel: resetLabel,
+        onReset: widget.onReset,
       ),
+      actions: configDialogActions(context, onSave: save),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,

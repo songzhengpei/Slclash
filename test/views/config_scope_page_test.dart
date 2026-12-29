@@ -201,8 +201,11 @@ void main() {
       scale: 1.4,
       dark: true,
     );
-    expect(find.byType(SurgeCard), findsOneWidget);
-    expect(find.byType(SurgeListSurface), findsOneWidget);
+    expect(find.byType(CommonDialog), findsOneWidget);
+    expect(find.byType(SurgeCard), findsNothing);
+    expect(find.byType(SurgeListSurface), findsNothing);
+    expect(find.byTooltip('恢复订阅默认'), findsOneWidget);
+    expect(find.text('恢复订阅默认'), findsNothing);
     expect(find.text('项目 28').hitTestable(), findsOneWidget);
     await _tap(t, '项目 28');
     expect(choice, 28);

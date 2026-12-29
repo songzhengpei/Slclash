@@ -6,6 +6,9 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/common.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/theme/typography/config_typography.dart';
+import 'package:fl_clash/views/config/yaml_studio_views.dart'
+    show YamlPinchZoomSurface, YamlViewportBar;
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -69,7 +72,16 @@ class _EditorPageState extends ConsumerState<EditorPage> {
   late FocusNode _focusNode;
   late bool readOnly = false;
   bool _saving = false;
+  bool _wordWrap = true;
+  double _zoom = 1.0;
   late final SelectionToolbarController _toolbarController;
+
+  void _setZoom(double next) {
+    final clamped = clampYamlZoom(next);
+    if ((clamped - _zoom).abs() >= 0.005) {
+      setState(() => _zoom = clamped);
+    }
+  }
 
   @override
   void initState() {
@@ -182,11 +194,14 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     final writing = !readOnly;
     final styled = preview || writing;
     final surge = SurgeTheme.of(context);
-    final mono = context.typography.technical;
+    final mono = preview
+        ? context.typography.configCodeScaled(_zoom)
+        : context.typography.technical;
     final codeEditor = CodeEditor(
       readOnly: readOnly || _saving,
       autofocus: false,
       showCursorWhenReadOnly: false,
+      wordWrap: preview ? _wordWrap : false,
       findController: _findController,
       findBuilder: preview
           ? null
@@ -257,7 +272,15 @@ class _EditorPageState extends ConsumerState<EditorPage> {
         error: widget.previewError,
         retry: widget.onPreviewRetry,
         controller: _findController,
-        editor: codeEditor,
+        wordWrap: _wordWrap,
+        zoom: _zoom,
+        onToggleWrap: () => setState(() => _wordWrap = !_wordWrap),
+        onZoomChanged: _setZoom,
+        editor: YamlPinchZoomSurface(
+          zoom: _zoom,
+          onZoomChanged: _setZoom,
+          child: codeEditor,
+        ),
       );
     }
     return CommonPopScope(

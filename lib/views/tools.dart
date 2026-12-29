@@ -88,12 +88,12 @@ const _keywords = <ToolGlyph, List<String>>{
     'override scripts',
     'javascript',
     'js',
-  ],
-  ToolGlyph.advancedSettings: [
-    '高级设置',
     'yaml',
     '源码',
     '覆写 yaml',
+  ],
+  ToolGlyph.advancedSettings: [
+    '高级设置',
     'advanced',
     '内核参数',
   ],
