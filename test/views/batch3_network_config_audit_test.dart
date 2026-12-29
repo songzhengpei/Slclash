@@ -252,7 +252,7 @@ void main() {
       );
       final container = await _mountPage(tester, ResourcesView(updates: binding), overrides: _resourceOverrides());
       expect(find.text('自动更新'), findsOneWidget);
-      expect(find.text('每 7 天'), findsOneWidget);
+      expect(find.text('七日'), findsOneWidget);
       for (final label in ['GEOIP', 'GEOSITE', 'MMDB', 'ASN']) {
         expect(find.text(label), findsOneWidget);
       }

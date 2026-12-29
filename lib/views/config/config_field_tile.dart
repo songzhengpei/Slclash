@@ -223,21 +223,11 @@ abstract class _ConfigTile extends StatelessWidget {
         ),
       ),
     );
-    if (reset != null) {
-      return Semantics(
-        enabled: tap != null,
-        readOnly: readOnly,
-        button: select ? true : null,
-        child: tile,
-      );
-    }
-    return MergeSemantics(
-      child: Semantics(
-        enabled: tap != null,
-        readOnly: readOnly,
-        button: select ? true : null,
-        child: tile,
-      ),
+    return Semantics(
+      enabled: tap != null,
+      readOnly: readOnly,
+      button: select ? true : null,
+      child: tile,
     );
   }
 }
