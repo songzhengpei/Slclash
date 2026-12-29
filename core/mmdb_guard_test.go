@@ -67,3 +67,23 @@ func TestHandleGetCountryCodeSkipsUninitializedAndInvalidMMDB(t *testing.T) {
 		t.Fatalf("corrupt MMDB lookup returned %q, want empty", got)
 	}
 }
+
+func TestPickCountryCodeSkipsProviderTags(t *testing.T) {
+	cases := []struct {
+		name  string
+		codes []string
+		want  string
+	}{
+		{name: "empty", codes: nil, want: ""},
+		{name: "country first", codes: []string{"us", "google"}, want: "US"},
+		{name: "provider before country", codes: []string{"google", "tw"}, want: "TW"},
+		{name: "cloudflare before country", codes: []string{"cloudflare", "us"}, want: "US"},
+		{name: "only non-country tags", codes: []string{"private", "google"}, want: ""},
+		{name: "digits rejected", codes: []string{"12", "jp"}, want: "JP"},
+	}
+	for _, tc := range cases {
+		if got := pickCountryCode(tc.codes); got != tc.want {
+			t.Errorf("%s: pickCountryCode(%v) = %q, want %q", tc.name, tc.codes, got, tc.want)
+		}
+	}
+}

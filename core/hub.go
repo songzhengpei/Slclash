@@ -32,6 +32,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -719,6 +720,24 @@ func mmdbReadyLocked() bool {
 	return true
 }
 
+// pickCountryCode selects the first two-letter ISO-3166 country code from
+// mmdb.IPInstance().LookupCode results. Meta-geoip0 entries can list provider
+// tags such as "google" or "cloudflare" ahead of the country code.
+func pickCountryCode(codes []string) string {
+	for _, raw := range codes {
+		code := strings.TrimSpace(raw)
+		if len(code) != 2 {
+			continue
+		}
+		a, b := code[0], code[1]
+		if ((a >= 'A' && a <= 'Z') || (a >= 'a' && a <= 'z')) &&
+			((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')) {
+			return strings.ToUpper(code)
+		}
+	}
+	return ""
+}
+
 func handleGetCountryCode(ip string, fn func(value string)) {
 	go func() {
 		defer func() {
@@ -740,12 +759,7 @@ func handleGetCountryCode(ip string, fn func(value string)) {
 			fn("")
 			return
 		}
-		codes := mmdb.IPInstance().LookupCode(parsedIP)
-		if len(codes) == 0 {
-			fn("")
-			return
-		}
-		fn(codes[0])
+		fn(pickCountryCode(mmdb.IPInstance().LookupCode(parsedIP)))
 	}()
 }
 

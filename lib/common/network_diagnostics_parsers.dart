@@ -37,9 +37,10 @@ GoogleReportMapping parseGoogleReportMapping(String body) {
     return const GoogleReportMapping();
   }
   final match = RegExp(
-    r'((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]+)\s*=>',
+    r'\[?((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:.]*:[0-9a-fA-F:.]*)\]?\s*=>',
   ).firstMatch(text);
-  return GoogleReportMapping(ip: match?.group(1));
+  final candidate = match?.group(1);
+  return GoogleReportMapping(ip: isPlausibleIp(candidate) ? candidate : null);
 }
 
 bool isPlausibleIp(String? value) {

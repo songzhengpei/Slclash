@@ -112,6 +112,13 @@ class ExplicitIpGeoLookup {
   final DiagnosticsHttpGet httpGet;
 
   static const timeout = Duration(seconds: 3);
+  static final _isoCountryRe = RegExp(r'^[A-Za-z]{2}$');
+
+  static String? _normalizeCountryCode(String? raw) {
+    final code = raw?.trim();
+    if (code == null || !_isoCountryRe.hasMatch(code)) return null;
+    return code.toUpperCase();
+  }
 
   Future<IpInfo?> lookupCountryForIp(
     String ip, {
@@ -124,15 +131,23 @@ class ExplicitIpGeoLookup {
     if (generation != currentGeneration()) return null;
     final core = coreLookup;
     if (core != null) {
-      final code = await core(ip);
+      String? code;
+      try {
+        code = await core(ip);
+      } catch (_) {
+        code = null;
+      }
       if (generation != currentGeneration()) return null;
-      if (code != null && code.length == 2) {
-        return IpInfo(ip: ip, countryCode: code.toUpperCase());
+      final normalized = _normalizeCountryCode(code);
+      if (normalized != null) {
+        return IpInfo(ip: ip, countryCode: normalized);
       }
     }
     final urls = [
       Uri.parse('https://ipapi.co/$ip/json'),
       Uri.parse('https://ipinfo.io/$ip/json'),
+      Uri.parse('https://ipwho.is/$ip'),
+      Uri.parse('https://api.ip.sb/geoip/$ip'),
     ];
     for (final url in urls) {
       if (generation != currentGeneration()) return null;
@@ -151,12 +166,13 @@ class ExplicitIpGeoLookup {
         final json = jsonDecode(res.body);
         if (json is! Map) continue;
         final map = Map<String, dynamic>.from(json);
-        if (map['status'] == 'fail') continue;
-        final code =
-            (map['countryCode'] ?? map['country_code'] ?? map['country'])
-                ?.toString();
-        if (code != null && code.length == 2) {
-          return IpInfo(ip: ip, countryCode: code.toUpperCase());
+        if (map['status'] == 'fail' || map['success'] == false) continue;
+        final code = _normalizeCountryCode(
+          (map['countryCode'] ?? map['country_code'] ?? map['country'])
+              ?.toString(),
+        );
+        if (code != null) {
+          return IpInfo(ip: ip, countryCode: code);
         }
       } catch (_) {
         continue;

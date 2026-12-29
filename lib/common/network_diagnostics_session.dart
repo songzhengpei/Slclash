@@ -11,6 +11,7 @@ import 'package:fl_clash/common/perf_trace.dart';
 import 'package:fl_clash/models/models.dart';
 
 const networkDiagnosticsTimeout = Duration(seconds: 3);
+const youtubeMappingTimeout = Duration(seconds: 5);
 const youtubeMappingUrl =
     'https://redirector.googlevideo.com/report_mapping?di=no';
 
@@ -228,34 +229,43 @@ class NetworkDiagnosticsSession {
       case NetworkDiagnosticTargetId.youtube:
         final mappingRes = await httpGet(
           uri: Uri.parse(youtubeMappingUrl),
-          timeout: networkDiagnosticsTimeout,
+          timeout: youtubeMappingTimeout,
           mixedPort: mixedPort,
           headers: const {},
           readBody: true,
         );
-        if (mappingRes == null || mappingRes.statusCode != HttpStatus.ok) break;
-        final mapping = parseGoogleReportMapping(mappingRes.body);
-        if (mapping.ip != null) {
-          egressIp = mapping.ip;
-          final info = await geo.lookupCountryForIp(
-            mapping.ip!,
-            generation: generation,
-            currentGeneration: () => store.generation,
-            mixedPort: mixedPort,
-            coreLookup: coreCountryLookup,
-          );
-          if (info != null) {
-            country = info.countryCode;
-            source = NetworkDiagnosticCountrySource.googleReportMapping;
-            confidence = NetworkDiagnosticConfidence.medium;
-            if (heuristic.country != null &&
-                heuristic.country!.toUpperCase() == country.toUpperCase()) {
-              confidence = NetworkDiagnosticConfidence.high;
-            } else if (heuristic.country != null &&
-                heuristic.country!.toUpperCase() != country.toUpperCase()) {
+        if (mappingRes != null && mappingRes.statusCode == HttpStatus.ok) {
+          final mapping = parseGoogleReportMapping(mappingRes.body);
+          if (mapping.ip != null) {
+            egressIp = mapping.ip;
+            final info = await geo.lookupCountryForIp(
+              mapping.ip!,
+              generation: generation,
+              currentGeneration: () => store.generation,
+              mixedPort: mixedPort,
+              coreLookup: coreCountryLookup,
+            );
+            if (info != null) {
+              country = info.countryCode;
+              source = NetworkDiagnosticCountrySource.googleReportMapping;
               confidence = NetworkDiagnosticConfidence.medium;
+              if (heuristic.country != null &&
+                  heuristic.country!.toUpperCase() == country.toUpperCase()) {
+                confidence = NetworkDiagnosticConfidence.high;
+              } else if (heuristic.country != null &&
+                  heuristic.country!.toUpperCase() != country.toUpperCase()) {
+                confidence = NetworkDiagnosticConfidence.medium;
+              }
             }
           }
+        }
+        if (country.isEmpty &&
+            latencyRes != null &&
+            mixedPort != null &&
+            heuristic.country != null) {
+          country = heuristic.country!;
+          source = NetworkDiagnosticCountrySource.coreChainHeuristic;
+          confidence = NetworkDiagnosticConfidence.low;
         }
         break;
       case NetworkDiagnosticTargetId.github:
