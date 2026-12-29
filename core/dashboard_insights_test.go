@@ -1,10 +1,14 @@
 package main
 
 import (
-	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/tunnel/statistic"
+	"encoding/base64"
+	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 type insightTracker struct {
@@ -93,5 +97,48 @@ func TestDashboardRuleGroups(t *testing.T) {
 	}
 	if dashboardRules(append(rules, nil)) != nil {
 		t.Fatal("incomplete rules must not report fake totals")
+	}
+}
+
+func TestDashboardInsightsWithPreparedHomeRules(t *testing.T) {
+	binding := homeBinding{
+		Revision: "0123456789abcdef0123456789abcdef",
+		Scope:    "1:scope",
+		Targets:  []string{"100.64.0.0/10", "192.168.10.0/24", "router.tailnet.ts.net"},
+	}
+	rawBinding, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatalf("marshal binding: %v", err)
+	}
+	doc := []byte(homeHeader + base64.URLEncoding.EncodeToString(rawBinding) + "\nmode: rule\n")
+	cfg := &config.Config{
+		DNS: &config.DNS{},
+		Proxies: map[string]C.Proxy{
+			"DIRECT": declaredTarget{kind: C.Direct},
+		},
+		Rules: []C.Rule{
+			declaredRule{insightRule{kind: C.Domain, hits: 3}, "DIRECT"},
+		},
+	}
+	home, err := prepareHome(doc, cfg)
+	if err != nil || home == nil {
+		t.Fatalf("prepareHome failed: home=%v err=%v", home, err)
+	}
+	if len(cfg.Rules) != 4 {
+		t.Fatalf("expected 4 rules after prepareHome, got %d", len(cfg.Rules))
+	}
+	targets := dashboardTargets(cfg.Rules, cfg.Proxies)
+	if targets == nil {
+		t.Fatal("dashboardTargets returned nil with Tailscale home rules")
+	}
+	if targets["direct"] != 3 {
+		t.Fatalf("unexpected direct hits: %v", targets)
+	}
+	groups := dashboardRules(cfg.Rules)
+	if groups == nil {
+		t.Fatal("dashboardRules returned nil with Tailscale home rules")
+	}
+	if groups["domain"] != 3 {
+		t.Fatalf("unexpected domain hits: %v", groups)
 	}
 }

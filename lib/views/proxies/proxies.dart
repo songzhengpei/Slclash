@@ -10,6 +10,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'proxy_columns.dart';
 import 'proxy_toolbar.dart';
 import 'setting.dart';
 
@@ -27,9 +28,6 @@ class ProxiesView extends ConsumerStatefulWidget {
 }
 
 class _ProxiesViewState extends ConsumerState<ProxiesView> {
-  // Session preference only. Do not write the profile or its layout setting.
-  static bool _twoColumns = false;
-
   bool _canPair(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(1);
     return MediaQuery.sizeOf(context).width >= 344 &&
@@ -37,7 +35,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         scale * 20 + SoftOsMetrics.of(context).value(30) <= 59;
   }
 
-  int get _columns => _twoColumns && _canPair(context) ? 2 : 1;
+  int _columnsFor(BuildContext context, int preferredColumns) =>
+      preferredColumns == 2 && _canPair(context) ? 2 : 1;
 
   bool _hasProviders() {
     final runtimeHasProviders = ref.watch(
@@ -69,17 +68,21 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     showSheet(
       context: context,
       props: const SheetProps(isScrollControlled: true, materialPreview: true),
-      builder: (_) => StatefulBuilder(
-        builder: (sheetContext, refresh) {
+      builder: (_) => Consumer(
+        builder: (sheetContext, sheetRef, _) {
           final available = _canPair(sheetContext);
+          final preferred = sheetRef.watch(proxyColumnsProvider);
           return ProxySettingsSheet(
-            columns: available && _twoColumns ? 2 : 1,
+            columns: available && preferred == 2 ? 2 : 1,
             onColumnsChanged: !available
                 ? null
                 : (value) {
                     if (!mounted || !sheetContext.mounted) return;
-                    setState(() => _twoColumns = value == 2);
-                    refresh(() {});
+                    unawaited(
+                      ref
+                          .read(proxyColumnsProvider.notifier)
+                          .setColumns(value),
+                    );
                   },
           );
         },
@@ -177,7 +180,9 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       backgroundColor: surge.background,
       body: ColoredBox(
         color: surge.background,
-        child: ProxiesListView(columns: _columns),
+        child: ProxiesListView(
+          columns: _columnsFor(context, ref.watch(proxyColumnsProvider)),
+        ),
       ),
     );
   }

@@ -39,6 +39,13 @@ class StoreAction extends _$StoreAction {
     debouncer.call(FunctionTag.savePreferences, _persistConfig);
   }
 
+  Future<void> flushPendingPersistence([Debouncer? target]) async {
+    final active = target ?? debouncer;
+    if (!active.hasPending(FunctionTag.savePreferences)) return;
+    active.cancel(FunctionTag.savePreferences);
+    await _persistConfig();
+  }
+
   void cancelPendingPersistence([Debouncer? target]) {
     final active = target ?? debouncer;
     active.cancel(FunctionTag.savePreferences);
