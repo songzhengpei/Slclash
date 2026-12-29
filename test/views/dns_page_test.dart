@@ -291,12 +291,17 @@ void main() {
   ) async {
     final container = await _mount(tester);
     await _toggleEdit(tester);
-    await _press(tester, '启用自定义 Hosts');
+    await tester.ensureVisible(find.text('启用自定义 Hosts'));
+    await tester.pumpAndSettle();
     expect(find.text('自定义 Hosts'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('自定义 Hosts')).dy,
       greaterThan(tester.getTopLeft(find.text('启用自定义 Hosts')).dy),
     );
+    await _press(tester, '启用自定义 Hosts');
+    expect(find.text('自定义 Hosts'), findsNothing);
+    await _press(tester, '启用自定义 Hosts');
+    expect(find.text('自定义 Hosts'), findsOneWidget);
     await _press(tester, '自定义 Hosts');
     await _tap(tester, find.byTooltip('添加规则'));
     await tester.enterText(find.byType(TextFormField).first, 'host.example');
