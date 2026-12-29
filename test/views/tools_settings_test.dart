@@ -58,13 +58,21 @@ Future<ProviderContainer> mountToolsHome(
       if (recorder != null) settingsApplyProvider.overrideWith(() => recorder),
       if (activeRules != null) ...[
         currentProfileIdProvider.overrideWithBuild((_, _) => 9),
-        profilesStreamProvider.overrideWith(
-          (_) => Stream.value([
-            const Profile(id: 9, autoUpdateDuration: Duration.zero),
-          ]),
-        ),
         addedRulesStreamProvider(9).overrideWith((_) => activeRules),
       ],
+      profilesStreamProvider.overrideWith(
+        (_) => Stream.value(
+          scope == null
+              ? const []
+              : const [
+                  Profile(
+                    id: 9,
+                    label: '日常线路',
+                    autoUpdateDuration: Duration.zero,
+                  ),
+                ],
+        ),
+      ),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
       globalRulesProvider.overrideWithBuild((_, _) => Stream.value([])),
       scriptsProvider.overrideWithBuild((_, _) => Stream.value([])),
