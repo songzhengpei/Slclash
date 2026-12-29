@@ -31,17 +31,20 @@ $env:PUB_CACHE = Join-Path $cache 'pub-cache'
 
 ## 构建与安装
 
+本地实机验证统一构建 **Profile APK** 并覆盖安装，**不打 Debug APK**：
+
 ```powershell
 flutter pub get
-flutter build apk --debug --target-platform android-arm64
-adb install -r build/app/outputs/flutter-apk/app-debug.apk
+$buildNumber = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+flutter build apk --profile --target-platform android-arm64 --build-number=$buildNumber
+adb install -r build/app/outputs/flutter-apk/app-profile.apk
 ```
 
 Gradle 在 CMake 和 native library 合并前调用 Go 构建工具。单独调试 Go 构建时，在根目录执行 `plugins\setup\buildkit\run_build_tool.cmd android --arch arm64`，Linux CI 使用对应的 [shell 启动脚本](../plugins/setup/buildkit/run_build_tool.sh)。构建工具把 `libclash.so` 和 C 头文件输出到 `libclash/android/`，并复制到 `android/core/src/main/` 对应的 `jniLibs` 和 `cpp/includes` 目录。构建会应用 [Mihomo 补丁](../core/patches/mihomo/README.md)。
 
 默认 debug 包为 `com.slclash.app.dev`，profile 包为 `com.slclash.app.profile`，正式签名包为 `com.slclash.app`。本地没有配置正式签名时，release 构建也使用 `.dev` 后缀。常用包名和签名分支由 [应用 Gradle 配置](../android/app/build.gradle.kts) 定义。
 
-Debug、Profile、Beta 和正式版共用定版界面。用 `flutter build apk --profile --target-platform android-arm64` 构建实机对照包，覆盖前核对包名、签名和 VPN 状态，用 `--build-number` 指定高于已装包的版本码。记录源码提交、构建参数与 APK 摘要，按[界面规范](ui-guidelines.md#实机评审)验收。
+Debug、Profile、Beta 和正式版共用定版界面。本地真机调试与实机验收统一用 `flutter build apk --profile --target-platform android-arm64 --build-number=<高于已装版本码>` 构建 Profile 包（`com.slclash.app.profile`）并执行 `adb install -r` 覆盖安装，不构建 Debug 包；覆盖前核对包名、签名和 VPN 状态。记录源码提交、构建参数与 APK 摘要，按[界面规范](ui-guidelines.md#实机评审)验收。
 
 首装验证可追加 `--android-project-arg=slclashIsolatedProfile=true`，确认包名后缀 `.qa17.profile`。不清空日常数据，验证后只移除本轮创建的隔离包。[运行体检](beta-diagnostics.md)仅向标准 Profile 和满足包名、签名与渠道条件的 Beta 开放。调试签名的本地 release 不能验证正式覆盖安装。
 

@@ -30,6 +30,7 @@ class HomeNetworkSnapshot {
     required this.hasIdentity,
     required this.running,
     required this.ruleMode,
+    this.currentScope,
     this.account,
     this.revision,
     this.paused = false,
@@ -38,7 +39,7 @@ class HomeNetworkSnapshot {
   final HomeNetworkConfig config;
   final Map<String, String> profiles;
   final String status;
-  final String? account, revision;
+  final String? currentScope, account, revision;
   final bool paused;
   final List<String> routes;
   final bool hasIdentity, running, ruleMode;
@@ -206,9 +207,12 @@ class _DeviceHome implements HomeNetworkService {
     final saved = await readHomeSettings(home);
     final profiles = await _profiles(home);
     final current = ref.read(currentProfileIdProvider);
-    final selection = profiles.keys
-        .where((scope) => scope.startsWith('$current:'))
-        .toList();
+    final selection = current == null
+        ? const <String>[]
+        : profiles.keys
+              .where((scope) => scope.startsWith('$current:'))
+              .toList();
+    final currentScope = selection.isEmpty ? null : selection.first;
     final config = HomeNetworkConfig.forDevice(saved, profiles.keys);
     final paused = ref.read(isSmartStoppedProvider);
     final running = ref.read(isStartProvider) && !paused;
@@ -239,6 +243,7 @@ class _DeviceHome implements HomeNetworkService {
           .toList();
     }
     return HomeNetworkSnapshot(
+      currentScope: currentScope,
       revision: saved?['revision'] as String?,
       paused: paused,
       routes: routes,
@@ -328,18 +333,41 @@ class _DeviceHome implements HomeNetworkService {
     final current = ref.read(currentProfileIdProvider);
     final profiles = await _profiles(home);
     final scopes = <String>[];
+    final resolved = <String, String>{};
     for (final value in input.allProfiles ? profiles.keys : input.scopes) {
       if (!profiles.containsKey(value)) continue;
       final id = int.parse(value.split(':').first);
       if (input.allProfiles && id != current) {
         scopes.add(value);
+        resolved[value] = value;
         continue;
       }
       final owner = await captureProfileOwner(home, id);
       final scope = profileScopeKey(id, owner);
-      if (value.endsWith(':') || value == scope) scopes.add(scope);
+      if (value.endsWith(':') || value == scope) {
+        scopes.add(scope);
+        resolved[value] = scope;
+      }
     }
-    final next = input.copyWith(scopes: scopes);
+    final dialerProxies = <String, String>{};
+    for (final entry in input.dialerProxies.entries) {
+      final rawKey = entry.key.trim();
+      final proxy = entry.value.trim();
+      if (rawKey.isEmpty || proxy.isEmpty) continue;
+      if (resolved.containsKey(rawKey)) {
+        dialerProxies[resolved[rawKey]!] = proxy;
+        continue;
+      }
+      if (!profiles.containsKey(rawKey)) continue;
+      if (rawKey.endsWith(':')) {
+        final id = int.parse(rawKey.split(':').first);
+        final owner = await captureProfileOwner(home, id);
+        dialerProxies[profileScopeKey(id, owner)] = proxy;
+      } else {
+        dialerProxies[rawKey] = proxy;
+      }
+    }
+    final next = input.copyWith(scopes: scopes, dialerProxies: dialerProxies);
     if (next.enabled && scopes.isEmpty) {
       throw const HomeNetworkException('scopes');
     }

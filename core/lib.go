@@ -434,12 +434,22 @@ func forceGC() {
 }
 
 //export updateDns
-func updateDns(s *C.char, networkChanged bool) {
+func updateDns(s *C.char, networkChanged bool, defaultInterface *C.char, defaultGateway *C.char) {
 	defer recoverCgoPanic("updateDns")
-	if s == nil {
-		handleUpdateDns(nil, networkChanged)
-		return
+	var dnsValue *string
+	if s != nil {
+		value := takeCString(s)
+		dnsValue = &value
 	}
-	value := takeCString(s)
-	handleUpdateDns(&value, networkChanged)
+	var ifaceValue *string
+	if defaultInterface != nil {
+		value := takeCString(defaultInterface)
+		ifaceValue = &value
+	}
+	var gwValue *string
+	if defaultGateway != nil {
+		value := takeCString(defaultGateway)
+		gwValue = &value
+	}
+	handleUpdateDnsWithRoute(dnsValue, networkChanged, ifaceValue, gwValue)
 }

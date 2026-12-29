@@ -14,6 +14,36 @@ final _label = RegExp(
   r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$',
   caseSensitive: false,
 );
+final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+const _builtinProxies = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'};
+
+bool _validDialerProxy(String value) =>
+    value.length <= 256 &&
+    !_controlChars.hasMatch(value) &&
+    !value.trim().toLowerCase().startsWith('sl-home-');
+
+String _normalizeDialerProxy(String? raw) {
+  final value = raw?.trim() ?? '';
+  if (value.isEmpty) return '';
+  if (_builtinProxies.contains(value.toUpperCase())) return '';
+  if (!_validDialerProxy(value)) return '';
+  return value;
+}
+
+Map<String, String> _normalizeDialerProxies(Object? raw) {
+  if (raw is! Map) return const {};
+  final result = <String, String>{};
+  for (final entry in raw.entries) {
+    final key = entry.key is String ? (entry.key as String).trim() : '';
+    final value = entry.value is String
+        ? _normalizeDialerProxy(entry.value as String)
+        : '';
+    if (key.isNotEmpty && value.isNotEmpty) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
 
 bool _inside(String address, String network) {
   final ip = InternetAddress.tryParse(address)?.rawAddress;
@@ -101,6 +131,7 @@ class HomeNetworkConfig {
     this.probeHost = '',
     this.probePort = 443,
     this.scopes = const [],
+    this.dialerProxies = const {},
     this.allProfiles = false,
     this.autoTargets = true,
   });
@@ -125,7 +156,26 @@ class HomeNetworkConfig {
   final HomeWifi? homeWifi;
   final String hostname, probeHost;
   final List<String> targets, scopes;
+  final Map<String, String> dialerProxies;
   final int probePort;
+
+  String dialerProxyFor(String? scope) {
+    if (scope == null || scope.isEmpty) return '';
+    return dialerProxies[scope] ?? '';
+  }
+
+  HomeNetworkConfig withDialerProxy(String? scope, String? proxyName) {
+    final key = scope?.trim() ?? '';
+    if (key.isEmpty) return this;
+    final normalized = _normalizeDialerProxy(proxyName);
+    final next = Map<String, String>.from(dialerProxies);
+    if (normalized.isEmpty) {
+      next.remove(key);
+    } else {
+      next[key] = normalized;
+    }
+    return copyWith(dialerProxies: Map.unmodifiable(next));
+  }
 
   HomeNetworkConfig copyWith({
     bool? enabled,
@@ -137,6 +187,7 @@ class HomeNetworkConfig {
     String? probeHost,
     int? probePort,
     List<String>? scopes,
+    Map<String, String>? dialerProxies,
     bool? allProfiles,
     bool? autoTargets,
   }) => HomeNetworkConfig(
@@ -148,6 +199,7 @@ class HomeNetworkConfig {
     probeHost: probeHost ?? this.probeHost,
     probePort: probePort ?? this.probePort,
     scopes: scopes ?? this.scopes,
+    dialerProxies: dialerProxies ?? this.dialerProxies,
     allProfiles: allProfiles ?? this.allProfiles,
     autoTargets: autoTargets ?? this.autoTargets,
   );
@@ -166,6 +218,7 @@ class HomeNetworkConfig {
     'probeHost': probeHost,
     'probePort': probePort,
     'scopes': scopes,
+    'dialerProxies': _normalizeDialerProxies(dialerProxies),
     'allProfiles': allProfiles,
     'autoTargets': autoTargets,
   };
@@ -180,6 +233,7 @@ class HomeNetworkConfig {
         probeHost: m['probeHost'] as String,
         probePort: m['probePort'] as int,
         scopes: List<String>.from(m['scopes'] as List),
+        dialerProxies: _normalizeDialerProxies(m['dialerProxies']),
         allProfiles: m['allProfiles'] == true,
         autoTargets:
             m['autoTargets'] as bool? ?? (m['targets'] as List).isEmpty,
@@ -194,6 +248,9 @@ String? homeNetworkValidation(HomeNetworkConfig config) {
   if (config.probeHost.isNotEmpty &&
       !validHomeProbe(config.probeHost, config.probePort, config.targets)) {
     return 'probe';
+  }
+  if (!config.dialerProxies.values.every(_validDialerProxy)) {
+    return 'dialerProxy';
   }
   if (config.enabled && config.scopes.isEmpty) return 'scopes';
   return null;
@@ -224,10 +281,13 @@ String bindHomeNetwork(
           !(saved['scopes'] as List).contains(scope))) {
     return yaml;
   }
+  final config = HomeNetworkConfig.fromJson(saved);
+  final dialerProxy = config.dialerProxyFor(scope);
   final meta = jsonEncode({
     'revision': saved['revision'],
     'scope': scope,
-    'targets': HomeNetworkConfig.fromJson(saved).activeTargets,
+    'targets': config.activeTargets,
+    if (dialerProxy.isNotEmpty) 'dialerProxy': dialerProxy,
   });
   final encoded = base64Url.encode(utf8.encode(meta));
   return '$_header$encoded\n$yaml';

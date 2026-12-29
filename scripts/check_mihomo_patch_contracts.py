@@ -69,6 +69,9 @@ CONTRACTS = {
     )),
     "tailscale-managed-login.patch": ("adapter/outbound", (
         "TestManagedLoginLogIsolation",
+        "TestTailscaleDefaultRouteUpdateAndDedup",
+        "TestTailscaleNetworkNotifyRegistryAndClosedSafety",
+        "TestTailscalePendingLinkChangeAndDialerProxyIsolation",
     )),
 }
 

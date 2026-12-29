@@ -179,4 +179,129 @@ void main() {
       isNot(contains('dummy-key')),
     );
   });
+
+  test(
+    'dialerProxies normalizes, persists per scope, and stays backwards-compatible',
+    () {
+      const otherScope = '72:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+      expect(const HomeNetworkConfig().dialerProxies, isEmpty);
+      expect(const HomeNetworkConfig().dialerProxyFor(scope), isEmpty);
+      expect(const HomeNetworkConfig().dialerProxyFor(null), isEmpty);
+
+      final legacy = {...saved}..remove('dialerProxies');
+      expect(HomeNetworkConfig.fromJson(legacy).dialerProxies, isEmpty);
+
+      final updated = enabled
+          .withDialerProxy(scope, '  ProxyGroup  ')
+          .withDialerProxy(otherScope, 'Relay');
+      expect(updated.dialerProxyFor(scope), 'ProxyGroup');
+      expect(updated.dialerProxyFor(otherScope), 'Relay');
+
+      final restored = HomeNetworkConfig.fromJson(updated.toJson());
+      expect(restored.dialerProxies, {
+        scope: 'ProxyGroup',
+        otherScope: 'Relay',
+      });
+
+      for (final cleared in [
+        '',
+        '   ',
+        'DIRECT',
+        'direct',
+        'REJECT',
+        'reject-drop',
+        'PASS',
+        'sl-home-relay',
+        'SL-HOME-auto',
+      ]) {
+        final next = updated.withDialerProxy(scope, cleared);
+        expect(next.dialerProxyFor(scope), isEmpty, reason: cleared);
+        expect(next.dialerProxyFor(otherScope), 'Relay', reason: cleared);
+      }
+
+      final dirty = HomeNetworkConfig.fromJson({
+        ...saved,
+        'dialerProxies': {
+          ' $scope ': '  ProxyGroup  ',
+          '': 'Relay',
+          '73:1111': '',
+          '74:2222': 'direct',
+          '75:3333': 'REJECT',
+          '76:4444': 'REJECT-DROP',
+          '77:5555': 'pass',
+          '78:6666': 'sl-home-self',
+        },
+      });
+      expect(dirty.dialerProxies, {scope: 'ProxyGroup'});
+    },
+  );
+
+  test(
+    'bindHomeNetwork emits dialerProxy only for matching scope and omits direct',
+    () {
+      Map<String, dynamic> decodeHeader(String bound) {
+        final firstLine = bound.split('\n').first;
+        const prefix = '# slclash-home-v1 ';
+        expect(firstLine, startsWith(prefix));
+        return jsonDecode(
+              utf8.decode(base64Url.decode(firstLine.substring(prefix.length))),
+            )
+            as Map<String, dynamic>;
+      }
+
+      const otherScope = '72:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+      final directMeta = decodeHeader(bindHomeNetwork(yaml, scope, saved));
+      expect(directMeta.containsKey('dialerProxy'), isFalse);
+
+      final withProxy = {
+        ...enabled.withDialerProxy(scope, 'ProxyGroup').toJson(),
+        'revision': saved['revision'],
+        'allProfiles': true,
+      };
+      final proxyMeta = decodeHeader(bindHomeNetwork(yaml, scope, withProxy));
+      expect(proxyMeta['dialerProxy'], 'ProxyGroup');
+
+      final otherMeta = decodeHeader(
+        bindHomeNetwork(yaml, otherScope, withProxy),
+      );
+      expect(otherMeta.containsKey('dialerProxy'), isFalse);
+
+      final builtinMeta = decodeHeader(
+        bindHomeNetwork(yaml, scope, {
+          ...saved,
+          'dialerProxies': {scope: 'DIRECT'},
+        }),
+      );
+      expect(builtinMeta.containsKey('dialerProxy'), isFalse);
+    },
+  );
+
+  test('homeNetworkValidation rejects invalid dialerProxy values', () {
+    expect(
+      homeNetworkValidation(
+        enabled.copyWith(dialerProxies: {scope: 'ProxyGroup'}),
+      ),
+      isNull,
+    );
+    expect(
+      homeNetworkValidation(
+        enabled.copyWith(dialerProxies: {scope: 'a' * 256}),
+      ),
+      isNull,
+    );
+    for (final bad in [
+      'sl-home-relay',
+      'SL-HOME-relay',
+      'Proxy\nLine',
+      'Proxy\rLine',
+      'Proxy\x00Null',
+      'a' * 257,
+    ]) {
+      expect(
+        homeNetworkValidation(enabled.copyWith(dialerProxies: {scope: bad})),
+        'dialerProxy',
+        reason: bad,
+      );
+    }
+  });
 }

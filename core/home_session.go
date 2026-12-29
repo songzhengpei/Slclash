@@ -151,20 +151,49 @@ func (h *homeAdapter) probe(ctx context.Context, live *homeSession) {
 	}
 }
 
-func (h *homeAdapter) retry() string {
+func (h *homeAdapter) wakeProbe() (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.live == nil || h.live.target.DstPort == 0 {
-		return h.status
+	if h.live == nil {
+		return h.status, false
 	}
-	if h.status != "connecting" {
+	if h.live.target.DstPort != 0 && h.status != "connecting" {
 		h.status = "connecting"
 		select {
 		case h.live.wake <- struct{}{}:
 		default:
 		}
 	}
-	return h.status
+	return h.status, true
+}
+
+func (h *homeAdapter) retry() string {
+	status, active := h.wakeProbe()
+	if active {
+		go func() {
+			defer func() {
+				_ = recover()
+			}()
+			outbound.NotifyTailscaleNetworkChanged(true)
+		}()
+	}
+	return status
+}
+
+func resolveHomeDialerProxy(name, self string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || name == self {
+		return ""
+	}
+	switch strings.ToUpper(name) {
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS":
+		return ""
+	}
+	p := tunnel.Proxies()[name]
+	if p == nil || isHomeProxy(p) {
+		return ""
+	}
+	return name
 }
 
 func identityID() string {
@@ -234,8 +263,13 @@ func (h *homeAdapter) startWith(enroll bool, create homeConstructor) string {
 		h.status = "login"
 		return h.status
 	}
+	dialerProxy := resolveHomeDialerProxy(h.binding.DialerProxy, h.Name())
 	opt := outbound.TailscaleOption{Name: h.Name(), Hostname: s.Hostname, UDP: true,
 		StateDir: filepath.Join(homeRoot(), "node-"+id), AcceptRoutes: &h.subnets}
+	if dialerProxy != "" {
+		opt.DialerProxy = dialerProxy
+		opt.TunnelForAPI = tunnel.Tunnel
+	}
 	ts, inspect, err := create(opt)
 	if err != nil {
 		if fresh {
@@ -305,7 +339,7 @@ func homeNetworkChanged() {
 	runLock.Lock()
 	defer runLock.Unlock()
 	if h := currentGroups.home; h != nil && isRunning && tunnel.Mode() == tunnel.Rule {
-		h.retry()
+		h.wakeProbe()
 	}
 }
 

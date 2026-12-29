@@ -31,22 +31,36 @@ var homeRanges = []netip.Prefix{
 }
 
 type homeBinding struct {
-	Revision string
-	Scope    string
-	Targets  []string
+	Revision    string
+	Scope       string
+	Targets     []string
+	DialerProxy string `json:"dialerProxy,omitempty"`
 }
 
 type homeSettings struct {
-	Revision     string
-	Enabled      bool
-	Hostname     string
-	Targets      []string
-	ProbeHost    string
-	ProbePort    uint16
-	Scopes       []string
-	AllProfiles  bool
-	AllowSubnets *bool
-	HomeWifi     *homeWifi
+	Revision      string
+	Enabled       bool
+	Hostname      string
+	Targets       []string
+	ProbeHost     string
+	ProbePort     uint16
+	Scopes        []string
+	AllProfiles   bool
+	AllowSubnets  *bool
+	HomeWifi      *homeWifi
+	DialerProxies map[string]string `json:"dialerProxies,omitempty"`
+}
+
+func validHomeDialerProxy(name string) bool {
+	if len(name) > 256 {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (s homeSettings) activeTargets() []string {
@@ -116,7 +130,9 @@ func (b homeBinding) settings() (homeSettings, error) {
 	buf, err := os.ReadFile(filepath.Join(homeRoot(), "settings.json"))
 	if err != nil || json.Unmarshal(buf, &s) != nil || !s.Enabled || s.Revision != b.Revision ||
 		(!s.AllProfiles && !slices.Contains(s.Scopes, b.Scope)) || !slices.Equal(s.activeTargets(), b.Targets) ||
-		!homeLabel.MatchString(s.Hostname) || (s.ProbeHost != "" && s.ProbePort == 0) {
+		!homeLabel.MatchString(s.Hostname) || (s.ProbeHost != "" && s.ProbePort == 0) ||
+		!validHomeDialerProxy(b.DialerProxy) ||
+		strings.TrimSpace(b.DialerProxy) != strings.TrimSpace(s.DialerProxies[b.Scope]) {
 		return s, errHome
 	}
 	// A reused numeric profile id must not inherit the previous source's grant.
@@ -179,7 +195,7 @@ func prepareHome(buf []byte, cfg *config.Config) (*homeAdapter, error) {
 	line, _, _ := bytes.Cut(buf[len(homeHeader):], []byte("\n"))
 	raw, err := base64.URLEncoding.DecodeString(strings.TrimSpace(string(line)))
 	var b homeBinding
-	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) > 64 {
+	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) > 64 || !validHomeDialerProxy(b.DialerProxy) {
 		return nil, errHome
 	}
 	name := "sl-home-" + b.Revision

@@ -74,9 +74,11 @@ private class ObservedNetworkState {
     var ipv4List: List<String> = emptyList(); private set
     var ipv4Gateways: List<String> = emptyList(); private set
     var outboundAddresses: Set<String> = emptySet(); private set
+    var interfaceName: String = ""; private set
     val validation = NetworkValidationTracker()
     fun isAvailable(): Boolean = losingMs < System.currentTimeMillis()
     fun observeLink(properties: LinkProperties?) {
+        interfaceName = properties?.interfaceName?.trim().orEmpty()
         val addresses = properties?.linkAddresses.orEmpty().map { it.address }
         val gateways = properties?.routes.orEmpty().filter { it.isDefaultRoute }.mapNotNull { it.gateway }
         ipv4List = addresses.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
@@ -317,7 +319,16 @@ object NetworkObserver {
         }
         val internetCandidates = networkInfos.asSequence()
             .filter { (net, info) -> info.isAvailable() && info.outboundAddresses.isNotEmpty() && isGeneralPurposeNetwork(net) }
-            .map { (net, info) -> OutboundNetworkPath(net.networkHandle, networkTransport(net), info.outboundAddresses, info.validation.state) }
+            .map { (net, info) ->
+                OutboundNetworkPath(
+                    networkId = net.networkHandle,
+                    transport = networkTransport(net),
+                    addresses = info.outboundAddresses,
+                    validation = info.validation.state,
+                    interfaceName = info.interfaceName,
+                    defaultGateway = info.ipv4Gateways.firstOrNull().orEmpty(),
+                )
+            }
         val nextPath = selectOutboundNetwork(internetCandidates, defaultInternetNetwork?.networkHandle ?: connectivity?.activeNetwork?.networkHandle)
         val dnsPrimary = if (nextPath != null) networkInfos.entries.firstOrNull { it.key.networkHandle == nextPath.networkId }
         else networkInfos.asSequence().filter { it.value.isAvailable() && isGeneralPurposeNetwork(it.key) }
@@ -334,8 +345,22 @@ object NetworkObserver {
         )
         latestSnapshot = snapshot
         dnsUpdates.update(nextPath, dnsPrimary?.key?.networkHandle, dnsList)?.let { change ->
-            Core.updateDNS(change.servers, change.networkChanged)
-            Phase4Mark.emit("core_update_dns", mapOf("dns_count" to dnsUpdates.serverCount, "dns_known" to (dnsList != null), "dns_replaced" to (change.servers != null), "path_changed" to change.networkChanged))
+            Core.updateDNS(
+                change.servers,
+                change.networkChanged,
+                change.defaultInterface,
+                change.defaultGateway,
+            )
+            Phase4Mark.emit(
+                "core_update_dns",
+                mapOf(
+                    "dns_count" to dnsUpdates.serverCount,
+                    "dns_known" to (dnsList != null),
+                    "dns_replaced" to (change.servers != null),
+                    "path_changed" to change.networkChanged,
+                    "default_interface_known" to change.defaultInterface.isNotEmpty(),
+                ),
+            )
         }
         updateUnderlyingMode(nextPath)
         physicalListeners.forEach { runCatching { it(snapshot) } }
