@@ -8,6 +8,7 @@ import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 
 import 'package:fl_clash/widgets/sheet_glass_controls.dart';
+import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';

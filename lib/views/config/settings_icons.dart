@@ -19,13 +19,6 @@ class _SettingsIcon extends CustomPainter {
         canvas.drawLine(Offset(x, y), Offset(u, v), pen);
     void circle(double x, double y, double r) =>
         canvas.drawCircle(Offset(x, y), r, pen);
-    void box(double x, double y, double w, double h) => canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(x, y, w, h),
-        const Radius.circular(2),
-      ),
-      pen,
-    );
     switch (glyph) {
       case SettingsGlyph.run:
         circle(10, 10, 8);

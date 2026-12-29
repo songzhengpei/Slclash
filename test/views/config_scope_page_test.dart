@@ -12,6 +12,7 @@ import 'package:fl_clash/views/config/config_dialogs.dart';
 import 'package:fl_clash/views/config/config_field_tile.dart';
 import 'package:fl_clash/views/config/config_override_actions.dart';
 import 'package:fl_clash/views/config/config_scope_page.dart';
+import 'package:fl_clash/widgets/dialog.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
