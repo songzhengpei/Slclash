@@ -162,6 +162,18 @@ void main() {
       expect(parseGoogleReportMapping('').ip, isNull);
       expect(parseGoogleReportMapping('no arrow here').ip, isNull);
       expect(parseGoogleReportMapping('=> 1.2.3.4').ip, isNull);
+      expect(parseGoogleReportMapping('dead => 1.2.3.4').ip, isNull);
+    });
+
+    test('Google report_mapping parser accepts IPv6 with or without brackets', () {
+      expect(
+        parseGoogleReportMapping('2a00:1450:4001:828::200e => tzfraa-cd').ip,
+        '2a00:1450:4001:828::200e',
+      );
+      expect(
+        parseGoogleReportMapping('[2606:4700:4700::1111] => google').ip,
+        '2606:4700:4700::1111',
+      );
     });
   });
 
@@ -259,6 +271,55 @@ void main() {
       );
       expect(info, isNull);
     });
+
+    test(
+      'survives core lookup error/tag and falls back past 429 rate limits',
+      () async {
+        final hits = <String>[];
+        final geo = ExplicitIpGeoLookup(
+          httpGet: ({
+            required Uri uri,
+            required Duration timeout,
+            int? mixedPort,
+            Map<String, String> headers = const {},
+            bool readBody = false,
+            DiagnosticsOnHeaders? onHeaders,
+          }) async {
+            hits.add(uri.host);
+            if (uri.host == 'ipapi.co' || uri.host == 'ipinfo.io') {
+              return const DiagnosticsHttpResponse(
+                headerMs: 5,
+                statusCode: 429,
+                body: '{"error":true}',
+              );
+            }
+            if (uri.host == 'ipwho.is') {
+              return const DiagnosticsHttpResponse(
+                headerMs: 5,
+                statusCode: 200,
+                body: '{"success":false,"message":"limit"}',
+              );
+            }
+            if (uri.host == 'api.ip.sb') {
+              return const DiagnosticsHttpResponse(
+                headerMs: 5,
+                statusCode: 200,
+                body: '{"country_code":"tw"}',
+              );
+            }
+            return null;
+          },
+        );
+        final info = await geo.lookupCountryForIp(
+          '34.80.1.1',
+          generation: 1,
+          currentGeneration: () => 1,
+          coreLookup: (_) async => throw StateError('ipc error'),
+        );
+        expect(info?.countryCode, 'TW');
+        expect(hits, ['ipapi.co', 'ipinfo.io', 'ipwho.is', 'api.ip.sb']);
+      },
+    );
   });
 
   group('store / generation', () {
@@ -491,6 +552,79 @@ void main() {
         NetworkDiagnosticCountrySource.googleReportMapping,
       );
     });
+
+    test(
+      'YouTube falls back to core chain heuristic when mapping fails over proxy',
+      () async {
+        final session = NetworkDiagnosticsSession(
+          httpGet: _scriptedHttp([], evidenceStatus: 503),
+          capture: () => _FakeCapture(
+            _tracker(
+              host: 'www.youtube.com',
+              chains: ['🇯🇵 JP-Node', 'YouTube'],
+            ),
+          ),
+        );
+        await session.refresh(
+          mixedPort: 7890,
+          routeChange: false,
+          reason: 'yt_fallback',
+        );
+        final yt = session.store.states['YouTube']!;
+        expect(yt.latencyMs, 74);
+        expect(yt.countryCode, 'JP');
+        expect(yt.routeName, '🇯🇵 JP-Node');
+        expect(
+          yt.countrySource,
+          NetworkDiagnosticCountrySource.coreChainHeuristic,
+        );
+        expect(yt.countryConfidence, NetworkDiagnosticConfidence.low);
+      },
+    );
+
+    test(
+      'YouTube does not fabricate heuristic flag when probe timed out or direct',
+      () async {
+        final session = NetworkDiagnosticsSession(
+          httpGet: ({
+            required Uri uri,
+            required Duration timeout,
+            int? mixedPort,
+            Map<String, String> headers = const {},
+            bool readBody = false,
+            DiagnosticsOnHeaders? onHeaders,
+          }) async {
+            if (uri.toString().contains('youtube.com/generate_204') ||
+                uri.toString().contains('report_mapping')) {
+              return null;
+            }
+            return _scriptedHttp([])(
+              uri: uri,
+              timeout: timeout,
+              mixedPort: mixedPort,
+              headers: headers,
+              readBody: readBody,
+              onHeaders: onHeaders,
+            );
+          },
+          capture: () => _FakeCapture(
+            _tracker(
+              host: 'www.youtube.com',
+              chains: ['🇯🇵 JP-Node', 'YouTube'],
+            ),
+          ),
+        );
+        await session.refresh(
+          mixedPort: 7890,
+          routeChange: false,
+          reason: 'yt_timeout',
+        );
+        final yt = session.store.states['YouTube']!;
+        expect(yt.latencyMs, isNull);
+        expect(yt.countryCode, isNull);
+        expect(yt.countrySource, NetworkDiagnosticCountrySource.unknown);
+      },
+    );
 
     test('live snapshot runs after headers and before HTTP release', () async {
       final order = <String>[];
