@@ -159,7 +159,11 @@ void main() {
       expect(find.text('YAML'), findsNothing);
       expect(find.byTooltip('查看生效 YAML'), findsOneWidget);
       expect(find.byType(ConfigSourceBadge), findsNothing);
-      expect(find.byType(ConfigEmphasisGroup), findsOneWidget);
+      expect(find.byType(ConfigEmphasisGroup), findsWidgets);
+      expect(
+        tester.getTopLeft(find.text('Fake-IP 设置')).dx,
+        closeTo(tester.getTopLeft(find.text('解析模式')).dx, 0.5),
+      );
 
       await tester.drag(find.byType(ListView), const Offset(0, -590));
       await tester.pumpAndSettle();
@@ -206,7 +210,7 @@ void main() {
     );
     expect(
       tester
-          .widget<ConfigEmphasisGroup>(find.byType(ConfigEmphasisGroup))
+          .widget<ConfigEmphasisGroup>(find.byType(ConfigEmphasisGroup).first)
           .dimmed,
       isTrue,
     );
@@ -215,7 +219,7 @@ void main() {
     expect(c.read(configOverridesProvider).profiles, isEmpty);
     expect(
       tester
-          .widget<ConfigEmphasisGroup>(find.byType(ConfigEmphasisGroup))
+          .widget<ConfigEmphasisGroup>(find.byType(ConfigEmphasisGroup).first)
           .dimmed,
       isFalse,
     );
