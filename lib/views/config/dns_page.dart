@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_dialogs.dart';
 import 'config_field_tile.dart';
+import 'config_hierarchy.dart';
 import 'config_scope_page.dart';
 import 'dns_editors.dart';
 
@@ -56,7 +57,7 @@ class DnsPage extends ConsumerWidget {
       context: context,
       config: config,
       shared: data.shared.config,
-      global: data.all,
+      global: false,
       modified: modified,
       save: data.save,
       reset: reset,
@@ -81,20 +82,22 @@ class DnsPage extends ConsumerWidget {
         )
         .toSet();
     final mode = config.field<String>(['dns', 'enhanced-mode']);
-
     final displayedMode = data.display(mode);
-    final enable = data.common('dns.enable');
+    final enabledField = config.field<bool>(['dns', 'enable']);
+    final dnsEnabled = data.display(enabledField);
+
     Widget toggle(String name, String title) {
-      final scope = name == 'enable' ? enable : data;
-      final field = scope.config.field<bool>(['dns', name]);
+      final field = config.field<bool>(['dns', name]);
       final key = 'dns.$name';
       return ConfigSwitchTile(
         title: title,
         source: field.source,
-        readOnly: scope.readOnly,
-        value: scope.display(field),
-        onChanged: (value) => scope.save({key: value}),
-        onReset: scope.reset(key),
+        readOnly: data.readOnly,
+        onReadOnlyTap: data.onReadOnlyTap,
+        value: data.display(field),
+        onChanged: (value) => data.save({key: value}),
+        onReset: data.reset(key),
+        resetLabel: data.resetLabel,
       );
     }
 
@@ -119,6 +122,7 @@ class DnsPage extends ConsumerWidget {
             ? null
             : source,
         readOnly: data.readOnly,
+        onReadOnlyTap: data.onReadOnlyTap,
         onView: () => view({
           key: values,
           if (lazy != null && data.display(lazy) != null)
@@ -126,6 +130,7 @@ class DnsPage extends ConsumerWidget {
         }),
         onTap: () => edit.servers(key, title),
         onReset: data.reset(key),
+        resetLabel: data.resetLabel,
       );
     }
 
@@ -139,75 +144,98 @@ class DnsPage extends ConsumerWidget {
             : t('${values.length} 条', '${values.length}'),
         source: field.source,
         readOnly: data.readOnly,
+        onReadOnlyTap: data.onReadOnlyTap,
         onView: () => view({key: values}),
         onTap: () => edit.mapping(key, title),
         onReset: data.reset(key),
+        resetLabel: data.resetLabel,
       );
     }
 
+    final useHosts = data.display(config.field<bool>(['dns', 'use-hosts']));
+    final hostsValues = data.display(
+      config.field<Map<String, dynamic>>(['hosts']),
+    );
     return [
-      if (!data.all)
-        ConfigSection.general(t('通用设置', 'General settings'), [
-          if (enable.all) toggle('enable', t('启用 DNS', 'Enable DNS')),
-          appendDns,
-        ]),
-      if (data.all || data.hasProfile)
-        ConfigSection(
-          data.all
-              ? t('共用解析配置', 'Shared DNS settings')
-              : t('订阅配置', 'Profile settings'),
-          [
-            if (data.all || !enable.all)
-              toggle('enable', t('启用 DNS', 'Enable DNS')),
-            ConfigSelectTile(
-              title: t('解析模式', 'DNS mode'),
-              value: switch (displayedMode) {
-                'fake-ip' => 'Fake-IP',
-                'redir-host' => 'Redir-Host',
-                _ => displayedMode,
-              },
-              source: mode.source,
-              readOnly: data.readOnly,
-              onTap: edit.mode,
-              onReset: data.reset('dns.enhanced-mode'),
+      ConfigSection.general(t('本机增强', 'Device enhancement'), [appendDns]),
+      if (data.hasProfile)
+        data.profileSection(
+          context,
+          title: t('订阅 DNS 配置', 'Profile DNS settings'),
+          rows: [
+            toggle('enable', t('启用 DNS', 'Enable DNS')),
+            ConfigEmphasisGroup(
+              dimmed: !dnsEnabled,
+              children: [
+                ConfigSelectTile(
+                  title: t('解析模式', 'DNS mode'),
+                  value: switch (displayedMode) {
+                    'fake-ip' => 'Fake-IP',
+                    'redir-host' => 'Redir-Host',
+                    _ => displayedMode,
+                  },
+                  source: mode.source,
+                  readOnly: data.readOnly,
+                  onReadOnlyTap: data.onReadOnlyTap,
+                  onTap: edit.mode,
+                  onReset: data.reset('dns.enhanced-mode'),
+                  resetLabel: data.resetLabel,
+                ),
+                if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
+                  ConfigNestedGroup(
+                    children: [
+                      ConfigSelectTile(
+                        title: t('Fake-IP 设置', 'Fake-IP settings'),
+                        source: fakeSource.contains(FieldSource.profileOverride)
+                            ? FieldSource.profileOverride
+                            : fakeSource.firstOrNull,
+                        readOnly: data.readOnly,
+                        onReadOnlyTap: data.onReadOnlyTap,
+                        onView: () => view({
+                          for (final key in fakeKeys)
+                            if (config.field<dynamic>(key.split('.')).value !=
+                                null)
+                              key: data.display(
+                                config.field<dynamic>(key.split('.')),
+                              ),
+                        }),
+                        onTap: edit.fakeIp,
+                        onReset:
+                            fakeEdits.isEmpty ? null : () => reset(fakeEdits),
+                        resetLabel: data.resetLabel,
+                      ),
+                    ],
+                  ),
+                toggle('ipv6', t('IPv6 解析', 'IPv6 DNS')),
+                if (!data.readOnly)
+                  ConfigSelectTile(
+                    title: t('套用常用预设', 'Apply preset'),
+                    onTap: edit.presets,
+                  ),
+                servers('nameserver', t('默认 DNS', 'Default nameservers')),
+                servers('fallback', t('备用 DNS', 'Fallback nameservers')),
+                servers('default-nameserver', t('基础 DNS', 'Bootstrap DNS')),
+                servers(
+                  'proxy-server-nameserver',
+                  t('节点域名 DNS', 'Proxy server nameservers'),
+                ),
+                mapping(
+                  'dns.nameserver-policy',
+                  t('域名解析策略', 'Nameserver policy'),
+                ),
+                toggle('use-hosts', t('启用自定义 Hosts', 'Use custom hosts')),
+                if (useHosts || hostsValues.isNotEmpty || modified.contains('hosts'))
+                  ConfigNestedGroup(
+                    dimmed: !useHosts,
+                    children: [
+                      mapping('hosts', t('自定义 Hosts', 'Custom hosts')),
+                    ],
+                  ),
+                toggle('respect-rules', t('遵循分流规则', 'Respect rules')),
+                toggle('prefer-h3', t('优先 HTTP/3', 'Prefer HTTP/3')),
+                toggle('use-system-hosts', t('启用系统 Hosts', 'Use system hosts')),
+              ],
             ),
-            if (displayedMode == 'fake-ip' || fakeEdits.isNotEmpty)
-              ConfigSelectTile(
-                title: t('Fake-IP 设置', 'Fake-IP settings'),
-                source: fakeSource.contains(FieldSource.profileOverride)
-                    ? FieldSource.profileOverride
-                    : fakeSource.firstOrNull,
-                readOnly: data.readOnly,
-                onView: () => view({
-                  for (final key in fakeKeys)
-                    if (config.field<dynamic>(key.split('.')).value != null)
-                      key: data.display(config.field<dynamic>(key.split('.'))),
-                }),
-                onTap: edit.fakeIp,
-                onReset: fakeEdits.isEmpty ? null : () => reset(fakeEdits),
-              ),
-            toggle('ipv6', t('IPv6 解析', 'IPv6 DNS')),
-            if (!data.readOnly)
-              ConfigSelectTile(
-                title: t('套用常用预设', 'Apply preset'),
-                onTap: edit.presets,
-              ),
-            servers('nameserver', t('默认 DNS', 'Default nameservers')),
-            servers('fallback', t('备用 DNS', 'Fallback nameservers')),
-            servers('default-nameserver', t('基础 DNS', 'Bootstrap DNS')),
-            servers(
-              'proxy-server-nameserver',
-              t('节点域名 DNS', 'Proxy server nameservers'),
-            ),
-            mapping(
-              'dns.nameserver-policy',
-              t('域名解析策略', 'Nameserver policy'),
-            ),
-            mapping('hosts', t('自定义 Hosts', 'Custom hosts')),
-            toggle('respect-rules', t('遵循分流规则', 'Respect rules')),
-            toggle('prefer-h3', t('优先 HTTP/3', 'Prefer HTTP/3')),
-            toggle('use-hosts', t('启用自定义 Hosts', 'Use custom hosts')),
-            toggle('use-system-hosts', t('启用系统 Hosts', 'Use system hosts')),
           ],
         ),
     ];

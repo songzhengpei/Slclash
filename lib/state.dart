@@ -170,12 +170,34 @@ class GlobalState {
 
     final profiles = await database.profilesDao.query().get();
     StartupTrace.mark('database_profiles');
+    var migratedOverrides = migratedConfig.configOverrides;
+    if (migratedOverrides.hasLegacyGlobalKeys && profiles.isNotEmpty) {
+      final home = await appPath.homeDirPath;
+      final scopes = <String>[];
+      var allSettled = true;
+      for (final profile in profiles) {
+        try {
+          final existing = await readProfileOwner(home, profile.id);
+          final owner = existing ?? await captureProfileOwner(home, profile.id);
+          scopes.add(profileScopeKey(profile.id, owner));
+        } catch (_) {
+          allSettled = false;
+          break;
+        }
+      }
+      if (allSettled) {
+        migratedOverrides = migratedOverrides.migrateLegacyGlobalToScopes(
+          scopes,
+        );
+      }
+    }
     final config = migratedConfig.copyWith(
       currentProfileId: resolveStartupProfileId(
         migratedConfig.currentProfileId,
         profiles,
       ),
       themeProps: normalizeThemeProps(migratedConfig.themeProps),
+      configOverrides: migratedOverrides,
     );
     if (config != migratedConfig) {
       await preferences.saveConfig(config);

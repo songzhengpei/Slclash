@@ -67,14 +67,15 @@ Future<ProviderContainer> _mount(
 
 void main() {
   testWidgets(
-    'single Android settings card retains six independent switches',
+    'Android settings are organized into three semantic groups with six switches',
     (tester) async {
       final c = await _mount(tester, page: const ApplicationSettingView());
       final groups = find.byType(SurgeListSurface);
-      expect(groups, findsOneWidget);
-      expect(find.text('启动与显示'), findsNothing);
-      expect(find.text('连接与维护'), findsNothing);
-      final labels = AppLocalizations.of(tester.element(groups));
+      expect(groups, findsNWidgets(3));
+      expect(find.text('启动与后台'), findsOneWidget);
+      expect(find.text('连接与统计'), findsOneWidget);
+      expect(find.text('更新'), findsOneWidget);
+      final labels = AppLocalizations.of(tester.element(groups.first));
       for (final title in [
         '打开应用时启动代理',
         labels.exclude,
@@ -83,10 +84,7 @@ void main() {
         labels.onlyStatisticsProxy,
         labels.autoCheckUpdate,
       ]) {
-        expect(
-          find.descendant(of: groups, matching: find.text(title)),
-          findsOneWidget,
-        );
+        expect(find.text(title), findsOneWidget);
       }
       expect(find.text(labels.minimizeOnExit), findsNothing);
       expect(find.text(labels.tabAnimation), findsNothing);

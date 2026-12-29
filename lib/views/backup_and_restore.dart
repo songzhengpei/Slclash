@@ -321,7 +321,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
           ],
         ),
         ToolDetailGroup(
-          title: zh ? '恢复选项' : 'Restore options',
+          title: zh ? '重置与危险操作' : 'Reset & danger zone',
           children: [
             ToolDetailRow(
               ToolSymbol.reset,

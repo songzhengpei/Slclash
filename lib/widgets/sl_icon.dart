@@ -487,6 +487,13 @@ bool _paintAction(
       path(const [2.5, 7, 2.5, 21.5, 17, 21.5]);
       line(10, 8, 17, 8);
       line(10, 12, 15, 12);
+    case SurgeIcons.yamlSource:
+      box(4, 2.5, 20, 21.5, 3);
+      line(7.5, 7.5, 14, 7.5);
+      dot(8, 12, 0.95);
+      line(11.2, 12, 16.5, 12);
+      dot(8, 16.5, 0.95);
+      line(11.2, 16.5, 15, 16.5);
     default:
       return false;
   }

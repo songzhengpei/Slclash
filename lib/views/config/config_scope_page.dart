@@ -11,8 +11,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_dialogs.dart';
-import 'config_field_tile.dart';
+import 'config_hierarchy.dart';
 import 'config_override_actions.dart';
+
+export 'config_hierarchy.dart' show ConfigSection;
 
 class ConfigScope {
   const ConfigScope(
@@ -23,6 +25,9 @@ class ConfigScope {
     this.save, {
     required this.hasProfile,
     this.readOnly = false,
+    this.profileLabel,
+    this.onToggleEdit,
+    this.onReadOnlyTap,
     ConfigScope? shared,
   }) : _shared = shared;
 
@@ -30,17 +35,49 @@ class ConfigScope {
   final bool all, hasProfile, readOnly;
   final Set<String> modified;
   final ValueChanged<Map<String, dynamic>> save;
+  final String? profileLabel;
+  final ValueChanged<bool>? onToggleEdit;
+  final VoidCallback? onReadOnlyTap;
   final ConfigScope? _shared;
   ConfigScope get shared => _shared ?? this;
-  ConfigScope common(String key) =>
-      all || modified.contains(key) ? this : shared;
+
   T display<T>(EffectiveField<T> field) => readOnly
       ? field.sourceValue ?? field.configuredValue
       : field.configuredValue;
 
-  String get resetLabel => all ? '清除覆写' : '恢复原值';
+  String get resetLabel => all ? '清除覆写' : '恢复订阅默认';
   VoidCallback? reset(String key) =>
       !readOnly && modified.contains(key) ? () => save({key: null}) : null;
+
+  /// Picks the active scope for a whitelisted global key without moving rows
+  /// between groups. Existing legacy profile overrides stay editable in place.
+  ConfigScope globalFieldScope(String key) =>
+      !all && modified.contains(key) ? this : shared;
+
+  String profileScopeCaption(BuildContext context) {
+    final name = profileLabel?.trim() ?? '';
+    return name.isEmpty
+        ? settingsText(context, '仅当前订阅', 'Current profile only')
+        : settingsText(context, '仅当前订阅 · $name', 'Current profile · $name');
+  }
+
+  /// Section header for profile-scoped overrides: displays static scope text
+  /// and an inline edit toggle instead of locking controls from another group.
+  Widget profileSection(
+    BuildContext context, {
+    required String title,
+    required List<Widget> rows,
+    bool alwaysEditable = false,
+  }) {
+    return ConfigSection(
+      title,
+      rows,
+      subtitle: hasProfile ? profileScopeCaption(context) : null,
+      trailing: hasProfile && !alwaysEditable && onToggleEdit != null
+          ? ProfileEditToggle(editing: !readOnly, onChanged: onToggleEdit!)
+          : null,
+    );
+  }
 }
 
 class ConfigScopePage extends ConsumerStatefulWidget {
@@ -50,14 +87,12 @@ class ConfigScopePage extends ConsumerStatefulWidget {
     required this.keys,
     required this.builder,
     this.yaml,
-    this.showShared = true,
-    this.sharedOnly = false,
     this.profileAlwaysEditable = false,
   });
 
   final String title;
   final Set<String> keys;
-  final bool showShared, sharedOnly, profileAlwaysEditable;
+  final bool profileAlwaysEditable;
   final List<Widget> Function(BuildContext context, ConfigScope data) builder;
   final String Function(EffectiveConfig effective, bool all)? yaml;
 
@@ -139,7 +174,6 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
             _unlocked.contains((id, owner)));
     final surge = SurgeTheme.of(context);
     String t(String zh, String en) => settingsText(context, zh, en);
-    final sharedTitle = t('共用覆写', 'Shared overrides');
 
     bool current() {
       if (!ready ||
@@ -183,6 +217,15 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
       );
     }
 
+    void notifyReadOnly() {
+      showSettingsMessage(
+        t(
+          '当前为只读预览，请在分组标题栏开启「编辑」',
+          'Read-only preview. Turn on Edit in this section header first.',
+        ),
+      );
+    }
+
     Future<void> toggle(bool enable) async {
       if (id == null || _closing || !current()) return;
       final identity = (id, owner);
@@ -196,8 +239,8 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
       final plan = PageOverrideReset(edits, owner, widget.keys);
       final names = plan.yamlKeys.toList()..sort();
       final message = t(
-        '将清除当前订阅本页的 ${modified.length} 项修改，恢复继承。共用与本机设置保留。',
-        'Remove ${modified.length} changes for this profile on this page? Shared and device settings are kept.',
+        '将清除当前订阅本页的 ${modified.length} 项修改，恢复订阅默认。全局与本机设置保留。',
+        'Remove ${modified.length} changes for this profile on this page? Global and device settings are kept.',
       );
       _closing = true;
       try {
@@ -206,12 +249,12 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
           child: Builder(
             builder: (dialog) => CommonDialog(
               title: t(
-                '关闭${widget.title}覆写？',
+                '关闭${widget.title}编辑？',
                 'Disable ${widget.title} overrides?',
               ),
               actions: configDialogActions(
                 dialog,
-                confirm: t('关闭覆写', 'Disable'),
+                confirm: t('恢复默认', 'Restore defaults'),
                 onSave: () => Navigator.pop(dialog, true),
               ),
               child: Text(
@@ -251,6 +294,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         modifiedConfigKeys(edits, true, owner, widget.keys),
         (changes) => save(true, changes),
         hasProfile: id != null,
+        profileLabel: profile?.label,
       );
       final local = ConfigScope(
         effective,
@@ -261,27 +305,11 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         shared: global,
         hasProfile: id != null,
         readOnly: !unlocked,
+        profileLabel: profile?.label,
+        onToggleEdit: id == null || widget.profileAlwaysEditable ? null : toggle,
+        onReadOnlyTap: id == null || unlocked ? null : notifyReadOnly,
       );
-      final content = widget.builder(
-        context,
-        widget.sharedOnly ? global : local,
-      );
-      if (id == null || widget.sharedOnly || widget.profileAlwaysEditable) {
-        return content;
-      }
-      final first = content.firstOrNull;
-      final general = first is ConfigSection && first.general ? first : null;
-      return [
-        ConfigSection.general(general?.title ?? t('通用设置', 'General settings'), [
-          ConfigSwitchTile(
-            title: t('开启订阅覆写', 'Enable profile overrides'),
-            value: unlocked,
-            onChanged: toggle,
-          ),
-          ...?general?.rows,
-        ]),
-        ...content.skip(general == null ? 0 : 1),
-      ];
+      return widget.builder(context, local);
     }
 
     return CommonScaffold(
@@ -296,14 +324,13 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         ),
         title: FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(
-            widget.sharedOnly ? sharedTitle : widget.title,
-            style: context.typography.appBarTitle,
-          ),
+          child: Text(widget.title, style: context.typography.appBarTitle),
         ),
         actions: [
-          if (widget.yaml != null && profile != null && !widget.sharedOnly)
-            TextButton(
+          if (widget.yaml != null && profile != null)
+            SlAppBarIconButton(
+              icon: SurgeIcons.yamlSource,
+              tooltip: t('查看生效 YAML', 'View effective YAML'),
               onPressed: ready
                   ? () => globalState.showCommonDialog<void>(
                       context: context,
@@ -312,31 +339,6 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
                       ),
                     )
                   : null,
-              child: const SizedBox(
-                width: 44,
-                child: FittedBox(fit: BoxFit.scaleDown, child: Text('YAML')),
-              ),
-            ),
-          if (widget.showShared && !widget.sharedOnly)
-            TextButton(
-              onPressed: () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ConfigScopePage(
-                    title: widget.title,
-                    keys: widget.keys,
-                    builder: widget.builder,
-                    sharedOnly: true,
-                  ),
-                ),
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 88),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(sharedTitle),
-                ),
-              ),
             ),
           const SizedBox(width: 6),
         ],
@@ -350,8 +352,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         ),
         children: [
           if (ready)
-            for (final row in sections(effective, inherited))
-              IgnorePointer(ignoring: false, child: row)
+            for (final row in sections(effective, inherited)) row
           else if (keepRows)
             for (final row in sections(retained.actual, retained.inherited))
               IgnorePointer(child: row),
@@ -367,50 +368,6 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
             ),
         ],
       ),
-    );
-  }
-}
-
-class ConfigSection extends StatelessWidget {
-  const ConfigSection(this.title, this.rows, {super.key}) : general = false;
-  const ConfigSection.general(this.title, this.rows, {super.key})
-    : general = true;
-  final bool general;
-  final String title;
-  final List<Widget> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 16, 0, 7),
-          child: Text(
-            title,
-            style: context.typography.sectionTitle.copyWith(
-              color: surge.textSecondary,
-            ),
-          ),
-        ),
-        SurgeListSurface(
-          child: Column(
-            children: [
-              for (final (i, row) in rows.indexed) ...[
-                if (i > 0)
-                  Divider(
-                    height: 0,
-                    indent: 16,
-                    thickness: surge.spacing.hairline,
-                    color: surge.separator,
-                  ),
-                row,
-              ],
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

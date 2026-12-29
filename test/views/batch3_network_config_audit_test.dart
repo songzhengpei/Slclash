@@ -245,8 +245,14 @@ void main() {
       expect(find.text('Use config'), findsOneWidget);
     });
 
-    testWidgets('ResourcesView lists 4 Geo items and saves valid edited URL', (tester) async {
-      final container = await _mountPage(tester, const ResourcesView(), overrides: _resourceOverrides());
+    testWidgets('ResourcesView lists 4 Geo items, shows auto-update summary, and saves valid edited URL', (tester) async {
+      final binding = ResourceUpdateBinding(
+        plan: ResourceUpdatePlan(read: (_) async => null, write: (_, _) async => true),
+        update: (_, _) async => '',
+      );
+      final container = await _mountPage(tester, ResourcesView(updates: binding), overrides: _resourceOverrides());
+      expect(find.text('自动更新'), findsOneWidget);
+      expect(find.text('每 7 天'), findsOneWidget);
       for (final label in ['GEOIP', 'GEOSITE', 'MMDB', 'ASN']) {
         expect(find.text(label), findsOneWidget);
       }
@@ -387,7 +393,9 @@ void main() {
     testWidgets('STAB-020: DnsPage and config dialogs render localized English labels in English locale', (tester) async {
       await _mountPage(tester, const DnsPage(), locale: const Locale('en'), overrides: _configPageOverrides());
       for (final en in [
-        'Enable profile overrides',
+        'Device enhancement',
+        'Profile DNS settings',
+        'Current profile · Main',
         'Append system DNS',
         'Enable DNS',
         'DNS mode',
@@ -401,7 +409,7 @@ void main() {
         expect(find.text(zh), findsNothing);
       }
 
-      await _tapAndSettle(tester, find.text('Enable profile overrides'));
+      await _tapAndSettle(tester, find.byTooltip('Edit profile settings'));
       await _tapAndSettle(tester, find.text('Default nameservers'));
       expect(find.text('Add address'), findsOneWidget);
       expect(find.text('Save'), findsOneWidget);

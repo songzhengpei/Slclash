@@ -1,12 +1,12 @@
 import 'package:fl_clash/common/yaml.dart' as codec;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config_field_tile.dart';
 import 'config_scope_page.dart';
@@ -29,18 +29,20 @@ class TrafficRulesPage extends StatelessWidget {
       keys: const {'mode', 'rules'},
       yaml: _yaml,
       builder: (context, data) {
-        final mode = data.common('mode');
+        final modeScope = data.globalFieldScope('mode');
         return [
-          if (mode.all)
-            ConfigSection.general(t('通用设置', 'General settings'), [
-              _ModeCard(mode, live: !data.all && data.hasProfile),
-            ]),
-          if (!data.all && data.hasProfile)
-            ConfigSection(t('订阅配置', 'Profile settings'), [
-              if (!mode.all) _ModeCard(mode),
-              if (data.config.isMinimalNoRules) _DefaultRoute(data),
-              ..._rules(context, data),
-            ]),
+          ConfigSection.general(t('全局代理模式', 'Global proxy mode'), [
+            _ModeCard(modeScope, live: data.hasProfile),
+          ]),
+          if (data.hasProfile)
+            data.profileSection(
+              context,
+              title: t('订阅分流规则', 'Profile routing rules'),
+              rows: [
+                if (data.config.isMinimalNoRules) _DefaultRoute(data),
+                ..._rules(context, data),
+              ],
+            ),
         ];
       },
     );
@@ -69,6 +71,7 @@ class TrafficRulesPage extends StatelessWidget {
         value: count == 0 ? empty : t('$count 条', '$count'),
         source: rules.source,
         onReset: data.reset('rules'),
+        resetLabel: data.resetLabel,
         onTap: viewRules,
       ),
       ConfigSelectTile(
@@ -136,8 +139,6 @@ class _ModeCard extends ConsumerWidget {
             ],
             onChanged: (next) {
               if (next == selected) return;
-              // The main control follows the dashboard. The shared editor must
-              // never clear a profile-specific mode, including a YAML patch.
               if (live) {
                 ref
                     .read(setupActionProvider.notifier)

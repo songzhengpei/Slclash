@@ -167,19 +167,19 @@ class ApplicationSettingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
     return CommonScaffold(
       title: context.appLocalizations.application,
       body: SettingsGroups(
-        titles: const [''],
+        titles: [
+          zh ? '启动与后台' : 'Startup & background',
+          zh ? '连接与统计' : 'Connections & statistics',
+          zh ? '更新' : 'Updates',
+        ],
         groups: const [
-          [
-            AutoRunItem(),
-            HiddenItem(),
-            KeepVpnOnTaskRemovedItem(),
-            CloseConnectionsItem(),
-            UsageItem(),
-            AutoCheckUpdateItem(),
-          ],
+          [AutoRunItem(), HiddenItem(), KeepVpnOnTaskRemovedItem()],
+          [CloseConnectionsItem(), UsageItem()],
+          [AutoCheckUpdateItem()],
         ],
       ),
     );

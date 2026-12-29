@@ -366,7 +366,9 @@ class _AccessViewState extends ConsumerState<AccessView> {
         isLoading: isLoading,
         backgroundColor: SurgeTheme.of(context).background,
         searchState: _search,
-        title: context.appLocalizations.accessControl,
+        title: Localizations.localeOf(context).languageCode == 'zh'
+            ? '分应用代理'
+            : 'Per-app proxy',
         appBarActions: [
           _buildAction(enable: accessControl.enable, hasChanges: hasChanges),
         ],

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config/config_dialogs.dart';
+import 'config/config_hierarchy.dart';
 
 class McpSettingsPage extends ConsumerWidget {
   const McpSettingsPage({super.key});
@@ -33,6 +34,7 @@ class McpSettingsPage extends ConsumerWidget {
     final lan = settings.allowLan;
     final protected = settings.bearerToken.isNotEmpty;
     final port = settings.port;
+    final active = settings.enabled;
     String t(String zh, String en) => settingsText(context, zh, en);
 
     final status = switch (state.status) {
@@ -59,137 +61,190 @@ class McpSettingsPage extends ConsumerWidget {
       }
     }
 
-    Widget toggle(
+    Widget toggleRow(
       String title,
       String? subtitle,
       bool value,
       ValueChanged<bool> change,
     ) {
       return MergeSemantics(
-        // Service errors and LAN address lists can span more than two lines.
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          minTileHeight: subtitle == null ? 52 : 64,
-          title: Text(title, style: rowTitle),
-          subtitle: subtitle == null ? null : Text(subtitle, style: detail),
+        child: Semantics(
+          toggled: value,
           enabled: state.ready,
-          trailing: Switch(
-            value: value,
-            onChanged: state.ready ? change : null,
+          child: InkWell(
+            onTap: state.ready ? () => change(!value) : null,
+            child: Container(
+              constraints: BoxConstraints(minHeight: subtitle == null ? 51 : 62),
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 3,
+                      children: [
+                        Text(title, style: rowTitle),
+                        if (subtitle != null) Text(subtitle, style: detail),
+                      ],
+                    ),
+                  ),
+                  ExcludeSemantics(
+                    child: IgnorePointer(
+                      child: SurgeSwitch(
+                        glass: true,
+                        value: value,
+                        onChanged: state.ready ? change : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          onTap: () => change(!value),
         ),
       );
     }
 
-    Widget edit(String title, String value, {bool secret = false}) {
-      return SurgeListTile(
-        title: title,
-        dense: true,
-        showChevron: true,
-        showDivider: false,
-        enabled: state.ready,
-        trailing: Text(value, style: detail),
-        onTap: () async {
-          final draft = await _edit(
-            context,
-            title,
-            secret ? settings.bearerToken : '$port',
-            secret: secret,
-          );
-          if (draft == null || !context.mounted) return;
-          if (secret) {
-            await controller.update(bearerToken: draft);
-          } else {
-            await controller.update(port: int.parse(draft));
-          }
-        },
+    Widget editRow(String title, String value, {bool secret = false}) {
+      return InkWell(
+        onTap: state.ready
+            ? () async {
+                final draft = await _edit(
+                  context,
+                  title,
+                  secret ? settings.bearerToken : '$port',
+                  secret: secret,
+                );
+                if (draft == null || !context.mounted) return;
+                if (secret) {
+                  await controller.update(bearerToken: draft);
+                } else {
+                  await controller.update(port: int.parse(draft));
+                }
+              }
+            : null,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 51),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          child: Row(
+            spacing: 8,
+            children: [
+              Expanded(child: Text(title, style: rowTitle)),
+              Text(value, style: detail),
+              SlIcon(
+                SurgeIcons.chevronRight,
+                size: 18,
+                color: surge.textSecondary,
+              ),
+            ],
+          ),
+        ),
       );
     }
 
-    final icon = SlIcon(SurgeIcons.copy, size: 19, color: surge.primary);
-    final divider = Divider(
-      height: 0,
-      thickness: surge.spacing.hairline,
-      color: surge.separator,
-      indent: 16,
-    );
+    Widget copyRow({
+      required String title,
+      String? subtitle,
+      String? semanticsLabel,
+      required VoidCallback onTap,
+    }) {
+      return InkWell(
+        onTap: state.ready ? onTap : null,
+        child: Container(
+          constraints: BoxConstraints(minHeight: subtitle == null ? 51 : 62),
+          padding: const EdgeInsets.fromLTRB(16, 10, 14, 10),
+          child: Row(
+            spacing: 12,
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    Text(title, style: rowTitle),
+                    if (subtitle != null)
+                      Text(
+                        subtitle,
+                        semanticsLabel: semanticsLabel,
+                        style: detail,
+                        textDirection: TextDirection.ltr,
+                      ),
+                  ],
+                ),
+              ),
+              SlIcon(SurgeIcons.copy, size: 19, color: surge.primary),
+            ],
+          ),
+        ),
+      );
+    }
+
     return CommonScaffold(
       title: t('MCP 服务', 'MCP service'),
       backgroundColor: surge.background,
       body: ListView(
-        padding: EdgeInsets.only(
-          top: 12,
-          bottom: MediaQuery.paddingOf(context).bottom + 12,
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          32 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          SurgeSection(
-            title: t('连接设置', 'Connection'),
-            children: [
-              toggle(
-                t('启用 MCP 服务', 'Enable MCP'),
-                status,
-                settings.enabled,
-                (value) => controller.update(enabled: value),
-              ),
-              divider,
-              toggle(
-                t('允许局域网访问', 'Allow LAN access'),
-                !lan
-                    ? null
-                    : state.lanIps.isEmpty
-                    ? t('未获取到局域网地址', 'No LAN address available')
-                    : state.lanIps.join(' · '),
-                lan,
-                (value) => controller.update(allowLan: value),
-              ),
-              divider,
-              edit(portTitle, '$port'),
-              divider,
-              edit(
-                tokenTitle,
-                protected ? '••••••' : t('未设置', 'Not set'),
-                secret: true,
-              ),
-            ],
-          ),
-          SurgeSection(
-            title: t('接入桌面端', 'Desktop connection'),
-            children: [
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                minTileHeight: 64,
-                title: Text(t('复制连接地址', 'Copy URL'), style: rowTitle),
-                subtitle: Text(
-                  // Give line breaks at the host boundaries priority over splitting the IP.
-                  state.url
-                      .replaceFirst('//', '//\u200b')
-                      .replaceFirst(':$port', '\u200b:$port'),
-                  semanticsLabel: state.url,
-                  style: detail,
-                  textDirection: TextDirection.ltr,
+          ConfigSection(t('连接设置', 'Connection'), [
+            toggleRow(
+              t('启用 MCP 服务', 'Enable MCP'),
+              status,
+              settings.enabled,
+              (value) => controller.update(enabled: value),
+            ),
+            ConfigNestedGroup(
+              dimmed: !active,
+              children: [
+                toggleRow(
+                  t('允许局域网访问', 'Allow LAN access'),
+                  !lan
+                      ? null
+                      : state.lanIps.isEmpty
+                      ? t('未获取到局域网地址', 'No LAN address available')
+                      : state.lanIps.join(' · '),
+                  lan,
+                  (value) => controller.update(allowLan: value),
                 ),
-                trailing: icon,
-                enabled: state.ready,
+                editRow(portTitle, '$port'),
+                editRow(
+                  tokenTitle,
+                  protected ? '••••••' : t('未设置', 'Not set'),
+                  secret: true,
+                ),
+              ],
+            ),
+          ]),
+          AnimatedOpacity(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            opacity: active ? 1 : .58,
+            child: ConfigSection(t('接入桌面端', 'Desktop connection'), [
+              copyRow(
+                title: t('复制连接地址', 'Copy URL'),
+                subtitle: state.url
+                    .replaceFirst('//', '//\u200b')
+                    .replaceFirst(':$port', '\u200b:$port'),
+                semanticsLabel: state.url,
                 onTap: () => copy(state.url),
               ),
-              divider,
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                minTileHeight: 52,
-                title: Text(
-                  t('复制 MCP 配置 JSON', 'Copy MCP JSON'),
-                  style: rowTitle,
-                ),
-                trailing: icon,
-                enabled: state.ready,
+              copyRow(
+                title: t('复制 MCP 配置 JSON', 'Copy MCP JSON'),
                 onTap: () => copy(
                   controller.copyableClientConfig(
                     hostOverride: state.recommendedHost,
                   ),
                 ),
               ),
-            ],
+            ]),
           ),
         ],
       ),

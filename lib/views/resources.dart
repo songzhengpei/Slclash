@@ -166,6 +166,48 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
             ),
             children: [
               Padding(
+                padding: const EdgeInsets.fromLTRB(16, 5, 16, 8),
+                child: ValueListenableBuilder<String>(
+                  valueListenable: _updates.mode,
+                  builder: (context, modeName, _) {
+                    final mode = ResourceAutoUpdateMode.fromName(modeName);
+                    return SurgeListSurface(
+                      child: InkWell(
+                        onTap: _showAutoUpdateSheet,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 51),
+                          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  context.appLocalizations.resourceAutoUpdate,
+                                  style: context.typography.rowTitle.copyWith(
+                                    color: surge.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                mode.title(context),
+                                style: context.typography.supporting.copyWith(
+                                  color: surge.textSecondary,
+                                ),
+                              ),
+                              SlIcon(
+                                SurgeIcons.chevronRight,
+                                size: 18,
+                                color: surge.textSecondary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 5,
