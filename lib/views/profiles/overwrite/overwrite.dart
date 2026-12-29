@@ -15,7 +15,7 @@ import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,7 +40,8 @@ final _savedRuleIds = StreamProvider.autoDispose.family<List<int>, int>(
       .map((rules) => rules.map((rule) => rule.id).toList()),
 );
 
-final _editedProfileScopeProvider = FutureProvider.autoDispose
+@visibleForTesting
+final editedProfileScopeProvider = FutureProvider.autoDispose
     .family<String?, int>((ref, id) async {
       final currentId =
           ref.watch(currentProfileIdProvider) ??
@@ -290,7 +291,7 @@ class _OverwriteViewState extends ConsumerState<OverwriteView> {
     final surge = SurgeTheme.of(context);
     final scopeAsync = id == null
         ? null
-        : ref.watch(_editedProfileScopeProvider(id));
+        : ref.watch(editedProfileScopeProvider(id));
     final scope = scopeAsync?.asData?.value;
     final scopeLoading = scopeAsync?.isLoading ?? false;
     final overrides = ref.watch(configOverridesProvider);

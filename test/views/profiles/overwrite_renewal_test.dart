@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:fl_clash/common/path.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
@@ -158,13 +156,7 @@ Future<ProviderContainer> _mount(
   Stream<List<Rule>>? activeRules,
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 803));
-  final tempDir = await Directory.systemTemp.createTemp('overwrite_ui_');
-  AppPath.useDirectoryForTesting(tempDir);
-  addTearDown(() async {
-    AppPath.resetForTesting();
-    await tempDir.delete(recursive: true);
-    await tester.binding.setSurfaceSize(null);
-  });
+  addTearDown(() => tester.binding.setSurfaceSize(null));
   final docs = StudioDocuments()..owner = '7:owner';
   final container = ProviderContainer(
     overrides: [
@@ -193,6 +185,8 @@ Future<ProviderContainer> _mount(
       profilesProvider.overrideWith(_Profiles.new),
       currentProfileIdProvider.overrideWithBuild((_, _) => 7),
       overrideScopeProvider.overrideWith((_) async => '7:owner'),
+      editedProfileScopeProvider(7).overrideWith((_) async => '7:owner'),
+      editedProfileScopeProvider(8).overrideWith((_) async => null),
       configOverridesProvider.overrideWithBuild((_, _) => edits),
       yamlDocumentsProvider.overrideWithValue(docs),
       viewSizeProvider.overrideWithBuild((_, _) => Size(width, 803)),
@@ -334,7 +328,7 @@ void main() {
 
       await tester.drag(
         find.byType(CustomScrollView).first,
-        const Offset(0, 600),
+        const Offset(0, 2000),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('解绑'));
