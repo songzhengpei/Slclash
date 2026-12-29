@@ -42,7 +42,9 @@ void main() {
       await _tap(t, _release);
       final entry = c.read(configOverridesProvider).profiles[configTestScope]!;
       expect(entry.yamlPatch, retained);
-      expect(entry.fields, {'tcp-concurrent': true});
+      // With tcp-concurrent defaulting to true, releasing the false patch
+      // restores the inherited true value without storing a redundant override.
+      expect(entry.fields, isEmpty);
       expect(tile().value, true);
     },
   );
