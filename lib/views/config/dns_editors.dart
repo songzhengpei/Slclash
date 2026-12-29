@@ -73,7 +73,7 @@ class DnsEditors {
   T _value<T>(String key) => config.field<T>(key.split('.')).configuredValue;
   List<String> _list(String key) => _value<List<String>>(key);
   String _t(String zh, String en) => settingsText(context, zh, en);
-  String get _resetLabel => global ? _t('清除覆写', 'Clear override') : _t('恢复原值', 'Reset');
+  String get _resetLabel => global ? _t('清除覆写', 'Clear override') : _t('恢复订阅默认', 'Reset');
 
   VoidCallback? _restore(Set<String> keys) {
     final changed = modified.intersection(keys);
