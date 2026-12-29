@@ -46,12 +46,33 @@ void main() {
     expect(display.results[name]!.latencyMs, 99);
     expect(display.results[name]!.countryCode, 'JP');
     display.invalidate();
+    expect(display.results[name]!.latencyStatus, _Status.refreshing);
+    expect(display.results[name]!.refreshing, isTrue);
+    expect(display.results[name]!.latencyMs, 99);
+    expect(display.results[name]!.countryCode, 'JP');
+    store.commitLatency(
+      target: name,
+      generation: store.generation,
+      latencyMs: 777,
+      measuredAt: DateTime(2026),
+    );
     display.update(oldPath, store.states);
-    expect(display.results, isEmpty);
+    expect(display.results[name]!.latencyMs, 99);
+    expect(display.results[name]!.countryCode, 'JP');
     refresh();
-    expect(display.results[name]!.latencyMs, isNull);
-    expect(display.results[name]!.countryCode, isNull);
+    expect(display.results[name]!.latencyMs, 99);
+    expect(display.results[name]!.countryCode, 'JP');
     commit(1234);
+    expect(display.results[name]!.latencyMs, 1234);
+    expect(display.results[name]!.countryCode, 'JP');
+    store.finishTarget(
+      target: name,
+      generation: store.generation,
+      routeChange: true,
+      gotRoute: false,
+    );
+    display.update(display.path, store.states);
+    expect(display.results[name]!.refreshing, isFalse);
     expect(display.results[name]!.latencyMs, 1234);
     expect(display.results[name]!.countryCode, isNull);
     refresh();

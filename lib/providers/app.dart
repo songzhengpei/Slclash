@@ -588,6 +588,7 @@ class NetworkDetection extends _$NetworkDetection
   static const _hardTimeout = Duration(seconds: 13);
 
   bool? _preIsStart;
+  bool _pendingForce = false;
   CancelToken? _cancelToken;
   Timer? _timeoutTimer;
   Timer? _loadingWatchdog;
@@ -596,6 +597,7 @@ class NetworkDetection extends _$NetworkDetection
   @override
   NetworkDetectionState build() {
     ref.onDispose(() {
+      _pendingForce = false;
       _resetCheckSession(null);
     });
     return const NetworkDetectionState(
@@ -606,24 +608,39 @@ class NetworkDetection extends _$NetworkDetection
   }
 
   void startCheck({bool force = false}) {
+    _pendingForce = _pendingForce || force;
+    if (force) {
+      _resetCheckSession(null);
+      if (ref.mounted && ref.read(initProvider)) {
+        state = state.copyWith(isLoading: true);
+      }
+    }
     debouncer.call(FunctionTag.checkIp, () {
-      if (ref.mounted) _checkIp(force: force);
+      final effectiveForce = _pendingForce;
+      _pendingForce = false;
+      if (ref.mounted) _checkIp(force: effectiveForce);
     }, duration: commonDuration);
   }
 
   Future<void> _checkIp({required bool force}) async {
     final isInit = ref.read(initProvider);
     if (!isInit) {
+      if (state.isLoading) {
+        state = state.copyWith(isLoading: false);
+      }
       return;
     }
     final isStart = ref.read(isStartProvider);
     if (!force && !isStart && _preIsStart == false && state.ipInfo != null) {
+      if (state.isLoading) {
+        state = state.copyWith(isLoading: false);
+      }
       return;
     }
     final cancelToken = CancelToken();
     final version = _resetCheckSession(cancelToken);
     commonPrint.log('checkIp start');
-    state = state.copyWith(isLoading: true, ipInfo: null, hasChecked: false);
+    state = state.copyWith(isLoading: true);
     _preIsStart = isStart;
     _startLoadingWatchdog(version, cancelToken);
     try {
@@ -701,7 +718,7 @@ class NetworkDetection extends _$NetworkDetection
     _cancelTimeoutTimer();
     _timeoutTimer = Timer(_timeoutDisplayDelay, () {
       _timeoutTimer = null;
-      if (!ref.mounted || version != _checkVersion || state.ipInfo != null) {
+      if (!ref.mounted || version != _checkVersion) {
         return;
       }
       state = state.copyWith(isLoading: false, ipInfo: null, hasChecked: true);

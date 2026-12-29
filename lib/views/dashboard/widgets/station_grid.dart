@@ -1,5 +1,18 @@
 part of 'network_overview_card.dart';
 
+@visibleForTesting
+Widget stationGridForTest({
+  required DashboardResponsiveLayout layout,
+  required Map<String, NetworkDiagnosticTargetState> results,
+  VoidCallback? onRetest,
+  bool direct = false,
+}) => _StationGrid(
+  layout: layout,
+  results: results,
+  onRetest: onRetest,
+  direct: direct,
+);
+
 class _StationGrid extends StatelessWidget {
   const _StationGrid({
     required this.layout,
@@ -38,7 +51,7 @@ class _StationGrid extends StatelessWidget {
       final refreshing = r?.refreshing == true;
       final timeout =
           r?.latencyStatus == NetworkDiagnosticLatencyStatus.timeout;
-      final ms = timeout || refreshing ? null : r?.latencyMs;
+      final ms = timeout ? null : r?.latencyMs;
       final fallback = refreshing
           ? labels.checking
           : timeout

@@ -343,7 +343,9 @@ class _DashboardModuleRowState extends ConsumerState<DashboardModuleRow> {
         String? message;
         if (!preview && _visible) {
           final read = ref.watch(dashboardRuleHitsProvider);
-          cache._hits = read.asData?.value;
+          if (!read.isLoading) {
+            cache._hits = read.asData?.value;
+          }
           if (cache._hits == null) {
             message = read.isLoading
                 ? (zh ? '读取中' : 'Loading')
