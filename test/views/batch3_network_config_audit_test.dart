@@ -341,7 +341,7 @@ void main() {
       await _tapAndSettle(tester, find.byTooltip('编辑').first);
       final dialog = tester.widget<UpdateGeoUrlFormDialog>(find.byType(UpdateGeoUrlFormDialog));
       expect(dialog.defaultValue, isNotNull);
-      expect(find.text('重置'), findsOneWidget);
+      expect(find.byTooltip('重置'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), '');
       await _tapAndSettle(tester, find.text('提交'));
@@ -354,7 +354,7 @@ void main() {
       expect(container.read(patchClashConfigProvider).geoXUrl.geoip, 'https://mirror.example.com/geoip.dat');
 
       await _tapAndSettle(tester, find.byTooltip('编辑').first);
-      await _tapAndSettle(tester, find.text('重置'));
+      await _tapAndSettle(tester, find.byTooltip('重置'));
       await _tapAndSettle(tester, find.text('提交'));
       expect(container.read(patchClashConfigProvider).geoXUrl.geoip, defaultClashConfig.geoXUrl.geoip);
     });

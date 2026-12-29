@@ -125,13 +125,11 @@ void main() {
           'authentication',
         ])
           (key, '端口与局域网'),
+        for (final key in ['yaml', '源码', '覆写 yaml']) (key, '订阅覆写'),
         for (final key in [
           ...advancedKeys,
           'external-controller',
           'appSettingProps.testUrl',
-          'yaml',
-          '源码',
-          '覆写 yaml',
           '高级设置',
         ])
           (key, '高级设置'),

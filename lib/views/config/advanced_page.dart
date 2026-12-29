@@ -1,6 +1,8 @@
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/yaml.dart' as codec;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +23,10 @@ const advancedKeys = {
   'external-controller',
 };
 
+String _yaml(EffectiveConfig effective, bool all) => codec.yaml.encode({
+  for (final key in advancedKeys) key: effective.field<dynamic>([key]).value,
+});
+
 class AdvancedPage extends StatelessWidget {
   const AdvancedPage({super.key});
 
@@ -30,6 +36,7 @@ class AdvancedPage extends StatelessWidget {
     return ConfigScopePage(
       title: t('高级设置', 'Advanced'),
       keys: advancedKeys,
+      yaml: _yaml,
       builder: _sections,
     );
   }
