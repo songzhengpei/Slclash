@@ -33,6 +33,9 @@ class _Network extends Fake implements HomeNetworkService {
   HomeWifi wifi = (ssid: '家庭 Wi-Fi 5G', gateway: '192.168.12.1', prefix: 24);
   final requests = <bool>[];
   List<String> routes = const [];
+  String derp = '';
+  HomeSelfInfo? self;
+  List<HomePeerInfo> peers = const [];
   Map<String, String> profiles = {'current': '日常订阅', 'other': '周末线路'};
 
   @override
@@ -45,17 +48,15 @@ class _Network extends Fake implements HomeNetworkService {
   Future<HomeNetworkSnapshot> read() async {
     reads++;
     return HomeNetworkSnapshot(
-      currentScope: currentScope,
-      revision: 'revision-$saves',
-      config: config,
-      status: status,
-      hasIdentity: identity,
-      running: running,
-      ruleMode: ruleMode,
-      profiles: profiles,
-      routes: routes,
+      currentScope: currentScope, revision: 'revision-$saves', config: config,
+      status: status, hasIdentity: identity, running: running, ruleMode: ruleMode,
+      profiles: profiles, routes: routes, derp: derp, self: self, peers: peers,
     );
   }
+
+  @override
+  Future<HomePingResult> ping(String ip) async =>
+      const HomePingResult(ok: true, path: 'direct', latencyMs: 12);
 
   @override
   Future<void> login(HomeNetworkConfig config, bool Function() visible) async {
@@ -67,18 +68,13 @@ class _Network extends Fake implements HomeNetworkService {
   }
 
   @override
-  Future<void> save(
-    HomeNetworkConfig config, {
-    String? expectedRevision,
-  }) async {
+  Future<void> save(HomeNetworkConfig config, {String? expectedRevision}) async {
     if (expectedRevision != null && expectedRevision != 'revision-$saves') {
       throw const HomeNetworkException('apply');
     }
     saves++;
     this.config = config;
-    if (status != 'connected' || !config.enabled) {
-      status = config.enabled ? 'connecting' : 'off';
-    }
+    if (status != 'connected' || !config.enabled) status = config.enabled ? 'connecting' : 'off';
   }
 
   @override
@@ -94,14 +90,9 @@ class _Network extends Fake implements HomeNetworkService {
 }
 
 Future<void> _mount(
-  WidgetTester tester,
-  _Network service, {
-  bool english = false,
-  bool dark = false,
-  bool narrow = false,
-  bool withStatus = false,
-  List<Group> groups = const [],
-  Widget home = const TailscaleSettings(),
+  WidgetTester tester, _Network service, {
+  bool english = false, bool dark = false, bool narrow = false, bool withStatus = false,
+  List<Group> groups = const [], Widget home = const TailscaleSettings(),
 }) async {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final size = narrow ? const Size(320, 690) : const Size(384, 824);
@@ -119,9 +110,7 @@ Future<void> _mount(
   );
   globalState.container = c;
   addTearDown(c.dispose);
-  final spec = dark
-      ? StaticThemeSpec.grayBlackDark
-      : StaticThemeSpec.grayBlackLight;
+  final spec = dark ? StaticThemeSpec.grayBlackDark : StaticThemeSpec.grayBlackLight;
   final text = buildSlclashTextTheme();
   await tester.pumpWidget(
     UncontrolledProviderScope(
@@ -131,19 +120,14 @@ Future<void> _mount(
         debugShowCheckedModeBanner: false,
         builder: (context, child) {
           final body = MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(narrow ? 1.2 : 1),
-            ),
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(narrow ? 1.2 : 1)),
             child: child!,
           );
           return withStatus ? StatusManager(child: body) : body;
         },
         locale: english ? const Locale('en') : const Locale('zh', 'CN'),
         supportedLocales: AppLocalizations.delegate.supportedLocales,
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
+        localizationsDelegates: const [AppLocalizations.delegate, ...GlobalMaterialLocalizations.delegates],
         theme: ThemeData(
           colorScheme: spec.colorScheme,
           textTheme: text,
@@ -157,9 +141,7 @@ Future<void> _mount(
     ),
   );
   await tester.pumpAndSettle();
-  globalState.navigatorKey.currentState!.push(
-    MaterialPageRoute<void>(builder: (_) => home),
-  );
+  globalState.navigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => home));
   await tester.pumpAndSettle();
 }
 
@@ -259,7 +241,7 @@ void main() {
     await _mount(t, service, home: const Scaffold(body: TailscaleSettings.entry()));
     expect(find.text('等待代理'), findsOneWidget);
     await _press(t, 'Tailscale');
-    expect(find.byType(SurgeSwitch), findsNWidgets(3));
+    expect(find.byType(SurgeSwitch), findsNWidgets(4));
     final reads = service.reads;
     service.status = 'failed';
     await t.pump(const Duration(seconds: 6));
@@ -458,7 +440,7 @@ void main() {
     await _mount(t, service, groups: groups);
     expect(find.text('连接通道'), findsOneWidget);
     expect(find.text('直连'), findsOneWidget);
-    expect(find.byType(SurgeSwitch), findsNWidgets(3));
+    expect(find.byType(SurgeSwitch), findsNWidgets(4));
     await _press(t, '连接通道');
     expect(find.text('仅通过所选代理连接控制服务器与中继（DERP），直连打洞仍走本机网络。'), findsOneWidget);
     expect(find.text('GLOBAL'), findsNothing);
@@ -484,10 +466,7 @@ void main() {
     await _mount(t, service, groups: groups, withStatus: true);
     expect(find.text('RemovedGroup（未找到，已直连）'), findsOneWidget);
     await _press(t, '随代理连接');
-    expect(
-      find.text('未取得登录链接，请点账号重试；若当前网络拦截 Tailscale，可在连接通道中选择代理后重试'),
-      findsOneWidget,
-    );
+    expect(find.text('未取得登录链接，请点账号重试；若当前网络拦截 Tailscale，可在连接通道中选择代理后重试'), findsOneWidget);
     await t.pump(const Duration(seconds: 3));
     service.currentScope = null;
     await t.pump(const Duration(seconds: 6));
@@ -495,5 +474,27 @@ void main() {
     expect(find.text('直连'), findsOneWidget);
     await _press(t, '连接通道');
     expect(find.text('策略组'), findsNothing);
+  });
+
+  testWidgets('allowDevices toggle and status & devices entry work', (t) async {
+    final service = _Network()
+      ..identity = true
+      ..status = 'connected'
+      ..config = _config.copyWith(enabled: true)
+      ..self = const HomeSelfInfo(name: 'phone', ips: ['100.64.0.1'], online: true)
+      ..peers = const [
+        HomePeerInfo(id: 'p1', name: 'nas', os: 'linux', ips: ['100.64.0.2'], online: true),
+        HomePeerInfo(id: 'p2', name: 'laptop', os: 'macos', ips: ['100.64.0.3'], online: false),
+      ];
+    await _mount(t, service);
+    expect(find.text('状态与设备'), findsOneWidget);
+    expect(find.text('1 台在线'), findsOneWidget);
+    expect(service.config.allowDevices, isFalse);
+    await _press(t, '访问 Tailscale 设备');
+    expect(service.config.allowDevices, isTrue);
+    expect(service.config.activeTargets, containsAll(['100.64.0.0/10', 'fd7a:115c:a1e0::/48']));
+    await _press(t, '状态与设备');
+    expect(find.text('100.64.0.1'), findsOneWidget);
+    expect(find.text('nas'), findsOneWidget);
   });
 }

@@ -7,6 +7,6 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 )
 
-func newHomeTailscale(outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, error) {
-	return nil, nil, errHome
+func newHomeTailscale(outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, homePinger, error) {
+	return nil, nil, nil, errHome
 }

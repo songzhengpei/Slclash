@@ -1,5 +1,5 @@
 diff --git a/adapter/outbound/tailscale.go b/adapter/outbound/tailscale.go
-index 3f862a36..25c5439c 100644
+index 3f862a36..51c5b645 100644
 --- a/adapter/outbound/tailscale.go
 +++ b/adapter/outbound/tailscale.go
 @@ -25,6 +25,7 @@ import (
@@ -165,7 +165,7 @@ index 3f862a36..25c5439c 100644
  type TailscaleOption struct {
  	BasicOption
  	Name       string `proxy:"name"`
-@@ -112,6 +236,35 @@ func init() {
+@@ -112,6 +236,49 @@ func init() {
  }
  
  func NewTailscale(option TailscaleOption) (*Tailscale, error) {
@@ -197,11 +197,25 @@ index 3f862a36..25c5439c 100644
 +	return lc.Status(ctx)
 +}
 +
++func (t *Tailscale) ManagedPing(ctx context.Context, ip netip.Addr) (*ipnstate.PingResult, error) {
++	if !t.managed {
++		return nil, errors.New("unmanaged tailscale")
++	}
++	if err := t.start(); err != nil {
++		return nil, err
++	}
++	lc, err := t.server.LocalClient()
++	if err != nil {
++		return nil, err
++	}
++	return lc.Ping(ctx, ip, tailcfg.PingDisco)
++}
++
 +func newTailscale(option TailscaleOption, managed bool) (*Tailscale, error) {
  	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
  		return nil, err
  	}
-@@ -144,7 +297,13 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+@@ -144,7 +311,13 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  		cancel:        cancel,
  		backendInitCh: make(chan struct{}),
  	}
@@ -216,7 +230,7 @@ index 3f862a36..25c5439c 100644
  	outbound.server = &tsnet.Server{
  		Dir:        option.StateDir,
  		Hostname:   option.Hostname,
-@@ -165,7 +324,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+@@ -165,7 +338,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  			} else {
  				rAddrPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 0)
  			}
@@ -225,7 +239,7 @@ index 3f862a36..25c5439c 100644
  			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
  			return pc, err
  		},
-@@ -183,9 +342,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
+@@ -183,9 +356,15 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
  			log.Debugln("[Tailscale](%s) %s", option.Name, fmt.Sprintf(format, args...))
  		},
  	}
@@ -241,7 +255,7 @@ index 3f862a36..25c5439c 100644
  	return outbound, nil
  }
  
-@@ -196,7 +361,16 @@ func (t *Tailscale) start() error {
+@@ -196,7 +375,16 @@ func (t *Tailscale) start() error {
  			t.setBackendInitialized(err)
  			return
  		}
@@ -258,7 +272,7 @@ index 3f862a36..25c5439c 100644
  		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
  		defer cancel()
  		if err := t.applyPrefs(ctx); err != nil {
-@@ -471,6 +645,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
+@@ -471,6 +659,7 @@ func (t *Tailscale) IsL3Protocol(metadata *C.Metadata) bool {
  }
  
  func (t *Tailscale) Close() error {
@@ -266,7 +280,7 @@ index 3f862a36..25c5439c 100644
  	t.cancel()
  	if t.unregisterDNSResolver != nil {
  		t.unregisterDNSResolver()
-@@ -478,7 +653,13 @@ func (t *Tailscale) Close() error {
+@@ -478,7 +667,13 @@ func (t *Tailscale) Close() error {
  	t.startOnce.Do(func() {
  		t.startErr = errors.New("tailscale outbound closed")
  	})
@@ -283,15 +297,17 @@ index 3f862a36..25c5439c 100644
  	return nil
 diff --git a/adapter/outbound/tailscale_login_test.go b/adapter/outbound/tailscale_login_test.go
 new file mode 100644
-index 00000000..57208e6a
+index 00000000..ff43b40b
 --- /dev/null
 +++ b/adapter/outbound/tailscale_login_test.go
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,291 @@
 +//go:build with_gvisor && !no_tailscale
 +
 +package outbound
 +
 +import (
++	"context"
++	"net/netip"
 +	"reflect"
 +	"strings"
 +	"sync"
@@ -562,6 +578,18 @@ index 00000000..57208e6a
 +	}
 +	if _, udpIsDirect := direct.packetDialer.(dialer.Dialer); !udpIsDirect {
 +		t.Fatalf("expected direct UDP packetDialer when DialerProxy is empty, got %T", direct.packetDialer)
++	}
++}
++
++func TestManagedPingRejectsUnmanaged(t *testing.T) {
++	opt := TailscaleOption{Name: "unmanaged-ping-test", StateDir: "tailscale-unmanaged-ping-test"}
++	ts, err := NewTailscale(opt)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ts.Close()
++	if _, err := ts.ManagedPing(context.Background(), netip.MustParseAddr("100.64.0.2")); err == nil || !strings.Contains(err.Error(), "unmanaged") {
++		t.Fatalf("expected unmanaged ManagedPing error, got %v", err)
 +	}
 +}
 diff --git a/adapter/outbound/tailscale_netmon_android.go b/adapter/outbound/tailscale_netmon_android.go

@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'config_dialogs.dart';
 import 'config_field_tile.dart';
 import 'config_scope_page.dart';
+import 'tailscale_devices.dart';
 import 'tailscale_proxy_picker.dart';
 
 part 'tailscale_editors.dart';
@@ -257,18 +258,18 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
       title: 'Tailscale',
       isLoading: _busy && _visible,
       backgroundColor: SurgeTheme.of(context).background,
-        body: data == null
-            ? Center(
-                child: _failed
-                    ? TextButton(
-                        onPressed: _refresh,
-                        child: Text(
-                          settingsText(context, '读取失败，点此重试', 'Could not load. Retry'),
-                        ),
-                      )
-                    : const CircularProgressIndicator(),
-              )
-            : AbsorbPointer(absorbing: _busy, child: _settings(data, status)),
+      body: data == null
+          ? Center(
+              child: _failed
+                  ? TextButton(
+                      onPressed: _refresh,
+                      child: Text(
+                        settingsText(context, '读取失败，点此重试', 'Could not load. Retry'),
+                      ),
+                    )
+                  : const CircularProgressIndicator(),
+            )
+          : AbsorbPointer(absorbing: _busy, child: _settings(data, status)),
     );
   }
 
@@ -342,8 +343,21 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
             onSelected: (proxy) =>
                 _save(config.withDialerProxy(data.currentScope, proxy)),
           ),
+          ConfigSelectTile(
+            title: t('状态与设备', 'Status & devices'),
+            value: tailscaleDevicesSummary(context, data, connected, status),
+            onTap: () => showExtend(
+              context,
+              builder: (_) => TailscaleDevicesPage(initialSnapshot: data),
+            ),
+          ),
         ]),
         ConfigSection(t('家庭网络', 'Home network'), [
+          ConfigSwitchTile(
+            title: t('访问 Tailscale 设备', 'Tailscale devices'),
+            value: config.allowDevices,
+            onChanged: (value) => _save(config.copyWith(allowDevices: value)),
+          ),
           ConfigSwitchTile(
             title: t('访问家庭子网', 'Use home subnets'),
             value: config.allowSubnets,
@@ -430,11 +444,7 @@ class _TailscaleSettingsState extends ConsumerState<TailscaleSettings>
 // Use the same metrics as ConfigSelectTile, but wrap a long endpoint
 // below the title instead of truncating the host or port.
 class _ServiceTile extends StatelessWidget {
-  const _ServiceTile({
-    required this.title,
-    required this.endpoint,
-    required this.onTap,
-  });
+  const _ServiceTile({required this.title, required this.endpoint, required this.onTap});
   final String title, endpoint;
   final VoidCallback onTap;
 
@@ -459,26 +469,12 @@ class _ServiceTile extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 3,
                     children: [
-                      Text(
-                        title,
-                        style: context.typography.rowTitle.copyWith(
-                          color: surge.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        endpoint,
-                        style: context.typography.supporting.copyWith(
-                          color: surge.textSecondary,
-                        ),
-                      ),
+                      Text(title, style: context.typography.rowTitle.copyWith(color: surge.textPrimary)),
+                      Text(endpoint, style: context.typography.supporting.copyWith(color: surge.textSecondary)),
                     ],
                   ),
                 ),
-                SlIcon(
-                  SurgeIcons.chevronRight,
-                  size: 18,
-                  color: surge.textSecondary,
-                ),
+                SlIcon(SurgeIcons.chevronRight, size: 18, color: surge.textSecondary),
               ],
             ),
           ),

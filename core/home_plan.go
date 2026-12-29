@@ -29,6 +29,10 @@ var homeRanges = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
 }
+var homeDeviceTargets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
+var homeTailscaleRanges = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+}
 
 type homeBinding struct {
 	Revision    string
@@ -47,6 +51,7 @@ type homeSettings struct {
 	Scopes        []string
 	AllProfiles   bool
 	AllowSubnets  *bool
+	AllowDevices  bool `json:"allowDevices,omitempty"`
 	HomeWifi      *homeWifi
 	DialerProxies map[string]string `json:"dialerProxies,omitempty"`
 }
@@ -64,17 +69,37 @@ func validHomeDialerProxy(name string) bool {
 }
 
 func (s homeSettings) activeTargets() []string {
-	if s.AllowSubnets == nil || *s.AllowSubnets {
-		return s.Targets
-	}
 	var out []string
-	for _, target := range s.Targets {
-		if p, ok := homePrefix(target); ok && p.Addr().Is4() && p.Addr().IsPrivate() {
-			continue
+	if s.AllowSubnets == nil || *s.AllowSubnets {
+		if !s.AllowDevices {
+			return s.Targets
 		}
-		out = append(out, target)
+		out = append(out, s.Targets...)
+	} else {
+		for _, target := range s.Targets {
+			if p, ok := homePrefix(target); ok && p.Addr().Is4() && p.Addr().IsPrivate() {
+				continue
+			}
+			out = append(out, target)
+		}
+	}
+	if s.AllowDevices {
+		for _, cidr := range homeDeviceTargets {
+			if !slices.Contains(out, cidr) {
+				out = append(out, cidr)
+			}
+		}
 	}
 	return out
+}
+
+func isHomeTailscaleIP(ip netip.Addr) bool {
+	for _, r := range homeTailscaleRanges {
+		if r.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func homeRoot() string {
@@ -195,7 +220,7 @@ func prepareHome(buf []byte, cfg *config.Config) (*homeAdapter, error) {
 	line, _, _ := bytes.Cut(buf[len(homeHeader):], []byte("\n"))
 	raw, err := base64.URLEncoding.DecodeString(strings.TrimSpace(string(line)))
 	var b homeBinding
-	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) > 64 || !validHomeDialerProxy(b.DialerProxy) {
+	if err != nil || json.Unmarshal(raw, &b) != nil || !homeRevision.MatchString(b.Revision) || len(b.Targets) > 68 || !validHomeDialerProxy(b.DialerProxy) {
 		return nil, errHome
 	}
 	name := "sl-home-" + b.Revision

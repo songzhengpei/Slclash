@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 const _header = '# slclash-home-v1 ';
+const tailscaleDeviceTargets = ['100.64.0.0/10', 'fd7a:115c:a1e0::/48'];
 const _private = [
   '10.0.0.0/8',
   '172.16.0.0/12',
   '192.168.0.0/16',
-  '100.64.0.0/10',
-  'fd7a:115c:a1e0::/48',
+  ...tailscaleDeviceTargets,
 ];
 final _label = RegExp(
   r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$',
@@ -92,6 +92,12 @@ bool validHomeTarget(String target) {
 bool homeSubnet(String target) =>
     _private.take(3).any((net) => _inside(target.split('/').first, net));
 
+bool isTailscaleIp(String ip) {
+  if (ip.isEmpty || ip.contains('/') || !validHomeTarget(ip)) return false;
+  if (InternetAddress.tryParse(ip) == null) return false;
+  return tailscaleDeviceTargets.any((net) => _inside(ip, net));
+}
+
 bool validHomeProbe(String host, int port, List<String> targets) =>
     port > 0 &&
     port <= 65535 &&
@@ -121,10 +127,155 @@ HomeWifi? homeWifiFromJson(Object? value) {
   return null;
 }
 
+class HomeSelfInfo {
+  const HomeSelfInfo({
+    required this.name,
+    this.ips = const [],
+    this.online = false,
+  });
+
+  final String name;
+  final List<String> ips;
+  final bool online;
+
+  String? get primaryIp => ips.isEmpty ? null : ips.first;
+
+  static HomeSelfInfo? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final name = raw['name'] is String ? (raw['name'] as String).trim() : '';
+    final ips = (raw['ips'] is List ? raw['ips'] as List : const [])
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => !s.contains('/') && validHomeTarget(s))
+        .toList();
+    if (name.isEmpty && ips.isEmpty) return null;
+    return HomeSelfInfo(
+      name: name,
+      ips: List.unmodifiable(ips),
+      online: raw['online'] == true,
+    );
+  }
+}
+
+class HomePeerInfo {
+  const HomePeerInfo({
+    required this.id,
+    required this.name,
+    this.os = '',
+    this.ips = const [],
+    this.online = false,
+    this.active = false,
+    this.direct = false,
+    this.relay = '',
+    this.lastSeenMs = 0,
+    this.routes = const [],
+  });
+
+  final String id;
+  final String name;
+  final String os;
+  final List<String> ips;
+  final bool online;
+  final bool active;
+  final bool direct;
+  final String relay;
+  final int lastSeenMs;
+  final List<String> routes;
+
+  String? get primaryIp => ips.isEmpty ? null : ips.first;
+
+  static HomePeerInfo? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'] is String ? (raw['id'] as String).trim() : '';
+    final name = raw['name'] is String ? (raw['name'] as String).trim() : '';
+    if (id.isEmpty && name.isEmpty) return null;
+    final ips = (raw['ips'] is List ? raw['ips'] as List : const [])
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => !s.contains('/') && validHomeTarget(s))
+        .toList();
+    final routes = (raw['routes'] is List ? raw['routes'] as List : const [])
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where(validHomeTarget)
+        .toList();
+    final rawLastSeen = raw['lastSeenMs'] ?? raw['lastSeen'];
+    final lastSeenMs = rawLastSeen is num && rawLastSeen > 0
+        ? rawLastSeen.round()
+        : 0;
+    return HomePeerInfo(
+      id: id.isNotEmpty ? id : name,
+      name: name.isNotEmpty ? name : id,
+      os: raw['os'] is String ? (raw['os'] as String).trim() : '',
+      ips: List.unmodifiable(ips),
+      online: raw['online'] == true,
+      active: raw['active'] == true,
+      direct: raw['direct'] == true,
+      relay: raw['relay'] is String ? (raw['relay'] as String).trim() : '',
+      lastSeenMs: lastSeenMs,
+      routes: List.unmodifiable(routes),
+    );
+  }
+}
+
+class HomePingResult {
+  const HomePingResult({
+    required this.ok,
+    this.path = '',
+    this.via = '',
+    this.latencyMs = 0,
+    this.error = '',
+  });
+
+  const HomePingResult.failure(this.error)
+    : ok = false,
+      path = '',
+      via = '',
+      latencyMs = 0;
+
+  factory HomePingResult.fromJson(Map<String, dynamic> m) {
+    final rawLatency = m['latencyMs'];
+    final latencyMs = rawLatency is num ? rawLatency.round() : 0;
+    return HomePingResult(
+      ok: m['ok'] == true,
+      path: m['path'] is String ? (m['path'] as String).trim() : '',
+      via: m['via'] is String ? (m['via'] as String).trim() : '',
+      latencyMs: latencyMs < 0 ? 0 : latencyMs,
+      error: m['error'] is String ? (m['error'] as String).trim() : '',
+    );
+  }
+
+  final bool ok;
+  final String path;
+  final String via;
+  final int latencyMs;
+  final String error;
+}
+
+HomePingResult parseHomePingResult(String raw) {
+  final trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) {
+    return HomePingResult.failure(trimmed.isEmpty ? 'unavailable' : trimmed);
+  }
+  try {
+    final decoded = jsonDecode(trimmed);
+    if (decoded is Map<String, dynamic>) {
+      return HomePingResult.fromJson(decoded);
+    }
+    if (decoded is Map) {
+      return HomePingResult.fromJson(Map<String, dynamic>.from(decoded));
+    }
+  } catch (_) {
+    // Fall through to invalid response failure.
+  }
+  return const HomePingResult.failure('invalid');
+}
+
 class HomeNetworkConfig {
   const HomeNetworkConfig({
     this.enabled = false,
     this.allowSubnets = true,
+    this.allowDevices = false,
     this.homeWifi,
     this.hostname = 'SlClash',
     this.targets = const [],
@@ -135,7 +286,8 @@ class HomeNetworkConfig {
     this.allProfiles = false,
     this.autoTargets = true,
   });
-  final bool enabled, allowSubnets, allProfiles, autoTargets;
+  static const List<String> deviceTargets = tailscaleDeviceTargets;
+  final bool enabled, allowSubnets, allowDevices, allProfiles, autoTargets;
 
   factory HomeNetworkConfig.forDevice(
     Map<String, dynamic>? saved,
@@ -149,8 +301,21 @@ class HomeNetworkConfig {
         : config;
   }
 
-  List<String> get activeTargets =>
-      allowSubnets ? targets : targets.where((s) => !homeSubnet(s)).toList();
+  List<String> get activeTargets {
+    final base = allowSubnets
+        ? List<String>.from(targets)
+        : targets.where((s) => !homeSubnet(s)).toList();
+    if (allowDevices) {
+      for (final cidr in tailscaleDeviceTargets) {
+        if (!base.contains(cidr)) base.add(cidr);
+      }
+    }
+    return base;
+  }
+
+  List<String> get probeTargets =>
+      allowDevices ? [...targets, ...tailscaleDeviceTargets] : targets;
+
   bool get probeEnabled =>
       probeHost.isNotEmpty && (allowSubnets || !homeSubnet(probeHost));
   final HomeWifi? homeWifi;
@@ -180,6 +345,7 @@ class HomeNetworkConfig {
   HomeNetworkConfig copyWith({
     bool? enabled,
     bool? allowSubnets,
+    bool? allowDevices,
     HomeWifi? homeWifi,
     bool clearWifi = false,
     String? hostname,
@@ -193,6 +359,7 @@ class HomeNetworkConfig {
   }) => HomeNetworkConfig(
     enabled: enabled ?? this.enabled,
     allowSubnets: allowSubnets ?? this.allowSubnets,
+    allowDevices: allowDevices ?? this.allowDevices,
     homeWifi: clearWifi ? null : homeWifi ?? this.homeWifi,
     hostname: hostname ?? this.hostname,
     targets: targets ?? this.targets,
@@ -207,6 +374,7 @@ class HomeNetworkConfig {
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     'allowSubnets': allowSubnets,
+    'allowDevices': allowDevices,
     if (homeWifi case final wifi?)
       'homeWifi': {
         'ssid': wifi.ssid,
@@ -227,6 +395,7 @@ class HomeNetworkConfig {
       HomeNetworkConfig(
         enabled: m['enabled'] as bool,
         allowSubnets: m['allowSubnets'] as bool? ?? true,
+        allowDevices: m['allowDevices'] == true,
         homeWifi: homeWifiFromJson(m['homeWifi']),
         hostname: m['hostname'] as String,
         targets: List<String>.from(m['targets'] as List),
@@ -246,7 +415,7 @@ String? homeNetworkValidation(HomeNetworkConfig config) {
     return 'targets';
   }
   if (config.probeHost.isNotEmpty &&
-      !validHomeProbe(config.probeHost, config.probePort, config.targets)) {
+      !validHomeProbe(config.probeHost, config.probePort, config.probeTargets)) {
     return 'probe';
   }
   if (!config.dialerProxies.values.every(_validDialerProxy)) {

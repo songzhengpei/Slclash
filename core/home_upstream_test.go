@@ -65,7 +65,7 @@ func TestHomeMihomoLocalControlLifecycle(t *testing.T) {
 			http.Error(w, "test control offline", 503)
 		}))
 		defer control.Close()
-		state := h.startWith(i == 0, func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, error) {
+		state := h.startWith(i == 0, func(opt outbound.TailscaleOption) (C.ProxyAdapter, homeInspector, homePinger, error) {
 			if opt.AuthKey != "" || opt.AcceptRoutes == nil || *opt.AcceptRoutes || !opt.UDP {
 				t.Fatal("wrong login or route settings")
 			}
