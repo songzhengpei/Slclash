@@ -79,7 +79,7 @@ class PortsPage extends StatelessWidget {
         ),
         // Credentials always belong to the active profile, never global scope.
         if (showAccounts)
-          ConfigNestedGroup(
+          ConfigEmphasisGroup(
             dimmed: !lan.value,
             children: [
               ConfigSelectTile(

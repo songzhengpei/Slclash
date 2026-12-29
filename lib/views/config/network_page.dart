@@ -11,7 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import 'config_field_tile.dart';
-import 'config_hierarchy.dart';
 import 'config_scope_page.dart';
 import 'network_editors.dart';
 import 'network_trigger_preview.dart';
@@ -117,55 +116,40 @@ Widget _vpnSection(BuildContext context, WidgetRef ref) {
       value: vpn.enable,
       onChanged: (value) => update((old) => old.copyWith(enable: value)),
     ),
-    if (vpn.enable)
-      ConfigNestedGroup(
-        children: [
-          ConfigSwitchTile(
-            title: t('允许绕过', 'Allow bypass'),
-            value: vpn.allowBypass,
-            onChanged: (value) =>
-                update((old) => old.copyWith(allowBypass: value)),
-          ),
-          ConfigSelectTile(
-            title: t('TUN 协议栈', 'TUN stack'),
-            value: tun.stack.name,
-            onTap: editors.stack,
-          ),
-          ConfigSelectTile(
-            title: t('路由模式', 'Route mode'),
-            value: Intl.message('routeMode_${network.routeMode.name}'),
-            onTap: editors.mode,
-          ),
-          if (network.routeMode != RouteMode.bypassPrivate)
-            ConfigNestedGroup(
-              level: 2,
-              children: [
-                ConfigSelectTile(
-                  title: t('自定义路由地址', 'Custom routes'),
-                  value: _count(context, tun.routeAddress),
-                  onTap: editors.routes,
-                ),
-              ],
-            ),
-          ConfigSwitchTile(
-            title: t('系统代理', 'System proxy'),
-            value: vpn.systemProxy,
-            onChanged: (value) =>
-                update((old) => old.copyWith(systemProxy: value)),
-          ),
-          if (vpn.systemProxy)
-            ConfigNestedGroup(
-              level: 2,
-              children: [
-                ConfigSelectTile(
-                  title: t('系统代理绕过域名', 'System proxy bypass domains'),
-                  value: _count(context, network.bypassDomain),
-                  onTap: editors.bypass,
-                ),
-              ],
-            ),
-        ],
+    if (vpn.enable) ...[
+      ConfigSwitchTile(
+        title: t('允许绕过', 'Allow bypass'),
+        value: vpn.allowBypass,
+        onChanged: (value) => update((old) => old.copyWith(allowBypass: value)),
       ),
+      ConfigSelectTile(
+        title: t('TUN 协议栈', 'TUN stack'),
+        value: tun.stack.name,
+        onTap: editors.stack,
+      ),
+      ConfigSelectTile(
+        title: t('路由模式', 'Route mode'),
+        value: Intl.message('routeMode_${network.routeMode.name}'),
+        onTap: editors.mode,
+      ),
+      if (network.routeMode != RouteMode.bypassPrivate)
+        ConfigSelectTile(
+          title: t('自定义路由地址', 'Custom routes'),
+          value: _count(context, tun.routeAddress),
+          onTap: editors.routes,
+        ),
+      ConfigSwitchTile(
+        title: t('系统代理', 'System proxy'),
+        value: vpn.systemProxy,
+        onChanged: (value) => update((old) => old.copyWith(systemProxy: value)),
+      ),
+      if (vpn.systemProxy)
+        ConfigSelectTile(
+          title: t('系统代理绕过域名', 'System proxy bypass domains'),
+          value: _count(context, network.bypassDomain),
+          onTap: editors.bypass,
+        ),
+    ],
   ]);
 }
 
@@ -185,24 +169,21 @@ class NetworkSmartPauseGroup extends ConsumerWidget {
             .read(vpnSettingProvider.notifier)
             .update((old) => old.copyWith(smartAutoStop: value)),
       ),
-      if (vpn.smartAutoStop)
-        ConfigNestedGroup(
-          children: [
-            ConfigSelectTile(
-              title: t('可信网络', 'Trusted Networks'),
-              value: _count(context, networks),
-              onTap: NetworkEditors(ref).trusted,
-            ),
-            ConfigSelectTile(
-              title: t('触发应用', 'Trigger apps'),
-              valueWidget: const NetworkTriggerPreview(),
-              onTap: () => showExtend(
-                context,
-                builder: (_) => const SmartPauseApplicationsPage(),
-              ),
-            ),
-          ],
+      if (vpn.smartAutoStop) ...[
+        ConfigSelectTile(
+          title: t('可信网络', 'Trusted Networks'),
+          value: _count(context, networks),
+          onTap: NetworkEditors(ref).trusted,
         ),
+        ConfigSelectTile(
+          title: t('触发应用', 'Trigger apps'),
+          valueWidget: const NetworkTriggerPreview(),
+          onTap: () => showExtend(
+            context,
+            builder: (_) => const SmartPauseApplicationsPage(),
+          ),
+        ),
+      ],
     ]);
   }
 }

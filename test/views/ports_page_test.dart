@@ -94,7 +94,11 @@ void main() {
       expect(find.text('allow-lan'), findsNothing);
       expect(find.text('authentication'), findsNothing);
       expect(find.text('仅当前订阅 · 日常线路'), findsOneWidget);
-      expect(find.byType(ConfigNestedGroup), findsOneWidget);
+      expect(find.byType(ConfigEmphasisGroup), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(_accounts)).dx,
+        closeTo(tester.getTopLeft(find.text(_lan)).dx, 0.5),
+      );
       expect(find.text('自动 (7892)'), findsOneWidget);
       await _press(tester, _mixed);
       _dialog(tester, _mixed);
