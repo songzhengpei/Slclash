@@ -108,6 +108,61 @@ class ReleaseSourceTest(unittest.TestCase):
         suite = (ROOT / "scripts/release_regression.sh").read_text()
         self.assertLess(suite.index("flutter test"), suite.index("bash scripts/mihomo_regression.sh"))
 
+    def test_parallel_release_graph_and_references(self):
+        import re
+
+        release = (ROOT / ".github/workflows/slclash-android-release.yml").read_text(encoding="utf-8")
+        jobs_section = release.split("\njobs:\n", 1)[1]
+        job_matches = list(re.finditer(r"(?m)^  ([a-z0-9-]+):\n", jobs_section))
+        jobs = {}
+        for idx, match in enumerate(job_matches):
+            start = match.end()
+            end = job_matches[idx + 1].start() if idx + 1 < len(job_matches) else len(jobs_section)
+            jobs[match.group(1)] = jobs_section[start:end]
+
+        self.assertEqual(list(jobs.keys()), ["prepare", "regressions", "build-apk", "publish"])
+
+        # Parallel jobs must both depend on prepare and pin to the frozen candidate SHA.
+        for name in ("regressions", "build-apk"):
+            self.assertRegex(jobs[name], r"(?m)^    needs: prepare\s*$")
+            self.assertIn("ref: ${{ needs.prepare.outputs.candidate }}", jobs[name])
+            self.assertRegex(jobs[name], r"(?m)^      contents: read\s*$")
+
+        # Only build-apk may access Android signing secrets.
+        for name, body in jobs.items():
+            for secret in ("KEYSTORE", "KEY_ALIAS", "STORE_PASSWORD", "KEY_PASSWORD"):
+                if name == "build-apk":
+                    self.assertIn(f"secrets.{secret}", body)
+                else:
+                    self.assertNotIn(f"secrets.{secret}", body)
+
+        # Publish must gate on every upstream job and verify downloaded bundle digests.
+        publish = jobs["publish"]
+        for upstream in ("prepare", "regressions", "build-apk"):
+            self.assertIn(f"      - {upstream}\n", publish)
+        self.assertIn("ref: ${{ needs.prepare.outputs.candidate }}", publish)
+        self.assertIn("needs.build-apk.outputs.apk_sha256", publish)
+        self.assertIn("needs.build-apk.outputs.notes_sha256", publish)
+
+        # Every needs.<job>.outputs.<key> reference must exist in the target job's outputs block.
+        declared_outputs = {}
+        for name, body in jobs.items():
+            out_match = re.search(r"(?m)^    outputs:\n((?:      [^\n]+\n)+)", body)
+            if out_match:
+                declared_outputs[name] = set(re.findall(r"(?m)^      ([a-z0-9_]+):", out_match.group(1)))
+            else:
+                declared_outputs[name] = set()
+
+        for name, body in jobs.items():
+            for target_job, key in re.findall(r"needs\.([a-z0-9-]+)\.outputs\.([a-z0-9_]+)", body):
+                self.assertIn(target_job, declared_outputs, f"{name} references unknown job {target_job}")
+                self.assertIn(key, declared_outputs[target_job],
+                              f"{name} references undeclared output {target_job}.{key}")
+
+            step_ids = set(re.findall(r"(?m)^        id: ([a-z0-9_]+)\s*$", body))
+            for step_id in re.findall(r"steps\.([a-z0-9_]+)\.outputs\.[a-z0-9_]+", body):
+                self.assertIn(step_id, step_ids, f"{name} references unknown step id {step_id}")
+
 
 class StableVersionTest(unittest.TestCase):
     def test_reserved_beta_and_overflow_fail_before_any_git_or_api_call(self):

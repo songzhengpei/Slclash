@@ -17,12 +17,21 @@ on:
       - "v[0-9]*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-release:
-    name: Build Android arm64-v8a APK
+  prepare:
+    name: Prepare release candidate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag_name: ${{ steps.vars.outputs.tag_name }}
+      version_name: ${{ steps.vars.outputs.version_name }}
+      build_number: ${{ steps.vars.outputs.build_number }}
+      apk_name: ${{ steps.vars.outputs.apk_name }}
+      candidate: ${{ steps.candidate.outputs.commit }}
+      tag_object: ${{ steps.candidate.outputs.tag_object }}
 
     steps:
       - name: Require main for manual releases
@@ -35,16 +44,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          submodules: recursive
           fetch-depth: 0
-
-      - name: Fetch submodule tags
-        shell: bash
-        run: |
-          git -C core/Clash.Meta remote add metacubex https://github.com/MetaCubeX/mihomo.git 2>/dev/null || \
-            git -C core/Clash.Meta remote set-url metacubex https://github.com/MetaCubeX/mihomo.git
-          git -C core/Clash.Meta fetch --tags --force origin 2>/dev/null || true
-          git -C core/Clash.Meta fetch --tags --force metacubex 2>/dev/null || true
 
       - name: Resolve release tag
         id: vars
@@ -88,20 +88,8 @@ jobs:
           python3 scripts/test_verify_release_apk.py
           python3 scripts/test_release_backup_manifest.py
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.24.0"
-          cache-dependency-path: |
-            core/go.sum
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Flutter
+      - name: Set up Flutter for changelog
+        if: github.event_name == 'workflow_dispatch' && inputs.changelog != ''
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -140,6 +128,124 @@ jobs:
           RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
           TAG_OBJECT: ${{ steps.source.outputs.tag_object }}
         run: python3 scripts/release_source.py freeze >> "$GITHUB_OUTPUT"
+
+  regressions:
+    name: Run release regressions
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache-dependency-path: |
+            core/go.sum
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.1
+          cache: true
+
+      - name: Show Flutter version
+        run: flutter --version
+
+      - name: Check repository health
+        shell: bash
+        run: python3 -B scripts/check_repo_health.py
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Enforce typography source contract
+        run: flutter test test/theme/typography/typography_source_contract_test.dart
+
+      - name: Verify channel parameters and diagnostics eligibility
+        run: |
+          flutter test --dart-define=APP_ENV=stable \
+            test/build_channel_contract_test.dart test/services/diagnostics/beta_diagnostics_test.dart
+
+      - name: Verify Go modules are tidy
+        shell: bash
+        run: |
+          cd core
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Patch Mihomo
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd plugins/setup/buildkit/build_tool
+            dart pub get --enforce-lockfile
+            dart test
+            dart run bin/build_tool.dart \
+              --root-dir "$GITHUB_WORKSPACE" patch-mihomo
+          )
+
+      - name: Run release backend regressions
+        run: bash scripts/release_regression.sh
+
+  build-apk:
+    name: Build & verify Android arm64-v8a APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      apk_sha256: ${{ steps.bundle.outputs.apk_sha256 }}
+      notes_sha256: ${{ steps.bundle.outputs.notes_sha256 }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Fetch submodule tags
+        shell: bash
+        run: |
+          git -C core/Clash.Meta remote add metacubex https://github.com/MetaCubeX/mihomo.git 2>/dev/null || \
+            git -C core/Clash.Meta remote set-url metacubex https://github.com/MetaCubeX/mihomo.git
+          git -C core/Clash.Meta fetch --tags --force origin 2>/dev/null || true
+          git -C core/Clash.Meta fetch --tags --force metacubex 2>/dev/null || true
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache-dependency-path: |
+            core/go.sum
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.44.1
+          cache: true
 
       - name: Show Flutter version
         run: flutter --version
@@ -184,30 +290,8 @@ jobs:
           echo "cert_sha256=$CERT_SHA" >> "$GITHUB_OUTPUT"
           echo "Android signing files prepared."
 
-      - name: Check repository health
-        shell: bash
-        run: python3 -B scripts/check_repo_health.py
-
       - name: Install dependencies
         run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze --no-fatal-infos
-
-      - name: Enforce typography source contract
-        run: flutter test test/theme/typography/typography_source_contract_test.dart
-
-      - name: Verify channel parameters and diagnostics eligibility
-        run: |
-          flutter test --dart-define=APP_ENV=stable \
-            test/build_channel_contract_test.dart test/services/diagnostics/beta_diagnostics_test.dart
-
-      - name: Verify Go modules are tidy
-        shell: bash
-        run: |
-          cd core
-          go mod tidy
-          git diff --exit-code go.mod go.sum
 
       - name: Build Go core
         shell: bash
@@ -217,9 +301,6 @@ jobs:
           PROJECT_DIR: ${{ github.workspace }}
         run: |
           bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
-
-      - name: Run release backend regressions
-        run: bash scripts/release_regression.sh
 
       - name: Resolve core metadata
         id: core
@@ -273,7 +354,7 @@ jobs:
         id: notes
         shell: bash
         run: |
-          TAG_NAME="${{ steps.vars.outputs.tag_name }}"
+          TAG_NAME="${{ needs.prepare.outputs.tag_name }}"
           PREVIOUS_TAG="$(git tag --sort=-v:refname | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${TAG_NAME}$" | head -n 1 || true)"
           RELEASE_REASON="Android arm64-v8a release build."
 
@@ -290,7 +371,7 @@ jobs:
           cat > "$NOTES_FILE" <<EOF
           $RELEASE_REASON
 
-          App commit: ${{ steps.candidate.outputs.commit }}
+          App commit: ${{ needs.prepare.outputs.candidate }}
           Mihomo core: ${{ steps.core.outputs.mihomo_version }} (${{ steps.core.outputs.mihomo_commit }})
           Mihomo release date: ${{ steps.core.outputs.mihomo_release_date }}
           Core build time: ${{ steps.core.outputs.core_build_time }}
@@ -317,8 +398,8 @@ jobs:
           flutter build apk --release --split-per-abi --target-platform android-arm64 \
             --android-project-arg=slclashSkipAbiFilters=true \
             --android-project-arg=slclashSkipGoCoreBuild=true \
-            --build-name "${{ steps.vars.outputs.version_name }}" \
-            --build-number "${{ steps.vars.outputs.build_number }}" \
+            --build-name "${{ needs.prepare.outputs.version_name }}" \
+            --build-number "${{ needs.prepare.outputs.build_number }}" \
             --dart-define=APP_ENV=stable \
             --dart-define=CORE_SHA256="${{ steps.core.outputs.core_sha256 }}" \
             --dart-define=MIHOMO_VERSION="${{ steps.core.outputs.mihomo_version }}" \
@@ -341,7 +422,7 @@ jobs:
         shell: bash
         run: |
           SRC="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
-          DEST="${{ steps.vars.outputs.apk_name }}"
+          DEST="${{ needs.prepare.outputs.apk_name }}"
 
           if [ ! -f "$SRC" ]; then
             echo "Expected APK not found: $SRC"
@@ -361,17 +442,82 @@ jobs:
           SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
           PINNED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
           CORE_SHA256: ${{ steps.core.outputs.core_sha256 }}
-          VERSION_NAME: ${{ steps.vars.outputs.version_name }}
-          CANDIDATE: ${{ steps.candidate.outputs.commit }}
-          APK_NAME: ${{ steps.vars.outputs.apk_name }}
+          VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
         run: python3 scripts/verify_release_apk.py "$APK_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage verified release bundle
+        id: bundle
+        shell: bash
+        env:
+          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
+          NOTES_FILE: ${{ steps.notes.outputs.file }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/release-staging
+          cp "$APK_NAME" "build/release-staging/$APK_NAME"
+          cp "$NOTES_FILE" build/release-staging/release-notes.md
+          echo "apk_sha256=$(sha256sum "build/release-staging/$APK_NAME" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "notes_sha256=$(sha256sum build/release-staging/release-notes.md | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload staged release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-staging-${{ needs.prepare.outputs.tag_name }}
+          path: build/release-staging
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Tag & publish GitHub Release
+    needs:
+      - prepare
+      - regressions
+      - build-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.candidate }}
+          fetch-depth: 0
+
+      - name: Download staged release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-staging-${{ needs.prepare.outputs.tag_name }}
+          path: build/release-staging
+
+      - name: Verify downloaded release bundle integrity
+        shell: bash
+        env:
+          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
+          EXPECTED_APK_SHA256: ${{ needs.build-apk.outputs.apk_sha256 }}
+          EXPECTED_NOTES_SHA256: ${{ needs.build-apk.outputs.notes_sha256 }}
+        run: |
+          set -euo pipefail
+          cp "build/release-staging/$APK_NAME" "$APK_NAME"
+          ACTUAL_APK_SHA="$(sha256sum "$APK_NAME" | awk '{print $1}')"
+          ACTUAL_NOTES_SHA="$(sha256sum build/release-staging/release-notes.md | awk '{print $1}')"
+          if [ "$ACTUAL_APK_SHA" != "$EXPECTED_APK_SHA256" ]; then
+            echo "Downloaded APK digest mismatch: $ACTUAL_APK_SHA != $EXPECTED_APK_SHA256"
+            exit 1
+          fi
+          if [ "$ACTUAL_NOTES_SHA" != "$EXPECTED_NOTES_SHA256" ]; then
+            echo "Downloaded release notes digest mismatch: $ACTUAL_NOTES_SHA != $EXPECTED_NOTES_SHA256"
+            exit 1
+          fi
 
       - name: Verify candidate and create missing tag after checks
         id: tagged
         env:
-          RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
-          CANDIDATE: ${{ steps.candidate.outputs.commit }}
-          TAG_OBJECT: ${{ steps.candidate.outputs.tag_object }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag_name }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
@@ -381,22 +527,23 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.vars.outputs.apk_name }}
-          path: ${{ steps.vars.outputs.apk_name }}
+          name: ${{ needs.prepare.outputs.apk_name }}
+          path: ${{ needs.prepare.outputs.apk_name }}
+          if-no-files-found: error
 
       - name: Publish GitHub Release
         shell: bash
         env:
-          RELEASE_TAG: ${{ steps.vars.outputs.tag_name }}
-          CANDIDATE: ${{ steps.candidate.outputs.commit }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag_name }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
           TAG_OBJECT: ${{ steps.tagged.outputs.tag_object }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG_NAME="${{ steps.vars.outputs.tag_name }}"
-          APK_NAME="${{ steps.vars.outputs.apk_name }}"
+          TAG_NAME="${{ needs.prepare.outputs.tag_name }}"
+          APK_NAME="${{ needs.prepare.outputs.apk_name }}"
 
           python3 scripts/release_source.py verify
           echo "Creating release $TAG_NAME..."
           gh release create "$TAG_NAME" "$APK_NAME" --verify-tag \
-            --title "SlClash ${{ steps.vars.outputs.version_name }}" \
-            --notes-file "${{ steps.notes.outputs.file }}"
+            --title "SlClash ${{ needs.prepare.outputs.version_name }}" \
+            --notes-file build/release-staging/release-notes.md
