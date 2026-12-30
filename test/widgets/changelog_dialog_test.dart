@@ -44,7 +44,7 @@ void main() {
     expect(find.text('更新日志'), findsOneWidget);
     expect(find.text(appChangelogEntries.first.version), findsOneWidget);
     expect(find.byType(Divider), findsWidgets);
-    expect(find.byType(SurgeSurface), findsNothing);
+    expect(find.byType(SurgeCard), findsNothing);
     expect(find.byType(SurgeListSurface), findsNothing);
     expect(find.byType(Card), findsNothing);
     expect(
