@@ -41,12 +41,12 @@ final agentPrompts = [
   ),
   McpPrompt(
     'slclash_review_health_report',
-    '按运行体检 V4 口径审阅报告',
+    '按运行体检 V5 口径审阅报告',
     const {'hours': '24（默认）或 168 小时'},
     (args) {
       final hours = args['hours'] ?? '24';
       if (hours != '24' && hours != '168') throw const FormatException();
-      return '调用 get_health_checkup，hours=$hours。先确认构建、版本、时段、记录缺口和代理进程确认，'
+      return '调用 get_health_checkup，hours=$hours。先确认构建、版本、时段和记录缺口，'
           '再分析 attentionSections，逐条遵守 interpretationRules。'
           '${interpretationRules(true).join()}'
           '分别列出「用户配置建议」与「开发者 App Bug 线索」，写明证据与不确定性。';

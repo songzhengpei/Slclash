@@ -176,7 +176,6 @@ class Device:
                 "installed": installed, "versionName": name[1] if name else None,
                 "versionCode": int(code[1]) if code else None,
                 "mainPid": self.pid(package) if installed else None,
-                "remotePid": self.pid(package + ":remote") if installed else None,
             }
         return {"devices": self.devices, "serial": self.serial,
                 "model": self.run("shell", "getprop", "ro.product.model"),
@@ -184,9 +183,10 @@ class Device:
                 "packages": packages, "forwards": self.run("forward", "--list").splitlines()}
 
     def logs(self, lines, minLevel, package=None, tag=None, query=""):
-        pids = {self.pid(package), self.pid(package + ":remote")} if package else None
-        if pids == {None}:
+        pid = self.pid(package) if package else None
+        if package and pid is None:
             return {"lines": [], "totalMatched": 0}
+        pids = {pid} if pid is not None else None
         text = self.run("logcat", "-d", "-v", "threadtime", "-t", "500", tail=True)
         matches = []
         for line in text.splitlines():

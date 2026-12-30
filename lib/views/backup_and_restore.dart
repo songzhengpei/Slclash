@@ -121,11 +121,16 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         if (path.isEmpty) {
           return false;
         }
-        return observeBackupTransfer(
-          scope,
-          BackupTransfer.upload,
-          () => client.backup(path),
-        );
+        try {
+          final uploaded = await observeBackupTransfer(
+            scope,
+            BackupTransfer.upload,
+            () => client.backup(path),
+          );
+          return uploaded;
+        } finally {
+          await File(path).safeDelete();
+        }
       },
       tag: LoadingTag.backup_restore,
       title: appLocalizations.backup,
@@ -174,10 +179,15 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         if (path.isEmpty) {
           return false;
         }
-        return observeBackupSave(
-          scope,
-          () => picker.saveFileWithPath(utils.getBackupFileName(), path),
-        );
+        try {
+          final saved = await observeBackupSave(
+            scope,
+            () => picker.saveFileWithPath(utils.getBackupFileName(), path),
+          );
+          return saved;
+        } finally {
+          await File(path).safeDelete();
+        }
       },
       title: appLocalizations.backup,
       tag: LoadingTag.backup_restore,
@@ -204,24 +214,33 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final scope = BetaDiagnostics.scope();
     final prepared = await globalState.loadingRun<PreparedRestore>(
       () async {
-        if (client != null) {
-          final downloaded = await observeBackupTransfer(
-            scope,
-            BackupTransfer.download,
-            () => client.restoreFile(path),
-          );
-          if (!downloaded) throw StateError(labels.noAvailableBackups);
+        final downloadedPath = client == null
+            ? null
+            : await appPath.backupFilePath;
+        try {
+          if (client != null) {
+            final downloaded = await observeBackupTransfer(
+              scope,
+              BackupTransfer.download,
+              () => client.restoreFile(path),
+            );
+            if (!downloaded) throw StateError(labels.noAvailableBackups);
+          }
+          final file = File(downloadedPath ?? path);
+          late PreparedRestore archive;
+          await observeBackupTransfer(scope, BackupTransfer.read, () async {
+            await validateBackupArchiveFile(file);
+            archive = await UnifiedBackupService.inspect(
+              await file.readAsBytes(),
+            );
+            return true;
+          });
+          return archive;
+        } finally {
+          if (downloadedPath != null) {
+            await File(downloadedPath).safeDelete();
+          }
         }
-        final file = File(client == null ? path : await appPath.backupFilePath);
-        late PreparedRestore archive;
-        await observeBackupTransfer(scope, BackupTransfer.read, () async {
-          await validateBackupArchiveFile(file);
-          archive = await UnifiedBackupService.inspect(
-            await file.readAsBytes(),
-          );
-          return true;
-        });
-        return archive;
       },
       tag: LoadingTag.backup_restore,
       title: labels.readingBackups,

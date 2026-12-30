@@ -4,7 +4,7 @@
 
 ## 三步局域网接入
 
-1. 手机与电脑连接同一可信 Wi-Fi。打开「工具 → 应用与维护 → AI / MCP 服务」，开启「启用 MCP 服务」。服务默认关闭，开启后默认仅监听本机 `127.0.0.1:17899`。
+1. 手机与电脑连接同一可信 Wi-Fi。打开「工具 → 应用与维护 → MCP 服务」，开启「启用 MCP 服务」。服务默认关闭，开启后默认仅监听本机 `127.0.0.1:17899`。
 2. 设置访问密钥，打开「允许局域网访问」。手机将监听 `0.0.0.0`。复制页面显示的 Wi-Fi 地址或「复制 MCP 配置 JSON」。留空密钥时，能连接该端口的设备都可以读取数据、控制 VPN 和提交覆写。
 3. 在电脑客户端添加 HTTP 服务，按下方格式替换示例地址和密钥。连接后查看工具列表，先试「用 SlClash 做一次全面体检，不发起主动探测」。使用完毕关闭手机 MCP 服务。
 
@@ -89,8 +89,8 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 - `run_full_checkup` 的体检状态为 `ok` 时附带 `interpretationRules`。某一项不可用时先看 `reason`，区分内核未就绪、没有当前订阅、服务不可用或读取失败。
 - `trace_target` 的 `staticMatchNote` 提醒静态结果只检查直接规则和 MATCH 兜底，不展开 RULE-SET、GEOSITE、GEOIP。以主动探测、实时连接或日志确认实际命中。
 - 测速的 `totalEligible` 表示符合条件的节点总数，`testedCount` 表示实际测试数。若 `truncated: true`，最快节点仅代表本次测试范围。
-- `control_runtime` 的 `set_mode` 和 `set_log_level` 会持久化全局设置。查看 `previousValue`、`previousSource`、`afterValue` 和 `phase`。旧值或来源不可读时可能为空，`pending` 和 `applying` 表示仍在处理。切换模式沿用仪表盘行为，可能清除当前订阅的模式覆写。
-- 临时调整日志后，若原来没有全局覆写，传 `{"action":"set_log_level","logLevel":"default"}` 清除全局日志级别覆写，核对 `clearedOverride: true`。订阅级覆写保留。若要恢复原有全局覆写，请明确设置原值。
+- `control_runtime` 的 `set_mode` 持久化全局设置（`mode` 属方案 B 全局白名单），沿用仪表盘行为并清除当前订阅冲突的模式覆写；`set_log_level` 按方案 B 持久化到当前订阅作用域（`scope: "profile"`）并清理历史全局 `log-level` 覆写。查看 `previousValue`、`previousSource`、`afterValue` 和 `phase`；旧值或来源不可读时可能为空，`pending` 和 `applying` 表示仍在处理。
+- 临时调整日志后，传 `{"action":"set_log_level","logLevel":"default"}` 可清除当前订阅的日志级别覆写（并清理遗留全局覆写），核对 `clearedOverride: true`。若要恢复原值，请明确设置目标级别。
 
 ### 四个诊断模板
 
@@ -101,7 +101,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 ### 覆写与撤销
 
-先调用 `preview_config_override`，例如传入 `{"scope":"profile","setFields":{"log-level":"debug"}}`。默认仅作用于当前订阅，`global` 只支持白名单字段，`yamlPatch` 仅限订阅作用域。脚本型订阅请在手机本地预览。
+先调用 `preview_config_override`，例如传入 `{"scope":"profile","setFields":{"log-level":"debug"}}`。默认仅作用于当前订阅，`global` 仅支持方案 B 白名单字段（`globalOverrideWhitelist`：`mode`、`mixed-port`、`allow-lan`、`external-controller`），`yamlPatch` 仅限订阅作用域。脚本型订阅请在手机本地预览。
 
 核对 `valid`、`diff`、`warnings` 与 `applyKind`（无影响、热更新、重载或重连 VPN）。`coreValidated` 仅表示是否执行过内核校验，校验结果看 `valid`。内核未就绪时跳过校验并返回 `coreValidated: false`。
 
@@ -117,7 +117,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 - 排障默认可见域名、IP、包名、规则、代理链、DNS、嗅探配置、智能暂停轨迹和日志。日志可能含敏感数据。热操控可直接执行，只向可信客户端开放权限。
 - 配置与 Diff 默认隐藏认证密码、`secret`、节点密码、UUID、私钥、PSK、Token、混淆密码及 Provider URL 中可识别的凭据参数。仅在确有需要时向支持的工具传 `includeSecrets: true`（全面体检、生效配置、覆写预检）。
-- MCP 禁止改写 `authentication`、`secret` 和订阅原文。持久化配置覆写通过 `ConfigOverrides` 与 `SettingsApplyQueue` 提交。MCP 开关、地址相关选项、端口和密钥仅存本机，不进入统一备份。
+- MCP 禁止改写 `authentication`、`secret`、`auth-key` 和订阅原文。持久化配置覆写通过 `ConfigOverrides` 与 `SettingsApplyQueue` 提交。MCP 开关、地址相关选项、端口和密钥仅存本机，不进入统一备份。
 - Beta 和常规 Profile 可在「工具 → 日志 → 更多 → 运行体检」打开本地记录。查询 `hours` 可选 24 或 168。先看 `coverage` 与 `interpretationRules`，缺样本不能判定正常，阶段计数不能相加当作故障次数。
 - 本地记录关闭时返回 `disabled`。正式版不支持运行体检，返回 `available: false` 和 `status: "unavailable"`，其余 MCP 工具仍可用。详见[体检口径](beta-diagnostics.md)。
 
@@ -130,7 +130,7 @@ Token 非空时必须发送 `Authorization: Bearer <token>`，缺失或不匹配
 
 ## 开发者 ADB 伴生桥
 
-电脑需 Python 3.8+ 和 Android Platform Tools，手机已授权 ADB 调试。无需安装 Python 依赖。在仓库根目录运行 `python tool/slclash_adb_mcp.py --self-check`，核对设备、已安装包、主进程和 `:remote` PID、现有转发。单台在线时自动选择，多台时加 `--serial 设备序列号`，可用 `--adb` 指定可执行文件。
+电脑需 Python 3.8+ 和 Android Platform Tools，手机已授权 ADB 调试。无需安装 Python 依赖。在仓库根目录运行 `python tool/slclash_adb_mcp.py --self-check`，核对设备、已安装包、主进程 PID 和现有转发。单台在线时自动选择，多台时加 `--serial 设备序列号`，可用 `--adb` 指定可执行文件。
 
 将桥注册成独立的 stdio 服务，替换为本机绝对路径。启动参数中不要放 `--self-check`。
 

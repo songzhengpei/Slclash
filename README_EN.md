@@ -8,9 +8,11 @@ Get the APK from [GitHub Releases](https://github.com/songzhengpei/Slclash/relea
 
 ## Features
 
-- Import Mihomo profiles and subscriptions, manage proxy groups, rules, and providers, and monitor connections and traffic.
-- Route traffic through Android VPN with per-app access control. Smart Pause can use trusted networks or selected foreground apps.
-- Run GPT, YouTube, and node health checks independently.
+- Single-process Android `arm64-v8a` architecture running Mihomo on demand. Import profiles and subscriptions, compose 3-layer per-profile overrides (JS script, added rules, and YAML patch) without mutating source files, and manage proxy groups, rules, providers, connections, and traffic.
+- Route traffic through Android VPN with per-app access control and Smart Pause triggered by trusted IP/CIDR networks or selected foreground apps.
+- Built-in Tailscale Home & Device Networking for private subnet routes and Tailscale devices (`100.64.0.0/10`), status and device inspection with Disco ping, optional control/DERP proxy selection, and local Wi-Fi preference.
+- Run GPT, YouTube, and node health checks independently against runtime leaf proxies.
+- Built-in Streamable HTTP [MCP server](docs/mcp.md) (disabled by default) for diagnostics, route tracing, runtime control, and previewed, reversible config overrides.
 - Back up locally or through WebDAV, migrate subscriptions from Clash Verge Rev, or restore a [Mihomo Subscription Vault](https://github.com/songzhengpei/mihomo-subscription-vault) archive.
 
 ## Screenshots

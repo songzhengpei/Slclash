@@ -45,7 +45,7 @@ class AgentReadonlyTools {
     ),
     McpTool(
       'get_health_checkup',
-      'Read the V4 diagnostics report with coverage and interpretation rules.',
+      'Read the V5 diagnostics report with coverage and interpretation rules.',
       const {
         'hours': _hours,
         'zh': {'type': 'boolean', 'default': true},

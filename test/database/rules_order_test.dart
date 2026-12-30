@@ -75,4 +75,54 @@ void main() {
       'global-bottom.example',
     ]);
   });
+
+  test(
+    'delRules removes both rules rows and profile_rule_mapping links',
+    () async {
+      const profileId = 10;
+      await db.profiles.put(
+        const Profile(
+          id: profileId,
+          label: 'Test',
+          url: 'https://example.com/sub',
+          autoUpdateDuration: Duration(hours: 1),
+        ).toCompanion(),
+      );
+
+      const globalRule = Rule(
+        id: 101,
+        ruleAction: RuleAction.DOMAIN,
+        content: 'delete-global.example',
+        ruleTarget: 'DIRECT',
+        order: 'a0',
+      );
+      const profileRule = Rule(
+        id: 102,
+        ruleAction: RuleAction.DOMAIN,
+        content: 'delete-profile.example',
+        ruleTarget: 'REJECT',
+        order: 'a1',
+      );
+      const keptRule = Rule(
+        id: 103,
+        ruleAction: RuleAction.DOMAIN,
+        content: 'keep.example',
+        ruleTarget: 'DIRECT',
+        order: 'a2',
+      );
+
+      await db.rulesDao.putGlobalRule(globalRule);
+      await db.rulesDao.putDisabledLink(profileId, globalRule.id);
+      await db.rulesDao.putProfileAddedRule(profileId, profileRule);
+      await db.rulesDao.putProfileAddedRule(profileId, keptRule);
+
+      await db.rulesDao.delRules([globalRule.id, profileRule.id]);
+
+      final remainingRules = await db.rulesDao.queryAllRules();
+      final remainingLinks = await db.rulesDao.queryAllLinks();
+
+      expect(remainingRules.map((r) => r.id).toList(), [keptRule.id]);
+      expect(remainingLinks.map((l) => l.ruleId).toList(), [keptRule.id]);
+    },
+  );
 }

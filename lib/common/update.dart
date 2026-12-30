@@ -22,9 +22,14 @@ String? githubProxyUrl(String url) {
   return '$githubProxyPrefix$url';
 }
 
-List<String> githubReleaseDownloadUrls(String officialUrl) {
+List<String> githubReleaseDownloadUrls(
+  String officialUrl, {
+  bool preferOfficial = false,
+}) {
   final mirrorUrl = githubProxyUrl(officialUrl);
-  return [?mirrorUrl, officialUrl];
+  return preferOfficial
+      ? [officialUrl, ?mirrorUrl]
+      : [?mirrorUrl, officialUrl];
 }
 
 String? githubAssetSha256(Object? digest) {
@@ -175,6 +180,7 @@ class AndroidUpdates {
     required Future<UpdateInstallOutcome> Function(String, AndroidUpdateApk)
     launch,
     ProgressCallback? onReceiveProgress,
+    bool preferOfficial = false,
   }) async {
     if ((stable && apk.versionName == _betaVersion) ||
         (!stable && (installedCode == null || apk.versionCode == null)) ||
@@ -211,7 +217,10 @@ class AndroidUpdates {
       final api = apk.assetId == null
           ? null
           : 'https://api.github.com/repos/$repository/releases/assets/${apk.assetId}';
-      for (final url in [...githubReleaseDownloadUrls(apk.url), ?api]) {
+      for (final url in [
+        ...githubReleaseDownloadUrls(apk.url, preferOfficial: preferOfficial),
+        ?api,
+      ]) {
         if (cancel.isCancelled) return cancelled();
         final attempt = CancelToken();
         unawaited(cancel.whenCancel.then((_) => attempt.cancel()));

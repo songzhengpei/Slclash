@@ -125,7 +125,11 @@ class YamlStudioSession {
 
   bool get _isZh =>
       ref.context.mounted &&
-      Localizations.maybeLocaleOf(ref.context)?.languageCode == 'zh';
+      ref.context
+              .findAncestorWidgetOfExactType<Localizations>()
+              ?.locale
+              .languageCode ==
+          'zh';
 
   Future<StudioData> _read(ConfigOverrides before, ConfigOverrides next, {required bool saving}) async {
     final context = ref.context;

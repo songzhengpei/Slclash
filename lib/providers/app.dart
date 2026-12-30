@@ -84,10 +84,14 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
     final logString = await encodeLogsTask(value.list);
     final tempFilePath = await appPath.tempFilePath;
     final file = File(tempFilePath);
-    await file.safeWriteAsString(logString);
-    bool res = false;
-    res = await picker.saveFileWithPath(utils.logFile, tempFilePath) != null;
-    return res;
+    try {
+      await file.safeWriteAsString(logString);
+      final saved =
+          await picker.saveFileWithPath(utils.logFile, tempFilePath) != null;
+      return saved;
+    } finally {
+      await file.safeDelete();
+    }
   }
 }
 

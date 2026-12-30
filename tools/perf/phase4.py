@@ -322,7 +322,7 @@ class Runner:
         app = parse_meminfo(app_raw)
         remote = None
         if remote_pid is None:
-            notes.append("remote/core process not running (VPN/core likely idle)")
+            notes.append("no separate :remote process (single-process mode or core idle)")
         else:
             remote_raw = self.adb.shell(f"dumpsys meminfo {self.package}:remote").stdout
             remote = parse_meminfo(remote_raw)
@@ -421,13 +421,14 @@ class Runner:
         return proc.stdout + proc.stderr
 
     def _lifecycle_snapshot(self, label: str) -> dict:
+        vpn = self._vpn_status()
         return {
             "label": label,
             "host_monotonic_ms": int(time.monotonic() * 1000),
             "flutter_pid": self.pid_of(self.package),
-            "remote_pid": self.pid_of(f"{self.package}:remote"),
+            "remote_pid": vpn.get("remote_pid"),
             "session": self.read_session_presence(),
-            "vpn": self._vpn_status(),
+            "vpn": vpn,
         }
 
     def _quick_action(self, action: str) -> dict:
@@ -1020,14 +1021,14 @@ class Runner:
 
     def _snapshot_process(self, label: str) -> dict:
         flutter_pid = self.pid_of(self.package)
-        remote_pid = self.pid_of(f"{self.package}:remote")
+        vpn_state = self._vpn_status()
+        remote_pid = vpn_state.get("remote_pid")
         focus = self.adb.shell("dumpsys window displays").stdout
         focused = self.package in focus
         mem = None
         if flutter_pid is not None:
             mem = parse_meminfo(self.adb.shell(f"dumpsys meminfo {self.package}").stdout)
         cpu = self._cpu_for_pids([flutter_pid, remote_pid])
-        vpn_state = self._vpn_status()
         return {
             "label": label,
             "app_focused": focused,
@@ -1115,7 +1116,9 @@ class Runner:
                 "scenario": "running_reattach",
                 "before": before,
                 "unreliable": ["remote_not_running"],
-                "notes": [":remote must stay alive across UI restarts."],
+                "notes": [
+                    "Single-process build has no separate :remote process; UI-only kill reattach requires a legacy :remote process."
+                ],
             }
 
         warmup_samples = []
@@ -1391,7 +1394,7 @@ class Runner:
                     "unreliable": pre_reasons,
                     "notes": notes
                     + [
-                        "Start VPN in the profile app first (VpnService + tunN + :remote RUNNING). "
+                        "Start VPN in the profile app first (VpnService + tunN RUNNING). "
                         "Do not use am force-stop."
                     ],
                 }

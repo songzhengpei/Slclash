@@ -79,6 +79,32 @@ def check_map(root: Path, name: str = MAP, limit: int = 120) -> list[str]:
     return errors
 
 
+def check_doc_links(root: Path) -> list[str]:
+    resolved_root = root.resolve()
+    docs = sorted((resolved_root / "docs").glob("*.md")) + [
+        resolved_root / "README.md",
+        resolved_root / "README_EN.md",
+    ]
+    errors = []
+    for path in docs:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(resolved_root).as_posix()
+        text = path.read_text("utf-8")
+        for link in re.findall(r"\]\(([^)]*)\)", text):
+            raw = link.strip()
+            if raw.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_part = raw.split("#", 1)[0].strip()
+            if not target_part:
+                errors.append(f"Invalid local link in {rel}: {link}")
+                continue
+            target = (path.parent / target_part).resolve()
+            if not target.is_relative_to(resolved_root) or not target.exists():
+                errors.append(f"Invalid local link in {rel}: {link}")
+    return errors
+
+
 def inspect_sources(root: Path, files: list[str], retired: bool) -> tuple[list[str], list[tuple[int, str]]]:
     errors = []
     large = []
@@ -120,6 +146,8 @@ def main() -> int:
     errors += check_patches(ROOT) + check_map(ROOT)
     errors += check_map(ROOT, "core/README.md", 40)
     errors += check_map(ROOT, "android/service/README.md", 80)
+    errors += check_doc_links(ROOT)
+    errors = list(dict.fromkeys(errors))
     print(f"Review only: {len(large)} handwritten files above 500 lines.")
     for count, name in large:
         print(f"{count:6d}  {name}")

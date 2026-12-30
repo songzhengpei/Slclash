@@ -412,6 +412,31 @@ void main() {
       },
     );
     test(
+      'preferOfficial tries official GitHub first and falls back to mirror',
+      () async {
+        wire.transfer = (url) async =>
+            url == githubProxyUrl(_url) ? 'valid' : 'incorrect';
+        final result = await wire.updates.install(
+          apk: apk,
+          cache: root,
+          cancel: cancel,
+          preferOfficial: true,
+          launch: (path, candidate) async {
+            launches.add(path);
+            return UpdateInstallOutcome.launched;
+          },
+        );
+        expect(result, UpdateInstallOutcome.launched);
+        expect(
+          wire.requests.map((e) => e.uri.toString()).toList(),
+          githubReleaseDownloadUrls(_url, preferOfficial: true),
+        );
+        expect(wire.requests.first.uri.host, 'github.com');
+        expect(wire.requests.last.uri.host, 'gh-proxy.com');
+        expect(launches.length, 1);
+      },
+    );
+    test(
       'failed checksum never reaches installer and only owned files get removed',
       () async {
         final dir = await Directory('${root.path}/updates').create();
@@ -537,6 +562,18 @@ void main() {
       official,
     ]);
   });
+
+  test(
+    'download candidates try official first when preferOfficial is true',
+    () {
+      const official =
+          'https://github.com/a/b/releases/download/v1/app-arm64-v8a.apk';
+      expect(githubReleaseDownloadUrls(official, preferOfficial: true), [
+        official,
+        'https://gh-proxy.com/$official',
+      ]);
+    },
+  );
 
   group('githubAssetSha256', () {
     test('parses a valid GitHub asset digest', () {
