@@ -276,15 +276,20 @@ class CoreController {
     );
   }
 
-  Future<String> updateGeoData(UpdateGeoDataParams params) {
-    return _interface.updateGeoData(params);
+  Future<String> updateGeoData(UpdateGeoDataParams params, {String? url}) {
+    return url == null
+        ? _interface.updateGeoData(params)
+        : _interface.updateGeoData(params, url: url);
   }
 
   Future<String?> updateGeoDataIfCurrent(
     UpdateGeoDataParams params,
-    bool Function() isCurrent,
-  ) {
-    return _interface.updateGeoDataIfCurrent(params, isCurrent);
+    bool Function() isCurrent, {
+    String? url,
+  }) {
+    return url == null
+        ? _interface.updateGeoDataIfCurrent(params, isCurrent)
+        : _interface.updateGeoDataIfCurrent(params, isCurrent, url: url);
   }
 
   static const staleProviderMessage = CoreHandlerInterface.staleProviderMessage;

@@ -158,6 +158,8 @@ class BackupAction extends _$BackupAction {
       'backup-restore:state-reloaded elapsedMs=${restoreWatch.elapsedMilliseconds} '
       'profileCount=${restoredProfiles.length} currentProfileId=${result.currentProfileId}',
     );
+    settingsRuntimeRecord.value = null;
+    stoppedRuntimeDocument.value = null;
     ref.read(profilesProvider.notifier).resetFromRestore(restoredProfiles);
     ref.read(providersProvider.notifier).clear();
     ref.read(groupsProvider.notifier).value = const [];
@@ -178,14 +180,21 @@ class BackupAction extends _$BackupAction {
           restoredConfig.networkProps;
       ref.read(themeSettingProvider.notifier).value = restoredConfig.themeProps;
       ref.read(davSettingProvider.notifier).value = restoredConfig.davProps;
-      ref.read(configOverridesProvider.notifier).value = restoredConfig.configOverrides;
+      ref.read(configOverridesProvider.notifier).value =
+          restoredConfig.configOverrides;
       ref.read(hotKeyActionsProvider.notifier).value =
           restoredConfig.hotKeyActions;
       ref.read(proxiesStyleSettingProvider.notifier).value =
           restoredConfig.proxiesStyleProps;
       ref.read(patchClashConfigProvider.notifier).value =
           restoredConfig.patchClashConfig;
+    } else if (await preferences.getRestoreConfig() case final persisted?) {
+      if (persisted.configOverrides != ref.read(configOverridesProvider)) {
+        ref.read(configOverridesProvider.notifier).value =
+            persisted.configOverrides;
+      }
     }
+    ref.invalidate(overrideScopeProvider);
     final readiness = await ref
         .read(proxiesActionProvider.notifier)
         .ensureCurrentProfileReady(forceApply: true);

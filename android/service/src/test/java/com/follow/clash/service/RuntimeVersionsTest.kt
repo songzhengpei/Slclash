@@ -529,4 +529,77 @@ class RuntimeVersionsTest {
         assertFails { store().prepare(changed.payload(init)) }
         verifyA()
     }
+
+    @Test
+    fun stoppedProfileSetupBootstrapsOnlyWhenConfirmedMissingAndPreservesListenerRollback() = files {
+        val stopped = ticket.copy(state = SessionState.STOPPED)
+        val applied = CandidateOutcome("applied", "", "none")
+        val setupRequest = SettingsRequest(stopped, "profileSetup", "{}", profileId = 12, profileOwner = owner)
+        val first = candidate("A").copy(receipt = stopped, baseDigest = store().baseline())
+
+        // Brand-new profile with no confirmed.json yet: profileSetup bootstraps it.
+        val bootstrapped = first.promoteStopped(store(), setupRequest, applied)
+        assertEquals(a.digest, bootstrapped.baseDigest)
+        assertEquals(a, store().latest(12, owner))
+        assertEquals(a.payload(init), store().prepare(QuickSetupPayload(init, "{}"), 12))
+        // Subsequent in-app Start publishRuntime must still succeed with updated baseDigest.
+        bootstrapped.publish(store(), "ticket", false, true, { true }, { true })
+        bootstrapped.staged.delete()
+        verifyA()
+
+        // Existing confirmed A: profileSetup with unverified B must NOT overwrite confirmed A,
+        // preserving permitsListenerRetry rollback if start hits PROXY_LISTENER_START_FAILED.
+        val candidateB = candidate("B").copy(receipt = stopped, baseDigest = store().baseline())
+        val unchanged = candidateB.promoteStopped(store(), setupRequest, applied)
+        assertEquals(candidateB, unchanged)
+        assertEquals(a.digest, unchanged.baseDigest)
+        verifyA()
+        assertTrue(
+            permitsListenerRetry(
+                unchanged,
+                stopped,
+                ServiceErrorCode.PROXY_LISTENER_START_FAILED,
+                cleanupConfirmed = true,
+                stillOwned = true,
+                confirmed = store().latest(12, owner),
+            ),
+        )
+        candidateB.staged.delete()
+    }
+
+    @Test
+    fun stoppedProfileSyncPromotesNonDegradedEditsForColdStart() = files {
+        installA()
+        val stopped = ticket.copy(state = SessionState.STOPPED)
+        val applied = CandidateOutcome("applied", "", "none")
+        val syncRequest = SettingsRequest(stopped, "profileStoppedSync", "{}", profileId = 12, profileOwner = owner)
+
+        // Degraded stopped sync must not replace existing complete confirmed A.
+        val degradedB = candidate("B").copy(
+            image = b.copy(degraded = true),
+            receipt = stopped,
+            baseDigest = store().baseline(),
+        )
+        val kept = degradedB.promoteStopped(store(), syncRequest, applied.copy(degraded = true))
+        assertEquals(degradedB, kept)
+        verifyA()
+        degradedB.staged.delete()
+
+        // Complete stopped sync promotes B to confirmed.json and compatibility config.yaml.
+        val editB = candidate("B").copy(receipt = stopped, baseDigest = store().baseline())
+        val promoted = editB.promoteStopped(store(), syncRequest, applied)
+        assertEquals(b.digest, promoted.baseDigest)
+        assertEquals("B", compatibility.readText())
+        assertEquals(b, store().latest(12, owner))
+        assertEquals(b.payload(init), store().prepare(QuickSetupPayload(init, "{}"), 12))
+        // Subsequent in-app start can still publish using the updated baseDigest.
+        promoted.publish(store(), "ticket", false, true, { true }, { true })
+        promoted.staged.delete()
+        assertEquals(b, store().latest(12, owner))
+
+        // profileFallback and non-STOPPED states must never trigger stopped promotion.
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest.copy(operation = "profileFallback"), applied, false))
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest.copy(expected = ticket), applied, false))
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest, CandidateOutcome("parse", "bad", "none"), false))
+    }
 }

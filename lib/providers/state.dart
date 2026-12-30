@@ -519,13 +519,59 @@ VM3<bool, int, ProxiesSortType> needUpdateGroups(Ref ref) {
   return VM3(isProxies, sortNum, sortType);
 }
 
+/// Latest materialized YAML document for the current profile while VPN is stopped.
+class StoppedRuntimeDocumentNotifier extends ValueNotifier<String?> {
+  StoppedRuntimeDocumentNotifier() : super(null);
+
+  int? _profileId;
+  int? get profileId => _profileId;
+
+  void update(int? profileId, String? document) {
+    final nextProfileId = document == null ? null : profileId;
+    final profileChanged = _profileId != nextProfileId;
+    _profileId = nextProfileId;
+    if (super.value != document) {
+      super.value = document;
+    } else if (profileChanged) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  set value(String? newValue) {
+    _profileId = null;
+    super.value = newValue;
+  }
+
+  String? documentFor(int? profileId) {
+    final current = value;
+    if (current == null) return null;
+    if (_profileId != null && _profileId != profileId) return null;
+    return current;
+  }
+}
+
+final stoppedRuntimeDocument = StoppedRuntimeDocumentNotifier();
+
 @riverpod
 SharedState sharedState(Ref ref) {
+  void onDocumentChanged() {
+    if (ref.mounted) ref.invalidateSelf();
+  }
+
+  settingsRuntimeRecord.addListener(onDocumentChanged);
+  stoppedRuntimeDocument.addListener(onDocumentChanged);
+  ref.onDispose(() {
+    settingsRuntimeRecord.removeListener(onDocumentChanged);
+    stoppedRuntimeDocument.removeListener(onDocumentChanged);
+  });
   final settings = ref.watch(configProvider);
   final record = settingsRuntimeRecord.value;
-  final document = record?.config.currentProfileId == settings.currentProfileId
-      ? record?.yaml
-      : null;
+  final document =
+      (record?.config.currentProfileId == settings.currentProfileId
+          ? record?.yaml
+          : null) ??
+      stoppedRuntimeDocument.documentFor(settings.currentProfileId);
   ref.watch((appSettingProvider).select((state) => state.locale));
   final currentProfileVM2 = ref.watch(
     currentProfileProvider.select(

@@ -561,4 +561,59 @@ tun: {enable: true, mtu: 1400}
       expect(rollbackSettings(before, attempt, attempt), before);
     },
   );
+
+  test(
+    'empty, default and legacy GeoX URLs do not overwrite subscription geox-url',
+    () {
+      const legacyGeoIp =
+          'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat';
+      const customAsn = 'https://mirror.example/GeoLite2-ASN.mmdb';
+      final withSource = synthesizeEffectiveConfig(
+        source: {
+          'geox-url': {
+            'mmdb': 'https://sub.example/Country.mmdb',
+            'geoip': 'https://sub.example/geoip.dat',
+            'geosite': 'https://sub.example/geosite.dat',
+            'asn': 'https://sub.example/asn.mmdb',
+            'custom-extra': 'keep',
+          },
+        },
+        patch: const PatchClashConfig(
+          geoXUrl: GeoXUrl(
+            mmdb: '   ',
+            geoip: legacyGeoIp,
+            asn: '  $customAsn  ',
+          ),
+        ),
+      );
+      final geoX = withSource.resolved['geox-url'] as Map;
+      expect(geoX['mmdb'], 'https://sub.example/Country.mmdb');
+      expect(withSource.field(['geox-url', 'mmdb']).source, FieldSource.profile);
+      expect(geoX['geoip'], 'https://sub.example/geoip.dat');
+      expect(withSource.field(['geox-url', 'geoip']).source, FieldSource.profile);
+      expect(geoX['geosite'], 'https://sub.example/geosite.dat');
+      expect(
+        withSource.field(['geox-url', 'geosite']).source,
+        FieldSource.profile,
+      );
+      expect(geoX['asn'], customAsn);
+      expect(
+        withSource.field(['geox-url', 'asn']).source,
+        FieldSource.globalOverride,
+      );
+      expect(geoX['custom-extra'], 'keep');
+
+      final withoutSource = synthesizeEffectiveConfig(
+        source: const {},
+        patch: const PatchClashConfig(
+          geoXUrl: GeoXUrl(mmdb: '', geoip: legacyGeoIp, asn: customAsn),
+        ),
+      );
+      final fallbackGeoX = withoutSource.resolved['geox-url'] as Map;
+      expect(fallbackGeoX['mmdb'], defaultGeoXUrl.mmdb);
+      expect(fallbackGeoX['geoip'], defaultGeoXUrl.geoip);
+      expect(fallbackGeoX['geosite'], defaultGeoXUrl.geosite);
+      expect(fallbackGeoX['asn'], customAsn);
+    },
+  );
 }

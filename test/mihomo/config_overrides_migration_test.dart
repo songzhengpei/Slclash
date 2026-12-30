@@ -83,4 +83,22 @@ void main() {
       );
     },
   );
+
+  test(
+    'stripLegacyGlobalKeys removes non-whitelist global keys while preserving whitelist and profiles',
+    () {
+      final before = const ConfigOverrides.empty()
+          .setField('mode', 'direct')
+          .setField('mixed-port', 7891)
+          .setField('ipv6', true)
+          .setField('log-level', 'debug')
+          .setField('dns.ipv6', true, scope: '1:a');
+
+      final stripped = before.stripLegacyGlobalKeys();
+      expect(stripped.hasLegacyGlobalKeys, isFalse);
+      expect(stripped.global, {'mode': 'direct', 'mixed-port': 7891});
+      expect(stripped.profiles['1:a']!.fields, {'dns.ipv6': true});
+      expect(stripped.stripLegacyGlobalKeys(), same(stripped));
+    },
+  );
 }

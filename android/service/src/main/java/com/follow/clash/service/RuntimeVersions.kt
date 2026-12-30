@@ -412,6 +412,32 @@ internal data class RuntimeCandidate(
     }
 }
 
+internal fun shouldPromoteStoppedCandidate(
+    request: SettingsRequest,
+    outcome: CandidateOutcome,
+    hasConfirmed: Boolean,
+): Boolean =
+    request.expected.state == SessionState.STOPPED &&
+        outcome.stage == "applied" &&
+        !outcome.degraded &&
+        when (request.operation) {
+            "profileStoppedSync" -> true
+            "profileSetup" -> !hasConfirmed
+            else -> false
+        }
+
+internal fun RuntimeCandidate.promoteStopped(
+    versions: RuntimeVersions,
+    request: SettingsRequest,
+    outcome: CandidateOutcome,
+    bind: () -> Boolean = { true },
+): RuntimeCandidate {
+    val hasConfirmed = runCatching { versions.latest(image.profileId, image.owner) }.getOrNull() != null
+    if (!shouldPromoteStoppedCandidate(request, outcome, hasConfirmed)) return this
+    versions.promote(image, staged, baseDigest, bind)
+    return copy(baseDigest = image.digest)
+}
+
 internal fun permitsProfileRetry(request: SettingsRequest, outcome: CandidateOutcome) =
     request.operation == "profileSetup" && request.expected.state == SessionState.STOPPED &&
         outcome.stage in setOf("input", "parse", "dependencies", "listeners")

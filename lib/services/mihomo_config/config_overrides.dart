@@ -360,6 +360,20 @@ class ConfigOverrides {
   bool get hasLegacyGlobalKeys =>
       global.keys.any((key) => !globalOverrideWhitelist.contains(key));
 
+  /// Removes non-whitelist legacy keys from [global] without copying them
+  /// into any profile scope (used when no profiles exist to receive them).
+  ConfigOverrides stripLegacyGlobalKeys() {
+    if (!hasLegacyGlobalKeys) return this;
+    return ConfigOverrides(
+      global: {
+        for (final entry in global.entries)
+          if (globalOverrideWhitelist.contains(entry.key))
+            entry.key: entry.value,
+      },
+      profiles: profiles,
+    );
+  }
+
   /// Moves legacy non-whitelist keys out of [global] into each target scope's
   /// `fields` without overwriting existing profile overrides or `yamlPatch`
   /// paths. Returns `this` unchanged if nothing needs migrating or if no target

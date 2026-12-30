@@ -16,13 +16,21 @@ void main() {
   late Map<String, dynamic> native;
   late int reads;
   late List<String> updates;
+  late DateTime now;
+  late Future<String?> Function(UpdateGeoDataParams, bool Function()) updater;
   Completer<void>? pending;
   void setupScheduler() {
     data = {};
     native = _running;
     reads = 0;
     updates = [];
+    now = DateTime.utc(2026, 3, 1, 12, 0);
     pending = null;
+    updater = (request, current) async {
+      if (!current()) return null;
+      updates.add(request.geoType);
+      return '';
+    };
     binding = ResourceUpdateBinding(
       plan: ResourceUpdatePlan(
         read: (key) async => data[key],
@@ -30,12 +38,9 @@ void main() {
           data[key] = value;
           return true;
         },
+        now: () => now,
       ),
-      update: (request, current) async {
-        if (!current()) return null;
-        updates.add(request.geoType);
-        return '';
-      },
+      update: (request, current) => updater(request, current),
     );
     scheduler = ResourceUpdateScheduler(
       binding: binding,
@@ -138,4 +143,112 @@ void main() {
       expect(updates, isEmpty);
     },
   );
+
+  testWidgets(
+    'busy skip does not permanently lock out the session and retries once',
+    (tester) async {
+      setupScheduler();
+      final started = Completer<void>();
+      final gate = Completer<String>();
+      updater = (request, current) async {
+        if (!current()) return null;
+        updates.add(request.geoType);
+        if (request.geoType == 'MMDB' && !started.isCompleted) {
+          started.complete();
+          return gate.future;
+        }
+        return '';
+      };
+
+      final manual = binding.manual(() => true, key: 'mmdb');
+      await started.future;
+      scheduler.observe(_running);
+      await tester.pump(_delay);
+      expect(reads, 1);
+      expect(updates, ['MMDB']);
+
+      gate.complete('');
+      await manual;
+
+      await tester.pump(const Duration(seconds: 59));
+      expect(reads, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads, 2);
+      expect(updates, ['MMDB', 'GEOIP', 'GEOSITE', 'ASN']);
+
+      // Once all resources are clean, session is marked checked.
+      await tester.pump(const Duration(hours: 1));
+      expect(reads, 2);
+    },
+  );
+
+  testWidgets(
+    'failed resource schedules bounded backoff retry and stops after recovery',
+    (tester) async {
+      setupScheduler();
+      var failGeoip = true;
+      updater = (request, current) async {
+        if (!current()) return null;
+        updates.add(request.geoType);
+        if (request.geoType == 'GEOIP' && failGeoip) {
+          return 'HTTP 503';
+        }
+        return '';
+      };
+
+      scheduler.observe(_running);
+      await tester.pump(_delay);
+      expect(reads, 1);
+      expect(updates, ['GEOIP', 'GEOSITE', 'MMDB', 'ASN']);
+
+      await tester.pump(const Duration(minutes: 14));
+      expect(reads, 1);
+
+      failGeoip = false;
+      now = now.add(const Duration(minutes: 15));
+      await tester.pump(const Duration(minutes: 1));
+      expect(reads, 2);
+      expect(updates, ['GEOIP', 'GEOSITE', 'MMDB', 'ASN', 'GEOIP']);
+
+      await tester.pump(const Duration(hours: 2));
+      expect(reads, 2);
+    },
+  );
+
+  testWidgets(
+    'switching mode to a non-off cadence re-checks in the same running session',
+    (tester) async {
+      setupScheduler();
+      scheduler.observe(_running);
+      await tester.pump(_delay);
+      expect(reads, 1);
+      expect(updates, ['GEOIP', 'GEOSITE', 'MMDB', 'ASN']);
+
+      now = now.add(const Duration(days: 1));
+      await binding.setMode('daily');
+      await tester.pump(_delay);
+      expect(reads, 2);
+      expect(updates, hasLength(8));
+    },
+  );
+
+  testWidgets('stopping session cancels pending backoff follow-up timer', (
+    tester,
+  ) async {
+    setupScheduler();
+    updater = (request, current) async {
+      if (!current()) return null;
+      updates.add(request.geoType);
+      return request.geoType == 'GEOIP' ? 'HTTP 500' : '';
+    };
+
+    scheduler.observe(_running);
+    await tester.pump(_delay);
+    expect(reads, 1);
+
+    scheduler.observe({'state': 'STOPPED'});
+    now = now.add(const Duration(minutes: 20));
+    await tester.pump(const Duration(minutes: 20));
+    expect(reads, 1);
+  });
 }

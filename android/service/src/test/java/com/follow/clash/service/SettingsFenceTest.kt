@@ -101,6 +101,13 @@ class SettingsFenceTest {
         assertFalse(gate.permits(request, null, false))
         val starting = fence(running.copy(state = SessionState.STARTING))
         assertFalse(gate.permits(request.copy(expected = starting), starting, false))
+        val stoppedSync = request.copy(operation = "profileStoppedSync")
+        assertTrue(gate.permits(stoppedSync, stopped, true))
+        assertFalse(gate.permits(stoppedSync.copy(expected = starting), starting, false))
+        val active = fence()
+        assertFalse(gate.permits(stoppedSync.copy(expected = active), active, false))
+        val paused = fence(SessionTransitions.paused(running))
+        assertFalse(gate.permits(stoppedSync.copy(expected = paused), paused, false))
     }
 
     @Test

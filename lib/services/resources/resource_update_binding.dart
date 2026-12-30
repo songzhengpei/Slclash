@@ -1,10 +1,103 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/settings_apply.dart';
+import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/services/mihomo_config/effective_config.dart';
+import 'package:fl_clash/state.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'resource_update_plan.dart';
+
+typedef GeoDataUpdater =
+    Future<String?> Function(
+      UpdateGeoDataParams params,
+      bool Function() isCurrent, {
+      String? url,
+    });
+
+String resolveEffectiveGeoXUrl({
+  required String key,
+  required GeoXUrl patchGeoXUrl,
+  EffectiveConfig? effectiveConfig,
+}) {
+  final defaultUrl = (defaultGeoXUrl.toJson()[key] as String?)?.trim() ?? '';
+  final patchUrl = (patchGeoXUrl.toJson()[key] as String?)?.trim() ?? '';
+  final resolvedGeoX = effectiveConfig?.resolved['geox-url'];
+  if (resolvedGeoX is Map) {
+    final effectiveValue = resolvedGeoX[key];
+    if (effectiveValue is String) {
+      final trimmed = effectiveValue.trim();
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+  }
+  if (patchUrl.isNotEmpty) return patchUrl;
+  return defaultUrl;
+}
+
+String? readEffectiveSourceGeoUrl(EffectiveConfig? effectiveConfig, String key) {
+  if (effectiveConfig == null) return null;
+  try {
+    final raw = effectiveConfig.field<Object?>(['geox-url', key]).sourceValue;
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+  } catch (_) {}
+  return null;
+}
+
+Future<String?> _resolveCurrentGeoUrl(String key) async {
+  final defaultUrl = (defaultGeoXUrl.toJson()[key] as String?)?.trim() ?? '';
+  ProviderContainer container;
+  try {
+    container = globalState.container;
+  } catch (_) {
+    return defaultUrl.isEmpty ? null : defaultUrl;
+  }
+  GeoXUrl patchGeoXUrl;
+  try {
+    patchGeoXUrl = container.read(patchClashConfigProvider).geoXUrl;
+  } catch (_) {
+    return defaultUrl.isEmpty ? null : defaultUrl;
+  }
+  EffectiveConfig? effective;
+  try {
+    final profile = container.read(currentProfileProvider);
+    if (profile != null) {
+      if (profile.scriptId != null) {
+        if (container.exists(effectiveConfigProvider)) {
+          final state = container.read(effectiveConfigProvider);
+          if (!state.isLoading) {
+            effective = state.asData?.value;
+          }
+        }
+      } else {
+        final sub = container.listen(effectiveConfigProvider, (_, _) {});
+        try {
+          effective = await container
+              .read(effectiveConfigProvider.future)
+              .timeout(const Duration(seconds: 2));
+        } finally {
+          sub.close();
+        }
+      }
+    }
+  } catch (_) {
+    // Fall back to patchGeoXUrl / defaultGeoXUrl when preview is unavailable.
+  }
+  final resolved = resolveEffectiveGeoXUrl(
+    key: key,
+    patchGeoXUrl: patchGeoXUrl,
+    effectiveConfig: effective,
+  );
+  return resolved.isEmpty ? null : resolved;
+}
 
 // Keep admission, progress and mode shared when a route is replaced mid-update.
 final resourceUpdates = ResourceUpdateBinding();
@@ -13,7 +106,10 @@ class ResourceUpdateBinding {
   ResourceUpdateBinding({
     ResourceUpdatePlan? plan,
     Future<String?> Function(UpdateGeoDataParams, bool Function())? update,
-  }) : _plan =
+    GeoDataUpdater? updateWithUrl,
+    FutureOr<String?> Function(String key)? resolveUrl,
+  }) : assert(update == null || updateWithUrl == null),
+       _plan =
            plan ??
            ResourceUpdatePlan(
              read: (key) async {
@@ -26,10 +122,21 @@ class ResourceUpdateBinding {
              },
              write: preferences.setString,
            ),
-       _update =
-           update ??
-           ((params, current) =>
-               coreController.updateGeoDataIfCurrent(params, current));
+       _update = _adaptUpdater(update, updateWithUrl),
+       _resolveUrl = resolveUrl ?? _resolveCurrentGeoUrl;
+
+  static GeoDataUpdater _adaptUpdater(
+    Future<String?> Function(UpdateGeoDataParams, bool Function())? update,
+    GeoDataUpdater? updateWithUrl,
+  ) {
+    if (updateWithUrl != null) return updateWithUrl;
+    if (update is GeoDataUpdater) return update;
+    if (update != null) {
+      return (params, current, {url}) => update(params, current);
+    }
+    return (params, current, {url}) =>
+        coreController.updateGeoDataIfCurrent(params, current, url: url);
+  }
 
   static const _requests = {
     'geoip': UpdateGeoDataParams(geoType: 'GEOIP', geoName: GEOIP),
@@ -39,7 +146,8 @@ class ResourceUpdateBinding {
   };
 
   final ResourceUpdatePlan _plan;
-  final Future<String?> Function(UpdateGeoDataParams, bool Function()) _update;
+  final GeoDataUpdater _update;
+  final FutureOr<String?> Function(String key) _resolveUrl;
   final _mode = ValueNotifier('everySevenDays');
   final _updating = ValueNotifier<Set<String>>(const {});
   var _revision = 0;
@@ -66,13 +174,19 @@ class ResourceUpdateBinding {
     _mode.value = saved;
   }
 
-  Future<void> checkAutomatic(bool Function() active) async {
+  Future<ResourceAutomaticCheckResult> checkAutomatic(
+    bool Function() active,
+  ) async {
     final revision = _revision;
     await refreshMode();
-    if (revision != _revision || _mode.value == 'off' || !active()) return;
-    await _plan.run(
+    if (revision != _revision || _mode.value == 'off' || !active()) {
+      return const ResourceAutomaticCheckResult(
+        completed: false,
+        hasDue: false,
+      );
+    }
+    return _plan.runAutomatic(
       keys: _requests.keys,
-      automatic: true,
       active: active,
       update: _dispatch,
     );
@@ -93,7 +207,9 @@ class ResourceUpdateBinding {
   Future<String?> _dispatch(String key, bool Function() isCurrent) async {
     _updating.value = {..._updating.value, key};
     try {
-      return await _update(_requests[key]!, isCurrent);
+      final resolvedUrl = await _resolveUrl(key);
+      if (!isCurrent()) return null;
+      return await _update(_requests[key]!, isCurrent, url: resolvedUrl);
     } finally {
       _updating.value = {..._updating.value}..remove(key);
     }

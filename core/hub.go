@@ -13,6 +13,7 @@ import (
 	"github.com/metacubex/mihomo/common/convert"
 	"github.com/metacubex/mihomo/common/observable"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/geodata"
 	"github.com/metacubex/mihomo/component/mmdb"
 	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -28,6 +29,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -576,7 +578,68 @@ func handleGetExternalProvider(externalProviderName string) string {
 	return string(data)
 }
 
-func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) {
+type UpdateGeoDataParams struct {
+	GeoType string `json:"geo-type"`
+	GeoName string `json:"geo-name"`
+	GeoUrl  string `json:"geo-url,omitempty"`
+}
+
+func validGeoDataUrl(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func applyGeoDataUrl(geoType string, rawUrl string) bool {
+	validUrl, ok := validGeoDataUrl(rawUrl)
+	if !ok {
+		return false
+	}
+	runLock.Lock()
+	defer runLock.Unlock()
+	switch geoType {
+	case "MMDB":
+		geodata.SetMmdbUrl(validUrl)
+	case "ASN":
+		geodata.SetASNUrl(validUrl)
+	case "GEOIP":
+		geodata.SetGeoIpUrl(validUrl)
+	case "GEOSITE":
+		geodata.SetGeoSiteUrl(validUrl)
+	default:
+		return false
+	}
+	return true
+}
+
+func handleUpdateGeoDataRequest(paramsString string, fn func(value string)) {
+	handleUpdateGeoDataRequestWith(paramsString, handleUpdateGeoData, fn)
+}
+
+func handleUpdateGeoDataRequestWith(
+	paramsString string,
+	run func(geoType string, geoName string, geoUrl string, fn func(value string)),
+	fn func(value string),
+) {
+	var params UpdateGeoDataParams
+	if err := json.Unmarshal([]byte(paramsString), &params); err != nil {
+		fn(err.Error())
+		return
+	}
+	run(params.GeoType, params.GeoName, params.GeoUrl, fn)
+}
+
+func handleUpdateGeoData(geoType string, geoName string, geoUrl string, fn func(value string)) {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -587,6 +650,7 @@ func handleUpdateGeoData(geoType string, geoName string, fn func(value string)) 
 			}
 		}()
 		_ = geoName
+		applyGeoDataUrl(geoType, geoUrl)
 		switch geoType {
 		case "MMDB":
 			err := updater.UpdateMMDB()

@@ -29,7 +29,15 @@ class SetupAction extends _$SetupAction {
   Timer? _updateTimer;
   Timer? _pendingReconcileTimer;
   int _pendingReconcileGeneration = 0;
+  int _activeStartRequests = 0;
+  int? _pendingStoppedSyncProfileId;
   DateTime? startTime;
+
+  int? get pendingStoppedSyncProfileId => _pendingStoppedSyncProfileId;
+
+  void clearStoppedSyncPending() {
+    _pendingStoppedSyncProfileId = null;
+  }
   Object? _uiStatsRequest;
   final _overviewTiming = OverviewTrafficTiming();
   bool get animateOverviewTotal => _overviewTiming.animateTotal;
@@ -728,6 +736,8 @@ class SetupAction extends _$SetupAction {
       },
     );
     if (isStart) {
+      _activeStartRequests++;
+      try {
       if (!isInit) {
         if (system.isAndroid &&
             shouldClearTaskRemovalStop(isStart: isStart, isInit: isInit)) {
@@ -802,6 +812,9 @@ class SetupAction extends _$SetupAction {
         startTime = null;
         ref.read(runTimeProvider.notifier).value = null;
       }
+      } finally {
+        _activeStartRequests--;
+      }
     } else {
       // Clear smart auto stop manual override when user stops proxy.
       // This ensures the next start on a trusted network auto-stops again.
@@ -847,6 +860,7 @@ class SetupAction extends _$SetupAction {
         silence: silence,
         force: force,
         onSourceApplied: onSourceApplied,
+        syncStoppedArchive: true,
       );
     }, args: [silence, force]);
   }
@@ -919,6 +933,7 @@ class SetupAction extends _$SetupAction {
       silence: silence,
       force: force,
       preloadInvoke: preloadInvoke,
+      syncStoppedArchive: preloadInvoke == null,
     );
     return !outcome.isFailure;
   }
@@ -928,6 +943,7 @@ class SetupAction extends _$SetupAction {
     bool allowProfileFallback = false,
     bool silence = false,
     bool force = false,
+    bool syncStoppedArchive = false,
     FutureOr<void> Function()? preloadInvoke,
   }) async {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
@@ -937,6 +953,7 @@ class SetupAction extends _$SetupAction {
       force: force,
       silence: silence,
       allowProfileFallback: allowProfileFallback,
+      syncStoppedArchive: syncStoppedArchive,
       preloadInvoke: preloadInvoke,
       onUpdated: (context) async {
         final targetProfileId = context.targetProfileId;
@@ -1102,6 +1119,99 @@ class SetupAction extends _$SetupAction {
     return _applyProfileForDisplayOutcome(silence: silence);
   }
 
+  Future<bool> syncStoppedProfile({required int profileId}) async {
+    if (ref.read(isStartProvider) ||
+        ref.read(isSmartStoppedProvider) ||
+        _activeStartRequests > 0 ||
+        ref.read(currentProfileIdProvider) != profileId) {
+      return false;
+    }
+    if (!coreController.isCompleted ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return false;
+    }
+    final lifecycle = lifecycleGeneration;
+    if (system.isAndroid) {
+      final remote = await service?.freshSettingsFence();
+      if (!ref.mounted ||
+          !isCurrentLifecycle(lifecycle) ||
+          remote?.state != 'STOPPED' ||
+          _activeStartRequests > 0 ||
+          ref.read(isStartProvider) ||
+          ref.read(isSmartStoppedProvider) ||
+          ref.read(currentProfileIdProvider) != profileId) {
+        return false;
+      }
+    }
+    final outcome = await _setupConfig(
+      force: _pendingStoppedSyncProfileId == profileId,
+      silence: true,
+      requestAdmin: false,
+      syncStoppedArchive: true,
+      stoppedOnly: true,
+    );
+    return outcome == SetupConfigOutcome.applied ||
+        outcome == SetupConfigOutcome.unchanged;
+  }
+
+  Future<void> refreshStoppedDocument({required int profileId}) async {
+    if (ref.read(isStartProvider) ||
+        ref.read(isSmartStoppedProvider) ||
+        _activeStartRequests > 0 ||
+        ref.read(currentProfileIdProvider) != profileId) {
+      return;
+    }
+    _pendingStoppedSyncProfileId = profileId;
+    final profile = ref.read(profilesProvider).getProfile(profileId);
+    if (profile == null || !await profile.sourceExists) return;
+    if (!ref.mounted ||
+        ref.read(isStartProvider) ||
+        ref.read(isSmartStoppedProvider) ||
+        _activeStartRequests > 0 ||
+        ref.read(currentProfileIdProvider) != profileId) {
+      return;
+    }
+    final settingsSnapshot = ref.read(configProvider);
+    final setupState = await ref.read(setupStateProvider(profileId).future);
+    if (!ref.mounted ||
+        ref.read(isStartProvider) ||
+        ref.read(isSmartStoppedProvider) ||
+        _activeStartRequests > 0 ||
+        ref.read(currentProfileIdProvider) != profileId) {
+      return;
+    }
+    final materialized = await getProfile(
+      setupState: setupState,
+      patchConfig: settingsSnapshot.patchClashConfig.copyWith.tun(enable: false),
+      settingsSnapshot: settingsSnapshot,
+      preview: true,
+      runtimeDocument: true,
+    );
+    if (!ref.mounted ||
+        ref.read(isStartProvider) ||
+        ref.read(isSmartStoppedProvider) ||
+        _activeStartRequests > 0 ||
+        ref.read(currentProfileIdProvider) != profileId) {
+      return;
+    }
+    final yamlString = materialized.a;
+    if (yamlString.isEmpty) return;
+    if (!coreController.isCompleted &&
+        settingsRuntimeRecord.value?.config.currentProfileId == profileId) {
+      settingsRuntimeRecord.value = null;
+    }
+    final shared = ref.read(sharedStateProvider);
+    final options = settingsVpnOptions(settingsSnapshot, document: yamlString);
+    final resolved = shared.copyWith(vpnOptions: options);
+    stoppedRuntimeDocument.update(profileId, yamlString);
+    if (system.isAndroid) {
+      if (shared.vpnOptions != options) {
+        await service?.syncState(resolved.needSyncSharedState);
+      }
+      await preferences.saveShareState(resolved);
+    }
+  }
+
   Future<SetupConfigOutcome> _applyProfileForDisplayOutcome({
     bool silence = true,
     RuntimeConfigPostUpdateContext? inheritedContext,
@@ -1233,7 +1343,7 @@ class SetupAction extends _$SetupAction {
       scopeKey: scope ?? (preview ? unownedPreviewScope : null),
       onEffective: onEffective,
     );
-    if (!runtimeDocument || preview || !system.isAndroid) return res;
+    if (!runtimeDocument || !system.isAndroid) return res;
     final materialized = await res;
     final bound = bindHomeNetwork(materialized.a, scope, await readHomeSettings(home));
     return bound == materialized.a ? materialized : VM2(bound, bound.toMd5());
@@ -1278,6 +1388,8 @@ class SetupAction extends _$SetupAction {
     bool allowProfileFallback = false,
     bool force = false,
     bool silence = false,
+    bool syncStoppedArchive = false,
+    bool stoppedOnly = false,
     FutureOr<void> Function()? preloadInvoke,
     FutureOr Function(RuntimeConfigPostUpdateContext context)? onUpdated,
     PatchClashConfig? patchConfigOverride,
@@ -1503,6 +1615,17 @@ class SetupAction extends _$SetupAction {
                   profileId != profile?.id) {
                 throw StateError('Runtime configuration ownership unavailable');
               }
+              if (stoppedOnly &&
+                  preloadInvoke == null &&
+                  remote.state != 'STOPPED') {
+                outcome = SetupConfigOutcome.superseded;
+                return;
+              }
+              final shouldSyncStopped =
+                  preloadInvoke == null &&
+                  remote.state == 'STOPPED' &&
+                  (syncStoppedArchive ||
+                      _pendingStoppedSyncProfileId == profileId);
               final setupData = jsonEncode(_setupParams);
               failureStage = DiagnosticEvent.configCommit;
               var result = await writeRuntimeYaml(
@@ -1511,7 +1634,9 @@ class SetupAction extends _$SetupAction {
                 profileOwner: profileOwner,
                 setupData: setupData,
                 expected: remote,
-                operation: 'profileSetup',
+                operation: shouldSyncStopped
+                    ? 'profileStoppedSync'
+                    : 'profileSetup',
                 // setupData carries the core parameters. A running profile
                 // change also needs the effective address family before publish.
                 data: jsonEncode({
@@ -1560,7 +1685,10 @@ class SetupAction extends _$SetupAction {
                   final shared = ref.read(sharedStateProvider);
                   final options = settingsVpnOptions(settingsSnapshot, document: yamlString);
                   final resolved = shared.copyWith(vpnOptions: options);
-                  if (preloadInvoke != null && shared.vpnOptions != options) {
+                  if (preloadInvoke == null && remote.state == 'STOPPED') {
+                    stoppedRuntimeDocument.update(profileId, yamlString);
+                  }
+                  if (shared.vpnOptions != options) {
                     await channel.syncState(resolved.needSyncSharedState);
                   }
                   await preferences.saveShareState(resolved);
@@ -1639,6 +1767,10 @@ class SetupAction extends _$SetupAction {
             // A replay or empty-fallback can run with a different document
             // on disk. Neither is a safe baseline for future hot updates.
             final uncertain = recovered || degraded;
+            if (!uncertain &&
+                _pendingStoppedSyncProfileId == setupState.profileId) {
+              _pendingStoppedSyncProfileId = null;
+            }
             globalState.lastConfigMd5 = uncertain ? null : yamlMd5;
             settingsRuntimeRecord.value = uncertain
                 ? null

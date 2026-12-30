@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/settings_apply.dart';
 import 'package:fl_clash/services/resources/resource_update_binding.dart';
 import 'package:fl_clash/state.dart';
 
@@ -84,15 +85,31 @@ class ResourcesView extends ConsumerStatefulWidget {
   ConsumerState<ResourcesView> createState() => _ResourcesViewState();
 }
 
+typedef _FileStamp = ({DateTime modified, int size});
+
 class _ResourcesViewState extends ConsumerState<ResourcesView> {
   ResourceUpdateBinding get _updates => widget.updates ?? resourceUpdates;
   ValueListenable<Set<String>> get _updatingItems => _updates.updating;
   ResourceAutoUpdateMode get _autoUpdateMode =>
       ResourceAutoUpdateMode.fromName(_updates.mode.value);
+  String? _homeDirPath;
+  var _fileRefreshToken = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      appPath.homeDirPath.then((path) {
+        if (mounted) _homeDirPath = path;
+      }),
+    );
+  }
 
   Future<void> _setAutoUpdateMode(ResourceAutoUpdateMode mode) async {
+    final title = context.appLocalizations.resources;
     await globalState.safeRun<void>(
       () => _updates.setMode(mode.name),
+      title: title,
       silence: false,
     );
   }
@@ -101,11 +118,75 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
 
   Future<void> _handleUpdateAll() => _manualUpdate();
 
+  Map<String, _FileStamp?>? _snapshotGeoFilesSync(List<GeoItem> items) {
+    final homePath = _homeDirPath;
+    if (homePath == null) return null;
+    return _readGeoFileStamps(homePath, items);
+  }
+
+  Future<Map<String, _FileStamp?>> _snapshotGeoFilesAsync(
+    List<GeoItem> items,
+  ) async {
+    final homePath = _homeDirPath ?? await appPath.homeDirPath;
+    _homeDirPath = homePath;
+    return _readGeoFileStamps(homePath, items);
+  }
+
+  Map<String, _FileStamp?> _readGeoFileStamps(
+    String homePath,
+    List<GeoItem> items,
+  ) {
+    final result = <String, _FileStamp?>{};
+    for (final item in items) {
+      final stat = File(join(homePath, item.fileName)).statSync();
+      result[item.key] = stat.type == FileSystemEntityType.notFound
+          ? null
+          : (modified: stat.modified, size: stat.size);
+    }
+    return result;
+  }
+
+  bool _didAnyGeoFileChange(
+    Map<String, _FileStamp?>? before,
+    Map<String, _FileStamp?> after,
+  ) {
+    if (before == null) return true;
+    for (final entry in after.entries) {
+      if (before[entry.key] != entry.value) return true;
+    }
+    return false;
+  }
+
   Future<void> _manualUpdate([String? key]) async {
+    final title = context.appLocalizations.resources;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final targets = key == null
+        ? _geoItems
+        : _geoItems.where((item) => item.key == key).toList(growable: false);
+    final before = _snapshotGeoFilesSync(targets);
+    var succeeded = false;
     await globalState.safeRun<void>(
-      () => _updates.manual(() => mounted, key: key),
+      () async {
+        await _updates.manual(() => mounted, key: key);
+        succeeded = true;
+      },
+      title: title,
       silence: false,
     );
+    if (!mounted || !succeeded) return;
+    setState(() {
+      _fileRefreshToken++;
+    });
+    final after = await _snapshotGeoFilesAsync(targets);
+    if (!mounted) return;
+    final changed = _didAnyGeoFileChange(before, after);
+    final label = key == null
+        ? (zh ? '资源数据' : 'Geo data')
+        : targets.first.label;
+    final message = changed
+        ? (zh ? '$label 已更新' : '$label updated')
+        : (zh ? '$label 已是最新' : '$label is already up to date');
+    context.showNotifier(message);
   }
 
   void _showAutoUpdateSheet() {
@@ -224,6 +305,7 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
                           ),
                           syncEnabled: !anyUpdating,
                           showDivider: index != _geoItems.length - 1,
+                          refreshToken: _fileRefreshToken,
                           onUpdate: () => _handleUpdateItem(_geoItems[index]),
                         ),
                     ],
@@ -255,6 +337,7 @@ class _ResourceItemCard extends ConsumerWidget {
     required this.updating,
     required this.syncEnabled,
     required this.showDivider,
+    required this.refreshToken,
     required this.onUpdate,
   });
 
@@ -262,32 +345,48 @@ class _ResourceItemCard extends ConsumerWidget {
   final bool updating;
   final bool syncEnabled;
   final bool showDivider;
+  final int refreshToken;
   final VoidCallback onUpdate;
 
   Future<void> _updateUrl(
     BuildContext context,
     WidgetRef ref,
-    String url,
-  ) async {
+    String url, {
+    required String patchUrl,
+    String? sourceUrl,
+  }) async {
     final invalidUrlMessage =
         context.appLocalizations.profileUrlInvalidValidationDesc;
     final defaultMap = defaultGeoXUrl.toJson();
+    final appDefaultUrl = (defaultMap[item.key] as String?)?.trim() ?? '';
+    final resetValue =
+        sourceUrl ?? (appDefaultUrl.isEmpty ? null : appDefaultUrl);
     final newUrl = await globalState.showCommonDialog<String>(
       child: UpdateGeoUrlFormDialog(
         title: item.label,
         url: url,
-        defaultValue: defaultMap[item.key],
+        defaultValue: resetValue,
       ),
     );
     final trimmedUrl = newUrl?.trim();
-    if (trimmedUrl != null && trimmedUrl != url) {
+    final isResettingOverride =
+        resetValue != null &&
+        trimmedUrl == resetValue &&
+        patchUrl != appDefaultUrl;
+    if (trimmedUrl != null && (trimmedUrl != url || isResettingOverride)) {
       try {
         if (!trimmedUrl.isUrl) {
           throw invalidUrlMessage;
         }
+        final storedUrl =
+            (resetValue != null &&
+                    trimmedUrl == resetValue &&
+                    appDefaultUrl.isNotEmpty)
+                ? appDefaultUrl
+                : trimmedUrl;
         ref.read(patchClashConfigProvider.notifier).update((state) {
           final map = state.geoXUrl.toJson();
-          map[item.key] = trimmedUrl;
+          map[item.key] = storedUrl;
           return state.copyWith(geoXUrl: GeoXUrl.fromJson(map));
         });
       } catch (e) {
@@ -309,13 +408,23 @@ class _ResourceItemCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final url = ref.watch(
-      patchClashConfigProvider.select(
-        (state) => state.geoXUrl.toJson()[item.key],
-      ),
+    final patchGeoXUrl = ref.watch(
+      patchClashConfigProvider.select((state) => state.geoXUrl),
     );
-    if (url == null) return const SizedBox();
+    final effectiveAsync = ref.watch(effectiveConfigProvider);
+    final effectiveConfig = effectiveAsync.isLoading
+        ? null
+        : effectiveAsync.asData?.value;
+    final url = resolveEffectiveGeoXUrl(
+      key: item.key,
+      patchGeoXUrl: patchGeoXUrl,
+      effectiveConfig: effectiveConfig,
+    );
+    if (url.isEmpty) return const SizedBox();
+    final patchUrl = (patchGeoXUrl.toJson()[item.key] as String?)?.trim() ?? '';
+    final sourceUrl = readEffectiveSourceGeoUrl(effectiveConfig, item.key);
     return FutureBuilder<FileInfo>(
+      key: ValueKey(refreshToken),
       future: _getGeoFileLastModified(item.fileName),
       builder: (_, snapshot) => ResourceDataRow(
         label: item.label,
@@ -326,7 +435,13 @@ class _ResourceItemCard extends ConsumerWidget {
                 : context.appLocalizations.reading),
         updating: updating,
         showDivider: showDivider,
-        onEdit: () => _updateUrl(context, ref, url),
+        onEdit: () => _updateUrl(
+          context,
+          ref,
+          url,
+          patchUrl: patchUrl,
+          sourceUrl: sourceUrl,
+        ),
         onUpdate: syncEnabled ? onUpdate : null,
       ),
     );

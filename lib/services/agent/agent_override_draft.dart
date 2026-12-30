@@ -153,7 +153,7 @@ ConfigOverrides draftOverrides(
     next = next.setYamlPatch(scope, text);
   }
   for (final key in {...clear, ...set.keys}) {
-    if (scope == null && !globalAllowedKeys.contains(key)) {
+    if (scope == null && !globalOverrideWhitelist.contains(key)) {
       throw const McpToolFailure('Field not permitted in global scope');
     }
     if (scope != null && (key == 'mode' || key == 'rules')) {

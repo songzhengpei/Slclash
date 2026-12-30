@@ -9,8 +9,12 @@ import 'package:drift/drift.dart' show Variable;
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/backup/restore_bundle.dart';
+import 'package:fl_clash/services/home_network_config.dart';
+import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/profile_source_mutation.dart';
 import 'package:fl_clash/services/profile_source_commit.dart';
+import 'package:fl_clash/services/resources/resource_update_scheduler.dart'
+    show migrateResourceUrls;
 import 'package:path/path.dart' as p;
 
 import 'backup_config.dart';
@@ -135,27 +139,109 @@ class RestoreService {
     bool override,
     Set<int> observedIds,
   ) async {
-    await requireSettledProfileSources(p.dirname(paths.profilesDirectory));
+    final home = p.dirname(paths.profilesDirectory);
+    await requireSettledProfileSources(home);
     final profilesOnly = bundle.scope == RestoreScope.profilesOnly;
-    // Even a subscriptions-only restore owns the selected profile id.
-    // Persist it before COMMIT, without exporting or resetting local options.
-    final selectionOnly = bundle.config == null &&
-        readConfig != null && compareAndSetConfig != null;
-    final previousConfig = bundle.config == null && !selectionOnly
-        ? null
-        : await readConfig?.call();
-    final restoredConfig = selectionOnly
-        ? (previousConfig ?? Config.realFromJson(null))
-            .copyWith(currentProfileId: selected)
-        : bundle.config == null
-            ? null
-            : preserveLocalBackupSecrets(
-                bundle.config!.copyWith(currentProfileId: selected),
-                previousConfig,
-              );
+    final oldProfiles = await database.profilesDao.query().get();
+    final oldScripts = await database.scriptsDao.query().get();
+    final oldProfilesById = {for (final row in oldProfiles) row.id: row};
+    final affected = {
+      ...profileIds,
+      if (override) ...oldProfiles.map((row) => row.id),
+    };
+    final matchedIds = <int>{
+      if (profilesOnly)
+        for (final row in bundle.profiles)
+          if (oldProfilesById[row.id] case final old?)
+            if (bundle.matchedAgainst != null || _sameProfileSource(old, row))
+              row.id,
+    };
+
+    // Read existing owners before rotation and mint deterministic replacements
+    // up front so ConfigOverrides and HomeNetworkConfig can remap while still
+    // rotating every affected owner marker on disk.
+    final oldOwners = <int, String>{};
+    final newOwners = <int, String>{};
+    final incomingOverrides = bundle.config?.configOverrides;
+    for (final id in affected) {
+      final ownerFile = profileOwnerFile(home, id);
+      final type = await _RestoreJournal._type(ownerFile.path);
+      final exists = type != FileSystemEntityType.notFound;
+      if (exists) {
+        if (type == FileSystemEntityType.directory) {
+          throw _RestoreJournal._invalid;
+        }
+        final existingOwner = await readProfileOwner(home, id);
+        if (existingOwner != null) oldOwners[id] = existingOwner;
+      }
+      final needsIncomingOwner =
+          profileIds.contains(id) &&
+          incomingOverrides != null &&
+          (incomingOverrides.hasLegacyGlobalKeys ||
+              incomingOverrides.profiles.keys.any((k) => k.startsWith('$id:')));
+      if (exists || needsIncomingOwner) {
+        newOwners[id] = _RestoreJournal._nonce();
+      }
+    }
+
+    final scopeRemap = <String, String>{
+      for (final id in matchedIds)
+        if (oldOwners[id] case final oldOwner?)
+          if (newOwners[id] case final newOwner?)
+            if (oldOwner != newOwner)
+              profileScopeKey(id, oldOwner): profileScopeKey(id, newOwner),
+    };
+
     final writer = writeConfig;
     final compareAndSet = compareAndSetConfig;
     final persist = writer != null || compareAndSet != null;
+    // Even a subscriptions-only restore owns the selected profile id.
+    // Persist it before COMMIT, without exporting or resetting local options.
+    final selectionOnly =
+        bundle.config == null && readConfig != null && compareAndSet != null;
+    final mayRemapLocalOverrides =
+        bundle.config == null &&
+        profilesOnly &&
+        scopeRemap.isNotEmpty &&
+        readConfig != null &&
+        persist;
+    final previousConfig =
+        bundle.config == null && !selectionOnly && !mayRemapLocalOverrides
+            ? null
+            : await readConfig?.call();
+    final Config? restoredConfig;
+    if (bundle.config != null) {
+      restoredConfig = _prepareFullRestoredConfig(
+        preserveLocalBackupSecrets(
+          bundle.config!.copyWith(currentProfileId: selected),
+          previousConfig,
+        ),
+        profileIds: profileIds,
+        affected: affected,
+        override: override,
+        oldOwners: oldOwners,
+        newOwners: newOwners,
+      );
+    } else if (selectionOnly) {
+      final base = previousConfig ?? Config.realFromJson(null);
+      restoredConfig = base.copyWith(
+        currentProfileId: selected,
+        configOverrides: _remapProfileOverrides(
+          base.configOverrides,
+          scopeRemap,
+        ),
+      );
+    } else if (mayRemapLocalOverrides && previousConfig != null) {
+      final remapped = _remapProfileOverrides(
+        previousConfig.configOverrides,
+        scopeRemap,
+      );
+      restoredConfig = remapped == previousConfig.configOverrides
+          ? null
+          : previousConfig.copyWith(configOverrides: remapped);
+    } else {
+      restoredConfig = null;
+    }
     if (restoredConfig != null &&
         persist &&
         (readConfig == null ||
@@ -163,11 +249,16 @@ class RestoreService {
       throw const RestoreValidationException('cannot snapshot local settings');
     }
     var configAttempted = false;
-    final oldProfiles = await database.profilesDao.query().get();
-    final oldScripts = await database.scriptsDao.query().get();
     final journal = _RestoreJournal(this);
     await journal.prepare(
-      _targets(bundle, profileIds, oldProfiles, oldScripts, override),
+      _targets(
+        bundle,
+        profileIds,
+        oldProfiles,
+        oldScripts,
+        override,
+        newOwners,
+      ),
       previousConfig,
       persist ? restoredConfig : null,
     );
@@ -261,6 +352,7 @@ class RestoreService {
       // If COMMIT succeeded but the transaction future lost its reply,
       // SQLite wins. An unreadable receipt leaves both versions intact.
       if (await journal.committed()) {
+        if (profilesOnly) await _remapHomeNetworkSettings(home, scopeRemap);
         await journal.finishCommitted();
         return restoredConfig;
       }
@@ -288,6 +380,7 @@ class RestoreService {
       await journal.finish();
       rethrow;
     }
+    if (profilesOnly) await _remapHomeNetworkSettings(home, scopeRemap);
     onProgress?.call('sqlite-committed', bundle.profiles.length);
     await journal.finishCommitted();
     return restoredConfig;
@@ -310,13 +403,15 @@ class RestoreService {
     List<Profile> oldProfiles,
     List<Script> oldScripts,
     bool override,
+    Map<int, String> newOwners,
   ) {
     final affected = {
       ...profileIds,
       if (override) ...oldProfiles.map((row) => row.id),
     };
     final targets = <String, List<int>?>{
-      for (final id in affected) 'owner:$id': null,
+      for (final id in affected)
+        'owner:$id': newOwners[id] == null ? null : utf8.encode(newOwners[id]!),
       if (bundle.providerCachePolicy ==
           ProviderCachePolicy.invalidateRestoredProfiles)
         for (final id in affected)
@@ -454,4 +549,171 @@ class RestoreService {
       }
     }
   }
+}
+
+Config _prepareFullRestoredConfig(
+  Config config, {
+  required Set<int> profileIds,
+  required Set<int> affected,
+  required bool override,
+  required Map<int, String> oldOwners,
+  required Map<int, String> newOwners,
+}) {
+  var next = config;
+  final migratedGeoX = migrateResourceUrls(next.patchClashConfig.geoXUrl);
+  if (migratedGeoX != next.patchClashConfig.geoXUrl) {
+    next = next.copyWith(
+      patchClashConfig: next.patchClashConfig.copyWith(geoXUrl: migratedGeoX),
+    );
+  }
+  var overrides = next.configOverrides;
+  if (overrides.profiles.isNotEmpty) {
+    final remappedProfiles = <String, ProfileOverrideEntry>{};
+    for (final entry in overrides.profiles.entries) {
+      final sep = entry.key.indexOf(':');
+      final id = sep > 0 ? int.tryParse(entry.key.substring(0, sep)) : null;
+      if (id == null) {
+        remappedProfiles[entry.key] = entry.value;
+        continue;
+      }
+      if (profileIds.contains(id)) continue;
+      if (!override && !affected.contains(id)) {
+        remappedProfiles[entry.key] = entry.value;
+      }
+    }
+    for (final id in profileIds) {
+      final newOwner = newOwners[id];
+      if (newOwner == null) continue;
+      final prefix = '$id:';
+      final matching = overrides.profiles.keys
+          .where((key) => key.startsWith(prefix))
+          .toList();
+      String? sourceKey;
+      if (matching.length == 1) {
+        sourceKey = matching.single;
+      } else if (matching.length > 1 && oldOwners[id] != null) {
+        final candidate = profileScopeKey(id, oldOwners[id]!);
+        if (matching.contains(candidate)) sourceKey = candidate;
+      }
+      if (sourceKey != null) {
+        remappedProfiles[profileScopeKey(id, newOwner)] =
+            overrides.profiles[sourceKey]!;
+      }
+    }
+    overrides = ConfigOverrides(
+      global: overrides.global,
+      profiles: remappedProfiles,
+    );
+  }
+  if (overrides.hasLegacyGlobalKeys) {
+    final scopes = [
+      for (final id in profileIds)
+        if (newOwners[id] case final owner?) profileScopeKey(id, owner),
+    ];
+    overrides = scopes.isNotEmpty
+        ? overrides.migrateLegacyGlobalToScopes(scopes)
+        : overrides.stripLegacyGlobalKeys();
+  }
+  if (overrides != next.configOverrides) {
+    next = next.copyWith(configOverrides: overrides);
+  }
+  return next;
+}
+
+ConfigOverrides _remapProfileOverrides(
+  ConfigOverrides current,
+  Map<String, String> scopeRemap,
+) {
+  if (scopeRemap.isEmpty || current.profiles.isEmpty) return current;
+  var changed = false;
+  final nextProfiles = <String, ProfileOverrideEntry>{};
+  for (final entry in current.profiles.entries) {
+    final mapped = scopeRemap[entry.key];
+    if (mapped != null) {
+      nextProfiles[mapped] = entry.value;
+      changed = true;
+    } else {
+      nextProfiles[entry.key] = entry.value;
+    }
+  }
+  if (!changed) return current;
+  return ConfigOverrides(global: current.global, profiles: nextProfiles);
+}
+
+Future<void> _remapHomeNetworkSettings(
+  String home,
+  Map<String, String> scopeRemap,
+) async {
+  if (scopeRemap.isEmpty) return;
+  try {
+    final file = homeSettingsFile(home);
+    if (!await file.exists()) return;
+    final raw = jsonDecode(await file.readAsString());
+    if (raw is! Map) return;
+    final data = Map<String, dynamic>.from(raw);
+    var changed = false;
+    final rawScopes = data['scopes'];
+    if (rawScopes is List) {
+      final nextScopes = <String>[];
+      final seen = <String>{};
+      var scopesChanged = false;
+      for (final item in rawScopes) {
+        if (item is! String) continue;
+        final mapped = scopeRemap[item] ?? item;
+        if (mapped != item) scopesChanged = true;
+        if (seen.add(mapped)) nextScopes.add(mapped);
+      }
+      if (scopesChanged) {
+        data['scopes'] = nextScopes;
+        changed = true;
+      }
+    }
+    final rawDialers = data['dialerProxies'];
+    if (rawDialers is Map) {
+      final nextDialers = <String, dynamic>{};
+      var dialersChanged = false;
+      for (final entry in rawDialers.entries) {
+        final key = entry.key;
+        if (key is! String) continue;
+        final mapped = scopeRemap[key] ?? key;
+        if (mapped != key) dialersChanged = true;
+        nextDialers[mapped] = entry.value;
+      }
+      if (dialersChanged) {
+        data['dialerProxies'] = nextDialers;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    final tmp = File('${file.path}.${_RestoreJournal._nonce()}.tmp');
+    try {
+      await tmp.writeAsString(jsonEncode(data), flush: true);
+      await tmp.rename(file.path);
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
+  } catch (_) {
+    // Keep committed restore intact if optional home settings cannot be updated.
+  }
+}
+
+bool _sameProfileSource(Profile old, Profile incoming) {
+  if (old.url.isEmpty && incoming.url.isEmpty) return true;
+  final a = _normalizedSourceUrl(old.url);
+  final b = _normalizedSourceUrl(incoming.url);
+  return a.isNotEmpty && a == b;
+}
+
+String _normalizedSourceUrl(String value) {
+  final raw = value.trim();
+  final uri = Uri.tryParse(raw);
+  final match = RegExp(
+    r'^(https?://)([^/?#]+)(.*)$',
+    caseSensitive: false,
+  ).firstMatch(raw);
+  if (uri == null || uri.host.isEmpty || match == null) return '';
+  final authority = match[2]!;
+  final offset = authority.lastIndexOf('@') + 1;
+  return '${match[1]!.toLowerCase()}${authority.substring(0, offset)}'
+      '${authority.substring(offset).toLowerCase()}${match[3]}';
 }

@@ -137,7 +137,9 @@ internal class SettingsGate {
                 (!blocked && current.sessionId > 0L &&
                     current.state in setOf(SessionState.RUNNING, SessionState.PAUSED))
         }
-        if (request.operation == "profileFallback") return current.state == SessionState.STOPPED
+        if (request.operation == "profileFallback" || request.operation == "profileStoppedSync") {
+            return current.state == SessionState.STOPPED
+        }
         if (request.operation == "profileSetup" && current.state == SessionState.STOPPED) return true
         if (blocked || current.sessionId <= 0L) return false
         return current.state == SessionState.RUNNING ||

@@ -57,6 +57,32 @@ MihomoConfigMap _dnsDefaults(Dns dns) => dns.toJson()
   ..['fake-ip-filter'] = List<String>.from(_autoFakeIpFilter)
   ..['fallback-filter'] = dns.fallbackFilter.toJson();
 
+const _legacyDefaultGeoXUrls = <String, String>{
+  'mmdb':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
+  'geoip':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
+  'geosite':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
+  'asn':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
+};
+
+Map<String, dynamic> _effectiveGeoXDefaults(GeoXUrl geoXUrl) {
+  final defaults = defaultGeoXUrl.toJson();
+  final current = geoXUrl.toJson();
+  return {
+    for (final entry in defaults.entries)
+      entry.key: switch (current[entry.key]) {
+        final String value
+            when value.trim().isNotEmpty &&
+                value.trim() != _legacyDefaultGeoXUrls[entry.key] =>
+          value.trim(),
+        _ => entry.value,
+      },
+  };
+}
+
 MihomoConfigMap _defaults(Tun tun, GeoXUrl geoXUrl, String ua, bool automatic) {
   // Only device TUN and GeoX URLs belong to the legacy patch. Never inherit
   // old desktop preferences or DNS credentials when a profile omits a field.
@@ -79,7 +105,7 @@ MihomoConfigMap _defaults(Tun tun, GeoXUrl geoXUrl, String ua, bool automatic) {
   }
   return patch.toJson()
     ..['global-ua'] = patch.globalUa ?? ua
-    ..['geox-url'] = geoXUrl.toJson()
+    ..['geox-url'] = _effectiveGeoXDefaults(geoXUrl)
     ..['tun'] = tun.toJson()
     ..['tcp-concurrent'] = true
     ..['unified-delay'] = true
@@ -141,15 +167,19 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   _fill(config, defaults);
   // Apply explicitly customized GeoX URLs from ResourcesView over source keys
-  // while keeping uncustomized keys and unknown siblings untouched.
+  // while keeping empty, default, legacy-default, and unknown siblings untouched.
   final defaultGeoX = defaultGeoXUrl.toJson();
   final currentGeoX = patch.geoXUrl.toJson();
   for (final entry in currentGeoX.entries) {
-    if (entry.value != defaultGeoX[entry.key]) {
+    final raw = entry.value;
+    final value = raw is String ? raw.trim() : '';
+    if (value.isNotEmpty &&
+        value != defaultGeoX[entry.key] &&
+        value != _legacyDefaultGeoXUrls[entry.key]) {
       final geoX = config['geox-url'];
       if (geoX is Map) {
-        geoX[entry.key] = entry.value;
-        origins['geox-url.${entry.key}'] = FieldSource.appDefault;
+        geoX[entry.key] = value;
+        origins['geox-url.${entry.key}'] = FieldSource.globalOverride;
       }
     }
   }

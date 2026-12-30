@@ -128,7 +128,7 @@ internal object SettingsRuntimeUpdater {
         val id = requireNotNull(request.profileId)
         val owner = requireNotNull(request.profileOwner)
         val fallback = request.operation == "profileFallback"
-        val profile = request.operation == "profileSetup" || fallback
+        val profile = request.operation == "profileSetup" || request.operation == "profileStoppedSync" || fallback
         val input = if (fallback) {
             VpnController.runLock.withLock {
                 SettingsCoordinator.admitSettings(context, request, deadline)
@@ -245,6 +245,17 @@ internal object SettingsRuntimeUpdater {
                                                 undoRuntimeCommit(context, owned.copy(expected = repair), candidate.copy(receipt = repair), deadline, reply)
                                             }
                                             return@launch
+                                        }
+                                        if (expected.state == SessionState.STOPPED && !outcome.degraded) {
+                                            SettingsCoordinator.pendingRuntime = candidate.promoteStopped(
+                                                versions, owned, outcome,
+                                            ) {
+                                                runCatching {
+                                                    SettingsCoordinator.checkSettings(owned, deadline)
+                                                    versions.requireSelected(candidate.image)
+                                                    true
+                                                }.getOrDefault(false)
+                                            }
                                         }
                                     } else if (permitsProfileRetry(owned, outcome)) {
                                         SettingsCoordinator.rejectedRuntime = expected to image
