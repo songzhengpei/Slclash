@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -178,32 +179,76 @@ func probeMediaProxy(parent context.Context, params *MediaCheckParams, proxy C.P
 		return result.withScore().json()
 	}
 
-	var httpsResult MediaHTTPSResult
-	var chatGPTResult MediaCheckItem
-	var youTubeResult MediaCheckItem
-	var wg sync.WaitGroup
-	wg.Add(3)
-
-	go func() {
-		defer wg.Done()
-		httpsResult = checkHTTPS(ctx, proxy)
-	}()
-	go func() {
-		defer wg.Done()
-		chatGPTResult = checkChatGPT(ctx, client)
-	}()
-	go func() {
-		defer wg.Done()
-		youTubeResult = checkYouTube(ctx, client)
-	}()
-
-	wg.Wait()
+	httpsResult, chatGPTResult, youTubeResult := runFullMediaProbes(
+		func() MediaHTTPSResult { return checkHTTPS(ctx, proxy) },
+		func() MediaCheckItem { return checkChatGPT(ctx, client) },
+		func() MediaCheckItem { return checkYouTube(ctx, client) },
+	)
 	result.HTTPS = httpsResult
 	result.ChatGPT = chatGPTResult
 	result.YouTube = youTubeResult
 	result.Region = firstNonEmpty(result.ChatGPT.Region, result.YouTube.Region)
 
 	return result.withScore().json()
+}
+
+func logMediaCheckPanic(stage string, r any) {
+	buf := make([]byte, 4096)
+	n := runtime.Stack(buf, false)
+	logError("panic in %s: %v\n%s", stage, r, buf[:n])
+}
+
+func runFullMediaProbes(
+	httpsFn func() MediaHTTPSResult,
+	chatGPTFn func() MediaCheckItem,
+	youTubeFn func() MediaCheckItem,
+) (httpsResult MediaHTTPSResult, chatGPTResult MediaCheckItem, youTubeResult MediaCheckItem) {
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logMediaCheckPanic("probeMediaProxy(https)", r)
+				httpsResult = MediaHTTPSResult{
+					Delay: -1,
+					Total: 3,
+					Error: fmt.Sprintf("internal panic: %v", r),
+				}
+			}
+		}()
+		httpsResult = httpsFn()
+	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logMediaCheckPanic("probeMediaProxy(chatgpt)", r)
+				chatGPTResult = MediaCheckItem{
+					Status: "failed",
+					Error:  fmt.Sprintf("internal panic: %v", r),
+				}
+			}
+		}()
+		chatGPTResult = chatGPTFn()
+	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logMediaCheckPanic("probeMediaProxy(youtube)", r)
+				youTubeResult = MediaCheckItem{
+					Status: "failed",
+					Error:  fmt.Sprintf("internal panic: %v", r),
+				}
+			}
+		}()
+		youTubeResult = youTubeFn()
+	}()
+
+	wg.Wait()
+	return httpsResult, chatGPTResult, youTubeResult
 }
 
 func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
@@ -213,7 +258,13 @@ func getMediaCheckProxy(params *MediaCheckParams) (C.Proxy, error) {
 		proxy := tunnel.Proxies()[params.ProxyName]
 		if proxy == nil {
 			for _, p := range tunnel.Providers() {
+				if p == nil {
+					continue
+				}
 				for _, pp := range p.Proxies() {
+					if pp == nil {
+						continue
+					}
 					if pp.Name() == params.ProxyName {
 						proxy = pp
 						break
@@ -448,27 +499,28 @@ func checkYouTube(ctx context.Context, client *http.Client) MediaCheckItem {
 	return MediaCheckItem{Status: "unknown"}
 }
 
-func parseYouTubeRegion(body string) (string, string) {
-	patterns := []struct {
-		evidence string
-		pattern  string
-	}{
-		{"country-code", `id=["']country-code["'][^>]*>\s*([A-Za-z]{2,3})\s*<`},
-		{"countryCode", `"countryCode"\s*:\s*"([A-Za-z]{2})"`},
-		{"countryCode-escaped", `\\"countryCode\\"\s*:\s*\\"([A-Za-z]{2})\\"`},
-		{"GL", `"GL"\s*:\s*"([A-Za-z]{2})"`},
-		{"GL-escaped", `\\"GL\\"\s*:\s*\\"([A-Za-z]{2})\\"`},
-		{"INNERTUBE_CONTEXT_GL", `"INNERTUBE_CONTEXT_GL"\s*:\s*"([A-Za-z]{2})"`},
-		{"INNERTUBE_CONTEXT_GL-escaped", `\\"INNERTUBE_CONTEXT_GL\\"\s*:\s*\\"([A-Za-z]{2})\\"`},
-		{"country_code", `"country_code"\s*:\s*"([A-Za-z]{2})"`},
-		{"contentRegion", `"contentRegion"\s*:\s*"([A-Za-z]{2})"`},
-		{"gl-query", `[?&]gl=([A-Za-z]{2})(?:[&"'<\s]|$)`},
-		{"hl-gl", `"hl"\s*:\s*"[a-zA-Z-]+"\s*,\s*"gl"\s*:\s*"([A-Za-z]{2})"`},
-	}
+type youTubeRegionPattern struct {
+	evidence string
+	re       *regexp.Regexp
+}
 
-	for _, item := range patterns {
-		re := regexp.MustCompile(item.pattern)
-		matches := re.FindStringSubmatch(body)
+var youTubeRegionPatterns = []youTubeRegionPattern{
+	{"country-code", regexp.MustCompile(`id=["']country-code["'][^>]*>\s*([A-Za-z]{2,3})\s*<`)},
+	{"countryCode", regexp.MustCompile(`"countryCode"\s*:\s*"([A-Za-z]{2})"`)},
+	{"countryCode-escaped", regexp.MustCompile(`\\"countryCode\\"\s*:\s*\\"([A-Za-z]{2})\\"`)},
+	{"GL", regexp.MustCompile(`"GL"\s*:\s*"([A-Za-z]{2})"`)},
+	{"GL-escaped", regexp.MustCompile(`\\"GL\\"\s*:\s*\\"([A-Za-z]{2})\\"`)},
+	{"INNERTUBE_CONTEXT_GL", regexp.MustCompile(`"INNERTUBE_CONTEXT_GL"\s*:\s*"([A-Za-z]{2})"`)},
+	{"INNERTUBE_CONTEXT_GL-escaped", regexp.MustCompile(`\\"INNERTUBE_CONTEXT_GL\\"\s*:\s*\\"([A-Za-z]{2})\\"`)},
+	{"country_code", regexp.MustCompile(`"country_code"\s*:\s*"([A-Za-z]{2})"`)},
+	{"contentRegion", regexp.MustCompile(`"contentRegion"\s*:\s*"([A-Za-z]{2})"`)},
+	{"gl-query", regexp.MustCompile(`[?&]gl=([A-Za-z]{2})(?:[&"'<\s]|$)`)},
+	{"hl-gl", regexp.MustCompile(`"hl"\s*:\s*"[a-zA-Z-]+"\s*,\s*"gl"\s*:\s*"([A-Za-z]{2})"`)},
+}
+
+func parseYouTubeRegion(body string) (string, string) {
+	for _, item := range youTubeRegionPatterns {
+		matches := item.re.FindStringSubmatch(body)
 		if len(matches) > 1 {
 			return strings.ToUpper(strings.TrimSpace(matches[1])), item.evidence
 		}
@@ -518,6 +570,9 @@ func isYouTubePremiumAvailable(bodyLower string) bool {
 }
 
 func checkHTTPS(ctx context.Context, proxy C.Proxy) MediaHTTPSResult {
+	if proxy == nil || proxy.Adapter() == nil {
+		return MediaHTTPSResult{Delay: -1, Total: 3, Error: "proxy unavailable"}
+	}
 	// URLTest writes alive/history on its receiver. Share the actual outbound,
 	// never the automatic group's latency history or selection inputs.
 	proxy = adapter.NewProxy(proxy.Adapter())
@@ -536,6 +591,12 @@ func checkHTTPS(ctx context.Context, proxy C.Proxy) MediaHTTPSResult {
 	for i := 0; i < 3; i++ {
 		go func(idx int) {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logMediaCheckPanic("checkHTTPS", r)
+					results[idx] = probeResult{err: fmt.Sprintf("internal panic: %v", r)}
+				}
+			}()
 			reqCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
 			d, e := proxy.URLTest(reqCtx, "https://www.gstatic.com/generate_204", expectedStatus)

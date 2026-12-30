@@ -72,15 +72,15 @@ class ForegroundAppConditionTest {
 
     @Test fun pollingSlowsOnlyAfterPauseIsConfirmedWithSelectedForeground() {
         val condition = ForegroundAppCondition()
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = false))
-        // Trusted-network pause without a selected foreground retains normal detection.
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = true))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = false))
+        // Trusted-network pause without a selected foreground retains 1s detection.
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
         condition.visit("app.a", 100)
         assertTrue(condition.matches(selected, 100))
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = false))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = false))
         assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
-        // A manual resume must keep normal cadence despite the retained app condition.
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = false))
+        // A manual resume keeps the 1s cadence despite the retained app condition.
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = false))
     }
 
     @Test fun slowerDepartureObservationDoesNotExtendThirtySecondWindow() {
@@ -90,7 +90,7 @@ class ForegroundAppConditionTest {
         // The exit event is read almost a second late; its actual timestamp owns the deadline.
         condition.visit("other", 200)
         assertTrue(condition.matches(selected, 1_100))
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = true))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
         assertTrue(condition.matches(selected, 30_199))
         assertFalse(condition.matches(selected, 30_200))
     }
@@ -104,14 +104,14 @@ class ForegroundAppConditionTest {
         condition.visit("other", 400)
         condition.visit("app.a", 600)
         condition.visit("other", 700)
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = true))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
         assertTrue(condition.matches(selected, 30_699))
         assertFalse(condition.matches(selected, 30_700))
         condition.reset()
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = true))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
         condition.visit("app.a", 40_000)
         condition.removeApp("app.a")
-        assertEquals(250L, condition.nextPollDelayMillis(selected, sessionPaused = true))
+        assertEquals(1_000L, condition.nextPollDelayMillis(selected, sessionPaused = true))
     }
 
     @Test fun explicitRestartDoesNotReplayPreviousBackgroundWindow() {

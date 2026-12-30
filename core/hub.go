@@ -946,33 +946,47 @@ type materializeProfileSnapshotParams struct {
 	DefaultTestUrl string            `json:"defaultTestUrl"`
 }
 
-func handleMaterializeProfileSnapshot(paramsString string) (ProxiesData, string) {
+type materializedProxiesData struct {
+	Proxies map[string]json.RawMessage `json:"proxies"`
+	All     []string                   `json:"all"`
+}
+
+func handleMaterializeProfileSnapshot(paramsString string) (materializedProxiesData, string) {
 	var params materializeProfileSnapshotParams
 	if err := json.Unmarshal([]byte(paramsString), &params); err != nil {
-		return ProxiesData{}, err.Error()
+		return materializedProxiesData{}, err.Error()
 	}
 
 	if params.ProfilePath == "" {
-		return ProxiesData{}, "profilePath is empty"
+		return materializedProxiesData{}, "profilePath is empty"
 	}
 
 	buf, err := readFile(params.ProfilePath)
 	if err != nil {
-		return ProxiesData{}, err.Error()
+		return materializedProxiesData{}, err.Error()
 	}
 
 	// 解析 raw config 获取 proxy group names
 	rawCfg, err := config.UnmarshalRawConfig(buf)
 	if err != nil {
-		return ProxiesData{}, err.Error()
+		return materializedProxiesData{}, err.Error()
 	}
 
-	// 解析完整 config（包含 provider 展开），但不 ApplyConfig
-	cfg, err := config.Parse(buf)
+	// 解析完整 config（包含 provider 展开），但不 ApplyConfig；仅窄锁保护 config.Parse(buf)
+	cfg, err := func() (*config.Config, error) {
+		runLock.Lock()
+		defer runLock.Unlock()
+		return config.Parse(buf)
+	}()
 	if err != nil {
-		return ProxiesData{}, err.Error()
+		return materializedProxiesData{}, err.Error()
 	}
 	defer func() {
+		for _, p := range cfg.Proxies {
+			if p != nil {
+				_ = p.Close()
+			}
+		}
 		for _, p := range cfg.Providers {
 			if p == nil {
 				continue
@@ -1044,12 +1058,22 @@ func handleMaterializeProfileSnapshot(paramsString string) (ProxiesData, string)
 	}
 
 	if len(allNames) == 0 || len(proxies) == 0 {
-		return ProxiesData{}, "materialized proxies empty"
+		return materializedProxiesData{}, "materialized proxies empty"
 	}
 
-	return ProxiesData{
+	// 在 defer 关闭 cfg.Proxies / Providers 之前完成 JSON 序列化，避免返回已关闭的 adapter 引用
+	serializedProxies := make(map[string]json.RawMessage, len(proxies))
+	for name, proxy := range proxies {
+		raw, err := json.Marshal(proxy)
+		if err != nil {
+			return materializedProxiesData{}, err.Error()
+		}
+		serializedProxies[name] = json.RawMessage(raw)
+	}
+
+	return materializedProxiesData{
 		All:     allNames,
-		Proxies: proxies,
+		Proxies: serializedProxies,
 	}, ""
 }
 

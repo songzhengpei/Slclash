@@ -16,7 +16,29 @@ const _twemojiFiles = {
 };
 
 const _thirdPartyAdapterFiles = {'lib/pages/editor.dart'};
-const _nonTextFittedBoxFiles = {'lib/widgets/open_container.dart'};
+const _nonTextFittedBoxFiles = {
+  'lib/widgets/open_container.dart',
+  'lib/views/profiles/media_check_art.dart',
+};
+const _auditedScaleDownFittedBoxFiles = {
+  'lib/pages/profile_preview_editor.dart',
+  'lib/views/config/config_field_tile.dart',
+  'lib/views/config/config_scope_page.dart',
+  'lib/views/dashboard/dashboard_layout.dart',
+  'lib/views/dashboard/dashboard_layout_actions.dart',
+  'lib/views/dashboard/module_readout_view.dart',
+  'lib/views/dashboard/widgets/exit_tile.dart',
+  'lib/views/dashboard/widgets/hero_session_panel.dart',
+  'lib/views/dashboard/widgets/network_overview_card.dart',
+  'lib/views/dashboard/widgets/overview_blocks.dart',
+  'lib/views/dashboard/widgets/station_grid.dart',
+  'lib/widgets/surge/surge_delay_pill.dart',
+  'lib/widgets/surge/surge_nav_base_items.dart',
+};
+
+bool _isAllowedFittedBoxFile(String path) =>
+    _nonTextFittedBoxFiles.contains(path) ||
+    _auditedScaleDownFittedBoxFiles.contains(path);
 
 class _TypographyContractVisitor extends RecursiveAstVisitor<void> {
   _TypographyContractVisitor(this.path, this.source);
@@ -88,13 +110,17 @@ class _TypographyContractVisitor extends RecursiveAstVisitor<void> {
     if (removed.contains(node.methodName.name)) {
       _report(node, 'removed typography API ${node.methodName.name}');
     }
+    if (node.target == null &&
+        node.methodName.name == 'FittedBox' &&
+        !_isAllowedFittedBoxFile(path)) {
+      _report(node, 'FittedBox requires a registered non-text adapter');
+    }
     super.visitMethodInvocation(node);
   }
 
   @override
   void visitNamedType(NamedType node) {
-    if (node.name.lexeme == 'FittedBox' &&
-        !_nonTextFittedBoxFiles.contains(path)) {
+    if (node.name.lexeme == 'FittedBox' && !_isAllowedFittedBoxFile(path)) {
       _report(node, 'FittedBox requires a registered non-text adapter');
     }
     super.visitNamedType(node);
@@ -135,13 +161,33 @@ void build() {
 }
 ''';
 
-    List<String> check(String source) {
-      final visitor = _TypographyContractVisitor('fixture.dart', source);
+    const forbiddenFittedBox = '''
+Widget build(Widget child) {
+  return FittedBox(child: child);
+}
+''';
+    const forbiddenConstFittedBox = '''
+Widget build() {
+  return const FittedBox();
+}
+''';
+
+    List<String> check(String source, {String path = 'fixture.dart'}) {
+      final visitor = _TypographyContractVisitor(path, source);
       parseString(content: source).unit.accept(visitor);
       return visitor.violations;
     }
 
     expect(check(allowed), isEmpty);
     expect(check(forbidden), hasLength(3));
+    expect(check(forbiddenFittedBox), hasLength(1));
+    expect(check(forbiddenConstFittedBox), hasLength(1));
+    expect(
+      check(
+        forbiddenFittedBox,
+        path: 'lib/views/dashboard/dashboard_layout.dart',
+      ),
+      isEmpty,
+    );
   });
 }

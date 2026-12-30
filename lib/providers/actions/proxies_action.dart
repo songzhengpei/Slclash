@@ -708,6 +708,23 @@ class ProxiesAction extends _$ProxiesAction {
   Future<String?> _computeProfileFingerprint(Profile? profile) async {
     if (profile == null) return null;
 
+    final overrides = ref.read(configOverridesProvider);
+
+    Object? canonical(Object? value) {
+      if (value is Map) {
+        final entries = value.entries.toList()
+          ..sort((a, b) => a.key.toString().compareTo(b.key.toString()));
+        return <String, Object?>{
+          for (final entry in entries)
+            entry.key.toString(): canonical(entry.value),
+        };
+      }
+      if (value is List) {
+        return [for (final item in value) canonical(item)];
+      }
+      return value;
+    }
+
     // 读取 profile config 文件 SHA-256 作为主依据
     String profileFileSha256 = '';
     try {
@@ -719,6 +736,58 @@ class ProxiesAction extends _$ProxiesAction {
       }
     } catch (e) {
       commonPrint.log('compute profile file sha256 failed: $e');
+    }
+
+    // 绑定脚本时纳入脚本内容哈希，避免修改 JS 脚本后命中过期快照
+    String scriptFileSha256 = '';
+    if (profile.scriptId != null) {
+      try {
+        final scriptPath = await appPath.getScriptPath(
+          profile.scriptId.toString(),
+        );
+        final scriptFile = File(scriptPath);
+        if (await scriptFile.exists()) {
+          final bytes = await scriptFile.readAsBytes();
+          scriptFileSha256 = await compute(_profileBytesFingerprint, bytes);
+        }
+      } catch (e) {
+        commonPrint.log('compute script file sha256 failed: $e');
+      }
+    }
+
+    // 纳入全局覆写与当前订阅覆写（fields + yamlPatch）
+    String? scopeKey;
+    try {
+      scopeKey = await readOverrideScope(profile.id);
+    } catch (e) {
+      commonPrint.log('compute profile override scope failed: $e');
+    }
+    final profileOverride = scopeKey == null
+        ? null
+        : overrides.profiles[scopeKey];
+    final overridesStableJson = jsonEncode({
+      'global': canonical(overrides.global),
+      'scope': scopeKey,
+      'profile': profileOverride == null
+          ? null
+          : canonical(profileOverride.toJson()),
+    });
+    final overridesSha256 = sha256
+        .convert(utf8.encode(overridesStableJson))
+        .toString();
+
+    // 纳入全局 + 当前订阅附加规则
+    String addedRulesSha256 = '';
+    try {
+      final addedRules = await database.rulesDao
+          .queryAddedRules(profile.id)
+          .get();
+      final encoded = jsonEncode([
+        for (final rule in addedRules) rule.rawValue,
+      ]);
+      addedRulesSha256 = sha256.convert(utf8.encode(encoded)).toString();
+    } catch (e) {
+      commonPrint.log('compute added rules sha256 failed: $e');
     }
 
     // selectedMap 稳定排序后计算 SHA-256
@@ -735,8 +804,11 @@ class ProxiesAction extends _$ProxiesAction {
       profileFileSha256,
       profile.overwriteType.index,
       profile.scriptId ?? 0,
+      scriptFileSha256,
       profile.lastUpdateDate?.millisecondsSinceEpoch ?? 0,
       selectedMapSha256,
+      overridesSha256,
+      addedRulesSha256,
     ];
 
     return sha256.convert(utf8.encode(parts.join('|'))).toString();

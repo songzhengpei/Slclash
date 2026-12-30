@@ -28,8 +28,16 @@ class AppChangelogDialog extends StatelessWidget {
               shrinkWrap: true,
               padding: EdgeInsets.zero,
               itemCount: entries.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (_, index) => _ChangelogCard(entry: entries[index]),
+              separatorBuilder: (context, _) {
+                final surge = SurgeTheme.of(context);
+                return Divider(
+                  height: 28,
+                  thickness: surge.spacing.hairline,
+                  color: surge.separator,
+                );
+              },
+              itemBuilder: (_, index) =>
+                  _ChangelogSection(entry: entries[index]),
             ),
           ),
           const SizedBox(height: 18),
@@ -49,8 +57,8 @@ class AppChangelogDialog extends StatelessWidget {
   }
 }
 
-class _ChangelogCard extends StatelessWidget {
-  const _ChangelogCard({required this.entry});
+class _ChangelogSection extends StatelessWidget {
+  const _ChangelogSection({required this.entry});
 
   final AppChangelogEntry entry;
 
@@ -58,43 +66,35 @@ class _ChangelogCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
     final changes = entry.changesForLocale(Localizations.localeOf(context));
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(
-        color: surge.fill,
-        borderRadius: BorderRadius.circular(surge.radii.card),
-        border: Border.all(color: surge.separator, width: 0.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  entry.version,
-                  style: context.typography.cardTitle.copyWith(
-                    color: surge.textPrimary,
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                entry.version,
+                style: context.typography.cardTitle.copyWith(
+                  color: surge.textPrimary,
                 ),
               ),
-              Text(
-                entry.date,
-                style: context.typography.supporting.copyWith(
-                  color: surge.textSecondary,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          for (var index = 0; index < changes.length; index++) ...[
-            _ChangelogLine(
-              text: _localizedChange(context, changes[index]),
             ),
-            if (index != changes.length - 1) const SizedBox(height: 8),
+            Text(
+              entry.date,
+              style: context.typography.supporting.copyWith(
+                color: surge.textSecondary,
+              ),
+            ),
           ],
+        ),
+        const SizedBox(height: 10),
+        for (var index = 0; index < changes.length; index++) ...[
+          _ChangelogLine(
+            text: _localizedChange(context, changes[index]),
+          ),
+          if (index != changes.length - 1) const SizedBox(height: 8),
         ],
-      ),
+      ],
     );
   }
 

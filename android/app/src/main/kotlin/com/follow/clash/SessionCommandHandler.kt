@@ -209,15 +209,19 @@ object SessionCommandHandler {
         GlobalState.launch {
             val epoch = VpnController.stopEpoch.get()
             if (VpnController.sessionSnapshot.state != SessionState.STOPPED) return@launch
-            val loaded = GlobalState.application.sharedState
-            val started = if (loaded.vpnOptions != null) {
-                sharedState = loaded
-                setupAndStart(epoch, showToast = false)
-            } else {
-                false
-            }
-            if (!started) {
-                VpnController.cleanupIdleStickyService(GlobalState.application)
+            var started = false
+            try {
+                val loaded = GlobalState.application.sharedState
+                started = if (loaded.vpnOptions != null) {
+                    sharedState = loaded
+                    setupAndStart(epoch, showToast = false)
+                } else {
+                    false
+                }
+            } finally {
+                if (!started) {
+                    VpnController.cleanupIdleStickyService(GlobalState.application)
+                }
             }
         }
     }

@@ -168,7 +168,9 @@ class Providers extends _$Providers with AutoDisposeNotifierMixin {
 
   void setProvider(ExternalProvider? provider) {
     if (provider == null) return;
-    final index = value.indexWhere((item) => item.name == provider.name);
+    final index = value.indexWhere(
+      (item) => item.name == provider.name && item.type == provider.type,
+    );
     if (index == -1) return;
     final newState = List<ExternalProvider>.from(value)..[index] = provider;
     value = newState;
@@ -371,10 +373,10 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
   void setDelay(Delay delay) {
     if (state[delay.url]?[delay.name] != delay.value) {
       final DelayMap newDelayMap = Map.from(state);
-      if (newDelayMap[delay.url] == null) {
-        newDelayMap[delay.url] = {};
-      }
-      newDelayMap[delay.url]![delay.name] = delay.value;
+      newDelayMap[delay.url] = <String, int?>{
+        ...?newDelayMap[delay.url],
+        delay.name: delay.value,
+      };
       value = newDelayMap;
     }
   }

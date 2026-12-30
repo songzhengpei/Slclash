@@ -103,13 +103,16 @@ class SetupAction extends _$SetupAction {
     return lastAt == null || now.difference(lastAt) >= interval;
   }
 
-  SetupParams get _setupParams {
-    final selectedMap = ref.read(currentProfileProvider)?.selectedMap ?? const <String, String>{};
+  SetupParams _setupParamsFor(Profile? profile) {
+    final selectedMap = profile?.selectedMap ?? const <String, String>{};
     final testUrl = ref.read(
       appSettingProvider.select((state) => state.testUrl),
     );
     return SetupParams(selectedMap: selectedMap, testUrl: testUrl);
   }
+
+  SetupParams get _setupParams =>
+      _setupParamsFor(ref.read(currentProfileProvider));
 
   Future<SetupConfigOutcome?> fullSetup() async {
     if (!ref.read(initProvider)) return null;
@@ -903,7 +906,20 @@ class SetupAction extends _$SetupAction {
           edits = edits.withoutYamlPatchPath(scope, const ['mode']).clearField('mode', scope: scope);
         }
       } catch (_) {
-        if (ref.mounted && request == _modeRequest) showSettingsMessage('无法切换模式，请检查当前订阅的高级覆写');
+        if (ref.mounted && request == _modeRequest) {
+          final context = globalState.navigatorKey.currentContext;
+          final localeCode = context != null && context.mounted
+              ? Localizations.maybeLocaleOf(context)?.languageCode
+              : null;
+          final zh = (localeCode ?? ref.read(appSettingProvider).locale ?? '')
+              .toLowerCase()
+              .startsWith('zh');
+          showSettingsMessage(
+            zh
+                ? '无法切换模式，请检查当前订阅的高级覆写'
+                : 'Unable to switch mode. Check advanced overrides for the current profile.',
+          );
+        }
         return;
       }
     }
@@ -1626,7 +1642,7 @@ class SetupAction extends _$SetupAction {
                   remote.state == 'STOPPED' &&
                   (syncStoppedArchive ||
                       _pendingStoppedSyncProfileId == profileId);
-              final setupData = jsonEncode(_setupParams);
+              final setupData = jsonEncode(_setupParamsFor(profile));
               failureStage = DiagnosticEvent.configCommit;
               var result = await writeRuntimeYaml(
                 channel: channel,
@@ -1736,7 +1752,7 @@ class SetupAction extends _$SetupAction {
               await File(configFilePath).safeWriteAsString(yamlString);
               message = await coreController.setupConfig(
                 setupState: setupState,
-                params: _setupParams,
+                params: _setupParamsFor(profile),
                 preloadInvoke: preloadInvoke,
               );
             }

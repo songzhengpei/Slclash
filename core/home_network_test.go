@@ -191,6 +191,14 @@ func (s *testHomeService) DialContext(_ context.Context, m *C.Metadata) (C.Conn,
 	_ = peer.Close()
 	return outbound.NewConn(c, s), nil
 }
+func (s *testHomeService) ListenPacketContext(_ context.Context, m *C.Metadata) (C.PacketConn, error) {
+	s.called <- *m
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	return outbound.NewPacketConn(pc, s), nil
+}
 func (s *testHomeService) Close() error { close(s.closed); return nil }
 
 func TestHomeProbeOnceRetryAndStop(t *testing.T) {
@@ -495,5 +503,84 @@ func TestHomeAllowDevicesTargetsLimitAndProbe(t *testing.T) {
 			t.Fatalf("unexpected probe target for %s: %+v", probeIP, gProbe.home.live)
 		}
 		_ = gProbe.home.Close()
+	}
+}
+
+func TestHomeAuthorizeStripsUnauthorizedHost(t *testing.T) {
+	_, g, err := prepareDocument(testHomeDocument(t, []string{"192.168.1.0/24", "nas.family.ts.net"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &testHomeService{
+		Base:   outbound.NewBase(outbound.BaseOption{Name: "home-auth-test", Type: C.Tailscale, UDP: true}),
+		called: make(chan C.Metadata, 4),
+		closed: make(chan struct{}),
+	}
+	h := g.home
+	h.live = &homeSession{proxy: fake}
+
+	// a) Unauthorized host + authorized DstIP succeeds and forwards cloned metadata with Host cleared,
+	// without mutating caller's Metadata.
+	lanIP := netip.MustParseAddr("192.168.1.10")
+	mTCP := &C.Metadata{NetWork: C.TCP, Host: "nas.lan", DstIP: lanIP, DstPort: 443}
+	conn, err := h.DialContext(context.Background(), mTCP)
+	if err != nil {
+		t.Fatalf("DialContext for authorized DstIP with unauthorized host failed: %v", err)
+	}
+	_ = conn.Close()
+	if mTCP.Host != "nas.lan" {
+		t.Fatalf("caller Metadata.Host was mutated: got %q, want %q", mTCP.Host, "nas.lan")
+	}
+	gotTCP := <-fake.called
+	if gotTCP.Host != "" || gotTCP.DstIP != lanIP || gotTCP.DstPort != 443 {
+		t.Fatalf("forwarded TCP metadata = %+v, want Host=\"\" and DstIP=%v", gotTCP, lanIP)
+	}
+
+	mUDP := &C.Metadata{NetWork: C.UDP, Host: "nas.lan", DstIP: lanIP, DstPort: 53}
+	pc, err := h.ListenPacketContext(context.Background(), mUDP)
+	if err != nil {
+		t.Fatalf("ListenPacketContext for authorized DstIP with unauthorized host failed: %v", err)
+	}
+	_ = pc.Close()
+	if mUDP.Host != "nas.lan" {
+		t.Fatalf("caller UDP Metadata.Host was mutated: got %q, want %q", mUDP.Host, "nas.lan")
+	}
+	gotUDP := <-fake.called
+	if gotUDP.Host != "" || gotUDP.DstIP != lanIP || gotUDP.DstPort != 53 {
+		t.Fatalf("forwarded UDP metadata = %+v, want Host=\"\" and DstIP=%v", gotUDP, lanIP)
+	}
+
+	// b) Unauthorized host + unauthorized DstIP is rejected with errHome.
+	evil := &C.Metadata{NetWork: C.TCP, Host: "evil.example.com", DstIP: netip.MustParseAddr("1.1.1.1"), DstPort: 443}
+	if _, err := h.DialContext(context.Background(), evil); err != errHome {
+		t.Fatalf("DialContext for unauthorized destination = %v, want errHome", err)
+	}
+	if _, err := h.ListenPacketContext(context.Background(), evil); err != errHome {
+		t.Fatalf("ListenPacketContext for unauthorized destination = %v, want errHome", err)
+	}
+	if len(fake.called) != 0 {
+		t.Fatalf("rejected destination should not reach proxy, got %d calls", len(fake.called))
+	}
+
+	// c) Authorized .ts.net FQDN preserves m.Host.
+	magic := &C.Metadata{NetWork: C.TCP, Host: "nas.family.ts.net", DstIP: lanIP, DstPort: 443}
+	conn, err = h.DialContext(context.Background(), magic)
+	if err != nil {
+		t.Fatalf("DialContext for authorized .ts.net FQDN failed: %v", err)
+	}
+	_ = conn.Close()
+	gotMagic := <-fake.called
+	if gotMagic.Host != "nas.family.ts.net" {
+		t.Fatalf("authorized FQDN Host was not preserved: got %q", gotMagic.Host)
+	}
+	magicUDP := &C.Metadata{NetWork: C.UDP, Host: "nas.family.ts.net", DstPort: 53}
+	pc, err = h.ListenPacketContext(context.Background(), magicUDP)
+	if err != nil {
+		t.Fatalf("ListenPacketContext for authorized .ts.net FQDN failed: %v", err)
+	}
+	_ = pc.Close()
+	gotMagicUDP := <-fake.called
+	if gotMagicUDP.Host != "nas.family.ts.net" {
+		t.Fatalf("authorized UDP FQDN Host was not preserved: got %q", gotMagicUDP.Host)
 	}
 }

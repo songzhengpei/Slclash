@@ -4,7 +4,6 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import com.follow.clash.common.GlobalState
-import com.follow.clash.core.Core
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionState
@@ -68,8 +67,7 @@ class CommonService : Service(), IBaseService, CoroutineScope {
             hasIntent = intent != null,
             operational = isOperational(),
             sessionState = VpnController.sessionSnapshot.state,
-            excludeFromRecents = VpnController.isExcludeFromRecents(this),
-            keepVpnOnTaskRemoved = VpnController.isKeepVpnOnTaskRemoved(this),
+            desiredSessionActive = VpnController.isDesiredSessionActive(this),
             hasStickyHandler = VpnController.stickyRestartHandler != null,
         )
         return when (decision) {
@@ -117,19 +115,31 @@ class CommonService : Service(), IBaseService, CoroutineScope {
     }
 
     override fun onLowMemory() {
-        Core.forceGC()
+        CoreMemoryTrimmer.requestForceGc()
         super.onLowMemory()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (CoreMemoryTrimmer.shouldTrim(level)) {
+            CoreMemoryTrimmer.requestForceGc()
+        }
+        super.onTrimMemory(level)
     }
 
     override fun onBind(intent: Intent): IBinder? = null
 
     override suspend fun start(): ServiceOperationResult = lifecycleMutex.withLock {
-        startupFailure?.let { stopSelf(); return it }
+        startupFailure?.let {
+            VpnController.setDesiredSessionActive(this, false, sync = true)
+            stopSelf()
+            return it
+        }
         shutdownComplete = false
         return try {
             loader.load()
             val listeners = startCoreListeners()
             if (!listeners.success) {
+                VpnController.setDesiredSessionActive(this, false, sync = true)
                 cleanupLocked(stopService = true)
                 return@withLock listeners
             }
@@ -137,6 +147,7 @@ class CommonService : Service(), IBaseService, CoroutineScope {
             ServiceOperationResult.success()
         } catch (e: Exception) {
             GlobalState.log("CommonService start failed: ${e.message}")
+            VpnController.setDesiredSessionActive(this, false, sync = true)
             cleanupLocked(stopService = true)
             ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, e.message)
         }

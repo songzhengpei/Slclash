@@ -508,15 +508,21 @@ void main() {
           overrides: _resourceOverrides(),
         );
 
-        final syncButtons = find.byTooltip('同步');
-        await tester.tap(syncButtons.at(1));
+        final geoipSyncButton = find.descendant(
+          of: find.ancestor(
+            of: find.text('GEOIP'),
+            matching: find.byType(ResourceDataRow),
+          ),
+          matching: find.byTooltip('同步'),
+        );
+        await tester.tap(geoipSyncButton);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('GEOIP 已是最新'), findsOneWidget);
         await tester.pump(const Duration(seconds: 4));
 
         modifyFile = true;
-        await tester.tap(syncButtons.at(1));
+        await tester.tap(geoipSyncButton);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text('GEOIP 已更新'), findsOneWidget);

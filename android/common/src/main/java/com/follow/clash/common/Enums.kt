@@ -1,7 +1,9 @@
 package com.follow.clash.common
 
+import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 
+@Keep
 enum class QuickAction {
     STOP,
     START,
@@ -10,6 +12,7 @@ enum class QuickAction {
     SMART_RESUME,
 }
 
+@Keep
 enum class AccessControlMode {
     @SerializedName("acceptSelected")
     ACCEPT_SELECTED,

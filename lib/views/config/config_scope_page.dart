@@ -28,11 +28,12 @@ class ConfigScope {
     this.profileLabel,
     this.onToggleEdit,
     this.onReadOnlyTap,
+    this.isZh = true,
     ConfigScope? shared,
   }) : _shared = shared;
 
   final EffectiveConfig config, effective;
-  final bool all, hasProfile, readOnly;
+  final bool all, hasProfile, readOnly, isZh;
   final Set<String> modified;
   final ValueChanged<Map<String, dynamic>> save;
   final String? profileLabel;
@@ -45,7 +46,13 @@ class ConfigScope {
       ? field.sourceValue ?? field.configuredValue
       : field.configuredValue;
 
-  String get resetLabel => all ? '清除覆写' : '恢复订阅默认';
+  String get resetLabel => isZh
+      ? (all ? '清除覆写' : '恢复订阅默认')
+      : (all ? 'Clear override' : 'Reset to profile default');
+
+  String resetLabelFor(BuildContext context) => all
+      ? settingsText(context, '清除覆写', 'Clear override')
+      : settingsText(context, '恢复订阅默认', 'Reset to profile default');
   VoidCallback? reset(String key) =>
       !readOnly && modified.contains(key) ? () => save({key: null}) : null;
 
@@ -173,7 +180,8 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
             modified.isNotEmpty ||
             _unlocked.contains((id, owner)));
     final surge = SurgeTheme.of(context);
-    String t(String zh, String en) => settingsText(context, zh, en);
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    String t(String zh, String en) => isZh ? zh : en;
 
     bool current() {
       if (!ready ||
@@ -197,7 +205,9 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         return;
       }
       if (!current()) {
-        showSettingsMessage('订阅或设置已更新，请重新编辑');
+        showSettingsMessage(
+          t('订阅或设置已更新，请重新编辑', 'Profile or settings changed. Please edit again.'),
+        );
         return;
       }
       if (!all &&
@@ -260,7 +270,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
               child: Text(
                 [
                   message,
-                  if (names.isNotEmpty) 'YAML · ${names.join('、')}',
+                  if (names.isNotEmpty) 'YAML · ${names.join(t('、', ', '))}',
                 ].join('\n'),
               ),
             ),
@@ -270,14 +280,28 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         if (!current() ||
             await ref.refresh(overrideScopeProvider.future) != owner ||
             !current()) {
-          if (mounted) showSettingsMessage('订阅或设置已更新，请重新编辑');
+          if (mounted) {
+            showSettingsMessage(
+              t(
+                '订阅或设置已更新，请重新编辑',
+                'Profile or settings changed. Please edit again.',
+              ),
+            );
+          }
           return;
         }
         final next = plan.build();
         ref.read(configOverridesProvider.notifier).value = next;
         setState(() => _unlocked.remove(identity));
       } catch (_) {
-        if (mounted) showSettingsMessage('无法安全清除，请检查订阅与高级覆写 YAML');
+        if (mounted) {
+          showSettingsMessage(
+            t(
+              '无法安全清除，请检查订阅与高级覆写 YAML',
+              'Could not reset safely. Check the profile and YAML patch.',
+            ),
+          );
+        }
       } finally {
         _closing = false;
       }
@@ -295,6 +319,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         (changes) => save(true, changes),
         hasProfile: id != null,
         profileLabel: profile?.label,
+        isZh: isZh,
       );
       final local = ConfigScope(
         effective,
@@ -308,6 +333,7 @@ class _ConfigScopePageState extends ConsumerState<ConfigScopePage> {
         profileLabel: profile?.label,
         onToggleEdit: id == null || widget.profileAlwaysEditable ? null : toggle,
         onReadOnlyTap: id == null || unlocked ? null : notifyReadOnly,
+        isZh: isZh,
       );
       return widget.builder(context, local);
     }

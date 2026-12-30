@@ -770,4 +770,43 @@ class BetaDiagnosticsTest {
             assertEquals(32, rows.single { it["event"] == "probeGptPassed" }["count"])
         }
     }
+
+    @Test
+    fun singleProcessRuntimeObservesUnexpectedRestartWhileStayingMainProcess() {
+        var wallClock = System.currentTimeMillis() - 60_000L
+        val disk = DiagnosticStore(
+            folder, "9.9.9", 42, wallClock - HOUR,
+            replace = { staged, live ->
+                Files.move(staged.toPath(), live.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            },
+            now = { wallClock },
+        )
+        val runtime = DiagnosticRuntime(disk, {}, remote = false, observeStops = true) { 129L * 1024 }
+        runtime.query(true, false) { null }
+        assertFalse(runtime.shouldRefresh(50_000L))
+        runtime.mark("vpn_service_dispatch", mapOf("action" to "stop", "state" to "RUNNING"))
+        runtime.mark(
+            "vpn_state_transition",
+            mapOf("layer" to "remote_session", "old_state" to "RUNNING", "new_state" to "STOPPING", "error_code" to null),
+        )
+        runtime.mark(
+            "vpn_state_transition",
+            mapOf("layer" to "remote_session", "old_state" to "STOPPING", "new_state" to "STOPPED", "error_code" to null),
+        )
+        runtime.mark(
+            "vpn_state_transition",
+            mapOf("layer" to "remote_session", "old_state" to "STOPPED", "new_state" to "STARTING", "error_code" to null),
+        )
+        runtime.mark(
+            "vpn_state_transition",
+            mapOf("layer" to "remote_session", "old_state" to "STARTING", "new_state" to "RUNNING", "error_code" to null),
+        )
+        wallClock = System.currentTimeMillis() + 60_000L
+        runtime.queue.flush()
+        val rows = disk.query().rows
+        assertEquals(1, rows.single { it["event"] == "vpnUnexpectedRestart" }["count"])
+        assertEquals(192, rows.single { it["event"] == "mainMemory" }["peakMb"])
+        assertFalse(rows.any { it["event"] == "remoteMemory" })
+        assertFalse(rows.any { it["event"] == "remoteConfirmed" })
+    }
 }

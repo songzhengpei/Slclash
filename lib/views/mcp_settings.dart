@@ -45,7 +45,29 @@ class McpSettingsPage extends ConsumerWidget {
       McpStatus.starting => t('正在启动…', 'Starting…'),
       McpStatus.stopped =>
         state.ready ? t('未开启', 'Off') : t('正在读取设置…', 'Loading settings…'),
-      McpStatus.error => state.error ?? t('启动失败', 'Failed to start'),
+      McpStatus.error => switch (state.errorCode) {
+        McpErrorCode.lanResetSaveFailed => t(
+          '免密局域网服务未开启，关闭状态未能保存，请重试',
+          'Passwordless LAN service stayed off, but the disabled state could not be saved. Try again.',
+        ),
+        McpErrorCode.loadFailed => t(
+          '无法读取 MCP 设置，服务未开启',
+          'Could not load MCP settings. Service stayed off.',
+        ),
+        McpErrorCode.saveFailed => t(
+          'MCP 设置未保存，服务已停止，请重试',
+          'MCP settings were not saved. Service stopped; try again.',
+        ),
+        McpErrorCode.portInUse => t(
+          '无法监听端口 $port，请检查端口是否被占用',
+          'Could not listen on port $port. Check if it is already in use.',
+        ),
+        McpErrorCode.startFailed => t(
+          'MCP 服务启动失败，请重试',
+          'Failed to start MCP service. Try again.',
+        ),
+        null => state.error ?? t('启动失败', 'Failed to start'),
+      },
     };
     final portTitle = t('监听端口', 'Listening port');
     final tokenTitle = t('访问密钥', 'Access token');

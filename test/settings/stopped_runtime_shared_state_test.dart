@@ -52,9 +52,9 @@ void main() {
 
       // Baseline without runtime record or stopped document falls back to saved preferences.
       final initial = container.read(sharedStateProvider);
-      expect(initial.vpnOptions.ipv6, isFalse);
-      expect(initial.vpnOptions.port, 7890);
-      expect(initial.vpnOptions.routeAddress, isNot(contains('10.20.30.40/32')));
+      expect(initial.vpnOptions!.ipv6, isFalse);
+      expect(initial.vpnOptions!.port, 7890);
+      expect(initial.vpnOptions!.routeAddress, isNot(contains('10.20.30.40/32')));
 
       // Materialized stopped document updates SharedState.vpnOptions synchronously.
       final config = container.read(configProvider);
@@ -69,9 +69,9 @@ void main() {
       stoppedRuntimeDocument.update(9, '$homeHeader${synthesized.yaml}');
 
       final stopped = container.read(sharedStateProvider);
-      expect(stopped.vpnOptions.ipv6, isTrue);
-      expect(stopped.vpnOptions.port, 19234);
-      expect(stopped.vpnOptions.routeAddress, contains('10.20.30.40/32'));
+      expect(stopped.vpnOptions!.ipv6, isTrue);
+      expect(stopped.vpnOptions!.port, 19234);
+      expect(stopped.vpnOptions!.routeAddress, contains('10.20.30.40/32'));
 
       // Active runtime record takes precedence over stoppedRuntimeDocument.
       settingsRuntimeRecord.value = SettingsRuntimeRecord(
@@ -79,14 +79,14 @@ void main() {
         'ipv6: false\nmixed-port: 18888\n',
       );
       final running = container.read(sharedStateProvider);
-      expect(running.vpnOptions.ipv6, isFalse);
-      expect(running.vpnOptions.port, 18888);
+      expect(running.vpnOptions!.ipv6, isFalse);
+      expect(running.vpnOptions!.port, 18888);
 
       // Clearing runtime record falls back to stoppedRuntimeDocument cleanly.
       settingsRuntimeRecord.value = null;
       final restored = container.read(sharedStateProvider);
-      expect(restored.vpnOptions.ipv6, isTrue);
-      expect(restored.vpnOptions.port, 19234);
+      expect(restored.vpnOptions!.ipv6, isTrue);
+      expect(restored.vpnOptions!.port, 19234);
     },
   );
 
@@ -117,14 +117,14 @@ void main() {
       stoppedRuntimeDocument.update(9, 'ipv6: true\nmixed-port: 19999\n');
 
       final shared = container.read(sharedStateProvider);
-      expect(shared.vpnOptions.ipv6, isFalse);
-      expect(shared.vpnOptions.port, 7890);
+      expect(shared.vpnOptions!.ipv6, isFalse);
+      expect(shared.vpnOptions!.port, 7890);
 
       // Direct assignment without profile binding applies immediately.
       stoppedRuntimeDocument.value = 'ipv6: true\nmixed-port: 19456\n';
       final direct = container.read(sharedStateProvider);
-      expect(direct.vpnOptions.ipv6, isTrue);
-      expect(direct.vpnOptions.port, 19456);
+      expect(direct.vpnOptions!.ipv6, isTrue);
+      expect(direct.vpnOptions!.port, 19456);
     },
   );
 }

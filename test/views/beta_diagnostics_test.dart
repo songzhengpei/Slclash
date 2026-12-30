@@ -6,9 +6,11 @@ import 'package:fl_clash/theme/typography/text_theme.dart';
 import 'package:fl_clash/views/beta_diagnostics.dart';
 import 'package:fl_clash/views/logs.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
+import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -72,18 +74,23 @@ void main() {
     });
     final text = buildSlclashTextTheme();
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(
-          textTheme: text,
-          extensions: [SurgeTypography.fromTextTheme(text), SurgeTheme.light()],
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(
+            textTheme: text,
+            extensions: [
+              SurgeTypography.fromTextTheme(text),
+              SurgeTheme.light(),
+            ],
+          ),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.delegate.supportedLocales,
+          locale: const Locale('zh', 'CN'),
+          home: const BetaDiagnosticsView(),
         ),
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        supportedLocales: AppLocalizations.delegate.supportedLocales,
-        locale: const Locale('zh', 'CN'),
-        home: const BetaDiagnosticsView(),
       ),
     );
     await tester.pumpAndSettle();
@@ -92,7 +99,7 @@ void main() {
     expect(find.textContaining('仅记录当前 Beta 包的活动'), findsOneWidget);
     expect(find.textContaining('SlClash Beta '), findsOneWidget);
     expect(find.text('导出体检摘要'), findsNothing);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(SurgeSwitch));
     await tester.pumpAndSettle();
     expect(enabled, isTrue);
     expect(find.textContaining('没有样本'), findsOneWidget);
@@ -101,18 +108,21 @@ void main() {
     await tester.ensureVisible(find.text('清空记录'));
     await tester.tap(find.text('清空记录'));
     await tester.pumpAndSettle();
+    expect(find.byType(CommonDialog), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(calls, isNot(contains('clear')));
     await tester.tap(find.text('清空记录'));
     await tester.pumpAndSettle();
+    expect(find.byType(CommonDialog), findsOneWidget);
     await tester.tap(find.text('确认清空'));
     await tester.pumpAndSettle();
     expect(calls.last, 'clear');
     expect(enabled, isTrue);
-    await tester.ensureVisible(find.byType(Switch));
-    await tester.tap(find.byType(Switch));
+    await tester.ensureVisible(find.byType(SurgeSwitch));
+    await tester.tap(find.byType(SurgeSwitch));
     await tester.pumpAndSettle();
+    expect(find.byType(CommonDialog), findsOneWidget);
     await tester.tap(find.text('确认清空'));
     await tester.pumpAndSettle();
     expect(enabled, isFalse);
@@ -122,6 +132,7 @@ void main() {
     expect(find.text('未开启记录'), findsNothing);
     await tester.tap(find.text('关闭并清空记录'));
     await tester.pumpAndSettle();
+    expect(find.byType(CommonDialog), findsOneWidget);
     await tester.tap(find.text('确认清空'));
     await tester.pumpAndSettle();
     expect(calls.last, 'setEnabled');

@@ -188,14 +188,22 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             "getPackages" -> {
                 val refresh = (call.arguments as? Map<*, *>)?.get("refresh") == true
                 scope.launch {
-                    result.success(getPackagesToJson(refresh))
+                    try {
+                        result.success(getPackagesToJson(refresh))
+                    } catch (t: Throwable) {
+                        result.error("APP_PLUGIN_ERROR", t.message, null)
+                    }
                 }
             }
 
             "getChinaPackageNames" -> {
                 val refresh = (call.arguments as? Map<*, *>)?.get("refresh") == true
                 scope.launch {
-                    result.success(getChinaPackageNames(refresh))
+                    try {
+                        result.success(getChinaPackageNames(refresh))
+                    } catch (t: Throwable) {
+                        result.error("APP_PLUGIN_ERROR", t.message, null)
+                    }
                 }
             }
 
@@ -243,13 +251,17 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
 
     private fun handleGetPackageIcon(call: MethodCall, result: Result) {
         scope.launch {
-            val packageName = call.argument<String>("packageName")
-            if (packageName == null) {
-                result.success("")
-                return@launch
+            try {
+                val packageName = call.argument<String>("packageName")
+                if (packageName == null) {
+                    result.success("")
+                    return@launch
+                }
+                val path = GlobalState.application.packageManager.getPackageIconPath(packageName)
+                result.success(path)
+            } catch (t: Throwable) {
+                result.error("APP_PLUGIN_ERROR", t.message, null)
             }
-            val path = GlobalState.application.packageManager.getPackageIconPath(packageName)
-            result.success(path)
         }
     }
 
@@ -396,8 +408,29 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
             result.success("rejected")
             return
         }
+        val initialActivity = owner?.get()
+        if (initialActivity == null || initialActivity.isFinishing || initialActivity.isDestroyed) {
+            result.success("unavailable")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val canInstall = runCatching { app.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+            if (!canInstall) {
+                val outcome = try {
+                    val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = "package:${app.packageName}".toUri()
+                    }
+                    initialActivity.startActivity(settingsIntent)
+                    "permissionRequired"
+                } catch (_: Exception) {
+                    "unavailable"
+                }
+                result.success(outcome)
+                return
+            }
+        }
         val reply: (String) -> Unit = result::success
-        if (owner?.get() == null || !pendingInstall.begin(reply)) {
+        if (!pendingInstall.begin(reply)) {
             result.success("unavailable")
             return
         }
@@ -422,7 +455,7 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                     val activity = owner.get()
                     val outcome = when {
                         activityRef !== owner || activity == null || activity.isFinishing ||
-                            activity.isDestroyed || !activity.hasWindowFocus() -> "unavailable"
+                            activity.isDestroyed -> "unavailable"
                         apkFile == null -> "rejected"
                         else -> launchInstaller(activity, apkFile)
                     }

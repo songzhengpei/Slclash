@@ -163,7 +163,9 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
     final targets = key == null
         ? _geoItems
         : _geoItems.where((item) => item.key == key).toList(growable: false);
-    final before = _snapshotGeoFilesSync(targets);
+    final before =
+        _snapshotGeoFilesSync(targets) ?? await _snapshotGeoFilesAsync(targets);
+    if (!mounted) return;
     var succeeded = false;
     await globalState.safeRun<void>(
       () async {

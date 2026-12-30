@@ -15,11 +15,12 @@ import android.os.SystemClock
 import com.follow.clash.common.Phase4Mark
 import com.follow.clash.service.models.SessionSnapshot
 import com.follow.clash.service.models.SessionState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 object UsageAccess {
     fun granted(context: Context): Boolean = runCatching {
@@ -97,8 +98,7 @@ internal class ForegroundAppCondition(
         return ForegroundMatch(matches(selected, now), continuousSince())
     }
 
-    fun nextPollDelayMillis(selected: Set<String>, sessionPaused: Boolean): Long =
-        if (sessionPaused && foreground in selected) 1_000L else 250L
+    fun nextPollDelayMillis(selected: Set<String>, sessionPaused: Boolean): Long = 1_000L
 
     fun continuousSince(): Long? = heldSince?.takeIf { held && it > 0L }
 
@@ -187,11 +187,20 @@ internal class ForegroundAppObserver(
     private val scope: CoroutineScope,
     private val onChanged: () -> Unit,
 ) {
+    private data class PollStep(
+        val changed: Boolean,
+        val pollDelay: Long?,
+        val waitFor: CompletableDeferred<Unit>,
+    )
+
     private var condition = ForegroundAppCondition()
     private var job: Job? = null
     private var selected = emptySet<String>()
     private var configured = emptySet<String>()
     private var packageReceiverRegistered = false
+    private var screenReceiverRegistered = false
+    private var screenSuspended = false
+    private var wakeSignal: CompletableDeferred<Unit>? = null
     private val queryWindow = ForegroundAppQueryWindow()
     private var wasLocked = false
     private val publication = ForegroundAppPublication()
@@ -199,6 +208,40 @@ internal class ForegroundAppObserver(
     private var sessionPaused = false
     private var usageAccessAvailable = false
     @Volatile private var readFailureSince: Long? = null
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    val changed = synchronized(this@ForegroundAppObserver) {
+                        if (configured.isEmpty()) return
+                        screenSuspended = true
+                        val current = sampleLocked(forceLocked = true).matched
+                        val updated = publication.changed(current, condition)
+                        wakeSignal?.complete(Unit)
+                        wakeSignal = null
+                        updated
+                    }
+                    if (changed) onChanged()
+                }
+                Intent.ACTION_USER_PRESENT -> {
+                    synchronized(this@ForegroundAppObserver) {
+                        if (configured.isEmpty()) return
+                        screenSuspended = false
+                        wakeSignal?.complete(Unit)
+                        wakeSignal = null
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    synchronized(this@ForegroundAppObserver) {
+                        if (configured.isEmpty() || isKeyguardLocked()) return
+                        screenSuspended = false
+                        wakeSignal?.complete(Unit)
+                        wakeSignal = null
+                    }
+                }
+            }
+        }
+    }
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
@@ -229,6 +272,7 @@ internal class ForegroundAppObserver(
         queryWindow.reset()
         readFailureSince = null
         wasLocked = false
+        screenSuspended = false
         publication.reset()
         keepPausedOnLock = false
     }
@@ -246,6 +290,9 @@ internal class ForegroundAppObserver(
         if (next == configured && job?.isActive == next.isNotEmpty()) return
         job?.cancel()
         job = null
+        wakeSignal?.cancel()
+        wakeSignal = null
+        screenSuspended = false
         configured = next
         selected = next.filter { name ->
             @Suppress("DEPRECATION")
@@ -263,6 +310,23 @@ internal class ForegroundAppObserver(
             context.unregisterReceiver(packageReceiver)
             packageReceiverRegistered = false
         }
+        if (next.isNotEmpty() && !screenReceiverRegistered) {
+            val screenFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(
+                context,
+                screenReceiver,
+                screenFilter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenReceiverRegistered = true
+        } else if (next.isEmpty() && screenReceiverRegistered) {
+            runCatching { context.unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         this.keepPausedOnLock = keepPausedOnLock
         condition.reset()
         readFailureSince = null
@@ -271,21 +335,46 @@ internal class ForegroundAppObserver(
         if (next.isNotEmpty()) job = scope.launch {
             var previousPollDelay: Long? = null
             while (isActive) {
-                val (changed, pollDelay) = synchronized(this@ForegroundAppObserver) {
-                    val current = sampleLocked().matched
-                    val changed = publication.changed(current, condition)
-                    val unavailable = wasLocked || !usageAccessAvailable ||
-                        readFailureSince != null || selected.isEmpty()
-                    val interval = if (unavailable) 1_000L else
-                        condition.nextPollDelayMillis(selected, this@ForegroundAppObserver.sessionPaused)
-                    changed to interval
+                val step = synchronized(this@ForegroundAppObserver) {
+                    if (configured.isEmpty()) {
+                        null
+                    } else if (screenSuspended || isLocked()) {
+                        screenSuspended = true
+                        val changed = if (!wasLocked) {
+                            val current = sampleLocked(forceLocked = true).matched
+                            publication.changed(current, condition)
+                        } else {
+                            false
+                        }
+                        val signal = CompletableDeferred<Unit>().also { wakeSignal = it }
+                        PollStep(changed, pollDelay = null, waitFor = signal)
+                    } else {
+                        val current = sampleLocked().matched
+                        val changed = publication.changed(current, condition)
+                        if (wasLocked) {
+                            screenSuspended = true
+                            val signal = CompletableDeferred<Unit>().also { wakeSignal = it }
+                            PollStep(changed, pollDelay = null, waitFor = signal)
+                        } else {
+                            val unavailable = !usageAccessAvailable ||
+                                readFailureSince != null || selected.isEmpty()
+                            val interval = if (unavailable) 1_000L else
+                                condition.nextPollDelayMillis(selected, this@ForegroundAppObserver.sessionPaused)
+                            val signal = CompletableDeferred<Unit>().also { wakeSignal = it }
+                            PollStep(changed, pollDelay = interval, waitFor = signal)
+                        }
+                    }
+                } ?: return@launch
+                if (step.pollDelay != null && step.pollDelay != previousPollDelay) {
+                    Phase4Mark.emit("foreground_poll_interval", mapOf("interval_ms" to step.pollDelay))
+                    previousPollDelay = step.pollDelay
                 }
-                if (pollDelay != previousPollDelay) {
-                    Phase4Mark.emit("foreground_poll_interval", mapOf("interval_ms" to pollDelay))
-                    previousPollDelay = pollDelay
+                if (step.changed) onChanged()
+                if (step.pollDelay == null) {
+                    step.waitFor.await()
+                } else {
+                    withTimeoutOrNull(step.pollDelay) { step.waitFor.await() }
                 }
-                if (changed) onChanged()
-                delay(pollDelay)
             }
         }
     }
@@ -293,11 +382,13 @@ internal class ForegroundAppObserver(
     @Synchronized
     fun sample(): ForegroundMatch = sampleLocked()
 
-    private fun isLocked(): Boolean =
-        !context.getSystemService(PowerManager::class.java).isInteractive ||
-            context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun isKeyguardLocked(): Boolean =
+        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    private fun sampleLocked(): ForegroundMatch {
+    private fun isLocked(): Boolean =
+        !context.getSystemService(PowerManager::class.java).isInteractive || isKeyguardLocked()
+
+    private fun sampleLocked(forceLocked: Boolean = false): ForegroundMatch {
         // Reuse this check for scheduling; do not make a second AppOps call per poll.
         usageAccessAvailable = selected.isNotEmpty() && UsageAccess.granted(context)
         if (!usageAccessAvailable) {
@@ -307,7 +398,7 @@ internal class ForegroundAppObserver(
             queryWindow.reset()
             return ForegroundMatch(false, null)
         }
-        if (isLocked()) {
+        if (forceLocked || isLocked()) {
             wasLocked = true
             val now = SystemClock.elapsedRealtime()
             condition.freeze(now)

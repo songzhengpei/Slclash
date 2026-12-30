@@ -74,12 +74,11 @@ internal fun decideStartCommand(
     hasIntent: Boolean,
     operational: Boolean,
     sessionState: String,
-    excludeFromRecents: Boolean,
-    keepVpnOnTaskRemoved: Boolean,
+    desiredSessionActive: Boolean,
     hasStickyHandler: Boolean,
 ): StartCommandDecision {
     if (!operational && sessionState == SessionState.STOPPED) {
-        if (!hasIntent && !shouldStopOnTaskRemoved(excludeFromRecents, keepVpnOnTaskRemoved) && hasStickyHandler) {
+        if (!hasIntent && desiredSessionActive && hasStickyHandler) {
             return StartCommandDecision.STICKY_RESTART
         }
         return StartCommandDecision.STOP_SELF
@@ -102,6 +101,9 @@ object VpnController {
     private const val TASK_POLICY_PREFERENCES = "vpn_task_policy"
     private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
     private const val KEY_KEEP_VPN_ON_TASK_REMOVED = "keep_vpn_on_task_removed"
+    private const val KEY_DESIRED_SESSION_STATE = "desired_session_state"
+    private const val DESIRED_STATE_RUNNING = "RUNNING"
+    private const val DESIRED_STATE_STOPPED = "STOPPED"
 
     val runLock = Mutex()
     val stopEpoch = AtomicLong(0L)
@@ -115,6 +117,7 @@ object VpnController {
     @Volatile var stickyRestartHandler: (() -> Unit)? = null
     @Volatile private var excludeFromRecents: Boolean? = null
     @Volatile private var keepVpnOnTaskRemoved: Boolean? = null
+    @Volatile private var desiredSessionActive: Boolean? = null
 
     internal fun requestStickyRestart() {
         stickyRestartHandler?.invoke()
@@ -123,11 +126,12 @@ object VpnController {
     suspend fun cleanupIdleStickyService(context: Context = GlobalState.application) {
         val app = context.applicationContext
         runLock.withLock {
-            if (sessionSnapshot.state == SessionState.STOPPED &&
-                activeService?.isOperational() == false
-            ) {
-                stopPhysicalLocked(app)
-                detachActiveServiceLocked()
+            if (sessionSnapshot.state == SessionState.STOPPED) {
+                setDesiredSessionActive(app, false, sync = true)
+                if (activeService?.isOperational() == false) {
+                    stopPhysicalLocked(app)
+                    detachActiveServiceLocked()
+                }
             }
         }
     }
@@ -178,6 +182,7 @@ object VpnController {
         if (!initialized.compareAndSet(false, true)) return
         runCatching { isExcludeFromRecents(app) }
         runCatching { isKeepVpnOnTaskRemoved(app) }
+        runCatching { isDesiredSessionActive(app) }
         NetworkObserver.ensureStarted(app)
         NetworkObserver.addUnderlyingModeListener { mode ->
             (activeService as? VpnService)?.applyUnderlyingNetworkMode(mode)
@@ -222,6 +227,24 @@ object VpnController {
     fun isKeepVpnOnTaskRemoved(context: Context): Boolean =
         keepVpnOnTaskRemoved ?: readTaskPolicyBoolean(context, KEY_KEEP_VPN_ON_TASK_REMOVED, "keepVpnOnTaskRemoved")
             .also { keepVpnOnTaskRemoved = it }
+
+    internal fun setDesiredSessionActive(context: Context, active: Boolean, sync: Boolean = false) {
+        desiredSessionActive = active
+        val value = if (active) DESIRED_STATE_RUNNING else DESIRED_STATE_STOPPED
+        runCatching {
+            val editor = context.applicationContext
+                .getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
+                .edit().putString(KEY_DESIRED_SESSION_STATE, value)
+            if (sync) editor.commit() else editor.apply()
+        }
+    }
+
+    internal fun isDesiredSessionActive(context: Context): Boolean =
+        desiredSessionActive ?: runCatching {
+            context.applicationContext
+                .getSharedPreferences(TASK_POLICY_PREFERENCES, Context.MODE_PRIVATE)
+                .getString(KEY_DESIRED_SESSION_STATE, DESIRED_STATE_STOPPED) == DESIRED_STATE_RUNNING
+        }.getOrDefault(false).also { desiredSessionActive = it }
 
     private fun onPhysicalNetworkHandover(snapshot: PhysicalNetworkSnapshot) {
         val active = sessionSnapshot.state == SessionState.RUNNING || sessionSnapshot.state == SessionState.PAUSED
@@ -291,6 +314,7 @@ object VpnController {
                     val active = activeService === service &&
                         sessionSnapshot.sessionId == sessionId && sessionSnapshot.state != SessionState.STOPPED
                     if (active) {
+                        setDesiredSessionActive(service.applicationContext, false, sync = true)
                         physicalStop { service.stop() }
                         detachActiveServiceLocked()
                         options = null
@@ -321,10 +345,12 @@ object VpnController {
             return
         }
         lifecycle.invalidate()
+        setDesiredSessionActive(app, false)
         SmartPauseController.resetAllRetries()
         Phase4Mark.emit("vpn_task_removed", mapOf("phase" to "stop_requested", "state" to sessionSnapshot.state))
         GlobalState.launch {
             runLock.withLock {
+                setDesiredSessionActive(app, false, sync = true)
                 val result = VpnSessionOps.stopActiveSessionLocked(app)
                 Phase4Mark.emit("vpn_task_removed", mapOf("phase" to "stop_complete", "success" to result.success))
             }
@@ -381,10 +407,14 @@ object VpnController {
         }
 
     internal fun applySession(context: Context, snapshot: SessionSnapshot) {
-        if (snapshot.state == SessionState.STOPPED) {
-            SettingsCoordinator.discardRuntime()
-            SmartPauseController.onSessionStopped()
-            synchronized(networkConnectionRecovery) { networkConnectionRecovery.reset() }
+        when (snapshot.state) {
+            SessionState.RUNNING, SessionState.PAUSED -> setDesiredSessionActive(context, true, sync = true)
+            SessionState.STOPPED -> {
+                setDesiredSessionActive(context, false, sync = true)
+                SettingsCoordinator.discardRuntime()
+                SmartPauseController.onSessionStopped()
+                synchronized(networkConnectionRecovery) { networkConnectionRecovery.reset() }
+            }
         }
         sessionSnapshot = snapshot
         SmartPauseController.updateForegroundAppObserver()
@@ -426,6 +456,7 @@ object VpnController {
                         return@withLock ServiceOperationResult.failure(ServiceErrorCode.INTERNAL_ERROR, "Superseded stop")
                     }
                     SmartPauseController.resetAllRetries()
+                    setDesiredSessionActive(app, false, sync = true)
                     val res = VpnSessionOps.stopActiveSessionLocked(app)
                     if (res.success) stopEpoch.incrementAndGet()
                     res

@@ -95,7 +95,7 @@ class NotificationModule(private val service: Service) : Module() {
                 GlobalState.NOTIFICATION_CHANNEL,
             ).apply {
                 val image = artwork(service)
-                setSmallIcon(image.icon ?: R.drawable.ic_service)
+                setSmallIcon(R.drawable.ic_service)
                 setColor(image.accent)
                 setContentTitle(ServiceLabels.brand)
                 setContentText(ServiceLabels.startingService)
@@ -193,7 +193,7 @@ class NotificationModule(private val service: Service) : Module() {
         val notification = with(notificationBuilder) {
             setPriority(resolvePriority(forceForeground))
             setColor(params.artwork.accent)
-            setSmallIcon(params.artwork.icon ?: R.drawable.ic_service)
+            setSmallIcon(R.drawable.ic_service)
             setContentTitle(params.title)
             setContentText(params.contentText)
             clearActions()

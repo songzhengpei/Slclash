@@ -5,6 +5,7 @@ import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -20,10 +21,14 @@ void main() {
     Widget tile, {
     double scale = 1,
     double width = 320,
+    Locale locale = const Locale('zh', 'CN'),
   }) async {
     final text = buildSlclashTextTheme().apply(fontFamily: 'TileTest');
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('en'), Locale('zh', 'CN')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: ThemeData(
           textTheme: text,
           extensions: [SurgeTheme.light(), SurgeTypography.fromTextTheme(text)],
@@ -183,5 +188,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(resets, 1);
     expect(toggles, 0);
+  });
+
+  testWidgets('source badges and reset tooltips localize cleanly in English', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      Column(
+        children: [
+          ConfigSwitchTile(
+            title: 'Auto field',
+            value: true,
+            source: FieldSource.appDefault,
+            onChanged: (_) {},
+          ),
+          ConfigSwitchTile(
+            title: 'Shared field',
+            value: true,
+            source: FieldSource.globalOverride,
+            onChanged: (_) {},
+            onReset: () {},
+          ),
+          ConfigSwitchTile(
+            title: 'Profile field',
+            value: true,
+            source: FieldSource.profileOverride,
+            onChanged: (_) {},
+            onReset: () {},
+          ),
+        ],
+      ),
+      locale: const Locale('en'),
+    );
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('Shared'), findsOneWidget);
+    expect(find.text('Modified'), findsOneWidget);
+    expect(find.byTooltip('Clear override'), findsOneWidget);
+    expect(find.byTooltip('Reset to profile default'), findsOneWidget);
+    for (final zh in ['自动补全', '共用设置', '已修改', '清除覆写', '恢复订阅默认']) {
+      expect(find.text(zh), findsNothing);
+      expect(find.byTooltip(zh), findsNothing);
+    }
   });
 }

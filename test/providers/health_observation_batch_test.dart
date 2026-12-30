@@ -55,6 +55,8 @@ void main() {
     bool Function()? isCurrent,
     MediaCheckCacheStore? storage,
     MediaProfileSource? source,
+    int? intervalMinutes,
+    DateTime? now,
   }) {
     return runHealthObservationBatch(
       source: source,
@@ -65,6 +67,8 @@ void main() {
       readWorkerCount: (count) async => count,
       isCurrent: isCurrent ?? () => true,
       check: check,
+      intervalMinutes: intervalMinutes,
+      now: now,
     );
   }
 
@@ -296,6 +300,74 @@ void main() {
       final entry = (await realStore.load(source: source)).entries['1::a']!;
       expect(entry.modeTimes.keys, ['health']);
       expect(entry.profileOwner, source.owner);
+    },
+  );
+
+  test(
+    'skips nodes with fresh health cache within intervalMinutes and treats future timestamps as due',
+    () async {
+      final now = DateTime.utc(2026, 1, 1, 12);
+      store.cache = MediaCheckCache(
+        entries: {
+          '1::fresh': MediaCheckCacheEntry(
+            key: '1::fresh',
+            profileId: 1,
+            profileLabel: 'profile',
+            proxyName: 'fresh',
+            samples: const [],
+            modeTimes: {
+              'health': now
+                  .subtract(const Duration(minutes: 10))
+                  .millisecondsSinceEpoch,
+            },
+          ),
+          '1::stale': MediaCheckCacheEntry(
+            key: '1::stale',
+            profileId: 1,
+            profileLabel: 'profile',
+            proxyName: 'stale',
+            samples: const [],
+            modeTimes: {
+              'health': now
+                  .subtract(const Duration(minutes: 60))
+                  .millisecondsSinceEpoch,
+            },
+          ),
+          '1::future': MediaCheckCacheEntry(
+            key: '1::future',
+            profileId: 1,
+            profileLabel: 'profile',
+            proxyName: 'future',
+            samples: const [],
+            modeTimes: {
+              'health': now
+                  .add(const Duration(minutes: 10))
+                  .millisecondsSinceEpoch,
+            },
+          ),
+        },
+      );
+      final checked = <String>[];
+      final outcome = await run(
+        (name) async {
+          checked.add(name);
+          return _reply(name, [20, 30, 40]);
+        },
+        names: const ['fresh', 'stale', 'future', 'uncached'],
+        intervalMinutes: 60,
+        now: now,
+      );
+      expect(outcome, (success: true, skipReason: null));
+      expect(checked, unorderedEquals(['stale', 'future', 'uncached']));
+
+      // When every node is within the freshness window, skip cleanly without probing.
+      final allFresh = await run(
+        (_) async => fail('fresh node must not be probed'),
+        names: const ['fresh'],
+        intervalMinutes: 60,
+        now: now,
+      );
+      expect(allFresh, (success: false, skipReason: 'allCoolingDown'));
     },
   );
 }

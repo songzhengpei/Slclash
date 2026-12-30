@@ -149,6 +149,8 @@ Future<void> editConfigOverrides(
 }) async {
   final context = ref.context;
   if (!context.mounted || (!all && id == null) || shared == null) return;
+  final isZh = Localizations.localeOf(context).languageCode == 'zh';
+  String t(String zh, String en) => isZh ? zh : en;
   if (all && changes.keys.any((k) => !globalOverrideWhitelist.contains(k))) {
     return;
   }
@@ -170,13 +172,19 @@ Future<void> editConfigOverrides(
         );
         if (!context.mounted) return;
         if (inherited == null || inherited.scopeKey != scope) {
-          globalState.showNotifier('订阅已更新，请重新编辑');
+          globalState.showNotifier(
+            t('订阅已更新，请重新编辑', 'Profile updated. Please edit again.'),
+          );
           return;
         }
       }
       scope ??= await ref.read(yamlDocumentsProvider).createScope(id);
     } catch (_) {
-      if (context.mounted) globalState.showNotifier('无法保存，请稍后重试');
+      if (context.mounted) {
+        globalState.showNotifier(
+          t('无法保存，请稍后重试', 'Could not save. Try again later.'),
+        );
+      }
       return;
     }
   }
@@ -186,12 +194,16 @@ Future<void> editConfigOverrides(
       ? null
       : ref.read(effectiveConfigProvider).value?.scopeKey;
   if (!all && current != null && current != scope) {
-    globalState.showNotifier('订阅已更新，请重新编辑');
+    globalState.showNotifier(
+      t('订阅已更新，请重新编辑', 'Profile updated. Please edit again.'),
+    );
     return;
   }
   if (!identical(before, ref.read(configOverridesProvider)) ||
       (!all && !identical(preview, ref.read(effectiveConfigProvider).value))) {
-    showSettingsMessage('订阅或设置已更新，请重新编辑');
+    showSettingsMessage(
+      t('订阅或设置已更新，请重新编辑', 'Profile or settings changed. Please edit again.'),
+    );
     return;
   }
   var next = before;
@@ -203,15 +215,23 @@ Future<void> editConfigOverrides(
     if (paths.isNotEmpty) {
       final confirmed = await confirmOverrideAction(
         context,
-        '解除高级覆写控制',
-        '该设置当前由高级覆写 YAML 控制，是否从高级覆写中移除此项并应用当前修改？（其余高级覆写内容将保留）',
+        t('解除高级覆写控制', 'Release YAML override'),
+        t(
+          '该设置当前由高级覆写 YAML 控制，是否从高级覆写中移除此项并应用当前修改？（其余高级覆写内容将保留）',
+          'This setting is currently controlled by the YAML patch. Remove it from the YAML patch and apply this change? (Other YAML patch entries will be kept.)',
+        ),
       );
       if (!confirmed || !context.mounted) return;
       if (ref.read(currentProfileProvider)?.id != id ||
           ref.read(effectiveConfigProvider).value?.scopeKey != scope ||
           !identical(ref.read(configOverridesProvider), before) ||
           !identical(ref.read(effectiveConfigProvider).value, preview)) {
-        showSettingsMessage('订阅或设置已更新，请重新编辑');
+        showSettingsMessage(
+          t(
+            '订阅或设置已更新，请重新编辑',
+            'Profile or settings changed. Please edit again.',
+          ),
+        );
         return;
       }
       try {
@@ -219,7 +239,12 @@ Future<void> editConfigOverrides(
           next = next.withoutYamlPatchPath(scope, path);
         }
       } catch (_) {
-        showSettingsMessage('无法安全移除此项，请在「配置 YAML → 高级覆写」中手动编辑');
+        showSettingsMessage(
+          t(
+            '无法安全移除此项，请在「订阅 → 覆写 → 高级 YAML 覆写」中手动编辑',
+            'Could not remove this entry safely. Edit it manually in Profiles → Overrides → YAML patch.',
+          ),
+        );
         return;
       }
     }
@@ -276,11 +301,20 @@ Future<void> editConfigOverrides(
           latest.hasError ||
           !identical(latest.value, preview) ||
           !identical(before, ref.read(configOverridesProvider))) {
-        showSettingsMessage('订阅或设置已更新，请重新编辑');
+        showSettingsMessage(
+          t(
+            '订阅或设置已更新，请重新编辑',
+            'Profile or settings changed. Please edit again.',
+          ),
+        );
         return;
       }
     } catch (_) {
-      if (context.mounted) showSettingsMessage('无法核对订阅，请重新编辑');
+      if (context.mounted) {
+        showSettingsMessage(
+          t('无法核对订阅，请重新编辑', 'Could not verify profile. Please edit again.'),
+        );
+      }
       return;
     }
   }

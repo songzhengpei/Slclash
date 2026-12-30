@@ -602,4 +602,63 @@ class RuntimeVersionsTest {
         assertFalse(shouldPromoteStoppedCandidate(syncRequest.copy(expected = ticket), applied, false))
         assertFalse(shouldPromoteStoppedCandidate(syncRequest, CandidateOutcome("parse", "bad", "none"), false))
     }
+
+    @Test
+    fun selectCleansDeletedProfileArchivesOnlyWhenAllFiveGuardsHold() = files {
+        installA()
+        val orphanDir = File(root, "19").apply { mkdirs() }
+        val orphanYaml = File(orphanDir, "${"d".repeat(32)}.${"e".repeat(64)}.yaml").apply { writeText("secret") }
+        val orphanIndex = File(orphanDir, "confirmed.json").apply { writeText("""{"owner":"${"d".repeat(32)}"}""") }
+        val orphanGen = File(home, ".provider-generations/19").apply {
+            parentFile!!.mkdirs()
+            writeText("f".repeat(32))
+        }
+        val orphanOwner = File(home, ".runtime-owners/19")
+        val sourcePending = File(home, ".source-pending-v1/19")
+        val restoreMarker = File(home, ".restore-pending")
+
+        // Guard 2: .runtime-owners/$key present (even empty/unparseable) blocks cleanup.
+        orphanOwner.writeText("")
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(orphanOwner.delete())
+
+        // Guard 3: .source-pending-v1/$key present blocks cleanup.
+        sourcePending.parentFile!!.mkdirs()
+        sourcePending.writeText("pending")
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(sourcePending.delete())
+
+        // Guard 4: .restore-pending present blocks cleanup.
+        restoreMarker.mkdir()
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(restoreMarker.delete())
+
+        // Guard 5: active or pending profile ID blocks cleanup.
+        store().select(12, owner, protectedIds = setOf(19L))
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+
+        // Symlink safety: a symlink inside orphanDir must never delete its external target.
+        val outside = File(home.parentFile, "outside-secret.txt").apply { writeText("keep") }
+        val link = File(orphanDir, "link.yaml")
+        Files.createSymbolicLink(link.toPath(), outside.toPath())
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(outside.exists())
+        assertFalse(orphanYaml.exists())
+        assertFalse(orphanIndex.exists())
+        assertFalse(orphanGen.exists())
+        assertTrue(orphanDir.exists()) // non-empty because symlink was skipped
+        assertTrue(Files.deleteIfExists(link.toPath()))
+
+        // All 5 guards satisfied with no symlinks: orphan dir & provider generation removed; profile 12 intact.
+        orphanYaml.writeText("secret2")
+        orphanGen.writeText("f".repeat(32))
+        store().select(12, owner, protectedIds = emptySet())
+        assertFalse(orphanDir.exists())
+        assertFalse(orphanGen.exists())
+        assertTrue(File(home, ".provider-generations").isDirectory)
+        verifyA()
+    }
 }
