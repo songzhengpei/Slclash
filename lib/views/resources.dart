@@ -119,8 +119,9 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
   Future<void> _handleUpdateAll() => _manualUpdate();
 
   Map<String, _FileStamp?>? _snapshotGeoFilesSync(List<GeoItem> items) {
-    final homePath = _homeDirPath;
+    final homePath = _homeDirPath ?? appPath.homeDirPathSync;
     if (homePath == null) return null;
+    _homeDirPath = homePath;
     return _readGeoFileStamps(homePath, items);
   }
 
@@ -179,7 +180,8 @@ class _ResourcesViewState extends ConsumerState<ResourcesView> {
     setState(() {
       _fileRefreshToken++;
     });
-    final after = await _snapshotGeoFilesAsync(targets);
+    final after =
+        _snapshotGeoFilesSync(targets) ?? await _snapshotGeoFilesAsync(targets);
     if (!mounted) return;
     final changed = _didAnyGeoFileChange(before, after);
     final label = key == null

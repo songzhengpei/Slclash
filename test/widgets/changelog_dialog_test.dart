@@ -44,11 +44,15 @@ void main() {
     expect(find.text('更新日志'), findsOneWidget);
     expect(find.text(appChangelogEntries.first.version), findsOneWidget);
     expect(find.byType(Divider), findsWidgets);
+    expect(find.byType(SurgeSurface), findsNothing);
+    expect(find.byType(SurgeListSurface), findsNothing);
+    expect(find.byType(Card), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) =>
             widget is Container &&
             widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).borderRadius != null &&
             (widget.decoration as BoxDecoration).border != null,
       ),
       findsNothing,
