@@ -23,6 +23,24 @@ class AppChangelogEntry {
 
 const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
+    version: 'v2.3.3',
+    date: '2026-12-30',
+    changes: [
+      '修复 VPN 未启动时更新 GeoIP、GeoSite、MMDB 与 ASN 资源失败的问题，资源列表隐藏原始链接，编辑弹窗支持查看与一键重置，同步提示区分「已更新」与「已是最新」，失败时展示脱敏后的真实错误。',
+      '修复首次安装直接通过通知栏快捷开关启动失败的问题，停机状态下修改的配置在快捷开关拉起时立即生效且不再被旧配置回滚。',
+      '补齐 Android 单进程被系统低内存回收后的自恢复与内存压力后台 GC，优化息屏期间前台应用监听与后台健康观测的功耗，通知栏小图标统一为单色图标。',
+      '修复备份恢复时单订阅覆写与 Tailscale 作用域映射丢失的问题，删除订阅时同步清理历史运行配置缓存。',
+      '统一 MCP 服务按当前订阅生效的覆写范围，补齐英文界面翻译并统一更新日志弹窗与运行体检页的扁平化样式。',
+    ],
+    enChanges: [
+      'Fixed GeoIP, GeoSite, MMDB, and ASN updates when the VPN is stopped; hid raw URLs from resource rows, added effective-URL editing and reset, distinguished "updated" vs. "up to date", and surfaced redacted core errors.',
+      'Fixed Quick Settings tile cold-start failures on fresh installs and ensured edits made while stopped apply immediately on tile start instead of rolling back.',
+      'Added single-process low-memory recovery and throttled background Go GC on memory pressure, suspended foreground-app polling and health observations while screen-off, and switched the status-bar icon to monochrome.',
+      'Preserved per-profile overrides and Tailscale scope mappings across backup restores and cleaned up runtime configuration snapshots when deleting profiles.',
+      'Aligned MCP overrides with per-profile scoping, completed English translations, and unified flat styling in the changelog dialog and diagnostics screen.',
+    ],
+  ),
+  AppChangelogEntry(
     version: 'v2.3.2',
     date: '2026-12-30',
     changes: [
@@ -61,9 +79,7 @@ const appChangelogEntries = <AppChangelogEntry>[
   AppChangelogEntry(
     version: 'v2.3.0',
     date: '2026-12-24',
-    changes: [
-      '修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。',
-    ],
+    changes: ['修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。'],
     enChanges: [
       'Fixed unresponsive QR code scanning; scanning a subscription QR code now fills in the name and URL and adds it automatically.',
     ],

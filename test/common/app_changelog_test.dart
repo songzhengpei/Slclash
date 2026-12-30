@@ -2,15 +2,21 @@ import 'package:fl_clash/common/app_changelog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('v2.3.2 announces the updates since v2.3.1', () {
-    expect(appChangelogEntries.first.version, 'v2.3.2');
+  test('v2.3.3 announces the updates since v2.3.2', () {
+    expect(appChangelogEntries.first.version, 'v2.3.3');
     expect(appChangelogEntries.first.date, '2026-12-30');
-    expect(appChangelogEntries.first.changes, hasLength(6));
-    expect(appChangelogEntries.first.enChanges, hasLength(6));
+    expect(appChangelogEntries.first.changes, hasLength(5));
+    expect(appChangelogEntries.first.enChanges, hasLength(5));
   });
 
-  test('keeps the history through v2.3.1 and v2.3.0', () {
-    final prev = appChangelogEntries[1];
+  test('keeps the history through v2.3.2, v2.3.1 and v2.3.0', () {
+    final prev232 = appChangelogEntries[1];
+    expect(prev232.version, 'v2.3.2');
+    expect(prev232.date, '2026-12-30');
+    expect(prev232.changes, hasLength(6));
+    expect(prev232.enChanges, hasLength(6));
+
+    final prev = appChangelogEntries[2];
     expect(prev.version, 'v2.3.1');
     expect(prev.date, '2026-12-25');
     expect(prev.changes, [
@@ -19,12 +25,10 @@ void main() {
       '恢复应用内下载更新，支持 Beta 与正式版升级。',
       '修复手动恢复代理前未重新确认 VPN 权限与会话状态的问题。',
     ]);
-    final history = appChangelogEntries.skip(2).toList();
+    final history = appChangelogEntries.skip(3).toList();
     expect(history.first.version, 'v2.3.0');
     expect(history.first.date, '2026-12-24');
-    expect(history.first.changes, [
-      '修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。',
-    ]);
+    expect(history.first.changes, ['修复扫码无响应，扫描订阅二维码后自动填写名称和链接并添加到订阅列表。']);
     expect(history[1].version, 'v2.2.9');
     expect(history[1].date, '2026-12-24');
     expect(history[1].changes, [
