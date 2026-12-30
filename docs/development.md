@@ -60,7 +60,17 @@ Debug、Profile、Beta 和正式版共用定版界面。本地真机调试与实
 
 ## 检查
 
-以下命令使用 Python 3。若本机命令为 `python3`，对应替换 `python`。按改动范围运行定向测试，集成验证执行完整的 `flutter test`。
+以下命令使用 Python 3。若本机命令为 `python3`，对应替换 `python`。日常快速检查与按需 Flutter 检查已收拢为统一入口：
+
+```powershell
+# 快速仓库健康、脚本单测与契约检查（~2s）
+python -B scripts/verify_local.py
+
+# 改动 Dart 代码时按需追加静态分析与定向单测
+python -B scripts/verify_local.py --analyze --test test/views/profiles/media_check_test.dart
+```
+
+如需单独分步执行或做全量 Flutter 集成验证，也可直接运行：
 
 ```powershell
 python -B scripts/check_repo_health.py

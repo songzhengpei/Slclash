@@ -82,6 +82,7 @@ def check_map(root: Path, name: str = MAP, limit: int = 120) -> list[str]:
 def check_doc_links(root: Path) -> list[str]:
     resolved_root = root.resolve()
     docs = sorted((resolved_root / "docs").glob("*.md")) + [
+        resolved_root / "AGENTS.md",
         resolved_root / "README.md",
         resolved_root / "README_EN.md",
     ]
@@ -137,12 +138,36 @@ def inspect_sources(root: Path, files: list[str], retired: bool) -> tuple[list[s
     return errors, sorted(large, reverse=True)
 
 
+FORBIDDEN_TRACKED = re.compile(
+    r"(?:^|/)\.env(?:\..+)?$|"
+    r"\.(?:jks|keystore|p12|pem|key|apk)$|"
+    r"(?:^|/)(?:key\.properties|local\.properties|google-services\.json)$",
+    re.IGNORECASE,
+)
+
+
+def check_tracked_secrets(files: list[str]) -> list[str]:
+    errors = []
+    for name in files:
+        norm = name.strip()
+        if not norm or norm.endswith(".env.example"):
+            continue
+        if FORBIDDEN_TRACKED.search(norm):
+            errors.append(f"Forbidden tracked secret or build artifact: {norm}")
+    return errors
+
+
 def main() -> int:
     paths = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,
     ).decode("utf-8").split("\0")
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z"],
+        cwd=ROOT,
+    ).decode("utf-8").split("\0")
     errors, large = inspect_sources(ROOT, paths, UI_RETIRED)
+    errors += check_tracked_secrets(tracked)
     errors += check_patches(ROOT) + check_map(ROOT)
     errors += check_map(ROOT, "core/README.md", 40)
     errors += check_map(ROOT, "android/service/README.md", 80)

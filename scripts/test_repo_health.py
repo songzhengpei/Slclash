@@ -100,6 +100,27 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertTrue(any(f"{path}:2" in e for e in errors))
 
+    def test_agents_md_links_and_tracked_secrets(self):
+        self.write("docs/guide.md", "")
+        self.write("AGENTS.md", "[ok](docs/guide.md) [broken](docs/missing.md)\n")
+        doc_errors = health.check_doc_links(self.root)
+        self.assertEqual(len(doc_errors), 1)
+        self.assertIn("AGENTS.md: docs/missing.md", doc_errors[0])
+
+        secret_errors = health.check_tracked_secrets([
+            ".env.example",
+            "lib/main.dart",
+            ".env",
+            "android/key.properties",
+            "android/app/release.jks",
+            "build/app-release.apk",
+        ])
+        self.assertEqual(len(secret_errors), 4)
+        self.assertTrue(any(".env" in e for e in secret_errors))
+        self.assertTrue(any("key.properties" in e for e in secret_errors))
+        self.assertTrue(any("release.jks" in e for e in secret_errors))
+        self.assertTrue(any("app-release.apk" in e for e in secret_errors))
+
 
 if __name__ == "__main__":
     unittest.main()
