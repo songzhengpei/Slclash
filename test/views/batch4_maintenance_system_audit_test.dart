@@ -201,31 +201,32 @@ void main() {
       expect(container.read(appSettingProvider).developerMode, isTrue);
     });
 
-    testWidgets('WebDAVFormDialog saves valid credentials to davSettingProvider', (
-      tester,
-    ) async {
-      final container = await _mountPage(
-        tester,
-        BackupAndRestore(connectionCheck: () async => true),
-        overrides: [davSettingProvider.overrideWithBuild((_, _) => null)],
-      );
+    testWidgets(
+      'WebDAVFormDialog saves valid credentials to davSettingProvider',
+      (tester) async {
+        final container = await _mountPage(
+          tester,
+          BackupAndRestore(connectionCheck: () async => true),
+          overrides: [davSettingProvider.overrideWithBuild((_, _) => null)],
+        );
 
-      await tester.tap(find.text('WebDAV'));
-      await tester.pumpAndSettle();
-      expect(find.byType(WebDAVFormDialog), findsOneWidget);
+        await tester.tap(find.text('WebDAV'));
+        await tester.pumpAndSettle();
+        expect(find.byType(WebDAVFormDialog), findsOneWidget);
 
-      final fields = find.byType(TextFormField);
-      await tester.enterText(fields.at(0), 'https://dav.example.com/dav');
-      await tester.enterText(fields.at(1), 'alice');
-      await tester.enterText(fields.at(2), 'secret123');
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
+        final fields = find.byType(TextFormField);
+        await tester.enterText(fields.at(0), 'https://dav.example.com/dav');
+        await tester.enterText(fields.at(1), 'alice');
+        await tester.enterText(fields.at(2), 'secret123');
+        await tester.tap(find.text('保存'));
+        await tester.pumpAndSettle();
 
-      final saved = container.read(davSettingProvider);
-      expect(saved?.uri, 'https://dav.example.com/dav');
-      expect(saved?.user, 'alice');
-      expect(saved?.password, 'secret123');
-    });
+        final saved = container.read(davSettingProvider);
+        expect(saved?.uri, 'https://dav.example.com/dav');
+        expect(saved?.user, 'alice');
+        expect(saved?.password, 'secret123');
+      },
+    );
   });
 
   group('Batch 4 audit fixes', () {
@@ -361,27 +362,26 @@ void main() {
       },
     );
 
-    testWidgets(
-      'STAB-025a: LauncherIconItem localizes for English locale',
-      (tester) async {
-        _mockLauncherIconChannel('default');
-        await _mountPage(
-          tester,
-          const ThemeView(),
-          locale: const Locale('en'),
-          overrides: [
-            themeSettingProvider.overrideWithBuild((_, _) => defaultThemeProps),
-          ],
-        );
+    testWidgets('STAB-025a: LauncherIconItem localizes for English locale', (
+      tester,
+    ) async {
+      _mockLauncherIconChannel('default');
+      await _mountPage(
+        tester,
+        const ThemeView(),
+        locale: const Locale('en'),
+        overrides: [
+          themeSettingProvider.overrideWithBuild((_, _) => defaultThemeProps),
+        ],
+      );
 
-        expect(find.byType(LauncherIconItem), findsOneWidget);
-        expect(find.text('Theme mode'), findsOneWidget);
-        expect(find.text('App icon'), findsOneWidget);
-        expect(find.text('Default Indigo'), findsOneWidget);
-        expect(find.text('应用图标'), findsNothing);
-        expect(find.text('默认蓝紫'), findsNothing);
-      },
-    );
+      expect(find.byType(LauncherIconItem), findsOneWidget);
+      expect(find.text('Theme mode'), findsOneWidget);
+      expect(find.text('App icon'), findsOneWidget);
+      expect(find.text('Default Indigo'), findsOneWidget);
+      expect(find.text('应用图标'), findsNothing);
+      expect(find.text('默认蓝紫'), findsNothing);
+    });
 
     testWidgets(
       'STAB-025b: AppChangelogDialog localizes recent releases for English locale',
@@ -391,10 +391,10 @@ void main() {
           const AppChangelogDialog(),
           locale: const Locale('en'),
         );
-        expect(
-          find.textContaining('Updated Mihomo core to v1.19.36'),
-          findsOneWidget,
-        );
+        final latest = appChangelogEntries.first;
+        expect(latest.enChanges, isNotNull);
+        expect(find.textContaining(latest.enChanges!.first), findsOneWidget);
+        expect(find.textContaining(latest.changes.first), findsNothing);
       },
     );
 
