@@ -10,10 +10,13 @@ List<YamlMap> _checkedSteps(File file) {
       .expand((job) => job['steps'] as YamlList)
       .whereType<YamlMap>()
       .toList();
-  final flutter = steps.singleWhere(
-    (s) => s['uses'].toString().startsWith('subosito/flutter-action@'),
-  );
-  expect(flutter['with']['flutter-version'], _flutterVersion);
+  final flutterSteps = steps
+      .where((s) => s['uses'].toString().startsWith('subosito/flutter-action@'))
+      .toList();
+  expect(flutterSteps, isNotEmpty);
+  for (final flutter in flutterSteps) {
+    expect(flutter['with']['flutter-version'], _flutterVersion);
+  }
   return steps;
 }
 
@@ -42,10 +45,28 @@ void main() {
             ? File('scripts/verify_release_apk.py').readAsStringSync()
             : verification['run'] as String;
         expect(verifier, contains('Android versionCode: {code}'));
-        expect(
-          steps.last['run'],
-          contains(r'--notes-file "${{ steps.notes.outputs.file }}"'),
-        );
+        if (channel == 'stable') {
+          final staging = steps.singleWhere(
+            (step) => step['name'] == 'Stage verified release bundle',
+          );
+          expect(
+            staging['env']['NOTES_FILE'],
+            r'${{ steps.notes.outputs.file }}',
+          );
+          expect(
+            staging['run'] as String,
+            contains('build/release-staging/release-notes.md'),
+          );
+          expect(
+            steps.last['run'],
+            contains('--notes-file build/release-staging/release-notes.md'),
+          );
+        } else {
+          expect(
+            steps.last['run'],
+            contains(r'--notes-file "${{ steps.notes.outputs.file }}"'),
+          );
+        }
         final build = steps
             .map((s) => s['run'])
             .whereType<String>()
