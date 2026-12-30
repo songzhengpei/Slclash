@@ -27,7 +27,7 @@ class BridgeTests(unittest.TestCase):
         self.devices = f"List of devices attached\n{SERIAL}\tdevice\nother\toffline\n"
         self.logcat = ""
         self.network = ""
-        self.pids = {PROFILE: "123", PROFILE + ":remote": "456"}
+        self.pids = {PROFILE: "123"}
         popen = patch.object(subprocess, "Popen", side_effect=self.popen)
         popen.start()
         self.addCleanup(popen.stop)
@@ -118,13 +118,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual((status["model"], status["androidVersion"]), ("Phone", "17"))
         self.assertEqual(status["packages"][PROFILE], {
             "installed": True, "versionCode": 42, "versionName": "9.9.10",
-            "mainPid": 123, "remotePid": 456})
+            "mainPid": 123})
+        self.assertFalse(any(":remote" in arg for cmd in self.commands for arg in cmd))
         self.assertFalse(status["packages"]["com.slclash.app.dev"]["installed"])
         self.assertEqual(status["forwards"], [f"{SERIAL} tcp:12345 tcp:17899"])
         self.commands.clear()
         self.pids.clear()
         check, = self.run_cli(options=["--self-check", "--adb", ADB])
-        self.assertIsNone(check["packages"][PROFILE]["remotePid"])
+        self.assertIsNone(check["packages"][PROFILE]["mainPid"])
+        self.assertFalse(any(":remote" in arg for cmd in self.commands for arg in cmd))
         self.assertTrue(all(cmd[0] == ADB for cmd in self.commands))
 
     def test_device_selection(self):
@@ -171,7 +173,7 @@ class BridgeTests(unittest.TestCase):
     def test_logcat_filters_and_retains_latest(self):
         self.logcat = ("--------- beginning of main\n" +
                        log(123, "I", "Phase4Mark", "retry 1") +
-                       log(456, "W", "Phase4Mark", "RETRY 2") +
+                       log(123, "W", "Phase4Mark", "RETRY 2") +
                        log(999, "E", "Phase4Mark", "retry") +
                        log(123, "D", "Phase4Mark", "retry") +
                        log(123, "F", "flutter", "retry") +
@@ -181,6 +183,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(data["totalMatched"], 2)
         self.assertTrue(data["truncated"])
         self.assertIn("RETRY 2", data["lines"][0])
+        self.assertFalse(any(":remote" in arg for cmd in self.commands for arg in cmd))
         self.assertEqual(self.commands[-1][3:], ["logcat", "-d", "-v", "threadtime", "-t", "500"])
         self.assertEqual(self.call("adb_logcat")["totalMatched"], 6)
         self.pids.clear()

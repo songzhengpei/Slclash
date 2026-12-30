@@ -13,10 +13,12 @@ class AppPath {
   Completer<Directory> tempDir = Completer();
   Completer<Directory> cacheDir = Completer();
   late String appDirPath;
+  String? _resolvedHomeDirPath;
 
   AppPath._internal() {
     appDirPath = join(dirname(Platform.resolvedExecutable));
     getApplicationSupportDirectory().then((value) {
+      _resolvedHomeDirPath = value.path;
       dataDir.complete(value);
     });
     getTemporaryDirectory().then((value) {
@@ -32,6 +34,7 @@ class AppPath {
 
   AppPath._testing(Directory directory) {
     appDirPath = directory.path;
+    _resolvedHomeDirPath = directory.path;
     dataDir.complete(directory);
     downloadDir.complete(directory);
     tempDir.complete(directory);
@@ -55,6 +58,9 @@ class AppPath {
     final directory = await downloadDir.future;
     return directory.path;
   }
+
+  String? get homeDirPathSync =>
+      dataDir.isCompleted ? _resolvedHomeDirPath : null;
 
   Future<String> get homeDirPath async {
     final directory = await dataDir.future;
@@ -160,4 +166,4 @@ class AppPath {
   }
 }
 
-final appPath = AppPath();
+AppPath get appPath => AppPath();

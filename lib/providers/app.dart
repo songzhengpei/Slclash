@@ -84,10 +84,14 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
     final logString = await encodeLogsTask(value.list);
     final tempFilePath = await appPath.tempFilePath;
     final file = File(tempFilePath);
-    await file.safeWriteAsString(logString);
-    bool res = false;
-    res = await picker.saveFileWithPath(utils.logFile, tempFilePath) != null;
-    return res;
+    try {
+      await file.safeWriteAsString(logString);
+      final saved =
+          await picker.saveFileWithPath(utils.logFile, tempFilePath) != null;
+      return saved;
+    } finally {
+      await file.safeDelete();
+    }
   }
 }
 
@@ -168,7 +172,9 @@ class Providers extends _$Providers with AutoDisposeNotifierMixin {
 
   void setProvider(ExternalProvider? provider) {
     if (provider == null) return;
-    final index = value.indexWhere((item) => item.name == provider.name);
+    final index = value.indexWhere(
+      (item) => item.name == provider.name && item.type == provider.type,
+    );
     if (index == -1) return;
     final newState = List<ExternalProvider>.from(value)..[index] = provider;
     value = newState;
@@ -371,10 +377,10 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
   void setDelay(Delay delay) {
     if (state[delay.url]?[delay.name] != delay.value) {
       final DelayMap newDelayMap = Map.from(state);
-      if (newDelayMap[delay.url] == null) {
-        newDelayMap[delay.url] = {};
-      }
-      newDelayMap[delay.url]![delay.name] = delay.value;
+      newDelayMap[delay.url] = <String, int?>{
+        ...?newDelayMap[delay.url],
+        delay.name: delay.value,
+      };
       value = newDelayMap;
     }
   }
@@ -523,35 +529,52 @@ class Query extends _$Query with AutoDisposeNotifierMixin {
 class Loading extends _$Loading with AutoDisposeNotifierMixin {
   DateTime? _start;
   Timer? _timer;
+  int _activeCount = 0;
 
   @override
   bool build(LoadingTag tag) {
+    ref.onDispose(() {
+      _timer?.cancel();
+      _timer = null;
+      _activeCount = 0;
+    });
     return false;
   }
 
   void start() {
+    _activeCount++;
     _timer?.cancel();
     _timer = null;
-    _start = DateTime.now();
+    _start ??= DateTime.now();
     value = true;
   }
 
   Future<void> stop() async {
+    if (_activeCount > 0) {
+      _activeCount--;
+    }
+    if (_activeCount > 0) {
+      return;
+    }
     if (_start == null) {
       value = false;
       return;
     }
     final startedAt = _start!;
-    final elapsed = DateTime.now().difference(_start!).inMilliseconds;
+    final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
     const minDuration = 1000;
     if (elapsed >= minDuration) {
+      _start = null;
       value = false;
       return;
     }
+    _timer?.cancel();
     _timer = Timer(Duration(milliseconds: minDuration - elapsed), () {
-      if (_start != startedAt) {
+      _timer = null;
+      if (!ref.mounted || _activeCount > 0 || _start != startedAt) {
         return;
       }
+      _start = null;
       value = false;
     });
   }

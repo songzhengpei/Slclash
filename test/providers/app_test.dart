@@ -34,6 +34,83 @@ void main() {
 
       expect(container.read(delayDataSourceProvider), isEmpty);
     });
+
+    test('setDelay copies inner map instead of mutating previous state', () {
+      const url = 'https://example.com';
+      final notifier = container.read(delayDataSourceProvider.notifier);
+      notifier.setDelay(const Delay(url: url, name: 'node-a', value: 40));
+
+      final previousInner = container.read(delayDataSourceProvider)[url]!;
+      notifier.setDelay(const Delay(url: url, name: 'node-b', value: 90));
+      final nextInner = container.read(delayDataSourceProvider)[url]!;
+
+      expect(identical(previousInner, nextInner), isFalse);
+      expect(previousInner, {'node-a': 40});
+      expect(nextInner, {'node-a': 40, 'node-b': 90});
+    });
+  });
+
+  group('Providers', () {
+    test('setProvider matches both name and type without overwriting sibling type', () {
+      final proxyProvider = ExternalProvider(
+        name: 'shared',
+        type: 'Proxy',
+        count: 10,
+        vehicleType: 'HTTP',
+        updateAt: DateTime.utc(2026, 1, 1),
+      );
+      final ruleProvider = ExternalProvider(
+        name: 'shared',
+        type: 'Rule',
+        count: 50,
+        vehicleType: 'HTTP',
+        updateAt: DateTime.utc(2026, 1, 1),
+      );
+      final notifier = container.read(providersProvider.notifier);
+      notifier.value = [proxyProvider, ruleProvider];
+
+      notifier.setProvider(ruleProvider.copyWith(count: 60));
+      expect(container.read(providersProvider)[0], proxyProvider);
+      expect(container.read(providersProvider)[1].count, 60);
+
+      notifier.setProvider(proxyProvider.copyWith(count: 15));
+      expect(container.read(providersProvider)[0].count, 15);
+      expect(container.read(providersProvider)[1].count, 60);
+    });
+  });
+
+  group('Loading provider', () {
+    testWidgets('refcounts overlapping start/stop calls and clears after min duration', (tester) async {
+      final localContainer = ProviderContainer();
+      addTearDown(localContainer.dispose);
+      final notifier = localContainer.read(
+        loadingProvider(LoadingTag.proxies).notifier,
+      );
+
+      notifier.start();
+      notifier.start();
+      expect(localContainer.read(loadingProvider(LoadingTag.proxies)), isTrue);
+
+      await notifier.stop();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(localContainer.read(loadingProvider(LoadingTag.proxies)), isTrue);
+
+      await notifier.stop();
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(localContainer.read(loadingProvider(LoadingTag.proxies)), isFalse);
+    });
+
+    testWidgets('cancels pending stop timer on dispose', (tester) async {
+      final localContainer = ProviderContainer();
+      final notifier = localContainer.read(
+        loadingProvider(LoadingTag.proxies).notifier,
+      );
+
+      notifier.start();
+      await notifier.stop();
+      localContainer.dispose();
+      await tester.pump(const Duration(seconds: 2));
+    });
   });
 
   group('RealTunEnable provider', () {

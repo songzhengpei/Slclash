@@ -13,7 +13,7 @@ python3 scripts/mihomo_upgrade_review.py --base "$CURRENT_SHA" --target "$LATEST
 
 报告列出配置标签增删、公开接口变化、敏感字段、Android 相关路径、补丁重叠、发布说明和提交。字段可能改名、移动、换类型或仅调整默认值，须结合完整差异手工确认。验证失败时保留报告，区分未运行和失败的检查。禁止以补丁匹配成功代替行为验证。
 
-扫描器同时检查 YAML、JSON、节点、代理组、Provider 与入站的 Go 标签。更新工作流在取得官方标签后，用 v1.19.25 到 v1.19.35 的十次稳定版变更校验扫描器。完整历史可在本地用 `REQUIRE_MIHOMO_HISTORY=1 python3 scripts/test_mihomo_release_history.py` 复查。该检查验证识别能力，具体运行行为由下面的各层回归覆盖。
+扫描器同时检查 YAML、JSON、节点、代理组、Provider 与入站的 Go 标签。更新工作流在取得官方标签后，用 v1.19.25 到 v1.19.36 的稳定版变更校验扫描器。完整历史可在本地用 `REQUIRE_MIHOMO_HISTORY=1 python3 scripts/test_mihomo_release_history.py` 复查。该检查验证识别能力，具体运行行为由下面的各层回归覆盖。
 
 ## 机器人分支与人工适配
 

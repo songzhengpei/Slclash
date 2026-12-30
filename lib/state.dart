@@ -171,24 +171,27 @@ class GlobalState {
     final profiles = await database.profilesDao.query().get();
     StartupTrace.mark('database_profiles');
     var migratedOverrides = migratedConfig.configOverrides;
-    if (migratedOverrides.hasLegacyGlobalKeys && profiles.isNotEmpty) {
-      final home = await appPath.homeDirPath;
-      final scopes = <String>[];
-      var allSettled = true;
-      for (final profile in profiles) {
-        try {
-          final existing = await readProfileOwner(home, profile.id);
-          final owner = existing ?? await captureProfileOwner(home, profile.id);
-          scopes.add(profileScopeKey(profile.id, owner));
-        } catch (_) {
-          allSettled = false;
-          break;
+    if (migratedOverrides.hasLegacyGlobalKeys) {
+      if (profiles.isEmpty) {
+        migratedOverrides = migratedOverrides.stripLegacyGlobalKeys();
+      } else {
+        final home = await appPath.homeDirPath;
+        final scopes = <String>[];
+        for (final profile in profiles) {
+          try {
+            final existing = await readProfileOwner(home, profile.id);
+            final owner =
+                existing ?? await captureProfileOwner(home, profile.id);
+            scopes.add(profileScopeKey(profile.id, owner));
+          } catch (_) {
+            // Skip unsettled profiles instead of aborting migration for others.
+          }
         }
-      }
-      if (allSettled) {
-        migratedOverrides = migratedOverrides.migrateLegacyGlobalToScopes(
-          scopes,
-        );
+        if (scopes.isNotEmpty) {
+          migratedOverrides = migratedOverrides.migrateLegacyGlobalToScopes(
+            scopes,
+          );
+        }
       }
     }
     final config = migratedConfig.copyWith(

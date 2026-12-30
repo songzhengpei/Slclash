@@ -123,8 +123,17 @@ class YamlStudioSession {
           ? ref.read(currentProfileProvider) == profile
           : ref.read(profileProvider(profile.id)) == profile);
 
+  bool get _isZh =>
+      ref.context.mounted &&
+      ref.context
+              .findAncestorWidgetOfExactType<Localizations>()
+              ?.locale
+              .languageCode ==
+          'zh';
+
   Future<StudioData> _read(ConfigOverrides before, ConfigOverrides next, {required bool saving}) async {
     final context = ref.context;
+    final isZh = _isZh;
     final docs = ref.read(yamlDocumentsProvider);
     final id = profile.id;
     final source = await docs.source(id, scope);
@@ -138,7 +147,13 @@ class YamlStudioSession {
       } catch (_) {
         accepted = false;
       }
-      if (!accepted) throw const YamlStudioProblem('内核未通过校验，请检查字段取值和代理组引用。');
+      if (!accepted) {
+        throw YamlStudioProblem(
+          isZh
+              ? '内核未通过校验，请检查字段取值和代理组引用。'
+              : 'Core validation failed. Check field values and proxy group references.',
+        );
+      }
     }
     final patch = next.profiles[scope]?.yamlPatch ?? '';
     final texts = (source, result.yaml, patch);
@@ -164,7 +179,12 @@ class YamlStudioSession {
   }
 
   Future<StudioData> save(String text) async {
-    String problem = '请检查 YAML 缩进，顶层需要使用“键: 值”格式。';
+    final isZh = _isZh;
+    String t(String zh, String en) => isZh ? zh : en;
+    String problem = t(
+      '请检查 YAML 缩进，顶层需要使用“键: 值”格式。',
+      'Check YAML indentation. Top-level entries must use "key: value" mappings.',
+    );
     try {
       final String draft;
       try {
@@ -172,13 +192,21 @@ class YamlStudioSession {
       } on YamlException {
         rethrow;
       } on FormatException {
-        throw const YamlStudioProblem('认证账号和节点凭据需保留原位的占位符，不能用别名引用。更换节点时请重新填写凭据。');
+        throw YamlStudioProblem(
+          t(
+            '认证账号和节点凭据需保留原位的占位符，不能用别名引用。更换节点时请重新填写凭据。',
+            'Keep credential placeholders in place without YAML aliases. Re-enter credentials when replacing a proxy.',
+          ),
+        );
       }
       if (draft.trim().isNotEmpty) parseMihomoSourceConfig(draft);
       if (!current) throw const _Changed();
       final before = ref.read(configOverridesProvider);
       if ((before.profiles[scope]?.yamlPatch ?? '') != _initial) throw const _Changed();
-      problem = '无法读取当前订阅，请确认订阅可用后重试。';
+      problem = t(
+        '无法读取当前订阅，请确认订阅可用后重试。',
+        'Could not read the current profile. Verify it is available and try again.',
+      );
       final docs = ref.read(yamlDocumentsProvider);
       final id = profile.id;
       if (await docs.scopeFor(id) != scope || !current) throw const _Changed();
@@ -191,15 +219,26 @@ class YamlStudioSession {
         ref.invalidate(overrideScopeProvider);
       }
       final next = scope == null ? before : before.setYamlPatch(scope!, draft);
-      problem = '无法合并到当前订阅，请检查字段名称、类型和取值。';
+      problem = t(
+        '无法合并到当前订阅，请检查字段名称、类型和取值。',
+        'Could not merge into the current profile. Check field names, types, and values.',
+      );
       return await _read(before, next, saving: true);
     } on YamlStudioProblem {
       rethrow;
     } on YamlException catch (error) {
       final point = error.span?.start;
-      if (point != null) problem = '第 ${point.line + 1} 行、第 ${point.column + 1} 列附近有语法错误，请检查缩进和标点。';
+      if (point != null) {
+        problem = t(
+          '第 ${point.line + 1} 行、第 ${point.column + 1} 列附近有语法错误，请检查缩进和标点。',
+          'Syntax error near line ${point.line + 1}, column ${point.column + 1}. Check indentation and punctuation.',
+        );
+      }
     } on _Changed {
-      problem = '订阅或设置已更新，请重新打开编辑器。';
+      problem = t(
+        '订阅或设置已更新，请重新打开编辑器。',
+        'Profile or settings changed. Reopen the editor.',
+      );
     } catch (_) {
       // Never echo config excerpts, addresses or validator output.
     }

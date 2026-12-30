@@ -1,11 +1,13 @@
 package com.follow.clash.service
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.ProxyInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import androidx.core.content.getSystemService
 import com.follow.clash.common.GlobalState
@@ -26,6 +28,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,7 +36,38 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import android.net.VpnService as SystemVpnService
+
+internal object CoreMemoryTrimmer {
+    private const val COOLDOWN_MS = 30_000L
+    private val inFlight = AtomicBoolean(false)
+    private val lastRunAt = AtomicLong(Long.MIN_VALUE)
+
+    @Suppress("DEPRECATION")
+    fun shouldTrim(level: Int): Boolean =
+        level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+
+    fun requestForceGc() {
+        val now = SystemClock.elapsedRealtime()
+        val last = lastRunAt.get()
+        if (last != Long.MIN_VALUE && now - last < COOLDOWN_MS) return
+        if (!inFlight.compareAndSet(false, true)) return
+        val scheduled = runCatching {
+            GlobalState.launch(Dispatchers.Default) {
+                try {
+                    Core.forceGC()
+                } finally {
+                    lastRunAt.set(SystemClock.elapsedRealtime())
+                    inFlight.set(false)
+                }
+            }
+        }.isSuccess
+        if (!scheduled) inFlight.set(false)
+    }
+}
 
 internal fun shouldStopRevokedSession(
     revokedSessionId: Long,
@@ -99,8 +133,7 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             hasIntent = intent != null,
             operational = isOperational(),
             sessionState = VpnController.sessionSnapshot.state,
-            excludeFromRecents = VpnController.isExcludeFromRecents(this),
-            keepVpnOnTaskRemoved = VpnController.isKeepVpnOnTaskRemoved(this),
+            desiredSessionActive = VpnController.isDesiredSessionActive(this),
             hasStickyHandler = VpnController.stickyRestartHandler != null,
         )
         return when (decision) {
@@ -228,8 +261,15 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     }
 
     override fun onLowMemory() {
-        Core.forceGC()
+        CoreMemoryTrimmer.requestForceGc()
         super.onLowMemory()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (CoreMemoryTrimmer.shouldTrim(level)) {
+            CoreMemoryTrimmer.requestForceGc()
+        }
+        super.onTrimMemory(level)
     }
 
     override fun onBind(intent: Intent): IBinder? =
@@ -290,7 +330,11 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
     }
 
     override suspend fun start(): ServiceOperationResult = lifecycleMutex.withLock {
-        startupFailure?.let { stopSelf(); return it }
+        startupFailure?.let {
+            VpnController.setDesiredSessionActive(this, false, sync = true)
+            stopSelf()
+            return it
+        }
         shutdownComplete = false
         return try {
             loader.load()
@@ -303,10 +347,12 @@ class VpnService : SystemVpnService(), IBaseService, CoroutineScope {
             ServiceOperationResult.success()
         } catch (e: ServiceStartException) {
             GlobalState.log("VpnService start failed: ${e.message}")
+            VpnController.setDesiredSessionActive(this, false, sync = true)
             cleanupLocked(stopService = true)
             ServiceOperationResult.failure(e.errorCode, e.message)
         } catch (e: Exception) {
             GlobalState.log("VpnService start failed: ${e.message}")
+            VpnController.setDesiredSessionActive(this, false, sync = true)
             cleanupLocked(stopService = true)
             ServiceOperationResult.failure(
                 if (e is NullPointerException && e.message == "Establish VPN rejected by system") {

@@ -1,3 +1,4 @@
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/services/mihomo_config/config_overrides.dart';
 import 'package:fl_clash/services/mihomo_config/source_config.dart';
@@ -218,5 +219,40 @@ void main() {
     }
     const unrelated = 'custom: &foo [1, 2]\nother: *foo';
     expect(restoreAuthenticationYaml(unrelated, _patch), unrelated);
+  });
+
+  testWidgets('English locale localizes YAML studio validation errors', (
+    tester,
+  ) async {
+    final docs = StudioDocuments()..reject = true;
+    await mountConfigPage(
+      tester,
+      YamlStudioPage(
+        profile: const Profile(
+          id: 9,
+          label: '日常线路',
+          autoUpdateDuration: Duration.zero,
+        ),
+        scope: configTestScope,
+      ),
+      locale: const Locale('en'),
+      width: 320,
+      documents: docs,
+    );
+    await pressStudio(tester, 'Overrides');
+    _editor(tester).controller!.text = 'profile: [';
+    await tester.pumpAndSettle();
+    await pressStudio(tester, 'Save');
+    expect(find.text('Override not saved'), findsOneWidget);
+    expect(find.textContaining('Syntax error near line'), findsOneWidget);
+    expect(find.textContaining('语法错误'), findsNothing);
+    await pressStudio(tester, 'Continue editing');
+
+    _editor(tester).controller!.text = 'ipv6: true';
+    await tester.pumpAndSettle();
+    await pressStudio(tester, 'Save');
+    expect(find.textContaining('Core validation failed'), findsOneWidget);
+    expect(find.textContaining('内核未通过校验'), findsNothing);
+    await pressStudio(tester, 'Continue editing');
   });
 }

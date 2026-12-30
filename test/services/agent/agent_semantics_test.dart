@@ -215,7 +215,7 @@ void main() {
   );
 
   test(
-    'global controls report field origin and default removes only global log-level',
+    'runtime controls scope log-level to active profile and round-trip set_mode cleanly',
     () async {
       fixture.settings.running = false;
       fixture.base['log-level'] = 'warning';
@@ -228,33 +228,78 @@ void main() {
       });
       final debug = await level('debug');
       expect(debug['persisted'], true);
-      expect(debug['scope'], 'global');
+      expect(debug['scope'], 'profile');
+      expect(debug['profileId'], 1);
       expect(debug['previousValue'], 'warning');
       expect(debug['previousSource'], 'profile');
       expect(debug['afterValue'], 'debug');
       expect(debug['phase'], 'deferred');
-      final mode = await call(agent, 'control_runtime', {
+      expect(
+        container.read(configOverridesProvider).global.containsKey('log-level'),
+        false,
+      );
+      expect(
+        container
+            .read(configOverridesProvider)
+            .profiles[fixture.scope]
+            ?.fields['log-level'],
+        'debug',
+      );
+      final direct = await call(agent, 'control_runtime', {
         'action': 'set_mode',
         'mode': 'direct',
       });
-      expect(mode['persisted'], true);
-      expect(mode['scope'], 'global');
-      expect(mode['previousValue'], 'rule');
-      expect(mode['previousSource'], 'profile');
-      expect(mode['afterValue'], 'direct');
-      expect(mode['phase'], 'deferred');
+      expect(direct['persisted'], true);
+      expect(direct['scope'], 'global');
+      expect(direct['previousValue'], 'rule');
+      expect(direct['previousSource'], 'profile');
+      expect(direct['afterValue'], 'direct');
+      expect(direct['effectiveMode'], 'direct');
+      expect(direct['phase'], 'deferred');
+      final backToRule = await call(agent, 'control_runtime', {
+        'action': 'set_mode',
+        'mode': 'rule',
+      });
+      expect(backToRule['persisted'], true);
+      expect(backToRule['scope'], 'global');
+      expect(backToRule['previousValue'], 'direct');
+      expect(backToRule['previousSource'], 'globalOverride');
+      expect(backToRule['afterValue'], 'rule');
+      expect(backToRule['clearedOverride'], true);
+      expect(backToRule['global'], isNull);
+      expect(backToRule['effectiveMode'], 'rule');
+      expect(container.read(configOverridesProvider).global, isEmpty);
       final clear = await level('default');
-      expect(clear['previousSource'], 'globalOverride');
+      expect(clear['scope'], 'profile');
+      expect(clear['previousSource'], 'profileOverride');
       expect(clear['previousValue'], 'debug');
       expect(clear['clearedOverride'], true);
       expect(clear.containsKey('afterValue'), false);
-      expect(container.read(configOverridesProvider).global, {
-        'mode': 'direct',
-      });
+      expect(container.read(configOverridesProvider).profiles, isEmpty);
       final effective = await container.read(effectiveConfigProvider.future);
       expect(effective!.resolved['log-level'], 'warning');
     },
   );
+
+  test('set_log_level fails cleanly when there is no active profile', () async {
+    fixture.settings.running = false;
+    final container = ProviderContainer(
+      overrides: [
+        ...buildConfigOverrides(const Config(themeProps: defaultThemeProps)),
+        currentProfileProvider.overrideWithValue(null),
+        settingsApplyProvider.overrideWith(() => fixture.settings),
+      ],
+    );
+    globalState.container = container;
+    addTearDown(container.dispose);
+    final agent = AgentService();
+    addTearDown(agent.stop);
+    final missing = await call(agent, 'control_runtime', {
+      'action': 'set_log_level',
+      'logLevel': 'debug',
+    }, error: true);
+    expect(missing['error'], 'No active profile');
+  });
 
   testWidgets('12s timeout is unconfirmed and the queue may finish later', (
     tester,

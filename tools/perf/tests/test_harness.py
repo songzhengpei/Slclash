@@ -412,6 +412,17 @@ class TunAndVpnAssessmentTests(unittest.TestCase):
         self.assertTrue(state["vpn_ready"])
         self.assertTrue(state["start_observable"])
 
+    def test_single_process_vpn_ready_without_remote_pid(self) -> None:
+        state = assess_vpn_state(
+            tun_ifaces=["tun0"],
+            vpn_service_running=True,
+            remote_pid=None,
+            connectivity_vpn=True,
+        )
+        self.assertTrue(state["vpn_ready"])
+        self.assertTrue(state["start_observable"])
+        self.assertEqual(state["confidence"], "confirmed")
+
     def test_vpn_stop_cleared(self) -> None:
         cleared = assess_vpn_state(
             tun_ifaces=[],
@@ -607,6 +618,23 @@ class RunningNavigationGateTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("vpn_ready_false", reasons)
+
+    def test_single_process_navigation_allows_absent_remote_pid(self) -> None:
+        single_vpn = self._vpn(remote_pid=None)
+        ok, reasons = assess_running_navigation_preconditions(
+            vpn=single_vpn,
+            session=self._session(),
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reasons, [])
+        ok, reasons = assess_running_navigation_continuity(
+            before_vpn=single_vpn,
+            after_vpn=self._vpn(remote_pid=None),
+            before_session=self._session(),
+            after_session=self._session(),
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reasons, [])
 
     def test_continuity_fails_when_session_or_tun_changes(self) -> None:
         ok, reasons = assess_running_navigation_continuity(

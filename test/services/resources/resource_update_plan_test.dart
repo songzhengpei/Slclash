@@ -227,10 +227,15 @@ void main() {
       await expectLater(
         f.run(automatic: false),
         throwsA(
-          isA<StateError>().having((e) => e.message, 'category', 'geoip: core'),
+          isA<StateError>().having(
+            (e) => e.message,
+            'detail',
+            'geoip: error at private address',
+          ),
         ),
       );
       expect(f.calls, _all);
+      expect(f.records['geoip']['failure'], 'core');
       expect(f.store[_history], isNot(contains('private')));
       expect(f.store[_history], isNot(contains('secret')));
       await f.plan.setMode('off');
@@ -544,6 +549,116 @@ void main() {
       expect(f.records['geoip']['failure'], 'unconfirmed');
       await f.run();
       expect(f.calls, _all.skip(1));
+    },
+  );
+
+  test(
+    'manual error preserves sanitized core detail, redacts credentials/queries, and caps length',
+    () async {
+      f.update = (key) async => key == 'geoip'
+          ? 'can\'t download GeoIP: Get "https://alice:topsecret@mirror.example.com:8443/geoip.dat?token=tok123&sig=xyz#frag": HTTP 403 Authorization: Bearer eyJsecret'
+          : '';
+      await expectLater(
+        f.run(automatic: false, keys: _one),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'sanitized detail',
+            allOf([
+              startsWith('geoip: '),
+              contains('https://mirror.example.com:8443/geoip.dat'),
+              contains('HTTP 403'),
+              isNot(contains('alice')),
+              isNot(contains('topsecret')),
+              isNot(contains('tok123')),
+              isNot(contains('xyz')),
+              isNot(contains('eyJsecret')),
+            ]),
+          ),
+        ),
+      );
+      expect(f.records['geoip']['failure'], 'core');
+      expect(f.store[_history], isNot(contains('mirror.example.com')));
+      expect(f.store[_history], isNot(contains('topsecret')));
+
+      final longError = 'download failed: ${'x' * 260}';
+      f.update = (_) async => longError;
+      await expectLater(
+        f.run(automatic: false, keys: _one),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'capped detail',
+            allOf([
+              startsWith('geoip: '),
+              endsWith('...'),
+              hasLength(lessThanOrEqualTo('geoip: '.length + 200)),
+            ]),
+          ),
+        ),
+      );
+
+      f.update = (_) => throw TimeoutException('secret-timeout');
+      await expectLater(
+        f.run(automatic: false, keys: _one),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'exception category',
+            'geoip: timeout',
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'runAutomatic reports busy skip, earliest retryAt backoff, and clean completion',
+    () async {
+      final started = Completer<void>();
+      final gate = Completer<String>();
+      final manual = f.plan.run(
+        keys: _one,
+        automatic: false,
+        active: () => true,
+        update: (key, _) {
+          started.complete();
+          return gate.future;
+        },
+      );
+      await started.future;
+      final skipped = await f.plan.runAutomatic(
+        keys: _all,
+        active: () => true,
+        update: (_, _) async => '',
+      );
+      expect(skipped.completed, isFalse);
+      expect(skipped.skippedBecauseBusy, isTrue);
+      gate.complete('');
+      await manual;
+
+      final partial = await f.plan.runAutomatic(
+        keys: _all,
+        active: () => true,
+        update: (key, _) async => key == 'geosite' ? 'HTTP 502' : '',
+      );
+      expect(partial.completed, isTrue);
+      expect(partial.skippedBecauseBusy, isFalse);
+      expect(partial.hasDue, isFalse);
+      expect(
+        partial.nextRetryAt,
+        f.now.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
+      );
+
+      f.now = f.now.add(const Duration(minutes: 15));
+      final recovered = await f.plan.runAutomatic(
+        keys: _all,
+        active: () => true,
+        update: (_, _) async => '',
+      );
+      expect(recovered.completed, isTrue);
+      expect(recovered.hasDue, isFalse);
+      expect(recovered.nextRetryAt, isNull);
     },
   );
 }

@@ -20,6 +20,8 @@ Future<ProviderContainer> _mount(
   bool compact = false,
   McpSettings settings = const McpSettings(),
   List<String> ips = const ['192.168.10.111'],
+  Locale locale = const Locale('zh', 'CN'),
+  bool failLoad = false,
 }) async {
   final size = Size(compact ? 320 : 384, 800);
   tester.view.devicePixelRatio = 1;
@@ -31,7 +33,10 @@ Future<ProviderContainer> _mount(
       viewSizeProvider.overrideWithBuild((_, _) => size),
       mcpSettingsStoreProvider.overrideWithValue(
         McpSettingsStore(
-          read: (_) async => saved,
+          read: (_) async {
+            if (failLoad) throw const FormatException('corrupt');
+            return saved;
+          },
           write: (_, value) async {
             saved = value;
             return true;
@@ -52,7 +57,7 @@ Future<ProviderContainer> _mount(
       container: container,
       child: MaterialApp(
         navigatorKey: globalState.navigatorKey,
-        locale: const Locale('zh', 'CN'),
+        locale: locale,
         supportedLocales: AppLocalizations.delegate.supportedLocales,
         localizationsDelegates: const [
           AppLocalizations.delegate,
@@ -198,4 +203,16 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('English locale renders localized MCP controller error status', (
+    tester,
+  ) async {
+    await _mount(tester, locale: const Locale('en'), failLoad: true);
+    expect(
+      find.text('Could not load MCP settings. Service stayed off.'),
+      findsOneWidget,
+    );
+    expect(find.text('无法读取 MCP 设置，服务未开启'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

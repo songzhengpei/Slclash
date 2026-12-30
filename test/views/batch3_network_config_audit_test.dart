@@ -419,5 +419,115 @@ void main() {
       await _tapAndSettle(tester, find.text('Nameserver policy'));
       expect(find.byTooltip('Add rule'), findsOneWidget);
     });
+
+    testWidgets(
+      'ISSUE-53: ResourcesView displays active profile effective geox-url and resets manual override cleanly',
+      (tester) async {
+        const subGeoipUrl = 'https://sub.example.com/geoip.dat';
+        const customGeoipUrl = 'https://custom.example.com/geoip.dat';
+        final container = await _mountPage(
+          tester,
+          const ResourcesView(),
+          overrides: [
+            patchClashConfigProvider.overrideWithBuild(
+              (_, _) => defaultClashConfig,
+            ),
+            effectiveConfigProvider.overrideWith(
+              (ref) async => synthesizeEffectiveConfig(
+                source: const {
+                  'geox-url': {'geoip': subGeoipUrl},
+                },
+                patch: ref.watch(patchClashConfigProvider),
+              ),
+            ),
+          ],
+        );
+
+        // Resource list hides raw domains per ui-guidelines; effective URL appears in edit dialog.
+        expect(find.text(subGeoipUrl), findsNothing);
+
+        await _tapAndSettle(tester, find.byTooltip('编辑').first);
+        final initialDialog = tester.widget<UpdateGeoUrlFormDialog>(
+          find.byType(UpdateGeoUrlFormDialog),
+        );
+        expect(initialDialog.url, subGeoipUrl);
+        expect(initialDialog.defaultValue, subGeoipUrl);
+
+        await tester.enterText(find.byType(TextField), customGeoipUrl);
+        await _tapAndSettle(tester, find.text('提交'));
+        expect(
+          container.read(patchClashConfigProvider).geoXUrl.geoip,
+          customGeoipUrl,
+        );
+        expect(find.text(customGeoipUrl), findsNothing);
+
+        await _tapAndSettle(tester, find.byTooltip('编辑').first);
+        final customDialog = tester.widget<UpdateGeoUrlFormDialog>(
+          find.byType(UpdateGeoUrlFormDialog),
+        );
+        expect(customDialog.url, customGeoipUrl);
+        await _tapAndSettle(tester, find.byTooltip('重置'));
+        await _tapAndSettle(tester, find.text('提交'));
+        expect(
+          container.read(patchClashConfigProvider).geoXUrl.geoip,
+          defaultClashConfig.geoXUrl.geoip,
+        );
+        await _tapAndSettle(tester, find.byTooltip('编辑').first);
+        final resetDialog = tester.widget<UpdateGeoUrlFormDialog>(
+          find.byType(UpdateGeoUrlFormDialog),
+        );
+        expect(resetDialog.url, subGeoipUrl);
+      },
+    );
+
+    testWidgets(
+      'ISSUE-53: ResourcesView manual update distinguishes up-to-date vs updated file',
+      (tester) async {
+        final geoipFile = File('${tempDir.path}/$GEOIP');
+        geoipFile.writeAsBytesSync([1, 2, 3]);
+        addTearDown(() {
+          if (geoipFile.existsSync()) geoipFile.deleteSync();
+        });
+
+        var modifyFile = false;
+        final binding = ResourceUpdateBinding(
+          plan: ResourceUpdatePlan(
+            read: (_) async => null,
+            write: (_, _) async => true,
+          ),
+          update: (_, _) async {
+            if (modifyFile) {
+              geoipFile.writeAsBytesSync([1, 2, 3, 4, 5, 6]);
+            }
+            return '';
+          },
+        );
+        await _mountPage(
+          tester,
+          StatusManager(child: ResourcesView(updates: binding)),
+          overrides: _resourceOverrides(),
+        );
+
+        final geoipSyncButton = find.descendant(
+          of: find.ancestor(
+            of: find.text('GEOIP'),
+            matching: find.byType(ResourceDataRow),
+          ),
+          matching: find.byTooltip('同步'),
+        );
+        await tester.tap(geoipSyncButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('GEOIP 已是最新'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+
+        modifyFile = true;
+        await tester.tap(geoipSyncButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('GEOIP 已更新'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+      },
+    );
   });
 }

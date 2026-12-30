@@ -26,7 +26,6 @@ class Application : Application() {
                 BuildConfig.BETA_DIAGNOSTICS,
                 BuildConfig.VERSION_NAME,
                 BuildConfig.VERSION_CODE,
-                remote = false,
             )
         }
     }

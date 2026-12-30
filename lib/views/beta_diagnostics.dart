@@ -5,6 +5,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 import 'package:fl_clash/services/diagnostics/report.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
@@ -79,29 +80,38 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
 
   Future<void> _clear({required bool disable}) async {
     final zh = _zh(context);
-    final accepted = await showDialog<bool>(
+    final accepted = await globalState.showCommonDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          disable
-              ? (zh ? '关闭并清空记录？' : 'Stop and erase records?')
-              : (zh ? '清空体检记录？' : 'Clear diagnostic records?'),
-        ),
-        content: Text(
-          zh
-              ? '本机体检记录将被删除。已导出的文件不受影响。'
-              : 'This permanently deletes local diagnostics. Exported reports are unaffected.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(zh ? '取消' : 'Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(zh ? '确认清空' : 'Erase'),
-          ),
-        ],
+      child: Builder(
+        builder: (dialog) {
+          final surge = SurgeTheme.of(dialog);
+          return CommonDialog(
+            title: disable
+                ? (zh ? '关闭并清空记录？' : 'Stop and erase records?')
+                : (zh ? '清空体检记录？' : 'Clear diagnostic records?'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  zh
+                      ? '本机体检记录将被删除。已导出的文件不受影响。'
+                      : 'This permanently deletes local diagnostics. Exported reports are unaffected.',
+                  style: dialog.typography.body.copyWith(
+                    color: surge.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                SurgeDialogActionRow(
+                  cancelLabel: zh ? '取消' : 'Cancel',
+                  submitLabel: zh ? '确认清空' : 'Erase',
+                  onCancel: () => Navigator.of(dialog).pop(),
+                  onSubmit: () => Navigator.of(dialog).pop(true),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
     if (mounted && accepted == true) {
@@ -135,9 +145,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
       if (mounted) {
         setState(() => _busy = false);
         if (message != null) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(message)));
+          globalState.showNotifier(message);
         }
       }
     }
@@ -204,7 +212,7 @@ class _BetaDiagnosticsViewState extends State<BetaDiagnosticsView> {
             SurgeListTile(
               title: zh ? '本地运行记录' : 'Record locally',
               showDivider: false,
-              trailing: Switch.adaptive(
+              trailing: SurgeSwitch(
                 value: snapshot.enabled,
                 onChanged: (enabled) => enabled
                     ? _load(() => BetaDiagnostics.setEnabled(true))

@@ -11,12 +11,6 @@ class CommonAction extends _$CommonAction {
         .updateStatus(!ref.read(isStartProvider));
   }
 
-  void updateSpeedStatistics() {
-    ref
-        .read(appSettingProvider.notifier)
-        .update((state) => state.copyWith(showTrayTitle: !state.showTrayTitle));
-  }
-
   void updateMode() {
     final next =
         (ref.read(effectiveModeProvider).index + 1) % Mode.values.length;
@@ -210,6 +204,8 @@ class CommonAction extends _$CommonAction {
           const Duration(seconds: 10),
         ),
         cancel: cancel,
+        preferOfficial:
+            ref.read(isStartProvider) && !ref.read(isSmartStoppedProvider),
         onReceiveProgress: (received, total) {
           if (cancel.isCancelled || finished) return;
           progress.value = total > 0 ? (received / total).clamp(0, 1) : null;

@@ -6,6 +6,7 @@ import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/smart_auto_stop.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show Intl;
 
 import 'agent_service.dart';
 import 'mcp_settings.dart';
@@ -14,12 +15,24 @@ export 'mcp_settings.dart';
 
 enum McpStatus { stopped, starting, running, error }
 
+enum McpErrorCode {
+  lanResetSaveFailed,
+  loadFailed,
+  saveFailed,
+  portInUse,
+  startFailed,
+}
+
+String _mcpText(String zh, String en) =>
+    Intl.getCurrentLocale().startsWith('zh') ? zh : en;
+
 class McpState {
   const McpState({
     this.ready = false,
     this.settings = const McpSettings(),
     this.status = McpStatus.stopped,
     this.error,
+    this.errorCode,
     this.lanIps = const [],
   });
 
@@ -27,6 +40,7 @@ class McpState {
   final McpSettings settings;
   final McpStatus status;
   final String? error;
+  final McpErrorCode? errorCode;
   final List<String> lanIps;
 
   String? get listeningAddress =>
@@ -42,6 +56,7 @@ class McpState {
     settings: settings,
     status: status,
     error: error,
+    errorCode: errorCode,
     lanIps: List.unmodifiable(ips),
   );
 }
@@ -183,7 +198,11 @@ class McpController extends Notifier<McpState> {
               ready: true,
               settings: settings,
               status: McpStatus.error,
-              error: '免密局域网服务未开启，关闭状态未能保存，请重试',
+              errorCode: McpErrorCode.lanResetSaveFailed,
+              error: _mcpText(
+                '免密局域网服务未开启，关闭状态未能保存，请重试',
+                'Passwordless LAN service stayed off, but the disabled state could not be saved. Try again.',
+              ),
             );
           }
           return;
@@ -192,10 +211,14 @@ class McpController extends Notifier<McpState> {
       if (ref.mounted) await _apply(settings);
     } catch (_) {
       if (!ref.mounted) return;
-      state = const McpState(
+      state = McpState(
         ready: true,
         status: McpStatus.error,
-        error: '无法读取 MCP 设置，服务未开启',
+        errorCode: McpErrorCode.loadFailed,
+        error: _mcpText(
+          '无法读取 MCP 设置，服务未开启',
+          'Could not load MCP settings. Service stayed off.',
+        ),
       );
     }
   }
@@ -237,7 +260,11 @@ class McpController extends Notifier<McpState> {
           settings: current,
           lanIps: state.lanIps,
           status: McpStatus.error,
-          error: 'MCP 设置未保存，服务已停止，请重试',
+          errorCode: McpErrorCode.saveFailed,
+          error: _mcpText(
+            'MCP 设置未保存，服务已停止，请重试',
+            'MCP settings were not saved. Service stopped; try again.',
+          ),
         );
         return;
       }
@@ -278,9 +305,15 @@ class McpController extends Notifier<McpState> {
         settings: next,
         lanIps: state.lanIps,
         status: McpStatus.error,
+        errorCode: error is SocketException
+            ? McpErrorCode.portInUse
+            : McpErrorCode.startFailed,
         error: error is SocketException
-            ? '无法监听端口 ${next.port}，请检查端口是否被占用'
-            : 'MCP 服务启动失败，请重试',
+            ? _mcpText(
+                '无法监听端口 ${next.port}，请检查端口是否被占用',
+                'Could not listen on port ${next.port}. Check if it is already in use.',
+              )
+            : _mcpText('MCP 服务启动失败，请重试', 'Failed to start MCP service. Try again.'),
       );
     }
   }

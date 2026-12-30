@@ -19,14 +19,8 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                height: 64,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: surge.fill,
-                  borderRadius: BorderRadius.circular(surge.radii.card),
-                  border: Border.all(color: surge.separator, width: 0.5),
-                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
                   children: [
                     SizedBox.square(
@@ -65,7 +59,7 @@ class _UpdateDownloadProgressDialog extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: LinearProgressIndicator(
@@ -130,34 +124,25 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: surge.fill,
-              borderRadius: BorderRadius.circular(surge.radii.card),
-              border: Border.all(color: surge.separator, width: 0.5),
-            ),
-            child: Row(
-              children: [
-                SlIcon(SurgeIcons.newRelease, color: surge.primary, size: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    tagName.takeFirstValid([
-                      currentAppLocalizations.newVersion,
-                    ]),
-                    maxLines: 2,
-                    style: context.typography.cardTitle.copyWith(
-                      color: surge.textPrimary,
-                    ),
+          Row(
+            children: [
+              SlIcon(SurgeIcons.newRelease, color: surge.primary, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  tagName.takeFirstValid([
+                    currentAppLocalizations.newVersion,
+                  ]),
+                  maxLines: 2,
+                  style: context.typography.cardTitle.copyWith(
+                    color: surge.textPrimary,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           if (widget.choices.length > 1) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Row(
               children: [
                 SurgeDialogActionButton(
@@ -170,6 +155,12 @@ class _UpdateAvailableDialogState extends State<_UpdateAvailableDialog> {
           ],
           if (submits.isNotEmpty) ...[
             const SizedBox(height: 14),
+            Divider(
+              height: 1,
+              thickness: surge.spacing.hairline,
+              color: surge.separator,
+            ),
+            const SizedBox(height: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 180),
               child: Scrollbar(
@@ -219,27 +210,19 @@ class _UpdateStatusDialog extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-            decoration: BoxDecoration(
-              color: surge.fill,
-              borderRadius: BorderRadius.circular(surge.radii.card),
-              border: Border.all(color: surge.separator, width: 0.5),
-            ),
-            child: Row(
-              children: [
-                SlIcon(icon, color: surge.primary, size: 22),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    message,
-                    style: context.typography.body.copyWith(
-                      color: surge.textPrimary,
-                    ),
+          Row(
+            children: [
+              SlIcon(icon, color: surge.primary, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: context.typography.body.copyWith(
+                    color: surge.textPrimary,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           const SizedBox(height: 18),
           Row(

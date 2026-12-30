@@ -37,7 +37,6 @@ part 'profile_management.dart';
 part 'profile_summary.dart';
 part 'profile_list.dart';
 part 'profile_labels.dart';
-part 'profile_reorder.dart';
 
 typedef SyncSubscription =
     Future<ProfileSourceMutationOutcome> Function(Profile);

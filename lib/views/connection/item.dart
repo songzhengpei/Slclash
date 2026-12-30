@@ -1,17 +1,14 @@
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
-import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/state.dart';
 
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class TrackerInfoItem extends ConsumerWidget {
+class TrackerInfoItem extends StatelessWidget {
   final TrackerInfo trackerInfo;
   final Function(String)? onClickKeyword;
   final Widget? trailing;
@@ -36,15 +33,10 @@ class TrackerInfoItem extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, ref) {
+  Widget build(BuildContext context) {
     final surge = SurgeTheme.of(context);
-    final showProcessIcon = ref.watch(
-      patchClashConfigProvider.select(
-        (state) =>
-            state.findProcessMode == FindProcessMode.always && system.isAndroid,
-      ),
-    );
     final process = trackerInfo.metadata.process;
+    final showProcessIcon = system.isAndroid && process.isNotEmpty;
 
     return SurgePressable(
       scaleFeedback: false,
@@ -64,7 +56,7 @@ class TrackerInfoItem extends ConsumerWidget {
       },
       child: ActivityTrackerRow(
         info: trackerInfo,
-        processIcon: showProcessIcon && process.isNotEmpty
+        processIcon: showProcessIcon
             ? _TrackerProcessIcon(
                 trackerInfo: trackerInfo,
                 onTap: onClickKeyword == null

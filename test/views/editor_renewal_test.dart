@@ -87,6 +87,7 @@ Future<void> _mount(
   WidgetTester tester,
   Widget page, {
   Size size = _size,
+  Locale locale = const Locale('zh', 'CN'),
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -115,7 +116,7 @@ Future<void> _mount(
           ...GlobalMaterialLocalizations.delegates,
         ],
         supportedLocales: AppLocalizations.delegate.supportedLocales,
-        locale: const Locale('zh', 'CN'),
+        locale: locale,
         home: const Scaffold(),
         initialRoute: '/view',
         routes: {
@@ -308,6 +309,23 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('editor textActions localize cleanly in English', (tester) async {
+    await _mount(
+      tester,
+      EditorPage(
+        title: 'Profile',
+        content: _yaml,
+        textActions: true,
+        onSave: (_, _, _) {},
+      ),
+      locale: const Locale('en'),
+    );
+    expect(find.text('Find'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.text('查找'), findsNothing);
+    expect(find.text('保存'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('viewfinder actions without a camera', (tester) async {
     var actions = 0;
     await _mount(tester, _scan(() => actions++, () => actions++));

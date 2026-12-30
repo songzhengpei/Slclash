@@ -497,4 +497,28 @@ void main() {
     expect(find.text('100.64.0.1'), findsOneWidget);
     expect(find.text('nas'), findsOneWidget);
   });
+
+  testWidgets(
+    'probe dialog accepts Tailscale device IP when allowDevices is true and targets is empty',
+    (t) async {
+      final service = _Network()
+        ..identity = true
+        ..status = 'connected'
+        ..config = const HomeNetworkConfig(
+          enabled: true,
+          allowDevices: true,
+          targets: [],
+          scopes: ['current'],
+        );
+      await _mount(t, service);
+      await _press(t, '连接检测');
+      await t.enterText(find.byType(TextField).first, '100.64.0.2');
+      await t.enterText(find.byType(TextField).last, '443');
+      await _press(t, '保存');
+      expect(service.saves, 1);
+      expect(service.config.probeHost, '100.64.0.2');
+      expect(service.config.probePort, 443);
+      expect(service.config.probeEnabled, isTrue);
+    },
+  );
 }

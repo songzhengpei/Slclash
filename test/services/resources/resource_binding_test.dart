@@ -18,6 +18,7 @@ class _Core extends CoreHandlerInterface {
   final started = Completer<void>();
   final result = Completer<String?>();
   final calls = <ActionMethod>[];
+  final payloads = <dynamic>[];
 
   @override
   Completer<void> get completer {
@@ -32,6 +33,7 @@ class _Core extends CoreHandlerInterface {
     Duration? timeout,
   }) async {
     calls.add(method);
+    payloads.add(data);
     if (!started.isCompleted) started.complete();
     return (await result.future) as T?;
   }
@@ -265,6 +267,56 @@ void main() {
         expect(calls, 0);
       }
       expect(data, {'resource_auto_update_mode': 'off'});
+    },
+  );
+
+  test(
+    'updateGeoDataIfCurrent encodes trimmed geo-url and omits blank url',
+    () async {
+      final core = _Core()
+        ..ready.complete()
+        ..result.complete('');
+      final binding = ResourceUpdateBinding(
+        plan: _plan({}),
+        update: CoreController.test(core).updateGeoDataIfCurrent,
+        resolveUrl: (key) => key == 'geoip'
+            ? '  https://mirror.example.com/geoip.dat  '
+            : '   ',
+      );
+      await binding.manual(() => true, key: 'geoip');
+      expect(core.calls, [ActionMethod.updateGeoData]);
+      final first = jsonDecode(core.payloads.single as String) as Map;
+      expect(first, {
+        'geo-type': 'GEOIP',
+        'geo-name': 'GEOIP.dat',
+        'geo-url': 'https://mirror.example.com/geoip.dat',
+      });
+
+      await binding.manual(() => true, key: 'mmdb');
+      final second = jsonDecode(core.payloads.last as String) as Map;
+      expect(second, {
+        'geo-type': 'MMDB',
+        'geo-name': 'GEOIP.metadb',
+      });
+      expect(second.containsKey('geo-url'), isFalse);
+    },
+  );
+
+  test(
+    'resolveEffectiveGeoXUrl falls back from effective config to patch and default',
+    () {
+      const patch = GeoXUrl(
+        geoip: 'https://patch.example.com/geoip.dat',
+        mmdb: '',
+      );
+      expect(
+        resolveEffectiveGeoXUrl(key: 'geoip', patchGeoXUrl: patch),
+        'https://patch.example.com/geoip.dat',
+      );
+      expect(
+        resolveEffectiveGeoXUrl(key: 'mmdb', patchGeoXUrl: patch),
+        defaultGeoXUrl.mmdb,
+      );
     },
   );
 }

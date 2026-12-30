@@ -53,12 +53,31 @@ Java_com_follow_clash_core_Core_updateDNS(JNIEnv *env, jobject thiz, jstring dns
     );
 }
 
+static void throw_runtime_exception(JNIEnv *env, const char *message) {
+    if (env == nullptr) return;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    const auto cls = env->FindClass("java/lang/RuntimeException");
+    if (cls != nullptr) {
+        env->ThrowNew(cls, message);
+        env->DeleteLocalRef(cls);
+    }
+}
+
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_follow_clash_core_Core_invokeAction(JNIEnv *env, jobject thiz, jstring data, jobject cb) {
-    if (data == nullptr || cb == nullptr) return;
+    if (data == nullptr || cb == nullptr) {
+        throw_runtime_exception(env, "invokeAction requires non-null data and callback");
+        return;
+    }
     const auto interface = new_global(cb);
-    if (interface == nullptr || jni_catch_exception(env)) return;
+    if (interface == nullptr || jni_catch_exception(env)) {
+        if (interface != nullptr) del_global(interface);
+        throw_runtime_exception(env, "invokeAction failed to retain callback reference");
+        return;
+    }
     invokeAction(interface, get_string(data));
 }
 
@@ -114,9 +133,16 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_com_follow_clash_core_Core_quickSetup(JNIEnv *env, jobject thiz, jstring init_params_string,
                                            jstring setup_params_string, jobject cb) {
-    if (init_params_string == nullptr || setup_params_string == nullptr || cb == nullptr) return;
+    if (init_params_string == nullptr || setup_params_string == nullptr || cb == nullptr) {
+        throw_runtime_exception(env, "quickSetup requires non-null params and callback");
+        return;
+    }
     const auto interface = new_global(cb);
-    if (interface == nullptr || jni_catch_exception(env)) return;
+    if (interface == nullptr || jni_catch_exception(env)) {
+        if (interface != nullptr) del_global(interface);
+        throw_runtime_exception(env, "quickSetup failed to retain callback reference");
+        return;
+    }
     quickSetup(interface, get_string(init_params_string), get_string(setup_params_string));
 }
 
@@ -215,7 +241,10 @@ static void call_invoke_interface_result_impl(void *invoke_interface, const char
     ATTACH_JNI();
     if (env == nullptr) return;
     const auto j_data = new_string(data);
-    if (j_data == nullptr || jni_catch_exception(env)) return;
+    if (j_data == nullptr || jni_catch_exception(env)) {
+        if (j_data != nullptr) env->DeleteLocalRef(j_data);
+        return;
+    }
     env->CallVoidMethod(static_cast<jobject>(invoke_interface),
                         m_invoke_interface_result,
                         j_data);

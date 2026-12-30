@@ -70,12 +70,13 @@ mixin CoreInterface {
 
   Future<String>? getExternalProvider(String externalProviderName);
 
-  Future<String> updateGeoData(UpdateGeoDataParams params);
+  Future<String> updateGeoData(UpdateGeoDataParams params, {String? url});
 
   Future<String?> updateGeoDataIfCurrent(
     UpdateGeoDataParams params,
-    bool Function() isCurrent,
-  );
+    bool Function() isCurrent, {
+    String? url,
+  });
 
   Future<String> sideLoadExternalProvider({
     required ExternalProvider provider,
@@ -381,11 +382,26 @@ abstract class CoreHandlerInterface with CoreInterface {
         '';
   }
 
+  String _encodeUpdateGeoDataParams(
+    UpdateGeoDataParams params, {
+    String? url,
+  }) {
+    final payload = Map<String, Object?>.of(params.toJson());
+    final trimmed = url?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      payload['geo-url'] = trimmed;
+    }
+    return json.encode(payload);
+  }
+
   @override
-  Future<String> updateGeoData(UpdateGeoDataParams params) async {
+  Future<String> updateGeoData(
+    UpdateGeoDataParams params, {
+    String? url,
+  }) async {
     return _invokeCommandString(
       method: ActionMethod.updateGeoData,
-      data: json.encode(params),
+      data: _encodeUpdateGeoDataParams(params, url: url),
     );
   }
 
@@ -394,12 +410,13 @@ abstract class CoreHandlerInterface with CoreInterface {
   @override
   Future<String?> updateGeoDataIfCurrent(
     UpdateGeoDataParams params,
-    bool Function() isCurrent,
-  ) async {
+    bool Function() isCurrent, {
+    String? url,
+  }) async {
     bool? admitted;
     final raw = await _invoke<String>(
       method: ActionMethod.updateGeoData,
-      data: json.encode(params),
+      data: _encodeUpdateGeoDataParams(params, url: url),
       isCurrent: () => admitted = isCurrent(),
     );
     // If readiness itself timed out, the admission guard did not run.

@@ -107,7 +107,7 @@ class _RestoreJournal {
         final exists = type != FileSystemEntityType.notFound;
         if (type == FileSystemEntityType.directory) throw _invalid;
         final data = exists && key.startsWith('owner:')
-            ? utf8.encode(_nonce())
+            ? (item.value ?? utf8.encode(_nonce()))
             : item.value;
         if (!exists && data == null) continue;
         if (data != null) {

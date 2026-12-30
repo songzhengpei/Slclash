@@ -79,13 +79,17 @@ class ResourceUpdateScheduler {
     required this.binding,
     required this.snapshot,
     this.delay = const Duration(seconds: 20),
+    this.minRetryDelay = const Duration(minutes: 1),
+    this.maxRetryDelay = const Duration(hours: 6),
   }) {
-    binding.mode.addListener(_schedule);
+    binding.mode.addListener(_onModeChanged);
   }
 
   final ResourceUpdateBinding binding;
   final Future<Map<String, dynamic>> Function() snapshot;
   final Duration delay;
+  final Duration minRetryDelay;
+  final Duration maxRetryDelay;
   Timer? _timer;
   _Session? _session;
   _Session? _checked;
@@ -98,21 +102,49 @@ class ResourceUpdateScheduler {
     _schedule();
   }
 
-  void _schedule() {
+  void _onModeChanged() {
+    if (binding.mode.value != 'off') {
+      _checked = null;
+    }
+    _schedule();
+  }
+
+  Duration _clampRetryDelay(Duration raw) {
+    if (raw < minRetryDelay) return minRetryDelay;
+    if (raw > maxRetryDelay) return maxRetryDelay;
+    return raw;
+  }
+
+  void _schedule([Duration? wait]) {
     final generation = ++_generation;
     _timer?.cancel();
+    _timer = null;
     final session = _session;
     if (session == null || binding.mode.value == 'off' || _checked == session) {
       return;
     }
     bool current() => _generation == generation;
-    _timer = Timer(delay, () async {
+    _timer = Timer(wait ?? delay, () async {
       // Revalidate before dispatch even when the UI missed a native event.
       try {
         final live = _running(await snapshot());
         if (!current() || live != session) return;
-        await binding.checkAutomatic(current);
-        if (current()) _checked = session;
+        final result = await binding.checkAutomatic(current);
+        if (!current() || binding.mode.value == 'off') return;
+        if (result.completed && !result.hasDue && result.nextRetryAt == null) {
+          _checked = session;
+          return;
+        }
+        if (result.skippedBecauseBusy || result.hasDue) {
+          _schedule(minRetryDelay);
+          return;
+        }
+        final retryAt = result.nextRetryAt;
+        if (retryAt != null) {
+          final nowMs = (result.now ?? DateTime.now()).millisecondsSinceEpoch;
+          final remaining = Duration(milliseconds: retryAt - nowMs);
+          _schedule(_clampRetryDelay(remaining));
+        }
       } catch (_) {
         // No native confirmation or unavailable local storage: fail closed.
       }
@@ -120,8 +152,9 @@ class ResourceUpdateScheduler {
   }
 
   void dispose() {
-    binding.mode.removeListener(_schedule);
+    binding.mode.removeListener(_onModeChanged);
     _generation++;
     _timer?.cancel();
+    _timer = null;
   }
 }

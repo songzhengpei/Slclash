@@ -138,13 +138,37 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       final settings = MediaCheckObserveSettings.fromJson(
         jsonDecode(raw) as Map<String, dynamic>,
       );
-      if (state.enabled != settings.enabled ||
-          state.intervalMinutes != settings.intervalMinutes) {
+      final nextEnabled = revision == _enableRevision
+          ? settings.enabled
+          : state.enabled;
+      final nextInterval = intervalRevision == _intervalRevision
+          ? settings.intervalMinutes
+          : state.intervalMinutes;
+      final now = currentTime;
+      DateTime? restoredLastCompletedAt;
+      DateTime? restoredNextEligibleAt;
+      if (state.lastCompletedAt == null && settings.lastRunAt > 0) {
+        final candidate = DateTime.fromMillisecondsSinceEpoch(
+          settings.lastRunAt,
+          isUtc: now.isUtc,
+        );
+        if (!candidate.isAfter(now)) {
+          restoredLastCompletedAt = candidate;
+          if (state.nextEligibleAt == null) {
+            restoredNextEligibleAt = candidate.add(
+              Duration(minutes: nextInterval),
+            );
+          }
+        }
+      }
+      if (state.enabled != nextEnabled ||
+          state.intervalMinutes != nextInterval ||
+          restoredLastCompletedAt != null) {
         state = state.copyWith(
-          enabled: revision == _enableRevision ? settings.enabled : null,
-          intervalMinutes: intervalRevision == _intervalRevision
-              ? settings.intervalMinutes
-              : null,
+          enabled: nextEnabled,
+          intervalMinutes: nextInterval,
+          lastCompletedAt: restoredLastCompletedAt,
+          nextEligibleAt: restoredNextEligibleAt,
         );
       }
       _scheduleNext();
@@ -310,7 +334,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
     // ── Resolve target profile ──────────────────────────────────────────
     final power = await _readPowerState().timeout(_setupTimeout);
-    if (!_ownsAttempt(run) || power.powerSaveMode) {
+    if (!_ownsAttempt(run) || power.powerSaveMode || !power.screenOn) {
       return skip('observationPaused');
     }
     run.progress();
@@ -395,6 +419,8 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
       isCurrent: () => batch.current,
       check: (name) => batch.check(name, 'health'),
       verify: batch.verify,
+      intervalMinutes: state.intervalMinutes,
+      now: currentTime,
       revision: revision,
       stats: run.stats,
       run: run,
@@ -403,7 +429,9 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
 
   Future<int> _readWorkerCount(int count, HealthObservationRun run) async {
     final powerState = await _readPowerState();
-    if (!_ownsAttempt(run) || powerState.powerSaveMode) return 0;
+    if (!_ownsAttempt(run) || powerState.powerSaveMode || !powerState.screenOn) {
+      return 0;
+    }
     run.progress();
     final connectivityPlusCellular = healthObservationIsCellular(
       ref.read(connectivityResultsProvider),
@@ -518,6 +546,7 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
         nextEligibleAt: next,
         clearSkipReason: true,
       );
+      unawaited(_persistSettings());
     } else {
       // Observation ran but all proxy checks failed.
       // Retry sooner — the network or core may be temporarily degraded.
@@ -568,6 +597,8 @@ class HealthObservationScheduler extends _$HealthObservationScheduler {
             json.encode({
               'enabled': state.enabled,
               'interval-minutes': state.intervalMinutes,
+              'last-run-at':
+                  state.lastCompletedAt?.millisecondsSinceEpoch ?? 0,
             }),
           )
           .timeout(_setupTimeout);

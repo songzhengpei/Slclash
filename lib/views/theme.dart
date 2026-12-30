@@ -1,18 +1,12 @@
 // ignore_for_file: deprecated_member_use
 
-import 'dart:math';
-import 'dart:ui' as ui;
-
-import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/config.dart';
-import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import 'launcher_icon.dart';
 import 'tool_detail.dart';
@@ -62,57 +56,6 @@ class ThemeView extends StatelessWidget {
               LauncherIconItem(),
               _TextScaleFactorItem(),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class ItemCard extends StatelessWidget {
-  final Widget child;
-  final Info info;
-  final List<Widget> actions;
-
-  const ItemCard({
-    super.key,
-    required this.info,
-    required this.child,
-    this.actions = const [],
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final surge = SurgeTheme.of(context);
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: surge.spacing.pagePadding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    info.label,
-                    style: context.typography.supporting.copyWith(
-                      color: surge.textSecondary,
-                    ),
-                  ),
-                ),
-                if (actions.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Row(mainAxisSize: MainAxisSize.min, children: actions),
-                ],
-              ],
-            ),
-          ),
-          SurgeCard(
-            borderRadius: surge.radii.list,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            shadow: false,
-            child: child,
           ),
         ],
       ),

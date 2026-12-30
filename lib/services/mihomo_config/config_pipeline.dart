@@ -1,10 +1,14 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:intl/intl.dart' show Intl;
 import 'package:path/path.dart' as p;
 import 'config_overrides.dart';
 import 'effective_config.dart';
 import 'runtime_config_patch.dart';
 import 'source_config.dart';
+
+String _pipelineText(String zh, String en) =>
+    Intl.getCurrentLocale().startsWith('zh') ? zh : en;
 
 /// RawConfig synthesizes zeroes, lists and entire maps. They must not
 /// masquerade as authored settings, including on the pre-script base.
@@ -57,6 +61,32 @@ MihomoConfigMap _dnsDefaults(Dns dns) => dns.toJson()
   ..['fake-ip-filter'] = List<String>.from(_autoFakeIpFilter)
   ..['fallback-filter'] = dns.fallbackFilter.toJson();
 
+const _legacyDefaultGeoXUrls = <String, String>{
+  'mmdb':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
+  'geoip':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
+  'geosite':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
+  'asn':
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
+};
+
+Map<String, dynamic> _effectiveGeoXDefaults(GeoXUrl geoXUrl) {
+  final defaults = defaultGeoXUrl.toJson();
+  final current = geoXUrl.toJson();
+  return {
+    for (final entry in defaults.entries)
+      entry.key: switch (current[entry.key]) {
+        final String value
+            when value.trim().isNotEmpty &&
+                value.trim() != _legacyDefaultGeoXUrls[entry.key] =>
+          value.trim(),
+        _ => entry.value,
+      },
+  };
+}
+
 MihomoConfigMap _defaults(Tun tun, GeoXUrl geoXUrl, String ua, bool automatic) {
   // Only device TUN and GeoX URLs belong to the legacy patch. Never inherit
   // old desktop preferences or DNS credentials when a profile omits a field.
@@ -79,7 +109,7 @@ MihomoConfigMap _defaults(Tun tun, GeoXUrl geoXUrl, String ua, bool automatic) {
   }
   return patch.toJson()
     ..['global-ua'] = patch.globalUa ?? ua
-    ..['geox-url'] = geoXUrl.toJson()
+    ..['geox-url'] = _effectiveGeoXDefaults(geoXUrl)
     ..['tun'] = tun.toJson()
     ..['tcp-concurrent'] = true
     ..['unified-delay'] = true
@@ -141,15 +171,19 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   _fill(config, defaults);
   // Apply explicitly customized GeoX URLs from ResourcesView over source keys
-  // while keeping uncustomized keys and unknown siblings untouched.
+  // while keeping empty, default, legacy-default, and unknown siblings untouched.
   final defaultGeoX = defaultGeoXUrl.toJson();
   final currentGeoX = patch.geoXUrl.toJson();
   for (final entry in currentGeoX.entries) {
-    if (entry.value != defaultGeoX[entry.key]) {
+    final raw = entry.value;
+    final value = raw is String ? raw.trim() : '';
+    if (value.isNotEmpty &&
+        value != defaultGeoX[entry.key] &&
+        value != _legacyDefaultGeoXUrls[entry.key]) {
       final geoX = config['geox-url'];
       if (geoX is Map) {
-        geoX[entry.key] = entry.value;
-        origins['geox-url.${entry.key}'] = FieldSource.appDefault;
+        geoX[entry.key] = value;
+        origins['geox-url.${entry.key}'] = FieldSource.globalOverride;
       }
     }
   }
@@ -254,7 +288,7 @@ EffectiveConfig synthesizeEffectiveConfig({
   };
   void lock(String key, dynamic value) {
     set(key, value, FieldSource.appDefault);
-    constraints[key] = '由应用管理';
+    constraints[key] = _pipelineText('由应用管理', 'Managed by app');
   }
 
   for (final key in ['external-ui', 'external-ui-url', 'interface-name']) {
@@ -300,13 +334,19 @@ EffectiveConfig synthesizeEffectiveConfig({
   }
   if (controller.isNotEmpty && !isControllerAddress(controller)) {
     config['external-controller'] = '';
-    constraints['external-controller'] = '仅允许本机访问控制端口';
+    constraints['external-controller'] = _pipelineText(
+      '仅允许本机访问控制端口',
+      'External controller is restricted to loopback',
+    );
   }
 
   final coreIpv6 = config['ipv6'];
   if (coreIpv6 is! bool) throw const FormatException('Invalid ipv6');
   if (!coreIpv6 && config['dns']['ipv6'] == true) {
-    constraints['dns.ipv6'] = '代理 IPv6 已关闭，当前暂不解析 IPv6';
+    constraints['dns.ipv6'] = _pipelineText(
+      '代理 IPv6 已关闭，当前暂不解析 IPv6',
+      'Proxy IPv6 is disabled; IPv6 DNS resolution is suppressed',
+    );
   }
   alignDnsIpv6WithCore(config, coreIpv6: coreIpv6);
   if (appendSystemDns) {
@@ -328,7 +368,10 @@ EffectiveConfig synthesizeEffectiveConfig({
     final port = _freePort(config);
     config['mixed-port'] = port;
     if (port != defaultMixedPort || mixed == 0) {
-      constraints['mixed-port'] = '自动选择端口 $port';
+      constraints['mixed-port'] = _pipelineText(
+        '自动选择端口 $port',
+        'Auto-selected port $port',
+      );
     }
     if (origins['mixed-port'] == null) {
       // A missing port follows automatic allocation just like an explicit
@@ -398,5 +441,7 @@ int _freePort(MihomoConfigMap config) {
   for (var port = defaultMixedPort; port <= 65535; port++) {
     if (!occupied.contains(port)) return port;
   }
-  throw const FormatException('没有可用的代理端口');
+  throw FormatException(
+    _pipelineText('没有可用的代理端口', 'No available proxy port'),
+  );
 }

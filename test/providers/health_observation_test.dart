@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fl_clash/common/preferences.dart';
+import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/health_observation.dart';
 import 'package:fl_clash/services/providers/media_probe_batch.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -171,7 +172,7 @@ void main() {
       );
     });
 
-    test('uses up to five workers on cellular or screen off', () {
+    test('uses up to five workers on cellular and pauses when screen is off', () {
       expect(
         healthObservationWorkerCount(
           eligibleProxyCount: 12,
@@ -186,7 +187,7 @@ void main() {
           appForeground: true,
           screenOn: false,
         ),
-        5,
+        0,
       );
     });
 
@@ -353,6 +354,113 @@ void main() {
       await advance(const Duration(minutes: 5));
       expect(scheduler.runs, hasLength(2));
       expect(scheduler.leases.last.closes, 1);
+    },
+  );
+
+  testWidgets(
+    'persists last-run-at across restarts and clamps rolled-back future timestamps',
+    (tester) async {
+      final prefs = await storage();
+      final first = _Scheduler();
+      final c1 = mount(first);
+      await tester.pump();
+      first.currentTime = first.currentTime.add(const Duration(seconds: 31));
+      first.setEnabled(true);
+      first.markEngineReady();
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(first.runs, hasLength(1));
+
+      final completedAt = first.currentTime;
+      first.pending.single.complete((success: true, skipReason: null));
+      await tester.pump();
+      final stored = jsonDecode(prefs.getString(key)!) as Map<String, dynamic>;
+      expect(stored['last-run-at'], completedAt.millisecondsSinceEpoch);
+      c1.dispose();
+
+      // Restart 10 minutes later: should restore lastCompletedAt and wait 50m,
+      // not re-probe 30s after startup.
+      final restarted = _Scheduler()
+        ..currentTime = completedAt.add(const Duration(minutes: 10));
+      final c2 = mount(restarted);
+      await tester.pump();
+      restarted.markEngineReady();
+      restarted.currentTime = restarted.currentTime.add(
+        const Duration(minutes: 1),
+      );
+      await tester.pump(const Duration(minutes: 1));
+      expect(restarted.currentState.lastCompletedAt, completedAt);
+      expect(
+        restarted.currentState.nextEligibleAt,
+        completedAt.add(const Duration(minutes: 60)),
+      );
+      expect(restarted.runs, isEmpty);
+      c2.dispose();
+
+      // Clock rollback (last-run-at in the future): ignore future timestamp.
+      await prefs.setString(
+        key,
+        jsonEncode({
+          'enabled': true,
+          'interval-minutes': 60,
+          'last-run-at': completedAt
+              .add(const Duration(hours: 3))
+              .millisecondsSinceEpoch,
+        }),
+      );
+      final rolledBack = _Scheduler()..currentTime = completedAt;
+      final c3 = mount(rolledBack);
+      await tester.pump();
+      expect(rolledBack.currentState.lastCompletedAt, isNull);
+      expect(rolledBack.currentState.nextEligibleAt, isNull);
+      c3.dispose();
+    },
+  );
+
+  testWidgets(
+    'observationPaused backs off for the regular interval without spinning and resumes on foreground',
+    (tester) async {
+      await storage();
+      final scheduler = _Scheduler();
+      final container = mount(scheduler);
+      addTearDown(container.dispose);
+      await tester.pump();
+      container.read(appForegroundProvider.notifier).set(false);
+      scheduler.onLifecycleChanged(scheduler.currentTime);
+      scheduler.currentTime = scheduler.currentTime.add(
+        const Duration(seconds: 31),
+      );
+      scheduler.setEnabled(true);
+      scheduler.markEngineReady();
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(scheduler.runs, hasLength(1));
+
+      final pausedAt = scheduler.currentTime;
+      scheduler.pending.single.complete((
+        success: false,
+        skipReason: 'observationPaused',
+      ));
+      await tester.pump();
+      expect(scheduler.currentState.lastSkippedReason, 'observationPaused');
+      expect(
+        scheduler.currentState.nextEligibleAt,
+        pausedAt.add(const Duration(minutes: 60)),
+      );
+
+      // Stay in background with screen off for 15 minutes: must not spin on
+      // 30s or 5m retries.
+      for (var i = 0; i < 15; i++) {
+        scheduler.currentTime = scheduler.currentTime.add(
+          const Duration(minutes: 1),
+        );
+        await tester.pump(const Duration(minutes: 1));
+      }
+      expect(scheduler.runs, hasLength(1));
+
+      // Returning to foreground while overdue requests soon immediately.
+      container.read(appForegroundProvider.notifier).set(true);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(scheduler.runs, hasLength(2));
+      scheduler.setEnabled(false);
     },
   );
 }

@@ -188,16 +188,12 @@ func handleAction(action *Action, result ActionResult) {
 		externalProviderName := action.Data.(string)
 		result.success(handleGetExternalProvider(externalProviderName))
 	case updateGeoDataMethod:
-		paramsString := action.Data.(string)
-		var params = map[string]string{}
-		err := json.Unmarshal([]byte(paramsString), &params)
-		if err != nil {
-			result.success(err.Error())
+		paramsString, ok := action.Data.(string)
+		if !ok {
+			result.success("invalid updateGeoData params")
 			return
 		}
-		geoType := params["geo-type"]
-		geoName := params["geo-name"]
-		handleUpdateGeoData(geoType, geoName, func(value string) {
+		handleUpdateGeoDataRequest(paramsString, func(value string) {
 			result.success(value)
 		})
 		return

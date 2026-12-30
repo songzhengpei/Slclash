@@ -152,15 +152,51 @@ internal class RuntimeVersions(
     private fun copy(source: File, target: File) =
         atomic(target) { out -> source.inputStream().use { it.copyTo(out) } }
 
+    private fun isDefinitelyAbsent(file: File): Boolean {
+        if (file.exists()) return false
+        val parent = file.parentFile ?: return true
+        if (!parent.exists()) return true
+        if (!parent.isDirectory || parent.canonicalFile != parent) return false
+        val entries = parent.list() ?: return false
+        return file.name !in entries
+    }
+
+    private fun activeOrPendingProfileIds(): Set<Long> = buildSet {
+        SettingsCoordinator.pendingRuntime?.image?.profileId?.let(::add)
+        SettingsCoordinator.rejectedRuntime?.second?.profileId?.let(::add)
+        SettingsCoordinator.activeSetupPayload?.runtimeVersion?.substringBefore(':')?.toLongOrNull()?.let(::add)
+    }
+
     // Mark even a rejected profile switch. A tile or sticky restart may not
     // silently start the previous subscription after the user requested B.
-    fun select(id: Long, owner: String) {
+    fun select(
+        id: Long,
+        owner: String,
+        protectedIds: Set<Long> = activeOrPendingProfileIds(),
+    ) {
         validateOwner(id, owner)
+        val restoreAbsent = isDefinitelyAbsent(File(home, ".restore-pending"))
         // Only remove archives whose source lifetime has definitely ended.
         root.listFiles()?.forEach { dir ->
             val key = dir.name.toLongOrNull() ?: return@forEach
+            if (key < 0 || dir.name != key.toString()) return@forEach
             if (!dir.isDirectory || dir.canonicalFile != dir) return@forEach
             val token = File(home, ".runtime-owners/$key")
+            if (isDefinitelyAbsent(token)) {
+                val canCleanupOrphan = key != id &&
+                    restoreAbsent &&
+                    key !in protectedIds &&
+                    isDefinitelyAbsent(File(home, ".source-pending-v1/$key"))
+                if (canCleanupOrphan) {
+                    dir.listFiles()?.forEach { item ->
+                        if (item.isFile && item.canonicalFile == item) item.delete()
+                    }
+                    if (dir.list()?.isEmpty() == true) dir.delete()
+                    val generation = File(home, ".provider-generations/$key")
+                    if (generation.isFile && generation.canonicalFile == generation) generation.delete()
+                }
+                return@forEach
+            }
             val currentOwner = runCatching { token.readText() }.getOrNull()
                 ?.takeIf(ownerFormat::matches) ?: return@forEach
             dir.listFiles()?.forEach { item ->
@@ -410,6 +446,32 @@ internal data class RuntimeCandidate(
             if (source != staged) source.delete()
         }
     }
+}
+
+internal fun shouldPromoteStoppedCandidate(
+    request: SettingsRequest,
+    outcome: CandidateOutcome,
+    hasConfirmed: Boolean,
+): Boolean =
+    request.expected.state == SessionState.STOPPED &&
+        outcome.stage == "applied" &&
+        !outcome.degraded &&
+        when (request.operation) {
+            "profileStoppedSync" -> true
+            "profileSetup" -> !hasConfirmed
+            else -> false
+        }
+
+internal fun RuntimeCandidate.promoteStopped(
+    versions: RuntimeVersions,
+    request: SettingsRequest,
+    outcome: CandidateOutcome,
+    bind: () -> Boolean = { true },
+): RuntimeCandidate {
+    val hasConfirmed = runCatching { versions.latest(image.profileId, image.owner) }.getOrNull() != null
+    if (!shouldPromoteStoppedCandidate(request, outcome, hasConfirmed)) return this
+    versions.promote(image, staged, baseDigest, bind)
+    return copy(baseDigest = image.digest)
 }
 
 internal fun permitsProfileRetry(request: SettingsRequest, outcome: CandidateOutcome) =

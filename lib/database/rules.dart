@@ -298,7 +298,10 @@ class RulesDao extends DatabaseAccessor<Database> with _$RulesDaoMixin {
   }
 
   Future<void> _delAll(Iterable<int> ruleIds) async {
-    await rules.deleteWhere((t) => t.id.isIn(ruleIds));
+    await transaction(() async {
+      await profileRuleLinks.deleteWhere((t) => t.ruleId.isIn(ruleIds));
+      await rules.deleteWhere((t) => t.id.isIn(ruleIds));
+    });
   }
 
   void _setWithBatch(

@@ -1,5 +1,6 @@
 package com.follow.clash.service
 
+import android.content.ComponentCallbacks2
 import com.follow.clash.service.models.ServiceErrorCode
 import com.follow.clash.service.models.ServiceOperationResult
 import com.follow.clash.service.models.SessionState
@@ -104,8 +105,7 @@ class RemoteSessionHealthTest {
                 hasIntent = true,
                 operational = false,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = true,
-                keepVpnOnTaskRemoved = true,
+                desiredSessionActive = true,
                 hasStickyHandler = true,
             ),
         )
@@ -115,8 +115,7 @@ class RemoteSessionHealthTest {
                 hasIntent = true,
                 operational = false,
                 sessionState = SessionState.STARTING,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = false,
                 hasStickyHandler = false,
             ),
         )
@@ -126,8 +125,7 @@ class RemoteSessionHealthTest {
                 hasIntent = true,
                 operational = true,
                 sessionState = SessionState.RUNNING,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = true,
                 hasStickyHandler = true,
             ),
         )
@@ -137,8 +135,7 @@ class RemoteSessionHealthTest {
                 hasIntent = true,
                 operational = false,
                 sessionState = SessionState.PAUSED,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = true,
                 hasStickyHandler = true,
             ),
         )
@@ -148,41 +145,42 @@ class RemoteSessionHealthTest {
                 hasIntent = true,
                 operational = true,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = false,
                 hasStickyHandler = true,
             ),
         )
+        // Default user (keep=false, hidden=false) LMK kill while desired_session_state == RUNNING
+        assertTrue(shouldStopOnTaskRemoved(excludeFromRecents = false, keepVpnOnTaskRemoved = false))
         assertEquals(
             StartCommandDecision.STICKY_RESTART,
             decideStartCommand(
                 hasIntent = false,
                 operational = false,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = true,
+                desiredSessionActive = true,
                 hasStickyHandler = true,
             ),
         )
+        // keep=true LMK kill while desired_session_state == RUNNING
+        assertFalse(shouldStopOnTaskRemoved(excludeFromRecents = false, keepVpnOnTaskRemoved = true))
         assertEquals(
             StartCommandDecision.STICKY_RESTART,
             decideStartCommand(
                 hasIntent = false,
                 operational = false,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = true,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = true,
                 hasStickyHandler = true,
             ),
         )
+        // Explicit stop / onRevoke / default-policy swipe writes desired_session_state == STOPPED
         assertEquals(
-            StartCommandDecision.STICKY_RESTART,
+            StartCommandDecision.STOP_SELF,
             decideStartCommand(
                 hasIntent = false,
                 operational = false,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = true,
-                keepVpnOnTaskRemoved = true,
+                desiredSessionActive = false,
                 hasStickyHandler = true,
             ),
         )
@@ -192,19 +190,7 @@ class RemoteSessionHealthTest {
                 hasIntent = false,
                 operational = false,
                 sessionState = SessionState.STOPPED,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
-                hasStickyHandler = true,
-            ),
-        )
-        assertEquals(
-            StartCommandDecision.STOP_SELF,
-            decideStartCommand(
-                hasIntent = false,
-                operational = false,
-                sessionState = SessionState.STOPPED,
-                excludeFromRecents = true,
-                keepVpnOnTaskRemoved = true,
+                desiredSessionActive = true,
                 hasStickyHandler = false,
             ),
         )
@@ -214,10 +200,21 @@ class RemoteSessionHealthTest {
                 hasIntent = false,
                 operational = false,
                 sessionState = SessionState.STARTING,
-                excludeFromRecents = false,
-                keepVpnOnTaskRemoved = false,
+                desiredSessionActive = true,
                 hasStickyHandler = false,
             ),
         )
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun coreMemoryTrimmerFiltersMemoryLevels() {
+        assertTrue(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
+        assertTrue(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_MODERATE))
+        assertTrue(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
+        assertTrue(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertFalse(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertFalse(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertFalse(CoreMemoryTrimmer.shouldTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
     }
 }

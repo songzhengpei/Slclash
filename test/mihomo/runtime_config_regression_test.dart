@@ -385,21 +385,6 @@ function main(config) {
     });
   });
 
-  group('synthetic preservation audit', () {
-    test(
-      'unknown top-level fields survive RawConfig normalization',
-      () {},
-      skip:
-          'Known limitation: Mihomo RawConfig drops unknown top-level fields before Dart receives the map.',
-    );
-    test(
-      'unknown DNS and TUN siblings survive RawConfig normalization',
-      () {},
-      skip:
-          'Known limitation: typed Mihomo RawDNS and RawTun drop unknown siblings.',
-    );
-  });
-
   group('JSON bridge key contract', () {
     test(
       'overlay keeps YAML-canonical keys without Go field-name duplicates',

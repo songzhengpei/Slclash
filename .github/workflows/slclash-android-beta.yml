@@ -167,6 +167,10 @@ jobs:
           echo "cert_sha256=$CERT_SHA" >> "$GITHUB_OUTPUT"
           echo "Android signing files prepared."
 
+      - name: Check repository health
+        shell: bash
+        run: python3 -B scripts/check_repo_health.py
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -176,22 +180,12 @@ jobs:
       - name: Enforce typography source contract
         run: flutter test test/theme/typography/typography_source_contract_test.dart
 
-      - name: Verify Beta and stable update selection
-        run: flutter test --dart-define=APP_ENV=beta test/build_channel_contract_test.dart test/common/update_test.dart
-
-      - name: Verify Mihomo runtime config regression baseline
+      - name: Verify Beta and stable update selection and diagnostics eligibility
         run: |
-          flutter test test/mihomo/runtime_config_regression_test.dart
-          flutter test test/mihomo/source_config_preservation_test.dart
-          flutter test test/mihomo/runtime_config_ownership_test.dart
-          flutter test test/models/profile_atomic_write_test.dart
-          flutter test test/core/controller_test.dart
-
-      - name: Verify Phase 2CD compatibility suite
-        run: |
-          flutter test test/mihomo/structural_config_diff_test.dart
-          flutter test test/mihomo/script_source_preservation_test.dart
-          flutter test test/mihomo/e2e_compatibility_test.dart
+          flutter test --dart-define=APP_ENV=beta \
+            test/build_channel_contract_test.dart \
+            test/common/update_test.dart \
+            test/services/diagnostics/beta_diagnostics_test.dart
 
       - name: Verify Go modules are tidy
         shell: bash
@@ -209,14 +203,14 @@ jobs:
           set -euo pipefail
           (
             cd plugins/setup/buildkit/build_tool
-            dart pub get
+            dart pub get --enforce-lockfile
             dart run bin/build_tool.dart \
               --root-dir "$GITHUB_WORKSPACE" patch-mihomo
           )
 
-      - name: Validate Mihomo compatibility fixtures
+      - name: Run full Dart + Go regressions
         shell: bash
-        run: bash scripts/mihomo_regression.sh
+        run: bash scripts/release_regression.sh
 
       - name: Build Go core
         if: steps.cache-gocore.outputs.cache-hit != 'true'
@@ -362,9 +356,11 @@ jobs:
         shell: bash
         env:
           UPDATE_NOTES: ${{ steps.notes.outputs.file }}
+          ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
+          CORE_SHA256: ${{ steps.core.outputs.core_sha256 }}
           APK_NAME: ${{ steps.vars.outputs.apk_name }}
           SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
-          EXPECTED_CERT_SHA256: ${{ inputs.expected_cert_sha256 }}
+          EXPECTED_CERT_SHA256: ${{ inputs.expected_cert_sha256 || vars.RELEASE_CERT_SHA256 }}
           INSTALLED_VERSION_CODE: ${{ inputs.installed_version_code }}
         run: |
           PYTHONPATH=scripts python3 - <<'PY'
@@ -372,7 +368,7 @@ jobs:
           from pathlib import Path
           import re
           import subprocess
-          from verify_release_apk import check_cert, packaged_digest, require
+          from verify_release_apk import CORE, check_cert, check_core, packaged_digest, require
 
           sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
           tools = max((p for p in sdk.iterdir() if re.fullmatch(r"\d+\.\d+\.\d+", p.name)),
@@ -394,10 +390,12 @@ jobs:
           if installed:
               require(re.fullmatch(r"[0-9]+", installed), "Invalid installed versionCode")
               require(code > int(installed), "Beta versionCode must exceed installed versionCode")
-          packaged_digest(apk)
+          packaged = packaged_digest(apk)
+          strip = Path(os.environ["ANDROID_NDK"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          mode = check_core(CORE, os.environ["CORE_SHA256"], packaged, strip)
           with Path(os.environ["UPDATE_NOTES"]).open("a", encoding="utf-8") as notes:
               notes.write(f"\nAndroid versionCode: {code}\n")
-          print(f"Verified signed beta com.slclash.app (versionCode {code}) and 16 KB ELF/ZIP alignment")
+          print(f"Verified signed beta com.slclash.app (versionCode {code}), core ({mode}), and 16 KB ELF/ZIP alignment")
           PY
 
       - name: Upload workflow artifact

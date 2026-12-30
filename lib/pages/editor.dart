@@ -9,6 +9,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/theme/typography/config_typography.dart';
 import 'package:fl_clash/views/config/yaml_studio_views.dart'
     show YamlPinchZoomSurface, YamlViewportBar;
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/surge/surge.dart';
 import 'package:fl_clash/widgets/surge/surge_management_toolbar.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -361,11 +362,15 @@ class _EditorPageState extends ConsumerState<EditorPage> {
                         children: [
                           TextButton(
                             onPressed: _saving ? null : _handleSearch,
-                            child: const Text('查找'),
+                            child: Text(settingsText(context, '查找', 'Find')),
                           ),
                           TextButton(
                             onPressed: dirty && !_saving ? submit : null,
-                            child: Text(_saving ? '校验中' : '保存'),
+                            child: Text(
+                              _saving
+                                  ? settingsText(context, '校验中', 'Validating')
+                                  : appLocalizations.save,
+                            ),
                           ),
                         ],
                       );

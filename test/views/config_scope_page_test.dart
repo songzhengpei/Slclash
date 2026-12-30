@@ -516,4 +516,29 @@ void main() {
       expect(t.element(find.text('测试字段')), same(row));
     },
   );
+
+  testWidgets(
+    'English locale localizes badges, reset tooltip and YAML conflict dialog',
+    (t) async {
+      final c = await mountConfigPage(
+        t,
+        _page(),
+        locale: const Locale('en'),
+        edits: const ConfigOverrides.empty().setYamlPatch(
+          configTestScope,
+          'dns: {ipv6: true}',
+        ),
+      );
+      expect(find.text('Modified'), findsOneWidget);
+      expect(find.byTooltip('Reset to profile default'), findsOneWidget);
+      expect(find.text('已修改'), findsNothing);
+      expect(find.byTooltip('恢复订阅默认'), findsNothing);
+      await t.tap(find.byTooltip('Reset to profile default'));
+      await t.pumpAndSettle();
+      expect(find.text('Release YAML override'), findsWidgets);
+      expect(find.text('解除高级覆写控制'), findsNothing);
+      await _tap(t, 'Release YAML override');
+      expect(c.read(configOverridesProvider).profiles, isEmpty);
+    },
+  );
 }

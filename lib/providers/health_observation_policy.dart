@@ -110,9 +110,10 @@ DateTime nextHealthObservationAt({
     'allCoolingDown' ||
     'profileNotActive' ||
     'cacheWriteFailed' ||
-    'cacheReadFailed' => intervalMinutes,
+    'cacheReadFailed' ||
+    'observationPaused' => intervalMinutes,
     'noSelectedProfile' => 3,
-    'noProxies' || 'observationPaused' => 5,
+    'noProxies' => 5,
     _ => 2,
   };
   return now.add(Duration(minutes: minutes));
@@ -141,8 +142,8 @@ int healthObservationWorkerCount({
   bool powerSaveMode = false,
   bool networkPowerLimited = false,
 }) {
-  if (eligibleProxyCount <= 0 || powerSaveMode) return 0;
-  if (!screenOn || cellular || networkPowerLimited) {
+  if (eligibleProxyCount <= 0 || powerSaveMode || !screenOn) return 0;
+  if (cellular || networkPowerLimited) {
     return math.min(5, eligibleProxyCount);
   }
   final maxWorkers = appForeground ? 10 : 5;
@@ -204,6 +205,8 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   required bool Function() isCurrent,
   required Future<String> Function(String name) check,
   Future<bool> Function()? verify,
+  int? intervalMinutes,
+  DateTime? now,
   MediaProbeStats? stats,
   int? revision,
   HealthObservationRun? run,
@@ -221,6 +224,8 @@ Future<({bool success, String? skipReason})> runHealthObservationBatch({
   stats: stats ?? MediaProbeStats(),
   revision: revision ?? cacheStore.revision,
   observe: true,
+  intervalMinutes: intervalMinutes,
+  now: now,
   diagnostics: run?.diagnostics,
   stop: run?._stop,
   onProgress: run?.progress,

@@ -6,6 +6,8 @@ import 'package:drift/native.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/services/resources/resource_update_scheduler.dart'
+    show migrateResourceUrls;
 import 'package:fl_clash/services/unified_backup_export/identity.dart';
 import 'package:fl_clash/services/unified_backup_export/models.dart';
 import 'package:path/path.dart' as p;
@@ -490,7 +492,15 @@ Config? _restoreConfig(Map<String, dynamic>? source) {
   map['proxiesStyleProps'] ??= map['proxiesStyle'];
   map['themeProps'] ??= defaultThemeProps.toJson();
   try {
-    return Config.realFromJson(map);
+    final config = Config.realFromJson(map);
+    final migratedGeoX = migrateResourceUrls(config.patchClashConfig.geoXUrl);
+    return migratedGeoX == config.patchClashConfig.geoXUrl
+        ? config
+        : config.copyWith(
+            patchClashConfig: config.patchClashConfig.copyWith(
+              geoXUrl: migratedGeoX,
+            ),
+          );
   } catch (error) {
     throw BackupFormatException(
       BackupErrorCode.unsupportedFormat,

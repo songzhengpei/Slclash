@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/core/command_outcome.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/services/diagnostics/beta_diagnostics.dart';
 
 const _modeKey = 'resource_auto_update_mode';
@@ -15,6 +17,39 @@ const _intervals = {
   'everySevenDays': 7,
 };
 const _backoffMinutes = [15, 30, 60, 120, 240, 360];
+const _maxErrorDetailLength = 200;
+
+final _urlPattern = RegExp(r'https?://[^\s"<>]+', caseSensitive: false);
+final _urlTrailingPunctuation = RegExp(r'[),:;.\]]+$');
+final _secretQueryPattern = RegExp(
+  r'([?&][^=\s"<>]+=)([^\s&"<>#]+)',
+  caseSensitive: false,
+);
+final _secretPairPattern = RegExp(
+  r'\b(token|api[-_]?key|access[-_]?key|secret|password|passwd|auth|authorization|sig|signature)(\s*[:=]\s*)(?:bearer\s+)?([^\s,;"]+)',
+  caseSensitive: false,
+);
+final _bearerPattern = RegExp(
+  r'\b(bearer)(\s+)([^\s,;"]+)',
+  caseSensitive: false,
+);
+final _whitespacePattern = RegExp(r'\s+');
+
+class ResourceAutomaticCheckResult {
+  const ResourceAutomaticCheckResult({
+    required this.completed,
+    required this.hasDue,
+    this.skippedBecauseBusy = false,
+    this.nextRetryAt,
+    this.now,
+  });
+
+  final bool completed;
+  final bool hasDue;
+  final bool skippedBecauseBusy;
+  final int? nextRetryAt;
+  final DateTime? now;
+}
 
 /// Shared by manual actions and the session scheduler. Subscription
 /// geo-update-interval is not an override for this local calendar-day plan.
@@ -156,8 +191,43 @@ class ResourceUpdatePlan {
     required Future<String?> Function(String key, bool Function() isCurrent)
     update,
   }) async {
+    await _run(
+      keys: keys,
+      automatic: automatic,
+      active: active,
+      update: update,
+    );
+  }
+
+  Future<ResourceAutomaticCheckResult> runAutomatic({
+    required Iterable<String> keys,
+    required bool Function() active,
+    required Future<String?> Function(String key, bool Function() isCurrent)
+    update,
+  }) {
+    return _run(
+      keys: keys,
+      automatic: true,
+      active: active,
+      update: update,
+    );
+  }
+
+  Future<ResourceAutomaticCheckResult> _run({
+    required Iterable<String> keys,
+    required bool automatic,
+    required bool Function() active,
+    required Future<String?> Function(String key, bool Function() isCurrent)
+    update,
+  }) async {
     if (_busy) {
-      if (automatic) return;
+      if (automatic) {
+        return const ResourceAutomaticCheckResult(
+          completed: false,
+          hasDue: false,
+          skippedBecauseBusy: true,
+        );
+      }
       throw StateError('Resource update in progress');
     }
     final requested = keys.toSet();
@@ -171,19 +241,34 @@ class ResourceUpdatePlan {
     bool allowed() => active() && (!automatic || generation == _generation);
     try {
       final days = automatic ? _intervals[await loadMode()]! : 0;
-      if (!allowed() || (automatic && days == 0)) return;
+      if (!allowed() || (automatic && days == 0)) {
+        return const ResourceAutomaticCheckResult(
+          completed: false,
+          hasDue: false,
+        );
+      }
       final stored = await _history();
-      if (automatic && stored == null) return;
+      if (automatic && stored == null) {
+        return const ResourceAutomaticCheckResult(
+          completed: false,
+          hasDue: false,
+        );
+      }
       final history = stored ?? <String, _Record>{};
       final offline = <_Record>[];
       var attempts = 0;
+      var cancelled = false;
       String? firstError;
       for (final key in requested) {
-        if (!allowed()) break;
+        if (!allowed()) {
+          cancelled = true;
+          break;
+        }
         final record = history[key] ?? _Record();
         final now = _now();
         if (automatic && !record.due(now, days)) continue;
         String? failure;
+        String? failureDetail;
         final watch = Stopwatch()..start();
         final operation = scope.begin(DiagnosticOperation.resource);
         DiagnosticEvent? result;
@@ -191,8 +276,16 @@ class ResourceUpdatePlan {
           final message = await update(key, allowed);
           // Only a cancellation before dispatch returns null. A lost core
           // reply is an unconfirmed attempt and still needs a cooldown.
-          if (message == null) break;
-          if (message.isNotEmpty) failure = _category(message);
+          if (message == null) {
+            cancelled = true;
+            break;
+          }
+          if (message.isNotEmpty) {
+            failure = _category(message);
+            failureDetail = message == CoreCommandOutcome.unconfirmed
+                ? failure
+                : _sanitizeErrorDetail(message, failure);
+          }
           result = switch (failure) {
             null => DiagnosticEvent.resourceSuccess,
             'unconfirmed' => DiagnosticEvent.resourceUnconfirmed,
@@ -200,6 +293,7 @@ class ResourceUpdatePlan {
           };
         } catch (error) {
           failure = _category(error);
+          failureDetail = failure;
           result = failure == 'unconfirmed'
               ? DiagnosticEvent.resourceUnconfirmed
               : DiagnosticEvent.resourceFailed;
@@ -213,7 +307,14 @@ class ResourceUpdatePlan {
         attempts++;
         record.finish(now, _now(), failure);
         history[key] = record;
-        if (failure != null) firstError ??= '$key: $failure';
+        if (failure != null) {
+          final detail = failureDetail ?? failure;
+          commonPrint.log(
+            'Resource update $key failed ($failure): $detail',
+            logLevel: LogLevel.warning,
+          );
+          firstError ??= '$key: $detail';
+        }
         if (failure == 'offline') offline.add(record);
         if (stored != null) await _persist(history);
       }
@@ -229,10 +330,78 @@ class ResourceUpdatePlan {
         if (stored != null) await _persist(history);
       }
       if (!automatic && firstError != null) throw StateError(firstError);
+      if (!automatic) {
+        return const ResourceAutomaticCheckResult(
+          completed: true,
+          hasDue: false,
+        );
+      }
+      final checkNow = _now();
+      final checkAt = checkNow.millisecondsSinceEpoch;
+      var hasDue = false;
+      int? nextRetryAt;
+      for (final key in requested) {
+        final record = history[key] ?? _Record();
+        if (record.due(checkNow, days)) {
+          hasDue = true;
+        } else if (record.failures > 0 && record.retryAt > checkAt) {
+          if (nextRetryAt == null || record.retryAt < nextRetryAt) {
+            nextRetryAt = record.retryAt;
+          }
+        }
+      }
+      return ResourceAutomaticCheckResult(
+        completed: !cancelled && allowed(),
+        hasDue: hasDue,
+        nextRetryAt: nextRetryAt,
+        now: checkNow,
+      );
     } finally {
       _busy = false;
     }
   }
+}
+
+String _sanitizeUrl(String raw) {
+  final trailing = _urlTrailingPunctuation.firstMatch(raw);
+  final suffix = trailing?.group(0) ?? '';
+  final candidate = suffix.isEmpty
+      ? raw
+      : raw.substring(0, raw.length - suffix.length);
+  final uri = Uri.tryParse(candidate);
+  if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '${uri.scheme}://${uri.host}$port${uri.path}$suffix';
+  }
+  final noFragment = candidate.split('#').first;
+  final noQuery = noFragment.split('?').first;
+  final stripped = noQuery.replaceFirst(RegExp(r'://[^/@]+@'), '://');
+  return '$stripped$suffix';
+}
+
+String _sanitizeErrorDetail(String raw, String fallback) {
+  var text = raw.replaceAllMapped(
+    _urlPattern,
+    (match) => _sanitizeUrl(match.group(0)!),
+  );
+  text = text.replaceAllMapped(
+    _secretQueryPattern,
+    (match) => '${match.group(1)}[redacted]',
+  );
+  text = text.replaceAllMapped(
+    _secretPairPattern,
+    (match) => '${match.group(1)}${match.group(2)}[redacted]',
+  );
+  text = text.replaceAllMapped(
+    _bearerPattern,
+    (match) => '${match.group(1)}${match.group(2)}[redacted]',
+  );
+  text = text.replaceAll(_whitespacePattern, ' ').trim();
+  if (text.isEmpty) return fallback;
+  if (text.length > _maxErrorDetailLength) {
+    return '${text.substring(0, _maxErrorDetailLength - 3)}...';
+  }
+  return text;
 }
 
 String _category(Object error) {

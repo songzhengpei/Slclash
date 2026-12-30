@@ -274,6 +274,14 @@ void main() {
           'rules': ['MATCH,A'],
         },
       },
+      {
+        'scope': 'global',
+        'setFields': {'log-level': 'debug'},
+      },
+      {
+        'scope': 'global',
+        'setFields': {'ipv6': true},
+      },
       {'scope': 'global', 'yamlPatch': ''},
       {
         'setFields': {'not-a-field': true},
@@ -323,7 +331,7 @@ void main() {
         (
           {
             'scope': 'global',
-            'setFields': {'log-level': 'debug'},
+            'setFields': {'allow-lan': true},
           },
           'hot',
         ),

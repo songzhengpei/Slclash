@@ -241,6 +241,8 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
   required MediaProbeStats stats,
   ProbeDiagnostics? diagnostics,
   bool observe = false,
+  int? intervalMinutes,
+  DateTime? now,
   void Function()? onProgress,
   Completer<void>? stop,
   void Function(String)? onStart,
@@ -261,11 +263,26 @@ Future<MediaProbeOutcome> runMediaProbeBatch({
         final cache = await cacheStore
             .readLatest(source: source)
             .timeout(const Duration(seconds: 15));
-        eligible.removeWhere(
-          (name) =>
-              cache.entries['$profileId::$name']?.isObservationCoolingDown() ??
-              false,
-        );
+        final currentTime = now ?? DateTime.now();
+        final nowMs = currentTime.millisecondsSinceEpoch;
+        final freshnessMs = intervalMinutes != null && intervalMinutes > 0
+            ? Duration(minutes: intervalMinutes).inMilliseconds
+            : null;
+        eligible.removeWhere((name) {
+          final entry = cache.entries['$profileId::$name'];
+          if (entry == null) return false;
+          if (entry.isObservationCoolingDown(currentTime)) return true;
+          if (freshnessMs != null) {
+            final checkedAt = entry.modeTimes['health'];
+            if (checkedAt != null &&
+                checkedAt > 0 &&
+                checkedAt <= nowMs &&
+                nowMs - checkedAt < freshnessMs) {
+              return true;
+            }
+          }
+          return false;
+        });
       } catch (_) {
         return (success: false, skipReason: 'cacheReadFailed');
       }

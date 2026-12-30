@@ -1,4 +1,5 @@
 import 'package:fl_clash/services/mihomo_config/effective_config.dart';
+import 'package:fl_clash/widgets/settings_apply_status.dart';
 import 'package:fl_clash/widgets/sl_icon.dart';
 import 'package:fl_clash/widgets/list.dart' show SurgeSwitch;
 import 'package:fl_clash/widgets/surge/surge.dart';
@@ -13,9 +14,9 @@ class ConfigSourceBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = switch (source) {
       FieldSource.profile || FieldSource.coreDefault => null,
-      FieldSource.appDefault => '自动补全',
-      FieldSource.globalOverride => '共用设置',
-      FieldSource.profileOverride => '已修改',
+      FieldSource.appDefault => settingsText(context, '自动补全', 'Auto'),
+      FieldSource.globalOverride => settingsText(context, '共用设置', 'Shared'),
+      FieldSource.profileOverride => settingsText(context, '已修改', 'Modified'),
     };
     if (label == null) return const SizedBox.shrink();
     final surge = SurgeTheme.of(context);
@@ -152,7 +153,9 @@ abstract class _ConfigTile extends StatelessWidget {
     const silent = {FieldSource.profile, FieldSource.coreDefault};
     final effectiveResetLabel =
         resetLabel ??
-        (source == FieldSource.globalOverride ? '清除覆写' : '恢复订阅默认');
+        (source == FieldSource.globalOverride
+            ? settingsText(context, '清除覆写', 'Clear override')
+            : settingsText(context, '恢复订阅默认', 'Reset to profile default'));
     final showBadge = source != null && !silent.contains(source);
     final titleStyle = context.typography.rowTitle.copyWith(
       color: surge.textPrimary,

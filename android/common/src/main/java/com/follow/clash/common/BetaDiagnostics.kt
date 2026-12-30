@@ -3,15 +3,10 @@ package com.follow.clash.common
 import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.system.Os
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -47,12 +42,12 @@ internal class DiagnosticQueue(
     }
 
     @Synchronized
-    fun mark(remote: Boolean, name: String, fields: Map<String, Any?>): Boolean {
+    fun mark(observeStops: Boolean, name: String, fields: Map<String, Any?>): Boolean {
         // The protection observer must also see transitions which produce
         // their own event, especially STOPPING or STARTING -> STOPPED.
         val guard = if (generation != 0L) protection.observe(name, fields) else null
         val kind = DiagnosticEvent.fromMark(name, fields) ?: guard
-        if (generation != 0L && remote && stops.unexpectedRestart(name, fields)) {
+        if (generation != 0L && observeStops && stops.unexpectedRestart(name, fields)) {
             offer(DiagnosticEvent.vpnUnexpectedRestart)
         }
         if (kind != null) offer(kind)
@@ -162,6 +157,7 @@ internal class DiagnosticRuntime(
     private val disk: DiagnosticStore,
     schedule: (Runnable) -> Unit,
     private val remote: Boolean,
+    private val observeStops: Boolean = remote,
     private val pssKiB: (() -> Long)? = null,
 ) {
     private var nextSample = 0L
@@ -187,7 +183,7 @@ internal class DiagnosticRuntime(
     }
     private val nextCheck = AtomicLong(0L)
 
-    fun mark(name: String, fields: Map<String, Any?>) = queue.mark(remote, name, fields)
+    fun mark(name: String, fields: Map<String, Any?>) = queue.mark(observeStops, name, fields)
 
     fun refresh(coldStart: Boolean = false, missedSignal: Boolean = false, onDemand: Boolean = false) {
         val previous = queue.captureGeneration()
@@ -255,7 +251,7 @@ object BetaDiagnostics {
 
     fun collectionEnabled(): Boolean? = if (initialized) runtime?.queue?.isEnabled() else null
 
-    fun init(app: Application, enabledBuild: Boolean, version: String, build: Int, remote: Boolean) {
+    fun init(app: Application, enabledBuild: Boolean, version: String, build: Int) {
         worker.execute {
             runCatching {
                 val files = File(app.noBackupFilesDir, "beta-diagnostics")
@@ -270,30 +266,16 @@ object BetaDiagnostics {
                     return@runCatching
                 }
                 val session = DiagnosticRuntime(
-                    disk, { worker.schedule(it, 500, TimeUnit.MILLISECONDS) }, remote,
+                    disk, { worker.schedule(it, 500, TimeUnit.MILLISECONDS) }, remote = false,
+                    observeStops = true,
                     pssKiB = { android.os.Debug.getPss() },
                 )
                 runtime = session
-                if (remote) runCatching { listenForConsent(app, session) }
                 session.refresh(coldStart = true)
                 initialized = true
-                session.queue.offer(if (remote) DiagnosticEvent.remoteStarted else DiagnosticEvent.mainStarted)
+                session.queue.offer(DiagnosticEvent.mainStarted)
             }
         }
-    }
-
-    // Only an invalidation ping, never a consent value. The ledger remains
-    // authoritative even if an Android vendor delays or drops the broadcast.
-    private fun action(app: Application) = app.packageName + ".DIAGNOSTICS_UPDATED"
-
-    private fun listenForConsent(app: Application, session: DiagnosticRuntime) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val onDemand = intent?.getBooleanExtra("read", false) == true
-                worker.execute { session.refresh(onDemand = onDemand) }
-            }
-        }
-        ContextCompat.registerReceiver(app, receiver, IntentFilter(action(app)), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     internal fun mark(name: String, fields: Map<String, Any?>) {
@@ -337,16 +319,7 @@ object BetaDiagnostics {
     ) {
         worker.execute {
             val result = runCatching {
-                val report = checkNotNull(runtime).query(enabled, clear) { exits(app) }
-                if (clear || enabled != null || report["enabled"] == true) {
-                    // Only an already-running remote receiver can answer.
-                    // Do not bind, wake a service or block this snapshot.
-                    runCatching {
-                        app.sendBroadcast(Intent(action(app)).setPackage(app.packageName)
-                            .putExtra("read", !clear && enabled == null))
-                    }
-                }
-                report
+                checkNotNull(runtime).query(enabled, clear) { exits(app) }
             }.getOrNull()
             callback(result)
         }

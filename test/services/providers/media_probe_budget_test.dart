@@ -181,4 +181,58 @@ void main() {
       expect(wire.actions, ['open', 'check', 'cancel', 'verify', 'close']);
     },
   );
+
+  test(
+    'manual health probes ignore observation freshness skip even with intervalMinutes',
+    () async {
+      final now = DateTime.utc(2026, 1, 1, 12);
+      final store = _FreshStore(
+        MediaCheckCache(
+          entries: {
+            '1::N0': MediaCheckCacheEntry(
+              key: '1::N0',
+              profileId: 1,
+              profileLabel: 'fixture',
+              proxyName: 'N0',
+              samples: const [],
+              modeTimes: {
+                'health': now
+                    .subtract(const Duration(minutes: 5))
+                    .millisecondsSinceEpoch,
+              },
+            ),
+          },
+        ),
+      );
+      var checked = 0;
+      await runMediaProbeBatch(
+        profileId: 1,
+        profileLabel: 'fixture',
+        mode: 'health',
+        proxyNames: const ['N0'],
+        cacheStore: store,
+        readWorkerCount: (_) async => 1,
+        isCurrent: () => true,
+        check: (_) async {
+          checked++;
+          return '';
+        },
+        verify: () async => true,
+        revision: 0,
+        stats: MediaProbeStats(),
+        observe: false,
+        intervalMinutes: 60,
+        now: now,
+      );
+      expect(checked, 1);
+    },
+  );
+}
+
+class _FreshStore extends MediaCheckCacheStore {
+  _FreshStore(this._cache) : super.isolated();
+  final MediaCheckCache _cache;
+
+  @override
+  Future<MediaCheckCache> loadForObservation() async => _cache;
 }

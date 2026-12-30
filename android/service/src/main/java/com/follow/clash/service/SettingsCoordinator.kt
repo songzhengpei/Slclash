@@ -274,7 +274,7 @@ object SettingsCoordinator {
         }
         check(!restorePending(root))
         if (method.isSelectionCommand()) return SettingsRuntimeUpdater.submitSelection(context, request, deadline)
-        if (method in setOf("profileSetup", "profileFallback", "setupConfig", "updateConfig")) {
+        if (method in setOf("profileSetup", "profileStoppedSync", "profileFallback", "setupConfig", "updateConfig")) {
             val reply = CompletableDeferred<String?>()
             SettingsRuntimeUpdater.applyRuntime(context, request, deadline, reply)
             val waitMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 6_000L

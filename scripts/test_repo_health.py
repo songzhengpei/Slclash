@@ -43,6 +43,29 @@ class RepositoryChecks(unittest.TestCase):
         self.write(health.MAP, "[page](../lib/missing.dart) [outside](../../)")
         self.assertEqual(len(health.check_map(self.root)), 2)
 
+    def test_doc_links_ignore_external_and_anchors_and_catch_broken(self):
+        self.write("lib/page.dart", "")
+        self.write("docs/guide.md", (
+            "[code](../lib/page.dart#L1) "
+            "[web](https://example.com) "
+            "[http](http://example.com) "
+            "[mail](mailto:test@example.com) "
+            "[sec](#section)\n"
+        ))
+        self.write("README.md", "[guide](docs/guide.md) [site](https://example.com)\n")
+        self.write("README_EN.md", "[guide](docs/guide.md#sec)\n")
+        self.write("docs/_scratch/wip.md", "[ignored](../lib/missing.dart)\n")
+        self.assertEqual(health.check_doc_links(self.root), [])
+        self.write("docs/guide.md", "[missing](../lib/missing.dart) [escape](../../)\n")
+        self.write("README.md", "[missing](docs/missing.md)\n")
+        self.write("README_EN.md", "[empty]()\n")
+        errors = health.check_doc_links(self.root)
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(any("docs/guide.md: ../lib/missing.dart" in e for e in errors))
+        self.assertTrue(any("docs/guide.md: ../../" in e for e in errors))
+        self.assertTrue(any("README.md: docs/missing.md" in e for e in errors))
+        self.assertTrue(any("README_EN.md: " in e for e in errors))
+
     def test_native_index_missing_or_over_limit(self):
         path = "core/README.md"
         self.assertTrue(health.check_map(self.root, path, 40))

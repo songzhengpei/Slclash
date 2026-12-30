@@ -43,42 +43,78 @@ type homeSession struct {
 
 func (h *homeAdapter) IsL3Protocol(*C.Metadata) bool { return true }
 
-func (h *homeAdapter) allowed(m *C.Metadata) bool {
-	if m.Host != "" {
-		for _, d := range h.domains {
-			if d.MatchDomain(m.Host) {
-				return true
-			}
-		}
+func (h *homeAdapter) matchDomain(host string) bool {
+	if host == "" {
 		return false
 	}
-	for _, n := range h.nets {
-		if n.Contains(m.DstIP) {
+	for _, d := range h.domains {
+		if d.MatchDomain(host) {
 			return true
 		}
 	}
 	return false
 }
 
-func (h *homeAdapter) active(m *C.Metadata) C.ProxyAdapter {
+func (h *homeAdapter) matchNet(ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	for _, n := range h.nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *homeAdapter) allowed(m *C.Metadata) bool {
+	if m == nil {
+		return false
+	}
+	if h.matchDomain(m.Host) {
+		return true
+	}
+	return h.matchNet(m.DstIP)
+}
+
+func (h *homeAdapter) authorize(m *C.Metadata) (C.ProxyAdapter, *C.Metadata) {
+	if m == nil {
+		return nil, nil
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.live == nil || !h.allowed(m) {
-		return nil
+	if h.live == nil {
+		return nil, nil
 	}
-	return h.live.proxy
+	if h.matchDomain(m.Host) {
+		return h.live.proxy, m
+	}
+	if h.matchNet(m.DstIP) {
+		if m.Host == "" {
+			return h.live.proxy, m
+		}
+		dst := *m
+		dst.Host = ""
+		return h.live.proxy, &dst
+	}
+	return nil, nil
+}
+
+func (h *homeAdapter) active(m *C.Metadata) C.ProxyAdapter {
+	live, _ := h.authorize(m)
+	return live
 }
 
 func (h *homeAdapter) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
-	if live := h.active(m); live != nil {
-		return live.DialContext(ctx, m)
+	if live, dst := h.authorize(m); live != nil {
+		return live.DialContext(ctx, dst)
 	}
 	return nil, errHome
 }
 
 func (h *homeAdapter) ListenPacketContext(ctx context.Context, m *C.Metadata) (C.PacketConn, error) {
-	if live := h.active(m); live != nil {
-		return live.ListenPacketContext(ctx, m)
+	if live, dst := h.authorize(m); live != nil {
+		return live.ListenPacketContext(ctx, dst)
 	}
 	return nil, errHome
 }

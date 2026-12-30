@@ -529,4 +529,136 @@ class RuntimeVersionsTest {
         assertFails { store().prepare(changed.payload(init)) }
         verifyA()
     }
+
+    @Test
+    fun stoppedProfileSetupBootstrapsOnlyWhenConfirmedMissingAndPreservesListenerRollback() = files {
+        val stopped = ticket.copy(state = SessionState.STOPPED)
+        val applied = CandidateOutcome("applied", "", "none")
+        val setupRequest = SettingsRequest(stopped, "profileSetup", "{}", profileId = 12, profileOwner = owner)
+        val first = candidate("A").copy(receipt = stopped, baseDigest = store().baseline())
+
+        // Brand-new profile with no confirmed.json yet: profileSetup bootstraps it.
+        val bootstrapped = first.promoteStopped(store(), setupRequest, applied)
+        assertEquals(a.digest, bootstrapped.baseDigest)
+        assertEquals(a, store().latest(12, owner))
+        assertEquals(a.payload(init), store().prepare(QuickSetupPayload(init, "{}"), 12))
+        // Subsequent in-app Start publishRuntime must still succeed with updated baseDigest.
+        bootstrapped.publish(store(), "ticket", false, true, { true }, { true })
+        bootstrapped.staged.delete()
+        verifyA()
+
+        // Existing confirmed A: profileSetup with unverified B must NOT overwrite confirmed A,
+        // preserving permitsListenerRetry rollback if start hits PROXY_LISTENER_START_FAILED.
+        val candidateB = candidate("B").copy(receipt = stopped, baseDigest = store().baseline())
+        val unchanged = candidateB.promoteStopped(store(), setupRequest, applied)
+        assertEquals(candidateB, unchanged)
+        assertEquals(a.digest, unchanged.baseDigest)
+        verifyA()
+        assertTrue(
+            permitsListenerRetry(
+                unchanged,
+                stopped,
+                ServiceErrorCode.PROXY_LISTENER_START_FAILED,
+                cleanupConfirmed = true,
+                stillOwned = true,
+                confirmed = store().latest(12, owner),
+            ),
+        )
+        candidateB.staged.delete()
+    }
+
+    @Test
+    fun stoppedProfileSyncPromotesNonDegradedEditsForColdStart() = files {
+        installA()
+        val stopped = ticket.copy(state = SessionState.STOPPED)
+        val applied = CandidateOutcome("applied", "", "none")
+        val syncRequest = SettingsRequest(stopped, "profileStoppedSync", "{}", profileId = 12, profileOwner = owner)
+
+        // Degraded stopped sync must not replace existing complete confirmed A.
+        val degradedB = candidate("B").copy(
+            image = b.copy(degraded = true),
+            receipt = stopped,
+            baseDigest = store().baseline(),
+        )
+        val kept = degradedB.promoteStopped(store(), syncRequest, applied.copy(degraded = true))
+        assertEquals(degradedB, kept)
+        verifyA()
+        degradedB.staged.delete()
+
+        // Complete stopped sync promotes B to confirmed.json and compatibility config.yaml.
+        val editB = candidate("B").copy(receipt = stopped, baseDigest = store().baseline())
+        val promoted = editB.promoteStopped(store(), syncRequest, applied)
+        assertEquals(b.digest, promoted.baseDigest)
+        assertEquals("B", compatibility.readText())
+        assertEquals(b, store().latest(12, owner))
+        assertEquals(b.payload(init), store().prepare(QuickSetupPayload(init, "{}"), 12))
+        // Subsequent in-app start can still publish using the updated baseDigest.
+        promoted.publish(store(), "ticket", false, true, { true }, { true })
+        promoted.staged.delete()
+        assertEquals(b, store().latest(12, owner))
+
+        // profileFallback and non-STOPPED states must never trigger stopped promotion.
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest.copy(operation = "profileFallback"), applied, false))
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest.copy(expected = ticket), applied, false))
+        assertFalse(shouldPromoteStoppedCandidate(syncRequest, CandidateOutcome("parse", "bad", "none"), false))
+    }
+
+    @Test
+    fun selectCleansDeletedProfileArchivesOnlyWhenAllFiveGuardsHold() = files {
+        installA()
+        val orphanDir = File(root, "19").apply { mkdirs() }
+        val orphanYaml = File(orphanDir, "${"d".repeat(32)}.${"e".repeat(64)}.yaml").apply { writeText("secret") }
+        val orphanIndex = File(orphanDir, "confirmed.json").apply { writeText("""{"owner":"${"d".repeat(32)}"}""") }
+        val orphanGen = File(home, ".provider-generations/19").apply {
+            parentFile!!.mkdirs()
+            writeText("f".repeat(32))
+        }
+        val orphanOwner = File(home, ".runtime-owners/19")
+        val sourcePending = File(home, ".source-pending-v1/19")
+        val restoreMarker = File(home, ".restore-pending")
+
+        // Guard 2: .runtime-owners/$key present (even empty/unparseable) blocks cleanup.
+        orphanOwner.writeText("")
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(orphanOwner.delete())
+
+        // Guard 3: .source-pending-v1/$key present blocks cleanup.
+        sourcePending.parentFile!!.mkdirs()
+        sourcePending.writeText("pending")
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(sourcePending.delete())
+
+        // Guard 4: .restore-pending present blocks cleanup.
+        restoreMarker.mkdir()
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+        assertTrue(restoreMarker.delete())
+
+        // Guard 5: active or pending profile ID blocks cleanup.
+        store().select(12, owner, protectedIds = setOf(19L))
+        assertTrue(orphanYaml.exists() && orphanIndex.exists() && orphanGen.exists())
+
+        // Symlink safety: a symlink inside orphanDir must never delete its external target.
+        val outside = File(home.parentFile, "outside-secret.txt").apply { writeText("keep") }
+        val link = File(orphanDir, "link.yaml")
+        Files.createSymbolicLink(link.toPath(), outside.toPath())
+        store().select(12, owner, protectedIds = emptySet())
+        assertTrue(outside.exists())
+        assertFalse(orphanYaml.exists())
+        assertFalse(orphanIndex.exists())
+        assertFalse(orphanGen.exists())
+        assertTrue(orphanDir.exists()) // non-empty because symlink was skipped
+        assertTrue(Files.deleteIfExists(link.toPath()))
+
+        // All 5 guards satisfied with no symlinks: orphan dir & provider generation removed; profile 12 intact.
+        orphanYaml.writeText("secret2")
+        orphanGen.writeText("f".repeat(32))
+        store().select(12, owner, protectedIds = emptySet())
+        assertFalse(orphanDir.exists())
+        assertFalse(orphanGen.exists())
+        assertTrue(File(home, ".provider-generations").isDirectory)
+        verifyA()
+    }
 }

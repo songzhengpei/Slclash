@@ -733,7 +733,7 @@ def parse_phase4_session_fields(output: str) -> dict:
 
 
 def parse_remote_session_presence(text: str) -> dict:
-    """Parse `:remote` files/remote_session_presence.txt written by SessionPresence.encode."""
+    """Parse files/remote_session_presence.txt written by SessionPresence.encode."""
     session_id = None
     state = None
     pid = None
@@ -815,14 +815,16 @@ def assess_running_reattach_round(
 
 
 def assess_running_navigation_preconditions(*, vpn: dict, session: dict) -> tuple[bool, list[str]]:
-    """RUNNING navigation may start only with a live VPN session. Never force-stop."""
+    """RUNNING navigation may start only with a live VPN session. Never force-stop.
+
+    Single-process builds have no `:remote` process (`remote_pid` is None),
+    so absence of `remote_pid` is not a VPN failure.
+    """
     reasons: list[str] = []
     if vpn.get("vpn_service_running") is not True:
         reasons.append("vpn_service_not_running")
     if not vpn.get("tun_ifaces"):
         reasons.append("tun_missing")
-    if vpn.get("remote_pid") is None:
-        reasons.append("remote_not_running")
     if vpn.get("vpn_ready") is not True:
         reasons.append("vpn_ready_false")
     sid = session.get("session_id")
@@ -931,13 +933,14 @@ def assess_vpn_state(
     *,
     tun_ifaces: list[str],
     vpn_service_running: bool,
-    remote_pid: int | None,
+    remote_pid: int | None = None,
     connectivity_vpn: bool,
 ) -> dict:
     """Distinguish weak start_observable from confidently confirmed VPN ready.
 
-    ready is True only when VpnService is running and a real tunN iface exists.
-    remote_pid alone never proves VPN ready (CommonService can own :remote).
+    ready is True when VpnService is running and a real tunN iface exists,
+    regardless of whether a legacy `:remote` process is present.
+    remote_pid alone never proves VPN ready (CommonService could own :remote).
     """
     has_tun = bool(tun_ifaces)
     observable = bool(vpn_service_running or has_tun or remote_pid is not None)

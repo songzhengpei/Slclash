@@ -26,8 +26,11 @@ def require(condition, reason):
 
 
 def digest(path):
+    hasher = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        for chunk in iter(lambda: source.read(65536), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def check_cert(output, expected, pin):

@@ -157,7 +157,11 @@ class _Editors {
               ).copyWith(errorMaxLines: 4),
               validator: (_) =>
                   host.isEmpty ||
-                      validHomeProbe(host, port.clamp(1, 65535), config.targets)
+                      validHomeProbe(
+                        host,
+                        port.clamp(1, 65535),
+                        config.probeTargets,
+                      )
                   ? null
                   : t(
                       '请输入目标地址范围内的 IP 或完整 .ts.net 域名',
