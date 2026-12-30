@@ -523,35 +523,52 @@ class Query extends _$Query with AutoDisposeNotifierMixin {
 class Loading extends _$Loading with AutoDisposeNotifierMixin {
   DateTime? _start;
   Timer? _timer;
+  int _activeCount = 0;
 
   @override
   bool build(LoadingTag tag) {
+    ref.onDispose(() {
+      _timer?.cancel();
+      _timer = null;
+      _activeCount = 0;
+    });
     return false;
   }
 
   void start() {
+    _activeCount++;
     _timer?.cancel();
     _timer = null;
-    _start = DateTime.now();
+    _start ??= DateTime.now();
     value = true;
   }
 
   Future<void> stop() async {
+    if (_activeCount > 0) {
+      _activeCount--;
+    }
+    if (_activeCount > 0) {
+      return;
+    }
     if (_start == null) {
       value = false;
       return;
     }
     final startedAt = _start!;
-    final elapsed = DateTime.now().difference(_start!).inMilliseconds;
+    final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
     const minDuration = 1000;
     if (elapsed >= minDuration) {
+      _start = null;
       value = false;
       return;
     }
+    _timer?.cancel();
     _timer = Timer(Duration(milliseconds: minDuration - elapsed), () {
-      if (_start != startedAt) {
+      _timer = null;
+      if (!ref.mounted || _activeCount > 0 || _start != startedAt) {
         return;
       }
+      _start = null;
       value = false;
     });
   }

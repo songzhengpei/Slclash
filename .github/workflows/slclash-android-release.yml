@@ -184,6 +184,10 @@ jobs:
           echo "cert_sha256=$CERT_SHA" >> "$GITHUB_OUTPUT"
           echo "Android signing files prepared."
 
+      - name: Check repository health
+        shell: bash
+        run: python3 -B scripts/check_repo_health.py
+
       - name: Install dependencies
         run: flutter pub get
 

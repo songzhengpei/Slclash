@@ -71,7 +71,10 @@ jobs:
               - 'lib/views/dashboard/widgets/hero_control_dock.dart'
               - 'lib/views/proxies/selector_defaults.dart'
               - 'lib/widgets/surge/surge_sliding_track.dart'
-              - 'lib/views/profiles/overwrite/custom/rule*.dart'
+              - 'lib/views/profiles/overwrite/**'
+              - 'lib/views/config/sniffer_page.dart'
+              - 'lib/views/config/tailscale*.dart'
+              - 'lib/services/home_network*.dart'
               - 'android/service/src/main/java/com/follow/clash/service/SelectionCommit.kt'
               - 'test/views/dns_page_test.dart'
               - 'test/views/yaml_studio_page_test.dart'
@@ -125,7 +128,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          flutter analyze --no-fatal-warnings --no-fatal-infos
+          flutter analyze --no-fatal-infos
           flutter test test/mihomo/runtime_config_regression_test.dart
           flutter test test/mihomo/source_config_preservation_test.dart
           flutter test test/mihomo/runtime_config_ownership_test.dart

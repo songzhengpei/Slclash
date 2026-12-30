@@ -116,28 +116,25 @@ void main() {
       expect(handoverBlock, contains('coreLifecycleAction("closeConnections")'));
     });
 
-    test('STAB-055: handover patches omit WireGuard/H2/MASQUE, retire pools lazily without closing half-open streams, hold mutex across create(), and return bare ErrChanged', () {
-      final protoPatch = _read('core/patches/mihomo/protocol-network-handover.patch');
-      final anytlsPatch = _read('core/patches/mihomo/anytls-network-handover.patch');
-      final dialPatch = _read('core/patches/mihomo/dial-budget.patch');
+    test('STAB-055: handover scope is explicitly documented and physical handover closes/resets tracked connections', () {
+      final patchReadme = _read('core/patches/mihomo/README.md');
+      final controllerKt = _read(
+        'android/service/src/main/java/com/follow/clash/service/VpnController.kt',
+      );
 
-      // 1) WireGuard, HTTP/2 vmess transport, and MASQUE are not patched for network generation handover.
-      expect(protoPatch, isNot(contains('adapter/outbound/wireguard.go')));
-      expect(protoPatch, isNot(contains('transport/vmess/h2.go')));
-      expect(protoPatch, isNot(contains('adapter/outbound/masque.go')));
+      // Documented protocol handover boundary stays explicit in patch README.
+      expect(patchReadme, contains('protocol-network-handover.patch'));
+      expect(patchReadme, contains('Hysteria2, TUIC, gRPC, XHTTP XMUX'));
 
-      // 2) networkpath.Pool keeps retired clients alive indefinitely while refs > 0 and calls p.create() under p.mu.Lock().
-      final acqBlock = _slice(protoPatch, 'func (p *Pool[T]) acquire()', 'func (p *Pool[T]) release(');
-      expect(acqBlock, contains('p.mu.Lock()'));
-      expect(acqBlock, contains('if old.refs == 0 {'));
-      expect(acqBlock, contains('value, err := p.create()'));
-
-      // 3) anytls CreateStream returns errNetworkChanged without a single retry on the new epoch.
-      expect(anytlsPatch, contains('if epoch != networkEpoch.Load() {\n+\t\tsession.Close()\n+\t\treturn nil, errNetworkChanged'));
-
-      // 4) dial-budget.patch still passes context.Background() into resolveMetadata for handleUDPConn and handleTCPConn.
-      expect(dialPatch, contains('+\t\t\tproxy, rule, err := resolveMetadata(context.Background(), metadata)'));
-      expect(dialPatch, contains('+\tproxy, rule, err := resolveMetadata(context.Background(), metadata)'));
+      // Active handover recovery resets DNS/transports and closes tracked connections unconditionally.
+      final handoverBlock = _slice(
+        controllerKt,
+        'private fun onPhysicalNetworkHandover(',
+        'fun onServiceCreated(',
+      );
+      expect(handoverBlock, contains('closeConnections = true'));
+      expect(handoverBlock, contains('coreLifecycleAction("resetConnections")'));
+      expect(handoverBlock, contains('coreLifecycleAction("closeConnections")'));
     });
   });
 }

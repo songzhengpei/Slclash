@@ -10,24 +10,24 @@ on:
         default: true
   push:
     branches:
-      - fix/vpn-stability
+      - beta
+      - main
   pull_request:
-    paths:
-      - "android/**"
-      - "core/**"
-      - "lib/**"
-      - "scripts/mihomo_regression.sh"
-      - "scripts/android_emulator_smoke.sh"
-      - ".github/workflows/android-stability-gate.yml"
 
 concurrency:
   group: android-stability-gate-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   core-and-unit-tests:
     name: Core, Flutter Analyze, Debug APK & JVM Tests
     runs-on: ubuntu-latest
+    outputs:
+      run_emulator: ${{ steps.gate.outputs.run_emulator }}
     env:
       GO_VERSION: "1.24.0"
       NDK_VERSION: "r28c"
@@ -38,11 +38,61 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Check repository health
+      - name: Detect changed areas
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            code:
+              - 'android/**'
+              - 'core/**'
+              - 'lib/**'
+              - 'test/**'
+              - 'plugins/**'
+              - 'pubspec.yaml'
+              - 'pubspec.lock'
+              - 'scripts/**'
+              - 'tool/**'
+              - 'tools/perf/**'
+              - '.github/workflows/android-stability-gate.yml'
+            runtime:
+              - 'android/**'
+              - 'core/**'
+              - 'lib/**'
+              - 'plugins/**'
+              - 'pubspec.yaml'
+              - 'pubspec.lock'
+              - 'scripts/android_emulator_smoke.sh'
+              - '.github/workflows/android-stability-gate.yml'
+
+      - name: Decide gate scope
+        id: gate
         shell: bash
-        run: python3 -B scripts/check_repo_health.py
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "run_suite=${{ steps.filter.outputs.code }}" >> "$GITHUB_OUTPUT"
+            echo "run_emulator=${{ steps.filter.outputs.runtime }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_suite=true" >> "$GITHUB_OUTPUT"
+            echo "run_emulator=${{ inputs.run_emulator != false }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_suite=true" >> "$GITHUB_OUTPUT"
+            echo "run_emulator=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check repository health and Python suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/check_repo_health.py
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+          python3 -B -m unittest discover -s tool -p 'test_slclash_adb_mcp.py'
+          python3 -B -m unittest tools/perf/tests/test_harness.py
+          bash scripts/test_mihomo_core_relationship_contract.sh
 
       - name: Setup Go
+        if: steps.gate.outputs.run_suite == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.24.0"
@@ -50,12 +100,14 @@ jobs:
             core/go.sum
 
       - name: Set up Java
+        if: steps.gate.outputs.run_suite == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Flutter
+        if: steps.gate.outputs.run_suite == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -64,6 +116,7 @@ jobs:
 
       - name: Setup NDK
         id: setup_ndk
+        if: steps.gate.outputs.run_suite == 'true'
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r28c
@@ -71,33 +124,26 @@ jobs:
           link-to-sdk: true
 
       - name: Install dependencies
+        if: steps.gate.outputs.run_suite == 'true'
         run: flutter pub get
 
-      - name: Patch Mihomo and run Go regressions
+      - name: Patch Mihomo and run full Dart + Go regressions
+        if: steps.gate.outputs.run_suite == 'true'
         shell: bash
         run: |
           set -euo pipefail
           (
             cd plugins/setup/buildkit/build_tool
-            dart pub get
+            dart pub get --enforce-lockfile
+            dart test
             dart run bin/build_tool.dart \
               --root-dir "$GITHUB_WORKSPACE" patch-mihomo
           )
-          flutter test \
-            test/mihomo/runtime_config_regression_test.dart \
-            test/mihomo/source_config_preservation_test.dart \
-            test/mihomo/runtime_config_ownership_test.dart \
-            test/mihomo/e2e_compatibility_test.dart \
-            test/mihomo/config_pipeline_test.dart \
-            test/mihomo/config_consistency_test.dart \
-            test/mihomo/ports_advanced_config_test.dart \
-            test/mihomo/stacked_overwrite_pipeline_test.dart \
-            test/batch6_config_overwrite_audit_test.dart \
-            test/database/rules_order_test.dart \
-            test/views/
+          flutter test --no-pub
           bash scripts/mihomo_regression.sh
 
       - name: Build Go core (arm64 production check + x86_64 emulator smoke)
+        if: steps.gate.outputs.run_suite == 'true'
         shell: bash
         env:
           ANDROID_NDK: ${{ steps.setup_ndk.outputs.ndk-path }}
@@ -105,24 +151,28 @@ jobs:
         run: |
           set -euo pipefail
           bash plugins/setup/buildkit/run_build_tool.sh android --arch arm64
-          # Cross-compile x86_64 libclash.so strictly for the x86_64 KVM emulator smoke APK
-          # (Android's arm64 ndk_translation hits SIGILL on Go's mrs midr_el1 CPU probe).
-          CC_X64="$(find "$ANDROID_NDK/toolchains/llvm/prebuilt" -name 'x86_64-linux-android21-clang' | head -n 1)"
-          test -n "$CC_X64"
-          mkdir -p android/core/src/main/jniLibs/x86_64 android/core/src/main/cpp/includes/x86_64
-          (
-            cd core
-            CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$CC_X64" CFLAGS="-O3 -Werror" \
-              go build -ldflags="-w -s" -tags=with_gvisor,cmfa -buildmode=c-shared \
-              -o ../android/core/src/main/jniLibs/x86_64/libclash.so .
-          )
-          cp android/core/src/main/jniLibs/x86_64/libclash.h core/bride.h android/core/src/main/cpp/includes/x86_64/
-          rm -f android/core/src/main/jniLibs/x86_64/libclash.h
+          if [ "${{ steps.gate.outputs.run_emulator }}" = "true" ]; then
+            # Cross-compile x86_64 libclash.so strictly for the x86_64 KVM emulator smoke APK
+            # (Android's arm64 ndk_translation hits SIGILL on Go's mrs midr_el1 CPU probe).
+            CC_X64="$(find "$ANDROID_NDK/toolchains/llvm/prebuilt" -name 'x86_64-linux-android21-clang' | head -n 1)"
+            test -n "$CC_X64"
+            mkdir -p android/core/src/main/jniLibs/x86_64 android/core/src/main/cpp/includes/x86_64
+            (
+              cd core
+              CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$CC_X64" CFLAGS="-O3 -Werror" \
+                go build -ldflags="-w -s" -tags=with_gvisor,cmfa -buildmode=c-shared \
+                -o ../android/core/src/main/jniLibs/x86_64/libclash.so .
+            )
+            cp android/core/src/main/jniLibs/x86_64/libclash.h core/bride.h android/core/src/main/cpp/includes/x86_64/
+            rm -f android/core/src/main/jniLibs/x86_64/libclash.h
+          fi
 
       - name: Analyze
+        if: steps.gate.outputs.run_suite == 'true'
         run: flutter analyze --no-fatal-infos
 
       - name: Cache Gradle
+        if: steps.gate.outputs.run_suite == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -133,6 +183,7 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Build x86_64 smoke debug APK
+        if: steps.gate.outputs.run_emulator == 'true'
         env:
           SLCLASH_SKIP_GO_CORE_BUILD: "true"
         run: |
@@ -140,7 +191,16 @@ jobs:
             --android-project-arg=slclashSkipAbiFilters=true \
             --android-project-arg=slclashSkipGoCoreBuild=true
 
+      - name: Prepare Gradle config when emulator APK build is skipped
+        if: steps.gate.outputs.run_suite == 'true' && steps.gate.outputs.run_emulator != 'true'
+        env:
+          SLCLASH_SKIP_GO_CORE_BUILD: "true"
+        run: |
+          flutter build apk --config-only --debug --target-platform android-arm64 \
+            --android-project-arg=slclashSkipGoCoreBuild=true
+
       - name: Run Android JVM regressions
+        if: steps.gate.outputs.run_suite == 'true'
         working-directory: android
         env:
           SLCLASH_SKIP_GO_CORE_BUILD: "true"
@@ -151,6 +211,7 @@ jobs:
             :app:testDebugUnitTest :common:testDebugUnitTest :service:testDebugUnitTest
 
       - name: Upload smoke debug APK
+        if: steps.gate.outputs.run_emulator == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: slclash-smoke-debug-apk
@@ -160,7 +221,7 @@ jobs:
   android-emulator-smoke:
     name: Android Emulator E2E Smoke
     needs: core-and-unit-tests
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_emulator != false }}
+    if: needs.core-and-unit-tests.outputs.run_emulator == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
